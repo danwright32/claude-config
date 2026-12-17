@@ -119,6 +119,10 @@ class Fixture:
         self.view = {"number": 7, "url": "https://github.com/acme/widget/pull/7", "headRefOid": HEAD,
                      "baseRefOid": BASE, "baseRefName": "main", "body": BODY, "changedFiles": 1}
         self.areas = areas_doc()
+        # The pull request's own areas.json, read at its head only when its list of files names
+        # that file (#5263): None for no read, "fail" for a read that failed, a string for an
+        # answer written as it is.
+        self.head_areas = None
         self.files = [{"filename": "src/invoices/list.ts", "status": "modified"}]
         self.comments = [comment(record())]
         self.guides = {"invoices": GUIDE, "clients": GUIDE.replace("Invoices", "Clients")}
@@ -166,6 +170,11 @@ class Fixture:
         write(os.path.join(self.dir, "slug"), SLUG)
         write(os.path.join(self.dir, "pin"), self.pin)
         write(os.path.join(self.dir, "areas.json"), json.dumps(self.areas))
+        if self.head_areas == "fail":
+            write(os.path.join(self.dir, "areas.head.err"), "gh: Server Error (HTTP 502)")
+        elif self.head_areas is not None:
+            write(os.path.join(self.dir, "areas.head.json"),
+                  self.head_areas if isinstance(self.head_areas, str) else json.dumps(self.head_areas))
         if "files" not in skip:
             write(os.path.join(self.dir, "files.json"), json.dumps(self.files))
         if "comments" not in skip:
@@ -3237,6 +3246,158 @@ class NextSteps(unittest.TestCase):
         self.assertNotIn("Try the merge again", out["text"])
 
 
+AREAS_FILE = {"filename": v.AREAS_PATH, "status": "modified"}
+NEW = "src/billing/new.ts"
+RULES_EXEMPT = [{"glob": "docs/**", "why": "documentation only"},
+                {"glob": ".claude/**", "why": "the verification rules themselves"}]
+
+
+def owning(doc, area, *patterns):
+    """`doc` as a pull request's head holds it once `patterns` are added to that area's owns."""
+    out = json.loads(json.dumps(doc))
+    next(a for a in out["areas"] if a["name"] == area)["owns"] += list(patterns)
+    return out
+
+
+class OwnerInTheSameChange(unittest.TestCase):
+    """claude-config#5263: ownership is read at the base, so a pull request cannot exempt its own
+    files, with one narrow case. A file the pull request itself adds may be owned by a pattern its
+    head's areas.json adds to an area the base already has. Nothing else the head says counts."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self.tmp.name)
+        self.f.areas = areas_doc(exempt=RULES_EXEMPT)
+        self.f.files = [{"filename": "src/invoices/list.ts", "status": "modified"}, AREAS_FILE,
+                        {"filename": NEW, "status": "added"}]
+        self.f.view["changedFiles"] = 3
+        self.f.head_areas = owning(self.f.areas, "invoices", "src/billing/**")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def unowned(self, out):
+        self.assertEqual(kinds(out), ["unowned-file"], out["text"])
+        return next(p["message"] for p in out["problems"] if p["kind"] == "unowned-file")
+
+    def test_a_file_the_pull_request_adds_is_owned_by_a_pattern_its_head_adds_to_an_area_the_base_has(self):
+        out = self.f.judge()
+        self.assertEqual(out["problems"], [])
+        self.assertEqual((out["passed"], out["decision"], out["touched_areas"]), (True, "allow", ["invoices"]))
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [], "added_owners": {NEW: "invoices"}})
+
+    def test_the_area_that_takes_the_new_file_is_touched_and_needs_its_own_record(self):
+        self.f.head_areas = owning(self.f.areas, "clients", "src/billing/**")
+        out = self.f.judge()
+        self.assertEqual(out["touched_areas"], ["invoices", "clients"])
+        self.assertEqual([(p["kind"], p["area"]) for p in out["problems"]], [("no-record", "clients")])
+
+    def test_a_new_exemption_at_the_head_owns_nothing(self):
+        self.f.head_areas = json.loads(json.dumps(self.f.areas))
+        self.f.head_areas["exempt"].append({"glob": "src/billing/**", "why": "nothing to check"})
+        said = self.unowned(self.f.judge())
+        self.assertIn(NEW, said)
+        self.assertIn("an exemption this pull request adds", said)
+
+    def test_an_exemption_whose_pattern_the_head_changed_owns_nothing(self):
+        self.f.head_areas = json.loads(json.dumps(self.f.areas))
+        self.f.head_areas["exempt"][0]["glob"] = "src/billing/**"
+        self.assertIn("an exemption this pull request adds", self.unowned(self.f.judge()))
+
+    def test_a_new_area_at_the_head_owns_nothing(self):
+        self.f.head_areas = json.loads(json.dumps(self.f.areas))
+        self.f.head_areas["areas"].append({"name": "billing", "guide": ".claude/verification/guides/billing.md",
+                                           "owns": ["src/billing/**"]})
+        out = self.f.judge()
+        self.assertIn("the area billing, which this pull request adds", self.unowned(out))
+        self.assertEqual(out["touched_areas"], ["invoices"])
+
+    def test_a_file_the_base_already_holds_is_never_owned_by_the_head(self):
+        for status in ("modified", "renamed", "changed", "copied", "removed", "unchanged", None):
+            with self.subTest(status=status):
+                self.f.files[2] = dict({"filename": NEW}, **({"status": status} if status else {}))
+                out = self.f.judge()
+                self.assertIn(NEW, self.unowned(out))
+                self.assertEqual(out["ownership"]["added_owners"], {})
+
+    def test_the_old_path_of_a_rename_is_never_owned_by_the_head(self):
+        self.f.files[2] = {"filename": "src/invoices/moved.ts", "previous_filename": NEW, "status": "renamed"}
+        self.assertIn(NEW, self.unowned(self.f.judge()))
+
+    def test_a_head_that_does_not_read_or_validate_judges_by_the_base_alone(self):
+        for head, why in (("{not json", "areas-not-json"), (json.dumps({"schema": "verification-areas/1"}), "areas-missing-key"),
+                          ("fail", "HTTP 502")):
+            with self.subTest(head=head):
+                self.f.head_areas = head
+                if head == "fail" and os.path.exists(os.path.join(self.f.dir, "areas.head.json")):
+                    os.remove(os.path.join(self.f.dir, "areas.head.json"))
+                said = self.unowned(self.f.judge())
+                self.assertIn(NEW, said)
+                self.assertIn(why, said)
+                self.assertIn("judged alone", said)
+
+    def test_with_no_copy_of_the_head_in_the_bundle_the_base_judges_alone(self):
+        self.f.head_areas = None
+        self.assertIn(NEW, self.unowned(self.f.judge()))
+
+    def test_a_pattern_the_head_adds_changes_nothing_for_a_file_the_base_holds(self):
+        self.f.files.append({"filename": "src/billing/old.ts", "status": "modified"})
+        self.f.view["changedFiles"] = 4
+        out = self.f.judge()
+        said = self.unowned(out)
+        self.assertIn("src/billing/old.ts", said)
+        self.assertNotIn(NEW, said)
+        self.assertEqual(out["ownership"]["unowned"], ["src/billing/old.ts"])
+
+    def test_a_pattern_the_head_adds_never_takes_or_splits_a_file_the_base_gives_an_area(self):
+        self.f.head_areas = owning(self.f.areas, "invoices", "src/**")
+        self.f.files = [{"filename": "src/invoices/list.ts", "status": "modified"}, AREAS_FILE,
+                        {"filename": "src/clients/list.ts", "status": "modified"},
+                        {"filename": "src/clients/new.ts", "status": "added"}]
+        self.f.view["changedFiles"] = 4
+        out = self.f.judge()
+        self.assertEqual([(p["kind"], p["area"]) for p in out["problems"]], [("no-record", "clients")])
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [], "added_owners": {}})
+
+    def test_two_areas_claiming_the_new_file_at_the_head_is_ambiguous(self):
+        self.f.head_areas = owning(self.f.head_areas, "clients", "src/billing/*.ts")
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["ambiguous-file"])
+        said = out["problems"][0]["message"]
+        self.assertIn(NEW, said)
+        self.assertIn("this pull request's own", said)
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [NEW], "added_owners": {}})
+
+    def test_a_new_file_the_head_gives_an_area_and_also_exempts_is_ambiguous(self):
+        self.f.head_areas["exempt"].append({"glob": "src/billing/**", "why": "nothing to check"})
+        self.assertEqual(kinds(self.f.judge()), ["ambiguous-file"])
+
+    def test_an_older_record_does_not_outlive_a_file_added_to_its_area_since(self):
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD))]
+        self.f.receipt(RID_OLD, OLD)
+        self.f.compares = {OLD: {"status": "ahead", "files": [{"filename": NEW}]}}
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["stale-record"])
+        self.assertIn(NEW, out["text"])
+
+    def test_a_new_file_whose_name_reads_as_a_wildcard_is_not_taken(self):
+        self.f.files[2] = {"filename": "src/billing/a*b.ts", "status": "added"}
+        self.assertIn("src/billing/a*b.ts", self.unowned(self.f.judge()))
+
+    def test_a_new_file_with_no_owner_is_told_it_may_take_one_in_this_pull_request(self):
+        self.f.head_areas = self.f.areas
+        said = self.unowned(self.f.judge())
+        self.assertIn("in this pull request", said)
+        self.assertIn("merge_check.py need --repo acme/widget --pr 7", said)
+        self.assertNotIn("pull request of its own", said)
+
+    def test_a_file_the_base_holds_with_no_owner_is_still_sent_to_a_pull_request_of_its_own(self):
+        self.f.files[2] = {"filename": NEW, "status": "modified"}
+        said = self.unowned(self.f.judge())
+        self.assertIn("in a pull request of its own", said)
+        self.assertNotIn("merge_check.py need", said)
+
+
 class Cli(unittest.TestCase):
     def test_the_verdict_command_prints_json(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3311,6 +3472,10 @@ class Need(unittest.TestCase):
         self.guides = {"invoices": GUIDE, "clients": GUIDE.replace("Invoices", "Clients")}
         self.unanswered = {}
         self.compares = {}  # GitHub's compare of a commit with the head, by that commit
+        self.head_areas = None  # the pull request's own areas.json at its head; None for a 404
+        # Every file the base commit holds, as GitHub's recursive tree lists them (#5263).
+        self.tree = ["src/invoices/list.ts", "src/clients/page.ts", "docs/readme.md", v.AREAS_PATH]
+        self.truncated = False
         self.calls = []
 
     def tearDown(self):
@@ -3336,6 +3501,15 @@ class Need(unittest.TestCase):
             if self.areas is None:
                 return 1, "", "gh: Not Found (HTTP 404)"
             return 0, json.dumps(self.areas), ""
+        if url == "repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, HEAD):
+            if self.head_areas is None:
+                return 1, "", "gh: Not Found (HTTP 404)"
+            return 0, self.head_areas if isinstance(self.head_areas, str) else json.dumps(self.head_areas), ""
+        if url == "repos/%s/git/trees/%s?recursive=1" % (SLUG, BASE):
+            folders = sorted({p.rsplit("/", i)[0] for p in self.tree for i in range(1, p.count("/") + 1)})
+            return 0, json.dumps({"sha": BASE, "truncated": self.truncated,
+                                  "tree": [{"path": d, "type": "tree"} for d in folders] +
+                                          [{"path": p, "type": "blob"} for p in self.tree]}), ""
         if url == "repos/%s/pulls/7/files?per_page=100" % SLUG:
             return 0, json.dumps(self.files[:1]) + json.dumps(self.files[1:]), ""
         if url == "repos/%s/issues/7/comments?per_page=100" % SLUG:
@@ -3460,6 +3634,189 @@ class Need(unittest.TestCase):
         self.assertEqual((out["decision"], out["run_areas"]), ("run", ["invoices"]))
         self.assertIn("refuses", out["say"])
 
+    # The tests from here to the model check area: a file the pull request adds takes its owner
+    # in the same change, and need() names the area and the pattern (claude-config#5263).
+
+    def lib(self, *new, status="added"):
+        """A project whose src/lib is shared out: invoices owns two of its files and clients one.
+        The pull request changes `new` and nothing else."""
+        self.areas = areas_doc(mode="warn", exempt=RULES_EXEMPT + [{"glob": "src/gen/*.snap", "why": "generated"}])
+        self.areas["areas"][0]["owns"] += ["src/lib/money/**"]
+        self.areas["areas"][1]["owns"] += ["src/lib/people.ts"]
+        self.tree = ["src/invoices/list.ts", "src/invoices/total.ts", "src/clients/page.ts", "src/lib/money/round.ts",
+                     "src/lib/money/sum.ts", "src/lib/people.ts", "src/lib/readme.txt", "src/misc/readme.txt",
+                     "src/gen/a.snap", "docs/notes.md", "tools/old/run.sh", v.AREAS_PATH]
+        self.files = [{"filename": p, "status": status} for p in new]
+
+    def hints(self):
+        out = self.need()
+        self.assertEqual(sorted(p for h in out["owner_hints"] for p in h["files"]), sorted(out["unowned"]))
+        return out, out["owner_hints"]
+
+    def test_the_head_areas_file_is_read_only_for_a_pull_request_that_changes_it(self):
+        self.need()
+        self.assertFalse([c for c in self.calls if any(a.endswith("?ref=" + HEAD) for a in c)], self.calls)
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        self.head_areas = owning(self.areas, "clients", "src/billing/**")
+        self.calls = []
+        self.need()
+        reads = [a for c in self.calls for a in c if a.endswith("?ref=" + HEAD)]
+        self.assertEqual(reads, ["repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, HEAD)])
+
+    def test_a_new_file_owned_at_the_head_by_an_area_the_base_has_runs_that_area(self):
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        self.head_areas = owning(self.areas, "clients", "src/billing/**")
+        out = self.need()
+        self.assertEqual((out["decision"], out["unowned"], out["run_areas"], out["owner_hints"]), ("run", [], ["clients"], []))
+        self.assertEqual(out["added_owners"], {NEW: "clients"})
+
+    def test_a_head_areas_file_that_cannot_be_read_leaves_the_base_to_judge_and_still_answers(self):
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        for head, unanswered in (("{not json", {}), (None, {}), ({}, {"?ref=" + HEAD: "gh: Server Error (HTTP 502)"})):
+            with self.subTest(head=head, unanswered=unanswered):
+                self.head_areas, self.unanswered = head, unanswered
+                out = self.need()
+                self.assertEqual((out["decision"], out["unowned"], out["added_owners"]), ("unverified", [NEW], {}))
+
+    def test_the_files_at_the_base_are_listed_only_when_a_file_has_no_owner(self):
+        self.need()
+        self.assertFalse([c for c in self.calls if any("git/trees" in a for a in c)], self.calls)
+        self.lib("src/lib/newthing/a.ts")
+        self.calls = []
+        self.need()
+        trees = [a for c in self.calls for a in c if "git/trees" in a]
+        self.assertEqual(trees, ["repos/%s/git/trees/%s?recursive=1" % (SLUG, BASE)])
+
+    def test_a_new_folder_is_given_to_the_area_owning_the_most_files_beside_it(self):
+        self.lib("src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts")
+        out, hints = self.hints()
+        self.assertEqual(hints, [{"files": ["src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts"], "area": "invoices",
+                                  "pattern": "src/lib/newthing/**", "same_pull_request": True, "majority": True,
+                                  "reason": "invoices owns 2 of the 3 files an area owns under src/lib"}])
+        self.assertIn('add "src/lib/newthing/**" to the owns of area invoices', out["say"])
+        self.assertIn("in this pull request", out["say"])
+        self.assertNotIn("pull request of its own", out["say"])
+
+    def test_the_owner_named_is_one_the_merge_check_then_accepts(self):
+        self.lib("src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts")
+        hint = self.hints()[1][0]
+        self.head_areas = owning(self.areas, hint["area"], hint["pattern"])
+        self.files.append(AREAS_FILE)
+        out = self.need()
+        self.assertEqual((out["unowned"], out["owner_hints"], out["run_areas"]), ([], [], ["invoices"]))
+        self.assertEqual(sorted(out["added_owners"]), ["src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts"])
+
+    def test_the_leading_area_of_a_shared_folder_is_named_as_under_half_and_to_be_checked(self):
+        # Measured on one real project: a new folder left unowned sat in a folder several areas
+        # share, where the leading area owned 40% and 42% of the files. Most is not a majority.
+        self.lib("src/lib/newthing/a.ts")
+        self.areas["areas"].append({"name": "reports", "guide": ".claude/verification/guides/reports.md",
+                                    "owns": ["src/lib/chart.ts"]})
+        self.tree.append("src/lib/chart.ts")
+        out, hints = self.hints()
+        self.assertEqual((hints[0]["area"], hints[0]["pattern"], hints[0]["majority"]),
+                         ("invoices", "src/lib/newthing/**", False))
+        self.assertEqual(hints[0]["reason"], "invoices owns 2 of the 4 files an area owns under src/lib")
+        self.assertIn("no more than half", out["say"])
+        self.assertIn("check that against what the files do", out["say"])
+        self.assertNotIn('add "src/lib/newthing/**" to the owns of area invoices', out["say"])
+
+    def test_a_hint_that_names_no_area_has_no_majority_to_report(self):
+        self.lib("scripts/b.sh")
+        self.assertIsNone(self.hints()[1][0]["majority"])
+
+    def test_a_tie_between_areas_names_no_area_and_looks_no_higher(self):
+        self.lib("src/lib/newthing/a.ts")
+        self.tree.remove("src/lib/money/sum.ts")  # one file each under src/lib; invoices leads under src
+        out, hints = self.hints()
+        self.assertEqual((hints[0]["area"], hints[0]["pattern"]), (None, "src/lib/newthing/**"))
+        self.assertEqual(hints[0]["reason"], "clients and invoices each own 1 of the files an area owns under src/lib, a tie")
+        self.assertIn("no area could be placed", out["say"])
+        self.assertNotIn("owns of area", out["say"])
+
+    def test_a_folder_with_nothing_owned_beside_it_looks_to_the_folder_above(self):
+        self.lib("src/misc/gen/a.ts")
+        hint = self.hints()[1][0]
+        self.assertEqual((hint["area"], hint["pattern"]), ("invoices", "src/misc/gen/**"))
+        self.assertEqual(hint["reason"], "invoices owns 4 of the 6 files an area owns under src")
+
+    def test_exempt_files_beside_it_place_no_area(self):
+        self.lib("src/gen/new.ts")
+        hint = self.hints()[1][0]
+        self.assertEqual((hint["area"], hint["pattern"]), ("invoices", "src/gen/new.ts"))
+        self.assertIn("under src", hint["reason"])
+
+    def test_nothing_owned_in_any_folder_above_names_no_area(self):
+        self.lib("tools/old/new/a.sh", "scripts/b.sh", "c.sh")
+        out, hints = self.hints()
+        self.assertEqual([(h["files"], h["area"], h["pattern"]) for h in hints],
+                         [(["tools/old/new/a.sh"], None, "tools/old/new/**"), (["scripts/b.sh"], None, "scripts/**"),
+                          (["c.sh"], None, "c.sh")])
+        self.assertEqual(hints[0]["reason"], "no area owns a file under tools/old or under a folder above it")
+        for h in hints[1:]:
+            self.assertEqual(h["reason"], "it sits at the top of the repository, where no folder says which area it"
+                                          " belongs with")
+        self.assertNotIn("owns of area", out["say"])
+
+    def test_a_new_file_in_a_folder_the_base_holds_is_named_by_its_own_path(self):
+        self.lib("src/lib/extra.ts")
+        hint = self.hints()[1][0]
+        self.assertEqual((hint["area"], hint["pattern"], hint["same_pull_request"]), ("invoices", "src/lib/extra.ts", True))
+
+    def test_a_new_folder_holding_a_file_the_base_already_buckets_is_named_file_by_file(self):
+        # A pattern for the whole folder would give the exempt file a second bucket once merged.
+        self.lib("src/lib/newthing/a.ts", "src/lib/newthing/README.md")
+        self.areas["exempt"].append({"glob": "**/*.md", "why": "notes"})
+        out, hints = self.hints()
+        self.assertEqual(out["unowned"], ["src/lib/newthing/a.ts"])
+        self.assertEqual([(h["files"], h["area"], h["pattern"]) for h in hints],
+                         [(["src/lib/newthing/a.ts"], "invoices", "src/lib/newthing/a.ts")])
+
+    def test_a_file_the_base_holds_is_sent_to_a_pull_request_of_its_own_with_the_nearest_fit(self):
+        self.lib("src/lib/readme.txt", status="modified")
+        out, hints = self.hints()
+        self.assertEqual(hints, [{"files": ["src/lib/readme.txt"], "area": "invoices", "pattern": "src/lib/readme.txt",
+                                  "same_pull_request": False, "majority": True,
+                                  "reason": "invoices owns 2 of the 3 files an area owns under src/lib"}])
+        self.assertIn("in a pull request of its own", out["say"])
+        self.assertNotIn("in this pull request", out["say"])
+
+    def test_new_and_held_files_in_one_folder_are_told_apart(self):
+        self.lib("src/lib/extra.ts")
+        self.files.append({"filename": "src/lib/readme.txt", "status": "modified"})
+        hints = self.hints()[1]
+        self.assertEqual([(h["files"], h["same_pull_request"]) for h in hints],
+                         [(["src/lib/extra.ts"], True), (["src/lib/readme.txt"], False)])
+
+    def test_a_path_no_pattern_can_name_gets_no_pattern(self):
+        self.lib("src/lib/a[1].ts", "src/lib/what?.ts")
+        for h in self.hints()[1]:
+            self.assertEqual((h["area"], h["pattern"]), (None, None), h)
+            self.assertIn("cannot be written as a pattern", h["reason"])
+
+    def test_files_at_the_base_that_cannot_be_listed_name_no_area_and_say_why(self):
+        self.lib("src/lib/newthing/a.ts")
+        cases = (({"git/trees": "gh: Server Error (HTTP 502)"}, False, "HTTP 502"), ({}, True, "cut its list"))
+        for unanswered, truncated, why in cases:
+            with self.subTest(why=why):
+                self.unanswered, self.truncated = unanswered, truncated
+                out, hints = self.hints()
+                self.assertEqual((hints[0]["area"], hints[0]["pattern"], hints[0]["same_pull_request"]), (None, None, True))
+                self.assertIn(why, hints[0]["reason"])
+                self.assertEqual(out["decision"], "unverified")
+                self.assertIn("an owner for src/lib/newthing/a.ts", out["say"])
+                self.assertIn(why, out["say"])
+
+    def test_a_file_two_buckets_claim_gets_no_hint(self):
+        self.lib("src/lib/people.ts", status="modified")
+        self.areas["areas"][0]["owns"] += ["src/lib/*.ts"]
+        out = self.need()
+        self.assertEqual((out["ambiguous"], out["unowned"], out["owner_hints"]), (["src/lib/people.ts"], [], []))
+        self.assertIn("one owner for src/lib/people.ts", out["say"])
+
     def test_a_model_check_area_is_named_and_never_run(self):
         self.guides["invoices"] = MODEL_GUIDE
         out = self.need()
@@ -3524,6 +3881,18 @@ class Need(unittest.TestCase):
         with open(os.path.join(skills, "next-issue", "SKILL.md")) as f:
             merge_row = next(l for l in f if l.startswith("1. **merge**"))
         self.assertTrue("merge_check.py need" in merge_row, "section 3's merge command does not ask need first")
+
+    def test_the_skill_names_the_keys_a_session_adds_an_owner_from(self):
+        self.lib("src/lib/newthing/a.ts")
+        out = self.need()
+        with open(os.path.join(os.path.dirname(HERE), "SKILL.md")) as f:
+            text = f.read()
+        for key in ("owner_hints", "added_owners"):
+            self.assertIn(key, out)
+            self.assertTrue("`%s`" % key in text, "SKILL.md does not name %s" % key)
+        for key in ("files", "area", "pattern", "reason", "same_pull_request", "majority"):
+            self.assertIn(key, out["owner_hints"][0])
+            self.assertTrue("`%s`" % key in text, "SKILL.md does not name a hint's %s" % key)
 
     def test_cli_prints_the_answer_through_gh(self):
         self.post(record())

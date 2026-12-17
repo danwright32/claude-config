@@ -372,6 +372,23 @@ check is a pull request of its own saying why. When code moves, its area's `owns
 with it in the same pull request, proved again with `bucket`. When a runner is fooled, the trap
 goes under Known traps.
 
+A pull request that adds files adds their owner in the same pull request (claude-config#5263): a
+pattern in the `owns` of an area the base branch already has. `merge_check.py need` names it under
+`owner_hints`, each with the `files`, the `area` and the exact `pattern` to add (the new folder
+and everything under it, or the file's own path where its folder is not new), worked out from
+which area owns the most files in the nearest folder above. Add that pattern to that area in
+`.claude/verification/areas.json`, commit it to the pull request, and ask `need` again: the area is
+then one the pull request touches, so it is run like any other. A hint whose `majority` is false
+names the area with the most files beside the new ones, but no more than half of them: a folder
+several areas share, where the lead says little. Check that area against what the files do before
+adding the pattern to it, and add it to another area the base has where that fits better. Where a
+hint names no area (no area owns a file in a folder above, or two are tied; `reason` says which),
+choose the area by what the files do, and never settle it by exempting them.
+
+The merge check accepts an owner this way only for a file the pull request itself adds. A new
+area, an exemption, and an owner for a file the base branch already holds (`same_pull_request`
+false) judge nothing until they merge, so each of those is still a pull request of its own first.
+
 ## RUN
 
 Before a pull request in an opted in project merges. One run covers every area the PR touches and
@@ -383,7 +400,10 @@ The main session:
    `git -C <checkout> show origin/<base>:.claude/verification/areas.json > <scratch>/areas.json`.
 2. Find the touched areas: `gh pr diff <n> --name-only | python3 ~/.claude/skills/verification-guides/scripts/verification.py bucket <scratch>/areas.json`.
    An unowned or ambiguous file is covered by no run: run the areas that are owned, and fix the
-   ownership rules (MAINTAIN), which block mode needs before the pull request merges.
+   ownership rules (MAINTAIN), which block mode needs before the pull request merges. A file the
+   pull request adds and gives an owner itself (MAINTAIN) is in no bucket of the base copy:
+   `merge_check.py need` lists it under `added_owners` and counts its area in `run_areas`, so run
+   that area too.
 3. Read the head and base SHAs (`gh pr view <n> --json headRefOid,baseRefOid`) and make a nonce
    (`verification.py nonce`). Dispatch the runner from the MAIN session, never from a subagent: the
    runner proves its agent id from its own transcript, by the nonce in its brief.
@@ -534,14 +554,20 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
   the runner's record is posted and its failing checks have been acted on as step 4 says. Until a
   run is attempted there the merge check refuses the merge, in `mode: warn` too.
 - `unverified`: no run is needed or can help, but something no run mends is owed, which `say`
-  names: an owner for a changed file no area owns (MAINTAIN, in a pull request of its own), a
-  model check area's Model check guides steps, or a guide missing on the base. In `mode: warn` the
-  merge goes ahead unverified there and the merge check records it; in `mode: block` the merge
-  check refuses it until that is done.
+  names: an owner for a changed file no area owns, a model check area's Model check guides steps,
+  or a guide missing on the base. In `mode: warn` the merge goes ahead unverified there and the
+  merge check records it; in `mode: block` the merge check refuses it until that is done.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
-the file named in `say` as owed. Any exit but 0 is no answer, never "no run needed": 4 is a read
-GitHub did not answer, a list of files GitHub cut short, or an areas.json that does not read, 2 is
+the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the
+exact pattern to add, and whether this pull request can carry it. Before merging, add the owner of
+every file the pull request itself adds to this pull request, as MAINTAIN says, and ask `need`
+again, which then counts the file's area: one pull request, where waiting for an owner to merge
+first would take two. A hint with `same_pull_request` false is a file the base branch already
+holds, whose owner is a pull request of its own.
+
+Any exit but 0 is no answer, never "no run needed": 4 is a read GitHub did not answer, a list of
+files GitHub cut short, or an areas.json that does not read, 2 is
 a command written wrongly, and any other is the tool failing. Do not merge on any of them: ask
 again, and say the line to Dan if it fails again. One run at a time per project, so pull requests
 waiting on runs merge one after another.
@@ -655,9 +681,17 @@ the pstack plugin (MIT license), first tried on 2026-11-22 (#3471). No text of i
 pull request's BASE commit holds `.claude/verification/areas.json`, through
 [scripts/merge_check.py](scripts/merge_check.py), which reads everything through
 `verification.py`. It reads areas.json and the guides from the base commit, so a pull request
-cannot change what judges it: a new file needs an owner merged first, and a guide the pull request
-edits counts only once it has merged. A merge passes when every changed file lands in exactly one
-bucket and each touched area's newest record at the head (or at an earlier commit since which the
+cannot change what judges it: a file no bucket owns needs an owner merged first, and a guide the
+pull request edits counts only once it has merged. One narrow case reads the pull request's own
+areas.json, and only when the pull request changes that file (claude-config#5263): a file the
+pull request itself adds (status `added` in its list of files), which the base gives no bucket,
+is owned by an area the base already has when the head's areas.json puts the file in that area and
+in no other bucket. A new area and an exemption own nothing until they merge, a file the base
+already holds is judged by the base alone whatever pattern the head adds, and a head areas.json
+that cannot be read or does not validate leaves the base to judge alone.
+
+A merge passes when every changed file lands in exactly one bucket and each touched area's newest
+record at the head (or at an earlier commit since which the
 pull request's own patch leaves the area alone; a file the base branch alone changed, merged into
 the branch since, does not count, claude-config#3574, and a file the pull request changed at the
 run and no longer changes makes the record stale whichever area owns it, claude-config#3838)

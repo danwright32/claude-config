@@ -38,6 +38,8 @@ case "$*" in
   *"pr view"*) answer view.json ;;
   # The one GraphQL read of file modes (#3574). What was sent is kept, so a case can read it.
   "api graphql --input "*) cp "${@: -1}" "$FAKE/modes.ask" 2>/dev/null; answer modes.json ;;
+  # The pull request's own copy, read at its head only when its list of files names it (#5263).
+  *"contents/.claude/verification/areas.json?ref=1111111111111111111111111111111111111111"*) answer areas-head.json ;;
   *"contents/.claude/verification/areas.json"*) answer areas.json ;;
   *"contents/.claude/verification/guides/invoices.md"*) answer guide-invoices.md ;;
   *"contents/.claude/verification/guides/clients.md"*) answer guide-clients.md ;;
@@ -87,6 +89,15 @@ if spec.get("screens"):
     areas["areas"][0]["screens"] = [{"name": "list", "path": "/invoices", "seed": "demo"}]
     if spec.get("shots_mode"):
         areas["screenshots"] = {"mode": spec["shots_mode"]}
+if "head_owns" in spec or "head_exempt" in spec:
+    # The pull request changes areas.json (#5263): its head's copy adds these patterns to the owns
+    # of areas the base has, and these exemptions. The base exempts the rules themselves.
+    areas["exempt"].append({"glob": ".claude/**", "why": "the verification rules themselves"})
+    head_areas = json.loads(json.dumps(areas))
+    for a in head_areas["areas"]:
+        a["owns"] += spec.get("head_owns", {}).get(a["name"], [])
+    head_areas["exempt"] += [{"glob": g, "why": "nothing to check"} for g in spec.get("head_exempt", [])]
+    w(os.path.join(fake, "areas-head.json"), json.dumps(head_areas))
 if spec.get("areas") != "absent":
     w(os.path.join(fake, "areas.json"), spec.get("areas_text") or json.dumps(areas))
 w(os.path.join(fake, "guide-invoices.md"), GUIDE)
@@ -94,7 +105,10 @@ pr = spec.get("pr", 7)
 w(os.path.join(fake, "view.json"), json.dumps({
     "number": pr, "url": "https://github.com/acme/widget/pull/%d" % pr, "headRefOid": HEAD, "baseRefOid": BASE,
     "baseRefName": "main", "body": "Fixes it.", "changedFiles": len(spec.get("files", ["src/invoices/list.ts"]))}))
-w(os.path.join(fake, "files.json"), json.dumps([{"filename": f} for f in spec.get("files", ["src/invoices/list.ts"])]))
+# A file named under "added" is one the pull request itself adds, as GitHub's list marks it.
+w(os.path.join(fake, "files.json"), json.dumps([
+    dict({"filename": f}, **({"status": "added"} if f in spec.get("added", []) else {}))
+    for f in spec.get("files", ["src/invoices/list.ts"])]))
 sha = OLD if spec.get("older") else HEAD
 rid = "20261022T230000Z-%s-a1b2c3" % sha[:7]
 rec = {"schema": "verification-run/1", "area": "invoices", "head_sha": sha, "receipt_id": rid,

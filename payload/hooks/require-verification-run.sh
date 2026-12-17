@@ -16,7 +16,9 @@
 # BASE, NOT HEAD. areas.json (the ownership rules, which are the areas command, #1528) and every
 # guide are read from the base commit GitHub reports for the pull request, so a pull request cannot
 # edit what judges it: a record run against a guide the pull request changed does not count, and a
-# new file no area owns needs an owner merged first.
+# file no area owns needs an owner merged first. One narrow case reads the head (claude-config#5263):
+# a file the pull request itself adds may be owned by a pattern its own areas.json adds to an area
+# the base already has, never by a new area or an exemption.
 #
 # WHAT PASSES. Every changed file lands in exactly one bucket, and each touched area's newest record
 # at the head (or at an earlier commit since which this pull request's own patch leaves the area
@@ -313,6 +315,14 @@ keep_or_fail(){  # $1 = the answer file, $2 = vr_get's return code
 }
 vr_get "$WORK/files.json" "this pull request's changed files" --paginate "repos/$api_slug/pulls/$number/files?per_page=100"
 keep_or_fail "$WORK/files.json" "$?"
+# A pull request that changes areas.json may name the owner of a file it adds (claude-config#5263),
+# so its own copy is read too, at the head, and only then. The judge takes one thing from it, and a
+# read that fails leaves areas.head.err, on which the base judges alone.
+if [[ "$head" =~ ^[0-9a-f]{40}$ ]] && [ -f "$WORK/files.json" ] \
+   && jq -e -s --arg p "$AREAS_PATH" 'any(.[][]?; .filename? == $p)' "$WORK/files.json" >/dev/null 2>&1; then
+  vr_get "$WORK/areas.head.json" "$AREAS_PATH at the head commit $head" -H "$RAW" "repos/$api_slug/contents/$AREAS_PATH?ref=$head"
+  keep_or_fail "$WORK/areas.head.json" "$?"
+fi
 vr_get "$WORK/comments.json" "this pull request's comments" --paginate "repos/$api_slug/issues/$number/comments?per_page=100"
 keep_or_fail "$WORK/comments.json" "$?"
 
