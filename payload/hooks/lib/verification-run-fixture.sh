@@ -40,11 +40,12 @@ case "$*" in
   # call's words are kept as one JSON line in modes.calls, so a case can read what was sent, and
   # each is answered with the mode modes.map.json gives each commit it names, for each path it names.
   "api graphql "*)
-    python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@" >> "$FAKE/modes.calls"
+    python3 -c 'import json, sys; sys.stdout.reconfigure(errors="replace"); print(json.dumps(sys.argv[1:]))' "$@" >> "$FAKE/modes.calls"
     [ -f "$FAKE/modes.json.fail" ] && { cat "$FAKE/modes.json.fail" >&2; exit 1; }
     exec python3 -c '
 import json, sys
-args, table = sys.argv[2:], json.load(open(sys.argv[1], encoding="utf-8"))
+sys.stdout.reconfigure(errors="replace")
+args, table = sys.argv[2:], json.load(open(sys.argv[1], encoding="utf-8", errors="replace"))
 words = dict(args[i + 1].split("=", 1) for i in range(len(args) - 1) if args[i] == "-f")
 paths = [words["p%d" % j] for j in range(len(words)) if "p%d" % j in words]
 print(json.dumps({"data": {"repository": {k: dict({"oid": c}, **{"f%d" % j: {"path": p, "mode": table[c], "type": "blob"}
