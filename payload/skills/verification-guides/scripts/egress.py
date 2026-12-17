@@ -12,8 +12,9 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
   * serve and the drive helper run under `sandbox-exec` with a profile that ALLOWS every outbound
     connection but asks the kernel to REPORT each one whose remote is not localhost, tagged with
     this run's id. A sandbox is inherited by every descendant whatever its process group or
-    session, so a child that daemonizes is still seen. Serve's profile blocks nothing: the app
-    behaves as it would anywhere else.
+    session, so a child that daemonizes is still seen. Serve's profile refuses no connection, and
+    no write but one into the monitor's own ledger (below): the app behaves as it would anywhere
+    else.
   * ONE kind of connection is refused, in the profile of drive calls only (claude-config#3319,
     Dan's decision of 2026-11-24): a UDP connect to port 443 on any address but this machine's
     loopback, by a process whose executable file is named chrome-headless-shell, the helper
@@ -82,7 +83,7 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     then 3 more about 8 seconds on. Programs signed by Apple were never withheld; refusals still
     held). So a serve that connects out a few times a minute can go wholly unreported. The monitor cannot
     see a report that was never written, so it asks for reports of its own and counts them:
-      a. the BEAT PROGRAM, an ad hoc signed copy of /bin/bash made in the receipt folder (cp, then
+      a. the BEAT PROGRAM, an ad hoc signed copy of /bin/bash made in the run's own folder (cp, then
         codesign, no compiler) and checked to be ad hoc signed, since only a program not signed by
         Apple is withheld. It makes one test connection (the canary's kind: a UDP connect that
         sends no packet, to 198.51.100.1, under a tag of its own, on a port that names it) before
@@ -119,6 +120,32 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     made while this run measured and never reported makes this run `unmeasured`, and so does a
     line of the ledger that cannot be written or read. A report still outstanding there is waited
     for no longer than SETTLE_S after it was asked for.
+  * A line in the ledger excuses a connection, so nothing that runs under a run's profiles may
+    write one (claude-config#5267). Every profile refuses file writes under the ledger's folder,
+    named by its real path, and to each name on the way to it, so the folder above cannot be
+    renamed away and a symlink put where it was (ledger_rule). The monitor and the drive
+    harness, which write the ledger, run under no profile. Measured on macOS 27.2: every way a
+    file there can be changed is refused, what is beside the folder is written as under no
+    sandbox, and no route's report changed under any profile. A program that serve has launchd
+    start runs under no profile either, and nothing here keeps it out of the folder.
+  * What the harness runs and believes is kept out of serve's reach the same way
+    (claude-config#5267). The receipt folder is serve's and the drive helper's to write in: the
+    worktree is under it and a helper keeps its files there. So every profile, the beat program
+    (whose printed pid the harness writes to the ledger) and the monitor's word of what a drive
+    call runs under are kept in a folder of the run's own inside the ledger's (run_folder), and
+    `drive` takes its sandbox and its ledger from that word and never from the receipt
+    (drive_wrap). A receipt that names a sandbox the run's own folder does not is refused, not
+    believed. The harness itself writes by name in the receipt folder, where serve can leave a
+    symlink under any of those names and chooses much of what a rewritten receipt holds. So
+    every file kept in the run's own folder is closed to writes once written (write_kept, and
+    the beat program once signed), and the receipt is never written through a symlink
+    (run_session.update_receipt). Measured on macOS 27.2 under each profile: every way to change
+    a file there, to put another in its place or to move a folder above it is refused, and a
+    whole run in which serve replaces the program and profile beside the receipt, leaves such a
+    symlink where the receipt is written and has its drive helper rewrite the receipt still
+    makes its test connections by its own program and runs the next drive call under the
+    profile of drive calls. Only a monitor that could not start leaves no word, and then serve
+    runs under no profile and the run is `unmeasured` already.
   * The kernel's own connection log is read too, by the same stream (claude-config#5236; the notes
     above KERNEL_SAYS hold what was measured). It logs the socket connects a process makes off
     this machine, whoever signed the program, but not a request NSURLSession makes, which left no
@@ -130,6 +157,26 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     every test connection in it, no line skipped by the kernel, every line read and tied to the
     run or ruled out. Where it was not whole the run is `unmeasured` as before, saying why the
     log could not stand in.
+    A line is ruled out as some other program's by a process alive under no sandbox, or by what
+    such a process started, where its line of parents leads to a process that was there before
+    the run. One that started during the run with launchd as its parent is the exception
+    (claude-config#5267): serve can have launchd start a program, which is then under no
+    sandbox, so its line is neither tied to the run nor ruled out and the log stands in for
+    nothing. The same holds for whatever such a program started in its turn, at any depth and
+    whether or not the program is still there, and for a process under no sandbox whose line of
+    parents cannot be followed back to one from before the run.
+    A UDP connect to the test connections' port by a child of a drive call's harness, while a
+    test connection of a drive call has not said its pid, may be that test connection or the
+    drive helper's own. Read going to any address but the test connections' it is judged as the
+    run's. Otherwise nobody judges it, and the run is `unmeasured` whatever was reported
+    (Kernel.unjudged).
+    The log stands in only where this Mac has no route for IPv6 beyond its own network, since
+    IPv6 through a gateway was never measured. The routing table is read when the reader
+    begins, after each test connection of the heartbeat and at the end (ipv6_routes_beyond), and
+    a route found at any one look, a table that could not be read or one in a shape never
+    measured stops the log standing in. What the log shows of the run is judged all the same.
+    No change may make a recorded run read cleaner: test_egress_replay.py replays the runs in
+    egress_replay_runs.json, each recorded with the verdict it read.
     Whole for the run is not enough by itself (claude-config#5274). The test connections come
     one a second, so a stream that lost lines only when many came at once would show every one
     of them and no skipped line. Whether it does is measured by hand, with
@@ -177,13 +224,16 @@ Env, for tests: VERIFICATION_EGRESS_SANDBOX (default /usr/bin/sandbox-exec) and
 VERIFICATION_EGRESS_LOG (default /usr/bin/log), the two tools a monitor cannot start without, and
 VERIFICATION_EGRESS_CODESIGN (default /usr/bin/codesign), which signs the beat program. And
 VERIFICATION_EGRESS_LEDGER (default ~/.claude-verification/egress-ledger), the ledger's folder: a
-test whose monitor makes no real connection sets it, so that no real run reads its lines.
+test whose monitor makes no real connection sets it, so that no real run reads its lines. It is
+also the folder every profile refuses writes to, so serve and a drive call can write nothing in
+a receipt folder or a project put inside it.
 """
 
 import collections
 import ctypes
 import ctypes.util
 import datetime
+import errno
 import ipaddress
 import json
 import os
@@ -212,7 +262,9 @@ BASH = "/bin/bash"  # signed by Apple: the attach canary runs it as it is, the b
 CODESIGN = "/usr/bin/codesign"
 CODESIGN_MAX_S = 30
 ATTACH_RETRY_S = 0.25  # how long one attach canary is waited for before another is fired
-ATTACH = "{ :; } 3<>/dev/udp/198.51.100.1/9"  # bash connects a UDP socket, which sends nothing, and closes it
+ATTACH_PORT = 9  # the port of a drive call's test connection, the attach canary's connect
+ATTACH_ADDRESS = "198.51.100.1"  # and where it goes: TEST-NET-2, reserved
+ATTACH = "{ :; } 3<>/dev/udp/%s/%d" % (ATTACH_ADDRESS, ATTACH_PORT)  # bash connects a UDP socket, which sends nothing, and closes it
 BEAT_EVERY_S = 1.0  # the heartbeat: one test connection about this often for the whole run
 BEAT_RUN_MAX_S = 10  # how long the beat program may take to answer for one test connection
 BEAT_STOP_S = 5  # how long the beat program may take to end once its input is closed
@@ -225,8 +277,11 @@ UNREPORTED_KEPT = 20  # how many unreported test connections a receipt lists; it
 # sent), close it, and answer with the port and whether the connect worked. It ends when its
 # input closes, so a supervisor that is killed leaves no beat program behind.
 BEAT_LOOP = 'while read -r n; do { :; } 3<>"/dev/udp/198.51.100.1/$n"; echo "$n $?"; done'
-BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + 2 * SETTLE_S + BEAT_STOP_S  # SETTLE_S twice: its own reports, then the ledger's
-ATTACH_PORT = 9  # the port of a drive call's test connection, the attach canary's connect
+NETSTAT_MAX_S = 5  # how long one reading of this Mac's IPv6 routing table may take
+# How long a stopped heartbeat is waited for: one turn of it is a test connection and then a
+# reading of the IPv6 routes, and the stop can come at the start of one.
+BEAT_JOIN_S = BEAT_RUN_MAX_S + NETSTAT_MAX_S + 1
+BEAT_FINISH_S = BEAT_JOIN_S + BEAT_RUN_MAX_S + 2 * SETTLE_S + BEAT_STOP_S  # SETTLE_S twice: its own reports, then the ledger's
 # The attach canary by a program that says its pid first. bash runs both words itself, so the pid is the
 # one that connects. The kernel's connection log knows a connection by its pid alone, and a
 # program this short has often ended before anything could look it up.
@@ -336,11 +391,68 @@ class Unavailable(Exception):
 THIS_MACHINE = '(allow network-outbound (remote ip "localhost:*"))\n'
 
 
-def profile_text(tag):
-    """Serve's profile: every connection allowed, each one off this machine reported."""
+def ledger_folder():
+    """The folder of this Mac's ledger of test connections (see ledger_path)."""
+    return os.environ.get("VERIFICATION_EGRESS_LEDGER") or LEDGER_DIR
+
+
+LINKS_MAX = 40  # symlinks followed on the way to one folder before the way is called a loop
+
+
+def walked_to(path):
+    """Every name the kernel passes on its way to `path`, each as the kernel resolves it and the
+    root left out: the folders above it, each symlink on the way, and the names each symlink's
+    target is reached by. Raises OSError for symlinks that never end."""
+    names = []
+
+    def walk(parts, at, links):
+        for part in parts:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                at = os.path.dirname(at)
+                continue
+            at = os.path.join(at, part)
+            if at not in names:
+                names.append(at)
+            if os.path.islink(at):
+                if links >= LINKS_MAX:
+                    raise OSError(errno.ELOOP, "too many symlinks on the way to the ledger's folder", path)
+                target = os.readlink(at)
+                at = walk(target.split("/"), "/" if target.startswith("/") else os.path.dirname(at), links + 1)
+        return at
+    walk(os.path.abspath(path).split("/"), "/", 0)
+    return names
+
+
+def ledger_rule(folder=None):
+    """Refuse every write under the ledger's folder, and to each name on the way to it, by whatever
+    runs under the profile. A line in the ledger excuses a connection (claude-config#5267), and
+    the monitor and the drive harness, which write it, run under no profile.
+
+    A sandbox matches a path as the kernel resolved it, so the folder is named by its real path.
+    That rule alone leaves the folder above it free to be renamed away and a symlink put in its
+    place, through which a run's file is written all the same (measured, macOS 27.2). So each
+    name on the way is refused too, as a name and no more: it cannot be renamed, removed or
+    replaced, and a file or a folder made under it is made as under no sandbox (measured)."""
+    folder = os.path.abspath(folder or ledger_folder())
+    real = os.path.realpath(folder)
+
+    def quoted(name):
+        return name.replace("\\", "\\\\").replace('"', '\\"')
+    return ('(deny file-write* (subpath "%s"))\n' % quoted(real)
+            + "".join('(deny file-write* (literal "%s"))\n' % quoted(name) for name in walked_to(folder) if name != real))
+
+
+def profile_text(tag, ledger=None):
+    """Serve's profile: every connection allowed, each one off this machine reported, and no write
+    to the ledger's folder (`ledger`, or the one the environment names). The ledger's rules go
+    before every rule about connections, whose order decides what a compiled profile reports
+    (refusal_rule)."""
     return ("(version 1)\n"
             "(allow default)\n"
-            "(allow network-outbound (remote ip \"*:*\") (with report) (with message \"%s\"))\n" % tag
+            + ledger_rule(ledger)
+            + "(allow network-outbound (remote ip \"*:*\") (with report) (with message \"%s\"))\n" % tag
             + THIS_MACHINE)
 
 
@@ -362,7 +474,7 @@ def refusal_rule(path_regex, tag):
             % (who, REFUSED_PORT, tag, REFUSED, who, REFUSED_PORT))
 
 
-def drive_profile_text(tag):
+def drive_profile_text(tag, ledger=None):
     """The profile of drive calls: serve's, the one refusal, for the helper browser alone, and then
     serve's own line for this machine said again as the LAST rule.
 
@@ -373,20 +485,20 @@ def drive_profile_text(tag):
     With the line last this machine is left alone as under serve's profile, the refusal still
     refuses, and every other route off this machine is still reported. EgressTests in
     test_run_session.py pins both halves against a real sandbox."""
-    return refusing_profile_text(HELPER_BROWSER_PATH, tag)
+    return refusing_profile_text(HELPER_BROWSER_PATH, tag, ledger)
 
 
-def canary_profile_text(tag):
+def canary_profile_text(tag, ledger=None):
     """The refusal canary's profile: the profile of drive calls rule for rule, its last line included,
     with the refusal aimed at the canary itself. What a compiled profile does cannot be read off its
     text, so the canary that proves a refusal reaches the record is refused under the same rules in
     the same order as a drive call."""
-    return refusing_profile_text(ANY_PATH, tag)
+    return refusing_profile_text(ANY_PATH, tag, ledger)
 
 
-def refusing_profile_text(path_regex, tag):
+def refusing_profile_text(path_regex, tag, ledger=None):
     """Serve's profile, the refusal for the processes `path_regex` names, then this machine again."""
-    return profile_text(tag) + refusal_rule(path_regex, tag) + THIS_MACHINE
+    return profile_text(tag, ledger) + refusal_rule(path_regex, tag) + THIS_MACHINE
 
 
 # One round of canaries is three processes, each under a profile of its own shape and tag:
@@ -410,8 +522,9 @@ CANARY_UNSEEN = {"serve": "under serve's profile", "drive": "under the profile o
                  "refusal": "that the sandbox refused"}
 
 
-def beat_program_path(rdir):
-    return os.path.join(rdir, "egress-beat")
+def beat_program_path(folder):
+    """The run's beat program, in the run's own folder (run_folder)."""
+    return os.path.join(folder, "egress-beat")
 
 
 def exit_words(status):
@@ -419,15 +532,16 @@ def exit_words(status):
     return "exit %d" % status if status >= 0 else "killed by signal %d" % -status
 
 
-def remove_beat_program(rdir):
-    """Remove a run's beat program from its receipt folder. Returns why it could not, or None when it
-    is gone (or was never made). Also called for a run whose supervisor was killed (run_session.py)."""
+def remove_beat_program(folder):
+    """Remove a run's beat program from the run's own folder (run_folder). Returns why it could not,
+    or None when it is gone (or was never made). Also called for a run whose supervisor was killed
+    (run_session.py)."""
     try:
-        os.unlink(beat_program_path(rdir))
+        os.unlink(beat_program_path(folder))
     except FileNotFoundError:
         return None
     except OSError as e:
-        return "the beat program %s could not be removed: %s" % (beat_program_path(rdir), e)
+        return "the beat program %s could not be removed: %s" % (beat_program_path(folder), e)
     return None
 
 
@@ -448,7 +562,7 @@ def ledger_path(receipt_id):
     """Where a run's test connections are recorded for every run on this Mac to read. One folder a
     Mac whatever VERIFICATION_HOME says, because the limit they draw on is the kernel's.
     VERIFICATION_EGRESS_LEDGER moves it, for a test whose monitor makes no real connection."""
-    return os.path.join(os.environ.get("VERIFICATION_EGRESS_LEDGER") or LEDGER_DIR, receipt_id + ".jsonl")
+    return os.path.join(ledger_folder(), receipt_id + ".jsonl")
 
 
 def ledger_files(folder):
@@ -456,6 +570,67 @@ def ledger_files(folder):
     or removed. Raises OSError when the folder cannot be listed."""
     ids = sorted(n[:-len(".jsonl")] for n in os.listdir(folder) if n.endswith(".jsonl"))
     return [(rid, os.path.join(folder, rid + ".jsonl")) for rid in ids if v.RECEIPT_ID_RE.match(rid)]
+
+
+# -- a run's own folder (claude-config#5267) -------------------------------------------------------
+#
+# The receipt folder is serve's and the drive helper's to write in: the worktree is under it, and a
+# helper keeps its own files beside the receipt. So nothing the harness runs, hands the sandbox or
+# believes about a drive call is kept there. It is kept in a folder of the run's own inside the
+# ledger's, where every profile refuses every write (ledger_rule).
+RUN_FOLDER = ".run"  # what a run's own folder is called, after its receipt id
+DRIVE_WRAP = "drive.json"  # in it: what the run's drive calls run under, once its monitor is live
+
+
+def run_folder(receipt_id, ledger=None):
+    """A run's own folder: every profile the harness hands the sandbox, the beat program, and the
+    monitor's word of what a drive call runs under (drive_wrap). `ledger` is the run's file in the
+    ledger's folder, for a caller that holds it. Raises ValueError for anything but a receipt id:
+    files are run and removed by this name, so it must never lead out of the ledger's folder."""
+    if not isinstance(receipt_id, str) or not v.RECEIPT_ID_RE.match(receipt_id):
+        raise ValueError("%r is not a receipt id, so it names no run's own folder" % (receipt_id,))
+    return os.path.join(os.path.dirname(ledger) if ledger else ledger_folder(), receipt_id + RUN_FOLDER)
+
+
+def write_kept(path, text):
+    """Write a file of a run's own folder: whole, in place of any file of that name, and closed to
+    every later write. Serve cannot write there, but the harness can, and the harness writes by
+    name in the receipt folder, where serve can leave a symlink to this file and chooses much of
+    what is written. A write through such a symlink must fail, whichever write it is."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+    with os.fdopen(fd, "w", errors="replace") as f:
+        f.write(text)
+
+
+def run_folders(folder):
+    """Every run's own folder in the ledger's folder, as (receipt id, path). Raises OSError when the
+    folder cannot be listed."""
+    ids = sorted(n[:-len(RUN_FOLDER)] for n in os.listdir(folder) if n.endswith(RUN_FOLDER))
+    return [(rid, os.path.join(folder, rid + RUN_FOLDER)) for rid in ids if v.RECEIPT_ID_RE.match(rid)]
+
+
+def drive_wrap(receipt_id):
+    """What a run's monitor said its drive calls run under: {"sandbox": the command and profile a
+    drive call is run under, "ledger": the run's file in the ledger}. None when the monitor never
+    said, as one that never went live does not. Raises ValueError when what is there cannot be
+    read as that: no word means no sandbox to a caller, so nothing unreadable may pass for none."""
+    path = os.path.join(run_folder(receipt_id), DRIVE_WRAP)
+    try:
+        with open(path, errors="replace") as f:
+            said = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise ValueError("%s could not be read: %s: %s" % (path, type(e).__name__, e))
+    sandbox, ledger = (said.get("sandbox"), said.get("ledger")) if isinstance(said, dict) else (None, None)
+    if not (isinstance(sandbox, list) and len(sandbox) == 3 and all(isinstance(a, str) and a for a in sandbox)
+            and isinstance(ledger, str) and ledger):
+        raise ValueError("%s does not say what a drive call runs under: %r" % (path, said))
+    return {"sandbox": sandbox, "ledger": ledger}
 
 
 def ledger_write(path, key, event, why=None, now=time.time, pid=None):
@@ -497,27 +672,28 @@ def ledger_read(path):
     return out
 
 
-def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run):
+def drive_beat(receipt_id, ledger, sandbox, call, side, run=subprocess.run):
     """One test connection beside drive call `call`, `side` being `before` or `after` it, made by the
-    run's beat program under a profile tagged for this connection alone. The drive helper runs in a
+    run's beat program under a profile tagged for this connection alone. Both are in the run's own
+    folder, since the pid this program prints is written to the ledger. The drive helper runs in a
     process the monitor's heartbeat knows nothing of, so its connections could all fall between two
     beats; these two close that stretch from both ends. It is written to the ledger BEFORE it is
     made, and again as unmade or failed, with the reason, when it could not be: the monitor reads both there,
     and marks the report when it arrives. Returns why it could not be made or recorded, or None."""
     key = "drive-%s-%s" % (call, side)
-    profile = os.path.join(rdir, "egress-%s.sb" % key)
+    folder = run_folder(receipt_id, ledger)
+    profile = os.path.join(folder, "egress-%s.sb" % key)
     try:
         ledger_write(ledger, key, "fired")
     except OSError as e:
         return "%s could not be written: %s" % (ledger, e)
     # Only a program that never ran is `unmade`. One that ran and exited badly, or was cut off, may
     # have connected, and every other run on the Mac must count it unless its report arrives.
-    why, ended, program, said = None, "failed", beat_program_path(rdir), []
+    why, ended, program, said = None, "failed", beat_program_path(folder), []
     try:
         if not os.access(program, os.X_OK):
             raise FileNotFoundError("the run's beat program %s is not there to run" % program)
-        with open(profile, "w", errors="replace") as f:
-            f.write(profile_text("vg-egress-%s-%s" % (receipt_id, key)))
+        write_kept(profile, profile_text("vg-egress-%s-%s" % (receipt_id, key), os.path.dirname(ledger)))
         r = run([sandbox, "-f", profile, program, "-c", ATTACH_SAYING_PID], capture_output=True, text=True,
                 timeout=BEAT_RUN_MAX_S, errors="replace")
         if r.returncode != 0:
@@ -539,7 +715,7 @@ def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run
     try:
         os.unlink(profile)
     except OSError:
-        pass  # never written, or one small file left in the receipt folder: neither changes a verdict
+        pass  # never written, or one small file left in the run's own folder: neither changes a verdict
     if why:
         try:
             ledger_write(ledger, key, ended, why)
@@ -633,9 +809,12 @@ def resolve(hosts):
 #     this Mac's own address (own_address) excuses.
 #   * The kernel writes at most 1,000 lines a minute for each protocol, for the whole Mac, and
 #     counts the rest in every line and in net.inet.<protocol>.log.rate_exceeded_total.
-#   * IPv6 was measured to addresses on the local network only: this Mac had no route for IPv6
-#     beyond it. So a Mac that has one is a case never measured, and the log stands in for nothing
-#     there (ipv6_routed).
+#   * IPv6 was measured to addresses on the local network only. So a Mac with a route for IPv6
+#     beyond its own network is a case never measured, and the log stands in for nothing there.
+#     The routes are read from the routing table (ipv6_routes_beyond) when the reader begins,
+#     after every test connection of the heartbeat and at the end, and a route seen at any of
+#     those looks counts for the whole run. One for a single prefix counts like a default route:
+#     a connect to one address kept for documentation finds only a route that covers it.
 #   * `log stream` shows these lines to a predicate on the message and none to one on the
 #     subsystem, so the stream asks by how a message begins.
 #   * Whether the stream loses lines when many come at once, and whether a request made through
@@ -661,6 +840,7 @@ PROCESSES_KEPT = 400000  # how many processes a reader keeps a record of
 TIE_LATE_S = 5.0  # how long after its connect a process may first have been seen in the process table
 TIE_EARLY_S = 0.05  # how far the clock that timed a line is trusted against the one that timed a look
 LAUNCHD = 1
+PARENTS_FOLLOWED = 64  # how far up a process's line of parents is followed before it is called unfollowable
 SYSCTL = "/usr/sbin/sysctl"
 SYSCTL_MAX_S = 10
 KERNEL_FILTERS = ("local_port_included", "remote_port_included", "local_port_excluded", "remote_port_excluded")
@@ -669,7 +849,9 @@ KERNEL_SETTINGS = tuple("net.inet.%s.log.%s" % (p, k) for p in ("tcp", "udp")
 # net.inet.<protocol>.log.enable: connects (0x1) to the local network (0x20) and through a gateway
 # (0x40) are logged, and loopback (0x10) is not. The other bits add lines this reader does not ask for.
 KERNEL_ENABLE_MASK, KERNEL_ENABLE = 0x71, 0x61
-KERNEL_FINISH_S = SETTLE_S + SYSCTL_MAX_S  # the wait for the last test connection's line, then the settings read again
+NETSTAT = "/usr/sbin/netstat"
+# The wait for the last test connection's line, then the settings and the IPv6 routes read again.
+KERNEL_FINISH_S = SETTLE_S + SYSCTL_MAX_S + NETSTAT_MAX_S
 DRIVE_KEY = re.compile(r"^(drive-(\d+)-\d+-(?:before|after))(%s)?\Z" % re.escape(PID_SAID))
 IPV6_UNMEASURED = ("this Mac has a route for IPv6 beyond its own network, and the kernel's connection log was never"
                    " measured for IPv6 through a gateway")
@@ -752,15 +934,60 @@ def probe_connect(port):
         s.connect(("198.51.100.1", port))
 
 
-def ipv6_routed():
-    """Whether this Mac has a route for IPv6 beyond its own network, asked the way a program would
-    find out: a UDP connect, which sends no packet, to an address kept for documentation."""
+def ipv6_route_table(run=subprocess.run):
+    """This Mac's IPv6 routing table, as netstat prints it. Raises Unavailable when it cannot be read."""
     try:
-        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
-            s.connect(("2001:db8::1", ATTACH_PORT))
-        return True
-    except OSError:
-        return False
+        r = run([NETSTAT, "-rn", "-f", "inet6"], capture_output=True, text=True, timeout=NETSTAT_MAX_S, errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Unavailable("%s could not read this Mac's IPv6 routes: %s" % (NETSTAT, e))
+    if r.returncode != 0:
+        raise Unavailable("%s could not read this Mac's IPv6 routes (exit %s: %s)"
+                          % (NETSTAT, r.returncode, (r.stderr or "").strip()[-200:] or "nothing"))
+    return r.stdout
+
+
+def ipv6_routes_beyond(table):
+    """The routes in an IPv6 routing table, as `netstat -rn -f inet6` prints it, that lead beyond
+    this Mac's own network: each as its destination, gateway, flags and interface. A route counts
+    unless it is placed on this Mac or its network by one of these: it is tied to one interface
+    (the flag I), which only a socket bound to that interface takes, as each tunnel's default
+    route is on a Mac with no IPv6 beyond its network; it goes onto the loopback interface; its
+    destination is a loopback, link local or multicast address; it is a host with a link layer
+    address (H and L: a neighbor, or one of this Mac's own addresses); or it is the prefix of a
+    network this Mac is on (C, and neither G nor S). So a route through a gateway counts, whether
+    for every address or for one prefix, and so does any route this reader cannot place: what it
+    costs is the log standing in, never a finding. Raises ValueError for a table in another shape,
+    which must never read as a table with no such route."""
+    lines = table.splitlines()
+    if not lines or lines[0].strip() != "Routing tables":
+        raise ValueError("this Mac's IPv6 routing table does not begin as netstat writes one: %r" % table[:200])
+    at = next((i for i, line in enumerate(lines) if line.strip() == "Internet6:"), None)
+    if at is None:
+        return []
+    rows = lines[at + 1:]
+    if not rows or rows[0].split()[:4] != ["Destination", "Gateway", "Flags", "Netif"]:
+        raise ValueError("this Mac's IPv6 routing table has no line of column names where netstat writes one: %r"
+                         % (rows[0] if rows else ""))
+    found = []
+    for row in rows[1:]:
+        if not row.strip():
+            break
+        fields = row.split()
+        if len(fields) < 4:
+            raise ValueError("a line of this Mac's IPv6 routing table is not a route as netstat writes one: %r" % row)
+        destination, gateway, flags, interface = fields[:4]
+        if "I" in flags or interface == "lo0":
+            continue
+        try:
+            address = ipaddress.IPv6Address(destination.split("/", 1)[0].split("%", 1)[0])
+        except ValueError:
+            address = None  # `default`, or a spelling never measured: placed nowhere
+        if address is not None and (address.is_loopback or address.is_link_local or address.is_multicast):
+            continue
+        if "G" not in flags and (("H" in flags and "L" in flags) or ("C" in flags and "S" not in flags)):
+            continue
+        found.append({"destination": destination, "gateway": gateway, "flags": flags, "interface": interface})
+    return found
 
 
 def own_address(ip):
@@ -916,24 +1143,31 @@ class Kernel:
     What it decides: which lines are connections by this run (serve's process group and its
     descendants, and whatever a drive call started), and whether the log was whole for the whole
     run. A line is tied to the run by its pid. The run's own processes are all under the
-    monitor's sandbox, so a line by a process that is alive under none is some other program's.
+    monitor's sandbox, so a line by a process that is alive under none is some other program's,
+    unless launchd started it or one of its line of parents during the run: launchd starts a
+    program for whoever asks it to, serve included, and what it starts, and whatever that starts
+    in its turn, is under no sandbox of the run's.
     Any other is tied by the process table: there before the run, a child of such a process, or
-    anything started by a program that is still there under no sandbox (another run's supervisor
-    is one) is another program's; serve, anything in its group and their descendants are the
-    run's, and so is whatever a drive call's harness started. A monitor's own short programs (a
-    canary, the test connection beside a drive call) say their pid, in the ledger for every run
-    on the Mac to read, and are known by it. A line whose process was gone before it was ever
-    seen and that said no pid, or that started during the run with launchd as its parent, cannot
-    be tied to the run or ruled out: with one such line the log stands in for nothing.
+    anything started by a program that is still there under no sandbox and whose own line of
+    parents leads to a process from before the run (another run's supervisor is one) is another
+    program's; serve, anything in its group and their descendants are the run's, and so is
+    whatever a drive call's harness started. A monitor's own short programs (a canary, the test
+    connection beside a drive call) say their pid, in the ledger for every run on the Mac to
+    read, and are known by it. A line whose process was gone before it was ever seen and that
+    said no pid, or that started during the run with launchd as its parent or below a process
+    that did, under a sandbox or under none, or whose line of parents under no sandbox cannot be
+    followed to a process from before the run, cannot be tied to the run or ruled out: with one
+    such line the log stands in for nothing.
 
     The log is shown to be read from first to last by the monitor's own test connections, about
     one a second: every one must be in it. That it loses no line between them is nothing a run
     can show, so it rests on a reading of this macOS version taken by hand (kernel_readings.py),
     and without one the log stands in for nothing. The verdict's rule is Monitor.judge's."""
 
-    def __init__(self, monitor, table=None, settings=kernel_settings, routed6=ipv6_routed, clock=time.time, me=None,
+    def __init__(self, monitor, table=None, settings=kernel_settings, routes6=ipv6_route_table, clock=time.time, me=None,
                  connect=probe_connect, reading=kernel_readings.kernel_reading):
-        self.monitor, self.table, self.settings, self.routed6, self.clock = monitor, table, settings, routed6, clock
+        self.monitor, self.table, self.settings, self.routes6, self.clock = monitor, table, settings, routes6, clock
+        self.routed = None  # why IPv6 keeps the log from standing in, from the first look that found it
         self.me = os.getpid() if me is None else me
         self.connect = connect
         # What was measured by hand of this macOS version's log (claude-config#5274): whether it
@@ -985,8 +1219,9 @@ class Kernel:
         why = settings_gap(self.before)
         if why:
             raise Unavailable(why)
-        if self.routed6():
-            raise Unavailable(IPV6_UNMEASURED)
+        # A route for IPv6 off this network stops the log standing in and nothing else: the
+        # reader still reads, since what the log shows of the run is judged on every Mac.
+        self.round()
         self.procs = Processes(self.table, self.clock)
         self.procs.poll(first=True)
         if self.procs.failure:
@@ -1030,6 +1265,28 @@ class Kernel:
     def _fail(self, why):
         if self.failure is None:
             self.failure = why
+
+    def round(self):
+        """Look at this Mac's IPv6 routes now: when the reader begins, after each test connection
+        of the heartbeat and at the end, so a route that comes mid run is seen within a round. The
+        first look that finds one leading off this network, or that cannot read the table, is
+        kept, and nothing is read after it: a route that was there for part of a run is one the
+        run had. Never raises."""
+        if self.routed is not None:
+            return
+        try:
+            beyond = ipv6_routes_beyond(self.routes6())
+        except Unavailable as e:
+            self.routed = "%s, so nothing shows this Mac had no route for IPv6 beyond its own network" % e
+        except Exception as e:
+            self.routed = ("this Mac's IPv6 routing table could not be read for routes beyond its own network: %s: %s"
+                           % (type(e).__name__, e))
+        else:
+            if beyond:
+                more = len(beyond) - 3
+                self.routed = "%s (%s%s)" % (IPV6_UNMEASURED, "; ".join(
+                    "%s through %s on %s" % (r["destination"], r["gateway"], r["interface"]) for r in beyond[:3]),
+                    "; and %d more" % more if more > 0 else "")
 
     def beats_by(self, pid):
         """The beat program's pid: its connections are the monitor's own, and every one of them must
@@ -1146,7 +1403,10 @@ class Kernel:
         when = self._when(stamp)
         self.procs.look(pid)
         rec = self.procs.at(pid, when)
-        if rec is not None and rec["gone"] is None and self.table.unboxed(pid):
+        # Alive under no sandbox, so not started by anything of the run, unless launchd started it
+        # or a process above it for serve: ruled out only where its line of parents shows not.
+        if (rec is not None and rec["gone"] is None and self.table.unboxed(pid)
+                and self._launchd_above(rec) is False):
             self.others += 1
             return
         self._roots()
@@ -1233,10 +1493,10 @@ class Kernel:
             return "other", None
         if self.serve_pid is not None and rec["group"] == self.serve_pid:
             return "run", None
-        if rec["parent"] == LAUNCHD:
-            return None, ("it started during the run with launchd as its parent, as a process serve left behind"
-                          " would have")
-        if hops > 64:
+        if self._by_launchd(rec):
+            return None, ("it started during the run with launchd as its parent, as a process serve left behind or"
+                          " had launchd start would have")
+        if hops > PARENTS_FOLLOWED:
             return None, "its line of parents could not be followed"
         self.procs.look(rec["parent"])
         parent = self.procs.at(rec["parent"], rec["seen"])
@@ -1248,10 +1508,43 @@ class Kernel:
             return "own", None  # the monitor's canaries and its other children: serve was known above
         if parent["gone"] is None and self.table.unboxed(parent["pid"]):
             # Started by a program that is still there under no sandbox, and that is neither this
-            # run's supervisor nor a drive call's harness: nothing of the run starts that way.
-            # Another run's supervisor is one, and so its beat program and its serve are ruled out.
-            return "other", None
+            # run's supervisor nor a drive call's harness. Nothing of the run starts that way but
+            # a program launchd started for serve, and whatever that program started in its turn.
+            # So it is ruled out where the program's line of parents leads to a process from
+            # before the run, as another run's supervisor's does, and its beat program and its
+            # serve with it.
+            above = self._launchd_above(parent)
+            if above is False:
+                return "other", None
+            if above:
+                return None, ("a process in its line of parents started during the run with launchd as its parent,"
+                              " as one serve had launchd start would have")
+            return None, "its line of parents could not be followed to a process that was there before the run"
         return self._kind(parent, hops + 1)
+
+    @staticmethod
+    def _by_launchd(rec):
+        """Whether a process started during the run with launchd as its parent. launchd starts a
+        program for whoever asks it to, serve included, and what it starts is under no sandbox of
+        the run's, so being alive under none rules such a process out of nothing."""
+        return not rec["pre"] and rec["parent"] == LAUNCHD
+
+    def _launchd_above(self, rec):
+        """Whether the process of a record, or one in its line of parents, started during the run
+        with launchd as its parent: True, False once the line reaches a process that was there
+        before the run, and None where it cannot be followed that far. What launchd starts is
+        under no sandbox, and neither is anything that program starts, so being alive under none
+        rules a process out only where this is False."""
+        for _ in range(PARENTS_FOLLOWED):
+            if rec is None:
+                return None
+            if rec["pre"]:
+                return False
+            if rec["parent"] == LAUNCHD:
+                return True
+            self.procs.look(rec["parent"])
+            rec = self.procs.at(rec["parent"], rec["seen"])
+        return None
 
     def _like_a_drive_beat(self, e):
         """Whether a kept line reads like the test connection beside a drive call: a UDP connect to
@@ -1262,11 +1555,14 @@ class Kernel:
                 and rec["parent"] in self.harness)
 
     def _sorted(self):
-        """The kept lines sorted: the run's connections off this machine by (pid, port), and those
-        that could not be tied to the run or ruled out."""
+        """The kept lines sorted: the run's connections off this machine by (pid, port), those that
+        could not be tied to the run or ruled out, and those nobody can judge. The last are lines
+        that read like a drive call's test connection while one of those never said its pid: such
+        a line may be that test connection or the drive helper's own connect to the same port. One
+        read going to any address but the test connection's is the helper's and is judged."""
         self._roots()
         self._others_said()
-        runs, untied, here = {}, [], 0
+        runs, untied, unjudged, here = {}, [], [], 0
         unsaid = self.drive_fired - self.drive_said
         for e in self.kept:
             kind, why = self._whose(e["pid"], e["rec"], e["when"])
@@ -1276,12 +1572,38 @@ class Kernel:
             elif kind == "run":
                 if e["here"] and not e["addresses"] and not e["name_error"]:
                     here += 1  # the one socket with its local port went to this Mac's own address
-                elif unsaid and self._like_a_drive_beat(e):
-                    pass  # it may be the test connection that never said its pid: gap() says so
+                elif (unsaid and self._like_a_drive_beat(e)
+                      and (not e["addresses"] or ATTACH_ADDRESS in e["addresses"])):
+                    unjudged.append({"process": e["process"], "pid": e["pid"], "port": e["port"],
+                                     "protocol": e["protocol"], "addresses": list(e["addresses"]),
+                                     "name_error": e["name_error"]})
                 else:
                     runs.setdefault((e["pid"], e["port"]), []).append(e)
         self.here_named = here
-        return runs, untied
+        return runs, untied, unjudged
+
+    def unjudged(self):
+        """Why a connection in the log that may be the drive helper's was judged by nobody, or None.
+        Unlike gap(), this holds whatever the sandbox reported: the line is there and was left out
+        of the verdict, so the run is never clean beside it. Never raises."""
+        try:
+            left = self._sorted()[2] if self.procs is not None else []
+            if not left:
+                return None
+            one, unsaid = len(left) == 1, len(self.drive_fired - self.drive_said)
+            return ("%d connection%s in the kernel's connection log to the port of a drive call's test connection (UDP"
+                    " port %d), by a process a drive call started, cannot be told from the %d test connection%s that"
+                    " never said which process made %s, so %s may be the drive helper's own and nothing judged %s: %s"
+                    % (len(left), "" if one else "s", ATTACH_PORT, unsaid, "" if unsaid == 1 else "s",
+                       "it" if unsaid == 1 else "them", "it" if one else "they", "it" if one else "them",
+                       "; ".join("%s (pid %d): %s" % (
+                           u["process"], u["pid"],
+                           "to " + ", ".join(u["addresses"]) if u["addresses"]
+                           else "lsof could not read it: " + u["name_error"] if u["name_error"]
+                           else "closed before it could be read") for u in left[:UNREPORTED_KEPT])))
+        except Exception as e:
+            return ("whether a connection in the kernel's connection log went unjudged could not be worked out: %s: %s"
+                    % (type(e).__name__, e))
 
     # -- ending ----------------------------------------------------------------------------------
 
@@ -1322,9 +1644,10 @@ class Kernel:
             self.procs.end()
         if not self.began:
             return
+        self.round()
         try:
             self.after = self.settings()
-            self.after_failure = settings_gap(self.after) or (IPV6_UNMEASURED if self.routed6() else None)
+            self.after_failure = settings_gap(self.after)
         except Unavailable as e:
             self.after_failure = "how many lines the kernel skipped could not be read at the end of the run: %s" % e
         except Exception as e:
@@ -1373,6 +1696,8 @@ class Kernel:
             said.append("the kernel's count of skipped lines was not read at the end of the run")
         if self.after_failure:
             said.append(self.after_failure)
+        if self.routed:
+            said.append(self.routed)
         made = len(self.monitor.beats)
         unlogged = len(self._unlogged())
         if unlogged:
@@ -1432,12 +1757,13 @@ class Kernel:
         try:
             gap = self.gap()
             made = len(self.monitor.beats)
+            _, untied, unjudged = self._sorted() if self.procs is not None else ({}, [], [])
             return {"state": "unmeasured" if gap else "measured", "why": gap, "stood_in": self.stood_in,
                     "reading": self.measured, "lines": self.lines, "others": self.others, "this_machine": self.here + self.here_named,
                     "failed": self.failed, "unparsed": self.unparsed, "skipped": self.skipped(),
                     "test_connections": {"made": made, "logged": made - len(self._unlogged())},
                     "unreported": self.found[:UNREPORTED_KEPT],
-                    "untied": self._sorted()[1][:UNREPORTED_KEPT] if self.procs is not None else []}
+                    "untied": untied[:UNREPORTED_KEPT], "unjudged": unjudged[:UNREPORTED_KEPT]}
         except Exception as e:
             return {"state": "unmeasured", "stood_in": False, "reading": self.measured,
                     "why": "what the kernel's connection log showed could not be put together: %s: %s"
@@ -1481,7 +1807,11 @@ class Monitor:
         # its pid to serve, to the drive helper or to the next canary. Neither a real connection nor an
         # earlier canary's report can ever be taken for the canary being waited on.
         self.canary_tag = self.tag + "-canary"
-        self.canary_profile = os.path.join(rdir, "egress-canary.sb")
+        # Every profile and the beat program are kept in the run's own folder, where nothing run
+        # under them can write: the receipt folder is serve's and the drive helper's to write in.
+        self.run_dir = run_folder(receipt_id)
+        self.drive_wrap_path = os.path.join(self.run_dir, DRIVE_WRAP)
+        self.canary_profile = os.path.join(self.run_dir, "egress-canary.sb")
         self.canaries_fired = 0  # rounds of canaries, each of them len(CANARY_PARTS) connections
         # Every canary connection fired, by the message the report stream must show for it: when it
         # was fired, on the monotonic clock, and which part of its round it is. Each one is a report
@@ -1490,12 +1820,12 @@ class Monitor:
         self.canary_part = {}
         # The attach canary and the beat program (claude-config#3576), each under a tag of its own.
         self.attach_tag = self.tag + "-attach"
-        self.attach_profile = os.path.join(rdir, "egress-attach.sb")
+        self.attach_profile = os.path.join(self.run_dir, "egress-attach.sb")
         self.attach_fired = 0
         self.attach_seen = set()
         self.beat_tag = self.tag + "-beat"
-        self.beat_profile = os.path.join(rdir, "egress-beat.sb")
-        self.beat_program = beat_program_path(rdir)
+        self.beat_profile = os.path.join(self.run_dir, "egress-beat.sb")
+        self.beat_program = beat_program_path(self.run_dir)
         self.beat_said = os.path.join(rdir, "egress-beat.err")
         self.codesign = os.environ.get("VERIFICATION_EGRESS_CODESIGN") or CODESIGN
         self.beat_proc = None
@@ -1509,6 +1839,7 @@ class Monitor:
         # reads its drive calls' and every other run's. The clock and the nap are injectable (L524).
         self.drive_tag = self.tag + "-drive"
         self.ledger = ledger_path(receipt_id)
+        self.ledger_dir = os.path.dirname(self.ledger)
         self.ledger_failure = None  # why a line of it could not be written
         self.ledger_found = {"drive": {"fired": 0, "reported": 0, "unmade": 0, "unclosed": 0, "failure": None},
                              "others": {"runs": 0, "unreported": 0, "from": [], "failure": None}, "failure": None}
@@ -1516,10 +1847,10 @@ class Monitor:
         self.clock, self.nap = time.time, time.sleep
         self.allow = list(allow)
         self.egress_s = egress_s
-        self.profile = os.path.join(rdir, "egress.sb")
+        self.profile = os.path.join(self.run_dir, "egress.sb")
         # Drive calls run under a profile of their own, the only one that carries the refusal, so
         # nothing serve starts is ever refused anything, whatever its executable is called.
-        self.drive_profile = os.path.join(rdir, "egress-drive.sb")
+        self.drive_profile = os.path.join(self.run_dir, "egress-drive.sb")
         self.refused_tag = self.tag + REFUSED
         self.refusals = []
         self.canary_want = []  # the last round of canaries: (what the stream must show, in words; its message)
@@ -1554,7 +1885,34 @@ class Monitor:
             self._stop_beats()
             self.stop_stream()
             self.kernel.close()
+            self._unsay_drive_wrap()
         return self.failure
+
+    def _write_profile(self, path, text):
+        """Write one profile into the run's own folder, making the folder first: whichever part of
+        the monitor writes the first one finds it there."""
+        os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
+        write_kept(path, text)
+
+    def _say_drive_wrap(self):
+        """Say, in the run's own folder, what this run's drive calls run under (drive_wrap). A drive
+        call reads it there and never from the receipt, which serve can rewrite. Said only by a
+        monitor that is live: a run with no word is one whose drive calls have no sandbox to run
+        under. Raises Unavailable when it cannot be said."""
+        try:
+            write_kept(self.drive_wrap_path,
+                       json.dumps({"sandbox": [self.sandbox, "-f", self.drive_profile], "ledger": self.ledger}))
+        except OSError as e:
+            raise Unavailable("the monitor could not say what a drive call runs under, in %s, and a drive call"
+                              " takes no other word for it: %s" % (self.drive_wrap_path, e))
+
+    def _unsay_drive_wrap(self):
+        """Take that word back for a monitor that did not start, whose serve runs under no sandbox.
+        Never raises: one left half written is refused by every drive call that reads it."""
+        try:
+            os.unlink(self.drive_wrap_path)
+        except OSError:
+            pass
 
     def _start(self):
         if sys.platform != "darwin":
@@ -1563,12 +1921,16 @@ class Monitor:
         if not os.access(self.sandbox, os.X_OK):
             raise Unavailable("%s is not on this machine, so the served app cannot run under the reporting"
                               " sandbox" % self.sandbox)
-        with open(self.profile, "w", errors="replace") as f:
-            f.write(profile_text(self.tag))
+        # Every profile names the ledger's folder by its real path, so the folder is there first.
+        try:
+            os.makedirs(self.ledger_dir, mode=0o700, exist_ok=True)
+        except OSError as e:
+            raise Unavailable("the folder of this Mac's ledger of test connections, %s, could not be made, so no"
+                              " profile can keep what the served app runs from writing there: %s" % (self.ledger_dir, e))
+        self._write_profile(self.profile, profile_text(self.tag, self.ledger_dir))
         # Both profiles exist before anything is measured: a drive profile that cannot be written is
         # a monitor that cannot start, never a drive call run under serve's profile instead.
-        with open(self.drive_profile, "w", errors="replace") as f:
-            f.write(drive_profile_text(self.tag))
+        self._write_profile(self.drive_profile, drive_profile_text(self.tag, self.ledger_dir))
         self.allowed_ips, self.unresolved = resolve(self.allow)
         predicate = stream_predicate(self.tag)
         if not os.access(self.log, os.X_OK):  # the watcher would say so too, but only once it had started
@@ -1600,6 +1962,7 @@ class Monitor:
         if exited is not None:  # it reported the canary and then died: nothing would see serve
             raise Unavailable("the report stream exited with %s right after the start canary%s"
                               % (exited, self._stream_state()))
+        self._say_drive_wrap()
         self.started_at = v.utc_now()
         self._event({"event": "started", "at": self.started_at})
         self._start_heartbeat()
@@ -1771,8 +2134,7 @@ class Monitor:
                 self.canary_at[message] = time.monotonic()
                 self.canary_part[message] = name
             self._event({"event": "canary-fired", "at": v.utc_now(), "canary": message, "part": name})
-            with open(self.canary_profile, "w", errors="replace") as f:
-                f.write(text(tag))
+            self._write_profile(self.canary_profile, text(tag, self.ledger_dir))
             key = message[len(self.tag) + 1:]
             self._ledger(key, "fired")
             try:
@@ -1847,8 +2209,7 @@ class Monitor:
         """Run one attach canary, /bin/bash as Apple signed it, under a profile tagged for it alone."""
         self.attach_fired += 1
         tag = "%s-%d" % (self.attach_tag, self.attach_fired)
-        with open(self.attach_profile, "w", errors="replace") as f:
-            f.write(profile_text(tag))
+        self._write_profile(self.attach_profile, profile_text(tag, self.ledger_dir))
         try:
             r = subprocess.run([self.sandbox, "-f", self.attach_profile, BASH, "-c", ATTACH_SAYING_PID],
                                capture_output=True, text=True, timeout=CANARY_RUN_MAX_S, errors="replace")
@@ -1894,9 +2255,11 @@ class Monitor:
                               " Mac's reports: %s" % (self.codesign, e))
 
     def _make_beat_program(self):
-        """Copy /bin/bash into the receipt folder, sign the copy ad hoc and check that it is: only a
+        """Copy /bin/bash into the run's own folder, sign the copy ad hoc and check that it is: only a
         program NOT signed by Apple is withheld, so a beat from any other would prove nothing."""
         try:
+            os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
+            remove_beat_program(self.run_dir)  # one left by a start of this run that failed is closed to writes
             shutil.copyfile(BASH, self.beat_program)
             os.chmod(self.beat_program, 0o700)
         except OSError as e:
@@ -1912,6 +2275,12 @@ class Monitor:
             raise Unavailable("the copy of %s is not ad hoc signed, so its reports would not show whether this Mac"
                               " withholds any (%s exit %s said: %s)"
                               % (BASH, self.codesign, shown.returncode, " ".join(said.split())[-300:]))
+        try:
+            # Closed to every later write, as the profiles are (write_kept): the pid this program
+            # prints is written to the ledger.
+            os.chmod(self.beat_program, 0o500)
+        except OSError as e:
+            raise Unavailable("the beat program %s could not be closed to writes: %s" % (self.beat_program, e))
 
     def _beat_argv(self):
         return [self.sandbox, "-f", self.beat_profile, self.beat_program, "-c", BEAT_LOOP]
@@ -1924,8 +2293,7 @@ class Monitor:
             self.measured_since = self.clock()
             self._prune_ledgers()
             self._make_beat_program()
-            with open(self.beat_profile, "w", errors="replace") as f:
-                f.write(profile_text(self.beat_tag))
+            self._write_profile(self.beat_profile, profile_text(self.beat_tag, self.ledger_dir))
             self.beat_err = open(self.beat_said, "ab")
             proc = subprocess.Popen(self._beat_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.beat_err, start_new_session=True, bufsize=0)
@@ -2048,7 +2416,8 @@ class Monitor:
 
     def _heartbeat(self):
         """One test connection about every BEAT_EVERY_S until stopped. The first that cannot be made
-        ends it with the reason: a heartbeat that died is never a heartbeat that saw nothing wrong."""
+        ends it with the reason: a heartbeat that died is never a heartbeat that saw nothing wrong.
+        After each, the reader of the kernel's connection log looks at this Mac's IPv6 routes."""
         while not self.beat_stop.wait(BEAT_EVERY_S):
             try:
                 self._beat()
@@ -2058,12 +2427,14 @@ class Monitor:
             except Exception as e:
                 self._beats_failed("the heartbeat failed: %s: %s" % (type(e).__name__, e))
                 return
+            if self.kernel.began:
+                self.kernel.round()
 
     def _stop_heartbeat(self):
         self.beat_stop.set()
         t = self.beat_thread
         if t is not None and t is not threading.current_thread():
-            t.join(timeout=BEAT_RUN_MAX_S + 1)
+            t.join(timeout=BEAT_JOIN_S)
 
     def _last_beat(self):
         """Stop the heartbeat and make one more test connection, after serve is gone."""
@@ -2102,13 +2473,16 @@ class Monitor:
 
     def _prune_ledgers(self):
         """Remove the file of every run whose last line is older than LEDGER_KEPT_S, which no run still
-        measuring can need: a run's file is written for as long as it measures. Never raises."""
+        measuring can need: a run's file is written for as long as it measures. Then remove every
+        other run's own folder (run_folder) that is as old and has no such file left: a run that is
+        starting has made its folder and not yet written a line. Never raises."""
         try:
-            files = ledger_files(os.path.dirname(self.ledger))
+            files = ledger_files(self.ledger_dir)
+            folders = run_folders(self.ledger_dir)
         except FileNotFoundError:
             return  # no run has written here yet
         except OSError as e:
-            files, failed = [], e
+            files, folders, failed = [], [], e
         else:
             failed = None
         for _, path in files:
@@ -2117,6 +2491,15 @@ class Monitor:
                     os.unlink(path)
             except FileNotFoundError:
                 continue  # another monitor removed the same file first
+            except OSError as e:
+                failed = e
+        for rid, path in folders:
+            try:
+                if (path != self.run_dir and not os.path.lexists(os.path.join(self.ledger_dir, rid + ".jsonl"))
+                        and os.lstat(path).st_mtime < self.clock() - LEDGER_KEPT_S):
+                    shutil.rmtree(path)
+            except FileNotFoundError:
+                continue  # another monitor removed the same folder first
             except OSError as e:
                 failed = e
         if failed is not None:
@@ -2258,7 +2641,7 @@ class Monitor:
                     os.unlink(self.beat_said)
             except OSError:
                 pass
-        left = remove_beat_program(self.rdir)
+        left = remove_beat_program(self.run_dir)
         if left:
             try:
                 self._event({"event": "beat-program-left", "at": v.utc_now(), "why": left})
@@ -2500,7 +2883,8 @@ class Monitor:
     def judge(self):
         """The verdict over the reports that arrived, and never clean when one the monitor asked for
         did not, unless the kernel's connection log was read whole for the run and stands in for
-        it, or when the reader stopped on an error. The end round being
+        it, or when the reader stopped on an error, or when a line of the kernel's log that may be
+        the drive helper's was judged by nobody (Kernel.unjudged). The end round being
         whole does not excuse a reader that stopped after it: the lines it never read are missing
         all the same. A connection that was seen outside the allowed hosts is still not-clean: what
         was seen is never downgraded by what was not."""
@@ -2511,9 +2895,12 @@ class Monitor:
         out = self._judge_reports()
         reports, rest = self._gaps()
         gap = "; and ".join(reports + rest) or None
-        if lost is None and gap is None:
+        # A line of the kernel's log that may be the drive helper's and that nothing judged, which
+        # holds whatever was reported: the run is never clean beside it.
+        unjudged = self.kernel.unjudged()
+        if lost is None and gap is None and unjudged is None:
             return out
-        said = "; and ".join(why for why in (lost, gap) if why)
+        said = "; and ".join(why for why in (lost, gap, unjudged) if why)
         if out["verdict"] == "not-clean":
             out["why"] += ". And there may have been more: " + said
             return out
@@ -2524,7 +2911,7 @@ class Monitor:
         # it shows of the run is already judged above, so a connection in it that no report covers
         # has made the run not-clean before this line.
         stand_in = self.kernel.gap() if reports else None
-        if reports and not rest and lost is None and stand_in is None:
+        if reports and not rest and lost is None and unjudged is None and stand_in is None:
             self.kernel.stood_in = True
             clean = self.field("clean", out["why"] + KERNEL_STOOD_IN % "; and ".join(reports) + self.kernel.left_out(),
                                out["destinations"], out["unnamed"], out["refused"])
@@ -2536,6 +2923,8 @@ class Monitor:
             could.append("could be among the lines the reader never read")
         if gap:
             could.append("could have gone unreported the same way")
+        if unjudged:
+            could.append("may be one of the connections nothing judged")
         said += (". So a reading that found nothing outside the allowed hosts cannot be trusted: a connection by serve"
                  " or the drive helper " + ", or ".join(could))
         if stand_in:
