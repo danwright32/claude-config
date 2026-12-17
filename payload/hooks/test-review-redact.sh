@@ -184,7 +184,7 @@ back "after a cut token, a name whose value a rule hid stays" 'run ghp_FAKEfake0
 password=hunter2hunter2hunter2 next' 'run [REDACTED]\
 password=[REDACTED] next'
 back "after a cut token, a header name whose value a rule hid stays" 'run ghp_FAKEfake01\
-token: FAKEfake0123456789tokenvalue' 'run [REDACTED]\
+token: ''FAKEfake0123456789tokenvalue' 'run [REDACTED]\
 token: [REDACTED]'
 
 # The review's pairs (claude-config#5148, review 3): a first line ending glued to a backslash and
