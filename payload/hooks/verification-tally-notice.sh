@@ -7,24 +7,38 @@
 # picker, with what the tally saw. Never on a count of merges alone: at a rate that does not move
 # the answer cannot change.
 #
-# require-verification-run.sh allows every merge in a repository whose areas.json says `mode: warn`,
-# and appends its verdict to that repository's tally, keyed by pull request. Warn mode exists to
-# watch real merges before anything blocks (L56), and a tally nobody reads is the counter that is not
-# a detector (L357), so this is what reads it. Keyed on the STATE reached (the tally's pass rate
-# against the rate last asked at), never on a merge having just happened, so a rate reached through
-# a subagent's merge or through merge-when-ready.sh is still asked about here (L247).
+# require-verification-run.sh judges every merge it sees in a repository whose areas.json says
+# `mode: warn`, and appends its verdict to that repository's tally, keyed by pull request. Warn mode
+# exists to watch real merges before anything blocks (L56), and a tally nobody reads is the counter
+# that is not a detector (L357), so this is what reads it. Keyed on the STATE reached (the tally's
+# pass rate against the rate last asked at), never on a merge having just happened, so a rate reached
+# through a subagent's merge or through merge-when-ready.sh is still asked about here (L247).
+#
+# THE MERGES NO HOOK SAW (claude-config#5284). A merge made on the GitHub website or by another tool
+# never reaches the gate, and one made with ALLOW_UNVERIFIED_MERGE=1 leaves it before it judges, so
+# this hook also starts the count that puts those in the tally:
+# `merge_check.py unseen --detach`, which reads each repository's merged pull requests in a process
+# of its own, one count of a repository at a time. The start looks for the count failing at once
+# for at most half a second (DETACH_LOOK_S), and only on a call where a count is due; it never waits
+# for the count itself. When a count is next due is kept as a time in
+# merge-tally/unseen-next, so the calls in between start no python for it. The question is held
+# while a count runs, and where the merges could not be counted it says so, with why, and does not
+# recommend block on a rate that may leave merges out.
 #
 # Guards:
 #   agent_id in the payload     a subagent has nobody to ask; the main session's payload carries none
 #   CLAUDE_DETACHED_RUN set     a headless run has nobody to ask
-#   asleep (sleep mode)         nobody is there; it is asked after wake, with nothing marked
 #   no tally folder             no repository has been judged in warn mode: leaves before python
+#   asleep (sleep mode)         nobody is there; it is asked after wake, with nothing marked. The
+#                               count is still started, since the gate's verdicts read it at night too
 # Each question is marked asked by verification.py at the rate and time it was asked at, so it comes
 # again only when the rate moves from there, or holds high for a whole week after, never on every
 # tool call.
 #
 # Fails QUIET: anything it cannot read exits 0 with no output, since a notice that cannot be read
-# costs one late question, and this hook runs after every Bash call in every session.
+# costs one late question, and this hook runs after every Bash call in every session. A count that
+# could not be made is never quiet: it is recorded beside the tally and said in the question and in
+# the gate's verdicts.
 #
 # Seams: VERIFICATION_HOME (verification.py), VR_SCRIPTS (the skill's scripts folder), CLAUDE_SLEEP_RECORD
 # (lib/sleep.sh).
@@ -46,13 +60,21 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 TALLY_DIR="${VERIFICATION_HOME:-$HOME/.claude-verification}/merge-tally"
 [ -d "$TALLY_DIR" ] || exit 0
 
-if . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$payload"; then
-  exit 0
-fi
-
 command -v python3 >/dev/null 2>&1 || exit 0
 SCRIPTS="${VR_SCRIPTS:-$HOOK_DIR/../skills/verification-guides/scripts}"
 [ -f "$SCRIPTS/verification.py" ] || exit 0
+
+# A time that does not read is one that has passed: the count's own record decides whether one is
+# due, and writes the time again.
+next="$(cat "$TALLY_DIR/unseen-next" 2>/dev/null || true)"
+case "$next" in ''|*[!0-9]*) next=0 ;; esac
+if [ "$(date +%s)" -ge "$next" ] && [ -f "$SCRIPTS/merge_check.py" ]; then
+  python3 "$SCRIPTS/merge_check.py" unseen --detach >/dev/null 2>&1 || true
+fi
+
+if . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$payload"; then
+  exit 0
+fi
 
 # Read without marking: the question is marked asked only once it has been handed over below, so a
 # failure building it costs a repeat, never a lost question.
@@ -70,6 +92,7 @@ reason="$(printf '%s' "$due" | python3 -B -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import verification as v
+import merge_check as mc
 sys.stdout.reconfigure(errors="replace")
 due = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
 if not due:
@@ -84,7 +107,14 @@ for d in due:
     else:
         seen = ("the pass rate over the last %d pull requests judged in warn mode has moved from %s (when Dan was"
                 " last asked, or when it was first measured) to %s" % (d["prs"], pct(d["last_rate"]), pct(d["rate"])))
-    if d["why"] == "held" or d["refused"] == 0:
+    unseen = mc.unseen_said(d["unseen"])
+    if d["kinds"].get(v.TALLY_UNSEEN):
+        unseen = (" %s is a pull request merged with no merge check, %s: it counts as would have been refused,"
+                  " since nothing judged it.%s" % (v.TALLY_UNSEEN, mc.UNSEEN_HOW, unseen))
+    if d["unseen"]["state"] == "uncounted":
+        rec = ("Recommended: Keep warn, until those merges are counted: the count is tried again every %d minutes, and"
+               " this is asked again once the rate that holds them moves." % (v.TALLY_UNSEEN_RETRY_S // 60))
+    elif d["why"] == "held" or d["refused"] == 0:
         rec = "Recommended: Switch to block, since %d of the last %d would have passed." % (d["passed"], d["prs"])
     elif d["kinds"].get("egress-unmeasured"):
         rec = ("Recommended: Keep warn, since %d of them carried egress-unmeasured: the egress monitor could not"
@@ -92,8 +122,8 @@ for d in due:
                " them until it can." % d["kinds"]["egress-unmeasured"])
     else:
         rec = "Recommended: Keep warn, since %d of the last %d would have been refused." % (d["refused"], d["prs"])
-    parts.append("%s: %s. %d would have passed and %d would have been refused (by reason: %s). %s"
-                 % (d["repo"], seen, d["passed"], d["refused"], kinds, rec))
+    parts.append("%s: %s. %d would have passed and %d would have been refused (by reason: %s).%s %s"
+                 % (d["repo"], seen, d["passed"], d["refused"], kinds, unseen, rec))
 print("The verification merge check asks about block mode. " + " ".join(parts) +
       " Ask Dan now with one AskUserQuestion picker per repository, before anything else, with the recommended option"
       " first and marked: \"Switch to block\" (merges in that repository are then refused until every area they"

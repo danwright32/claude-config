@@ -776,6 +776,20 @@ has "mine: the pull request being read is said unread, with why" "FAILED	o/r#21	
 has "mine: one not reached is said apart, since nothing was asked about it" "LATER	o/r#14	the 5 seconds allowed ran out before it was read" "$out"
 if [ "$took" -le 25 ]; then check "mine: and the whole reading stops at its time allowed, not once per call (took ${took}s)" ok; else check "mine: and the whole reading stops at its time allowed, not once per call" "took ${took}s"; fi
 same "mine: once the time allowed has run out, GitHub is asked nothing more" 0 "$(grep -c 'pr view 14' "$G/calls")"
+# Whether the pull request's base branch asks for verification runs (claude-config#5284), so the
+# end of turn check can name the step that asks whether this one needs a run.
+run mine --pr o/r#21
+has "mine: a base branch with no areas.json asks for no verification runs" "Change 21	no-runs" "$out"
+has "mine: asked of the pull request's own base branch" "contents/.claude/verification/areas.json?ref=main" "$(calls)"
+touch "$G/areas-o_r"
+run mine --pr o/r#21 --pr o/r#23
+has "mine: a base branch holding areas.json asks for verification runs" "Change 21	runs" "$out"
+has "mine: said of one that waits on Dan too" "Change 23	runs" "$out"
+touch "$G/areas-o_r.fail"
+run mine --pr o/r#21
+has "mine: an areas.json GitHub did not answer for is said unread, never as none" "Change 21	unread" "$out"
+same "mine: and the pull request is still told, since it was read" 0 "$code"
+rm -f "$G/areas-o_r" "$G/areas-o_r.fail"
 
 # ==== 13. count --lists-out: the daily count keeps the list /next-issue reads ====
 reset

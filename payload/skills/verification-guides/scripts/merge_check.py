@@ -53,8 +53,16 @@ CLI: merge_check.py verdict <bundle> [--final]
   "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
   "head_sha", "say" (hand the text to the session on an allow), "screenshots" {mode, problems,
   note, overridden}}. The bundle may also hold allow-no-screenshots. In mode warn the verdict is also
-  appended to the warn tally. Exit 0 whenever it printed an answer, 2 on usage; a crash prints no
-  JSON, and the hook refuses on that.
+  appended to the warn tally, and the decision is allow for a run that was attempted, whatever it
+  found, and refuse for a pull request that needs a run (as `need` below judges it) with none
+  attempted at its head, one of which that cannot be told, and a merge that does not pin the head
+  judged where a run verifies an area it touches, since a later push could then merge with no run
+  attempted (claude-config#5284). A run is
+  attempted for an area once the pull request's comments hold a well formed record for it that
+  speaks for the head (made there, or at an older commit the pull request's own patch has left the
+  area alone since), or this machine holds a receipt run_session.py start wrote at the head naming
+  it. Exit 0 whenever it printed an answer, 2 on usage; a crash prints no JSON, and the hook
+  refuses on that.
 
 CLI: merge_check.py need --repo <owner/name> --pr <n>   (claude-config#5226)
   Asked by a session's merge step before it merges, never by the hook: whether the pull request
@@ -63,6 +71,19 @@ CLI: merge_check.py need --repo <owner/name> --pr <n>   (claude-config#5226)
   "run_areas", "say", ...} (see need() for every key). Exit 0 whenever it printed an answer, 2 on
   usage, and any other code when it could not answer (4 for a read GitHub did not answer, a list of
   files cut short or an areas.json that does not read), never as no run needed.
+
+CLI: merge_check.py unseen [--detach] [--repo <owner/name>]...   (claude-config#5284)
+  Counts the merges no hook saw into the warn tally: for each repository named, or each one whose
+  count is due, reads through gh the pull requests merged into its default branch since its tally
+  began and appends each one the gate did not judge at the head that merged, as not passed with the
+  kind unseen-merge (see unseen() for what is left out). A repository is read as the active gh
+  account, or as another signed in one where the active one cannot see it. Prints [{repo, ok,
+  running, added, skipped, error}]: `running` is a count another process already has in hand, which
+  this one leaves alone. Exit 0 when every count was whole and 4 when a read failed, which adds
+  nothing, is recorded beside the tally and is said wherever the pass rate is. With --detach it starts the
+  count in a process of its own and looks for it ending for at most DETACH_LOOK_S: it returns 0,
+  printing nothing, while the count still runs or once it ended well, and 4 with the exit said on
+  stderr when it failed inside that look. That is how hooks/verification-tally-notice.sh starts it.
 
 Every problem has its own kind, so distinct causes never share a message (L11): github-unreadable,
 base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a model check guide
@@ -85,6 +106,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
@@ -451,6 +473,8 @@ class _Verdict:
         # is not in the bundle yet. They are asked for together, in one read (asking).
         self.modes_wanted, self.modes_missing = [], False
         self.shots = None
+        # The areas a well formed record speaks for the head of, whatever it says (claude-config#5284).
+        self.attempted = set()
         view_text = _read(os.path.join(bundle, "view.json"))
         try:
             self.view = json.loads(view_text) if view_text else {}
@@ -519,6 +543,10 @@ class _Verdict:
             if entries is not None:
                 chosen[name] = _choose(entries, name, self.head)
                 rec, how = chosen[name]
+                # Asked of every block, since a malformed block newer than a record at the head is
+                # the one chosen.
+                if any(e["record"] and e["area"] == name and e["record"]["head_sha"] == self.head for e in entries):
+                    self.attempted.add(name)
                 if how == "older" and not self.have(("compare", rec["record"]["head_sha"])):
                     sha = rec["record"]["head_sha"]
                     if not final and sha not in self.need["compares"]:
@@ -647,6 +675,7 @@ class _Verdict:
         at = "the record at %s (receipt %s)" % (rec["head_sha"][:7], rec["receipt_id"])
         if how == "older" and not self.still_describes(areas, name, rec, pr_files, final):
             return
+        self.attempted.add(name)
         if not rec["passed"]:
             bad = [c for c in rec["checks"] + rec["done_when"] if c["result"] == "fail"]
             self.add("failing-record", name, "%s fails %s: %s" % (
@@ -1047,15 +1076,58 @@ class _Verdict:
                    " against %s and its guides on %s, which this pull request cannot change:\n%s\nDeliberate" \
                    " override: ALLOW_UNVERIFIED_MERGE=1 <the same command>." % (pr, v.AREAS_PATH, self.where, "\n".join(lines))
             return self.answer(mode, False, "refuse", text, touched)
-        # warn: allowed whatever the verdict, said in full, and tallied by pull request.
+        # warn: a run that was attempted merges whatever it found, said in full; a pull request that
+        # needs a run and has none attempted at its head does not (claude-config#5284). Either way
+        # the verdict is tallied by pull request.
         if passed:
             body = "%s would pass: %s has a passing verification run at its head." % (pr, scope)
         else:
             body = "%s would be refused in block mode:\n%s" % (pr, "\n".join(lines))
+        untold, owed, unpinned = self.run_owed(touched)
         tally = self.tally(passed) if self.record else "Not tallied: asked before the merge, not by it."
-        text = "Verification merge check, warn mode (%s on %s says mode warn), so this merge is allowed. %s\n%s" % (
-            v.AREAS_PATH, self.where, body, tally)
+        says_warn = "%s on %s says mode warn" % (v.AREAS_PATH, self.where)
+        override = "Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>."
+        if untold:
+            text = "Refusing to merge %s: whether it needs a verification run first cannot be told. Warn mode (%s)" \
+                   " merges on a run that failed, never on one that cannot be shown to have been tried:\n%s\n%s\n%s" % (
+                       pr, says_warn, "\n".join("- this merge: %s" % p["message"] for p in untold), tally, override)
+            return self.answer(mode, passed, "refuse", text, touched)
+        if owed:
+            names = _named(owed)
+            text = "Refusing to merge %s: no verification run was attempted at this head for %s. Warn mode (%s) merges" \
+                   " on a run that failed, never on no run. Do the verification-guides skill's RUN step for %s" \
+                   " (python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo %s --pr %s says" \
+                   " what it needs), post the record it renders, and merge again. A run counts as attempted for an" \
+                   " area once this pull request's comments hold a well formed record for it that speaks for this" \
+                   " head, or this machine holds a receipt run_session.py start wrote at this head naming it." \
+                   " %s\n%s\n%s" % (pr, names, says_warn, names, self.slug, self.number, body, tally, override)
+            return self.answer(mode, passed, "refuse", text, touched)
+        if unpinned:
+            text = "Refusing to merge %s: it does not pin the head its verification run was judged at, so a later push" \
+                   " could merge with no run attempted. Warn mode (%s) merges on a run attempted at the head being" \
+                   " merged, whatever that run found. %s\n%s\n%s" % (pr, says_warn, body, tally, override)
+            return self.answer(mode, passed, "refuse", text, touched)
+        text = "Verification merge check, warn mode (%s), so this merge is allowed. %s\n%s" % (says_warn, body, tally)
         return self.answer(mode, passed, "allow", text, touched)
+
+    def run_owed(self, touched):
+        """What keeps a warn mode merge from going ahead: the problems that leave it unknown whether
+        a run is needed (the ones `need` refuses to answer on, about the pull request as a whole),
+        the areas `need` asks a run for that none was attempted at the head of, and the problems of
+        a merge that does not pin the head judged, where a run verifies an area it touches."""
+        untold = [p for p in self.problems if p["area"] is None and p["kind"] in NEED_STOPS]
+        sorted_ = sort_areas(self.problems, touched)
+        owed = [a for a in sorted_["run"] if a not in self.attempted]
+        if owed:
+            started = set()
+            for r in v.receipts_at(self.head, self.home):
+                started.update(a for a in r.get("areas") or [] if isinstance(a, str))
+            owed = [a for a in owed if a not in started]
+        # A run speaks for the head it was judged at. A merge that does not pin that head can land a
+        # later push no run was attempted at, so where a run verifies an area it touches it is held
+        # for the pin whatever its run found.
+        unpinned = [p for p in self.problems if p["kind"] in PIN_KINDS] if sorted_["passing"] or sorted_["run"] else []
+        return untold, owed, unpinned
 
     def tally(self, passed):
         try:
@@ -1066,13 +1138,14 @@ class _Verdict:
             return "The warn tally could not be written (%s), so this verdict counts toward nothing." % e
         n = p["judged"]
         said = "Recorded in the warn tally for %s: %d pull request%s judged" % (self.slug, n, "" if n == 1 else "s")
+        unseen = unseen_said(p["unseen"])
         if p["rate"] is None:
             return "%s; the pass rate is measured once %d have been, and Dan is asked about block mode only when it" \
-                   " moves." % (said, v.TALLY_WINDOW)
+                   " moves.%s" % (said, v.TALLY_WINDOW, unseen)
         return "%s; %d%% of the last %d would have passed, against %d%% when Dan was last asked (or the rate was first" \
-               " measured). He is asked whether to switch to block mode when that moves %d points, or holds at %d%% or more for %d days." % (
+               " measured). He is asked whether to switch to block mode when that moves %d points, or holds at %d%% or more for %d days.%s" % (
                    said, v._points(p["rate"]), v.TALLY_WINDOW, v._points(p["last_rate"]), v.TALLY_MOVE_POINTS,
-                   v.TALLY_HOLD_POINTS, v.TALLY_HOLD_DAYS)
+                   v.TALLY_HOLD_POINTS, v.TALLY_HOLD_DAYS, unseen)
 
     def answer(self, mode, passed, decision, text, touched):
         """The verdict, with the screenshots judgment laid over it under its own mode (#2516).
@@ -1217,17 +1290,19 @@ def verdict(bundle, home=None, final=False, record=True):
     return _Verdict(bundle, home, record).run(final)
 
 
-def _gh(args):
+def _gh(args, token=None):
     """need()'s GitHub reads, through the allowance helper (claude-config#4841): it pages a pull
     request's files and comments, so it stops at the floor kept for merges, and a stop is a read
-    GitHub did not answer. Imported here, so the verdict the hook asks for never depends on it."""
+    GitHub did not answer. Imported here, so the verdict the hook asks for never depends on it.
+    With `token`, the call is made as that account, the active account left as it is."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "hooks", "lib"))
     try:
         import gh_allowance
     finally:
         sys.path.pop(0)
     try:
-        r = gh_allowance.run(list(args), encoding="utf-8", errors="strict", timeout=120)
+        r = gh_allowance.run(list(args), encoding="utf-8", errors="strict", timeout=120,
+                             env=dict(os.environ, GH_TOKEN=token) if token else None)
     except gh_allowance.Stopped as e:
         return 1, "", str(e)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -1239,10 +1314,33 @@ def _gh(args):
 NEED_ROUNDS = 4
 # Problems that stop need() answering at all: what it cannot read is never "no run needed".
 NEED_STOPS = ("github-unreadable", "files-incomplete", "base-areas-invalid")
+# Problems of a merge that does not pin the head its runs were judged at.
+PIN_KINDS = ("merge-unpinned", "merge-pinned-elsewhere")
 # Area problems a run cannot mend: the guide on the base branch decides them.
 NOT_BY_A_RUN = ("model-check-area", "base-guide-missing", "base-guide-invalid", "base-guide-kind-unknown")
 SHA_PAIR = re.compile(r"^[0-9a-f]{40}\Z")
 SHOTS_FOLDER = re.compile(r"^pr-[1-9][0-9]*/[0-9a-f]{40}\Z")
+
+
+def sort_areas(problems, touched):
+    """Each touched area by what its faults call for, read by need() and by the warn mode merge
+    check so the two never ask a run for different areas: {faults (area: [kinds]), passing, run
+    (a run can mend every fault), model_check, not_by_a_run [(area, kinds)]}."""
+    out = {"faults": {}, "passing": [], "run": [], "model_check": [], "not_by_a_run": []}
+    for p in problems:
+        if p["area"] is not None and p["kind"] not in out["faults"].setdefault(p["area"], []):
+            out["faults"][p["area"]].append(p["kind"])
+    for name in touched:
+        kinds = out["faults"].get(name, [])
+        if not kinds:
+            out["passing"].append(name)
+        elif "model-check-area" in kinds:
+            out["model_check"].append(name)
+        elif any(k in NOT_BY_A_RUN for k in kinds):
+            out["not_by_a_run"].append((name, kinds))
+        else:
+            out["run"].append(name)
+    return out
 
 
 def need(slug, number, gh=_gh, home=None):
@@ -1358,24 +1456,11 @@ def need(slug, number, gh=_gh, home=None):
                screenshots=sorted({p["kind"] for p in answer["screenshots"]["problems"]}))
     b = v.bucket(v.parse_areas(areas_text), paths)
     out.update(unowned=b["unowned"], ambiguous=[a["path"] for a in b["ambiguous"]])
-    for p in problems:
-        if p["area"] is None:
-            if p["kind"] not in ("unowned-file", "ambiguous-file"):
-                out["unverified"].append(p["message"])
-            continue
-        out["faults"].setdefault(p["area"], [])
-        if p["kind"] not in out["faults"][p["area"]]:
-            out["faults"][p["area"]].append(p["kind"])
-    for name in answer["touched_areas"]:
-        kinds = out["faults"].get(name, [])
-        if not kinds:
-            out["passing_at_head"].append(name)
-        elif "model-check-area" in kinds:
-            out["model_check_areas"].append(name)
-        elif any(k in NOT_BY_A_RUN for k in kinds):
-            out["unverified"].append("%s: %s, which a run cannot mend" % (name, ", ".join(kinds)))
-        else:
-            out["run_areas"].append(name)
+    out["unverified"] = [p["message"] for p in problems
+                         if p["area"] is None and p["kind"] not in ("unowned-file", "ambiguous-file")]
+    s = sort_areas(problems, answer["touched_areas"])
+    out.update(faults=s["faults"], passing_at_head=s["passing"], model_check_areas=s["model_check"], run_areas=s["run"])
+    out["unverified"] += ["%s: %s, which a run cannot mend" % (name, ", ".join(kinds)) for name, kinds in s["not_by_a_run"]]
     owed = []
     if out["unowned"] or out["ambiguous"]:
         owed.append("an owner for %s (MAINTAIN, in a pull request of its own)" % _named(out["unowned"] + out["ambiguous"]))
@@ -1391,7 +1476,8 @@ def need(slug, number, gh=_gh, home=None):
     if out["run_areas"]:
         out["decision"] = "run"
         out["say"] = ("Pull request %s touches %s with no run record the merge check would accept at its head %s: run the"
-                      " verification-guides RUN step for %s, and merge once its record is posted.%s" % (
+                      " verification-guides RUN step for %s, and merge once its record is posted. In either mode the"
+                      " merge check refuses the merge while no run was attempted there.%s" % (
                           pr, _named(out["run_areas"]), head[:7], ",".join(out["run_areas"]), then))
     elif owed:
         out["decision"] = "unverified"
@@ -1403,7 +1489,328 @@ def need(slug, number, gh=_gh, home=None):
     return out
 
 
+# The most pages of closed pull requests one count reads, a hundred a page. Chosen, not measured:
+# a count that would need more says so and adds nothing, never a count of the pages it reached.
+UNSEEN_PAGES = 30
+# How far behind the last whole count the next one reads again, since GitHub's listing can trail a
+# merge. Chosen, not measured. A pull request read twice is counted once: the tally is keyed by it.
+UNSEEN_OVERLAP_S = 3600
+NEXT_FILE = "unseen-next"
+# How long the start of a detached count looks for it ending at once (a bad argument, a module that
+# will not load), the only ending no record of its own would say. Chosen, not measured: the hook
+# pays it at most once a count is due, every 6 hours.
+DETACH_LOOK_S = 0.5
+
+
+# How a merge comes to be in no line of the gate, said wherever the kind unseen-merge is explained.
+# The override leaves the gate before it judges.
+UNSEEN_HOW = ("on the GitHub website, by another tool, or with ALLOW_UNVERIFIED_MERGE=1 at a head the gate had"
+              " not judged")
+
+
+def unseen_said(state):
+    """What a session is told beside the pass rate about the merges no hook saw: nothing while they
+    are counted in it, and otherwise that the rate may leave some out, and why."""
+    if state["state"] != "uncounted":
+        return ""
+    since = "since %s" % state["through"] if state["through"] else "yet"
+    if state["error"]:
+        return (" The merges no hook saw (made %s) could not be counted %s: %s. So that rate may read high."
+                % (UNSEEN_HOW, since, state["error"].rstrip(".")))
+    return (" The merges no hook saw (made %s) have not been counted %s, so that rate may read high."
+            % (UNSEEN_HOW, since))
+
+
+# GitHub's answers that mean the account asking cannot see the repository, where another signed in
+# one may: it answers 404 for a private repository an account has no access to.
+OTHER_ACCOUNT = ("HTTP 401", "HTTP 403", "HTTP 404")
+
+
+def _reader(slug, gh):
+    """(gh as the account that can read the repository, GitHub's answer about the repository).
+
+    The active account first. Where GitHub tells it the repository is not there or not its to
+    read, each other account signed in to github.com is tried by its token, the active account
+    never switched, and the first that reads the repository makes every later read of the count.
+    A failure of any other kind is a failed read and no other account is asked: GitHub not
+    answering is not an account that cannot see."""
+    what = ["api", "repos/%s" % slug]
+    rc, out, err = gh(what)
+    if rc == 0:
+        return gh, out
+    first = v.first_line(err) or "gh exited %d" % rc
+    if not any(k in err for k in OTHER_ACCOUNT):
+        v.fail("github-unreadable", "GitHub could not be read for the repository %s: %s" % (slug, first))
+    _rc, said, _err = gh(["auth", "status", "--json", "hosts"])
+    try:
+        entries = json.loads(said)["hosts"]["github.com"]
+    except (ValueError, KeyError, TypeError):
+        entries = []
+    others = [e["login"] for e in entries if isinstance(e, dict) and isinstance(e.get("login"), str) and e["login"]
+              and e.get("active") is not True] if isinstance(entries, list) else []
+    for login in others:
+        rc, token, _err = gh(["auth", "token", "-u", login])
+        token = token.strip() if rc == 0 else ""
+        if not token:
+            continue
+
+        def as_login(args, token=token):
+            return gh(args, token=token)
+
+        rc, out, _err = as_login(what)
+        if rc == 0:
+            return as_login, out
+    v.fail("github-unreadable", "GitHub could not be read for the repository %s under any signed in account (%d"
+           " tried): %s" % (slug, 1 + len(others), first))
+
+
+def _unseen_found(slug, gh, home):
+    """The merged pull requests to add for one repository, oldest first, and how many were left out
+    by reason. Every read is made before anything is returned, so a read that fails adds nothing."""
+    events = v.tally_summary(slug, home)["events"]
+    if not events:
+        return [], {}
+    began = min(t for t, _e in events)
+    through = v.tally_unseen_read(slug, home)["through"]
+    since = began if through is None else max(began, through - UNSEEN_OVERLAP_S)
+
+    def read(what, args, absent_ok=False):
+        rc, out, err = gh(args)
+        if rc == 0:
+            return out
+        if absent_ok and "HTTP 404" in err:
+            return None
+        v.fail("github-unreadable", "GitHub could not be read for %s: %s" % (what, v.first_line(err) or "gh exited %d" % rc))
+
+    def short(what):
+        v.fail("github-unreadable", "GitHub's answer for %s was not one this count can read" % what)
+
+    gh, about = _reader(slug, gh)
+    try:
+        default = json.loads(about)["default_branch"]
+    except (ValueError, KeyError, TypeError):
+        default = None
+    if not isinstance(default, str) or not default:
+        short("the repository %s, which named no default branch" % slug)
+    merged, page, done = [], 0, False
+    while not done:
+        page += 1
+        if page > UNSEEN_PAGES:
+            v.fail("github-unreadable", "%s has more closed pull requests updated since %s than the %d pages this count"
+                   " reads, so its merged pull requests cannot all be named" % (slug, v._iso(since), UNSEEN_PAGES))
+        what = "the closed pull requests of %s (page %d)" % (slug, page)
+        try:
+            rows = json.loads(read(what, ["api", "repos/%s/pulls?state=closed&base=%s&sort=updated&direction=desc"
+                                          "&per_page=100&page=%d" % (slug, urllib.parse.quote(default, safe=""), page)]))
+        except ValueError:
+            rows = None
+        if not isinstance(rows, list):
+            short(what)
+        for row in rows:
+            try:
+                updated = v._utc_seconds(row["updated_at"])
+                number, head, base = row["number"], row["head"]["sha"], row["base"]
+                at = None if row["merged_at"] is None else v._utc_seconds(row["merged_at"])
+                ok = (updated is not None and isinstance(number, int) and not isinstance(number, bool)
+                      and v.SHA_RE.match(head or "") and v.SHA_RE.match(base["sha"] or "")
+                      and isinstance(base["ref"], str) and (row["merged_at"] is None or at is not None))
+            except (KeyError, TypeError):
+                ok = False
+            if not ok:
+                short(what)
+            if updated < since:
+                # Newest update first, and a merge is an update, so nothing older merged since.
+                done = True
+                break
+            if at is not None and at >= began and base["ref"] == default:
+                merged.append({"pr": number, "head": head, "base": base["sha"], "at": at, "merged_at": row["merged_at"]})
+        if len(rows) < 100:
+            done = True
+    # Read after the listing: the gate writes its line before the merge it judges, and the listing
+    # shows a pull request only once merged, so a line the gate wrote for any of these is in by now.
+    prs = v.tally_summary(slug, home)["prs"]
+    found, skipped = [], {}
+    for m in sorted(merged, key=lambda m: (m["at"], m["pr"])):
+        entry = prs.get(m["pr"])
+        if entry is not None and entry.get("head_sha") == m["head"]:
+            continue
+        # What the gate reads to know whether it tallies a merge: areas.json at the base commit.
+        text = read("%s at the base commit %s of pull request %d" % (v.AREAS_PATH, m["base"], m["pr"]),
+                    ["api", "-H", "Accept: application/vnd.github.raw",
+                     "repos/%s/contents/%s?ref=%s" % (slug, v.AREAS_PATH, m["base"])], absent_ok=True)
+        if text is None:
+            why = "not-opted-in"
+        else:
+            try:
+                why = None if v.parse_areas(text)["mode"] == "warn" else "block-mode"
+            except v.VerificationError:
+                why = "areas-invalid"
+        if why:
+            skipped[why] = skipped.get(why, 0) + 1
+        else:
+            found.append(m)
+    return found, skipped
+
+
+def unseen(slug, gh=_gh, home=None, now=None):
+    """Count one repository's merges no hook saw into its warn tally (claude-config#5284).
+
+    Reads the pull requests merged into the default branch since the tally began (since the last
+    whole count, once there is one) and appends each one the gate did not judge at the head that
+    merged as not passed, with the kind unseen-merge. A pull request is left out, with the reason
+    counted in `skipped`, where the gate would not have tallied it either: its base commit holds no
+    areas.json, or one in block mode, or one that does not read. A pull request is one entry of the
+    tally however often it is read, and a line the gate writes for it later is its verdict.
+
+    Returns {repo, ok, running, added [pull request numbers], skipped {reason: n}, error}. A read
+    GitHub did not answer, an answer cut short and a stop for the GitHub allowance add nothing and
+    are recorded beside the tally, where tally_unseen_state reads them: never as nothing unseen.
+
+    One count of a repository runs at a time (verification.py tally_unseen_lock). Started while
+    another runs, this one reads nothing, records nothing and says `running`: the other's result
+    is the count.
+    """
+    now = time.time() if now is None else now
+    out = {"repo": slug, "ok": True, "running": False, "added": [], "skipped": {}, "error": None}
+    lock = None
+    try:
+        lock = v.tally_unseen_lock(slug, home)
+        if lock is None:
+            out["running"] = True
+            return out
+        v.tally_unseen_write(slug, home, started=now)
+        found, out["skipped"] = _unseen_found(slug, gh, home)
+        for m in found:
+            v.tally_append(slug, m["pr"], m["head"], False, [v.TALLY_UNSEEN], home=home, merged_at=m["merged_at"])
+            out["added"].append(m["pr"])
+        v.tally_unseen_write(slug, home, through=now, error=None)
+    except v.VerificationError as e:
+        out.update(ok=False, error="; ".join(m for _k, m in e.problems))
+    except (OSError, UnicodeError, ValueError, TypeError) as e:
+        out.update(ok=False, error="%s: %s" % (type(e).__name__, e))
+    try:
+        if not out["ok"]:
+            try:
+                v.tally_unseen_write(slug, home, failed=now, error=out["error"])
+            except OSError as e:
+                out["error"] += " (and that could not be recorded: %s)" % e
+    finally:
+        if lock is not None:
+            lock.close()
+    return out
+
+
+def unseen_claim(home=None, now=None):
+    """The repositories whose count is due now, each marked as started so no other session starts
+    it too, and the time the hook next has anything to start written where it reads it."""
+    now = time.time() if now is None else now
+    due = []
+    for slug in v.tally_repos(home):
+        try:
+            if v.tally_unseen_next(slug, home, now) <= now:
+                v.tally_unseen_write(slug, home, started=now)
+                due.append(slug)
+        except (v.VerificationError, OSError):
+            continue
+    _write_next(home, now)
+    return due
+
+
+def _write_next(home, now):
+    """When verification-tally-notice.sh next has a count to start, in whole seconds, so it can tell
+    without starting python after every Bash call. Never later than one interval away: a tally the
+    gate starts in between is counted by then."""
+    times = [now + v.TALLY_UNSEEN_EVERY_S]
+    for slug in v.tally_repos(home):
+        try:
+            times.append(v.tally_unseen_next(slug, home, now))
+        except v.VerificationError:
+            continue
+    path = os.path.join(v.tally_dir(home), NEXT_FILE)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = "%s.tmp.%d" % (path, os.getpid())
+        with open(tmp, "w", encoding="utf-8", errors="strict") as f:  # digits only, so strict refuses nothing
+            f.write("%d\n" % max(min(times), 0))
+        os.replace(tmp, path)
+    except OSError:
+        pass  # without it the hook asks at every call, which costs time and loses nothing
+
+
+def unseen_all(repos=None, gh=_gh, home=None, now=None):
+    """Count the named repositories, or each one whose count is due, and say what each came to."""
+    now = time.time() if now is None else now
+    out = [unseen(slug, gh=gh, home=home, now=now) for slug in (unseen_claim(home, now) if repos is None else repos)]
+    _write_next(home, now)
+    return out
+
+
+def _unseen_command(argv):
+    """merge_check.py unseen [--detach] [--repo <owner/name>]...; None for words that are not it."""
+    detach, repos, i = False, [], 0
+    while i < len(argv):
+        if argv[i] == "--detach":
+            detach = True
+        elif argv[i] == "--repo" and i + 1 < len(argv):
+            i += 1
+            repos.append(argv[i])
+        else:
+            return None
+        i += 1
+    for slug in repos:
+        v.tally_file(slug)  # refuses anything that is not owner/name
+    if detach:
+        due = repos or unseen_claim()
+        if due:
+            # In a session of its own with nothing of the caller's open, so once the look below ends
+            # the hook that started it waits on nothing and its output is held by nothing.
+            words = [sys.executable, os.path.abspath(__file__), "unseen"]
+            for slug in due:
+                words += ["--repo", slug]
+            proc = subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+            # A count still running when this look ends says how it ended in its record, which the
+            # notice reads. One that failed inside the look is said here too, since it may have ended
+            # before writing a record (a bad argument, a module that would not load).
+            try:
+                rc = proc.wait(timeout=DETACH_LOOK_S)
+            except subprocess.TimeoutExpired:
+                return 0
+            if rc != 0:
+                # Recorded as the count's own failure, so the question says these merges are
+                # uncounted and why, and the retry after a failure applies; the hook keeps no stderr.
+                why = "the count ended as it started (exit %s)" % rc
+                at = time.time()
+                for slug in due:
+                    try:
+                        mark = v.tally_unseen_read(slug, None)
+                        began = mark.get("started") or 0
+                        if any((mark.get(k) or 0) >= began and mark.get(k) for k in ("failed", "through")):
+                            continue  # the count wrote how it ended, which says more than its exit
+                        v.tally_unseen_write(slug, None, failed=at, error=why)
+                    except (v.VerificationError, OSError):
+                        pass  # the next due start tries again, and says it then
+                print("merge_check: unseen: %s: %s" % (", ".join(due), why), file=sys.stderr)
+                return 4
+        return 0
+    out = unseen_all(repos or None)
+    print(json.dumps(out, indent=2))
+    for o in out:
+        if not o["ok"]:
+            print("merge_check: unseen: %s: %s" % (o["repo"], o["error"]), file=sys.stderr)
+    return 0 if all(o["ok"] for o in out) else 4
+
+
 def main(argv):
+    if argv[:1] == ["unseen"]:
+        try:
+            rc = _unseen_command(argv[1:])
+        except v.VerificationError as e:
+            for kind, msg in e.problems:
+                print("merge_check: %s: %s" % (kind, msg), file=sys.stderr)
+            return e.code
+        if rc is not None:
+            return rc
     # The number by an ASCII pattern: str.isdigit also passes digits int() cannot read.
     if len(argv) == 5 and argv[0] == "need" and argv[1] == "--repo" and argv[3] == "--pr" \
             and re.match(r"^[0-9]{1,9}\Z", argv[4]):
@@ -1429,7 +1836,8 @@ def main(argv):
             return 4
         print(json.dumps(said, indent=2))
         return 0
-    print("merge_check: usage: merge_check.py verdict <bundle> [--final] | merge_check.py need --repo <owner/name> --pr <n>",
+    print("merge_check: usage: merge_check.py verdict <bundle> [--final] | merge_check.py need --repo <owner/name> --pr <n>"
+          " | merge_check.py unseen [--detach] [--repo <owner/name>]...",
           file=sys.stderr)
     return 2
 
