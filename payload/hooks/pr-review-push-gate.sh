@@ -101,8 +101,8 @@ OVERRIDE_HOW="Override for one push, explained to Dan first: SKIP_PR_REVIEW=1 <t
 # The libraries it reads through (merge-target.sh sources merge-read.sh, push-scope.sh and
 # whole-number.sh, and does not load without each).
 # Missing, it cannot tell a push from anything else, so it refuses only what could be one, by the
-# cheap filter above: a payload naming push whole, and one holding a pair of braces, which can
-# make the word where nothing can write the pair out.
+# cheap filter above: a payload naming push whole, and one holding a pair of braces or a word cut
+# by a quote or a backslash, either of which can make the word where nothing can write it plain.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_git_push >/dev/null \
   || ! declare -F mt_push_gate_scope >/dev/null || ! declare -F whole_above_zero >/dev/null; then
   named_whole || bp_holds_pair "$payload" || exit 0

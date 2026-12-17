@@ -851,6 +851,82 @@ printf '%s\n' '#!/bin/bash' 'payload="$(cat)"' 'case "$payload" in' '  *x*)' \
 got="$(answer slack-drafts-only-gate.sh main "bash $TMPROOT/sourced/inside.sh")"
 check_eq "control: it refuses a script that sources by a name set inside a case over the payload" "2 said" "${got%% *} ${got##* }"
 
+echo "a commit whose git or commit is quoted whole, or stands behind a backslash, is a commit to the shared library"
+# The gates fold a pending commit into what they judge when the command commits before it pushes,
+# and ask the library's two patterns over the command's text for that. A word quoted whole holds
+# no cut word, so nothing hands it to the reader: the patterns have to find it themselves.
+# commit_reads <command>: whether it commits, and whether that commit stages every tracked change.
+commit_reads() {
+  (
+    cd "$TMPROOT/work" || exit 0
+    . "$DIR/lib/push-scope.sh" >/dev/null 2>&1 || { printf 'unloaded'; exit 0; }
+    commits=no; all=no
+    ps_commit_in_chain "$1" && commits=yes
+    ps__commit_stages_all "$1" && all=yes
+    printf 'commits=%s all=%s' "$commits" "$all"
+  )
+}
+while IFS='|' read -r want typed; do
+  [ -n "$typed" ] || continue
+  check_eq "the library reads [$typed] as: $want" "$want" "$(commit_reads "$typed")"
+done <<'COMMITS'
+commits=yes all=no|"git" commit -m x
+commits=yes all=yes|'git' commit -a -m x
+commits=yes all=yes|\git commit -a -m x
+commits=yes all=no|git "commit" -m x
+commits=yes all=yes|git 'commit' -a
+commits=yes all=yes|git \commit -a -m x
+commits=yes all=yes|"git" "commit" -a
+commits=yes all=yes|git -C /tmp 'commit' -am x
+commits=yes all=yes|(git 'commit' -a) && git push
+commits=yes all=no|git 'merge' --continue
+commits=yes all=no|git merge '--continue'
+commits=yes all=no|"git" merge --continue && git push
+COMMITS
+while IFS='|' read -r want typed; do
+  [ -n "$typed" ] || continue
+  check_eq "control: the library reads [$typed] as: $want" "$want" "$(commit_reads "$typed")"
+done <<'COMMITS'
+commits=yes all=no|git commit -m x
+commits=yes all=yes|git commit -a -m x
+commits=yes all=no|git merge --continue
+commits=no all=no|git status
+commits=no all=no|git 'status' -a
+commits=no all=no|git 'commitx' -a
+commits=no all=no|"gitx" commit -a
+COMMITS
+# The add and the commit are found by one reading of how a git and its subcommand may be written,
+# so each way of writing the pair gets the same answer for an add as for a commit.
+# Functions of their own, not written inside the substitution that asks: bash 3.2 ends a
+# substitution at the first ) of a case written inside it.
+written_whole() {   # $1 = how, $2 = the word
+  case "$1" in
+    plain) printf '%s' "$2" ;;
+    double) printf '"%s"' "$2" ;;
+    single) printf "'%s'" "$2" ;;
+    dollar) printf "\$'%s'" "$2" ;;
+    backslash) printf '\\%s' "$2" ;;
+  esac
+}
+twins_apart() {   # prints each way of writing the pair that is not found as an add and as a commit
+  local g s add commit adds commits all
+  cd "$TMPROOT/work" || return 0
+  . "$DIR/lib/push-scope.sh" >/dev/null 2>&1 || { printf 'unloaded'; return 0; }
+  for g in plain double single dollar backslash; do
+    for s in plain double single dollar backslash; do
+      add="$(written_whole "$g" git) $(written_whole "$s" add) -A"
+      commit="$(written_whole "$g" git) $(written_whole "$s" commit) -a"
+      adds=no; commits=no; all=no
+      ps__git_add_in_chain "$add" && adds=yes
+      ps__commit_in_text "$commit" && commits=yes
+      ps__stages_all_in_text "$commit" && all=yes
+      [ "$adds$commits$all" = yesyesyes ] || printf '[%s] add=%s, [%s] commit=%s all=%s; ' "$add" "$adds" "$commit" "$commits" "$all"
+    done
+  done
+}
+apart="$(twins_apart)"
+check_eq "an add and a commit are both found however the git and the subcommand are quoted whole" "" "${apart:0:300}"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

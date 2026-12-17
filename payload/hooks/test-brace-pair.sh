@@ -229,6 +229,13 @@ check_eq "control: the same text asked with no kind given is read as a payload" 
 check_eq "a command that opens with a brace and a quote and holds no payload key is read as a command" "0" "$(bash "$FULL" '{ "x"; git p\ush origin x; }' 2>&1)"
 check_eq "a payload holding no command has no cut word for its own JSON" "1" \
   "$(bash "$FULL" '{"tool_name":"Read","tool_input":{"file_path":"/x","limit":5,"note":""},"cwd":"/x","ok":true}' 2>&1)"
+# A text read as a payload that holds no single quote and no backslash is still asked for a bare
+# double quote against a word: a payload writes none, so only a command taken for one can hold it.
+check_eq "a text read as a payload is asked for a double quoted piece in front of a word, with no other quoting in it" "0" \
+  "$(bash "$FULL" '{ "tool_x"; "g"it push origin x; }' 2>&1)"
+check_eq "and for one behind a word" "0" "$(bash "$FULL" '{ "tool_x"; gi"t" push origin x; }' 2>&1)"
+check_eq "control: the payload of a command with no quoting has no cut word" "1" "$(bash "$FULL" "$(payload_of "ls -la src")" 2>&1)"
+check_eq "control: nor has a text read as a payload whose double quotes stand whole" "1" "$(bash "$FULL" '{ "tool_x"; echo "a b" "c"; }' 2>&1)"
 
 echo "lib/brace-pair.sh: a byte that is not UTF-8 hides no pair"
 # Under a UTF-8 locale bash's =~ reads nothing past a byte that is not UTF-8, and a hook hands the
@@ -286,9 +293,10 @@ echo "lib/brace-pair.sh: it sources nothing, and a hook without it errs wide"
 # below them: with one more, the gate refused to run three suites (tests/test-hang-wait-suites-gate.sh).
 # install-hook-libs.py copies a library with every file it sources, so alone it copies one file.
 check_eq "lib/brace-pair.sh installs alone, since it sources no file" "brace-pair.sh" "$(ls "$TMPROOT/full/lib" | tr '\n' ' ' | sed 's/ $//')"
-# Without the library the one load line answers yes for a text with a brace that could open a
-# pair, and no for a text with none, so a hook with nothing to read by still lets a command
-# through that holds no brace.
+# Without the library, and with no reader beside the hook, the one load line answers yes for a
+# text with a brace that could open a pair and no for a text with none, whatever quoting it
+# holds, so a hook with nothing to read by still lets a command through that holds no brace.
+# What it answers for a quote or a backslash once the reader is beside it is the rows after.
 check_eq "without lib/brace-pair.sh the load line answers yes for a text with a pair" "0" "$(bash "$NOLIB" "ls src/${OPEN}a,b}" 2>&1)"
 check_eq "and for the payload of one" "0" "$(bash "$NOLIB" "$(payload_of "ls src/${OPEN}a,b}")" 2>&1)"
 check_eq "and for a text with a brace that is no pair" "0" "$(bash "$NOLIB" "echo ${OPEN}a b}" 2>&1)"

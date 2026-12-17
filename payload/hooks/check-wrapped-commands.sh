@@ -169,8 +169,10 @@ case "${BASH_SOURCE[0]}" in */*) _SRW="${BASH_SOURCE[0]%/*}/lib/script-run-words
 { . "$_SRW" 2>/dev/null && declare -F srw_may_run_script >/dev/null && SRW_LOADED=1; } || true
 # A quote or a backslash inside a word, which the shells take out, spells a wrapper or one of the
 # three programs in a text that holds neither (`ba\sh -c ...`, `g"i"t`, claude-config#5179).
-# Which texts hold such a word is lib/brace-pair.sh's to say; without the file every text with a
-# quote or a backslash is taken to.
+# Which texts hold such a word is lib/brace-pair.sh's to say. Without the file a text is asked
+# about quoting only where lib/shell-words.py stands beside this hook to write the word plain: a
+# single quote, a backslash, or a double quote in a text that is no payload is then taken for
+# one. With neither file it answers for a brace alone.
 _BP="${_SRW%/*}"
 { . "$_BP/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 declare -F bp_holds_split >/dev/null || bp_holds_split() { bp_holds_pair "$@"; }

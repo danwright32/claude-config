@@ -5094,7 +5094,11 @@ reason the reader leaves as typed (`-f $'state_reason=not_planned'`) stays unrea
 close it stands on is judged, as on main.
 `check-add-scope.sh`'s text test takes a
 `git` or an `add` quoted whole or with a backslash in front (`"git" add -A` and `\git add -A`,
-which passed it), and the gh gates' scan writes the words plain where it writes a pair out
+which passed it). The shared library's two questions about a commit read the same way
+(`"git" commit -m x`, `git 'commit' -a` and `\git commit -a` were no commit to them, so no
+gate folded the pending commit in), from one pattern the add and the commit share
+(`PS__RUNS_GIT_RE` in `lib/push-scope.sh`). And the gh gates' scan writes the words plain
+where it writes a pair out
 (`written_out` in `gh_issue_scan.py`). Their test for the word gh is asked of what a quoted
 string holds too (`names_gh`), since the gh a shell is handed stands inside one
 (`bash -c 'g\h pr create'`, which the publish gate passed unread). A dollar quote is decoded

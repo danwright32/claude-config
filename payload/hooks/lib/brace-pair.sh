@@ -36,8 +36,10 @@
 # a lone apostrophe inside a word (`don't`), and a dollar quote that opens with an escape for no
 # letter or digit (`$'\t'`). A payload's line break (a backslash and n) is not a backslash in
 # front of a letter. A command that opens with a brace and a quote and holds "tool_ is read as a
-# payload, and is then asked for every form but a single backslash in front of b, f, n, r, t or
-# u; a caller that knows its text is a command says so.
+# payload. It is then asked for every form a payload is, which leaves out a single backslash in
+# front of b, f, n, r, t or u, and where it holds no single quote and no backslash, for a bare
+# double quote against a word, the one form such a text can hold. A caller that knows its text
+# is a command says so.
 #
 # It is a cheap filter, never an answer. A hook loads this file by one line, which asks whether
 # the function is there once the file has loaded: a copy cut short above its code loads cleanly
@@ -87,14 +89,17 @@ BP_SPLIT_COMMAND+="|${BP__DOLLAR}"
 # double quote is the JSON's own, and no key or value stands against a word's character or a
 # single quote, so the bare forms are asked too, with only a word's characters inside, for a
 # command read as a payload. So is a single backslash in front of a letter no JSON escape
-# begins with, or of a digit.
+# begins with, or of a digit. A payload's own text writes a command's quote or backslash with a
+# backslash and leaves its single quote as it is, so a text read as a payload that holds neither
+# character can hold only the bare forms, and is asked for those alone (BP__PBARE).
+BP__PBARE="${BP__DQ}${BP__W}*${BP__DQ}${BP__W}|${BP__W}${BP__DQ}${BP__W}*${BP__DQ}"
 BP__PQ='\\"'
 BP__PBS='\\\\'
 BP__PBEHIND="(${BP__PBS}|${BP__W})"
 BP__PGOES_ON="([A-Za-z0-9_;&|()<> \"-]|${BP__PBS}|${BP__BS}[nrt]|\$)"
 BP_SPLIT_PAYLOAD="${BP__SQ}${BP__IN}${BP__SQ}${BP__PBEHIND}|${BP__W}${BP__SQ}${BP__IN}${BP__SQ}"
 BP_SPLIT_PAYLOAD+="|${BP__PQ}${BP__IN}${BP__PQ}${BP__PBEHIND}|${BP__W}${BP__PQ}${BP__IN}${BP__PQ}"
-BP_SPLIT_PAYLOAD+="|${BP__DQ}${BP__W}*${BP__DQ}${BP__W}|${BP__W}${BP__DQ}${BP__W}*${BP__DQ}"
+BP_SPLIT_PAYLOAD+="|${BP__PBARE}"
 BP_SPLIT_PAYLOAD+="|${BP__SQ}${BP__IN}${BP__SQ}${BP__PQ}${BP__W}|${BP__PQ}${BP__IN}${BP__PQ}${BP__SQ}${BP__W}"
 BP_SPLIT_PAYLOAD+="|${BP__SQ}${BP__IN}${BP__SQ}${BP__DQ}${BP__W}|${BP__DQ}${BP__W}*${BP__DQ}${BP__SQ}${BP__W}"
 BP_SPLIT_PAYLOAD+="|${BP__W}${BP__PBS}[A-Za-z0-9-]${BP__PGOES_ON}|${BP__W}${BP__BS}[ac-eg-mo-qsv-zA-Z0-9]"
@@ -105,8 +110,10 @@ bp_holds_split() {   # $1 = a payload, or a command; $2 = command when $1 is kno
   if [ "${2:-}" != command ] && [[ "$1" =~ ^[[:space:]]*\{[[:space:]]*\" ]]; then
     case "$1" in
       *'"tool_'*)
-        case "$1" in *[\'\\]*) ;; *) return 1 ;; esac
-        [[ "$1" =~ $BP_SPLIT_PAYLOAD ]]
+        case "$1" in
+          *[\'\\]*) [[ "$1" =~ $BP_SPLIT_PAYLOAD ]] ;;
+          *) [[ "$1" =~ $BP__PBARE ]] ;;
+        esac
         return ;;
     esac
   fi

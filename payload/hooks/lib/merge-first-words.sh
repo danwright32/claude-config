@@ -44,8 +44,11 @@ _MFW_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MFW_LIB" != "${BASH_SOURCE[0]}" ] || _MFW_
 # shellcheck source=script-run-words.sh
 { . "$_MFW_LIB/script-run-words.sh" 2>/dev/null && declare -F srw_may_run_script >/dev/null; } || return 1
 # A pair of braces the shells expand can make the word merge, or push, in a text that holds
-# neither (`gh pr mer{ge,ge} 7`, claude-config#5243). Which text holds one is lib/brace-pair.sh's
-# to say; without that file the stand in sends every text with a brace on to the reader.
+# neither (`gh pr mer{ge,ge} 7`, claude-config#5243), and so can a quote or a backslash inside a
+# word (`gh pr mer"g"e 7`, claude-config#5179). Which text holds one is lib/brace-pair.sh's to
+# say. Without that file the stand in sends on to the reader every text with a brace that could
+# open a pair and, where lib/shell-words.py is there to write a word plain, every text with a
+# single quote, a backslash, or a double quote that is no payload's.
 # shellcheck source=brace-pair.sh
 { . "$_MFW_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 
