@@ -43,6 +43,10 @@ sys.path.insert(0, HERE)
 
 import run_session  # noqa: E402
 import verification as v  # noqa: E402
+import children  # noqa: E402
+
+# Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
+tearDownModule = children.end_of_suite
 
 GUIDE = """# Invoices verification guide
 
@@ -95,6 +99,9 @@ with open(os.path.join(d, "ready.fifo"), "w") as f:
 while True:
     signal.pause()
 '''
+# The serve command every run uses. The stand in serve is started by the code under test, never by
+# a test, so it carries the suite's mark, and the end of suite check finds one left running.
+SERVE = "exec python3 scripts/fake_serve.py " + children.mark()
 
 DRIVE = r'''printf '%s\n' "$@" > "$FAKE_DIR/drive-args"
 printf '%s' "$VERIFICATION_URL" > "$FAKE_DIR/drive-url"
@@ -284,7 +291,7 @@ class RunFixture(unittest.TestCase):
 
     def commit(self, **commands):
         cmds = {
-            "serve": "exec python3 scripts/fake_serve.py",
+            "serve": SERVE,
             "ready": 'cat "$FAKE_DIR/ready.fifo" >/dev/null',
             "stop": ': > "$FAKE_DIR/stop-ran"',
             "drive": "sh scripts/drive.sh",
@@ -528,10 +535,9 @@ class RunSessionTests(RunFixture):
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 120}}
         sha = self.commit()
-        starting = subprocess.Popen(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
-                                    pass_fds=self.tie[:1])
-        self.addCleanup(starting.communicate)
+        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
+                       pass_fds=self.tie[:1])
         self.assertTrue(wait_for_file(os.path.join(self.fake, "log-held", "pid"), 120),
                         "the supervisor never started its report stream")
         rid = self.only_receipt_id()
@@ -896,22 +902,17 @@ def real_browser():
         answer = (None, "%s, which starts every headless browser, is not there" % HEADLESS_DOM)
     else:
         profile = tempfile.mkdtemp(prefix="vg-browser-check-")
-        p = subprocess.Popen(BROWSER_COMMAND + ["--user-data-dir=" + profile, "--dump-dom", "about:blank"],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             start_new_session=True, env=browser_env(found[-1]))
         try:
-            out, err = p.communicate(timeout=60)
-            ok = p.returncode == 0 and "<html" in out
-            why = None if ok else "exit %s: %s" % (p.returncode, err.strip()[-200:])
-        except subprocess.TimeoutExpired:
-            why = "still running after 60s"
-        finally:
-            if p.poll() is None:  # only a browser still running: an exited one's group id may be reused
+            with children.started(BROWSER_COMMAND + ["--user-data-dir=" + profile, "--dump-dom", "about:blank"],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                  env=browser_env(found[-1])) as p:
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-                p.wait()
+                    out, err = p.communicate(timeout=60)
+                    ok = p.returncode == 0 and "<html" in out
+                    why = None if ok else "exit %s: %s" % (p.returncode, err.strip()[-200:])
+                except subprocess.TimeoutExpired:
+                    why = "still running after 60s"
+        finally:
             shutil.rmtree(profile, ignore_errors=True)
         answer = (found[-1], None) if why is None else (None, "%s could not be started here (%s)" % (found[-1], why))
     _REAL_BROWSER.append(answer)
@@ -1493,7 +1494,7 @@ class EgressTests(RunFixture):
         # The rule is in the drive profile only. Serve's tree runs an executable with the browser's
         # name, makes the same connection, and it is allowed and reported as it always was.
         self.named_program(BROWSER)
-        serve = self.udp(BROWSER, "198.51.100.1,443", out="serve-out") + "; exec python3 scripts/fake_serve.py"
+        serve = self.udp(BROWSER, "198.51.100.1,443", out="serve-out") + "; " + SERVE
         rid, sha, rec = self.run_to_receipt("local", commands={"serve": serve})
         self.assertEqual(self.said("serve-out"), ["198.51.100.1,443 connected"])
         egress = rec["egress"]
@@ -1855,9 +1856,8 @@ class ReportStreamTests(RunFixture):
         rdir = os.path.join(self.home, "receipts", rid)
         rec = self.receipt(rid)
         pgid, members = self.live_stream(rid)
-        stopping = subprocess.Popen(self.cli("stop", rid), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                    env=self.env())
-        self.addCleanup(stopping.communicate)
+        stopping = children.start(self, self.cli("stop", rid), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, env=self.env())
         self.assertIsNotNone(wait_for_file(os.path.join(self.fake, "stopper-held", "pid"), 120),
                              "the supervisor never ran the project's stop command")
         self.assertFalse(os.path.exists(os.path.join(rdir, RECOVER_BY_RECEIPT)),
@@ -1885,10 +1885,9 @@ class ReportStreamTests(RunFixture):
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 120}}
         sha = self.commit()
-        starting = subprocess.Popen(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
-                                    pass_fds=self.tie[:1])
-        self.addCleanup(starting.communicate)
+        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
+                       pass_fds=self.tie[:1])
         said = wait_for_file(os.path.join(self.fake, "log-held", "pid"), 120)
         self.assertIsNotNone(said, "the supervisor never started its report stream")
         stream = int(said)
@@ -2253,18 +2252,12 @@ class CutOffTests(RunFixture):
                                                  " test left, which would have ended the test process"))
 
     def child(self, program=TIED_CHILD):
-        p = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             start_new_session=True)
-        self.addCleanup(self.end_child, p)
+        p = children.start(self, [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        # Runs before the stop children.start registered: a stand in ignores SIGTERM and ends when
+        # its input does, so it goes at once rather than at the stop's SIGKILL.
+        self.addCleanup(p.stdin.close)
         self.assertEqual(p.stdout.readline(), b"up\n", "the stand in process did not start")
         return p
-
-    def end_child(self, p):
-        if p.poll() is None:  # still this process's own child, so the pid is its and nobody else's
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-        p.stdin.close()
-        p.stdout.close()
 
     def a_run_on_disk(self, stop_command=None, serve_command=None, recoverable=False, **over):
         """A receipt folder as a supervisor leaves it in the middle of a run. Returns its path.
@@ -3973,9 +3966,8 @@ class SuiteStoppedAsAGroupTests(unittest.TestCase):
     def start_suite(self, *ties):
         """Start a suite that holds one run for each word in `ties`. Returns the suite and, for each
         run in that order, its receipt folder and its receipt as it stood once the run was up."""
-        suite = subprocess.Popen([sys.executable, "-B", "-c", SUITE, HERE] + list(ties), stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        self.addCleanup(self.end_suite, suite)
+        suite = children.start(self, [sys.executable, "-B", "-c", SUITE, HERE] + list(ties), stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         # The suite prints once its runs are up, or dies saying why. The wait for that has a limit,
         # so a start that hangs fails this test and can never hang it (the #3807 review).
         line, why = read_line(suite.stdout, SUITE_START_LIMIT_S)
@@ -4001,14 +3993,6 @@ class SuiteStoppedAsAGroupTests(unittest.TestCase):
         if suite.poll() is None:
             os.killpg(suite.pid, signal.SIGKILL)
         suite.wait()
-
-    def end_suite(self, suite):
-        self.kill_suite(suite)
-        for pipe in (suite.stdin, suite.stdout, suite.stderr):
-            try:
-                pipe.close()
-            except OSError:
-                pass  # its reader is gone: there is nothing left to flush to
 
     def stop_run(self, home, rid, rec):
         """Stop the run by its receipt (which signals only the supervisor whose lock is held), then
