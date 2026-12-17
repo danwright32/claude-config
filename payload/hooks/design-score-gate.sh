@@ -68,8 +68,15 @@ script_only=0
 case "$payload" in
   *close*|*Close*|*delete*|*DELETE*|*transfer*|*merge*|*Merge*|*enqueuePullRequest*|*PATCH*|*patch*|*--input*|*milestones*) ;;
   *)
-    mfw_may_merge "$payload" || exit 0
-    bp_holds_pair "$payload" || script_only=1 ;;
+    # Asked before the filter, which sends nothing on with python3 or jq missing: a payload
+    # that holds one is then refused below for the missing reader, as a plain close is. The
+    # library's stand in says yes to most commands, so its yes is still the filter's to send on.
+    if bp_holds_pair "$payload"; then
+      declare -F bp_holds_split >/dev/null || mfw_may_merge "$payload" || exit 0
+    else
+      mfw_may_merge "$payload" || exit 0
+      script_only=1
+    fi ;;
 esac
 
 # shellcheck source=lib/merge-target.sh

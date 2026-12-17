@@ -79,7 +79,7 @@ hook that slow is killed and the command goes unscreened.
       the command with each word cut by quoting written plain, as the shells run it, so `g\\it`
       and `"g"it` each read git, for a hook that asks a command's text for a name before it asks
       a reading (claude-config#5179); see quoting_off().
-  shell-words.py dollar-word '<word>'   stdin: one command
+  shell-words.py dollar-word '<word>' ['<the word in front of it>']   stdin: one command
       what the last word of the command that the words mode gives as <word> was typed as, each
       dollar quote in it read as the shells read it (`$30` of `--interval $'30'` is 30), or
       nothing where the command holds no dollar quote or no such word, for a hook that judges
@@ -6049,8 +6049,11 @@ def main(argv):
         # What a word of one command was typed as, where the cut gives it as argv[2] and the
         # command holds a dollar quote (dollar_words): the last such word, since a flag given
         # twice is read by its last. Nothing where there is none.
+        # Behind argv[3] where that is given, a flag: another word can be cut the same.
         both = dollar_words(data)
-        places = [i for i, word in enumerate(both[0]) if word == argv[2]] if both and len(argv) > 2 else []
+        front = argv[3] if len(argv) > 3 else None
+        places = [i for i, word in enumerate(both[0])
+                  if word == argv[2] and (front is None or (i and both[0][i - 1] == front))] if both and len(argv) > 2 else []
         if places:
             sys.stdout.write(both[1][places[-1]])
     elif mode == "split":
@@ -6059,7 +6062,7 @@ def main(argv):
         assigns, rest = split(data)
         sys.stdout.write("".join(a + "\n" for a in assigns) + "\x1f\n" + rest)
     else:
-        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
+        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' ['<the word in front of it>'] < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
         return 64
     return 0
 

@@ -5017,11 +5017,20 @@ word addx, so a line refused for the `worktree add` it holds as typed
 the reader's `as_typed`, where only a word that is one dollar quote whole is written plain.
 `db-write-ask.sh` does the same with a call its first reading asks nothing about: it starts its
 classifier a second time on the command as typed and asks where either reading asks, since
-`psql"x" -c "drop table t" 'unclosed` names a client as typed and none written plain. A
+`psql"x" -c "drop table t" 'unclosed` names a client as typed and none written plain.
+`check-wrapped-commands.sh` judges a command that holds a cut word in both writings, the plain
+one first, and refuses where either is refused, recording one line: `bash -c "$Y" git"x" status`
+names git as typed and gitx written plain, and `bash -c "$Y" g"i"t status` the other way
+round. With no reader to write a word plain, the two gates above refuse a command that holds
+a cut word as they refuse the plain one: `design-score-gate.sh` with python3 missing
+(`gh issue c\lose 7`), and `temp-worktree-gate.sh` with python3 or `lib/temp-worktree.py`
+missing (`git w\orktree add $(mktemp -d) -b x`). A
 flag's value that the reader leaves as typed is read where a gate judges that one value: an
 interval of digits in a dollar quote at `check-gh-watch-interval.sh` (`--interval $'30'`) and
 a `state=closed` field in one at `design-score-gate.py` (`-f $'state=closed'`), each by asking
-the reader what the word was typed as (`dollar_words`). Only that value is read so: a close
+the reader what the word was typed as (`dollar_words`), the interval by the flag it stands
+behind, since another word can be cut the same (`--interval $'3' -R $3`). Only that value is
+read so: a close
 reason the reader leaves as typed (`-f $'state_reason=not_planned'`) stays unread, and the
 close it stands on is judged, as on main.
 `check-add-scope.sh`'s text test takes a
@@ -5040,8 +5049,14 @@ quote there, or as the first word inside backquotes, is not decoded
 (`echo "$($'git' push --force origin main)"` passes, as it did before the change), and
 `check-work-names-publish.sh` refuses `--title "$(\pwd)"` for the backslash, as output it does
 not work out. That gate judges a command as typed as well as written plain wherever the two
-hold different expansions it does not work out, so `--title $(\pwd)` outside a string keeps
-that refusal. A heredoc's body is left as typed, since it is what the
+writings differ, the typed one inside the reader's `as_typed`, so `--title $(\pwd)` outside a
+string keeps that refusal, and so does a line it cannot read that names a posting command as
+typed (`gh pr create"x" --title t --body b 'unclosed`, where written plain the word is
+createx). `no-session-link-in-comments.sh` and `announce-label-ask.sh` refuse such a line for
+what its text names too, and ask those tests of both writings
+(`gh issue comment"x" 7 --body "Claude-Session: x" 'unclosed`,
+`gh"x" pr edit 7 --add-label changelog/announce 'unclosed`). A heredoc's body is left as
+typed, since it is what the
 command is fed. The reader finds each body from the one reading of the line a caller keeps, so
 a large script is cut into commands once, and reads the words outside the bodies as the one text
 they are to the shell: a quote that stands alone in a body pairs with nothing after it, and a

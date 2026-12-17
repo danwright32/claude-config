@@ -2440,23 +2440,35 @@ def main():
         return 0
     command = (data.get("tool_input") or {}).get("command") or ""
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
-    typed = command
+    as_typed = None
     if isinstance(command, str):
         # Judged as the shells run it: a pair of braces they expand makes the word gh in a
         # command that holds it nowhere (`env -u {X,g}h issue comment 5`).
+        as_typed = scan.written_out(command, quoting=False)
         command = scan.written_out(command)
+        if as_typed == command:
+            as_typed = None
     # Asked of what a quoted string holds too: the gh a shell is handed stands inside one.
-    if not scan.names_gh(command):
+    named = scan.names_gh(command)
+    if not named and (as_typed is None or not scan.names_gh(as_typed)):
         return 0
-    reasons = evaluate(command, cwd)
-    if isinstance(typed, str):
-        # Inside a substitution a word's quoting is itself judged: `$(\pwd)` is refused as output
-        # this check does not work out, where `$(pwd)` is judged by the directory. A command
-        # whose reading wrote such a word plain is judged as typed too, and what either reading
-        # refuses is refused (claude-config#5179).
-        as_typed = scan.written_out(typed, quoting=False)
-        if _unworked(as_typed) != _unworked(command):
-            reasons += [r for r in evaluate(as_typed, cwd) if r not in reasons]
+    reasons = evaluate(command, cwd) if named else []
+    if as_typed is not None:
+        # A word's quoting is itself judged in two places, so a command whose reading wrote a
+        # word plain is judged as typed too, and what either reading refuses is refused
+        # (claude-config#5179). Inside a substitution `$(\pwd)` is refused as output this check
+        # does not work out, where `$(pwd)` is judged by the directory. And a line that cannot
+        # be read is refused for the posting command its text names, which `create"x"` names
+        # as typed and createx, the word written plain, does not. The reader leaves each word
+        # as typed inside its as_typed; one that has none reads the first kind only.
+        mode = getattr(getattr(scan, "_sw", None), "as_typed", None)
+        more = []
+        if callable(mode):
+            with mode():
+                more = evaluate(as_typed, cwd)
+        elif _unworked(as_typed) != _unworked(command):
+            more = evaluate(as_typed, cwd)
+        reasons += [r for r in more if r not in reasons]
     if reasons:
         body = "\n".join("  - " + r for r in reasons)
         json.dump(scan.deny_payload("%s:\n%s\n%s" % (HEAD, body, REMEDY)), sys.stdout)

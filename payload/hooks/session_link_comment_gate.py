@@ -156,10 +156,14 @@ def judge_bash(command, cwd):
     "comment or reply"), or None."""
     # Judged as the shells run it: a pair of braces they expand makes the word gh in a command
     # that holds it nowhere (`env -u {X,g}h issue comment 5`).
-    command = scan.written_out(command)
+    # The tests of the command's own text are asked of it as typed too: a line nobody could
+    # tokenize is refused for the comment its text names, and written plain `comment"x"` is the
+    # word commentx.
+    texts = (scan.written_out(command), scan.written_out(command, quoting=False))
+    command = texts[0]
     # Only a command naming gh can post; a body file may hold the link the command text does not.
     # Asked of what a quoted string holds too: the gh a shell is handed stands inside one.
-    if not scan.names_gh(command):
+    if not any(scan.names_gh(text) for text in texts):
         return None
     try:
         found = scan.scan_gh_in_context(command, cwd, dict(os.environ), COMMENT_KINDS | CLOSE_KINDS)
@@ -177,12 +181,12 @@ def judge_bash(command, cwd):
     except scan.ReaderMissing:
         # No reader, so no command can be read and a body file cannot be found (claude-config#2059):
         # refuse every gh command that plainly posts a comment, a review or a reply.
-        if OVERRIDE not in command and POSTS.search(command):
+        if OVERRIDE not in command and any(POSTS.search(text) for text in texts):
             return READER_MISSING
     except scan.Unreadable:
         # A command nobody could tokenize: refuse when its text carries the link and plainly posts a
         # comment.
-        if OVERRIDE not in command and LINK.search(command) and POSTS.search(command):
+        if OVERRIDE not in command and any(LINK.search(text) and POSTS.search(text) for text in texts):
             return "comment"
     return None
 

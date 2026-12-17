@@ -468,6 +468,139 @@ check_eq "control: db-write-ask.sh passes [psql\"x\" -c \"drop table t\"], which
   "0 py quiet" "$(answer db-write-ask.sh main 'psql"x" -c "drop table t"')"
 check_eq "db-write-ask.sh answers [supabase migration \$'list'] as the plain command" \
   "$(answer db-write-ask.sh main 'supabase migration list')" "$(answer db-write-ask.sh main "supabase migration \$'list'")"
+# check-work-names-publish.sh and check-wrapped-commands.sh answer by both writings as well. The
+# first refuses a line it cannot read that names a gh command that posts text, and the second a
+# wrapper it cannot read beside git, gh or rtk: each for a name the line holds as typed.
+while IFS= read -r unread; do
+  [ -n "$unread" ] || continue
+  check_eq "check-work-names-publish.sh refuses [$unread], which it cannot read and which names a posting command as typed" "0 py said" "$(answer check-work-names-publish.sh main "$unread")"
+done <<'UNREAD'
+gh pr create"x" --title t --body b 'unclosed
+gh issue create"x" --title t --body b 'unclosed
+gh pr comment"x" 7 --body b 'unclosed
+gh api"x" -X DELETE repos/o/r/issues/7 'unclosed
+gh "x"api -X POST repos/o/r/issues -f title=t 'unclosed
+echo gh pr create"x" 'unclosed
+UNREAD
+check_eq "control: check-work-names-publish.sh passes [gh pr createx --title t --body b 'unclosed], which names no posting command" \
+  "$(answer check-work-names-publish.sh main "gh pr view 7 'unclosed")" "$(answer check-work-names-publish.sh main "gh pr createx --title t --body b 'unclosed")"
+check_eq "control: check-work-names-publish.sh passes [gh pr create\"x\" --title t --body b], which it can read" \
+  "$(answer check-work-names-publish.sh main 'gh pr createx --title t --body b')" "$(answer check-work-names-publish.sh main 'gh pr create"x" --title t --body b')"
+# Two more gh gates refuse a line they cannot read for what its text names as typed: a comment
+# that carries the session link, and a command that may put the announce label on a pull request.
+while IFS= read -r unread; do
+  [ -n "$unread" ] || continue
+  check_eq "no-session-link-in-comments.sh refuses [$unread], which it cannot read and which posts a comment as typed" "0 py said" "$(answer no-session-link-in-comments.sh main "$unread")"
+done <<'UNREAD'
+gh issue comment"x" 7 --body "Claude-Session: x" 'unclosed
+gh"x" issue comment 7 --body "Claude-Session: x" 'unclosed
+gh pr review"x" 7 --body "Claude-Session: x" 'unclosed
+gh api"x" repos/o/r/issues/7/comments"x" -f body="Claude-Session: x" 'unclosed
+UNREAD
+check_eq "control: no-session-link-in-comments.sh refuses the plain [gh issue comment 7 --body \"Claude-Session: x\" 'unclosed]" \
+  "0 py said" "$(answer no-session-link-in-comments.sh main "gh issue comment 7 --body \"Claude-Session: x\" 'unclosed")"
+check_eq "control: no-session-link-in-comments.sh passes [gh issue commentx 7 --body \"Claude-Session: x\" 'unclosed], which posts no comment" \
+  "0 py quiet" "$(answer no-session-link-in-comments.sh main "gh issue commentx 7 --body \"Claude-Session: x\" 'unclosed")"
+check_eq "control: no-session-link-in-comments.sh passes [gh issue comment\"x\" 7 --body \"Claude-Session: x\"], which it can read" \
+  "0 py quiet" "$(answer no-session-link-in-comments.sh main 'gh issue comment"x" 7 --body "Claude-Session: x"')"
+while IFS= read -r unread; do
+  [ -n "$unread" ] || continue
+  check_eq "announce-label-ask.sh refuses [$unread], which it cannot read and which names gh and the label as typed" "0 py said" "$(answer announce-label-ask.sh main "$unread")"
+done <<'UNREAD'
+gh"x" pr edit 7 --add-label changelog/announce 'unclosed
+gh\x pr edit 7 --add-label changelog/announce 'unclosed
+gh api"x" repos/o/r/issues/7/labels -f "labels[]=changelog/announce" 'unclosed
+gh label edit"x" changelog/announce 'unclosed
+echo gh"x" --label changelog/announce 'unclosed
+UNREAD
+check_eq "control: announce-label-ask.sh refuses the plain [gh pr edit 7 --add-label changelog/announce 'unclosed]" \
+  "0 py said" "$(answer announce-label-ask.sh main "gh pr edit 7 --add-label changelog/announce 'unclosed")"
+check_eq "control: announce-label-ask.sh passes [ghx pr edit 7 --add-label changelog/announce 'unclosed], which names no gh" \
+  "0 py quiet" "$(answer announce-label-ask.sh main "ghx pr edit 7 --add-label changelog/announce 'unclosed")"
+while IFS= read -r unread; do
+  [ -n "$unread" ] || continue
+  check_eq "check-wrapped-commands.sh refuses [$unread], an unread wrapper beside a name as typed" "2 py said" "$(answer check-wrapped-commands.sh main "$unread")"
+done <<'UNREAD'
+bash -c "$Y" git"x" status
+bash -c "$Y" rtk"x" init -g
+bash -c "$Y" gh"x" pr merge 7
+bash -c "$Y" "x"gh pr merge 7
+bash -c "$Y" gh\x pr merge 7
+eval "$Y" gh"x" pr merge 7
+bash "$S" git"x" push
+sh -c "$Y" -- rtk"x"
+bash -c "$Y" git$'x' status
+UNREAD
+wc_ctl="$(answer check-wrapped-commands.sh main 'bash -c "$Y" gitx status')"
+check_eq "control: check-wrapped-commands.sh passes [bash -c \"\$Y\" gitx status], which names none of the three" \
+  "0 quiet" "${wc_ctl%% *} ${wc_ctl##* }"
+check_eq "check-wrapped-commands.sh answers [eval \"\$'gh' pr edit 7 --add-label x\"] as the plain command" \
+  "$(answer check-wrapped-commands.sh main 'eval "gh pr edit 7 --add-label x"')" "$(answer check-wrapped-commands.sh main "eval \"\$'gh' pr edit 7 --add-label x\"")"
+# Both writings name one of the three here, and only the typed one names it beside the wrapper
+# that is left once the declared script call is set aside.
+wc_beside='bash ~/.claude/hooks/lib/issue-spool.sh note . "git thing" "me"; bash -c "$Y"'
+check_eq "check-wrapped-commands.sh refuses [$wc_beside gh\"x\"], a wrapper left beside a name as typed" \
+  "2 py said" "$(answer check-wrapped-commands.sh main "$wc_beside gh\"x\"")"
+check_eq "check-wrapped-commands.sh refuses [$wc_beside g\"h\" pr merge 7], a wrapper left beside a name written plain" \
+  "2 py said" "$(answer check-wrapped-commands.sh main "$wc_beside g\"h\" pr merge 7")"
+wc_ctl="$(answer check-wrapped-commands.sh main "$wc_beside ghx")"
+check_eq "control: check-wrapped-commands.sh passes [$wc_beside ghx]" "0 quiet" "${wc_ctl%% *} ${wc_ctl##* }"
+# A command is judged in two writings and answered once: one line in the record of refusals,
+# overridden or not, whichever writing the refusal comes from.
+wc_ledger="$TMPROOT/wrapped-record/refusals.tsv"
+wc_recorded() {   # $1 = a command: the hook's exit code and how many lines it recorded
+  local said n=0
+  rm -f "$wc_ledger"
+  said="$(export WRAPPED_REFUSAL_LEDGER_DIR="${wc_ledger%/*}"; answer check-wrapped-commands.sh main "$1")"
+  [ -f "$wc_ledger" ] && n="$(grep -c . "$wc_ledger")"
+  printf '%s %s' "${said%% *}" "$n"
+}
+check_eq "control: check-wrapped-commands.sh records a refusal of the plain writing once" "2 1" "$(wc_recorded 'bash -c "$Y" g"i"t status')"
+check_eq "check-wrapped-commands.sh records a refusal of the typed writing once" "2 1" "$(wc_recorded 'bash -c "$Y" git"x" status')"
+check_eq "control: check-wrapped-commands.sh records an overridden refusal of the plain writing once" "0 1" "$(wc_recorded 'SKIP_WRAPPED_CHECK=1 bash -c "$Y" g"i"t status')"
+check_eq "check-wrapped-commands.sh records an overridden refusal of the typed writing once" "0 1" "$(wc_recorded 'SKIP_WRAPPED_CHECK=1 bash -c "$Y" git"x" status')"
+check_eq "check-wrapped-commands.sh records a refusal both writings make once" "2 1" "$(wc_recorded 'bash -c "$Y" g"i"t status; gh"x" pr view 7')"
+check_eq "check-wrapped-commands.sh records an overridden refusal both writings make once" "0 1" "$(wc_recorded 'SKIP_WRAPPED_CHECK=1 bash -c "$Y" g"i"t status; gh"x" pr view 7')"
+check_eq "check-wrapped-commands.sh records nothing for a command neither writing refuses" "0 0" "$(wc_recorded 'bash -c "$Y" gitx"y" status')"
+# The interval is the word behind its flag, whatever other word of the command is cut the same.
+check_eq "check-gh-watch-interval.sh answers [gh run watch 5 --interval \$'3' -R \$3] as it answers the plain interval" \
+  "$(answer check-gh-watch-interval.sh main 'gh run watch 5 --interval 3 -R $3')" "$(answer check-gh-watch-interval.sh main "gh run watch 5 --interval \$'3' -R \$3")"
+check_eq "check-gh-watch-interval.sh answers [gh run watch 5 -i \$'3' -R \$3] as it answers the plain interval" \
+  "$(answer check-gh-watch-interval.sh main 'gh run watch 5 -i 3 -R $3')" "$(answer check-gh-watch-interval.sh main "gh run watch 5 -i \$'3' -R \$3")"
+check_eq "control: check-gh-watch-interval.sh passes [gh run watch \$3 --interval \$'90'], a minute and a half" \
+  "$(answer check-gh-watch-interval.sh main 'gh run watch 5 --interval 90')" "$(answer check-gh-watch-interval.sh main "gh run watch \$3 --interval \$'90'")"
+check_eq "the reader gives the word behind --interval of [gh run watch 5 --interval \$'3' -R \$3]" "3" \
+  "$(printf '%s' "gh run watch 5 --interval \$'3' -R \$3" | "$REAL_PY" "$DIR/lib/shell-words.py" dollar-word '$3' --interval)"
+check_eq "the reader gives nothing for a word that is not behind the flag named" "" \
+  "$(printf '%s' "gh run watch 5 --interval 90 -R \$'3'" | "$REAL_PY" "$DIR/lib/shell-words.py" dollar-word '$3' --interval)"
+# A gate whose reader is missing cannot write a cut word plain, so it refuses a command that
+# holds one as it refuses the plain command: temp-worktree-gate.sh with its judge's file gone, and
+# that gate and design-score-gate.sh with no python3.
+hooks_without "$TMPROOT/tw-gone" temp-worktree.py gone || rm -rf "$TMPROOT/tw-gone"
+tw_plain="$(answer_at "$TMPROOT/tw-gone/temp-worktree-gate.sh" main 'git worktree add $(mktemp -d) -b x')"
+check_eq "control: temp-worktree-gate.sh with lib/temp-worktree.py gone refuses the plain command" "2 py said" "$tw_plain"
+check_eq "temp-worktree-gate.sh with lib/temp-worktree.py gone refuses [git w\\orktree add \$(mktemp -d) -b x]" \
+  "$tw_plain" "$(answer_at "$TMPROOT/tw-gone/temp-worktree-gate.sh" main 'git w\orktree add $(mktemp -d) -b x')"
+check_eq "temp-worktree-gate.sh with lib/temp-worktree.py gone refuses [git worktree \"ad\"d \$(mktemp -d) -b x]" \
+  "$tw_plain" "$(answer_at "$TMPROOT/tw-gone/temp-worktree-gate.sh" main 'git worktree "ad"d $(mktemp -d) -b x')"
+check_eq "control: temp-worktree-gate.sh with lib/temp-worktree.py gone passes [git status]" \
+  "0 -- quiet" "$(answer_at "$TMPROOT/tw-gone/temp-worktree-gate.sh" main 'git status')"
+NOPY="$TMPROOT/nopy"; mkdir -p "$NOPY"
+for t in bash cat dirname sed head tail tr date mkdir rm mv grep cut wc printf env; do
+  p="$(command -v "$t" 2>/dev/null)"; case "$p" in /*) ln -sf "$p" "$NOPY/$t" ;; esac
+done
+# nopy <hook> <the command, as JSON writes it>: the hook's exit code with no python3 and no jq.
+nopy() {
+  printf '{"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "%s", "tool_input": {"command": "%s"}}' "$TMPROOT/work" "$2" \
+    | (cd "$TMPROOT/work" && HOME="$TMPROOT/home" PATH="$NOPY" "$NOPY/bash" "$DIR/$1" >/dev/null 2>&1; echo $?)
+}
+check_eq "control: design-score-gate.sh with no python3 refuses [gh issue close 7]" "2" "$(nopy design-score-gate.sh 'gh issue close 7')"
+check_eq "design-score-gate.sh with no python3 refuses [gh issue c\\lose 7]" "2" "$(nopy design-score-gate.sh 'gh issue c\\lose 7')"
+check_eq "design-score-gate.sh with no python3 refuses [gh issue \"de\"lete 7]" "2" "$(nopy design-score-gate.sh 'gh issue \"de\"lete 7')"
+check_eq "control: design-score-gate.sh with no python3 passes [ls -la]" "0" "$(nopy design-score-gate.sh 'ls -la')"
+check_eq "control: temp-worktree-gate.sh with no python3 refuses [git worktree add /tmp/quoted-words-wt]" "2" "$(nopy temp-worktree-gate.sh 'git worktree add /tmp/quoted-words-wt')"
+check_eq "temp-worktree-gate.sh with no python3 refuses [git w\\orktree add /tmp/quoted-words-wt]" "2" "$(nopy temp-worktree-gate.sh 'git w\\orktree add /tmp/quoted-words-wt')"
+check_eq "control: temp-worktree-gate.sh with no python3 passes [git status]" "0" "$(nopy temp-worktree-gate.sh 'git status')"
 while IFS='|' read -r typed want; do
   [ -n "$typed" ] || continue
   check_eq "the reader writes [$typed] as [$want]" "$want" "$(plain_of "$typed")"
