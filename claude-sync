@@ -9806,7 +9806,7 @@ publish_applied_marker(){
 }
 
 fetch_state_refs(){
-  # verify reads these without the lock, so this writes no FETCH_HEAD (fetch_shared_branch says why).
+  # verify reads these without the lock, so this writes no FETCH_HEAD (shared_head_fetched says why).
   git -C "$SYNC_REPO" fetch -q --force --no-write-fetch-head origin "$STATE_REF_PREFIX/*:$STATE_REF_PREFIX/*" 2>/dev/null || true
 }
 
@@ -11129,11 +11129,11 @@ sync_branch(){   # prints the branch and returns 0, or prints nothing and return
 # (claude-config#313 documents that at length). The payload it reads is the SHARED TIP's, extracted
 # to scratch, not the one in the working tree.
 TIP_PAYLOAD_DIR=""
-tip_payload_dir(){   # $1 = branch -> prints a directory holding the shared tip's payload
-  local d
+tip_payload_dir(){   # $1 = branch  [$2 = the shared head this run read] -> prints a directory holding that head's payload
+  local d up="${2:-origin/$1}"
   d="$(scratch_dir 2>/dev/null)" || return 1
   [ -n "$d" ] || return 1
-  if ! git -C "$SYNC_REPO" archive --format=tar "origin/$1" payload 2>/dev/null | tar -x -C "$d" 2>/dev/null; then
+  if ! git -C "$SYNC_REPO" archive --format=tar "$up" payload 2>/dev/null | tar -x -C "$d" 2>/dev/null; then
     rm -rf "$d" 2>/dev/null || true
     return 1
   fi
@@ -11147,22 +11147,22 @@ tip_payload_dir(){   # $1 = branch -> prints a directory holding the shared tip'
 }
 
 DROPPED_SNAPSHOT_PATHS=""
-tip_already_holds_local_commits(){   # $1 = branch. 0 = the tip holds it all, 1 = it does not
+tip_already_holds_local_commits(){   # $1 = branch  [$2 = the shared head this run read]. 0 = the tip holds it all, 1 = it does not
   local rc=0
   DROPPED_SNAPSHOT_PATHS=""
   TIP_PAYLOAD_DIR=""
-  tip_holds_local_commits_inner "$1" || rc=1
+  tip_holds_local_commits_inner "$1" "${2:-}" || rc=1
   [ -n "$TIP_PAYLOAD_DIR" ] && rm -rf "$TIP_PAYLOAD_DIR" 2>/dev/null || true
   TIP_PAYLOAD_DIR=""
   [ "$rc" -eq 0 ] || DROPPED_SNAPSHOT_PATHS=""
   return "$rc"
 }
 
-tip_holds_local_commits_inner(){   # $1 = branch
-  local branch="$1" ahead paths p rel tipdir live tip view compared=0
+tip_holds_local_commits_inner(){   # $1 = branch  [$2 = the shared head this run read]
+  local branch="$1" up="${2:-origin/$1}" ahead paths p rel tipdir live tip view compared=0
   have_git || return 1
-  git -C "$SYNC_REPO" rev-parse --verify -q "origin/$branch" >/dev/null 2>&1 || return 1
-  ahead="$(git -C "$SYNC_REPO" rev-list --count "origin/$branch..HEAD" 2>/dev/null || echo 0)"
+  git -C "$SYNC_REPO" rev-parse --verify -q "$up" >/dev/null 2>&1 || return 1
+  ahead="$(git -C "$SYNC_REPO" rev-list --count "$up..HEAD" 2>/dev/null || echo 0)"
   case "$ahead" in ''|*[!0-9]*) return 1 ;; esac
   [ "$ahead" -gt 0 ] || return 1
   # Uncommitted work in the clone is somebody's edit to the tool itself, and the drop below is a
@@ -11173,11 +11173,11 @@ tip_holds_local_commits_inner(){   # $1 = branch
   # Two dots would also list everything the other Mac changed, so a clone merely behind would be
   # measured on files it never touched. --no-renames, so a commit that moved a file names the old
   # path too: its removal is work the tip may lack, and is checked like any other (claude-config#1915).
-  paths="$(git -C "$SYNC_REPO" diff --name-only --no-renames "origin/$branch...HEAD" 2>/dev/null || true)"
+  paths="$(git -C "$SYNC_REPO" diff --name-only --no-renames "$up...HEAD" 2>/dev/null || true)"
   # Unpushed commits that change no file are a state this has no reading of, and dropping commits
   # on a reading it does not have is the one thing it must not do.
   [ -n "$paths" ] || return 1
-  tipdir="$(tip_payload_dir "$branch")" || return 1
+  tipdir="$(tip_payload_dir "$branch" "$up")" || return 1
   # Recorded HERE, where it survives: this function is called plainly by the wrapper that cleans
   # up, so an assignment made here reaches it. The directory to remove is the one holding the
   # payload, which is what was extracted into.
@@ -11324,18 +11324,18 @@ sweep_old_dropped_snapshots(){
 # under a ref of their own first: `git reset --hard` leaves them reachable only through the reflog,
 # which expires, and somebody looking for work they believe was lost needs a name to look under
 # rather than a window that closes (L5, L7). The ref carries the run, so two drops never collide.
-drop_snapshot_already_in_tip(){   # $1 = branch. 0 = dropped, 1 = kept, nothing changed
-  local branch="$1" head n ref files
-  tip_already_holds_local_commits "$branch" || return 1
+drop_snapshot_already_in_tip(){   # $1 = branch  [$2 = the shared head this run read]. 0 = dropped, 1 = kept, nothing changed
+  local branch="$1" up="${2:-origin/$1}" head n ref files
+  tip_already_holds_local_commits "$branch" "$up" || return 1
   head="$(git -C "$SYNC_REPO" rev-parse HEAD 2>/dev/null || true)"
   [ -n "$head" ] || return 1
-  n="$(git -C "$SYNC_REPO" rev-list --count "origin/$branch..HEAD" 2>/dev/null || echo 0)"
+  n="$(git -C "$SYNC_REPO" rev-list --count "$up..HEAD" 2>/dev/null || echo 0)"
   ref="$DROPPED_REF_PREFIX/$(date +%Y%m%d-%H%M%S)-$$"
   # Written BEFORE the reset, and the reset abandoned if it could not be written: the backup
   # existing is the condition under which throwing the commits away is safe, so it is verified
   # rather than attempted alongside (L5).
   git -C "$SYNC_REPO" update-ref "$ref" "$head" >/dev/null 2>&1 || return 1
-  if ! git -C "$SYNC_REPO" reset --hard -q "origin/$branch" >/dev/null 2>&1; then
+  if ! git -C "$SYNC_REPO" reset --hard -q "$up" >/dev/null 2>&1; then
     git -C "$SYNC_REPO" update-ref -d "$ref" >/dev/null 2>&1 || true
     return 1
   fi
@@ -11976,27 +11976,30 @@ report_set_aside(){   # $1 = why they were set aside, a clause
   return 0
 }
 
-# Fetches the shared branch into refs/remotes/origin/<branch> and writes no FETCH_HEAD. Every receive
-# rebases or fast forwards onto that ref by name and none runs git pull, which takes what to combine
-# from FETCH_HEAD and branch.<name>.merge: another fetch in the clone, or a second entry there, gives
-# it a second branch and git stops with "Cannot rebase onto multiple branches". Callers report a
-# failure as the shared repo not being reached; git's own words are on stderr.
-fetch_shared_branch(){   # $1 = the branch
-  git -C "$SYNC_REPO" fetch -q --no-write-fetch-head origin "+refs/heads/$1:refs/remotes/origin/$1"
+# The shared head a receive takes in is the commit the run's one fetch left at
+# refs/remotes/origin/<branch>, read once into a variable and named by its id from then on. Every
+# check the run makes (the CI gate's test verdict, the ahead and behind counts, the files compared)
+# is about that commit, so the take in names it too, and nothing newer comes with it: the receive
+# fetches nothing more, and a status run alongside, which fetches without the lock, can move the ref
+# but not the commit already read (claude-config#5029). A newer head is left for the next run, which
+# fetches it and checks it. None runs git pull either, which takes what to combine from FETCH_HEAD
+# and branch.<name>.merge, where another fetch in the clone or a second entry gives it a second
+# branch and git stops with "Cannot rebase onto multiple branches" (claude-config#4986).
+shared_head_fetched(){   # $1 = the branch -> the commit this run's fetch found it at, or nothing
+  shared_branch_seen "$1"
 }
 
-# The receiving half of a pull: fetch_shared_branch, then `merge --ff-only` of
-# refs/remotes/origin/<branch>, with the exit status of each read. It never invents a merge. A
-# failure of either ends the run through die, so nothing after it (the apply, the closing "Pulled
-# shared config onto this Mac" line) can report a receive that did not happen as one with nothing to
-# receive (#78).
+# The receiving half of a pull: the shared head this run fetched, then `merge --ff-only` of that
+# commit, with the exit status of each read. It never invents a merge. A failure of either ends the
+# run through die, so nothing after it (the apply, the closing "Pulled shared config onto this Mac"
+# line) can report a receive that did not happen as one with nothing to receive (#78).
 #
 # Each way it can fail has its own message, because "the pull failed" names nothing anybody can act
-# on: the repo could not be REACHED (either fetch), the two Macs have DIVERGED, which a fast forward
+# on: the repo could not be REACHED (the fetch), the two Macs have DIVERGED, which a fast forward
 # cannot resolve, so the message names what does (#80), or git refused the fast forward for a reason
 # only git can describe, which is quoted rather than guessed at from the state (#52).
 pull_from_repo_or_die(){
-  local branch ahead behind err
+  local branch ahead behind err up
   local pending="" incoming="" in_both="" clashing="" outside="" p set_aside=0
   # No origin configured is not a failure to report: a repo with no remote has nothing to receive,
   # and the offline paths (and the suite's local-only fixtures) drive the payload directly.
@@ -12018,11 +12021,13 @@ pull_from_repo_or_die(){
   if ! branch="$(sync_branch)"; then
     die "this clone has no branch checked out (HEAD is detached) and no rebase is in progress, so there is no ref to receive onto. NOTHING was received and nothing on this Mac was changed. Put $SYNC_REPO back on a branch, then run this again."
   fi
-  # Fetched separately, and first, for two reasons. Reaching the remote is the only thing a pull
+  # Fetched first, and only here, for three reasons. Reaching the remote is the only thing a pull
   # can prove about the network, and it is what the outage clock measures, so it is stamped the
   # moment it is observed rather than at the end of a run that can still fail for reasons saying
-  # nothing about reachability (the argument do_sync already makes at its own fetch). And the
-  # ahead/behind counts below are meaningless until the remote-tracking ref has been updated.
+  # nothing about reachability (the argument do_sync already makes at its own fetch). The
+  # ahead/behind counts below are meaningless until the remote-tracking ref has been updated. And
+  # the fast forward takes in the commit this fetch found, which those counts measured
+  # (shared_head_fetched).
   if ! err="$(git -C "$SYNC_REPO" fetch -q origin 2>&1)"; then
     die_transient "could not reach the shared repo, so nothing was received and no file on this Mac was changed. git said: ${err:-<no output>}"
   fi
@@ -12033,9 +12038,10 @@ pull_from_repo_or_die(){
   record_sync_success
   # No remote branch yet (a fresh clone of a repo nobody has pushed to). Nothing to receive, which
   # is not a failure.
-  git -C "$SYNC_REPO" rev-parse --verify -q "origin/$branch" >/dev/null 2>&1 || return 0
-  ahead="$(git -C "$SYNC_REPO" rev-list --count "origin/$branch..HEAD" 2>/dev/null || echo 0)"
-  behind="$(git -C "$SYNC_REPO" rev-list --count "HEAD..origin/$branch" 2>/dev/null || echo 0)"
+  up="$(shared_head_fetched "$branch")"
+  [ -n "$up" ] || return 0
+  ahead="$(git -C "$SYNC_REPO" rev-list --count "$up..HEAD" 2>/dev/null || echo 0)"
+  behind="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || echo 0)"
   case "$ahead" in ''|*[!0-9]*) ahead=0 ;; esac
   case "$behind" in ''|*[!0-9]*) behind=0 ;; esac
   if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
@@ -12049,7 +12055,7 @@ pull_from_repo_or_die(){
     # This is the command the phantom divergence was actually met on, and the `sync` it names as
     # the remedy is where the conflict then happened, so answering it here is what ends the round
     # trip. It leaves the clone exactly as it found it whenever it does not drop.
-    if drop_snapshot_already_in_tip "$branch"; then
+    if drop_snapshot_already_in_tip "$branch" "$up"; then
       ahead=0
     else
       die "this Mac and the shared repo have diverged: $(commits_in_words "$ahead") here the repo has not seen, and $(commits_in_words "$behind") there this Mac does not have. NOTHING was received and nothing on this Mac was changed, because a pull can only fast-forward. Reconcile with: claude-sync sync"
@@ -12070,7 +12076,7 @@ pull_from_repo_or_die(){
     # shell never waits for (#2040).
     if pending="$(scratch_file)" && incoming="$(scratch_file)" && in_both="$(scratch_file)"; then
       if uncommitted_paths > "$pending" && [ -s "$pending" ] \
-         && git -C "$SYNC_REPO" diff -z --name-only --no-renames HEAD "origin/$branch" > "$incoming" 2>/dev/null \
+         && git -C "$SYNC_REPO" diff -z --name-only --no-renames HEAD "$up" > "$incoming" 2>/dev/null \
          && names_in_both "$pending" "$incoming" > "$in_both"; then
         while IFS= read -r -d '' p; do
           case "$p" in
@@ -12096,10 +12102,7 @@ pull_from_repo_or_die(){
   fi
   local changed="nothing on this Mac was changed"
   [ "$set_aside" -eq 0 ] || changed="the edits named above were set aside, and nothing else on this Mac was changed"
-  if ! err="$(fetch_shared_branch "$branch" 2>&1)"; then
-    die_transient "could not reach the shared repo to take in its head, so NOTHING was received and $changed. git said: ${err:-<no output>}"
-  fi
-  if ! err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" merge --ff-only -q "refs/remotes/origin/$branch" 2>&1)"; then
+  if ! err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" merge --ff-only -q "$up" 2>&1)"; then
     # What stands in the way, named from what was measured above, so the reader is not left to work
     # out from git's words alone whose edits these are and what clears them (claude-config#947).
     local in_way=""
@@ -13744,7 +13747,7 @@ ci_gate_take_tested(){   # $1 = the head
   return 0
 }
 # The gate itself. Prints nothing and returns 0 when the pull may go ahead.
-ci_gate_blocks_pull(){   # -> 0 when the automatic pull must be skipped
+ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the automatic pull must be skipped
   local branch sha state
   CI_GATE_VERDICT=""
   CI_GATE_TESTED=""
@@ -13755,7 +13758,9 @@ ci_gate_blocks_pull(){   # -> 0 when the automatic pull must be skipped
   # judge: the pull is what recovers a clone in a bad state, and a gate that blocks it would hold
   # the remedy shut (L362).
   branch="$(sync_branch)" || return 1
-  sha="$(git -C "$SYNC_REPO" rev-parse "origin/$branch" 2>/dev/null || true)"
+  # The commit the caller will take in when this lets it through, never the ref read again, which a
+  # fetch alongside can have moved to a commit nobody judged (claude-config#5029).
+  if [ "$#" -gt 0 ]; then sha="$1"; else sha="$(git -C "$SYNC_REPO" rev-parse "origin/$branch" 2>/dev/null || true)"; fi
   [ -n "$sha" ] || return 1
   # Nothing to integrate means nothing to gate: this Mac's own work must never be held up by a
   # question about a commit it already has (L324). The question is whether the remote holds
@@ -14026,7 +14031,7 @@ read_reconcile_outcome(){
   return 0
 }
 
-send_over_untested_tip(){   # $1 = branch. Always 0: what happened is said, and recorded for the send
+send_over_untested_tip(){   # $1 = branch  [$2 = the shared head the gate judged]. Always 0: what happened is said, and recorded for the send
   local branch="$1" up head base mark ours theirs both tree uptree p err rc=0
   if [ "${CI_GATE_VERDICT:-}" != pending ]; then
     reconcile_outcome "ci-${CI_GATE_VERDICT:-unknown}"
@@ -14034,7 +14039,7 @@ send_over_untested_tip(){   # $1 = branch. Always 0: what happened is said, and 
   fi
   # A send the secret scan refused carries nothing that may leave this Mac (#947).
   if [ -n "${SEND_REFUSED:-}" ]; then reconcile_outcome scan-refused; return 0; fi
-  up="$(git -C "$SYNC_REPO" rev-parse --verify -q "origin/$branch" 2>/dev/null || true)"
+  up="${2:-$(git -C "$SYNC_REPO" rev-parse --verify -q "origin/$branch" 2>/dev/null || true)}"
   head="$(git -C "$SYNC_REPO" rev-parse --verify -q HEAD 2>/dev/null || true)"
   if [ -z "$up" ] || [ -z "$head" ]; then reconcile_outcome unreadable; return 0; fi
   # Nothing of this Mac's that the shared repo lacks: the clone is simply behind.
@@ -14275,6 +14280,10 @@ do_sync(){
       # about whether the repo was reachable, and would restart the outage clock wrongly.
       record_sync_success
     fi
+    # The commit this run fetched, which the gate judges and the receive takes in by its id, so a head
+    # landing after this read is left for the next run to fetch and judge (shared_head_fetched).
+    local up=""
+    up="$(shared_head_fetched "$branch")"
     # THE CI GATE, before anything of theirs is integrated (claude-config#221). Only the automatic
     # watcher is gated; a person running this by hand is the escape hatch. Returning here leaves
     # this Mac's own commit local and unpushed, which the next tick retries, and the message above
@@ -14286,17 +14295,17 @@ do_sync(){
     # then that commit is what is taken in, and nothing newer (claude-config#2230). The head stays
     # untaken, and this Mac's own commits still go up on top of it, as above.
     local target=""
-    if ci_gate_blocks_pull; then
-      if [ -z "$CI_GATE_TESTED" ]; then send_over_untested_tip "$branch"; return 0; fi
+    if ci_gate_blocks_pull "$up"; then
+      if [ -z "$CI_GATE_TESTED" ]; then send_over_untested_tip "$branch" "$up"; return 0; fi
       target="$CI_GATE_TESTED"
     fi
     # integrate the other Mac's changes (only if the remote branch exists yet)
     ensure_derived_file_merge_rule
-    if git -C "$SYNC_REPO" rev-parse --verify -q "origin/$branch" >/dev/null 2>&1; then
+    if [ -n "$up" ]; then
       # This Mac's commits that already went up on top of an untested head are moved onto what
       # they became there, so the pull replays only what is newer and nothing is taken for a
-      # superseded snapshot (claude-config#1398). With a target, only when what went up is in it.
-      adopt_sent_over_untested "$target"
+      # superseded snapshot (claude-config#1398). Only when what went up is in what is taken in.
+      adopt_sent_over_untested "${target:-$up}"
 
       # Before the rebase is asked to replay anything, because a snapshot the shared repo already
       # holds has nothing to replay and the rebase's only possible answer to it is a conflict over
@@ -14304,7 +14313,7 @@ do_sync(){
       # the comparison this makes is against what this Mac is actually running.
       # NOT with a target: it compares with the shared HEAD and resets onto it when they agree, which
       # would check out the very commit that is still being tested (claude-config#2230).
-      [ -n "$target" ] || drop_snapshot_already_in_tip "$branch" || true
+      [ -n "$target" ] || drop_snapshot_already_in_tip "$branch" "$up" || true
       # What already went up on top of the untested head, when the take in below rewrites it: the
       # record names commits by id, and the rebase gives them new ones. Counted from the end of the
       # history, where the rebase leaves them, so the record can be pointed at their new ids after
@@ -14324,16 +14333,15 @@ do_sync(){
       # KEEPS it on a conflicted one. See the check after the rebase for why that matters.
       stash_before="$(git -C "$SYNC_REPO" stash list 2>/dev/null | wc -l | tr -d ' ')"
       # With a target, a rebase onto it, which leaves the shared head out. Without one, a rebase onto
-      # the shared head, fetched and named (fetch_shared_branch says why). --fork-point picks the
-      # commits to replay from that ref's reflog, as git pull --rebase does.
-      local pull_rc=0
+      # the shared head this run fetched and judged, named by its id (shared_head_fetched says why).
+      # The commits to replay start at the fork point git reads from the remote-tracking ref's reflog,
+      # which git pull --rebase passes the same way, as --onto <head> <fork point>.
+      local pull_rc=0 fork=""
       if [ -n "$target" ]; then
         pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q "$target" 2>&1)" || pull_rc=$?
       else
-        if ! pull_err="$(fetch_shared_branch "$branch" 2>&1)"; then
-          die_transient "could not reach the shared repo to take in its head, so nothing was received this time. git said: ${pull_err:-<no output>}"
-        fi
-        pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q --fork-point "refs/remotes/origin/$branch" 2>&1)" || pull_rc=$?
+        fork="$(git -C "$SYNC_REPO" merge-base --fork-point "refs/remotes/origin/$branch" HEAD 2>/dev/null || true)"
+        pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q --onto "$up" "${fork:-$up}" 2>&1)" || pull_rc=$?
       fi
       if [ "$pull_rc" -ne 0 ]; then
         # Which failure this is, decided from git's own STATE rather than from the words
@@ -14403,7 +14411,7 @@ do_sync(){
       regenerate_payload_index
       # Taken in, so whatever went up on top of an untested head is part of this clone's history
       # now and the record of it answers nothing any more.
-      if git -C "$SYNC_REPO" merge-base --is-ancestor "origin/$branch" HEAD 2>/dev/null; then
+      if git -C "$SYNC_REPO" merge-base --is-ancestor "$up" HEAD 2>/dev/null; then
         rm -f "$SENT_OVER_UNTESTED_FILE" 2>/dev/null || true
       fi
       # Pointed at the new ids only when the rebase replayed every one of this clone's commits: a
@@ -14437,14 +14445,13 @@ do_sync(){
       # Taken in only up to a tested commit, so this clone is not on top of the shared head and a plain
       # push would be refused as not a fast forward. What goes up goes on top of the head without it,
       # exactly as when nothing was taken in; it says what it did, and handles a refused scan itself.
-      send_over_untested_tip "$branch"
+      send_over_untested_tip "$branch" "$up"
     elif [ -z "$SEND_REFUSED" ]; then
       if [ "$pushed" -eq 1 ] || unpushed_commits; then
         # A commit the rebase found already there (drop_snapshot_already_in_tip) leaves HEAD level with
         # the shared repo, and the push that follows sends nothing, so it must not be called a send.
         local already_there=0
-        if git -C "$SYNC_REPO" rev-parse --verify -q "origin/$branch" >/dev/null 2>&1 \
-           && git -C "$SYNC_REPO" merge-base --is-ancestor HEAD "origin/$branch" 2>/dev/null; then
+        if [ -n "$up" ] && git -C "$SYNC_REPO" merge-base --is-ancestor HEAD "$up" 2>/dev/null; then
           already_there=1
         fi
         # Through the one push of the branch (push_shared_branch). A staging that skipped what a
@@ -14454,8 +14461,7 @@ do_sync(){
         # words. The push lands only while the shared branch still stands where the fetch above
         # found it: one that moved in the seconds since, forward or back, is not pushed onto, and
         # that is said, where git's own lines used to be all a refused push here left behind.
-        local push_at=""
-        push_at="$(shared_branch_seen "$branch")"
+        local push_at="$up"
         SCAN_REFUSAL_DEFERRED=1
         push_shared_branch HEAD "$branch" "$push_at" upstream || true
         SCAN_REFUSAL_DEFERRED=0
