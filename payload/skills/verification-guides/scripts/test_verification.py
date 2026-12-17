@@ -916,6 +916,26 @@ def transcript(path, first_content, agent_id, later=None):
                                 "message": {"content": [{"type": "text", "text": later}]}}) + "\n")
 
 
+def queued_line(uuid, parent, prompt="An answer the main session had queued", kind="queued_command"):
+    # The shape Claude Code 2.1.351 writes ahead of a brief for each message the dispatching session
+    # had queued: an attachment line, parented to the line before it.
+    return {"parentUuid": parent, "isSidechain": True, "agentId": "lead01", "type": "attachment",
+            "uuid": uuid, "attachment": {"type": kind, "prompt": prompt, "isMeta": True},
+            "rendered": [{"content": prompt}], "renderedRole": "user"}
+
+
+def user_line(uuid, parent, content, agent_id="lead01"):
+    return {"parentUuid": parent, "isSidechain": True, "agentId": agent_id, "type": "user",
+            "message": {"role": "user", "content": content}, "uuid": uuid}
+
+
+def write_lines(path, lines):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+
+
 class WhoAmITests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -924,6 +944,81 @@ class WhoAmITests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def lead_path(self):
+        return os.path.join(self.root, "proj/s1/subagents/agent-lead01.jsonl")
+
+    def assert_not_found(self):
+        with self.assertRaises(v.VerificationError) as cm:
+            v.find_agent_id(self.nonce, self.root)
+        self.assertEqual(kinds_of(cm.exception), ["agent-not-found"])
+
+    def test_a_brief_behind_queued_command_lines_is_found(self):
+        write_lines(self.lead_path(), [
+            queued_line("u1", None), queued_line("u2", "u1"), queued_line("u3", "u2"),
+            queued_line("u4", "u3"), user_line("u5", "u4", "Run brief. Nonce " + self.nonce),
+            queued_line("u6", "u5", kind="deferred_tools_delta")])
+        self.assertEqual(v.find_agent_id(self.nonce, self.root), "lead01")
+
+    def test_a_brief_behind_one_queued_command_line_is_found(self):
+        write_lines(self.lead_path(), [
+            queued_line("u1", None),
+            user_line("u2", "u1", [{"type": "text", "text": "brief " + self.nonce}])])
+        self.assertEqual(v.find_agent_id(self.nonce, self.root), "lead01")
+
+    def test_a_leading_attachment_that_is_not_a_queued_command_still_refuses(self):
+        for lead in ([queued_line("u1", None, kind="deferred_tools_delta")],
+                     [queued_line("u1", None), queued_line("u2", "u1", kind="hook_additional_context")],
+                     [{"parentUuid": None, "type": "attachment", "uuid": "u1"}],
+                     [{"parentUuid": None, "type": "system", "uuid": "u1",
+                       "attachment": {"type": "queued_command"}}]):
+            with self.subTest(lead=lead):
+                last = lead[-1]["uuid"]
+                write_lines(self.lead_path(), lead + [user_line("u9", last, "brief " + self.nonce)])
+                self.assert_not_found()
+
+    def test_a_broken_parent_chain_still_refuses(self):
+        brief = "brief " + self.nonce
+        for name, lines in (
+                ("line 1 has a parent", [queued_line("u1", "u0"), user_line("u2", "u1", brief)]),
+                ("a lead line skips its neighbor",
+                 [queued_line("u1", None), queued_line("u2", None), user_line("u3", "u2", brief)]),
+                ("the brief is parented to an earlier line",
+                 [queued_line("u1", None), queued_line("u2", "u1"), user_line("u3", "u1", brief)]),
+                ("the brief has no parent", [queued_line("u1", None), user_line("u2", None, brief)]),
+                ("a lead line has no uuid",
+                 [dict(queued_line("u1", None), uuid=None), user_line("u2", None, brief)]),
+                ("a lead line is not JSON", None)):
+            with self.subTest(name):
+                if lines is None:
+                    os.makedirs(os.path.dirname(self.lead_path()), exist_ok=True)
+                    with open(self.lead_path(), "w") as f:
+                        f.write(json.dumps(queued_line("u1", None)) + "\n{not json\n"
+                                + json.dumps(user_line("u3", "u1", brief)) + "\n")
+                else:
+                    write_lines(self.lead_path(), lines)
+                self.assert_not_found()
+
+    def test_a_nonce_only_in_a_later_user_line_still_refuses(self):
+        write_lines(self.lead_path(), [
+            queued_line("u1", None), user_line("u2", "u1", "The brief, with no nonce"),
+            user_line("u3", "u2", "A later message. Nonce " + self.nonce)])
+        self.assert_not_found()
+        write_lines(self.lead_path(), [
+            user_line("u1", None, "The brief, with no nonce"),
+            queued_line("u2", "u1"), user_line("u3", "u2", "A later message. Nonce " + self.nonce)])
+        self.assert_not_found()
+
+    def test_a_nonce_only_in_a_queued_command_line_still_refuses(self):
+        write_lines(self.lead_path(), [
+            queued_line("u1", None, prompt="queued " + self.nonce),
+            user_line("u2", "u1", "The brief, with no nonce")])
+        self.assert_not_found()
+
+    def test_a_transcript_of_queued_command_lines_alone_still_refuses(self):
+        write_lines(self.lead_path(), [queued_line("u1", None, prompt="queued " + self.nonce),
+                                       queued_line("u2", "u1")])
+        self.assert_not_found()
 
     def test_the_agent_whose_brief_holds_the_nonce(self):
         transcript(os.path.join(self.root, "proj/s1/subagents/agent-aaa111.jsonl"),
