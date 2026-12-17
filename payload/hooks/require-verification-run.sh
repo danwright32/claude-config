@@ -396,11 +396,14 @@ LOOP_INPUT
     modes_rc=0; modes_answers=(); i=0
     while IFS= read -r call; do
       [ -n "$call" ] || continue
-      # gh's words, split at the NUL jq writes after each: a path may hold any other character.
-      words=()
-      while IFS= read -r -d '' word; do words+=("$word"); done < <(printf '%s' "$call" | jq -j '.[] | ., "\u0000"')
-      [ "${#words[@]}" -gt 2 ] && [ "${words[0]}" = api ] || { printf 'merge_check.py modes-calls wrote a read that is not gh api: %s' "${call:0:200}" > "$WORK/judge.err"; judge_failed; }
+      # gh's words, split at the NUL jq writes after each: a path may hold any other character. A
+      # NUL cannot stand in a variable or a here document, so they go through a file.
       i=$((i + 1))
+      words=()
+      if printf '%s' "$call" | jq -j '.[] | ., "\u0000"' > "$WORK/modes.words.$i" 2>/dev/null; then
+        while IFS= read -r -d '' word; do words+=("$word"); done < "$WORK/modes.words.$i"
+      fi
+      [ "${#words[@]}" -gt 2 ] && [ "${words[0]}" = api ] || { printf 'merge_check.py modes-calls wrote a read that is not gh api: %s' "${call:0:200}" > "$WORK/judge.err"; judge_failed; }
       vr_get "$WORK/modes.$i.json" "the file modes" "${words[@]:1}" </dev/null; modes_rc=$?
       [ "$modes_rc" = 0 ] || break
       modes_answers+=("$WORK/modes.$i.json")
