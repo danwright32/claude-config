@@ -1650,13 +1650,35 @@ def new_nonce():
     return "vg-" + secrets.token_hex(8)
 
 
-def _first_prompt_text(line):
-    try:
-        obj = json.loads(line)
-    except ValueError:
-        return ""
-    if not isinstance(obj, dict) or obj.get("parentUuid") is not None or obj.get("type") != "user":
-        return ""
+def _read_brief(f):
+    """The brief line of an agent transcript, as a dict; None when the transcript opens with none.
+
+    The brief is the first line, or the first line after a run of queued command attachments: the
+    messages the dispatching session had queued, which Claude Code copies in ahead of the brief.
+    The first line has no parent and each line after it is parented to the line before, so a
+    message from later in the conversation is never read as the brief. Any other leading line
+    refuses (#5291).
+    """
+    parent = None
+    while True:
+        try:
+            obj = json.loads(f.readline(4 * 1024 * 1024))
+        except ValueError:
+            return None  # the end of the file, a line that is not JSON, or one cut at the cap
+        if not isinstance(obj, dict) or obj.get("parentUuid") != parent:
+            return None
+        if obj.get("type") == "user":
+            return obj
+        attachment = obj.get("attachment")
+        if (obj.get("type") != "attachment" or not isinstance(attachment, dict)
+                or attachment.get("type") != "queued_command"):
+            return None
+        parent = obj.get("uuid")
+        if not isinstance(parent, str) or not parent:
+            return None
+
+
+def _prompt_text(obj):
     content = (obj.get("message") or {}).get("content")
     if isinstance(content, str):
         return content
@@ -1669,7 +1691,8 @@ def find_agent_id(nonce, transcripts=None, max_age_s=3 * 86400):
     """The id of the one subagent whose BRIEF (its first message) carries the nonce.
 
     The brief is the only place the nonce is put, so this is measured rather than claimed: an agent
-    that merely mentions it later, like the session that dispatched it, is not matched.
+    that merely mentions it later, like the session that dispatched it, is not matched. Where the
+    brief sits in a transcript is `_read_brief`'s to say.
     """
     if not isinstance(nonce, str) or not NONCE_RE.match(nonce):
         fail("agent-bad-nonce", "%r is not a nonce from `verification.py nonce`" % (nonce,))
@@ -1691,14 +1714,11 @@ def find_agent_id(nonce, transcripts=None, max_age_s=3 * 86400):
                     # Replaced, not refused (#1923): every agent's transcript is read here, and one
                     # holding a byte that is not UTF-8 is not a reason to stop looking for this one.
                     with open(path, errors="replace") as f:
-                        first = f.readline(4 * 1024 * 1024)
+                        brief = _read_brief(f)
                 except OSError:
                     continue  # a transcript removed between listing and reading cannot be this agent's
-                if nonce in _first_prompt_text(first):
-                    try:
-                        aid = json.loads(first).get("agentId")
-                    except (ValueError, AttributeError):
-                        aid = None
+                if brief is not None and nonce in _prompt_text(brief):
+                    aid = brief.get("agentId")
                     found.append(aid if isinstance(aid, str) and aid else name[len("agent-"):-len(".jsonl")])
     if not found:
         fail("agent-not-found", "no subagent transcript under %s has %s in its brief: the runner must be"
