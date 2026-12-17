@@ -89,6 +89,8 @@
 #   STILL RUNNING   every PR_OPENING_CHECK_BEAT_SECONDS, with how many suites have finished
 #   PASSED          the record holds a pass for the head
 #   FAILED          one line a check that failed, then one saying nothing was recorded as passed
+#   NOT READ        one line a check whose exit could not be read: held against the branch as a
+#                   failure is, and never said as one
 #   STOPPED         it ended its own run at PR_OPENING_CHECK_DEADLINE_SECONDS, naming what it was
 #                   waiting on; everything it started is stopped, and nothing counts as passed
 #                   or it was ended by a signal it could answer: the same, as its last line
@@ -119,7 +121,9 @@
 # itself included, if something is still there five seconds later. It is not the job's child,
 # so the runner's own cleanup of its children on its way out (lib/kill-tree.sh) does not end it.
 # So a workflow script or a runner that exits and leaves a process behind has it stopped then,
-# whatever the script's exit was, and that exit is still the one the run reads. Where ps cannot
+# whatever the script's exit was, and that exit is still the one the run reads. That exit is read
+# from a file the first process of the job's group writes, never from the shell's copy alone,
+# which the shell drops once it hands the job's number to a later child of its own. Where ps cannot
 # be read the watcher cannot tell whether anything was left, and it stops its group all the
 # same: that group holds only what the job started. Each thing it finds and does it says in the
 # job's output. A process that left the group (a session or
@@ -591,6 +595,30 @@ exec @ARGV or exit 127;
 in_own_group(){   # the command to become -> never returns
   exec perl -e "$LEAD_PL" "$WATCH_PL" "$LEFT_LOOK" "$LEFT_LOOKS" "$@"
 }
+# A job whose exit is read is started through this: the first process of its group runs the
+# command as its child, writes what that exited with to the file named, and exits with it. The
+# shell's own copy of a finished job's exit cannot be relied on: the shell drops it once it starts
+# another process under the job's number, which a busy Mac hands it again within one run, and its
+# wait then finds no such child and returns 127 (claude-config#5345).
+EXIT_SH='f=$1; shift; "$@"; rc=$?; printf "%s\n" "$rc" > "$f"; exit "$rc"'
+in_own_group_exit(){   # $1 = the file its exit is written to, then the command -> never returns
+  in_own_group bash -c "$EXIT_SH" pr-opening-check-job "$@"
+}
+# What a job started through in_own_group_exit exited with: what its first process wrote down, or
+# where that wrote nothing (it was killed, or never ran), what the shell's wait gives. Where neither
+# holds it, job_rc is empty, job_unread says why, and it returns 1.
+job_rc=""; job_unread=""
+job_exit(){   # $1 = the job's pid, $2 = the file its exit was written to
+  local w said
+  job_rc=""; job_unread=""
+  wait "$1" 2> "$2.wait"; w=$?
+  { read -r job_rc < "$2"; } 2>/dev/null || true
+  case "$job_rc" in ''|*[!0-9]*) job_rc="" ;; *) return 0 ;; esac
+  said="$(tr '\n' ' ' < "$2.wait" 2>/dev/null | cut -c1-300)"
+  if [ -z "$said" ]; then job_rc="$w"; return 0; fi
+  job_unread="nothing wrote down what it exited with, and the shell's wait could not read it either (it returned $w and said: ${said% })"
+  return 1
+}
 # A workflow script's job is forgotten once it has been waited on or stopped.
 direct_drop(){   # $1 = its pid
   local p kept=""
@@ -770,9 +798,14 @@ say "STARTED: checking $branch at $short against origin/$base (${base_sha:0:7}):
 
 out_of_time(){ [ $(( $(date +%s) - t0 )) -ge "$DEADLINE" ]; }
 failures=""     # one line a failed check: <name><TAB><why>
+unread=""       # the names of those among them whose exit could not be read, one a line
 main_red=""     # one line a suite failing on the base too: <path><TAB><base><TAB><its commit>
 notes=""
 fail_add(){ failures+="$1"$'\t'"$2"$'\n'; say "FAILED: $1: $2"; }
+# A check whose result could not be read: held against the branch as a failure is, and said as
+# what it is, never as a failure it was not seen to give.
+unread_add(){ failures+="$1"$'\t'"$2"$'\n'; unread+="$1"$'\n'; say "NOT READ: $1: $2"; }
+names_of(){ tr '\n' ',' | sed 's/,$//; s/,/, /g'; }
 stopped=""
 
 # --- the lessons review, asked now so it runs beside the suites ---
@@ -823,9 +856,9 @@ runner_deal(){   # $1 = a clone, $2 = a file of suite paths, $3 = where the deal
     NF >= 2 && $1 ~ /^[0-9]+$/ { print (($2 in mine) ? 1 : 2) "\t" $2; if ($2 in mine) got++ }
     END { if (got != want) exit 3 }' "$2" "$3.all" > "$3"
 }
-runner_start(){   # $1 = a clone, $2 = the deal, $3 = where its output goes -> sets runner_pid
+runner_start(){   # $1 = a clone, $2 = the deal, $3 = where its output goes, $4 = where its exit goes -> sets runner_pid
   local runner="$1/payload/hooks/run-all-tests.sh"
-  (cd "$1" && in_own_group env -u HOOK_TESTS_DEAL \
+  (cd "$1" && in_own_group_exit "$4" env -u HOOK_TESTS_DEAL \
     HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEALT="$2" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=2 HOOK_TESTS_SLOT=0 \
     HOOK_TESTS_UNMEASURED_FILE="$2.still" bash "$runner") > "$3" 2>&1 </dev/null &
   runner_pid=$!
@@ -1057,7 +1090,7 @@ BAD
         if [ "$d_args" = 2 ]; then set -- "$base_sha" "$head"; else set -- "$base_sha"; fi
         # Nothing is printed between this start and the wait below that reaps it by the same name:
         # the script writes to a file of its own.
-        (cd "$wt" && in_own_group bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
+        (cd "$wt" && in_own_group_exit "$work/direct.$i.exit" bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
         d_pid=$!
         printf '%s\n' "$d_pid" > "$work/direct.$i.pid"
         direct_pids="$direct_pids $d_pid"
@@ -1065,13 +1098,15 @@ BAD
       done <<DIRECT
 $direct
 DIRECT
-      runner_start "$wt" "$work/deal" "$kept"
+      runner_start "$wt" "$work/deal" "$kept" "$work/runner.exit"
       note_group "$runner_pid"
       printf '%s' "$live" | write_record running || say "The record could not be told what this run started, so a later run could not stop it if this one were killed."
       if ! runner_wait "$kept" "$k" "the whole repository suites on $short"; then
         stopped="the whole repository suites ($(finished_in "$kept") of $k had finished)"
       else
-        wait "$runner_pid"; run_rc=$?; runner_pid=""
+        job_exit "$runner_pid" "$work/runner.exit" \
+          || unread_add "the suite runner" "$job_unread, so whether it ran every suite it was dealt is not known and none is counted as passed"
+        run_rc="$job_rc"; runner_pid=""
         bad_lines="$(failed_names "$kept")"
         # Every suite listed has a result line of its own in the report, or it is not shown to
         # have run: a report that names one suite as failed says nothing of one it leaves out.
@@ -1082,10 +1117,11 @@ DIRECT
           same="$(awk -v nm="$nm" '{ n = split($0, q, "/"); if (q[n] == nm) c++ } END { print c + 0 }' "$work/chosen")"
           [ "$(lines_in "$kept" "$nm")" -ge "$same" ] || missing+="$p"$'\n'
         done < "$work/chosen"
-        if [ "$run_rc" -eq 0 ] && [ -z "$bad_lines" ] && [ -z "$missing" ] && grep -qxF "ALL $k SUITES PASSED" "$kept"; then
+        if [ "$run_rc" = 0 ] && [ -z "$bad_lines" ] && [ -z "$missing" ] && grep -qxF "ALL $k SUITES PASSED" "$kept"; then
           say "All $k whole repository suites passed on $short."
         elif [ -z "$bad_lines" ] && [ -z "$missing" ]; then
-          fail_add "the suite runner" "it did not report all $k suites passed (exit $run_rc; its last line: $(tail -n 1 "$kept" | cut -c1-200)), and a suite that could not run is not a pass"
+          # An exit not read is said above.
+          [ -z "$run_rc" ] || fail_add "the suite runner" "it did not report all $k suites passed (exit $run_rc; its last line: $(tail -n 1 "$kept" | cut -c1-200)), and a suite that could not run is not a pass"
         else
           # Each failure is held against the branch here unless its run can be compared with a run
           # on the base's own tip; those are listed, <path><TAB><file name><TAB><its line>, and run there.
@@ -1123,7 +1159,7 @@ BAD
               kb="$(grep -c . "$work/base.have" || true)"; kb="${kb:-0}"
               if [ "$kb" -gt 0 ] && runner_deal "$bt" "$work/base.have" "$work/base.deal"; then
                 say "Running the $kb suite(s) that failed again on origin/$base itself (${base_sha:0:7}), to tell a red main from a red branch."
-                runner_start "$bt" "$work/base.deal" "$base_out"
+                runner_start "$bt" "$work/base.deal" "$base_out" "$work/base-runner.exit"
                 note_group "$runner_pid"
                 printf '%s' "$live" | write_record running || true
                 if runner_wait "$base_out" "$kb" "the failed suites on origin/$base itself"; then
@@ -1172,7 +1208,7 @@ MISSING
           if [ -z "$failures" ]; then
             n_fail="$(grep -c -E '^  FAIL ' "$kept" || true)"
             total_line="$(grep -E '^[0-9]+ of [0-9]+ SUITES FAILED' "$kept" | tail -n 1)"
-            if [ "$run_rc" -ne 1 ] || [[ "$total_line" != "$n_fail of $k SUITES FAILED"* ]]; then
+            if [ "$run_rc" != 1 ] || [[ "$total_line" != "$n_fail of $k SUITES FAILED"* ]]; then
               fail_add "the suite runner" "its report does not add up, so the suites it does not name as failed are not shown to have passed (exit $run_rc, and its total reads \"${total_line:-no total at all}\"; a run in which $n_fail of the $k suites listed failed exits 1 and says \"$n_fail of $k SUITES FAILED\")"
             fi
           fi
@@ -1194,7 +1230,13 @@ STILL
           "$SLEEP" "$POLL"
         done
         job_running "$d_pid" && continue
-        wait "$d_pid"; d_rc=$?; direct_drop "$d_pid"
+        if ! job_exit "$d_pid" "$work/direct.$j.exit"; then
+          direct_drop "$d_pid"
+          { printf '\n==== %s (exit not read) ====\n' "$d_name"; cat "$work/direct.$j.out"; } >> "$kept" 2>/dev/null
+          unread_add "$d_name" "it ended, but $job_unread, so it is not counted as passed. What it printed last: $(tail -n 3 "$work/direct.$j.out" | tr '\n' ' ' | cut -c1-300)"
+          continue
+        fi
+        d_rc="$job_rc"; direct_drop "$d_pid"
         if [ "$d_rc" -ne 0 ]; then
           { printf '\n==== %s (exit %s) ====\n' "$d_name" "$d_rc"; cat "$work/direct.$j.out"; } >> "$kept" 2>/dev/null
           fail_add "$d_name" "exit $d_rc: $(tail -n 3 "$work/direct.$j.out" | tr '\n' ' ' | cut -c1-300)"
@@ -1244,7 +1286,13 @@ esac
 rc=0
 if [ -n "$failures" ]; then
   rc=1
-  say "FAILED: $branch at $short is not ready to open. $(printf '%s' "$failures" | grep -c . || true) failed: $(printf '%s' "$failures" | cut -f1 | tr '\n' ',' | sed 's/,$//; s/,/, /g'). What each said is in ${kept:-the lines above}. Fix each with a new commit, then run this again: the record is for the exact head."
+  failed_only="$(printf '%s' "$failures" | cut -f1 | UNREAD="$unread" awk 'BEGIN { n = split(ENVIRON["UNREAD"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") u[a[i]]++ } u[$0] > 0 { u[$0]--; next } { print }')"
+  came=""
+  [ -z "$failed_only" ] || came="$(printf '%s\n' "$failed_only" | grep -c .) failed: $(printf '%s\n' "$failed_only" | names_of)"
+  [ -z "$unread" ] || came="${came:+$came; and }$(printf '%s' "$unread" | grep -c .) could not be read: $(printf '%s' "$unread" | names_of)"
+  next_step="Fix each with a new commit, then run this again: the record is for the exact head."
+  [ -n "$failed_only" ] || next_step="Run this again: a check whose exit could not be read needs no change, only another run."
+  say "FAILED: $branch at $short is not ready to open. $came. What each said is in ${kept:-the lines above}. $next_step"
 fi
 case "$review_state" in
   passed) ;;
