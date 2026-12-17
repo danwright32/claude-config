@@ -371,7 +371,16 @@ def update_receipt(rdir, **fields):
             rec = {}
         rec.update(fields)
         tmp = receipt_path(rdir) + ".tmp"
-        with open(tmp, "w", errors="replace") as f:
+        # Serve can write in this folder, and it chooses much of what a receipt it rewrote holds.
+        # A file opened here by name is opened wherever a symlink left under that name leads, so
+        # the new receipt is never written through one: whatever is at the name is removed and
+        # the file is made anew, or the write fails.
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        with open(tmp, "w", errors="replace",
+                  opener=lambda path, flags: os.open(path, flags | os.O_EXCL | os.O_NOFOLLOW, 0o666)) as f:
             json.dump(rec, f, indent=2)
             f.write("\n")
         os.replace(tmp, receipt_path(rdir))
@@ -891,6 +900,17 @@ def worktree_gone(repo, wt, detail):
                        " be run (%s: %s)" % (wt, type(e).__name__, e))
 
 
+def remove_beat_program(rdir):
+    """Remove the beat program the monitor of the run in receipt folder `rdir` left in the run's own
+    folder (egress.run_folder). The folder is found by the receipt folder's name and never by what
+    the receipt says, which serve can rewrite. Returns why it could not be removed, or None."""
+    try:
+        folder = egress.run_folder(os.path.basename(os.path.normpath(rdir)))
+    except ValueError as e:
+        return "the run's beat program could not be looked for: %s" % e
+    return egress.remove_beat_program(folder)
+
+
 def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
     """The receipt's egress field, and the report stream stopped, whatever state the monitor is in.
 
@@ -905,12 +925,12 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
     under that number is the one that started then. A receipt without egress_monitor_started is
     from a run whose stream outlives its supervisor, and its number is signalled as it always was.
     Without by_receipt and without a monitor nothing is signalled. The monitor's beat program ended by itself when the
-    supervisor's death closed its input; the copy of it left in the receipt folder is removed here
+    supervisor's death closed its input; the copy of it left in the run's own folder is removed here
     (claude-config#3576).
     """
     if monitor is not None:
         return monitor.finish()
-    left = egress.remove_beat_program(rdir)
+    left = remove_beat_program(rdir)
     if left:
         egress_why += "; " + left
     pgid = rec.get("egress_monitor_pgid") if by_receipt else None
@@ -1171,7 +1191,7 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
                        " was, so the number may by now be another program's. Anything left of the run under it"
                        " may still be running" % " and ".join(unsent))
         egress_why = EGRESS_CUT_OFF % why
-        left = egress.remove_beat_program(rdir)
+        left = remove_beat_program(rdir)
         if left:
             egress_why += "; " + left
         removed, detail = worktree_gone(rec["repo"], rec.get("worktree") or os.path.join(rdir, "worktree"), detail)
@@ -1388,13 +1408,14 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             wrap = None if unavailable else [monitor.sandbox, "-f", monitor.profile]
             # Drive calls get a profile of their own: serve's, and the one refusal egress.py describes
             # (the helper browser's UDP connect to port 443 off this machine, claude-config#3319).
+            # The receipt records what the run ran under, for a reader of it. A drive call takes
+            # neither its sandbox nor its ledger from here: the receipt is serve's to rewrite, so
+            # `drive` reads the monitor's own word in the run's own folder (egress.drive_wrap).
             drive_wrap = None if unavailable else [monitor.sandbox, "-f", monitor.drive_profile]
             update_receipt(rdir, egress_sandbox=wrap, egress_drive_sandbox=drive_wrap,
                            egress_monitor_pgid=None if unavailable else monitor.proc.pid,
                            egress_monitor_started=None if unavailable else stream_started(monitor))
             if not unavailable:
-                # Where a drive call writes the test connections it makes around the helper, for this
-                # monitor to read: named in the receipt, since `drive` may run under another environment.
                 update_receipt(rdir, egress_ledger=monitor.ledger)
             if v.serves(doc):
                 log = open(os.path.join(rdir, "serve.log"), "ab")
@@ -1703,19 +1724,32 @@ def drive(rid, area, args):
         env["VERIFICATION_URL"] = rec["url"]
     # Under the reporting sandbox, so the run's egress verdict covers the drive helper too: the drive
     # profile, which reports as serve's does and also refuses the helper browser's UDP connect to port
-    # 443 off this machine (claude-config#3319). A run whose supervisor predates that profile recorded
-    # only serve's, and its drive calls keep running under that. None when the monitor could not
-    # start, and then the verdict is already unmeasured.
-    wrap = rec.get("egress_drive_sandbox") or rec.get("egress_sandbox") or []
+    # 443 off this machine (claude-config#3319). What that is comes from the monitor's own word in
+    # the run's own folder, which nothing under the run's profiles can write, and never from the
+    # receipt, which serve and an earlier drive call can rewrite (claude-config#5267). No word and a
+    # receipt naming no sandbox is a run whose monitor could not start: its verdict is unmeasured
+    # already and there is nothing to run the helper under. Anything else is refused, since running
+    # the helper under what the receipt alone names would be running it under what serve chose.
+    try:
+        said = egress.drive_wrap(rid)
+    except ValueError as e:
+        v.fail("drive-failed", "what this run's drive calls run under could not be read, so the drive helper was"
+                               " not run: %s. Stop this run and start a new run" % e)
+    if said is None and (rec.get("egress_drive_sandbox") or rec.get("egress_sandbox")):
+        v.fail("drive-failed", "the receipt of run %s names a sandbox for its drive calls and the run's own folder,"
+                               " %s, does not say what they run under, so the drive helper was not run. The run was"
+                               " started by a harness from before that folder, or its receipt was rewritten. Stop"
+                               " this run and start a new run" % (rid, egress.run_folder(rid)))
+    wrap = said["sandbox"] if said else []
     # One test connection right before the helper starts and one right after it ends, which the run's
-    # monitor reads from the ledger its supervisor named (claude-config#3576). A call that is
-    # interrupted makes no second one, and the run then reads unmeasured: what the helper started
-    # may still be running. None for a run with no monitor, or one whose supervisor reads no ledger.
-    around = bool(wrap) and rec.get("egress_ledger")
+    # monitor reads from this Mac's ledger (claude-config#3576). A call that is interrupted makes no
+    # second one, and the run then reads unmeasured: what the helper started may still be running.
+    # None for a run with no monitor.
+    around = said["ledger"] if said else None
     call = "%d-%d" % (os.getpid(), time.time_ns())
 
     def test_connection(side):
-        why = around and egress.drive_beat(rdir, rid, around, wrap[0], call, side)
+        why = around and egress.drive_beat(rid, around, wrap[0], call, side)
         if why:
             say("verification: the test connection %s this drive call could not be made or recorded: %s" % (side, why))
 
