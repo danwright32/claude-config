@@ -476,11 +476,17 @@ mkdir -p "$LOG"
 # pipe is never taken for the log and written into, and not that the writer's own open would not
 # wait at a pipe nobody holds.
 if fifo_gate_make "$LOG/refusals.jsonl"; then
-  START=$SECONDS
   runbash "echo x > $FIX/dev/payload/LESSONS.md"
   refused "f03: with a pipe where the log file should be, the call is still refused"
-  [ $((SECONDS - START)) -le 8 ] && check "f03: and the gate does not wait on the pipe" ok || check "f03: and the gate does not wait on the pipe" "it took $((SECONDS - START)) seconds"
   last_says "f03: saying the record was not written" "was not written to the refusal log (it is not a plain file)"
+  # A gate that waited on the pipe would be ended by the writer's time limit, and the line that
+  # counts the record lost would give that as the reason.
+  lost_why="$(cat "$LOG/lost.jsonl" 2>/dev/null)"
+  case "$lost_why" in
+    *"ran out of its time"*) check "f03: and the gate does not wait on the pipe" "the record was lost to the writer's time limit: ${lost_why:0:160}" ;;
+    *"it is not a plain file"*) check "f03: and the gate does not wait on the pipe" ok ;;
+    *) check "f03: and the gate does not wait on the pipe" "the line that counts the record lost gives no reason: ${lost_why:0:160}" ;;
+  esac
   [ -p "$LOG/refusals.jsonl" ] && [ "$(grep -c '' "$LOG/lost.jsonl" 2>/dev/null)" = 1 ] && check "f03: the pipe is left a pipe, and the record counted lost" ok \
     || check "f03: the pipe is left a pipe, and the record counted lost" "lost.jsonl holds $(grep -c '' "$LOG/lost.jsonl" 2>/dev/null || echo no) lines"
   # The writer exits 3 only when its own time limit is what ended it.

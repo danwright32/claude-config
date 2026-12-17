@@ -35,7 +35,8 @@ controls, and lists every row whose verdict differs.
               records, and refuses to add to it with any others.
   --work      where the exported gates and the fixture are made: two git checkouts, a stand in
               watcher and a state folder for each gate. Rebuilt in seconds, so it belongs in the
-              scratchpad. A new folder under $TMPDIR when left out. Removed at the end.
+              scratchpad. A new folder under $TMPDIR when left out, removed at the end. From
+              a folder you name, only what this run made in it is removed.
   --max       at most this many rows this run, to keep one run inside a time limit.
 
 Every row is judged in the fixture's checkout, never in the folder it was recorded in, so the
@@ -120,8 +121,8 @@ def git(repo, *words, **kw):
     return subprocess.run(["git", "-C", repo] + list(words), stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
 
 
-def version(spec, repo, work, name):
-    """(the gate file to run, what identifies it)."""
+def version(spec, repo, work, name, made):
+    """(the gate file to run, what identifies it). A folder made to export a commit into is added to made."""
     if os.path.isdir(spec):
         gate = os.path.join(os.path.abspath(spec), "payload-write-gate.sh")
         if not os.path.isfile(gate):
@@ -132,8 +133,10 @@ def version(spec, repo, work, name):
     if p.returncode != 0:
         raise Unmeasured("%s is neither a folder nor a commit of %s" % (spec, repo))
     sha = p.stdout.decode().strip()
-    dest = os.path.join(work, name)
-    os.makedirs(dest)
+    # A folder under a name of its own: the work folder can be one the caller named, and what it
+    # already holds is not this run's to write into or remove.
+    dest = os.path.realpath(tempfile.mkdtemp(prefix=name + ".", dir=work))
+    made.append(dest)
     tar = git(repo, "archive", "--format=tar", sha, "payload/hooks")
     if tar.returncode != 0:
         raise Unmeasured("git archive of %s failed: %s" % (sha, tar.stderr.decode()[:200]))
@@ -425,10 +428,11 @@ def main():
     work = os.path.realpath(tempfile.mkdtemp(prefix="payload-gate-replay.") if made_work else work)
     os.makedirs(work, exist_ok=True)
     fix = None
+    made = []
     try:
         rows = read_records(records)
-        old_gate, old_id = version(a["old"], repo, work, "old")
-        new_gate, new_id = version(a["new"], repo, work, "new")
+        old_gate, old_id = version(a["old"], repo, work, "old", made)
+        new_gate, new_id = version(a["new"], repo, work, "new", made)
         digest = hashlib.sha1("\n".join(os.path.abspath(r) + ":" + hashlib.sha1(open(r, "rb").read()).hexdigest()
                                         for r in records).encode()).hexdigest()
         header = "# old %s | new %s | records %s" % (old_id, new_id, digest)
@@ -516,11 +520,11 @@ def main():
     finally:
         if fix:
             fix.close()
-        shutil.rmtree(work if made_work else os.path.join(work, "old"), ignore_errors=True)
-        if not made_work:
-            shutil.rmtree(os.path.join(work, "new"), ignore_errors=True)
-            if fix:
-                shutil.rmtree(fix.root, ignore_errors=True)
+            made.append(fix.root)
+        # Only what this run made: the whole work folder when it made that too, and otherwise the
+        # folders it made inside the one the caller named.
+        for folder in ([work] if made_work else made):
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == "__main__":

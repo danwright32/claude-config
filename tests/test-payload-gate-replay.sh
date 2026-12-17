@@ -298,10 +298,24 @@ echo "9. a replay that stops on something else says nothing was concluded"
 replay --old "$HOOKS" --new "$HOOKS" --log "$T/log" --results "$T/no-such-folder/x.tsv"
 exits "x01: a results file that cannot be made is exit 3, never the 1 of a row to read" 3
 says "x01: saying what stopped it" "No such file or directory"
-mkdir -p "$T/repo-work/old"
+
+echo "10. a work folder the caller names loses nothing it already held"
+mkdir -p "$T/kept-work/old" "$T/kept-work/new"
+printf 'mine\n' > "$T/kept-work/old/keep.txt"
+printf 'mine\n' > "$T/kept-work/new/keep.txt"
+OUT="$(bash "$TOOL" --work "$T/kept-work" --old "$HOOKS" --new "$HOOKS" --log "$T/log" --results "$T/kept.tsv" 2>&1)"; RC=$?
+exits "w01: a work folder already holding folders named old and new is used as it is" 0
+[ "$(cat "$T/kept-work/old/keep.txt" 2>/dev/null)" = mine ] && [ "$(cat "$T/kept-work/new/keep.txt" 2>/dev/null)" = mine ] \
+  && check "w02: and what those folders held is still there" ok || check "w02: and what those folders held is still there" "left in the work folder: $(ls -R "$T/kept-work" 2>&1 | tr '\n' ' ')"
 if [ -n "$SHA" ]; then
-  OUT="$(bash "$TOOL" --work "$T/repo-work" --old "$SHA" --new "$HOOKS" --repo "$T/repo" --log "$T/log" --results "$T/exists.tsv" 2>&1)"; RC=$?
-  exits "x02: a work folder that already holds an exported gate is exit 3 too" 3
+  OUT="$(bash "$TOOL" --work "$T/kept-work" --old "$SHA" --new "$SHA" --repo "$T/repo" --log "$T/log" --results "$T/kept-ref.tsv" 2>&1)"; RC=$?
+  exits "w03: with both gates exported from a git ref, it runs there too" 0
+  [ "$(cat "$T/kept-work/old/keep.txt" 2>/dev/null)" = mine ] && [ "$(cat "$T/kept-work/new/keep.txt" 2>/dev/null)" = mine ] \
+    && check "w04: what the folders held is still there" ok || check "w04: what the folders held is still there" "left in the work folder: $(ls -R "$T/kept-work" 2>&1 | tr '\n' ' ')"
+  [ "$(ls "$T/kept-work" | tr '\n' ' ')" = "new old " ] && check "w05: and everything this run made there is taken away" ok \
+    || check "w05: and everything this run made there is taken away" "left: $(ls "$T/kept-work" | tr '\n' ' ')"
+else
+  check "w03: with both gates exported from a git ref, it runs there too" "the throwaway repository could not be made"
 fi
 
 echo
