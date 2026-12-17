@@ -120,9 +120,9 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     line of the ledger that cannot be written or read. A report still outstanding there is waited
     for no longer than SETTLE_S after it was asked for.
   * The kernel's own connection log is read too, by the same stream (claude-config#5236; the notes
-    above KERNEL_SAYS hold what was measured). It has a line for every TCP connect and every UDP
-    connect a process makes off this machine, whoever signed the program, and the monitor ties a
-    line to the run by its pid (class Kernel). A connection in it by serve or the drive helper
+    above KERNEL_SAYS hold what was measured). It logs the socket connects a process makes off
+    this machine, whoever signed the program, but not a request NSURLSession makes, which left no
+    line when measured (#5274); the monitor ties a line to the run by its pid (class Kernel). A connection in it by serve or the drive helper
     is judged like a report, in every run: an address outside the allowed hosts, or one never
     read, is `not-clean`. Only a line whose address a report for its process and port also
     named is left to that report, and no number of reports covers a line. And a run whose ONLY
