@@ -226,8 +226,8 @@ in each window of about a minute the kernel did not write 8 of the reports for p
 signed by Apple (node, a Homebrew python, the helper browser: the ordinary serve and drive
 helper), usually the first 8, so a serve that connected out a few times a minute went wholly
 unreported and the run read `clean`. The monitor cannot see a report that was never written, so it asks for reports of
-its own and counts them. It copies `/bin/bash` into the receipt folder, signs the copy ad hoc with
-`codesign` (so it is a program not signed by Apple, with no compiler needed), and has that beat
+its own and counts them. It copies `/bin/bash` into the run's own folder (below), signs the copy
+ad hoc with `codesign` (so it is a program not signed by Apple, with no compiler needed), and has that beat
 program make a test connection of the canary's kind before the first canary, about once a second
 for the whole run, and once more after serve is gone; the copy is removed when the run stops.
 The receipt's `egress` records what was asked for and what came back: `beats` (`fired`,
@@ -267,6 +267,23 @@ the drive harness, which write the ledger, run under no profile. What this does 
 stated: a program the served app has launchd start runs under no profile, and nothing keeps it
 out of the folder.
 
+What the harness runs and believes is kept there too (#5267). The receipt folder is the served
+app's and the drive helper's to write in, since the worktree is under it and a helper keeps its
+screenshots beside the receipt. So each run has a folder of its own inside the ledger's
+(`<receipt id>.run`), and it holds every sandbox profile, the beat program, whose printed pid the
+harness writes to the ledger, and `drive.json`, the monitor's word of what a drive call runs
+under. `drive` takes the sandbox and the ledger from that file and never from the receipt, so a
+receipt the served app rewrote changes nothing a drive call runs under. The harness also writes
+by name in the receipt folder, where the served app can leave a symlink, so each file in the
+run's own folder is closed to writes once written and the receipt is never written through a
+symlink: the app cannot have the harness rewrite `drive.json` for it. A receipt that names a
+sandbox when the run's own folder has no `drive.json` is refused with `drive-failed` and the
+helper is not run: that is a run started by a harness from before this folder, or a rewritten
+receipt, and the answer to both is to stop the run and start a new one. Only a monitor that could
+not start leaves no `drive.json`, and then the served app runs under no profile and the run is
+`unmeasured` already. The folder is kept after the run without the beat program, and a later
+run's monitor removes it once the run's ledger file is gone and the folder is a day old.
+
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
 whoever signed the program, but not for a request made through NSURLSession, which left no line
@@ -278,8 +295,10 @@ and whatever a drive call started, from a record of the process table it keeps f
 so a child that has exited can still be tied to its parent. A line by a process that is alive
 under no sandbox is some other program's, since everything a run starts is under the monitor's,
 and so is one by anything such a program started. The exception is a program that started during
-the run with launchd as its parent (#5267): the served app can have launchd start one, and it
-then runs under no sandbox, so being under none rules it out of nothing. Each monitor's own short programs (a canary,
+the run with launchd as its parent, and everything that program started in its turn (#5267): the
+served app can have launchd start one, and it then runs under no sandbox, so being under none
+rules it out of nothing. A process under no sandbox is ruled out only when its line of parents
+leads to a process that was there before the run. Each monitor's own short programs (a canary,
 the test connection beside a drive call) say their pid in the ledger, for this run and for every
 other run on the Mac, whose log shows them too. Two rules follow.
 
@@ -300,9 +319,14 @@ other run on the Mac, whose log shows them too. Two rules follow.
   the start and at the end. Where it was not, the run is `unmeasured` as before and the reason
   says why the log could not stand in. A line whose process was gone before the monitor ever saw
   it, or that started during the run with launchd as its parent, under a sandbox or under none,
-  can be neither tied to the run nor ruled out, and one such line is enough. What a program
-  launchd started has started in its turn is still ruled out while that program is alive. One
-  skipped line is enough too: a skipped line is never read as nothing having happened.
+  can be neither tied to the run nor ruled out, and one such line is enough. The same goes for
+  whatever a program launchd started has started in its turn, at any depth and whether or not
+  that program is still there, and for a process under no sandbox whose line of parents cannot
+  be followed back to one from before the run. So a Mac on which launchd started some other
+  program during the run, and that program or a child of it connected out, reads `unmeasured`
+  where reports were also lost: in one 5 minute reading of a Mac in use, 31 of 1,177 connection
+  lines were such lines, in 2 of the 5 minutes. One skipped line is enough too: a skipped line
+  is never read as nothing having happened.
 
 One kind of line is judged by nobody (#5267). The test connection beside a drive call is a UDP
 connect to port 9 by a child of the drive harness, and the drive helper is a child of that harness

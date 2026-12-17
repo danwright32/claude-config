@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -770,7 +771,7 @@ class Refusals(unittest.TestCase):
             self.assertIsNone(m.start())
         self.assertEqual(before, [], "written before the ledger's folder was made")
         for name in ("egress.sb", "egress-drive.sb", "egress-attach.sb", "egress-canary.sb"):
-            with open(os.path.join(self.tmp.name, name)) as f:
+            with open(os.path.join(folder, RID + ".run", name)) as f:
                 self.assertIn(rule, f.read(), name)
 
     def test_the_beat_programs_profile_refuses_writes_to_the_ledgers_folder_too(self):
@@ -787,16 +788,18 @@ class Refusals(unittest.TestCase):
             self.assertIn(rule, f.read())
 
     def test_the_monitor_writes_both_profiles_or_does_not_start(self):
-        real_open = open
+        real_open = os.open
 
         def no_drive_profile(path, *a, **kw):
             if str(path).endswith("egress-drive.sb"):
                 raise OSError(28, "No space left on device")
             return real_open(path, *a, **kw)
 
+        # Popen stands in too: were the profile written after all, nothing real would be started.
         with mock.patch.object(egress.sys, "platform", "darwin"), \
                 mock.patch.object(egress.os, "access", return_value=True), \
-                mock.patch("builtins.open", side_effect=no_drive_profile):
+                mock.patch.object(egress.subprocess, "Popen", side_effect=OSError("no process is started here")), \
+                mock.patch.object(egress.os, "open", side_effect=no_drive_profile):
             why = self.m.start()
         self.assertIn("No space left on device", why or "")
         out = self.m.finish()
@@ -1495,6 +1498,25 @@ class StopBudget(unittest.TestCase):
         self.assertGreaterEqual(egress.finish_budget_s(30), 30 + 3 * egress.CANARY_RUN_MAX_S + 3 * egress.STREAM_STOP_S
                                 + egress.BEAT_FINISH_S + kernel)
 
+    def test_a_stopped_heartbeat_is_waited_for_through_its_test_connection_and_the_look_at_the_routes_after_it(self):
+        # One turn of the heartbeat is a test connection and then a reading of this Mac's IPv6
+        # routes, each with a limit of its own, and a stop can come at the start of one.
+        turn = egress.BEAT_RUN_MAX_S + egress.NETSTAT_MAX_S
+        waited = []
+
+        class Heartbeat:
+            def join(self, timeout=None):
+                waited.append(timeout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            m = egress.Monitor(tmp, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+            m.beat_thread = Heartbeat()
+            m._stop_heartbeat()
+        self.assertEqual(len(waited), 1)
+        self.assertGreater(waited[0], turn)
+        # And the finish, which then makes one more test connection, has room for both.
+        self.assertGreaterEqual(egress.BEAT_FINISH_S, turn + egress.BEAT_RUN_MAX_S + 2 * egress.SETTLE_S + egress.BEAT_STOP_S)
+
     def test_a_copy_of_areas_json_from_before_egress_s_still_has_a_budget(self):
         self.assertGreater(run_session.stop_wait_s({"stop_s": 10}), 2 * 10 + 30)
 
@@ -1624,9 +1646,11 @@ class TheMacsLedger(unittest.TestCase):
         fired(self.m, 1)
         self.m.beats[0]["seen"] = True  # this run's own heartbeat was reported in full
         self.ran = []
-        with open(egress.beat_program_path(self.rdir), "w") as f:  # stands in for the run's beat program
+        self.folder = egress.run_folder(RID)
+        os.makedirs(self.folder)
+        with open(egress.beat_program_path(self.folder), "w") as f:  # stands in for the run's beat program
             f.write("stand in\n")
-        os.chmod(egress.beat_program_path(self.rdir), 0o700)
+        os.chmod(egress.beat_program_path(self.folder), 0o700)
 
     def read(self, lines, names=None):
         self.m.proc = FakeStream(lines)
@@ -1642,7 +1666,7 @@ class TheMacsLedger(unittest.TestCase):
 
     def drive_beat(self, side, call="77-1", run=None):
         """One test connection beside a drive call, made as run_session's drive makes it, and its tag."""
-        egress.drive_beat(self.rdir, RID, self.m.ledger, "/stand/in/sandbox-exec", call, side, run=run or self.helper())
+        egress.drive_beat(RID, self.m.ledger, "/stand/in/sandbox-exec", call, side, run=run or self.helper())
         return "%s-drive-%s-%s" % (self.m.tag, call, side)
 
     def other_run(self, *lines, rid=OTHER):
@@ -1671,7 +1695,8 @@ class TheMacsLedger(unittest.TestCase):
         tag = self.drive_beat("before")
         (ran,) = self.ran
         self.assertEqual(ran["argv"][:2] + ran["argv"][3:],
-                         ["/stand/in/sandbox-exec", "-f", egress.beat_program_path(self.rdir), "-c", egress.ATTACH_SAYING_PID])
+                         ["/stand/in/sandbox-exec", "-f", egress.beat_program_path(self.folder), "-c", egress.ATTACH_SAYING_PID])
+        self.assertEqual(os.path.dirname(ran["argv"][2]), self.folder, "its profile is kept beside the program it runs")
         self.assertTrue(egress.ATTACH_SAYING_PID.endswith(egress.ATTACH), "it makes the same connection the attach canary does")
         self.assertEqual(ran["profile"], egress.profile_text(tag))
         self.assertIn('(deny file-write* (subpath "%s"))\n' % os.path.realpath(os.path.dirname(self.m.ledger)), ran["profile"])
@@ -1709,7 +1734,7 @@ class TheMacsLedger(unittest.TestCase):
                 raise OSError("no space left on device")
             return write(path, key, event, why, **kw)
         with mock.patch.object(egress, "ledger_write", side_effect=full):
-            why = egress.drive_beat(self.rdir, RID, self.m.ledger, "/stand/in/sandbox-exec", "77-1", "before",
+            why = egress.drive_beat(RID, self.m.ledger, "/stand/in/sandbox-exec", "77-1", "before",
                                     run=self.helper(out="701\n"))
         self.assertIsNone(why)
         self.assertIsNone(egress.ledger_read(self.m.ledger)["drive-77-1-before"]["end"])
@@ -1803,7 +1828,11 @@ class TheMacsLedger(unittest.TestCase):
 
     def test_a_drive_test_connection_with_no_beat_program_to_run_is_not_tried(self):
         # The run's beat program is gone once its monitor's test connections have failed.
-        os.unlink(egress.beat_program_path(self.rdir))
+        os.unlink(egress.beat_program_path(self.folder))
+        # And nothing beside the receipt stands in for it: serve and the drive helper write there.
+        with open(os.path.join(self.rdir, "egress-beat"), "w") as f:
+            f.write("#!/bin/sh\necho 4242\n")
+        os.chmod(os.path.join(self.rdir, "egress-beat"), 0o700)
         self.drive_beat("before")
         self.assertEqual(self.ran, [], "it was run with no program to run")
         rec = egress.ledger_read(self.m.ledger)["drive-77-1-before"]
@@ -1868,7 +1897,7 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual(self.judged()["verdict"], "clean")
 
     def test_another_runs_record_that_cannot_be_read_is_unmeasured(self):
-        os.makedirs(os.path.dirname(self.m.ledger))
+        os.makedirs(os.path.dirname(self.m.ledger), exist_ok=True)
         with open(egress.ledger_path(OTHER), "w") as f:
             f.write('{"k": "beat-1", "e": "fired", "t": "not a time"}\n')
         out = self.judged()
@@ -1878,7 +1907,7 @@ class TheMacsLedger(unittest.TestCase):
         self.assertIn(egress.ledger_path(OTHER), out["ledger"]["other_runs"]["failure"])
 
     def test_a_record_last_written_before_this_run_began_is_not_read(self):
-        os.makedirs(os.path.dirname(self.m.ledger))
+        os.makedirs(os.path.dirname(self.m.ledger), exist_ok=True)
         with open(egress.ledger_path(OTHER), "w") as f:
             f.write("not a record\n")
         os.utime(egress.ledger_path(OTHER), (self.m.measured_since - 60, self.m.measured_since - 60))
@@ -1936,6 +1965,7 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual(egress.ledger_read(self.m.ledger)["beat-1"]["end"], "failed")
 
     def test_a_ledger_that_cannot_be_written_is_unmeasured(self):
+        shutil.rmtree(os.path.join(self.tmp.name, "ledger"))
         with open(os.path.join(self.tmp.name, "ledger"), "w") as f:
             f.write("a file where the ledger's folder should be\n")
         self.m._ledger("beat-1", "fired")
@@ -1954,8 +1984,36 @@ class TheMacsLedger(unittest.TestCase):
             f.write("somebody else's file\n")
         os.utime(stray, (self.clock.at - egress.LEDGER_KEPT_S - 60, self.clock.at - egress.LEDGER_KEPT_S - 60))
         self.m._prune_ledgers()
-        self.assertEqual(sorted(os.listdir(os.path.dirname(old))), [OTHER + ".jsonl", "not-a-run.jsonl"])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(old))), [RID + ".run", OTHER + ".jsonl", "not-a-run.jsonl"])
         self.assertEqual(self.judged()["ledger"]["other_runs"]["failure"], None, "a file that is no run's was read")
+
+    def aged(self, path):
+        os.utime(path, (self.clock.at - egress.LEDGER_KEPT_S - 60, self.clock.at - egress.LEDGER_KEPT_S - 60))
+
+    def test_a_runs_own_folder_is_removed_with_its_record_and_kept_while_that_is_written(self):
+        # A run killed outright leaves its folder, and the beat program in it, for the next monitor.
+        gone, never, strays = "20261022T230200Z-1111111-aaaaaa", "20261022T230300Z-2222222-bbbbbb", "not-a-run.run"
+        for rid in (gone, OTHER, never):
+            os.makedirs(egress.run_folder(rid))
+            with open(egress.beat_program_path(egress.run_folder(rid)), "w") as f:
+                f.write("stand in\n")
+        os.makedirs(os.path.join(os.path.dirname(self.m.ledger), strays))
+        self.other_run(("beat-1", "fired", 0))  # OTHER is still measuring
+        self.other_run(("beat-1", "fired", 0), rid=gone)
+        for path in (egress.ledger_path(gone), egress.run_folder(gone), egress.run_folder(OTHER), egress.run_folder(never),
+                     os.path.join(os.path.dirname(self.m.ledger), strays), self.folder):
+            self.aged(path)
+        self.m._prune_ledgers()
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.m.ledger))),
+                         [RID + ".run", OTHER + ".jsonl", OTHER + ".run", strays])
+
+    def test_a_runs_own_folder_made_within_the_day_is_kept_though_it_has_no_record_yet(self):
+        # Another run that is starting: its folder is made before its first line is written.
+        starting = "20261022T230300Z-2222222-bbbbbb"
+        os.makedirs(egress.run_folder(starting))
+        os.utime(egress.run_folder(starting), (self.clock.at - 60, self.clock.at - 60))
+        self.m._prune_ledgers()
+        self.assertTrue(os.path.isdir(egress.run_folder(starting)))
 
     def test_a_record_another_monitor_removed_first_does_not_end_the_removal_of_the_rest(self):
         old = [egress.ledger_path("20261022T23020%dZ-1111111-aaaaaa" % i) for i in (1, 2)]
@@ -1975,7 +2033,7 @@ class TheMacsLedger(unittest.TestCase):
 
     def test_this_runs_own_record_that_cannot_be_read_back_is_unmeasured(self):
         # A time no clock gave: nothing may wait on it, and nothing in the file can be trusted.
-        os.makedirs(os.path.dirname(self.m.ledger))
+        os.makedirs(os.path.dirname(self.m.ledger), exist_ok=True)
         with open(self.m.ledger, "w") as f:
             f.write('{"k": "drive-77-1-before", "e": "fired", "t": 1e999}\n')
         began = self.clock.at
@@ -2020,6 +2078,167 @@ class TheMacsLedger(unittest.TestCase):
         self.m.beat_now()
         self.assertEqual(len(self.m.beats), 1)
         self.assertEqual(self.m.beat_failure, "the copy of /bin/bash could not be signed ad hoc")
+
+
+class TheRunsOwnFolder(unittest.TestCase):
+    """What a run's harness hands the sandbox and then trusts is kept where nothing under the run's
+    profiles can write (claude-config#5267): every profile, the beat program and the word of what
+    a drive call runs under, in a folder of the run's own inside the ledger's. The receipt folder
+    is serve's and the drive helper's to write in, so nothing kept there is run or believed. The
+    same against a real sandbox is LedgerClosedTests and EgressTests in test_run_session.py."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "ledger"))
+        env.start()
+        self.addCleanup(env.stop)
+        # The stream here is a stand in with no process, so nothing in a test may signal one.
+        killpg = mock.patch.object(egress.os, "killpg")
+        killpg.start()
+        self.addCleanup(killpg.stop)
+        self.rdir = os.path.join(self.tmp.name, "receipt")
+        os.makedirs(self.rdir)
+        self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        self.addCleanup(self.m.stop_stream)
+        self.folder = egress.run_folder(RID)
+
+    def start(self, canary=True, opened=None):
+        """Start the monitor with a stand in for everything it runs: one that goes live, unless its
+        canary is never seen. `opened` stands in for os.open()."""
+        def run(cmd, **kw):
+            if cmd[-2:] == ["-c", egress.ATTACH_SAYING_PID]:
+                return egress.subprocess.CompletedProcess(cmd, 0, "640\n", "")
+            return canary_runs()(cmd, **kw)
+
+        m, stream = self.m, FakeEnding()  # still running, as the stream of a monitor that starts is
+        stream.stdout = io.BytesIO(b"")
+        with mock.patch.object(egress.sys, "platform", "darwin"), mock.patch.object(egress.os, "access", return_value=True), \
+                mock.patch.object(egress, "resolve", return_value=({}, [])), \
+                mock.patch.object(egress.os, "open", side_effect=opened or os.open), \
+                mock.patch.object(egress.subprocess, "Popen", return_value=stream), \
+                mock.patch.object(m, "_attached", side_effect=lambda: bool(m._fire_attach())), \
+                mock.patch.object(m.kernel, "start"), mock.patch.object(m, "_start_beats"), \
+                mock.patch.object(m, "_canary_seen", side_effect=lambda: canary and bool(m._fire_canary())), \
+                mock.patch.object(m, "_start_heartbeat"), mock.patch.object(egress.subprocess, "run", side_effect=run):
+            return m.start()
+
+    def test_the_runs_own_folder_is_inside_the_ledgers_which_every_profile_refuses_writes_under(self):
+        ledgers = os.path.dirname(self.m.ledger)
+        self.assertEqual(self.folder, os.path.join(ledgers, RID + ".run"))
+        self.assertEqual(egress.run_folder(RID, self.m.ledger), self.folder)
+        for text in (egress.profile_text, egress.drive_profile_text, egress.canary_profile_text):
+            self.assertIn('(deny file-write* (subpath "%s"))\n' % os.path.realpath(ledgers), text("T"))
+        os.makedirs(self.folder)
+        self.assertEqual(egress.ledger_files(ledgers), [], "a run's own folder was read as a run's file")
+
+    def test_a_folder_is_named_for_a_receipt_id_and_nothing_else(self):
+        # The harness removes a beat program by this name: it must never reach outside the ledger's folder.
+        for rid in ("../receipts/x", "", "a/b", RID + "/..", None):
+            with self.assertRaises(ValueError):
+                egress.run_folder(rid)
+
+    def test_every_profile_and_the_beat_program_are_kept_there_and_none_beside_the_receipt(self):
+        m = self.m
+        for path in (m.profile, m.drive_profile, m.canary_profile, m.attach_profile, m.beat_profile, m.beat_program):
+            self.assertEqual(os.path.dirname(path), self.folder, path)
+        self.assertIsNone(self.start())
+        self.assertEqual(sorted(os.listdir(self.folder)),
+                         ["drive.json", "egress-attach.sb", "egress-canary.sb", "egress-drive.sb", "egress.sb"])
+        self.assertEqual([n for n in os.listdir(self.rdir) if n.endswith(".sb") or n == "egress-beat"], [])
+
+    def test_a_monitor_that_is_live_says_what_its_drive_calls_run_under(self):
+        self.assertIsNone(egress.drive_wrap(RID), "it said so before it was live")
+        self.assertIsNone(self.start())
+        self.assertEqual(egress.drive_wrap(RID),
+                         {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger})
+
+    def test_a_monitor_that_could_not_start_says_nothing_for_its_drive_calls(self):
+        with mock.patch.object(egress.sys, "platform", "linux"):
+            self.assertIn("sandbox-exec", self.m.start())
+        self.assertIsNone(egress.drive_wrap(RID))
+
+    def test_a_monitor_whose_canary_was_never_seen_says_nothing_for_its_drive_calls(self):
+        self.assertIn("canary", self.start(canary=False))
+        self.assertIsNone(egress.drive_wrap(RID))
+
+    def test_a_monitor_that_cannot_say_what_its_drive_calls_run_under_does_not_start(self):
+        # Without its word a drive call would run under no sandbox at all.
+        really_open = os.open
+
+        def full(path, *a, **kw):
+            if "drive.json" in str(path):
+                raise OSError(28, "No space left on device")
+            return really_open(path, *a, **kw)
+
+        why = self.start(opened=full)
+        self.assertIn("No space left on device", why or "")
+        self.assertIn("drive call", why)
+        self.assertIsNone(egress.drive_wrap(RID))
+        self.assertEqual(self.m.finish()["verdict"], "unmeasured")
+
+    def test_a_word_that_cannot_be_read_is_an_error_and_never_no_word(self):
+        # No word means no monitor and no sandbox for a drive call, so nothing unreadable may read as none.
+        os.makedirs(self.folder)
+        path = os.path.join(self.folder, "drive.json")
+        for text in ("", "not json", "[]", '{"sandbox": null, "ledger": "x"}', '{"sandbox": ["a", "-f"], "ledger": "x"}',
+                     '{"sandbox": ["a", "-f", "b"]}', '{"sandbox": ["a", "-f", 3], "ledger": "x"}'):
+            with open(path, "w") as f:
+                f.write(text)
+            with self.assertRaises(ValueError, msg=text):
+                egress.drive_wrap(RID)
+        os.unlink(path)
+        os.mkdir(path)
+        with self.assertRaises(ValueError):
+            egress.drive_wrap(RID)
+
+    # Serve cannot write in the run's own folder, but the harness can, and it writes by name in the
+    # receipt folder, where serve can put a symlink under any of those names.
+
+    def test_a_receipt_written_through_a_symlink_serve_left_changes_nothing_a_drive_call_runs_under(self):
+        self.assertIsNone(self.start())
+        said = egress.drive_wrap(RID)
+        word = os.path.join(self.folder, "drive.json")
+        with open(os.path.join(self.rdir, "receipt.json"), "w") as f:
+            json.dump({"sandbox": ["/usr/bin/env", "-f", "/serve/wrote/this.sb"], "ledger": "/serve/wrote/this"}, f)
+        os.symlink(word, os.path.join(self.rdir, "receipt.json.tmp"))
+        rec = run_session.update_receipt(self.rdir, ready_at="2026-10-23T23:00:05Z")
+        self.assertEqual(egress.drive_wrap(RID), said)
+        self.assertFalse(os.path.islink(os.path.join(self.rdir, "receipt.json")), "the receipt is the symlink serve left")
+        self.assertEqual(run_session.read_receipt(self.rdir), rec, "the receipt was not written")
+        self.assertEqual(rec["ready_at"], "2026-10-23T23:00:05Z")
+
+    def test_what_a_drive_call_runs_under_can_be_written_by_nothing_once_it_is_said(self):
+        # Whatever name the harness opens to write, in whatever folder, it cannot be one of these.
+        self.assertIsNone(self.start())
+        for name in ("drive.json", "egress-drive.sb"):
+            path = os.path.join(self.folder, name)
+            with open(path) as f:
+                before = f.read()
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o400, name)
+            link = os.path.join(self.rdir, "serve-left-" + name)
+            os.symlink(path, link)
+            for how in ("w", "a"):
+                with self.assertRaises(PermissionError, msg="%s opened to %s" % (name, how)):
+                    open(link, how)
+            with open(path) as f:
+                self.assertEqual(f.read(), before)
+
+    def test_a_monitor_started_again_for_the_same_run_says_its_word_again(self):
+        self.assertIsNone(self.start())
+        self.m.stop_stream()
+        self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        self.addCleanup(self.m.stop_stream)
+        self.assertIsNone(self.start())
+        self.assertEqual(egress.drive_wrap(RID), {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger})
+
+    def test_the_beat_program_is_removed_from_the_runs_own_folder(self):
+        os.makedirs(self.folder)
+        with open(self.m.beat_program, "w") as f:
+            f.write("stand in\n")
+        self.assertIsNone(egress.remove_beat_program(self.folder))
+        self.assertEqual(os.listdir(self.folder), [])
+        self.assertIsNone(egress.remove_beat_program(self.folder), "one already gone is no failure")
 
 
 # Run before the watcher, so the kernel cannot say when the stream exits: every registration of a
@@ -2574,9 +2793,11 @@ class KernelTies(KernelFixture):
         self.assertEqual([self.tie(260), self.tie(261)], [None, None])
 
     def another_run(self):
-        """Another verification run on this Mac, started during this one: its supervisor is under no
-        sandbox with launchd as its parent, and its beat program and its serve are under ITS sandbox."""
-        self.spawn(800, 1, group=800, name="Python", free=True)
+        """Another verification run on this Mac, started during this one from a shell that was there
+        before it: the command that started it and its supervisor are under no sandbox, and its
+        beat program and its serve are under ITS sandbox."""
+        self.spawn(790, 160, group=790, name="Python", free=True)
+        self.spawn(800, 790, group=800, name="Python", free=True)
         self.spawn(801, 800, group=801, name="egress-beat")
         self.spawn(802, 800, group=802, name="sh")
         self.spawn(803, 802, name="node")
@@ -2586,10 +2807,44 @@ class KernelTies(KernelFixture):
         self.another_run()
         self.assertEqual([self.tie(p) for p in (801, 802, 803)], ["other", "other", "other"])
 
-    def test_what_a_program_started_cannot_be_ruled_out_by_it_once_it_is_gone(self):
+    def test_what_another_runs_supervisor_started_is_not_the_runs_once_that_supervisor_is_gone_either(self):
+        # Its line of parents still leads to the shell that was there before this run.
         self.another_run()
-        self.exits(800)
-        self.assertEqual([self.tie(p) for p in (801, 803)], [None, None])
+        self.exits(790, 800)
+        self.assertEqual([self.tie(p) for p in (801, 803)], ["other", "other"])
+
+    def launchd_job(self):
+        """A program launchd started during the run, as it does for whoever asks it to, serve
+        included, and what that program started in its turn: none of them under a sandbox."""
+        self.spawn(820, 1, group=820, name="sh", free=True)
+        self.spawn(821, 820, name="sh", free=True)
+        self.spawn(822, 821, name="curl", free=True)
+
+    def test_what_a_program_launchd_started_during_the_run_has_started_is_nobodys_while_it_is_there_and_once_it_is_gone(self):
+        # The program is alive under no sandbox, which would rule its children out as some other
+        # program's. But serve can have launchd start it, so that rules out nothing below it.
+        self.launchd_job()
+        self.assertEqual([self.tie(p) for p in (820, 821, 822)], [None, None, None])
+        self.exits(820, 821)
+        self.assertEqual(self.tie(822), None)
+
+    def test_a_line_by_what_a_program_launchd_started_during_the_run_has_started_is_kept(self):
+        # `launchctl submit -- sh -c 'sleep 1; curl ...'`: the connection is the child's.
+        self.launchd_job()
+        out = self.judged(self.withheld() + [kernel_connect(821, 443, process="sh", protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["process"], u["pid"], u["port"]) for u in out["kernel"]["untied"]], [("sh", 821, 443)])
+        self.assertIn("launchd", out["kernel"]["untied"][0]["why"])
+        self.assertEqual(out["kernel"]["others"], 0)
+
+    def test_a_line_by_a_grandchild_of_a_program_launchd_started_is_kept_though_the_child_between_them_is_gone(self):
+        self.launchd_job()
+        self.exits(821)
+        out = self.judged(self.withheld() + [kernel_connect(822, 443, process="curl", protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["process"], u["pid"], u["port"]) for u in out["kernel"]["untied"]], [("curl", 822, 443)])
+        self.assertIn("launchd", out["kernel"]["untied"][0]["why"])
+        self.assertEqual(out["kernel"]["others"], 0)
 
     def test_another_runs_connections_do_not_stop_the_log_standing_in(self):
         self.another_run()
@@ -2660,10 +2915,26 @@ class KernelTies(KernelFixture):
 
     def test_a_line_by_a_process_alive_under_no_sandbox_is_never_kept(self):
         # Everything the run starts itself is under its sandbox, which no process can leave. This
-        # one's parent was gone before it was ever seen, and it is some other program's all the same.
-        self.spawn(260, 259, group=260, name="2.1.348", free=True)
+        # one was started by a shell that was there before the run.
+        self.spawn(260, 160, group=260, name="2.1.348", free=True)
         out = self.judged(self.withheld() + [kernel_connect(260, 443, process="2.1.348", protocol="tcp", interface="en0")])
         self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["others"]), ("clean", [], 1), out)
+
+    def test_a_line_by_a_process_under_no_sandbox_whose_parent_was_never_seen_is_kept(self):
+        # Being alive under no sandbox rules a process out only where its line of parents leads to
+        # a process from before the run. This one's parent was gone before it was ever seen, and a
+        # program launchd started for serve can be such a parent.
+        self.spawn(260, 259, group=260, name="2.1.348", free=True)
+        out = self.judged(self.withheld() + [kernel_connect(260, 443, process="2.1.348", protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["process"], u["pid"], u["port"]) for u in out["kernel"]["untied"]], [("2.1.348", 260, 443)])
+        self.assertIn("its parent was gone before it was ever seen", out["kernel"]["untied"][0]["why"])
+        self.assertEqual(out["kernel"]["others"], 0)
+
+    def test_a_child_of_a_process_under_no_sandbox_whose_own_parent_was_never_seen_is_nobodys(self):
+        self.spawn(260, 259, group=260, name="sh", free=True)
+        self.spawn(261, 260, name="curl")
+        self.assertEqual(self.tie(261), None)
 
     def test_a_line_by_a_program_launchd_started_during_the_run_is_kept_though_it_is_under_no_sandbox(self):
         # launchd starts a program for whoever asks it to, serve included, and what it starts is
@@ -3113,6 +3384,7 @@ class KernelRule(KernelFixture):
         beat = self.m._beat
 
         def made():
+            os.makedirs(self.m.run_dir, exist_ok=True)  # the real one makes the run's own folder too
             with open(self.m.beat_program, "w") as f:
                 f.write("stand in\n")
         self.addCleanup(self.m._stop_beats)

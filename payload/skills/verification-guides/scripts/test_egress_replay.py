@@ -28,6 +28,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, HERE)
 
 import egress  # noqa: E402
@@ -232,6 +233,8 @@ class Recorder:
             now["ledger"] = {}
             folder = os.path.dirname(m.ledger)
             for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+                if os.path.isdir(os.path.join(folder, name)):
+                    continue  # a run's own folder: what the harness runs, and no line of the ledger
                 with open(os.path.join(folder, name), errors="replace") as f:
                     now["ledger"][name] = f.read()
         return json.loads(json.dumps(now))
