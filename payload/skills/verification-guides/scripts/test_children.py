@@ -2,9 +2,10 @@
 
 A verification test that starts a process running past the call used to stop it, if at all, by
 hand, and two stand in serves outlived the suites that started them by days. children.py starts
-each such child in a group of its own with a stop that runs however the test ends, and its end of
-suite check fails a suite that left one alive. Every case below that proves a failure plants the
-failure in a Registry of its own, so the real suite's check never sees it.
+each such child in a group of its own with a stop that runs however the test ends (a failure, an
+interrupt, a signal to the runner), and its end of suite check fails a suite that left one alive.
+Every case below that proves a failure plants the failure in a Registry of its own, so the real
+suite's check never sees it.
 
 The scan at the end reads every test file in this folder and refuses a process started any other
 way, with named exceptions that must each still be needed.
@@ -17,6 +18,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +47,31 @@ print("up", flush=True)
 while True:
     signal.pause()
 '''
+
+# A suite as small as one can be: one test that starts a WAITER through children, says its pid, and
+# waits to be interrupted. With "CHAINED" it first sets a SIGHUP handler of its own, which must
+# still run. argv: the scripts folder, the WAITER program, then the words.
+TINY_SUITE = r'''
+import os, signal, subprocess, sys, unittest
+sys.path.insert(0, sys.argv[1])
+if "CHAINED" in sys.argv:
+    def mine(signum, frame):
+        print("chained", flush=True)
+        os._exit(0)
+    signal.signal(signal.SIGHUP, mine)
+import children
+
+class T(unittest.TestCase):
+    def test_it(self):
+        p = children.start(self, [sys.executable, "-c", sys.argv[2]], stdout=subprocess.PIPE)
+        self.assertEqual(p.stdout.readline().strip(), b"up")
+        print(p.pid, flush=True)
+        while True:
+            signal.pause()
+
+unittest.main(argv=[sys.argv[0]])
+'''
+INTERRUPT_LIMIT_S = 30  # how long an interrupted suite and its child are waited for: a limit, never a wait
 
 
 def waiter(*words):
@@ -78,20 +105,38 @@ class FakeClock:
 
 
 def alive(pid):
-    return any(p == pid and not zombie for p, _, zombie, _ in children.table())
+    return any(row[0] == pid and not row[2] for row in children.table())
+
+
+def wait_gone(pid, limit_s=INTERRUPT_LIMIT_S):
+    """Wait on the condition, `pid` not alive, and return whether it went within the limit."""
+    deadline = time.monotonic() + limit_s
+    while alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def dead_pid():
+    """A pid no process holds now: one this process started, saw end and reaped."""
+    r = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+    return int(r.stdout)
 
 
 class ChildCase(unittest.TestCase):
-    """The helpers both classes below use; it holds no tests."""
+    """The helpers the classes below use; it holds no tests."""
 
     def registry(self, **kw):
-        r = children.Registry(mark="vg-child-test-" + os.urandom(6).hex(), **kw)
+        kw.setdefault("mark", children.make_mark())
+        r = children.Registry(**kw)
         self.addCleanup(self.backstop, r)
         return r
 
     def backstop(self, r):
         """Whatever a case below planted, ended by the group it started, never by a match on text."""
-        for p, _ in r.children:
+        for c in list(r.children):
+            p = c.p
             if p.poll() is None:
                 children.signal_group(p.pid, signal.SIGKILL)
                 p.wait()
@@ -185,6 +230,108 @@ class StartAndStop(ChildCase):
         self.assertEqual(p.returncode, -signal.SIGTERM)
 
 
+class Forgetting(ChildCase):
+    """A child stopped and reaped is dropped, so its pid, free for any new process from then on, is
+    never looked up or signalled again."""
+
+    def test_a_stopped_child_is_dropped_from_the_registry(self):
+        r = self.registry()
+        p = r.start(NoCleanup(), waiter(), stdout=subprocess.PIPE)
+        self.up(p)
+        r.stop(p)
+        self.assertEqual(r.children, [])
+
+    def test_a_second_stop_of_the_same_child_signals_nothing(self):
+        r = self.registry()
+        p = r.start(NoCleanup(), waiter(), stdout=subprocess.PIPE)
+        self.up(p)
+        r.stop(p)
+        sent = []
+        really = children.signal_group
+        children.signal_group = lambda pgid, sig: sent.append((pgid, sig))
+        try:
+            r.stop(p)
+        finally:
+            children.signal_group = really
+        self.assertEqual(sent, [])
+
+    def test_a_stopped_childs_number_taken_by_a_stranger_does_not_fail_the_suite(self):
+        r = self.registry()
+        p = r.start(NoCleanup(), waiter(), stdout=subprocess.PIPE)
+        self.up(p)
+        r.stop(p)
+        really = children.table
+        children.table = lambda: really() + [(p.pid, p.pid, False, "00:01", "a stranger's process")]
+        try:
+            r.end_of_suite()
+        finally:
+            children.table = really
+
+    def test_a_child_whose_group_outlived_its_stop_is_kept_for_the_end_check(self):
+        fake = FakeClock()
+        r = self.registry(clock=fake.clock, sleep=fake.sleep, stop_limit_s=LEAK_WAIT_S)
+        p = r.start(NoCleanup(), waiter("GRANDCHILD"), stdout=subprocess.PIPE)
+        kid = int(p.stdout.readline())
+        self.up(p)
+        self.addCleanup(os.kill, kid, signal.SIGKILL)  # the grandchild, by the pid it said
+        os.kill(p.pid, signal.SIGKILL)
+        p.wait()
+        really = children.signal_group
+        children.signal_group = lambda pgid, sig: None  # a stop that reaches nothing
+        try:
+            r.stop(p)
+        finally:
+            children.signal_group = really
+        self.assertEqual([c.p for c in r.children], [p])
+
+
+class Interrupted(ChildCase):
+    """A suite interrupted from the terminal, or killed by a gate, still stops its children: each
+    leads a session of its own, so the signal to the runner's group never reaches it. unittest skips
+    a test's cleanups and tearDownModule on KeyboardInterrupt, so the stop has to come from children's
+    own handlers. Each case runs a suite in a process of its own and interrupts it there."""
+
+    def interrupt(self, sig, *words):
+        suite = children.start(self, [sys.executable, "-c", TINY_SUITE, HERE, WAITER] + list(words),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        line = suite.stdout.readline()
+        self.assertTrue(line.strip().isdigit(), "the suite never said its child's pid: %r %r"
+                        % (line, suite.stderr.read() if suite.poll() is not None else b""))
+        kid = int(line)
+        # The child leads its own group, so this reaches it only if nothing else did.
+        self.addCleanup(lambda: alive(kid) and children.signal_group(kid, signal.SIGKILL))
+        os.kill(suite.pid, sig)
+        suite.wait(timeout=INTERRUPT_LIMIT_S)
+        self.assertTrue(wait_gone(kid), "the child outlived its suite, interrupted by %s" % signal.Signals(sig).name)
+        return suite
+
+    def test_a_suite_interrupted_from_the_terminal_stops_its_child(self):
+        self.interrupt(signal.SIGINT)
+
+    def test_a_suite_sent_sigterm_stops_its_child(self):
+        self.assertEqual(self.interrupt(signal.SIGTERM).returncode, -signal.SIGTERM)
+
+    def test_a_suite_sent_sighup_stops_its_child(self):
+        self.assertEqual(self.interrupt(signal.SIGHUP).returncode, -signal.SIGHUP)
+
+    def test_a_handler_already_set_still_runs_after_the_stop(self):
+        suite = self.interrupt(signal.SIGHUP, "CHAINED")
+        self.assertEqual(suite.returncode, 0)
+        self.assertEqual(suite.stdout.read().strip(), b"chained")
+
+    def test_a_suite_that_ends_without_its_cleanups_stops_its_child_on_the_way_out(self):
+        r = subprocess.run([sys.executable, "-c",
+                            "import subprocess, sys\nsys.path.insert(0, sys.argv[1])\nimport children\n"
+                            "p = children.start(type('T', (), {'addCleanup': lambda *a: None})(),"
+                            " [sys.executable, '-c', sys.argv[2]], stdout=subprocess.PIPE,"
+                            " stderr=subprocess.DEVNULL)\n"
+                            "p.stdout.readline()\nprint(p.pid)\n", HERE, WAITER],
+                           capture_output=True, text=True, timeout=INTERRUPT_LIMIT_S)
+        kid = int(r.stdout)
+        self.addCleanup(lambda: alive(kid) and children.signal_group(kid, signal.SIGKILL))
+        self.assertTrue(wait_gone(kid), "a child outlived the process that started it")
+
+
 LEAK_WAIT_S = 3 * children.POLL_S  # a few rounds of the check's wait, on the fake clock
 
 
@@ -222,6 +369,18 @@ class EndOfSuite(ChildCase):
         self.assertIn("pid %d, carrying this suite's mark" % p.pid, str(ctx.exception))
         self.assertEqual(p.wait(timeout=10), -signal.SIGKILL)
 
+    def test_a_marked_process_of_a_suite_whose_runner_is_another_is_named_and_not_killed(self):
+        # A suite that inherited its mark from a live parent run has no say over that run's processes.
+        fake = FakeClock()
+        planter = self.registry(mark=children.make_mark(os.getppid()))
+        r = children.Registry(mark=planter.mark, clock=fake.clock, sleep=fake.sleep, stop_limit_s=LEAK_WAIT_S)
+        p = planter.start(NoCleanup(), waiter(planter.mark), stdout=subprocess.PIPE)
+        self.up(p)
+        with self.assertRaises(AssertionError) as ctx:
+            r.end_of_suite()
+        self.assertIn("not killed", str(ctx.exception))
+        self.assertIsNone(p.poll())
+
     def test_a_process_with_another_suites_mark_is_not_this_suites(self):
         other = self.registry()
         r = self.registry()
@@ -247,31 +406,102 @@ class EndOfSuite(ChildCase):
     def test_the_mark_is_handed_to_what_the_suite_starts(self):
         self.assertEqual(os.environ[children.MARK_ENV], children.mark())
 
+    def test_the_mark_names_the_run_that_made_it(self):
+        self.assertEqual(children.runner_of(children.make_mark()), os.getpid())
+        self.assertEqual(children.runner_of(children.make_mark(4242)), 4242)
+        self.assertIsNone(children.runner_of("a command with no mark"))
+
+
+class Orphans(ChildCase):
+    """A run killed outright runs no end check, so what it left carries a mark naming a runner that
+    is gone. The next suite says so at its start, and never stops it: it is another run's."""
+
+    def orphan(self):
+        planter = self.registry(mark=children.make_mark(dead_pid()))
+        p = planter.start(NoCleanup(), waiter(planter.mark), stdout=subprocess.PIPE)
+        self.up(p)
+        return p
+
+    def test_a_marked_process_whose_runner_is_gone_is_an_orphan(self):
+        p = self.orphan()
+        self.assertIn(p.pid, [pid for pid, _, _ in children.orphans()])
+
+    def test_a_marked_process_whose_runner_is_alive_is_not(self):
+        p = self.registry().start(NoCleanup(), waiter(children.make_mark()), stdout=subprocess.PIPE)
+        self.up(p)
+        self.assertNotIn(p.pid, [pid for pid, _, _ in children.orphans()])
+
+    def test_the_warning_names_its_pid_age_and_command_and_leaves_it_running(self):
+        p = self.orphan()
+        out = io.StringIO()
+        children.warn_orphans(out)
+        line = next(x for x in out.getvalue().splitlines() if "pid %d " % p.pid in x)
+        self.assertIn("running for", line)
+        self.assertIn("signal.pause", line)
+        self.assertIsNone(p.poll(), "the warning stopped a process another run started")
+
+    def test_a_suite_warns_at_its_start(self):
+        p = self.orphan()
+        env = {k: v for k, v in os.environ.items() if k != children.MARK_ENV}
+        r = subprocess.run([sys.executable, "-c", "import sys\nsys.path.insert(0, sys.argv[1])\nimport children\n",
+                            HERE], capture_output=True, text=True, env=env, timeout=INTERRUPT_LIMIT_S)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("pid %d " % p.pid, r.stderr)
+        self.assertIsNone(p.poll())
+
 
 # -- the scan ------------------------------------------------------------------------------------
 
-POPEN = "Popen"
 RUN_LIKE = {"run", "call", "check_call", "check_output"}
-FORKS = {"fork", "forkpty"}
+WATCHED_MODULES = {"subprocess", "os", "pty", "asyncio", "multiprocessing"}
+OS_STARTS = {"fork", "forkpty", "system", "popen"}
 
 # Each entry is (file, scope): scope is the function a finding is in, the name a module level line
 # assigns, or "*" for the whole file. Every entry must still match a finding, or it is stale.
 EXCEPTIONS = {
     ("test_egress.py", "*"):
-        "pending #5273: another change to egress.py and test_egress.py is open, so this file's Popen sites"
-        " move onto children.py once that merges",
+        "its four Popen sites are held for the open change to egress.py and test_egress.py, and move onto"
+        " children.py in this same change once that one merges",
     ("test_run_session.py", "REAL_POPEN"):
         "a pass through for run_session's own Popen while a test patches it: what it starts is the code"
         " under test's child, never the test's",
 }
 
 
+def starts_a_process(dotted):
+    """The short name of what `dotted` starts a process with, or None when it starts none."""
+    parts = dotted.split(".")
+    last, owner = parts[-1], parts[-2] if len(parts) > 1 else ""
+    if last == "Popen":
+        return "Popen"
+    if last in ("create_subprocess_exec", "create_subprocess_shell"):
+        return "asyncio." + last
+    if owner == "os" and (last in OS_STARTS or last.startswith("spawn") or last.startswith("posix_spawn")):
+        return "os." + last
+    if owner == "pty" and last in ("spawn", "fork"):
+        return "pty." + last
+    if parts[0] == "multiprocessing" and last == "Process":
+        return "multiprocessing.Process"
+    return None
+
+
 class Finder(ast.NodeVisitor):
     def __init__(self):
-        self.found, self.scope, self.popen_names = [], ["<module>"], set()
+        self.found, self.scope, self.names = [], ["<module>"], {}
 
     def say(self, node, what, scope=None):
         self.found.append((node.lineno, scope or self.scope[-1], what))
+
+    def resolve(self, node):
+        """The dotted name a reference reaches through this file's imports. A bare name the file did
+        not import is a local and reaches nothing; an attribute named Popen is one whatever it is on."""
+        if isinstance(node, ast.Name):
+            return self.names.get(node.id)
+        if isinstance(node, ast.Attribute):
+            return "%s.%s" % (self.resolve(node.value) or "?", node.attr)
+        if isinstance(node, ast.Call):
+            return self.resolve(node.func)
+        return None
 
     def visit_FunctionDef(self, node):
         self.scope.append(node.name)
@@ -280,44 +510,77 @@ class Finder(ast.NodeVisitor):
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
+    def visit_Import(self, node):
+        for alias in node.names:
+            if alias.asname:
+                self.names[alias.asname] = alias.name
+            else:
+                root = alias.name.split(".")[0]
+                self.names[root] = root
+
     def visit_ImportFrom(self, node):
         for alias in node.names:
-            if alias.name == POPEN:
-                self.popen_names.add(alias.asname or alias.name)
-                self.say(node, "imports Popen by name")
+            if alias.name == "*":
+                if node.module in WATCHED_MODULES:
+                    self.say(node, "imports everything from %s, Popen and its kin included" % node.module)
+                continue
+            dotted = "%s.%s" % (node.module, alias.name)
+            self.names[alias.asname or alias.name] = dotted
+            what = starts_a_process(dotted)
+            if what:
+                self.say(node, "imports %s by name" % what)
+
+    def visit_ClassDef(self, node):
+        # A subclass of Popen is a stand in a test patches over the code under test's own Popen; to
+        # start one directly is a call of the subclass, which no scan of names can follow.
+        for base in node.bases:
+            if isinstance(base, (ast.Name, ast.Attribute)) and starts_a_process(self.resolve(base) or "") == "Popen":
+                base.allowed = True
         self.generic_visit(node)
 
     def visit_Assign(self, node):
-        if isinstance(node.value, ast.Attribute) and node.value.attr == POPEN:
+        what = starts_a_process(self.resolve(node.value) or "") if isinstance(node.value, (ast.Name, ast.Attribute)) else None
+        if what:
             names = [t.id for t in node.targets if isinstance(t, ast.Name)]
             scope = names[0] if names and self.scope[-1] == "<module>" else None
-            self.say(node, "keeps Popen under another name", scope)
+            self.say(node, "keeps %s under another name" % what, scope)
+            node.value.allowed = True
         self.generic_visit(node)
 
     def visit_Call(self, node):
-        f = node.func
-        keywords = {k.arg for k in node.keywords}
-        if isinstance(f, ast.Attribute) and f.attr == POPEN:
-            self.say(node, "starts a process with Popen")
-        elif isinstance(f, ast.Name) and f.id in self.popen_names:
-            self.say(node, "starts a process with Popen")
-        elif isinstance(f, ast.Attribute) and f.attr in RUN_LIKE and keywords & set(children.GROUP_KEYWORDS):
-            self.say(node, "starts a process in a group of its own with subprocess.%s" % f.attr)
-        elif (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "os"
-              and (f.attr in FORKS or f.attr.startswith("spawn") or f.attr.startswith("posix_spawn"))):
-            self.say(node, "starts a process with os.%s" % f.attr)
+        what = starts_a_process(self.resolve(node.func) or "")
+        if what:
+            self.say(node, "starts a process with %s" % what)
+            node.func.allowed = True
+        else:
+            dotted = self.resolve(node.func) or ""
+            parts = dotted.split(".")
+            if (parts[-1] in RUN_LIKE and "subprocess" in parts
+                    and {k.arg for k in node.keywords} & set(children.GROUP_KEYWORDS)):
+                self.say(node, "starts a process in a group of its own with subprocess.%s" % parts[-1])
         self.generic_visit(node)
 
+    def visit_Attribute(self, node):
+        self.reference(node)
+        if not getattr(node, "allowed", False) and not starts_a_process(self.resolve(node) or ""):
+            self.generic_visit(node)
 
-def uses_children(tree):
-    return any(isinstance(n, ast.Import) and any(a.name == "children" for a in n.names) for n in ast.walk(tree))
+    def visit_Name(self, node):
+        self.reference(node)
+
+    def reference(self, node):
+        if getattr(node, "allowed", False) or not isinstance(node.ctx, ast.Load):
+            return
+        what = starts_a_process(self.resolve(node) or "")
+        if what:
+            self.say(node, "passes %s as a value" % what)
 
 
-def ends_with_the_check(tree):
-    """Whether the file sets tearDownModule to children.end_of_suite, or defines one that calls it."""
+def end_check_of(tree, finder):
+    """Whether the file sets tearDownModule to children.end_of_suite, or defines one that calls it,
+    under whatever name the file imported it by."""
     def is_check(n):
-        return (isinstance(n, ast.Attribute) and n.attr == "end_of_suite"
-                and isinstance(n.value, ast.Name) and n.value.id == "children")
+        return finder.resolve(n) == "children.end_of_suite"
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "tearDownModule"
                                                 for t in node.targets):
@@ -346,7 +609,8 @@ def scan(folder, exceptions):
             else:
                 refusals.append("%s:%d (%s) %s; start it with children.start or children.started"
                                 % (name, line, scope, what))
-        if uses_children(tree) and not ends_with_the_check(tree):
+        uses = any(v == "children" or v.startswith("children.") for v in finder.names.values())
+        if uses and not end_check_of(tree, finder):
             refusals.append("%s uses children but its tearDownModule is not children.end_of_suite, so a"
                             " child it leaves alive fails nothing" % name)
     stale = [k for k in exceptions if k not in used and k[0] in names]
@@ -368,6 +632,25 @@ def test_a():
     os.posix_spawn("/usr/bin/true", ["true"], {})
     subprocess.run(["true"])
     "subprocess.Popen(['inside', 'a', 'string'])"
+'''
+
+# Every other way in, one to a line from line 2, each a separate refusal.
+PLANTED_MORE = '''from subprocess import *
+from os import fork
+import os as o
+import pty, asyncio, multiprocessing, functools
+o.fork()
+fork()
+o.spawnv(o.P_NOWAIT, "/usr/bin/true", ["true"])
+o.system("sleep 60 &")
+os_popen = o.popen("sleep 60 &")
+pty.spawn(["true"])
+asyncio.create_subprocess_exec("true")
+asyncio.create_subprocess_shell("true")
+multiprocessing.Process(target=print)
+multiprocessing.get_context("spawn").Process(target=print)
+functools.partial(o.popen, "true")
+starters = {"p": __import__("subprocess").Popen}
 '''
 
 
@@ -399,6 +682,25 @@ class Scan(unittest.TestCase):
         self.assertIn("tearDownModule is not children.end_of_suite", said)
         self.assertEqual(len(refusals), 8, said)
 
+    def test_every_other_way_in_is_refused_on_its_own_line(self):
+        refusals, _ = scan(self.plant({"test_planted.py": PLANTED_MORE}), {})
+        said = "\n".join(refusals)
+        lines = sorted({int(r.split(":")[1].split(" ")[0]) for r in refusals})
+        expected = [1, 2] + list(range(5, 17))
+        self.assertEqual(lines, expected, said)
+        for what in ("imports everything from subprocess", "imports os.fork by name", "with os.fork",
+                     "os.spawnv", "os.system", "os.popen", "pty.spawn", "asyncio.create_subprocess_exec",
+                     "asyncio.create_subprocess_shell", "multiprocessing.Process", "passes os.popen as a value",
+                     "passes Popen as a value"):
+            self.assertIn(what, said)
+
+    def test_a_subclass_of_popen_and_a_local_named_popen_are_not_refused(self):
+        text = ("import subprocess\nfrom unittest import mock\n\n"
+                "def test_a():\n"
+                "    class Popen(subprocess.Popen):\n        pass\n"
+                "    with mock.patch.object(subprocess, 'Popen', Popen):\n        pass\n")
+        self.assertEqual(scan(self.plant({"test_ok.py": text}), {}), ([], []))
+
     def test_a_named_exception_lets_its_finding_through_and_a_stale_one_fails(self):
         folder = self.plant({"test_planted.py": PLANTED.replace("import children\n", ""),
                              "test_clean.py": "import subprocess\nsubprocess.run(['true'])\n"})
@@ -416,6 +718,13 @@ class Scan(unittest.TestCase):
     def test_a_file_defining_tearDownModule_that_calls_the_check_passes(self):
         text = "import children\n\ndef tearDownModule():\n    children.end_of_suite()\n"
         self.assertEqual(scan(self.plant({"test_ok.py": text}), {}), ([], []))
+
+    def test_a_file_importing_start_by_name_needs_the_check_too(self):
+        refusals, _ = scan(self.plant({"test_a.py": "from children import start\n"}), {})
+        self.assertEqual(len(refusals), 1, refusals)
+        self.assertIn("tearDownModule is not children.end_of_suite", refusals[0])
+        text = "from children import start, end_of_suite\ntearDownModule = end_of_suite\n"
+        self.assertEqual(scan(self.plant({"test_b.py": text}), {}), ([], []))
 
 
 if __name__ == "__main__":
