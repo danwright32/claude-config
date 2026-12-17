@@ -4412,9 +4412,30 @@ feature:main`, then `cd ..`, then `git push origin x` passed every gate, and so 
 `git push origin feature:main` behind a `cd` to a folder that is not there, which fails and
 leaves the push in the folder the script was run in). The cost is a script that pushes from a
 folder it works out (`cd "$(dirname "$0")"` and then a push, `git -C "$REPO" push`): run directly
-by a session it is now refused whatever it pushes, and that includes this repository's own suites
+by a session it is now refused whatever it pushes. That included this repository's own suites,
 whose throwaway repositories are pushed to by `git -C` to a variable
-(`bash payload/hooks/test-push-scope.sh`). A script that changes folder and pushes nothing, and
+(`bash payload/hooks/test-push-scope.sh`), until claude-config#4989: a builder could not run the
+suite of the code it had changed. A suite is now read apart. It is a file the repository's own
+runner runs: named `test-*.sh`, in a folder that holds a tracked `test-*.sh`, of a checkout that
+carries `payload/hooks/run-all-tests.sh`. For such a file two things the reading cannot read are
+left unjudged where they were refused: a push whose folder begins with a variable of the file's
+own (`git -C "$W"`, or a push after `cd "$root/work"`), when every push of the file stands in
+one, and a subcommand of git that is all the arguments of the function it stands in
+(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace.
+Everything else of a suite is read as any script's is: a push whose folder can be read is judged
+by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
+folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
+variable beneath a folder written out (`/some/repo/$sub`), a folder written out that is not
+there, a pair of braces the shell expands, a trap and a merge. The same text in a file
+that is no suite is refused as before. Counted on 2026-12-17 over the 600 tracked suites, each
+handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
+(141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
+folder or takes as a function's argument) and 3 for the function form, and all 40 pass now. The
+run of one suite alone lets in
+nothing the runner's does not: `bash payload/hooks/run-all-tests.sh payload/hooks` starts the same
+files, and no gate reads a file the runner starts. Not read: a suite that pushes for real behind
+a folder one of its own variables names, or through a function handed the word push. A script
+that changes folder and pushes nothing, and
 one whose pushes all stand where they can be read, are judged as before. The default branch is
 origin's; in a repository
 with no origin it is that of its one remote, or with several remotes that of the remote the

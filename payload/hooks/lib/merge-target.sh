@@ -2701,6 +2701,8 @@ mt__route_rtk() {
 mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x1d between, $3 = its text
   local dir rest="$2" base="$MT_SESSION_DIR"
   local MT_SESSION_DIR="$base" MT__PUSH_SCRIPT=1
+  # The file whose commands are read, and whether it is a suite, asked once (mt__push_in_suite).
+  local MT__PUSH_SUITE_FILE="$1" MT__PUSH_SUITE_IS=""
   MT__PUSH_STRICT=0
   while :; do
     dir="${rest%%$'\x1d'*}"
@@ -2715,6 +2717,103 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
   done
   MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
   return 1
+}
+
+# A SUITE'S OWN RUN (claude-config#4989).
+#
+# A suite of this repository builds throwaway repositories and pushes between them, each behind a
+# folder one of its own variables names, so no push of it can be placed, and the run of one suite
+# alone was refused by every merge gate. The repository's runner (payload/hooks/run-all-tests.sh)
+# starts every file named test-*.sh in a folder that holds a tracked one, and no gate reads a file
+# the runner starts, so refusing the run of one such file alone kept out nothing the runner's run
+# of it lets in. For such a file two things this reading cannot read are left unjudged where they
+# were refused:
+#
+#   a push whose folder begins with a variable of the file's own, when every push of the file
+#   stands in one (mt__push_all_fixture, mt__push_folder_var);
+#   a subcommand of git that is all the arguments of the function it stands in, written in
+#   braces, `git -C "$1" "${@:2}"` (mt__push_own_words).
+#
+# Everything else of the file is read as any script's is: a push whose folder can be read is
+# judged by the checkout, and a folder that a command substitution names, one the shell or the
+# script's own place names, a variable beneath a folder written out, a folder written out that is
+# not there, a pair of braces the shell expands, a trap and a merge are refused as before.
+#
+# NOT READ: a suite that pushes for real behind a folder one of its own variables names, or
+# through a function handed the word push. The runner's run of the same file is not read either.
+
+# Is the file a suite of its repository's runner: named test-*.sh, in a folder that holds a tracked
+# test-*.sh, of a work tree that carries the runner?
+mt__suite_file() {  # $1 = a script file, by its whole path
+  local dir top
+  case "${1##*/}" in test-*.sh) ;; *) return 1 ;; esac
+  case "$1" in /*) ;; *) return 1 ;; esac
+  dir="${1%/*}"
+  [ -d "$dir" ] || return 1
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [ -n "$top" ] || return 1
+  [ -f "$top/payload/hooks/run-all-tests.sh" ] || return 1
+  [ -n "$(git -C "$dir" ls-files -- ':(glob)test-*.sh' 2>/dev/null)" ]
+}
+
+# Is the script file whose commands are being read (mt__script_pushes) such a suite? Asked only
+# where a refusal hangs on it, and of git once for a file.
+MT__PUSH_SUITE_FILE=""; MT__PUSH_SUITE_IS=""
+mt__push_in_suite() {
+  [ "$MT__PUSH_SCRIPT" = 1 ] || return 1
+  [ -n "$MT__PUSH_SUITE_FILE" ] || return 1
+  case "$MT__PUSH_SUITE_IS" in
+    yes) return 0 ;;
+    no) return 1 ;;
+  esac
+  if mt__suite_file "$MT__PUSH_SUITE_FILE"; then MT__PUSH_SUITE_IS=yes; return 0; fi
+  MT__PUSH_SUITE_IS=no
+  return 1
+}
+
+# Is a folder, as a command writes it, one that begins with a variable of the script's own, with
+# nothing in it the shell runs? A variable beneath a folder written out stands in that folder.
+# HOME, PWD and OLDPWD are the shell's, and name folders that were there before the script ran;
+# BASH_SOURCE and $0 name the folder the script itself stands in.
+mt__push_folder_var() {  # $1 = a folder as written, its quotes removed
+  local re='\$\{?(HOME|PWD|OLDPWD|BASH_SOURCE|0)([^A-Za-z0-9_]|$)'
+  case "$1" in
+    *'$('*|*'`'*|*'<('*|*'>('*) return 1 ;;
+    '$'[A-Za-z_{0-9]*) ;;
+    *) return 1 ;;
+  esac
+  [[ "$1" =~ $re ]] && return 1
+  return 0
+}
+
+# Does every push of a script stand in a folder a variable names (mt__push_folder_var): its own
+# git -C, or with none the cd in force for it, or a git -C written out as a folder beneath such a
+# cd? 1 where one does not, where the script holds no push, and where nothing could read it.
+mt__push_all_fixture() {  # $1 = the script's text
+  local recs rec dir one n=0
+  recs="$(ps__action_records "$1" ps_is_git_push)" || return 1
+  while IFS= read -r -d $'\x1e' rec; do
+    dir="${rec%%$'\x1f'*}"; one="${rec#*$'\x1f'}"
+    ps__git_c "$one"
+    if [ -z "$PS__GIT_C" ]; then
+      mt__push_folder_var "$dir" || return 1
+    elif ! mt__push_folder_var "$PS__GIT_C"; then
+      case "$PS__GIT_C" in /*|"~"*) return 1 ;; esac
+      mt__push_folder_var "$dir" || return 1
+    fi
+    n=$((n + 1))
+  done <<< "$recs"
+  [ "$n" -gt 0 ]
+}
+
+# Is a word all arguments of the function it stands in, written in braces ("${@:2}", ${1}), with
+# no other brace and nothing the shell runs?
+mt__push_own_words() {  # $1 = a word, its quotes removed
+  local w="$1" re='\$\{[@*0-9][^{}$`]*\}'
+  case "$w" in *'$('*|*'`'*) return 1 ;; esac
+  [ -n "$w" ] || return 1
+  while [[ "$w" =~ $re ]]; do w="${w/"${BASH_REMATCH[0]}"/}"; done
+  [ -z "$w" ]
 }
 
 # The script route with nothing to cut the command or a script into commands: the crude cut at every
@@ -3399,7 +3498,13 @@ mt__push_hidden() {  # $1 = command
       esac
       case "${PS__R_TOOL[$i]}" in
         git$'\x1d'*'{'*$'\x1d'*$'\x1d'*) seg="${PS__R_TOOL[$i]#git$'\x1d'}"
-          case "${seg%%$'\x1d'*}" in *'{'*) MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs" ;; esac ;;
+          case "${seg%%$'\x1d'*}" in
+            *'{'*)
+              # In a suite, a subcommand that is the arguments of the function it stands in is
+              # not a pair of braces the shell expands (mt__push_own_words).
+              if mt__push_own_words "${seg%%$'\x1d'*}" && ! bp_holds_pair "${PS__R_TEXT[$i]}" && mt__push_in_suite; then :
+              else MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; fi ;;
+          esac ;;
       esac
       [ -z "$MT__PUSH_FRONT" ] || return 0
       i=$((i + 1))
@@ -3596,6 +3701,9 @@ mt__push_route_read() {  # $1 = command
   if [ "$rd" -eq 2 ]; then
     if [ "$MT__PUSH_SCRIPT" = 0 ]; then
       mt__route_push_unplaced
+    elif mt__push_in_suite && mt__push_all_fixture "$MT__PUSH_WHOLE"; then
+      # A suite whose every push stands in a folder its own variable names: none is judged.
+      return 1
     else
       mt__route_push_unread "" "a folder that cannot be read before the script runs (a push of it stands behind a cd or a git -C to a folder that is a variable or a substitution, is not there yet, or is no repository, or it pushes in more than one repository), so no push of the script can be placed" "Run each push the script makes as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command."
     fi
