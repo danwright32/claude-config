@@ -6,6 +6,7 @@ another kind of reason than its original counts as differing. Exit 1 where a com
 differs, with the ids in cand-bad.json in the work folder."""
 import sys
 import collections, json, os
+sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import names

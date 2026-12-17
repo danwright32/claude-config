@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """cand.jsonl + cand.out -> the three committed files, and the figures for the pull request (figures.txt, private folder)."""
-import collections, json, os, sys
+import collections, json, os, re, sys
+sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import names
+import label as L
 WORK = names.work()
 OUT = sys.argv[1]
 cand = [json.loads(l) for l in open(os.path.join(WORK, "cand.jsonl"))]
@@ -57,8 +59,6 @@ for e in cand:
     must.append(m)
 # A printing twin of each read the secret guard refused: the same command with the flags that keep
 # grep from printing a line taken off, kept only where it then prints an env file's lines by name.
-import re
-import label as L
 QUIET_LONG = re.compile(r"^--(count|quiet|silent|files-with-matches|files-without-match)$")
 def twin(command):
     out, hit = [], False

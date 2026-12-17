@@ -5,7 +5,8 @@
     /usr/bin/python3 -I refusals.py list <guard> <class> [from] [to]   the commands of one class
 
 Reads every transcript under ~/.claude/projects changed in the last 31 days, keeps only
-conversation records (hooks/lib/conversation_records.py: its is_conversation_record), and prints
+conversation records (this checkout's payload/hooks/lib/conversation_records.py, never the
+installed copy, which a machine such as CI does not have: its is_conversation_record), and prints
 to standard output. It writes no file anywhere.
 
 Each refused command is put in one class by `classify`, which is deliberately narrow: a command
@@ -22,7 +23,7 @@ import sys
 from multiprocessing import Pool
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.expanduser("~/.claude/hooks/lib"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "payload", "hooks", "lib"))
 from conversation_records import is_conversation_record  # noqa: E402
 
 ROOT = os.path.expanduser("~/.claude/projects")

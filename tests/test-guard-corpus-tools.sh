@@ -169,10 +169,11 @@ strip "a quoted run of three words keeps none of them, and one of two keeps both
   'gh issue create --milestone "w* w* w*" --label tests; grep -c "the test" notes.txt'
 
 # The labeler reads the commands around a heredoc, never its body: the marker is the whole word after
-# the <<, quotes taken out, as lib/shell-words.py reads it.
+# the <<, quotes taken out, as lib/shell-words.py reads it. It runs under the invented home, which holds
+# no installed ~/.claude, so every module it loads must come from this checkout, as on CI.
 heredoc_left(){   # $1 = the check's name  $2 = the command  $3 = the lines left, joined by |
   local got
-  got="$("$PY" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import label; print("|".join(l.strip() for l in label.strip_heredocs(sys.argv[2]).split("\n")))' "$TOOLS" "$2" 2>&1)"
+  got="$(invented -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import label; print("|".join(l.strip() for l in label.strip_heredocs(sys.argv[2]).split("\n")))' "$TOOLS" "$2" 2>&1)"
   [ "$got" = "$3" ] && check "$1" ok || check "$1" "left $got, not $3"
 }
 heredoc_left "the labeler ends a heredoc whose marker is quoted at its start at the whole word, and reads the command after it" \

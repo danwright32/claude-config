@@ -4,6 +4,7 @@ repository's name, for a repository that is no stand in, and for value shaped te
 scan.py [--names-only] <file>... It prints where a name stands, so its output stays on this Mac.
 Exit 1 on a name."""
 import os, re, sys
+sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import names

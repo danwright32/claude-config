@@ -185,7 +185,7 @@ const engineFor = (world, kit, collide, gaps) => {
     return (world.claimedRoots ?? []).map((root, i) => ({ sessionId: `other-${i + 1}`, cwd: root, repoRoot: root, edits: edited, transcriptPath: null }))
   }
   const env = strict('env', { get: async name => ({ HOME: world.home, SHELL: '/bin/zsh', TMPDIR: '/private/tmp/replay' })[name] }, gaps)
-  // mod-kit's own lines for these six, over the engine below: a name they use that the replay does
+  // mod-kit's own lines for the members of KIT_LINES, over the engine below: a name they use that the replay does
   // not hand them is a part of mod-kit not stood in, never a guard refusing.
   const read = Object.fromEntries(
     Object.entries(kit.lines({ env })).map(([name, fn]) => [
