@@ -7,6 +7,7 @@ hooks/test-require-verification-run.sh, which drives the real hook end to end.
 """
 
 import difflib
+import glob
 import json
 import os
 import re
@@ -3977,12 +3978,16 @@ class Need(unittest.TestCase):
                         "    if k in args:\n        sys.stdout.write(out)\n        sys.exit(0)\n"
                         "sys.stderr.write('gh: Not Found (HTTP 404)')\nsys.exit(1)\n" % (sys.executable, answers))
             os.chmod(fake, 0o755)
+            state = os.path.join(tmp, "allowance")
+            os.mkdir(state)
             env = dict(os.environ, PATH=os.path.dirname(fake) + os.pathsep + os.environ.get("PATH", ""),
-                       VERIFICATION_HOME=self.f.home)
+                       VERIFICATION_HOME=self.f.home, GH_ALLOWANCE_RETRIES="0", GH_ALLOWANCE_STATE_DIR=state)
             cli = [sys.executable, os.path.join(HERE, "merge_check.py"), "need", "--repo"]
             r = subprocess.run(cli + [SLUG, "--pr", "7"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(json.loads(r.stdout)["decision"], "merge")
+            # The run's allowance files are kept in this test's own folder, never the Mac's TMPDIR.
+            self.assertTrue(glob.glob(os.path.join(state, "gh-allowance-stop.*")), os.listdir(state))
             r = subprocess.run(cli + ["../x", "--pr", "7"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 4, r.stderr)
             r = subprocess.run(cli + [SLUG, "--pr", "²"], capture_output=True, text=True, env=env)

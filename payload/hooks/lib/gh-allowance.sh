@@ -55,8 +55,8 @@
 # THE RUN is GHA_RUN, the id of the first shell to source this (exported, so a child process and the
 # Python twin share it): its process id and a random part, since the system hands a process id out
 # again and a later process must not take up an older one's stop. Its stop is a file in
-# GH_ALLOWANCE_STATE_DIR (default TMPDIR) holding the reset time and the sentence; it holds until
-# GitHub's reset time, then lifts.
+# GH_ALLOWANCE_STATE_DIR (default the gh-allowance folder in TMPDIR) holding the reset time and the
+# sentence; it holds until GitHub's reset time, then lifts.
 #
 # A READ, for what follows, is a `gh api` GET (a call sending fields is a POST to gh unless -X GET
 # says otherwise), a `gh api graphql` query that is not a mutation, gh search, or a gh noun with list,
@@ -164,13 +164,25 @@ gha__now(){ case "${GH_ALLOWANCE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '
 # for all of them at the first one found low.
 # gha__stop_path sets GHA__STOP to it. A run id of letters, digits, _, - and . (what this file makes)
 # is spelled out with no subshell; any other is put through tr as before, so both give one name.
+# With no GH_ALLOWANCE_STATE_DIR the run's files are kept in TMPDIR's gh-allowance folder, never in
+# TMPDIR itself: the sweep reads every entry of the folder they are in, and a Mac's TMPDIR holds tens
+# of thousands (#5312). A copy of this file sourced before that folder was used keeps the stop in
+# TMPDIR itself, and one run can span both copies, so GHA__OLD names that place, where the stop is
+# also written and read; it is empty where there is no such place. Anything but a real folder of this
+# user's where the folder belongs is never written through: the run keeps its files in TMPDIR itself.
 gha__stop_path(){
-  local d="${GH_ALLOWANCE_STATE_DIR:-${TMPDIR:-/tmp}}" id
+  local d="${GH_ALLOWANCE_STATE_DIR:-}" t id
   case "$GHA_RUN" in
     *[!0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.-]*)
       id="$(printf '%s' "$GHA_RUN" | tr -c 'A-Za-z0-9_-' '_')" ;;
     *) id="${GHA_RUN//./_}" ;;
   esac
+  GHA__OLD=""
+  if [ -z "$d" ]; then
+    t="${TMPDIR:-/tmp}"; t="${t%/}"; d="$t/gh-allowance"
+    [ -d "$d" ] || mkdir -m 700 "$d" 2>/dev/null
+    if [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ]; then GHA__OLD="$t/gh-allowance-stop.$id"; else d="$t"; fi
+  fi
   GHA__STOP="${d%/}/gh-allowance-stop.$id"
 }
 gha__stop_file(){ gha__stop_path; printf '%s' "$GHA__STOP"; }
@@ -251,7 +263,18 @@ gha__set(){
 }
 gha__read(){ gha__set "$(gha__parse < "$1")"; }   # $1 = a file holding gh's log
 # A day in minutes: find's -mtime +1 matches only files at least two days old, on macOS as on Linux.
-gha__sweep(){ find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mmin +1440 -delete 2>/dev/null; }
+# $1 the folder; $2, where set, the place GHA__OLD is in: a stop removed from the folder takes the
+# copy written beside it there, and nothing else there is read.
+gha__sweep(){
+  local n
+  if [ -z "${2:-}" ]; then find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mmin +1440 -delete 2>/dev/null; return 0; fi
+  while IFS= read -r n; do
+    n="${n##*/}"
+    case "$n" in gh-allowance-stop.*.*) continue ;; esac
+    [ ! -e "$2/$n" ] || rm -f "$2/$n"
+  done < <(find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mmin +1440 -print -delete 2>/dev/null)
+  return 0
+}
 
 # GitHub refused the call for the rate limit: a 403 or 429 with none of the allowance left.
 gha__refused(){
@@ -277,20 +300,29 @@ gha__judge(){
   [ "$GHA_R_REM" -lt "$floor" ] || gha__refused || return 0
   said="the ${GHA_R_RES:-unnamed} allowance has $GHA_R_REM of ${GHA_R_LIM:-5000} left this hour, under the floor of $floor that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR)"
   if [ -n "$GHA_R_RST" ]; then said="$said, and GitHub resets it at $(gha_et "$GHA_R_RST")"; fi
-  gha__stop_path; f="$GHA__STOP"
-  gha__sweep "${f%/*}"
-  printf '%s\t%s\n' "${GHA_R_RST:-0}" "$said" > "$f.${GHA__SELF:-$$}" && mv "$f.${GHA__SELF:-$$}" "$f" \
-    || echo "gh-allowance: the stop could not be written to $f, so later calls in this run are not held to the floor." >&2
+  gha__stop_path
+  gha__sweep "${GHA__STOP%/*}" "${GHA__OLD%/*}"
+  for f in "$GHA__STOP" "$GHA__OLD"; do
+    [ -n "$f" ] || continue
+    printf '%s\t%s\n' "${GHA_R_RST:-0}" "$said" > "$f.${GHA__SELF:-$$}" && mv "$f.${GHA__SELF:-$$}" "$f" \
+      || echo "gh-allowance: the stop could not be written to $f, so later calls in this run are not held to the floor." >&2
+  done
 }
 
 gha_stopped(){
-  local f line rst
+  local old
   GHA_SAID=""; GHA_STOP_RST=0
-  gha__stop_path; f="$GHA__STOP"
-  [ -f "$f" ] || return 1
-  IFS= read -r line < "$f" || [ -n "$line" ] || return 1
+  gha__stop_path; old="$GHA__OLD"
+  gha__stop_read "$GHA__STOP" || { [ -n "$old" ] && gha__stop_read "$old"; }
+}
+# Holds the run on the stop in file $1 and returns 0; returns 1 where there is none, or its reset
+# has passed, which removes it.
+gha__stop_read(){
+  local line rst
+  [ -f "$1" ] || return 1
+  IFS= read -r line < "$1" || [ -n "$line" ] || return 1
   gha__numset "${line%%$'\t'*}" 0; rst="$GHA__N"
-  if [ "$rst" -gt 0 ] && [ "$(gha__now)" -ge "$rst" ]; then rm -f "$f"; return 1; fi
+  if [ "$rst" -gt 0 ] && [ "$(gha__now)" -ge "$rst" ]; then rm -f "$1"; return 1; fi
   GHA_SAID="${line#*$'\t'}"; GHA_STOP_RST="$rst"
   return 0
 }
@@ -324,7 +356,7 @@ gha__gate(){
     fi
     gha__notice "gh-allowance: waiting until $(gha_et "$GHA_STOP_RST") (${wait}s), because $GHA_SAID; the run carries on after GitHub's reset."
     gha__sleep "$wait" || { printf '%s %s. The wait for the reset was cut short. %s\n' "$GHA_MARK" "$GHA_SAID" "$1" >&2; return 1; }
-    rm -f "$(gha__stop_file)"
+    gha__stop_path; rm -f "$GHA__STOP" ${GHA__OLD:+"$GHA__OLD"}
     return 0
   fi
   printf '%s %s. %s\n' "$GHA_MARK" "$GHA_SAID" "$1" >&2
@@ -805,7 +837,7 @@ gha__one(){
   # floor is not being kept. Said once a run, so it is never silent (L551).
   if [ "$rc" -eq 0 ] && [ -z "$GHA_R_REM" ] && gha__asks "$@"; then
     gha__stop_path; unread="$GHA__STOP.unread"
-    [ -e "$unread" ] || { gha__sweep "${unread%/*}"; : > "$unread" 2>/dev/null
+    [ -e "$unread" ] || { gha__sweep "${unread%/*}" "${GHA__OLD%/*}"; : > "$unread" 2>/dev/null
       echo "gh-allowance: no allowance header was read from gh's log of \`gh ${1:-} ${2:-}\` (GH_DEBUG=api), so that call was not held to the allowance floor. An answer from gh's cache carries none; otherwise gh's log has changed shape and nothing in this run is held (test-gh-allowance.sh holds the shape this reads). Said once a run." >&2; }
   fi
   return "$rc"
