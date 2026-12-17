@@ -771,8 +771,16 @@ if [ -n "$gate_out" ]; then
   ( quiz_is_owed; printf '%s %s\n' "$?" "$QUIZ_VERDICT" > "$gate_out" ) </dev/null >/dev/null 2>&1 &
   gate_pid=$!
   set +m
-  gate_t0=$SECONDS
-  while kill -0 "$gate_pid" 2>/dev/null && [ $((SECONDS - gate_t0)) -lt "$label_deadline" ]; do sleep 0.1; done
+  # The deadline's clock is bash's own SECONDS. Only under a test run (HOOK_TESTS_RUNNING=1) a whole
+  # second in QUIZ_LABEL_NOW stands in for it and never moves, so a suite row that is not about this
+  # deadline waits for the gate however busy the Mac is (claude-config#5293). A real merge always
+  # runs on the real clock.
+  label_fixed_now=""
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
+    case "${QUIZ_LABEL_NOW:-}" in ''|*[!0-9]*) ;; *) label_fixed_now="$QUIZ_LABEL_NOW" ;; esac
+  fi
+  gate_t0="${label_fixed_now:-$SECONDS}"
+  while kill -0 "$gate_pid" 2>/dev/null && [ $(( ${label_fixed_now:-$SECONDS} - gate_t0 )) -lt "$label_deadline" ]; do sleep 0.1; done
   if kill -0 "$gate_pid" 2>/dev/null; then
     # KILL, which nothing in the gate can ignore, so the wait straight after returns at once. A TERM
     # left a gh that ignored it running after the hook had answered, and the gate unreaped.
