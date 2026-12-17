@@ -18,6 +18,10 @@
 # It runs the REAL function, cut out of claude-sync by name, never a copy of its patterns, which
 # would drift from the scan it stands for (L41, L370). It reads the repository's real
 # .secret-allowlist, as the send does.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {

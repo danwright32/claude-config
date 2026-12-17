@@ -13,6 +13,9 @@
 # anything other than a scanner that actually ran and actually failed, because a gate that fails
 # closed on a machine that cannot ask the question stops work for no reason (L42 cuts the other
 # way here: this protects a build, not a person).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

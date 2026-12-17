@@ -12,6 +12,11 @@
 # test-*.sh, of a checkout that carries payload/hooks/run-all-tests.sh. The runner starts every
 # such file with no gate reading it, so the run of one alone is held to the same.
 #
+# The pass is given only to a suite git itself keeps on this machine: its first line of code is
+# the one line LOCAL holds below, and it names that variable nowhere else. Under it git refuses a
+# push to an https, ssh or git address and still pushes to a folder. A suite without the line, or
+# with it anywhere but first, is read as any script is.
+#
 # The forms below are the lines the refused suites push by, copied from them: each names the suite
 # it is from. The rows ask the reader itself, then every merge gate the hooks block registers, in
 # the world of lib/merge-push-route-harness.sh.
@@ -50,10 +55,17 @@ printf 'echo kept\n' > "$NR/payload/hooks/test-kept.sh"
 git -C "$NR" add payload && git -C "$NR" commit -q -m "a suite and no runner"
 git -C "$NR" checkout -q -b feature
 commit "$NR" feature.txt
-mkdir -p "$WORK/loose"
+mkdir -p "$WORK/loose" "$WORK/bare"
 
-# The four forms the refused suites push by, each written to folder $1 under the name $2 gives it.
-write_forms() {  # $1 = a folder, $2 = what stands in front of each file's name
+# The line a suite keeps its pushes on this machine by, and a file written with it first.
+LOCAL='export GIT_ALLOW_PROTOCOL=file'
+kept_suite() {  # $1 = the file, stdin = its text after the line
+  { printf '%s\n' "$LOCAL"; cat; } > "$1"; chmod +x "$1"
+}
+
+# The four forms the refused suites push by, each written to folder $1 under the name $2 gives it,
+# and with $3 saying local, behind the line.
+write_forms() {  # $1 = a folder, $2 = what stands in front of each file's name, $3 = local, or nothing
 # payload/hooks/test-merge-when-ready-line.sh: the push its fixture makes, to a remote named by a variable.
 script "$1/${2}dashc-form.sh" <<'EOF'
 T="$(mktemp -d)"
@@ -105,14 +117,21 @@ GG "$G/primary" commit -q -m seed
 git_q() { git -C "$1" "${@:2}" >/dev/null 2>&1; }
 git_q "$R" push -q origin main
 EOF
+[ "${3:-}" = local ] || return 0
+local wf
+for wf in dashc origin cd args; do kept_suite "$1/${2}$wf-form.sh.new" < "$1/${2}$wf-form.sh" && mv "$1/${2}$wf-form.sh.new" "$1/${2}$wf-form.sh"; done
 }
 FORMS="dashc origin cd args"
-write_forms "$SU/payload/hooks" test-
-write_forms "$SU/tests" test-
-write_forms "$SU/payload/hooks" ""
-write_forms "$SU/notes" test-
-write_forms "$NR/payload/hooks" test-
-write_forms "$WORK/loose" test-
+write_forms "$SU/payload/hooks" test- local
+write_forms "$SU/tests" test- local
+write_forms "$SU/payload/hooks" "" local
+write_forms "$SU/notes" test- local
+write_forms "$NR/payload/hooks" test- local
+write_forms "$WORK/loose" test- local
+# The same four with no line, and each as a suite of the checkout that carries the runner.
+write_forms "$WORK/bare" test-
+for f in $FORMS; do cp "$WORK/bare/test-$f-form.sh" "$SU/payload/hooks/test-$f-bare.sh"; done
+BODY="$WORK/bare/test-dashc-form.sh"
 
 echo "merge-push-route-suite-run: the world the rows read (#4989)"
 
@@ -126,6 +145,9 @@ if [ "$(git -C "$SU" rev-list --count origin/main..feature)" -ge 1 ] && [ "$(git
 else fail "control: the branch checked out holds nothing main lacks, so no push here could land anything"; fi
 if cmp -s "$SU/payload/hooks/test-dashc-form.sh" "$SU/payload/hooks/dashc-form.sh" && cmp -s "$SU/payload/hooks/test-args-form.sh" "$NR/payload/hooks/test-args-form.sh"; then pass
 else fail "control: a form is not the same text under each name and in each folder, so the rows that differ only by where it stands compare two texts"; fi
+if [ "$(head -1 "$SU/payload/hooks/test-dashc-form.sh")" = "$LOCAL" ] && [ "$(tail -n +2 "$SU/payload/hooks/test-dashc-form.sh")" = "$(cat "$SU/payload/hooks/test-dashc-bare.sh")" ] \
+  && ! grep -q 'GIT_ALLOW_PROTOCOL' "$SU/payload/hooks/test-dashc-bare.sh"; then pass
+else fail "control: the suite with the line and the suite without it differ by more than the line, so the rows that set them apart compare two texts"; fi
 
 echo "merge-push-route-suite-run: a suite's pushes in folders its variables name (#4989)"
 
@@ -139,7 +161,7 @@ nomerge "$SU" 'bash payload/hooks/test-cd-form.sh 2>&1 | tail -5' "a suite run w
 nomerge "$WORK" 'cd su && bash payload/hooks/test-origin-form.sh' "a suite run after a cd into its checkout"
 nomerge "$SU" './payload/hooks/test-args-form.sh' "a suite run by its path"
 # A git -C written out as a folder beneath a cd a variable names is beneath that variable too.
-script "$SU/payload/hooks/test-beneath.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-beneath.sh" <<'EOF'
 T="$(mktemp -d)"
 cd "$T" && git -C work push -q origin main
 EOF
@@ -165,12 +187,22 @@ script "$SU/payload/hooks/test-lands.sh" <<'EOF'
 echo landing
 git push origin HEAD:main
 EOF
-in_script "$SU" 'bash payload/hooks/test-lands.sh' 'feature' "a suite that pushes the branch checked out to main,"
+in_script "$SU" 'bash payload/hooks/test-lands.sh' 'feature' "a suite without the line that pushes the branch checked out to main,"
 script "$SU/payload/hooks/test-lands-dashc.sh" <<EOF
 git -C $SU push origin feature:main
 EOF
-in_script "$WORK" "bash $SU/payload/hooks/test-lands-dashc.sh" 'feature' "a suite that pushes a branch to main by git -C to a folder written out,"
-script "$SU/payload/hooks/test-lands-under-cd.sh" <<EOF
+in_script "$WORK" "bash $SU/payload/hooks/test-lands-dashc.sh" 'feature' "a suite without the line that pushes a branch to main by git -C to a folder written out,"
+# Behind the line the same pushes are refused as any push with a command in front of it is.
+kept_suite "$SU/payload/hooks/test-lands-kept.sh" <<'EOF'
+echo landing
+git push origin HEAD:main
+EOF
+in_script "$SU" 'bash payload/hooks/test-lands-kept.sh' 'a push that can reach main' "a suite that pushes the branch checked out to main,"
+kept_suite "$SU/payload/hooks/test-lands-dashc-kept.sh" <<EOF
+git -C $SU push origin feature:main
+EOF
+in_script "$WORK" "bash $SU/payload/hooks/test-lands-dashc-kept.sh" 'a push that can reach main' "a suite that pushes a branch to main by git -C to a folder written out,"
+kept_suite "$SU/payload/hooks/test-lands-under-cd.sh" <<EOF
 T="\$(mktemp -d)"
 cd "\$T" && git -C $SU push origin feature:main
 EOF
@@ -178,77 +210,83 @@ in_script "$WORK" "bash $SU/payload/hooks/test-lands-under-cd.sh" 'a push that c
 script "$SU/payload/hooks/test-own-name.sh" <<'EOF'
 git push -u origin HEAD
 EOF
-nomerge "$SU" 'bash payload/hooks/test-own-name.sh' "control: a suite that pushes the branch checked out to its own name"
-script "$SU/payload/hooks/test-mixed.sh" <<'EOF'
+nomerge "$SU" 'bash payload/hooks/test-own-name.sh' "control: a suite without the line that pushes the branch checked out to its own name"
+# Behind the line the same push has a command in front of it that the reading does not know, as in
+# any script, so the line buys a push that can be placed nothing.
+kept_suite "$SU/payload/hooks/test-own-name-kept.sh" <<'EOF'
+git push -u origin HEAD
+EOF
+in_script "$SU" 'bash payload/hooks/test-own-name-kept.sh' 'not of the harmless set' "a suite with the line that pushes the branch checked out to its own name,"
+kept_suite "$SU/payload/hooks/test-mixed.sh" <<'EOF'
 T="$(mktemp -d)"
 git -C "$T/work" push -q origin main
 git push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-mixed.sh' "$UNPLACED" "a suite that pushes to main in its own checkout beside a push in a folder a variable names,"
-script "$SU/payload/hooks/test-subst.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-subst.sh" <<'EOF'
 git -C "$(git rev-parse --show-toplevel)" push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-subst.sh' "$UNPLACED" "a suite whose push names its folder by a command it runs,"
-script "$SU/payload/hooks/test-subst-cd.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-subst-cd.sh" <<'EOF'
 cd "$(git rev-parse --show-toplevel)" && git push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-subst-cd.sh' "$UNPLACED" "a suite whose push stands behind a cd to what a command prints,"
-script "$SU/payload/hooks/test-subst-tick.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-subst-tick.sh" <<'EOF'
 git -C "`pwd`" push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-subst-tick.sh' "$UNPLACED" "a suite whose push names its folder by a command in backquotes,"
 # A folder under a name the shell itself sets was there before the suite ran, and so was the
 # folder the suite's own file stands in.
 for n in HOME PWD OLDPWD; do
-  printf 'git -C "$%s/su" push origin HEAD:main\n' "$n" > "$SU/payload/hooks/test-shell-name.sh"
+  printf '%s\ngit -C "$%s/su" push origin HEAD:main\n' "$LOCAL" "$n" > "$SU/payload/hooks/test-shell-name.sh"
   in_script "$SU" 'bash payload/hooks/test-shell-name.sh' "$UNPLACED" "a suite whose push names a folder under $n by git -C,"
-  printf 'cd "${%s}" && git push origin HEAD:main\n' "$n" > "$SU/payload/hooks/test-shell-name.sh"
+  printf '%s\ncd "${%s}" && git push origin HEAD:main\n' "$LOCAL" "$n" > "$SU/payload/hooks/test-shell-name.sh"
   in_script "$SU" 'bash payload/hooks/test-shell-name.sh' "$UNPLACED" "a suite whose push stands behind a cd to $n written in braces,"
 done
-script "$SU/payload/hooks/test-own-folder.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-own-folder.sh" <<'EOF'
 cd "${BASH_SOURCE%/*}/../.." && git push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-own-folder.sh' "$UNPLACED" "a suite whose push stands behind a cd worked out from BASH_SOURCE,"
-script "$SU/payload/hooks/test-own-folder-zero.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-own-folder-zero.sh" <<'EOF'
 git -C "${0%/*}/../.." push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-own-folder-zero.sh' "$UNPLACED" "a suite whose push names a folder worked out from its own name,"
-script "$SU/payload/hooks/test-under-written.sh" <<EOF
+kept_suite "$SU/payload/hooks/test-under-written.sh" <<EOF
 sub=payload
 cd $SU
 cd "\$sub" && git push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-under-written.sh' "$UNPLACED" "a suite whose push stands behind a cd a variable names beneath a folder written out,"
-script "$SU/payload/hooks/test-under-written-dashc.sh" <<EOF
+kept_suite "$SU/payload/hooks/test-under-written-dashc.sh" <<EOF
 sub=payload
 git -C "$SU/\$sub" push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-under-written-dashc.sh' "$UNPLACED" "a suite whose push names by git -C a folder a variable names beneath one written out,"
-script "$SU/payload/hooks/test-gone.sh" <<EOF
+kept_suite "$SU/payload/hooks/test-gone.sh" <<EOF
 cd $WORK/no-such-folder
 git push origin feature:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-gone.sh' "$UNPLACED" "a suite whose push stands behind a cd to a folder written out that is not there,"
-script "$SU/payload/hooks/test-two.sh" <<EOF
+kept_suite "$SU/payload/hooks/test-two.sh" <<EOF
 git -C $SU push origin feature
 git -C $NR push origin feature:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-two.sh' "$UNPLACED" "a suite that pushes in two repositories written out,"
-script "$SU/payload/hooks/test-pair.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-pair.sh" <<'EOF'
 git {push,origin,feature:main}
 EOF
 in_script "$SU" 'bash payload/hooks/test-pair.sh' "$BRACED" "a suite whose push is made by a pair of braces the shell expands,"
-script "$SU/payload/hooks/test-pair-after.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-pair-after.sh" <<'EOF'
 git "${x}"{push,} origin feature:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-pair-after.sh' 'cannot be read' "a suite whose subcommand of git is a variable and a pair of braces,"
-script "$SU/payload/hooks/test-trap.sh" <<'EOF'
+kept_suite "$SU/payload/hooks/test-trap.sh" <<'EOF'
 T="$(mktemp -d)"
 trap 'git push origin HEAD:main' EXIT
 git -C "$T/work" push -q origin main
 EOF
 in_script "$SU" 'bash payload/hooks/test-trap.sh' 'inside a trap' "a suite whose push to main is written inside a trap,"
-script "$SU/payload/hooks/test-gitdir.sh" <<EOF
+kept_suite "$SU/payload/hooks/test-gitdir.sh" <<EOF
 GIT_DIR=$SU/.git git push origin HEAD:main
 EOF
 in_script "$SU" 'bash payload/hooks/test-gitdir.sh' 'GIT_DIR' "a suite whose push names its repository by GIT_DIR,"
@@ -256,6 +294,143 @@ in_script "$SU" 'bash payload/hooks/test-gitdir.sh' 'GIT_DIR' "a suite whose pus
 printf 'gh pr %s 7 --squash\n' "mer""ge" > "$SU/payload/hooks/test-merges.sh"
 if mt_runs_merge 'bash payload/hooks/test-merges.sh' "$SU" && holds "$MT_ROUTE_WHY" "merges a pull request"; then pass
 else fail "a suite that merges a pull request was not read as a merge inside a script: $MT_ROUTE_WHY"; fi
+
+echo "merge-push-route-suite-run: a suite git does not keep on this machine (#4989)"
+
+for f in dashc origin cd; do
+  in_script "$SU" "bash payload/hooks/test-$f-bare.sh" "$UNPLACED" "the $f form in a suite without the line,"
+done
+in_script "$SU" 'bash payload/hooks/test-args-bare.sh' "$BRACED" "the args form in a suite without the line,"
+# The line counts only as the first line of code: comments and blank lines may stand before it.
+{ printf '#!/usr/bin/env bash\n# What the suite tests.\n\n   # and a comment set in\n%s\nset -uo pipefail\n' "$LOCAL"; cat "$BODY"; } > "$SU/payload/hooks/test-line-under-header.sh"
+nomerge "$SU" 'bash payload/hooks/test-line-under-header.sh' "a suite whose line stands under its header of comments"
+# Anywhere else it may stand in a function or a condition, or after a push, and nothing here reads
+# which.
+{ cat "$BODY"; printf '%s\n' "$LOCAL"; } > "$SU/payload/hooks/test-line-late.sh"
+in_script "$SU" 'bash payload/hooks/test-line-late.sh' "$UNPLACED" "a suite that sets the variable after its pushes,"
+{ printf 'set -uo pipefail\n%s\n' "$LOCAL"; cat "$BODY"; } > "$SU/payload/hooks/test-line-second.sh"
+in_script "$SU" 'bash payload/hooks/test-line-second.sh' "$UNPLACED" "a suite that sets the variable on its second line of code,"
+{ printf 'keep() {\n%s\n}\nkeep\n' "$LOCAL"; cat "$BODY"; } > "$SU/payload/hooks/test-line-in-function.sh"
+in_script "$SU" 'bash payload/hooks/test-line-in-function.sh' "$UNPLACED" "a suite that sets the variable inside a function,"
+{ printf 'if [ -n "${CI:-}" ]; then\n%s\nfi\n' "$LOCAL"; cat "$BODY"; } > "$SU/payload/hooks/test-line-in-condition.sh"
+in_script "$SU" 'bash payload/hooks/test-line-in-condition.sh' "$UNPLACED" "a suite that sets the variable inside a condition,"
+# One naming of the variable leaves no line to set it again, unset it, or set it for one push.
+{ printf '%s\n' "$LOCAL"; cat "$BODY"; printf 'unset GIT_ALLOW_PROTOCOL\n'; } > "$SU/payload/hooks/test-line-unset.sh"
+in_script "$SU" 'bash payload/hooks/test-line-unset.sh' "$UNPLACED" "a suite that unsets the variable later,"
+{ printf '%s\nGIT_ALLOW_PROTOCOL=file:https\n' "$LOCAL"; cat "$BODY"; } > "$SU/payload/hooks/test-line-set-again.sh"
+in_script "$SU" 'bash payload/hooks/test-line-set-again.sh' "$UNPLACED" "a suite that sets the variable again,"
+{ printf '%s\n# GIT_ALLOW_PROTOCOL keeps the pushes here.\n' "$LOCAL"; cat "$BODY"; } > "$SU/payload/hooks/test-line-in-comment.sh"
+in_script "$SU" 'bash payload/hooks/test-line-in-comment.sh' "$UNPLACED" "a suite that names the variable again in a comment,"
+kept_suite "$SU/payload/hooks/test-push-own-setting.sh" <<'EOF'
+T="$(mktemp -d)"
+GIT_ALLOW_PROTOCOL=file:https git -C "$T/work" push -q origin main
+EOF
+in_script "$SU" 'bash payload/hooks/test-push-own-setting.sh' "$UNPLACED" "a suite whose push sets the variable for itself,"
+# Another spelling of the line is not the line.
+spelled=0
+while IFS= read -r spelling; do
+  spelled=$((spelled + 1))
+  { printf '%s\n' "$spelling"; cat "$BODY"; } > "$SU/payload/hooks/test-line-spelled-$spelled.sh"
+  in_script "$SU" "bash payload/hooks/test-line-spelled-$spelled.sh" "$UNPLACED" "a suite whose first line of code is [$spelling],"
+done <<'EOF'
+export GIT_ALLOW_PROTOCOL=file:https
+export GIT_ALLOW_PROTOCOL="file"
+GIT_ALLOW_PROTOCOL=file; export GIT_ALLOW_PROTOCOL
+export GIT_ALLOW_PROTOCOL=file # kept on this machine
+  export GIT_ALLOW_PROTOCOL=file
+export GIT_ALLOW_PROTOCOL=
+EOF
+if [ "$spelled" -eq 6 ]; then pass; else fail "control: $spelled spellings of the line were asked about, not 6"; fi
+# A push whose own words could put the variable aside.
+kept_suite "$SU/payload/hooks/test-push-protocol-option.sh" <<'EOF'
+T="$(mktemp -d)"
+git -C "$T/work" -c protocol.allow=always push -q origin main
+EOF
+in_script "$SU" 'bash payload/hooks/test-push-protocol-option.sh' "$UNPLACED" "a suite whose push names a protocol setting,"
+kept_suite "$SU/payload/hooks/test-push-empty-env.sh" <<'EOF'
+T="$(mktemp -d)"
+env -i git -C "$T/work" push -q origin main
+EOF
+in_script "$SU" 'bash payload/hooks/test-push-empty-env.sh' "$UNPLACED" "a suite whose push runs under an emptied environment,"
+kept_suite "$SU/payload/hooks/test-push-empty-env-path.sh" <<'EOF'
+T="$(mktemp -d)"
+/usr/bin/env -i PATH="$PATH" git -C "$T/work" push -q origin main
+EOF
+in_script "$SU" 'bash payload/hooks/test-push-empty-env-path.sh' "$UNPLACED" "a suite whose push runs under env by its path, emptied,"
+kept_suite "$SU/payload/hooks/test-args-empty-env.sh" <<'EOF'
+GG(){ env -i git -C "$1" "${@:2}"; }
+GG "$R" push -q origin main
+EOF
+in_script "$SU" 'bash payload/hooks/test-args-empty-env.sh' "$BRACED" "a suite whose function runs git under an emptied environment,"
+kept_suite "$SU/payload/hooks/test-args-protocol-option.sh" <<'EOF'
+GG(){ git -C "$1" -c protocol.https.allow=always "${@:2}"; }
+GG "$R" push -q origin main
+EOF
+in_script "$SU" 'bash payload/hooks/test-args-protocol-option.sh' "$BRACED" "a suite whose function runs git with a protocol setting,"
+# control: an env that empties nothing, and a push that names no setting, leave the pass.
+kept_suite "$SU/payload/hooks/test-push-env-kept.sh" <<'EOF'
+T="$(mktemp -d)"
+env GIT_AUTHOR_NAME=t git -C "$T/work" push -q origin main
+EOF
+nomerge "$SU" 'bash payload/hooks/test-push-env-kept.sh' "control: a suite whose push runs under an env that only adds a name"
+
+echo "merge-push-route-suite-run: the refusal names the line where the line alone is what a suite lacks (#4989)"
+
+LINE_SAYS='its first line of code is export GIT_ALLOW_PROTOCOL=file'
+LINE_WHERE='before any push, at top level'
+SAID=""
+sentence() {  # $1 = repository, $2 = command ; the refusal's sentence into SAID, nothing where there is none
+  SAID=""
+  if mt_is_pr_merge "$2" "$1" && mt_runs_merge "$2" "$1" && mt_api_merge_untold "$2"; then SAID="$MT_API_WHY"; fi
+}
+told_line() {  # $1 = repository, $2 = command, $3 = what
+  sentence "$1" "$2"
+  if holds "$SAID" "$LINE_SAYS" && holds "$SAID" "$LINE_WHERE"; then pass
+  else fail "$3 is not told the line its run needs: [$SAID]"; fi
+}
+not_told_line() {  # the same ; refused, in a sentence that names no such line
+  sentence "$1" "$2"
+  if [ -n "$SAID" ] && ! holds "$SAID" 'GIT_ALLOW_PROTOCOL'; then pass
+  else fail "$3 is not refused, or is told of a line that would not let it run: [$SAID]"; fi
+}
+for f in dashc origin cd args; do
+  told_line "$SU" "bash payload/hooks/test-$f-bare.sh" "the $f form in a suite without the line"
+done
+told_line "$SU" 'bash payload/hooks/test-line-late.sh' "a suite that sets the variable after its pushes"
+told_line "$SU" 'bash payload/hooks/test-line-in-function.sh' "a suite that sets the variable inside a function"
+told_line "$SU" 'bash payload/hooks/test-line-set-again.sh' "a suite that sets the variable again"
+told_line "$SU" 'bash payload/hooks/test-line-spelled-1.sh' "a suite whose line is spelled another way"
+# A file that is no suite, and a push typed as a command, would not run for the line.
+cp "$BODY" "$SU/payload/hooks/dashc-bare.sh"
+not_told_line "$SU" 'bash payload/hooks/dashc-bare.sh' "a file not named as a suite, without the line,"
+not_told_line "$SU" "bash $WORK/bare/test-dashc-form.sh" "a file outside every repository, without the line,"
+not_told_line "$SU" "bash $WORK/bare/test-args-form.sh" "the args form in a file outside every repository, without the line,"
+not_told_line "$NR" 'bash payload/hooks/test-dashc-form.sh' "a file in a checkout that carries no runner"
+not_told_line "$SU" 'git -C "$X" push origin HEAD:main' "a push typed with git -C to a variable"
+# Nor would a suite refused for something the line does not lift, with the line or without it.
+not_told_line "$SU" 'bash payload/hooks/test-mixed.sh' "a suite with the line and one push that can be read"
+not_told_line "$SU" 'bash payload/hooks/test-push-empty-env.sh' "a suite with the line whose push runs under an emptied environment"
+not_told_line "$SU" 'bash payload/hooks/test-lands.sh' "a suite without the line whose push can be read"
+script "$SU/payload/hooks/test-mixed-bare.sh" <<'EOF'
+T="$(mktemp -d)"
+git -C "$T/work" push -q origin main
+git push origin HEAD:main
+EOF
+not_told_line "$SU" 'bash payload/hooks/test-mixed-bare.sh' "a suite without the line and with one push that can be read"
+script "$SU/payload/hooks/test-empty-env-bare.sh" <<'EOF'
+T="$(mktemp -d)"
+env -i git -C "$T/work" push -q origin main
+EOF
+not_told_line "$SU" 'bash payload/hooks/test-empty-env-bare.sh' "a suite without the line whose push runs under an emptied environment"
+script "$SU/payload/hooks/test-args-empty-env-bare.sh" <<'EOF'
+GG(){ env -i git -C "$1" "${@:2}"; }
+GG "$R" push -q origin main
+EOF
+not_told_line "$SU" 'bash payload/hooks/test-args-empty-env-bare.sh' "a suite without the line whose function runs git under an emptied environment"
+script "$SU/payload/hooks/test-subst-bare.sh" <<'EOF'
+git -C "$(git rev-parse --show-toplevel)" push origin HEAD:main
+EOF
+not_told_line "$SU" 'bash payload/hooks/test-subst-bare.sh' "a suite without the line whose push names its folder by a command it runs"
 
 echo "merge-push-route-suite-run: a push typed as a command (#4989)"
 
@@ -302,13 +477,22 @@ while IFS= read -r h; do
     out="$(gate_past_registry "$h" "$SU" "bash payload/hooks/test-$f-form.sh")"
     if refused "$out"; then fail "$h refused the run of a suite that pushes by the $f form: $out"; else pass; fi
   done
+  out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-dashc-bare.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite without the line that pushes in a folder a variable names: $out"; fi
+  if holds "$out" "$LINE_SAYS" && holds "$out" "$LINE_WHERE"; then pass
+  else fail "$h does not tell a suite without the line which line its run needs: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-line-late.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite that sets the variable after its pushes: $out"; fi
   out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/dashc-form.sh')"
   if refused "$out" && holds "$out" "$UNPLACED"; then pass
   else fail "$h did not refuse a script that is no suite and pushes in a folder a variable names: $out"; fi
+  if holds "$out" 'GIT_ALLOW_PROTOCOL'; then fail "$h tells a script that is no suite of a line that would not let it run: $out"; else pass; fi
   out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/args-form.sh')"
   if refused "$out" && holds "$out" "$BRACED"; then pass
   else fail "$h did not refuse a script that is no suite and runs git with its own arguments as the subcommand: $out"; fi
-  out="$(gate "$h" "$SU" 'bash payload/hooks/test-lands.sh')"
+  out="$(gate "$h" "$SU" 'bash payload/hooks/test-lands-kept.sh')"
   if as_merge "$out"; then pass; else fail "$h let through a suite that pushes the branch checked out to main: $out"; fi
   out="$(gate "$h" "$SU" 'bash payload/hooks/test-mixed.sh')"
   if as_merge "$out"; then pass; else fail "$h let through a suite that pushes to main beside a push in a folder a variable names: $out"; fi

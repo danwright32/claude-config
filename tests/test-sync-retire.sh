@@ -11,6 +11,10 @@
 # ~/.claude, so claude-sync treats it as the user's own config and calls launchctl, which here is a
 # stub that keeps its own table of loaded jobs. The suite refuses to run unless the stub is what the
 # name resolves to, and checks at the end that the real agents on this Mac were not touched.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"

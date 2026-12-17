@@ -13,6 +13,10 @@
 #
 # Every claude here is a stand in, and the one that answers late is ended by the very alarm
 # run_bounded sets, fired at once, so no test waits for a real bound (L290).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

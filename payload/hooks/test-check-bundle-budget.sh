@@ -5,6 +5,9 @@
 # fake build tree of chunks whose sizes are known. Chunk bytes come from os.urandom so gzip cannot
 # shrink them and a planted chunk weighs what it says. The record is pointed at this run's own
 # scratch directory through BUNDLE_BUDGET_STATE_DIR, so nothing is ever written under the real home.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

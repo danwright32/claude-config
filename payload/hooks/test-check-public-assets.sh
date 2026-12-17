@@ -4,6 +4,9 @@
 # Drives the REAL hook with a payload on stdin against fixture repositories built here, so the rule is
 # exercised where it lives rather than re-implemented (L52). Every case is a push of one commit on
 # top of a base that has already reached the fixture's origin, which is the ordinary shape of a push.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

@@ -2726,8 +2726,17 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 # alone was refused by every merge gate. The repository's runner (payload/hooks/run-all-tests.sh)
 # starts every file named test-*.sh in a folder that holds a tracked one, and no gate reads a file
 # the runner starts, so refusing the run of one such file alone kept out nothing the runner's run
-# of it lets in. For such a file two things this reading cannot read are left unjudged where they
-# were refused:
+# of it lets in.
+#
+# The pass is given only to a suite git itself keeps on this machine (mt__suite_local_only): its
+# first line of code is `export GIT_ALLOW_PROTOCOL=file`, and the file names that variable nowhere
+# else, a comment included. Under it git refuses a push to an https, ssh or git address before it
+# starts anything, and still pushes to a folder or a file:// address (measured on git 2.51.1). The
+# first line of code stands in no function and no condition and after no push, and one naming of
+# the variable leaves no later line to set it again or unset it. A suite without that line is read
+# as any script is.
+#
+# For such a file two things this reading cannot read are left unjudged where they were refused:
 #
 #   a push whose folder begins with a variable of the file's own, when every push of the file
 #   stands in one (mt__push_all_fixture, mt__push_folder_var);
@@ -2737,10 +2746,17 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 # Everything else of the file is read as any script's is: a push whose folder can be read is
 # judged by the checkout, and a folder that a command substitution names, one the shell or the
 # script's own place names, a variable beneath a folder written out, a folder written out that is
-# not there, a pair of braces the shell expands, a trap and a merge are refused as before.
+# not there, a pair of braces the shell expands, a trap and a merge are refused as before. So is a
+# push whose own words could put the variable aside (mt__push_keeps_env): one run under `env -i`,
+# which git then pushes anywhere for (measured), and one naming a protocol setting, which was
+# measured not to override the variable and is refused all the same.
 #
-# NOT READ: a suite that pushes for real behind a folder one of its own variables names, or
-# through a function handed the word push. The runner's run of the same file is not read either.
+# NOT READ: what a file the suite sources, or a program it runs, does to the variable, and a
+# later line that names it only once the shell has built the name (eval, a name split over a
+# line's end). A suite
+# that sets it and pushes behind a folder one of its own variables names, or through a function
+# handed the word push, can reach a repository on this machine and no other. The runner's run of
+# the same file is not read either.
 
 # Is the file a suite of its repository's runner: named test-*.sh, in a folder that holds a tracked
 # test-*.sh, of a work tree that carries the runner?
@@ -2757,18 +2773,52 @@ mt__suite_file() {  # $1 = a script file, by its whole path
 }
 
 # Is the script file whose commands are being read (mt__script_pushes) such a suite? Asked only
-# where a refusal hangs on it, and of git once for a file.
+# where a refusal hangs on it, and of git once for a file. MT__PUSH_SUITE_IS keeps the answer:
+# yes, no, or line for a suite of the runner that git does not keep on this machine.
 MT__PUSH_SUITE_FILE=""; MT__PUSH_SUITE_IS=""
 mt__push_in_suite() {
   [ "$MT__PUSH_SCRIPT" = 1 ] || return 1
   [ -n "$MT__PUSH_SUITE_FILE" ] || return 1
   case "$MT__PUSH_SUITE_IS" in
     yes) return 0 ;;
-    no) return 1 ;;
+    no|line) return 1 ;;
   esac
-  if mt__suite_file "$MT__PUSH_SUITE_FILE"; then MT__PUSH_SUITE_IS=yes; return 0; fi
+  if mt__suite_file "$MT__PUSH_SUITE_FILE"; then
+    if mt__suite_local_only "$MT__PUSH_SUITE_FILE"; then MT__PUSH_SUITE_IS=yes; return 0; fi
+    MT__PUSH_SUITE_IS=line
+    return 1
+  fi
   MT__PUSH_SUITE_IS=no
   return 1
+}
+
+# The sentence a refusal ends with where the line alone is what the suite lacks: the push it is
+# refused for is one the pass covers. Only the words of the refusal change with it.
+MT__SUITE_LINE_SAYS='This file is a suite of the repository'"'"'s runner, and its run is not refused for this where its first line of code is export GIT_ALLOW_PROTOCOL=file, before any push, at top level, and no other line of the file names that variable: git then keeps every push of the suite on this machine.'
+mt__push_lacks_line() {
+  [ "$MT__PUSH_SCRIPT" = 1 ] || return 1
+  mt__push_in_suite && return 1
+  [ "$MT__PUSH_SUITE_IS" = line ]
+}
+
+# Does git keep every push of the suite on this machine: the file's first line of code is
+# `export GIT_ALLOW_PROTOCOL=file`, whole, and no other line of it names the variable, a comment
+# included? A file grep takes for binary answers no.
+mt__suite_local_only() {  # $1 = a suite file, by its whole path
+  local first
+  [ -r "$1" ] || return 1
+  [ "$(grep -c 'GIT_ALLOW_PROTOCOL' "$1" 2>/dev/null)" = 1 ] || return 1
+  first="$(grep -m1 -v -E '^[[:space:]]*(#.*)?$' "$1" 2>/dev/null)"
+  [ "$first" = 'export GIT_ALLOW_PROTOCOL=file' ]
+}
+
+# Do a command's own words leave the suite's variable in force for it: no `env` that empties the
+# environment, and no protocol setting named?
+mt__push_keeps_env() {  # $1 = a command
+  local re='(^|[^A-Za-z0-9_])env[[:space:]]+([^;&|]*[[:space:]])?(-[A-Za-z]*i[A-Za-z]*|--ignore-environment|-)([[:space:]]|$)'
+  case "$1" in *protocol.*|*GIT_ALLOW_PROTOCOL*) return 1 ;; esac
+  [[ "$1" =~ $re ]] && return 1
+  return 0
 }
 
 # Is a folder, as a command writes it, one that begins with a variable of the script's own, with
@@ -2794,6 +2844,7 @@ mt__push_all_fixture() {  # $1 = the script's text
   recs="$(ps__action_records "$1" ps_is_git_push)" || return 1
   while IFS= read -r -d $'\x1e' rec; do
     dir="${rec%%$'\x1f'*}"; one="${rec#*$'\x1f'}"
+    mt__push_keeps_env "$one" || return 1
     ps__git_c "$one"
     if [ -z "$PS__GIT_C" ]; then
       mt__push_folder_var "$dir" || return 1
@@ -3484,10 +3535,13 @@ mt__push_set() {  # $1 = the push as written
 }
 
 # Does the command hold a push no reading finds as one: inside a trap, whose text the shell runs
-# later, or behind a subcommand of git written with a brace? What was found into MT__PUSH_FRONT.
+# later, or behind a subcommand of git written with a brace? What was found into MT__PUSH_FRONT,
+# and 1 into MT__PUSH_HIDDEN_LINE where the brace is one a suite's pass covers and the file is a
+# suite that lacks only the line (mt__push_lacks_line).
+MT__PUSH_HIDDEN_LINE=""
 mt__push_hidden() {  # $1 = command
   local rc i end seg re='(^|[[:space:];&|(])trap[[:space:]]'
-  MT__PUSH_FRONT=""
+  MT__PUSH_FRONT=""; MT__PUSH_HIDDEN_LINE=""
   case "$1" in *trap*push*|*git*'{'*) ;; *) return 1 ;; esac
   ps__read "$1"; rc=$?
   if [ "$rc" -ne 1 ]; then
@@ -3502,7 +3556,12 @@ mt__push_hidden() {  # $1 = command
             *'{'*)
               # In a suite, a subcommand that is the arguments of the function it stands in is
               # not a pair of braces the shell expands (mt__push_own_words).
-              if mt__push_own_words "${seg%%$'\x1d'*}" && ! ps__may_build "${PS__R_TEXT[$i]}" && mt__push_in_suite; then :
+              if mt__push_own_words "${seg%%$'\x1d'*}" && ! ps__may_build "${PS__R_TEXT[$i]}" && mt__push_keeps_env "${PS__R_TEXT[$i]}"; then
+                if mt__push_in_suite; then :
+                else
+                  ! mt__push_lacks_line || MT__PUSH_HIDDEN_LINE=1
+                  MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"
+                fi
               else MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; fi ;;
           esac ;;
       esac
@@ -3675,13 +3734,13 @@ mt__push_as_git() {  # $1 = a command, the names it sets already filled in
 }
 
 mt__push_route_read() {  # $1 = command
-  local dir rd rc i end seg loop_input short front="" kind=""
+  local dir rd rc i end seg loop_input short says front="" kind=""
   # The command is held by name from here and no longer as an argument: bash 3.2 copies a
   # function's arguments for every function it calls, and the walk below calls several for each
   # command of a long script. mt__push_fronted reads it by this name.
   local MT__PUSH_WHOLE="$1"; set --
   if mt__push_hidden "$MT__PUSH_WHOLE"; then
-    mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>."
+    mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>.${MT__PUSH_HIDDEN_LINE:+ $MT__SUITE_LINE_SAYS}"
     return 0
   fi
   ps_is_git_push "$MT__PUSH_WHOLE" || return 1
@@ -3705,7 +3764,10 @@ mt__push_route_read() {  # $1 = command
       # A suite whose every push stands in a folder its own variable names: none is judged.
       return 1
     else
-      mt__route_push_unread "" "a folder that cannot be read before the script runs (a push of it stands behind a cd or a git -C to a folder that is a variable or a substitution, is not there yet, or is no repository, or it pushes in more than one repository), so no push of the script can be placed" "Run each push the script makes as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command."
+      # A suite that lacks only the line is told so (mt__push_lacks_line).
+      says=""
+      if mt__push_lacks_line && mt__push_all_fixture "$MT__PUSH_WHOLE"; then says=" $MT__SUITE_LINE_SAYS"; fi
+      mt__route_push_unread "" "a folder that cannot be read before the script runs (a push of it stands behind a cd or a git -C to a folder that is a variable or a substitution, is not there yet, or is no repository, or it pushes in more than one repository), so no push of the script can be placed" "Run each push the script makes as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command.$says"
     fi
     return 0
   fi

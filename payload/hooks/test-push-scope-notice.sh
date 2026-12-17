@@ -7,6 +7,9 @@
 # this hook only say so, as context the model received, and let the push through; since #589 it
 # blocks with exit 2 and states the reason and the remedy on stderr, once, instead of thirteen
 # copies from thirteen gates (L42, L320).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

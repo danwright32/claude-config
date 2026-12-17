@@ -4417,8 +4417,15 @@ whose throwaway repositories are pushed to by `git -C` to a variable
 (`bash payload/hooks/test-push-scope.sh`), until claude-config#4989: a builder could not run the
 suite of the code it had changed. A suite is now read apart. It is a file the repository's own
 runner runs: named `test-*.sh`, in a folder that holds a tracked `test-*.sh`, of a checkout that
-carries `payload/hooks/run-all-tests.sh`. For such a file two things the reading cannot read are
-left unjudged where they were refused: a push whose folder begins with a variable of the file's
+carries `payload/hooks/run-all-tests.sh`, whose first line of code (the first line that is neither
+blank nor a comment) is exactly `export GIT_ALLOW_PROTOCOL=file`, and which names that variable on
+no other line, a comment included. With that variable set git itself refuses a push over https,
+ssh or the git protocol before it reaches the network, so such a suite can push to a repository on
+this machine and to no other (measured with git 2.51.1 on 2026-12-17: a push to a folder and to a
+`file://` address goes through, a push to an `https://`, `ssh://`, `user@host:path` or `git://`
+address ends with "transport ... not allowed" and the ssh program is never started). For such a
+file two things the reading cannot read are left unjudged where they were refused:
+a push whose folder begins with a variable of the file's
 own (`git -C "$W"`, or a push after `cd "$root/work"`), when every push of the file stands in
 one, and a subcommand of git that is all the arguments of the function it stands in
 (`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace.
@@ -4426,15 +4433,36 @@ Everything else of a suite is read as any script's is: a push whose folder can b
 by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
 folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
 variable beneath a folder written out (`/some/repo/$sub`), a folder written out that is not
-there, a pair of braces the shell expands, a trap and a merge. The same text in a file
-that is no suite is refused as before. Counted on 2026-12-17 over the 600 tracked suites, each
+there, a pair of braces the shell expands, a trap and a merge. A push of a suite that could undo
+the line is not left unjudged either: one that names `GIT_ALLOW_PROTOCOL` or a `protocol.` setting
+itself, or runs under `env -i` (measured: a push line that sets the variable itself, and one under
+`env -i`, are attempted over https; `-c protocol.allow=always` is not, and is refused all the
+same). A suite without the line, with the line anywhere but first (after a command, in a function
+or a condition), with the variable spelled another way (`GIT_ALLOW_PROTOCOL=file:https`, quoted,
+assigned and exported apart, indented, with a comment behind it) or named a second time (set
+again, unset, or in a comment) is read as any script is. So is a suite with the line whose push
+can be placed: the line is a command in front of that push, and the file is refused. The same
+text in a file that is no suite is refused as before.
+Counted on 2026-12-17 over the 600 tracked suites, each
 handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
 (141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
-folder or takes as a function's argument) and 3 for the function form, and all 40 pass now. The
-run of one suite alone lets in
-nothing the runner's does not: `bash payload/hooks/run-all-tests.sh payload/hooks` starts the same
-files, and no gate reads a file the runner starts. Not read: a suite that pushes for real behind
-a folder one of its own variables names, or through a function handed the word push. A script
+folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
+the line as its first line of code, and 600 of the 601 tracked suites pass the gate. The one left
+out is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
+for ssh, and under the line git refuses the ssh transport before it starts the stand in (measured:
+three rows fail with the line), so it stays refused when run alone and is run through the runner.
+A suite written
+later that pushes between its own repositories needs the line too, or its run alone is refused.
+Where the line is all such a suite lacks (every push of it stands behind its own variables, or
+the brace is the function form), the refusal ends with a sentence that names the line and says it
+comes before any push, at top level; a file that is no suite, a typed push, and a suite refused
+for anything the line would not lift are told nothing of it.
+Not read: what a file the suite sources, or a program it runs, does to the variable, and a later
+line that names it only once the shell has built the name (`eval`, a name split over a line's
+end). A suite with the line that pushes behind a folder one of its own variables names, or through
+a function handed the word push, can reach a repository on this machine, a real checkout
+included, and no other. The runner's run of the same files (`bash payload/hooks/run-all-tests.sh
+payload/hooks`) is read by no gate, as before. A script
 that changes folder and pushes nothing, and
 one whose pushes all stand where they can be read, are judged as before. The default branch is
 origin's; in a repository

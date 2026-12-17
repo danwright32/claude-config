@@ -20,6 +20,9 @@
 # lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
 # are the one thing each holds a copy of, below, because the gate reads functions only where they
 # are called.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
