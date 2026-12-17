@@ -636,11 +636,15 @@ def closing(s, i, open_, close, need):
 
 
 def ansi(text):
+    """The value of a $'...' body, or None where it holds an escape not decoded here (\\x2d,
+    \\055, \\u, \\e, \\c and the rest): bash and zsh compute those, so the word is not plain."""
     out, i = [], 0
     simple = {"n": "\n", "t": "\t", "\\": "\\", "'": "'", '"': '"', "a": "\a", "r": "\r"}
     while i < len(text):
         if text[i] == "\\" and i + 1 < len(text):
-            out.append(simple.get(text[i + 1], "\\" + text[i + 1]))
+            if text[i + 1] not in simple:
+                return None
+            out.append(simple[text[i + 1]])
             i += 2
         else:
             out.append(text[i])
@@ -1332,7 +1336,7 @@ TABLE = {
     "bash": shell, "sh": shell, "zsh": shell, "dash": shell,
     "python3": python, "python": python,
 }
-TABLE.update(plain("echo", "true", "false", ":", "pwd", "sleep", "wait", "exit", "return", "test", "[", "which",
+TABLE.update(plain("echo", "true", "false", ":", "pwd", "sleep", "wait", "exit", "return", "test", "which",
                    "type", "whence", "where", "whoami", "id", "uname", "groups", "tty", "uptime", "sw_vers",
                    "arch", "nproc", "getconf", "unset", "read", "printenv", "seq", "tput", "ps", "pgrep",
                    "break", "continue", "shift"))

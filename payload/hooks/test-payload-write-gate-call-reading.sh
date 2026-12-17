@@ -147,6 +147,7 @@ ROLES = [
     ("t21", "grep --color x f", "grep", [["x", "text"], ["f", "read"]]),
     ("t22", "diff --unified a b", "diff", [["a", "read"], ["b", "read"]]),
     ("t23", "ls --color d", "ls", [["d", "read"]]),
+    ("t24", "grep $'a\\tb' f", "grep", [["$'a\\tb'", "text"], ["f", "read"]]),
 ]
 for name, text, prog, want in ROLES:
     c = first(text, prog)
@@ -165,6 +166,9 @@ UNKNOWN = [
     ("u20", "git diff --output=\"$OUT\" HEAD", "git"), ("u21", "git diff $X HEAD", "git"),
     ("u22", "git diff --outp=x HEAD", "git"), ("u23", "sed -e s/a/b/ \"$X\" f", "sed"),
     ("u24", "sed -n 1p f \"$X\"", "sed"),
+    # A $'...' escape the reading does not decode leaves the word to the shell: here it is -o.
+    ("u25", "sort $'\\x2do' payload/LESSONS.md", "sort"), ("u26", "sort $'\\055o' out in", "sort"),
+    ("u27", "sort $'\\u002do' out in", "sort"),
 ]
 for name, text, prog in UNKNOWN:
     c = first(text, prog)
@@ -323,7 +327,7 @@ done < "$OUT"
 # A traceback partway leaves the checks before it counted, so the run is judged by how it ended
 # and how many checks it made, not by whether any passed. The rows that do not hang on the gate's
 # answer to a corpus row always run; the corpus adds two for each real write both let through.
-FIXED_CHECKS=131
+FIXED_CHECKS=135
 [ "$RAN" = "$((pass + fail))" ] || { fail=$((fail + 1)); echo "FAIL the checks did not all report (said ${RAN:-nothing})"; }
 [ "$PYRC" -eq 0 ] || { fail=$((fail + 1)); echo "FAIL the checks ended with exit $PYRC"; }
 [ "$pass" -gt 0 ] && [ "${RAN:-0}" -ge "$FIXED_CHECKS" ] || { fail=$((fail + 1)); echo "FAIL only ${RAN:-0} checks ran, fewer than the $FIXED_CHECKS every run makes"; }
