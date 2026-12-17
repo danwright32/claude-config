@@ -700,6 +700,42 @@ class TheCommand(unittest.TestCase):
         self.assertEqual(ran[0][1][-4:], ["--label", "a-mac", "--record", repo])
 
 
+class TheLibrarysAnswer(unittest.TestCase):
+    """Anything from lib/sync-clone.sh but a known answer with its reason is a refusal."""
+
+    def refused(self, run):
+        with self.assertRaises(kr.Unreadable) as refused:
+            klm.watched("/a/checkout", env={}, library="/a/sync-clone.sh", run=run)
+        self.assertIn("could not tell", str(refused.exception))
+        return str(refused.exception)
+
+    def test_an_answer_that_is_neither_watched_nor_unwatched_is_refused(self):
+        self.refused(lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "maybe\nit is hard to say\n", ""))
+
+    def test_an_answer_with_no_reason_is_refused(self):
+        self.refused(lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "unwatched\n", ""))
+
+    def test_a_library_call_that_times_out_is_refused(self):
+        def slow(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, 60)
+        self.assertIn("could not be asked", self.refused(slow))
+
+    def test_a_library_call_that_cannot_start_is_refused(self):
+        def gone(argv, **kw):
+            raise FileNotFoundError(2, "No such file or directory", "/bin/bash")
+        self.assertIn("could not be asked", self.refused(gone))
+
+
+class TheOriginUnsaid(unittest.TestCase):
+    def test_a_token_in_the_origin_address_is_never_printed_in_any_form_git_writes_it(self):
+        origin = "https://x-access-token:s3cret-value@example.invalid/o/r.git"
+        said = klm.unsaid("fatal: unable to access '%s/': and 'https://x-access-token@example.invalid/' with"
+                          " s3cret-value" % origin, origin)
+        self.assertNotIn("s3cret-value", said)
+        self.assertNotIn("x-access-token", said)
+        self.assertIn("fatal: unable to access", said)
+
+
 READINGS = "payload/skills/verification-guides/kernel-log-readings.json"
 
 
@@ -755,8 +791,11 @@ class RecordingOnAWatchedMac(unittest.TestCase):
                                   run=run)
         return code, "\n".join(said)
 
-    def clones(self):
-        return [os.path.join(self.d, n) for n in sorted(os.listdir(self.d)) if n.startswith("kernel-log-reading-")]
+    def clones(self, parent=None):
+        parent = self.d if parent is None else parent
+        if not os.path.isdir(parent):
+            return []
+        return [os.path.join(parent, n) for n in sorted(os.listdir(parent)) if n.startswith("a-mac-2026-12-16-")]
 
     def test_a_checkout_a_live_watcher_can_write_over_is_recorded_into_a_fresh_clone_committed_and_never_pushed(self):
         self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
@@ -832,7 +871,28 @@ class RecordingOnAWatchedMac(unittest.TestCase):
         code, said = self.record(plan)
         self.assertEqual(code, klm.EXIT_NOT_RECORDED, said)
         self.assertIn("NOT recorded: the step that makes a fresh clone", said)
+        self.assertIn(self.checkout, said)
+        self.assertNotIn(self.origin, said, "an origin address can hold a token, so it is never printed")
         self.assertNotIn("Recorded as", said)
+
+    def test_a_checkout_that_became_watched_during_the_measurement_is_recorded_into_a_fresh_clone(self):
+        plan = klm.record_target(self.checkout, env=self.env)
+        self.assertIsNone(plan.origin)
+        self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
+        code, said = self.record(plan)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(len(self.clones()), 1, said)
+        self.assertFalse(os.path.exists(os.path.join(self.checkout, READINGS)), "the now watched checkout is not written")
+
+    def test_a_checkout_that_can_no_longer_be_asked_about_is_not_written(self):
+        plan = klm.record_target(self.checkout, env=self.env)
+        said = []
+        code = klm.record_reading(plan, TheRecord.reading(self), say=said.append, env=self.env, parent=self.d,
+                                  library=os.path.join(self.d, "no-such-library.sh"))
+        self.assertEqual(code, klm.EXIT_NOT_RECORDED, said)
+        self.assertIn("NOT recorded", "\n".join(said))
+        self.assertFalse(os.path.exists(os.path.join(self.checkout, READINGS)))
+        self.assertEqual(self.clones(), [])
 
     def test_a_commit_that_fails_says_so_and_reports_nothing_recorded(self):
         self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
@@ -855,14 +915,16 @@ class RecordingOnAWatchedMac(unittest.TestCase):
         load = {"running": {"workers": [1, 1], "spawners": [1, 1]}}
         said = []
         with mock.patch.object(klm, "measure", lambda args, env: (TheRecord.reading(self), load)), \
-                mock.patch.object(klm, "report", lambda rec, load, say: None), \
-                mock.patch.object(tempfile, "tempdir", self.d):
+                mock.patch.object(klm, "report", lambda rec, load, say: None):
             code = klm.main(["--label", "a-mac", "--record", self.checkout], env=env, say=said.append,
                             find=lambda checkout: self.fail("looked for a load window"),
                             execv=lambda *a: self.fail("ran"))
         self.assertIn("Recorded as a-mac", "\n".join(said))
-        self.assertEqual(len(self.clones()), 1, said)
-        self.assertEqual(git("-C", self.clones()[0], "status", "--porcelain", env=self.env), "")
+        # A folder of the home folder's own, which macOS's cleaning of the temporary folder never reaches.
+        kept = os.path.join(self.env["HOME"], ".claude-kernel-readings")
+        self.assertEqual(len(self.clones(kept)), 1, said)
+        self.assertIn(self.clones(kept)[0], "\n".join(said))
+        self.assertEqual(git("-C", self.clones(kept)[0], "status", "--porcelain", env=self.env), "")
         self.assertFalse(os.path.exists(os.path.join(self.checkout, READINGS)))
         self.assertEqual(code, klm.exit_code(kr.DROP_NONE, kr.NS_NO_LINE))
 

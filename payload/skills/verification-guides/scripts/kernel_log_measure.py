@@ -60,8 +60,9 @@ reading into that checkout's payload/skills/verification-guides/kernel-log-readi
 the label, for a pull request. It refuses the installed copy under ~/.claude, which the sync would
 send up with nobody having read it. A checkout the sync's change watcher could write over (asked of
 hooks/lib/sync-clone.sh, the library the payload write gate asks) is never written either: the
-reading goes into a fresh `git clone --depth 1` of that checkout's origin, made under the temporary
-folder, and is committed there on a branch of its own, named for the label and the date. The
+reading goes into a fresh `git clone --depth 1` of that checkout's origin, made in
+~/.claude-kernel-readings, and is committed there on a branch of its own, named for the label and
+the date. A checkout found unwatched is asked about again just before it is written. The
 command prints that clone's folder and the one command that pushes the branch; it never pushes. A
 library that cannot be loaded or answered is a refusal before anything is measured, never a
 checkout nothing watches. The label is a name somebody chose and never the Mac's host name. Only a
@@ -82,6 +83,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -385,6 +387,9 @@ load_gap = kr.load_gap  # one rule for the command's verdict and for the record 
 
 READINGS_FILE = os.path.join("payload", "skills", "verification-guides", "kernel-log-readings.json")
 GIT_S = 120  # what one git step of recording is given, a clone over the network included
+# Where a fresh clone holding a reading is made, in the home folder: the temporary folder is cleaned
+# by macOS, and a reading not pushed yet would go with it. The sync mirrors ~/.claude alone.
+KEPT_CLONES = ".claude-kernel-readings"
 # Where --record puts a reading. `file` is the checkout's own readings file, or None when the change
 # watcher can write over the checkout and the reading goes into a fresh clone of `origin` instead.
 Recording = collections.namedtuple("Recording", "file checkout origin why")
@@ -468,12 +473,33 @@ def record_target(checkout, home=None, env=None, library=None, run=subprocess.ru
     return Recording(None, real, origin, why)
 
 
-def record_reading(plan, rec, say, env=None, parent=None, run=subprocess.run):
+def unsaid(text, origin):
+    """`text` with the origin address, and any name or password it carries, taken out: an address can
+    hold a token."""
+    try:
+        parts = urllib.parse.urlsplit(origin)
+        secrets = [origin, parts.username, parts.password]
+    except ValueError:
+        secrets = [origin]
+    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
+        text = text.replace(secret, "<its origin>" if secret == origin else "<hidden>")
+    return text
+
+
+def record_reading(plan, rec, say, env=None, parent=None, run=subprocess.run, library=None):
     """Write the reading `rec` where `plan`, record_target's answer, says, and say where. 0 once it is
     there, or EXIT_NOT_RECORDED having said which step failed, and then nothing is said to be
-    recorded. Into a fresh clone, made under `parent` (the temporary folder unless given), the
-    reading is committed on a branch of its own and the command that pushes it is printed; nothing
-    is pushed here."""
+    recorded. A checkout to be written in place is asked about again first, since a watcher may have
+    started while the reading was taken. Into a fresh clone, made under `parent` (KEPT_CLONES in the
+    home folder unless given), the reading is committed on a branch of its own and the command that
+    pushes it is printed; nothing is pushed here."""
+    env = os.environ if env is None else env
+    if plan.origin is None:
+        try:
+            plan = record_target(plan.checkout, env=env, library=library, run=run)
+        except kr.Unreadable as e:
+            say("NOT recorded: %s" % e)
+            return EXIT_NOT_RECORDED
     if plan.origin is None:
         try:
             kr.write_reading(plan.file, rec)
@@ -483,12 +509,14 @@ def record_reading(plan, rec, say, env=None, parent=None, run=subprocess.run):
         say("Recorded as %s in %s. Nothing reads it until that file is merged through a pull request."
             % (rec["label"], plan.file))
         return 0
-    env = os.environ if env is None else env
     branch = "kernel-log-reading-%s-%s" % (rec["label"], rec["date"])
+    if parent is None:
+        parent = os.path.join(env.get("HOME") or os.path.expanduser("~"), KEPT_CLONES)
     try:
-        clone = tempfile.mkdtemp(prefix=branch + "-", dir=parent)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        clone = tempfile.mkdtemp(prefix="%s-%s-" % (rec["label"], rec["date"]), dir=parent)
     except OSError as e:
-        say("NOT recorded: the step that makes a folder for a fresh clone failed: %s." % e)
+        say("NOT recorded: the step that makes a folder for a fresh clone in %s failed: %s." % (parent, e))
         return EXIT_NOT_RECORDED
     target = os.path.join(clone, READINGS_FILE)
 
@@ -509,7 +537,7 @@ def record_reading(plan, rec, say, env=None, parent=None, run=subprocess.run):
 
     message = ("Record the kernel connection log reading of %s on macOS %s\n\nTaken on %s with"
                " kernel_log_measure.py: %s." % (rec["label"], rec["macos"], rec["date"], rec["drop"]))
-    steps = (("makes a fresh clone of %s" % plan.origin,
+    steps = (("makes a fresh clone of the origin of %s" % plan.checkout,
               lambda: git(["clone", "--quiet", "--depth", "1", "--", plan.origin, clone], cwd=plan.checkout)),
              ("makes the branch %s" % branch, lambda: git(["-C", clone, "switch", "--quiet", "-c", branch])),
              ("writes the reading into %s" % target, write),
@@ -519,7 +547,7 @@ def record_reading(plan, rec, say, env=None, parent=None, run=subprocess.run):
         failed = do()
         if failed:
             say("NOT recorded: the step that %s failed: %s. The clone at %s is left as it is, and nothing in it was"
-                " pushed." % (what, failed, clone))
+                " pushed." % (what, unsaid(failed, plan.origin), clone))
             return EXIT_NOT_RECORDED
     say("Recorded as %s in %s, committed on the branch %s of a fresh clone at %s, because %s is a checkout the change"
         " watcher can write over (%s). Nothing reads it until that branch is pushed and merged through a pull"
