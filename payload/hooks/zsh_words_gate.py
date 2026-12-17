@@ -19,13 +19,22 @@ nothing.
 It refuses only what it can read as one of those forms. A command it cannot place (a name set by
 read or a loop, a value built from other variables, a path with a space in it run as a program,
 the words handed to eval) passes, and so does every command in bash, sh or another shell, and
-every command that turns splitting on (setopt shwordsplit, emulate sh, ${=G}). It never runs the command: beyond the text of the call it only
+every command that turns splitting on (setopt shwordsplit, emulate sh, ${=G}). A variable standing
+where the command reads one value passes whatever it holds: an option's value, the word after --,
+a here string, a redirection's target, a search pattern, an element of an array. What a variable
+was set to is kept as far as zsh keeps it: a function's local ends with the function, a subshell's
+and a substitution's assignments end with them, and one written in front of a command lasts for
+that command alone. In a script handed to zsh by a heredoc or a pipe, whose commands come without
+their text, a subshell's cannot be told from the rest, so a name set twice there is not judged. A
+command the shared reader could only cut crudely, or that hands a shell commands made as it runs,
+is not refused on that reading. It never runs the command: beyond the text of the call it only
 asks whether a word names a program on PATH.
 
 RULES is the table: one row per reading, a name and the function that finds it. A row is given
-one command of the call and what each variable was last set to earlier in the call, and returns the
-sentence to refuse with, or None. A new reading is a new function and a new row, with a command a
-session really ran in check-zsh-words-fixtures/refused.jsonl under the row's name.
+the words of one command of the call, where its name stands among them, and what each variable was
+last set to in the shell that runs it, and returns the sentence to refuse with, or None. A new
+reading is a new function and a new row, with a command a session really ran in
+check-zsh-words-fixtures/refused.jsonl under the row's name.
 """
 import importlib.util
 import json
@@ -39,7 +48,6 @@ sys.dont_write_bytecode = True
 HOOKS = os.path.dirname(os.path.abspath(__file__))
 
 NAME = r"[A-Za-z_][A-Za-z0-9_]*"
-NAME_AT = re.compile(NAME + r"|[0-9]")
 # A word that is one variable and nothing else, outside quotes: $G or ${G}.
 WHOLE = re.compile(r"\$(?:(%s)|\{(%s)\})\Z" % (NAME, NAME))
 # A word setting a variable: its name, whether it adds, and the value as written, quotes kept.
@@ -47,21 +55,35 @@ SETS = re.compile(r"(%s)(\+?)=(.*)\Z" % NAME, re.S)
 # Builtins whose arguments declare or set variables, and those that store what they read in them.
 DECLARERS = {"local", "export", "typeset", "declare", "readonly", "integer", "float", "private"}
 STORERS = {"read", "vared", "getopts", "unset", "for", "foreach", "select", "mapfile", "readarray"}
-# A function header in front of the first command of its body: `f() {`, `f () {`, `function f {`.
-FUNCTION_HEAD = re.compile(r"[^\s()]+\(\)\Z")
+# In a function a declarer makes a local, which ends with the function. export does not (zsh reads
+# it as typeset -gx), and neither does a declarer given -g.
+LASTING = {"export"}
+GLOBAL_OPTION = re.compile(r"[-+][A-Za-z]*g")
+# A function header as one word: `f()`, or `f(){` with the brace of its body against it.
+FUNCTION_HEAD = re.compile(r"[^\s(){}]+\(\)\{?\Z")
 # Commands a value handed over as one word instead of several does no harm to: they print it, test
-# it or read the words back out of it themselves.
+# it or read the words back out of it themselves. ssh joins its words with spaces, and the shell
+# at the far end splits them again.
 ONE_WORD_IS_FINE = {"echo", "print", "printf", "[", "[[", "test", ":", "true", "false", "return", "exit",
-                    "let", "eval", "case", "set", "shift"} | DECLARERS
+                    "let", "eval", "case", "set", "shift", "ssh"} | DECLARERS
 # The command turns word splitting on somewhere, so an unquoted variable may be split after all.
 SPLITS = re.compile(r"(?i)sh_?word_?split|\bemulate\s+(?:-\w+\s+)*(?:sh|bash|ksh)\b|\bset\s+-\w*y")
 # A substitution whose output is one value by construction, so a loop over it runs once and is right.
 ONE_VALUE = re.compile(r"\bhead\s+-(?:n\s*)?1\b|\btail\s+-(?:n\s*)?1\b|\bwc\s+-|\brev-parse\b|\bmerge-base\b|\bdate\b"
-                       r"|\bbasename\b|\bdirname\b|\bpwd\b|\bmktemp\b|--count\b|\bwhoami\b|\bhostname\b")
+                       r"|\bbasename\b|\bdirname\b|\bpwd\b|\bmktemp\b|--count\b|\bwhoami\b|\bhostname\b"
+                       r"|--show-current\b")
 # A word that reads as a file's name: it ends in a dot and an extension that starts with a letter.
 FILE_NAME = re.compile(r"[^\s\0]*\.[A-Za-z][A-Za-z0-9]{0,5}\Z")
+# A word that reads as a flag: one or two dashes and a letter.
+FLAG = re.compile(r"-{1,2}[A-Za-z]")
 # Short options whose next word is their value, a message, a title or a pattern, not a file.
 TAKES_A_VALUE = {"-m", "-t", "-e", "-c", "-b", "-F"}
+# A run of short options that ends in the one taking a message or a pattern: -am, -qm, -rne.
+VALUE_LAST = re.compile(r"-[A-Za-z]{1,3}[me]\Z")
+# Options that take two words, a name and then its value.
+TAKES_TWO = {"--arg", "--argjson", "--slurpfile", "--rawfile"}
+# Commands whose first word that is no option is a pattern to search for, not a file.
+PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
 
 
 def say(text, code):
@@ -115,12 +137,10 @@ def _past_braces(text, i):
     return n
 
 
-def reading(text):
-    """One command's text as (words, reads). words are its words as written, quotes kept, cut at
-    whitespace outside quotes. reads are the variables zsh expands in it, each (name, where the
-    name ends, whether it is written ${name}): those in single quotes, behind a backslash, or
-    inside a substitution (whose commands the reader gives as commands of their own) are left out."""
-    words, reads = [], []
+def words_of(text):
+    """One command's words as written, quotes kept, cut at whitespace outside quotes and outside
+    any substitution or ${...} the command holds."""
+    words = []
     i, n, dq, start = 0, len(text), False, None
     while i < n:
         c = text[i]
@@ -155,22 +175,14 @@ def reading(text):
             elif nxt == "(":
                 i = _past_parens(text, i + 1)
             elif nxt == "{":
-                j = _past_braces(text, i + 1)
-                if re.fullmatch(NAME, text[i + 2:j - 1]):
-                    reads.append((text[i + 2:j - 1], j, True))
-                i = j
+                i = _past_braces(text, i + 1)
             else:
-                m = NAME_AT.match(text, i + 1)
-                if m:
-                    reads.append((m.group(0), m.end(), False))
-                    i = m.end()
-                else:
-                    i += 1
+                i += 1
         else:
             i += 1
     if start is not None:
         words.append(text[start:])
-    return words, reads
+    return words
 
 
 class Held:
@@ -231,7 +243,21 @@ def _array(name, words):
     return "%s=(%s)" % (name, _shown(words))
 
 
-def unsplit_command(words, at, text, reads, table):
+def _one_value(words, at, i):
+    """Whether words[i] stands where the command reads one value, whatever that value holds: an
+    option's value, a here string, a redirection's target."""
+    before = words[i - 1]
+    if before in TAKES_A_VALUE or VALUE_LAST.match(before):
+        return True
+    if before.startswith("--") and len(before) > 2 and "=" not in before:
+        return True
+    if i - 2 > at and words[i - 2] in TAKES_TWO:
+        return True
+    m = sw.REDIRECT_WORD.match(before)
+    return bool(m and not m.group(1))
+
+
+def unsplit_command(words, at, table):
     """A command run from a variable holding its name and arguments in one string."""
     name = _named(words[at]) if at < len(words) else None
     got = table.get(name)
@@ -250,19 +276,21 @@ def unsplit_command(words, at, text, reads, table):
             % (name, shown, shown, _array(name, got.words), name, name))
 
 
-def unsplit_flags(words, at, text, reads, table):
+def unsplit_flags(words, at, table):
     """Several flags kept in one string and handed to a command as one word."""
     if at >= len(words) or words[at] in ONE_WORD_IS_FINE:
         return None
-    for word in words[at + 1:]:
-        name = _named(word)
+    for i in range(at + 1, len(words)):
+        name = _named(words[i])
         got = table.get(name)
-        if not got or not got.words:
+        if not got or not got.words or not FLAG.match(got.words[0]):
             continue
-        flags = [w for w in got.words if re.match(r"-{1,2}[A-Za-z]", w)]
         # One short flag and its value in one word is read by the command as the flag and its
         # value (head "-n 2" prints two lines), so only a long flag or a second flag is refused.
-        if not (got.words[0].startswith("--") or len(flags) > 1) or got.words[0][:1] != "-":
+        if not (got.words[0].startswith("--") or sum(1 for w in got.words if FLAG.match(w)) > 1):
+            continue
+        # After -- no word is a flag, and a value is one word by its place.
+        if words[i - 1] == "--" or _one_value(words, at, i):
             continue
         return ("this command hands $%s, which it set to \"%s\", to %s. zsh, which runs the Bash tool here, does "
                 "not split an unquoted variable into words, so %s is given all of it as one argument and answers "
@@ -272,7 +300,7 @@ def unsplit_flags(words, at, text, reads, table):
     return None
 
 
-def unsplit_files(words, at, text, reads, table):
+def unsplit_files(words, at, table):
     """Several file names kept in one string and handed to a command as one word."""
     if at >= len(words) or words[at] in ONE_WORD_IS_FINE:
         return None
@@ -285,8 +313,11 @@ def unsplit_files(words, at, text, reads, table):
         # one path with a space in it, which zsh hands over whole, as it should.
         if len({w[:1] in ("/", "~") for w in got.words}) > 1:
             continue
-        before = words[i - 1]
-        if before in TAKES_A_VALUE or (before.startswith("--") and "=" not in before):
+        if _one_value(words, at, i):
+            continue
+        # The first word a search command reads that is no option is its pattern, and a pattern
+        # of dotted words (console.log error.stack) reads like file names.
+        if os.path.basename(words[at]) in PATTERN_FIRST and all(w[:1] == "-" for w in words[at + 1:i]):
             continue
         return ("this command hands $%s, which it set to \"%s\", to %s. zsh, which runs the Bash tool here, does "
                 "not split an unquoted variable into words, so %s is given all of it as one argument and looks "
@@ -297,7 +328,7 @@ def unsplit_files(words, at, text, reads, table):
     return None
 
 
-def unsplit_loop(words, at, text, reads, table):
+def unsplit_loop(words, at, table):
     """A loop over a variable holding a list in one string, or the lines a substitution printed."""
     if at >= len(words) or words[at] not in ("for", "foreach", "select") or "in" not in words[at:]:
         return None
@@ -331,39 +362,182 @@ except Exception:
     sw = None
 
 
-def _command_at(words):
-    """Where the command's own name stands among its words as written: past a function header,
-    reserved words, assignments and the modifiers zsh runs the command behind."""
-    i = 0
-    if words[:1] == ["function"] and len(words) > 1:
-        i = 3 if words[2:3] == ["()"] else 2
-    elif words and FUNCTION_HEAD.match(words[0]):
-        i = 1
-    elif words[1:2] == ["()"]:
-        i = 2
-    past = sw.RESERVED | set(sw.ZSH_MODIFIERS) | {"(", "{"}
-    while i < len(words) and (words[i] in past or SETS.match(words[i])):
+def _array_end(words, i, start):
+    """The index just past the last word of the array whose ( stands at words[i][start]; the end
+    of words when it never closes."""
+    end = _past_parens(" ".join(words[i:]), start)
+    reached = 0
+    for j in range(i, len(words)):
+        reached += len(words[j])
+        if reached >= end:
+            return j + 1
+        reached += 1
+    return len(words)
+
+
+def _setting(words, i):
+    """(the name, the Held it is set to or None, the index of the next word) when words[i] sets a
+    variable, else None. An array's words are its elements, so they are passed over: none of them
+    is a command or an assignment."""
+    m = SETS.match(words[i])
+    if not m:
+        return None
+    if m.group(3)[:1] == "(":
+        return m.group(1), None, _array_end(words, i, m.start(3))
+    return m.group(1), (None if m.group(2) else held(m.group(3))), i + 1
+
+
+def _front(words, header=False):
+    """What stands in front of the command's own name among its words as written: (where the name
+    stands, a (name, Held or None) for each variable set there, a True for each function body
+    opened there and a False for each other brace, how many braces close there, whether a function
+    header ends the words with the brace of its body still to come). header says the command
+    before ended that way."""
+    i, closed = 0, 0
+    while words[i:i + 1] == ["}"]:
+        i, closed = i + 1, closed + 1
+    opened = []
+    if words[i:i + 1] == ["function"] and len(words) > i + 1:
+        header = not words[i + 1].endswith("{")
+        i += 2
+        if header and words[i:i + 1] == ["()"]:
+            i += 1
+        elif not header:
+            opened.append(True)
+    elif i < len(words) and FUNCTION_HEAD.match(words[i]):
+        header = not words[i].endswith("{")
+        if not header:
+            opened.append(True)
         i += 1
-    return i
+    elif words[i + 1:i + 2] == ["()"]:
+        header = True
+        i += 2
+    past = sw.RESERVED | set(sw.ZSH_MODIFIERS) | {"("}
+    sets = []
+    while i < len(words):
+        found = _setting(words, i)
+        if words[i] == "{":
+            opened.append(header)
+        elif found:
+            sets.append(found[:2])
+            header = False
+            i = found[2]
+            continue
+        elif words[i] not in past:
+            break
+        header = False
+        i += 1
+    return i, sets, opened, closed, header and i >= len(words)
 
 
-def _note(words, at, table):
-    """Record in table what this command's words set each variable to."""
-    head = words[at] if at < len(words) else ""
-    setting = words[:at] + (words[at + 1:] if head in DECLARERS else [])
-    for word in setting:
-        m = SETS.match(word)
-        if m:
-            got = None if m.group(2) else held(m.group(3))
-            if got:
-                table[m.group(1)] = got
-            else:
-                table.pop(m.group(1), None)
-    if head in STORERS:
-        for word in words[at + 1:]:
-            if word == "in":
-                break
-            table.pop(word.split("?", 1)[0], None)
+class Shell:
+    """One shell of the call as its commands are read in order: what each variable was last set to
+    (table), and the braces still open."""
+
+    def __init__(self, table=None, blind=False):
+        self.table = dict(table or {})
+        # One entry for each brace still open: None for a group, and for a function's body the
+        # table as it stood in front of the body with the names the body sets for good.
+        self.open = []
+        self.header = False
+        # blind says the commands may hold a subshell's among them with nothing to tell which, so
+        # a name set a second time may have been set in a subshell that has ended since.
+        self.blind = blind
+        self.names = set()
+
+    def enter(self, words):
+        """(where the command's name stands, what its words in front set), with the braces those
+        words close and open taken in."""
+        at, sets, opened, closed, self.header = _front(words, self.header)
+        for _ in range(min(closed, len(self.open))):
+            body = self.open.pop()
+            if body:
+                # The body runs where the function is called, which the text does not place, so
+                # a name it sets for good is not known from here on. Its locals end with it.
+                self.table = body[0]
+                for name in body[1]:
+                    self.table.pop(name, None)
+        for body in opened:
+            self.open.append((dict(self.table), set()) if body else None)
+        return at, sets
+
+    def _set(self, name, got, local=False):
+        if self.blind and name in self.names:
+            got = None
+        self.names.add(name)
+        if got:
+            self.table[name] = got
+        else:
+            self.table.pop(name, None)
+        if not local:
+            for body in self.open:
+                if body:
+                    body[1].add(name)
+
+    def note(self, words, at, sets):
+        """Record what this command sets each variable to."""
+        head = words[at] if at < len(words) else ""
+        rest = words[at + 1:]
+        if head in DECLARERS:
+            local = any(self.open) and head not in LASTING and not any(GLOBAL_OPTION.match(w) for w in rest)
+            i = 0
+            while i < len(rest):
+                found = _setting(rest, i)
+                if found:
+                    self._set(found[0], found[1], local)
+                    i = found[2]
+                    continue
+                # A local declared with no value starts empty.
+                if local and re.fullmatch(NAME, rest[i]):
+                    self._set(rest[i], None, True)
+                i += 1
+        elif not head:
+            for name, got in sets:
+                self._set(name, got)
+        # Otherwise the words in front set their variables for that one command, and zsh puts
+        # back what they held when it ends.
+        if head in STORERS:
+            for word in rest:
+                if word == "in":
+                    break
+                self._set(word.split("?", 1)[0], None)
+        if head == "printf" and "-v" in rest[:-1]:
+            self._set(rest[rest.index("-v") + 1], None)
+
+
+class Shells:
+    """The shells that run the commands of one text: its own, and one for each subshell and each
+    substitution written in it, which starts from what the shell around it knew and hands nothing
+    back. Without the text (a script handed over by a heredoc or a pipe) every command is read as
+    the one shell's, and blind says whether a subshell's may be among them."""
+
+    def __init__(self, text=None, blind=False):
+        self.cut, self.next = [], 0
+        if text is not None:
+            blind = False
+        # A subshell and a substitution each need a ( in the text.
+        if text and "(" in text:
+            parts = []
+            try:
+                cut = sw.commands(text, parts=parts)
+            except Exception:
+                cut = []
+            self.cut = [(t, p["scope"]) for (_, t), p in zip(cut, parts)]
+            blind = not self.cut
+        self.known = {0: Shell(blind=blind)}
+        self.scope = (0,)
+
+    def of(self, text):
+        """The Shell that runs the command with this text, the commands asked about in the order
+        the reader gives them. A command the reader made from another (a word in braces written
+        out) is not among the text's own, and runs where the one before it did."""
+        if self.next < len(self.cut) and self.cut[self.next][0] == text:
+            self.scope = self.cut[self.next][1]
+            self.next += 1
+        for outer, inner in zip(self.scope, self.scope[1:]):
+            if inner not in self.known:
+                self.known[inner] = Shell(self.known[outer].table)
+        return self.known[self.scope[-1]]
 
 
 def shell_of(wrapper):
@@ -373,30 +547,40 @@ def shell_of(wrapper):
     return head if head in sw.SHELLS else None
 
 
+def _handed(text):
+    """The string a wrapper command hands its shell, or None when it hands none as a string."""
+    try:
+        found = sw.wrapped(sw.command_rest(text)[0])
+    except Exception:
+        return None
+    return found[1] if found else None
+
+
 def refusal(command, shell=None):
     """(the rule's name, the sentence) for the first command of the call a rule refuses, else None."""
     if SPLITS.search(command):
         return None
-    # shells[d] is the shell running the commands d wrappers deep, and tables[d] what each variable
-    # was last set to there; the Bash tool's own comes first.
-    shells = [shell or os.path.basename(os.environ.get("SHELL", "")) or "zsh"]
-    tables = [{}]
+    # names[d] is the shell running the commands d wrappers deep, and homes[d] the Shells of the
+    # text they are written in; the Bash tool's own comes first.
+    names = [shell or os.path.basename(os.environ.get("SHELL", "")) or "zsh"]
+    homes = [Shells(command)]
     for _, text, wrapper, _, depth in sw.every_command(command):
-        del shells[depth + 1:]
-        del tables[depth + 1:]
-        here = shells[depth] if depth < len(shells) else None
-        table = tables[depth] if depth < len(tables) else {}
-        if here == "zsh":
-            words, reads = reading(text)
-            at = _command_at(words)
+        del names[depth + 1:]
+        del homes[depth + 1:]
+        if depth < len(names) and names[depth] == "zsh":
+            home = homes[depth].of(text)
+            words = words_of(text)
+            at, sets = home.enter(words)
             for name, rule in RULES:
-                said = rule(words, at, text, reads, table)
+                said = rule(words, at, home.table)
+                # A reading the shared reader does not vouch for may have cut the command where
+                # no shell does, so nothing is refused on it.
                 if said:
-                    return name, said
-            _note(words, at, table)
+                    return None if sw.read_crudely(command) else (name, said)
+            home.note(words, at, sets)
         if wrapper and wrapper not in ("direct", "source"):
-            shells.append(shell_of(wrapper))
-            tables.append({})
+            names.append(shell_of(wrapper))
+            homes.append(Shells(_handed(text), "(" in command) if names[-1] == "zsh" else Shells())
     return None
 
 

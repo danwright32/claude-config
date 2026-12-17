@@ -165,6 +165,39 @@ allowed "bash -c, where the variable is split" "bash -c 'G=\"git -C /x/y\"; \$G 
 allowed "sh -c" "sh -c 'G=\"git -C /x/y\"; \$G status'"
 allowed "the variable is never run" 'G="git -C /x/y"; echo "$G status"'
 
+# What a variable was set to is kept only as far as zsh keeps it (each measured with zsh 5.9): a
+# function's local ends with the function, a subshell's and a substitution's assignments end with
+# them, and one written in front of a command lasts for that command alone.
+allowed "a function's local ends with the function" 'G=git; f() { local G="echo hello world"; print -r -- $G; }; f; $G status'
+allowed "a function's local, the brace against the name" 'G=git; f(){ local G="echo hello world"; print -r -- $G; }; f; $G status'
+allowed "a function's local, written with the word function" 'G=git; function f { local G="echo hello world"; print -r -- $G; }; f; $G status'
+allowed "a function's local, the body on lines of its own" $'G=git\nf()\n{\n  local G="echo hello world"\n  print -r -- $G\n}\nf\n$G status'
+allowed "a name a function may have set again is not judged after it" 'G="git -C /x/y"; fix() { G=git; }; fix; $G status'
+allowed "a subshell's assignment ends with the subshell" 'G=git; (G="echo a b"; print $G); $G status'
+allowed "a substitution's assignment ends with the substitution" 'G=git; x=$(G="echo a b"; print $G); $G status'
+allowed "a subshell's assignment in zsh -c ends with the subshell" "zsh -c 'G=git; (G=\"echo a b\"; print \$G); \$G status'"
+# A script handed to zsh by a heredoc or a pipe reaches the judge as commands without their text,
+# so which of them a subshell ran is not known: a name set twice there is not judged.
+allowed "a subshell's assignment in a script handed to zsh by a heredoc" $'zsh <<\'EOF\'\nG=git; (G="echo a b"; print $G); $G status\nEOF'
+allowed "a subshell's assignment in a script handed to zsh by a pipe" "echo 'G=git; (G=\"echo a b\"; print \$G); \$G status' | zsh"
+refused "control: set once and run in a subshell, in a script handed to zsh by a heredoc" $'zsh <<\'EOF\'\nG="git -C /x/y"\n(cd /x; $G status)\nEOF' '"${G[@]}"'
+refused "control: set twice and run, in a script handed to zsh by a heredoc that holds no subshell" $'zsh <<\'EOF\'\nG=git\nG="git -C /x/y"\n$G status\nEOF' '"${G[@]}"'
+allowed "set in front of a command, for that command alone" 'G=git; G="git -C /x/y" ./run.sh; $G status'
+allowed "stored again by printf -v" 'G="git -C /x/y"; printf -v G %s git; $G status'
+allowed "an array assignment runs nothing" 'G="git -C /x/y"; ARGS=( $G more ); print -l $ARGS'
+allowed "an array assignment over several lines runs nothing" $'G="git -C /x/y"\nARGS=(\n  $G\n  more\n)\nprint -l $ARGS'
+allowed "a word of an array that reads like an assignment sets nothing" 'G=git; ENVS=( G="git -C /x/y" H=1 ); $G status'
+refused "set by local and run in the same function, the brace against the name" 'f(){ local G="git -C /x/y"; $G status; }; f' '"${G[@]}"'
+refused "set in a function without local and run in it" 'f() { G="git -C /x/y"; $G status; }; f' '"${G[@]}"'
+refused "set and run in one subshell" '( G="git -C /x/y"; $G status )' '"${G[@]}"'
+refused "set and run in one substitution" 'x=$(G="git -C /x/y"; $G status)' '"${G[@]}"'
+refused "run after a function that has a local of another name" 'G="git -C /x/y"; f() { local H=1; echo $H; }; f; $G status' '"${G[@]}"'
+refused "run after a function whose local has the same name" 'G="git -C /x/y"; f() { local G=ls; $G; }; f; $G status' '"${G[@]}"'
+refused "run after a subshell that leaves it alone" 'G="git -C /x/y"; (cd /x; ls); $G status' '"${G[@]}"'
+refused "run after a subshell that set it again" 'G="git -C /x/y"; (G=git; $G status); $G status' '"${G[@]}"'
+refused "run after a command with another name set in front" 'G="git -C /x/y"; LANG=C sort f.txt; $G status' '"${G[@]}"'
+refused "run after an array assignment" 'G="git -C /x/y"; A=(a b); $G status' '"${G[@]}"'
+
 # 5. Flags, or file names, kept in one string and handed over as one argument.
 refused "two short flags" 'O="-n -e"; grep $O pattern file.txt' '"${O[@]}"'
 refused "a long flag and its value" 'R="--repo acme/shop"; gh issue list $R' '"${R[@]}"'
@@ -192,6 +225,33 @@ allowed "one file" 'F="src/a.ts"; wc -l $F'
 allowed "a sentence that names files" 'F="notes on a.ts b.ts"; wc -c $F'
 allowed "versions, not files" 'V="1.2 1.3"; tool check $V'
 
+# A variable standing where the command reads one value is that value, whatever it holds (each
+# measured with zsh 5.9): an option's value, the word after --, a here string, a redirection's
+# target, a search pattern.
+allowed "a message that starts like a flag, after -m" 'MSG="--amend is refused here"; git commit -m $MSG'
+allowed "a message after -am" 'MSG="--amend is refused here"; git commit -am $MSG'
+allowed "a title that starts like a flag, after --title" 'T="--force flags are refused"; gh issue create --title $T --body x'
+allowed "a pattern that starts like a flag, after --" 'PAT="--repo a/b"; grep -rn -- $PAT .'
+allowed "a pattern that starts like a flag, after -e" 'PAT="--repo a/b"; grep -rn -e $PAT .'
+allowed "a pattern that starts like a flag, after -rne" 'PAT="--repo a/b"; grep -rne $PAT .'
+allowed "flags as a here string" 'ARGS="--foo --bar"; wc -w <<< $ARGS'
+allowed "a redirection's target that starts like a flag" 'OUT="--weird name"; echo hi > $OUT'
+allowed "the value of jq --arg" "O=\"--watch --coverage\"; jq -n --arg o \$O '\$o'"
+allowed "flags handed to ssh, which joins its words for the far shell to split" 'F="--all --oneline"; ssh host git log $F'
+allowed "a rule of dashes, which is no flag" 'HR="---- done ----"; say $HR'
+allowed "a message of file names after -qm" 'Q="a.md b.md"; git commit -qm $Q'
+allowed "file names as a here string" "F=\"a.ts b.ts\"; tr ' ' '\\n' <<< \$F"
+allowed "a dotted search pattern, the first word rg reads" 'Q="console.log error.stack"; rg -n $Q src'
+allowed "a dotted search pattern for grep" 'Q="console.log error.stack"; grep -rn $Q src'
+allowed "one element of an array" 'T="a.md b.md"; TITLES=(first $T third); print -l $TITLES'
+refused "flags after the word a long option takes" 'R="--repo acme/shop --state open"; gh issue list --limit 5 $R' '"${R[@]}"'
+refused "flags after a word that follows --" 'A="--area lanes --fast"; python3 run.py start 7 -- queue watch $A' '"${A[@]}"'
+refused "flags for git log, not through ssh" 'F="--all --oneline"; git log $F' '"${F[@]}"'
+refused "flags in front of a redirection" 'R="--repo acme/shop --state open"; gh issue list $R > out.txt' '"${R[@]}"'
+refused "file names after --" 'F="src/a.ts src/b.ts"; git log --oneline -- $F' '"${F[@]}"'
+refused "file names for grep, after its pattern" 'F="src/a.ts src/b.ts"; grep -n word $F' '"${F[@]}"'
+refused "file names in front of a redirection" 'F="src/a.ts src/b.ts"; wc -l $F > out.txt' '"${F[@]}"'
+
 # 6. A loop over a list kept in one string, or over the lines a substitution printed.
 refused "words written out in a string" 'L="a b c"; for x in $L; do echo "$x"; done' '${=L}'
 refused "a substitution in quotes" 'A="$(git ls-files)"; for f in $A; do wc -l "$f"; done' '${(f)A}'
@@ -209,6 +269,11 @@ allowed "split by word where it is read" 'L="a b c"; for x in ${=L}; do echo "$x
 allowed "quoted, one pass in every shell" 'A=$(ls src); for f in "$A"; do echo "$f"; done'
 allowed "words written in the loop" 'for x in a b c; do echo "$x"; done'
 allowed "a loop in bash -c" "bash -c 'A=\$(ls src); for f in \$A; do echo \$f; done'"
+allowed "one value by construction, the current branch" 'B=$(git branch --show-current); for b in $B main; do echo $b; done'
+allowed "a list set in front of a command, for that command alone" 'L=git; L="a b c" ./run.sh; for x in $L; do echo $x; done'
+# The text cannot tell a substitution that prints one line from one that prints many, so this is
+# refused on the day it prints one too, and the form the refusal names is right on both days.
+refused "a substitution that may print many lines, beside a written word" 'ID=$(jq -r .id rows.jsonl); for x in $ID other; do echo $x; done' '${(f)ID}'
 
 # 7. Another shell, another tool.
 out="$(payload 'G="git -C /x/y"; $G status' | SHELL=/bin/bash bash "$HOOK" 2>&1)"; rc=$?
@@ -228,6 +293,13 @@ print(sum(1 for m in d["hooks"].get("PreToolUse", []) if m.get("matcher") == "Ba
           for h in m["hooks"] if h.get("command", "").endswith("/hooks/check-zsh-words.sh")
           and h.get("onFailure") == "block"))' "${SETTINGS:-/dev/null}")"
 check_eq "#5334 registered once as a PreToolUse hook on Bash, blocking on failure" "1" "$wired"
+
+# A command the shared reader could only cut crudely, or that hands a shell commands made as it
+# runs, is not refused on that reading. The control is the same command without the part the
+# reader cannot vouch for.
+allowed "a quote that never closes, so the reader cuts crudely" 'G="git -C /x/y"; $G status; echo "never closed'
+allowed "a shell handed commands made as the line runs" 'G="git -C /x/y"; $G status; cat cmds.txt | bash'
+refused "control: the same command, read in full" 'G="git -C /x/y"; $G status; cat cmds.txt' '"${G[@]}"'
 
 # 8. With the reader missing the command cannot be read word by word. A command whose text runs a
 # variable beside a quoted string of several words is refused as not judged; a command without that

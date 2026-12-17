@@ -11802,16 +11802,25 @@ before it runs.
   The form it names is an array, `G=(git -C dir); "${G[@]}" show`. It reads only the text of the
   call, and beyond that asks only whether a word names a program on PATH. A command in bash, sh or
   another shell passes, and so does one that turns splitting on (`setopt shwordsplit`, `emulate sh`,
-  `${=G}`) and anything handed to `eval`. A command its judge cannot read word by word is refused
-  only when a crude reading of the text finds both halves, a variable first in a command and a
-  string of several words set to a name. A new reading is a new function and a new row, with a
-  command a session really ran in `hooks/check-zsh-words-fixtures/refused.jsonl` under the row's
-  name; `passed.jsonl` beside it holds real commands that must never be refused.
+  `${=G}`) and anything handed to `eval`. A variable standing where the command reads one value
+  passes whatever it holds: an option's value (`git commit -m $MSG`), the word after `--`, a here
+  string, a redirection's target, a search pattern, an element of an array. What a variable was set
+  to is kept only as far as zsh keeps it: a function's `local` ends with the function, a subshell's
+  and a substitution's assignments end with them, and one written in front of a command lasts for
+  that command alone. A command the shared reader could only cut crudely, or that hands a shell
+  commands made as it runs, is not refused on that reading. With python3, the judge or the reader
+  missing, a command is refused only when a crude reading of the text finds both halves, a variable
+  first in a command and a string of several words set to a name. A new reading is a new function
+  and a new row, with a command a session really ran in
+  `hooks/check-zsh-words-fixtures/refused.jsonl` under the row's name; `passed.jsonl` beside it
+  holds real commands that must never be refused.
 - **What it does not refuse.** A list from a substitution passed as an argument
   (`F=$(git ls-files | grep x); grep -n word $F`): of 100 such calls in the month measured, most
-  were the correct form for finding one file, and the text cannot tell the two apart. And a zsh
-  modifier after a variable (`$B:path`, where zsh reads `:p` as a modifier), which is a separate
-  item.
+  were the correct form for finding one file, and the text cannot tell the two apart. An array
+  built from such a string (`ARGS=( $G more )`), which runs nothing and holds one element where
+  several were meant. Flags standing right after another long option (`gh pr list --draft $R`),
+  which read as that option's value. And a zsh modifier after a variable (`$B:path`, where zsh
+  reads `:p` as a modifier), which is a separate item.
 - **The re-test**, `hooks/dated-corrections-retest.py`, run by hand. It counts, by model, the
   mistake each dated correction in the global `CLAUDE.md` names, over the Bash calls in this Mac's
   session transcripts of the last 30 days, and prints four lists: no longer showing up (a candidate

@@ -14,9 +14,10 @@
 # one reading every gate shares. The judge's table of rules names each reading it refuses, and its
 # header says what passes: a variable holding one word, an array run as "${G[@]}", a value split on
 # purpose (${=L}, ${(f)A}, eval, setopt shwordsplit, emulate sh), a sentence or a path with a space
-# handed over as one argument, one short flag with its value, and everything in bash -c, sh -c or a
-# session whose shell is not zsh. A refusal says what zsh does, names the variable and writes out
-# the form to use, so there is no override: the fix is to write that form.
+# handed over as one argument, one short flag with its value, a variable standing where the command
+# reads one value (an option's value, the word after --, a here string), and everything in bash -c,
+# sh -c or a session whose shell is not zsh. A refusal says what zsh does, names the variable and
+# writes out the form to use, so there is no override: the fix is to write that form.
 #
 # A loop over what a substitution printed is refused even when the substitution happens to print
 # one line, since the gate reads the command and not the value.
@@ -24,9 +25,10 @@
 # When it cannot read the command word by word (no python3, the judge or lib/shell-words.py
 # missing, a payload nothing can parse or read as a call), it refuses only a command whose text
 # runs a variable beside a quoted string of several words, saying it could not be read; everything
-# else passes. A line the shared reader cannot vouch for passes too: these readings fail loudly
-# more often than not, so an unread line costs a retry, where refusing it would cost every command
-# the reader is unsure of.
+# else passes. A command the shared reader could only cut crudely, or that hands a shell commands
+# made as it runs, passes too: the judge asks the reader before it refuses, since a refusal made on
+# such a cut could name a command no shell would run. These readings fail loudly more often than
+# not, so an unread line costs a retry.
 
 # Bash builtins only up to the python call: with python3 missing, PATH may hold nothing else.
 IFS= read -r -d '' payload
