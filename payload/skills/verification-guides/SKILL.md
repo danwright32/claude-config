@@ -259,8 +259,9 @@ not be written or read. The receipt records it as `egress.ledger`: `drive_beats`
 they came `from`, `failure`) and `failure`.
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
-line for every TCP connect and every UDP connect a process makes off this machine, whoever signed
-the program: it names the process, its pid, both ports and the interface, and no address, and a
+line for the TCP connects and UDP connects a process makes off this machine through a socket,
+whoever signed the program, but not for a request made through NSURLSession, which left no line
+when measured (#5274): a line names the process, its pid, both ports and the interface, and no address, and a
 second line when the connection closes carries the bytes sent. The kernel writes at most 1,000
 lines a minute for each protocol, for the whole Mac, and counts the ones it skips. The monitor
 ties a line to the run by its pid: serve, anything in serve's process group and their descendants,
@@ -291,17 +292,62 @@ other run on the Mac, whose log shows them too. Two rules follow.
   nor ruled out, and one such line is enough. One skipped line is enough too: a skipped line is
   never read as nothing having happened.
 
+That second rule also needs a reading taken by hand (#5274). The test connections come one a
+second, so a stream that lost lines only when many came at once would show every one of them, and
+no run can show of itself that it does not. The measuring command,
+[scripts/kernel_log_measure.py](scripts/kernel_log_measure.py), fires 10 bursts of 25 connections
+of the reader's own kind while the Mac is loaded (it starts itself in the Mac's one load window,
+`tools/load-window.sh`, which only a checkout has: that of the checkout the command is run from
+or of the one `--record` names, and the installed copy given neither measures nothing) and
+counts the ones whose line reached the stream. Each result is a record in [kernel-log-readings.json](kernel-log-readings.json), under a
+name somebody chose for the Mac that took it, with the macOS version, the date, the cores, the
+load it ran under and the counts. A reading is matched by its macOS version alone: one reading
+covers every Mac on that macOS version, whichever Mac took it, and a new macOS version needs a
+fresh reading before the log can stand in there. The log stands in only on a macOS version that
+has a reading which lost no line and none which lost one or whose stream said it lost messages.
+A record that says it lost none is believed only when its own counts say so too: all 250
+connections fired and logged within the 5 seconds the monitor waits at the end of a run, no line
+skipped by the kernel, no loss said by the stream, and every busy loop and process launching loop
+of the load window (its loops alone, never its helpers) running before the bursts and after. The
+load is at least what the command asks for by itself, a busy loop for every core of the Mac that
+took the reading and a launching loop for every two: a record taken under less was not taken under
+load and is not believed, and the command refuses to start with less. A
+reading that fired only some, that saw the kernel skip lines, or whose lines came late has a
+verdict of its own, shows nothing either way and is not recorded. With no reading of that exact
+version, with one that measured nothing, with a readings file that cannot be read, or with a
+reading that came back as nothing, a run that lost sandbox reports is `unmeasured` and its reason
+names the command. So take one after every macOS update, from any Mac on the new version:
+
+    python3 ~/.claude/skills/verification-guides/scripts/kernel_log_measure.py --label <a name for this Mac> --record <a checkout of the claude-config repository>
+
+`--record` writes the reading into that checkout's copy of the readings file, for a pull request:
+nothing reads it until that is merged. It refuses the installed copy under `~/.claude`, which the
+sync would send up with nobody having read it. The command prints a verdict for each of its two
+questions and exits 0 only when no line was lost and a request through NSURLSession leaves a line
+(its header lists every verdict and exit). A reading that found lines missing or a stream that
+lost messages is never written over by a later one that found none: whoever decides it no longer
+holds removes it from the file by hand. The readings file holds what each reading found.
+
 Nothing else is made up for by that log: a beat program that could not be made or ended badly, a
 test connection beside a drive call that could not be made, a drive call with none after it, a
 ledger that could not be written or read, an end canary that never arrived whole, or a reader
 that stopped on an error is `unmeasured` whatever the log shows. What the log cannot show,
-stated: it has TCP connects and UDP connects only, so a UDP datagram sent with no connect
-(`sendto`), or a packet of any other kind, is recorded only by a sandbox report, and one whose
-report was withheld is seen by nobody; a run can read `clean` beside it. It was measured on
+stated: it has TCP connects and UDP connects by a socket only, so a UDP datagram sent with no
+connect (`sendto`), or a packet of any other kind, is recorded only by a sandbox report, and one
+whose report was withheld is seen by nobody; a run can read `clean` beside it. The same holds for
+a request made through NSURLSession, Apple's own HTTP client, to a host off this machine: the
+measuring command's second question found that an `nscurl` request to 192.0.2.1 left no line on
+macOS 27.2, and no socket for `lsof` to read, where a plain connect to the same address left a
+line and the same request to this Mac's own address left one. Nothing in a run tells the monitor
+whether serve made such a request, so where the log stood in, the reason says what the reading
+found of NSURLSession, and a served app that uses it can read `clean` beside a request nobody
+saw. The log was measured on
 macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network. IPv6 through
 a gateway could not be measured there, so on a Mac that has a route for IPv6 beyond its own
 network the log stands in for nothing. The receipt records it as `egress.kernel`: `state`
-(`measured` or `unmeasured`) and `why`, `stood_in`, `lines`, `others`, `this_machine`, `failed`,
+(`measured` or `unmeasured`) and `why`, `stood_in`, `reading` (the `macos` version, the `readings`
+of it, `gap` saying why they let the log stand in for nothing, or null, and what they found of
+`nsurlsession`), `lines`, `others`, `this_machine`, `failed`,
 `unparsed`, `skipped` for each protocol, `test_connections` (`made`, `logged`), the first 20
 `unreported` (process, pid, port, protocol, `family`, interface, addresses, those `outside` the
 allowed hosts, `name_error` saying why an address could not be read, and the bytes and packets
@@ -312,7 +358,8 @@ out, which the test connection beside a drive call is until it has said its pid.
 sorts every line again at the end.
 
 So on a Mac that withholds reports this check can be relied on for a clean reading only where
-the kernel's connection log was whole for the run. Where it was not, the run is `unmeasured`,
+the kernel's connection log was whole for the run, on a macOS version whose reading lost no line.
+Where it was not, the run is `unmeasured`,
 and in `block` mode a pull request that needs an area's run cannot merge on that receipt. A
 monitor that refuses every host the project has not allowed, instead of watching for them, is
 not built (#3576). A Mac that reports everything reads as before, but for what the kernel's log
