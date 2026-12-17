@@ -96,7 +96,7 @@ sync_one() {  # $1 = directory, $2 = repo flag or empty, $3 = pr number or empty
   # (mt_merge_each, claude-config#5151). `cd ""` succeeds and stays put, so it would be synced as
   # a merge in the session's repository, whichever repository it ran in.
   if [ -z "$1" ]; then
-    say "a merge in this command ran behind a cd that could not be read (a folder that is a variable or a substitution, or was not there when the command was read) and named no repository, so which repository it merged in is not known, and main was NOT merged into dev for it. If it merged into main in a repository listed in $REPOS_FILE, merge main into dev there by hand: gh api -X POST repos/<owner>/<name>/merges -f base=dev -f head=main -f commit_message='Merge main into dev'"
+    say "a merge in this command ran behind a cd that could not be read (a folder that is a variable or a substitution, or was not there when the command was read) and named no repository, so which repository it merged in is not known, and main was NOT merged into dev for it. If it merged into main in a repository listed in $REPOS_FILE, merge main into dev there by hand, with a POST to that repository's merges endpoint (repos/<owner>/<name>/merges) giving base dev and head main."
     return 0
   fi
   cd "$1" 2>/dev/null || return 0
