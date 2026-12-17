@@ -258,8 +258,8 @@ fi
 
 MUTANT="$WORK/mutant"
 mkdir -p "$MUTANT"
-cp "$DIR/read-only-query-allow.sh" "$DIR/db-write-ask.sh" "$DIR/connector-change-ask.sh" "$MUTANT/"
-cp -R "$DIR/lib" "$MUTANT/lib"
+cp -L "$DIR/read-only-query-allow.sh" "$DIR/db-write-ask.sh" "$DIR/connector-change-ask.sh" "$MUTANT/"
+cp -RL "$DIR/lib" "$MUTANT/lib"
 sed "s/\"$SNOW\"/\"mcp__claude_ai_Snowflake__no_such_tool\"/" "$DIR/lib/sql-read-only.py" > "$MUTANT/lib/sql-read-only.py"
 if grep -q "\"$SNOW\"" "$MUTANT/lib/sql-read-only.py" || ! grep -q 'mcp__claude_ai_Snowflake__no_such_tool' "$MUTANT/lib/sql-read-only.py"; then
   check "the scratch predicate no longer knows the Snowflake tool" "the edit matched nothing, so the case below proves nothing"
