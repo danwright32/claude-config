@@ -5,7 +5,7 @@
 # push`, `"g"it push` and `gh pr 'mer'ge 7` all run a command whose words their text does not
 # hold. The shared reader writes a pair out and gives a quoted word plain, so a hook that leaves
 # on a text holding none of its words reads on when the text holds either. Source it; it defines
-# two functions and the patterns behind them, and it is the one home of all of them.
+# the functions below and the patterns behind them, and it is the one home of all of them.
 #
 #   bp_holds_pair TEXT [command]
 #       exit 0 when the text, a hook payload or a command, holds a pair of the kind the shared
@@ -13,13 +13,15 @@
 #       neither. A byte that is not UTF-8 hides nothing, whatever locale the hook runs in.
 #   bp_holds_split TEXT [command]
 #       exit 0 when a word of the text is cut by quoting the shells remove: a quoted piece
-#       standing against a letter, a dash or a backslash of the same word (`"g"it`, `g''it`,
-#       `--'force'`, `"gi"\t`), a backslash in front of a letter inside a word (`g\it`), or a
-#       backslash and a line break inside a word. A dollar quote (`$'git'`) is none: the
-#       reader leaves it as typed. With `command` the text is a command as the
-#       shell gets it. Without, a text that opens as a JSON object and holds a key beginning
-#       "tool_, as every hook payload does, is a payload, where a command's backslash is written
-#       twice and its double quote behind a backslash; any other text is read as a command.
+#       standing against a letter, a digit, a dash or a backslash of the same word (`"g"it`,
+#       `g''it`, `--'force'`, `"gi"\t`) or against a quote that opens its next piece
+#       (`"g"'it'`), a backslash in front of a letter or a digit inside a word (`g\it`,
+#       `sqlite\3`), a backslash and a line break inside a word, or a dollar quote that can
+#       hold a word's characters (`$'git'`, `$'g\x69t'`). With `command` the text is a command
+#       as the shell gets it. Without, a text that opens as a JSON object and holds a key
+#       beginning "tool_, as every hook payload does, is a payload, where a command's backslash
+#       is written twice and its double quote behind a backslash; any other text is read as a
+#       command.
 #
 # Every pair the reader writes out is a {, a comma and a } with no blank, quote or brace between
 # them, so that is the pair looked for, whatever program the text names: braces can make the
@@ -30,10 +32,12 @@
 # A word cut by quoting is looked for by shape, with no word named, since every hook looks for
 # words of its own. What it does not say yes to: a quoted piece holding anything a name, a
 # subcommand or a flag is not written with, a word quoted whole (`"git" push`, whose text holds
-# the word), and a lone apostrophe inside a word (`don't`). A payload's line break (a backslash
-# and n) is not a backslash in front of a letter. A command that opens with a brace and a quote and
-# holds "tool_ is read as a payload, and is then asked for every form but a single backslash in
-# front of b, f, n, r, t or u; a caller that knows its text is a command says so.
+# the word), a backslash in front of a whole word (`\git push`, whose text holds the word too),
+# a lone apostrophe inside a word (`don't`), and a dollar quote that opens with an escape for no
+# letter or digit (`$'\t'`). A payload's line break (a backslash and n) is not a backslash in
+# front of a letter. A command that opens with a brace and a quote and holds "tool_ is read as a
+# payload, and is then asked for every form but a single backslash in front of b, f, n, r, t or
+# u; a caller that knows its text is a command says so.
 #
 # It is a cheap filter, never an answer. A hook loads this file by one line, which asks whether
 # the function is there once the file has loaded: a copy cut short above its code loads cleanly
@@ -53,40 +57,48 @@
 BP_PAIR='\{[^[:space:]"'"'"'{}]*,[^[:space:]"'"'"'{}]*\}'
 # A word cut by quoting. Each pattern is made of the same parts: a quoted piece holds only what
 # a program's name, a subcommand or a flag is written with (a JSON body, a list or a sentence in
-# quotes cuts no word), and it counts where a letter or a dash of the same word stands in front
-# of it, or a letter, a dash or a backslash behind it. A backslash counts in front of a letter
-# with a word's character before it and the word going on or ending after it, which leaves out
-# a format's or a pattern's escape that a quote follows (`'%s\n'`). A range is its bytes under
-# LC_ALL=C, which bp_holds_split sets.
+# quotes cuts no word), and it counts where a letter, a digit or a dash of the same word stands
+# in front of it, where one of those or a backslash stands behind it, or where a quote behind it
+# opens a piece that begins with one. A backslash counts in front of a letter, a digit or a
+# dash with a word's character before it and the word going on or ending after it, which leaves
+# out a format's or a pattern's escape that a quote follows (`'%s\n'`). A dollar quote counts where it is empty or opens with a character a word is
+# written with, or with an escape that can stand for one (`\x`, `\u`, `\U` or a digit). A range
+# is its bytes under LC_ALL=C, which bp_holds_split sets.
 BP__SQ="'"
 BP__DQ='"'
 BP__BS='\\'
 BP__NL=$'\n'
 BP__IN='[A-Za-z0-9_./-]*'
-BP__L='[A-Za-z-]'
 BP__W='[A-Za-z0-9_-]'
+BP__DOLLAR="[\$]'([A-Za-z0-9_./:@%+,'-]|${BP__BS}+[xuU0-7])"
 # In a command as the shell gets it.
-BP__BEHIND='[A-Za-z\\-]'
-BP__GOES_ON='([A-Za-z0-9_\\;&|()<>-]|[[:space:]]|$)'
-BP_SPLIT_COMMAND="${BP__SQ}${BP__IN}${BP__SQ}${BP__BEHIND}|${BP__L}${BP__SQ}${BP__IN}${BP__SQ}"
-BP_SPLIT_COMMAND+="|${BP__DQ}${BP__IN}${BP__DQ}${BP__BEHIND}|${BP__L}${BP__DQ}${BP__IN}${BP__DQ}"
-BP_SPLIT_COMMAND+="|${BP__W}${BP__BS}${BP__L}${BP__GOES_ON}"
+BP__BEHIND='[A-Za-z0-9_\\-]'
+BP__GOES_ON='([A-Za-z0-9_\;&|()<>-]|[[:space:]]|$)'
+BP_SPLIT_COMMAND="${BP__SQ}${BP__IN}${BP__SQ}${BP__BEHIND}|${BP__W}${BP__SQ}${BP__IN}${BP__SQ}"
+BP_SPLIT_COMMAND+="|${BP__DQ}${BP__IN}${BP__DQ}${BP__BEHIND}|${BP__W}${BP__DQ}${BP__IN}${BP__DQ}"
+BP_SPLIT_COMMAND+="|${BP__SQ}${BP__IN}${BP__SQ}${BP__DQ}${BP__W}|${BP__DQ}${BP__IN}${BP__DQ}${BP__SQ}${BP__W}"
+BP_SPLIT_COMMAND+="|${BP__W}${BP__BS}[A-Za-z0-9-]${BP__GOES_ON}"
 BP_SPLIT_COMMAND+="|[A-Za-z0-9_\"'-]${BP__BS}${BP__NL}[A-Za-z\"'\\\\-]"
+BP_SPLIT_COMMAND+="|${BP__DOLLAR}"
 # In a payload the command's double quote is \" (BP__PQ), its backslash is written twice
 # (BP__PBS) and its line break is a backslash and n, so what stands behind a quoted piece is a
-# letter, a dash or two backslashes, never the one backslash a line break begins with. A bare
-# double quote is the JSON's own, and no key or value stands against a letter, so the bare forms
-# are asked too, with only a word's characters inside, for a command read as a payload. So is a
-# single backslash in front of a letter no JSON escape begins with.
+# word's character or two backslashes, never the one backslash a line break begins with. A bare
+# double quote is the JSON's own, and no key or value stands against a word's character or a
+# single quote, so the bare forms are asked too, with only a word's characters inside, for a
+# command read as a payload. So is a single backslash in front of a letter no JSON escape
+# begins with, or of a digit.
 BP__PQ='\\"'
 BP__PBS='\\\\'
-BP__PBEHIND="(${BP__PBS}|${BP__L})"
+BP__PBEHIND="(${BP__PBS}|${BP__W})"
 BP__PGOES_ON="([A-Za-z0-9_;&|()<> \"-]|${BP__PBS}|${BP__BS}[nrt]|\$)"
-BP_SPLIT_PAYLOAD="${BP__SQ}${BP__IN}${BP__SQ}${BP__PBEHIND}|${BP__L}${BP__SQ}${BP__IN}${BP__SQ}"
-BP_SPLIT_PAYLOAD+="|${BP__PQ}${BP__IN}${BP__PQ}${BP__PBEHIND}|${BP__L}${BP__PQ}${BP__IN}${BP__PQ}"
-BP_SPLIT_PAYLOAD+="|${BP__DQ}${BP__W}*${BP__DQ}${BP__L}|${BP__L}${BP__DQ}${BP__W}*${BP__DQ}"
-BP_SPLIT_PAYLOAD+="|${BP__W}${BP__PBS}${BP__L}${BP__PGOES_ON}|${BP__W}${BP__BS}[ac-eg-mo-qsv-zA-Z]"
+BP_SPLIT_PAYLOAD="${BP__SQ}${BP__IN}${BP__SQ}${BP__PBEHIND}|${BP__W}${BP__SQ}${BP__IN}${BP__SQ}"
+BP_SPLIT_PAYLOAD+="|${BP__PQ}${BP__IN}${BP__PQ}${BP__PBEHIND}|${BP__W}${BP__PQ}${BP__IN}${BP__PQ}"
+BP_SPLIT_PAYLOAD+="|${BP__DQ}${BP__W}*${BP__DQ}${BP__W}|${BP__W}${BP__DQ}${BP__W}*${BP__DQ}"
+BP_SPLIT_PAYLOAD+="|${BP__SQ}${BP__IN}${BP__SQ}${BP__PQ}${BP__W}|${BP__PQ}${BP__IN}${BP__PQ}${BP__SQ}${BP__W}"
+BP_SPLIT_PAYLOAD+="|${BP__SQ}${BP__IN}${BP__SQ}${BP__DQ}${BP__W}|${BP__DQ}${BP__W}*${BP__DQ}${BP__SQ}${BP__W}"
+BP_SPLIT_PAYLOAD+="|${BP__W}${BP__PBS}[A-Za-z0-9-]${BP__PGOES_ON}|${BP__W}${BP__BS}[ac-eg-mo-qsv-zA-Z0-9]"
 BP_SPLIT_PAYLOAD+="|[A-Za-z0-9_\"'-]${BP__PBS}${BP__BS}n[A-Za-z\"'\\\\-]"
+BP_SPLIT_PAYLOAD+="|${BP__DOLLAR}"
 bp_holds_split() {   # $1 = a payload, or a command; $2 = command when $1 is known to be one
   local LC_ALL=C
   if [ "${2:-}" != command ] && [[ "$1" =~ ^[[:space:]]*\{[[:space:]]*\" ]]; then

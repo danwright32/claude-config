@@ -4643,10 +4643,10 @@ def _typed_parts(cut, parts, wholes):
 
 # ---- a word cut by quoting, given plain (claude-config#5179) --------------------------------------
 # The shells take a quote and a backslash out of a word before they run it, so `g\it`, `"g"it`,
-# `gi''t` and `pu'sh'` are git and push. The words reading (command_words) has always taken them
-# out, but a record's text is the command as typed, and the hooks ask that text for a word before
-# they ask the reading (`case "$seg" in *push*`): a word cut by quoting was in no such text, and
-# the push it ran was no push to them. So a line is read with each such word written plain.
+# `gi''t` and `pu'sh'` are git and push. The words reading (command_words) takes them out, but a
+# record's text is the command as typed, and the hooks ask that text for a word before they ask
+# the reading (`case "$seg" in *push*`), where a word cut by quoting is not found. So a line is
+# read with each such word written plain.
 #
 # Only a word the shells read the same either way is rewritten: every piece of it is plain text, a
 # quoted string or one escaped character, each made of nothing but what a program's name, a
@@ -4657,27 +4657,32 @@ def _typed_parts(cut, parts, wholes):
 # and `SKIP_X="1"` written plain would be the `SKIP_X=1` a gate takes for its override, which it
 # does not take the quoted one for), an element of a list an assignment holds (`NAME=(-c
 # a="b")`, which is that assignment's value and no command's word until something expands the
-# name), and the word after a heredoc's operator, whose quoting says how the body is read. A quoted string that holds anything else (a blank, a $, a glob) is passed
-# over whole, so nothing inside it is rewritten, and a comment is left as typed. One word is
-# rewritten that the shells do not read the same either way: a pattern behind `=~`, where `\.`
-# is a dot and `.` any character. It is an argument, and no caller reads a pattern.
+# name), and the word after a heredoc's operator, whose quoting says how the body is read. A
+# quoted string that holds anything else (a blank, a $, a glob) is passed over whole, so nothing
+# inside it is rewritten, and a comment is left as typed. One word is rewritten that the shells
+# do not read the same either way: a pattern behind `=~`, where `\.` is a dot and `.` any
+# character. It is an argument, and no caller reads a pattern.
 #
-# A word that holds a dollar quote (`$'git'`, `$'g\x69t'`, bash's `$"git"`) is left as typed too,
-# though the shells run it as git. Every reading takes a word that starts with a $ as it takes a
-# program held in a variable, and some gates refuse it as a program known only as it runs;
-# written plain it would get the plain command's answer in their place, and a refusal dropped is
-# a decision of its own.
+# A dollar quote (`$'git'`, `$'g\x69t'`) is a piece like the others once its escapes are decoded,
+# and the word it makes is git to the shells, so it is written plain, a word that is one dollar
+# quote whole included: a reading takes a word that starts with a $ for a program held in a
+# variable. Only what bash and zsh decode alike is decoded (ANSI_ESCAPE), and the piece counts
+# only where what it decodes to is made of a word's characters: `-t$'\t'` holds a tab and stays
+# as typed, and so does an escape the two shells read apart. bash's `$"git"` is left as typed,
+# since zsh reads it as a $ and a string.
 # The dash stands last, where a character class reads it as a dash. Anything written after it
 # would make a range of it: `,-=` takes in the ; and the <, and a word would run on past both.
 _QUOTING_CHARS = r"A-Za-z0-9_./:@%+,-"
 _QUOTING_PIECE = re.compile(r"([=" + _QUOTING_CHARS + r"]+)|'([" + _QUOTING_CHARS + r"]*)'|\"([" + _QUOTING_CHARS
-                            + r"]*)\"|\\([" + _QUOTING_CHARS + r"])|(\\\n)")
+                            + r"]*)\"|\\([" + _QUOTING_CHARS + r"])|(\\\n)|\$'((?:[^'\\]|\\.)*)'")
+_QUOTING_WORD = re.compile(r"[" + _QUOTING_CHARS + r"]*")
 # What a text must hold for any word of it to be rewritten, wherever it stands: an escaped
-# character or a joined line, or a quoted piece with another piece of its word against it. A
-# text that holds none is given back unread; one that holds it inside a quoted string is read.
+# character or a joined line, a quoted piece with another piece of its word against it, or a
+# dollar quote. A text that holds none is given back unread; one that holds it inside a quoted
+# string is read.
 _QUOTING_QUOTED = r"(?:'[" + _QUOTING_CHARS + r"]*'|\"[" + _QUOTING_CHARS + r"]*\")"
 _QUOTING_MAYBE = re.compile(r"\\[\n" + _QUOTING_CHARS + r"]|[=" + _QUOTING_CHARS + r"]" + _QUOTING_QUOTED
-                            + r"|" + _QUOTING_QUOTED + r"['\"=" + _QUOTING_CHARS + r"]")
+                            + r"|" + _QUOTING_QUOTED + r"['\"=" + _QUOTING_CHARS + r"]|\$'")
 _QUOTING_ENDS = ";|&()<>"
 _QUOTING_NEXT = re.compile(r"['\"\\]|(?:^|(?<=[\s;|&()]))#")
 _QUOTING_ASSIGNS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
@@ -4697,9 +4702,15 @@ def _quoting_plain(s, i, n):
         m = _QUOTING_PIECE.match(s, j)
         if m is None:
             break
-        plain, single, double, escaped, _ = m.groups()
+        plain, single, double, escaped, _, dollar = m.groups()
         if plain is not None:
             out.append(plain)
+        elif dollar is not None:
+            dollar = ANSI_ESCAPE.sub(_ansi_escape, dollar)
+            if _QUOTING_WORD.fullmatch(dollar) is None:
+                return None
+            kinds += 1
+            out.append(dollar)
         else:
             kinds += 1
             out.append(next((x for x in (single, double, escaped) if x is not None), ""))

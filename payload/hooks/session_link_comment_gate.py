@@ -158,7 +158,8 @@ def judge_bash(command, cwd):
     # that holds it nowhere (`env -u {X,g}h issue comment 5`).
     command = scan.written_out(command)
     # Only a command naming gh can post; a body file may hold the link the command text does not.
-    if not re.search(r"\bgh\b", command):
+    # Asked of what a quoted string holds too: the gh a shell is handed stands inside one.
+    if not scan.names_gh(command):
         return None
     try:
         found = scan.scan_gh_in_context(command, cwd, dict(os.environ), COMMENT_KINDS | CLOSE_KINDS)

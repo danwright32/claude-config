@@ -11,7 +11,8 @@
 # (the reader every gate reads a command with), and the same word on whether it said anything.
 # The hooks run with a home folder of their own, in a folder that is no repository, and with a
 # gh that reaches no network, so what is compared is how far each hook reads, never a verdict
-# that depends on a repository's state.
+# that depends on a repository's state. One section stands in a repository of its own, where
+# the merge gates answer for a push by what it can land.
 #
 # The table is held to payload/settings.hooks.json: a hook registered before a Bash call that
 # is neither in the table nor named below with why it has no row fails the suite, so the next
@@ -84,6 +85,8 @@ pr-review-push-gate.sh|main||git|push|origin main
 check-work-names-publish.sh|main||gh|pr|comment 7 --body x
 amend-force-push-gate.sh|agent||git|push|--force origin main
 no-verify-gate.sh|agent||git|commit|--no-verify -m x
+no-verify-gate.sh|agent||git|commit|-n -m x
+no-verify-gate.sh|agent||git|push|--no-verify origin feature
 env-print-gate.sh|agent||env||
 block-red-merge.sh|main||gh|pr|merge 7 --squash
 design-score-gate.sh|main||gh|pr|merge 7 --squash
@@ -115,6 +118,7 @@ check-screenshot-window.sh|main||screencapture||-x /tmp/quoted-words.png
 stacked-branch-delete-gate.sh|main||git|branch|-D feature
 temp-worktree-gate.sh|main||git|worktree|add /tmp/quoted-words-wt -b x
 db-write-ask.sh|main||psql||-c 'delete from t'
+db-write-ask.sh|main||sqlite3||a.db 'drop table t'
 check-wrapped-commands.sh|main|bash /tmp/quoted-words.sh && |git|status|
 check-zsh-builtins.sh|main||log||show --last 1m
 "
@@ -159,6 +163,16 @@ spelled() {
     empty) printf "%s''%s" "$a" "$b" ;;
     joined) printf '%s\\\n%s' "$a" "$b" ;;
     whole) printf '"%s"' "$w" ;;
+    lead) printf '\\%s' "$w" ;;
+    twokinds) printf '"%s"'"'%s'" "$a" "$b" ;;
+    kindstwo) printf "'%s'"'"%s"' "$a" "$b" ;;
+    digit)   # a backslash in front of the first digit inside the word; the word where it has none
+      a=1
+      while [ "$a" -lt "${#w}" ]; do
+        case "${w:a:1}" in [0-9]) printf '%s\\%s' "${w:0:a}" "${w:a}"; return ;; esac
+        a=$((a + 1))
+      done
+      printf '%s' "$w" ;;
     dollar) printf "\$'%s'" "$w" ;;
     coded) printf "\$'%s\\\\x%x%s'" "$a" "'${b:0:1}" "${b:1}" ;;
     escape)   # a backslash in front of the first b, f, n, r, t or u inside the word; the word where it has none
@@ -172,7 +186,8 @@ spelled() {
 }
 # answer <hook> <who> <command>: exit code, py or -- for python3 started or not, said or quiet.
 answer() { answer_at "$DIR/$1" "$2" "$3"; }
-# answer_at <the hook's path> <who> <command>: the same, of a hook in any folder.
+# answer_at <the hook's path> <who> <command>: the same, of a hook in any folder. The call is
+# made in ANSWER_CWD where that is set, and in a folder that is no repository where it is not.
 # The payload is written here, a command's backslash, double quote and line break as JSON writes
 # them, so a row costs the hook's run and no python3 of the suite's own. zsh is named as the
 # shell, since one gate refuses only what zsh would run.
@@ -182,12 +197,13 @@ answer_at() {
   text="${text//\\/\\\\}"; text="${text//\"/\\\"}"; text="${text//$'\n'/\\n}"
   [ "$2" = agent ] && agent=', "agent_id": "a1"'
   printf '{"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "%s", "tool_input": {"command": "%s"}%s}' \
-    "$TMPROOT/work" "$text" "$agent" > "$TMPROOT/payloads/p.json"
-  out="$(cd "$TMPROOT/work" && HOME="$TMPROOT/home" SHELL=/bin/zsh PATH="$TMPROOT/bin:$PATH" bash "$1" < "$TMPROOT/payloads/p.json" 2>&1)"; rc=$?
+    "${ANSWER_CWD:-$TMPROOT/work}" "$text" "$agent" > "$TMPROOT/payloads/p.json"
+  out="$(cd "${ANSWER_CWD:-$TMPROOT/work}" && HOME="$TMPROOT/home" SHELL=/bin/zsh PATH="$TMPROOT/bin:$PATH" bash "$1" < "$TMPROOT/payloads/p.json" 2>&1)"; rc=$?
   [ -e "$TMPROOT/py-started" ] && py=py
   [ -n "$out" ] && said=said
   printf '%s %s %s' "$rc" "$py" "$said"
 }
+plain_of() { printf '%s' "$1" | "$REAL_PY" "$DIR/lib/shell-words.py" plain; }   # a command as the reader writes it
 join_words() {   # the words that are not empty, a space between
   local out="" w
   for w in "$@"; do [ -n "$w" ] && out="${out:+$out }$w"; done
@@ -207,14 +223,15 @@ while IFS='|' read -r hook who front program sub rest; do
     continue
   fi
   check "control: $hook reads [$plain]" ok
-  for how in backslash double single empty joined whole; do
+  for how in backslash double single empty joined whole lead twokinds kindstwo digit dollar coded; do
+    [ "$how" = digit ] && [ "$(spelled "$program" digit)" = "$program" ] && continue
     cmd="$front$(join_words "$(spelled "$program" "$how")" "$sub" "$rest")"
     check_eq "$hook, the program spelled $how [${cmd//$'\n'/<line break>}]" "$base" "$(answer "$hook" "$who" "$cmd")"
   done
   case "$sub" in
     ""|-*) ;;
     *)
-      for how in backslash double single joined whole; do
+      for how in backslash double single joined whole lead twokinds kindstwo dollar coded; do
         cmd="$front$(join_words "$program" "$(spelled "$sub" "$how")" "$rest")"
         check_eq "$hook, the subcommand spelled $how [${cmd//$'\n'/<line break>}]" "$base" "$(answer "$hook" "$who" "$cmd")"
       done ;;
@@ -239,10 +256,45 @@ while IFS='|' read -r hook who front program sub rest; do
 done <<< "$ROWS"
 check_eq "control: rows were asked inside a command that opens as a payload does" "asked" "$([ "$as_payload" -ge 40 ] && echo asked || echo "only $as_payload")"
 
+echo "a cut flag, a cut word beside one and a cut word in a substitution a string holds are answered as the plain command is"
+# hook|who|the plain command|a spelling of it. The plain command's answer is first shown to be
+# no answer to a command naming nothing, so a row cannot pass for a gate that reads neither.
+while IFS='|' read -r hook who plain cmd; do
+  [ -n "$hook" ] || continue
+  base="$(answer "$hook" "$who" "$plain")"
+  if [ "$base" = "$(answer "$hook" "$who" "uptime")" ]; then
+    check "control: $hook reads [$plain]" "it answers [$base], as it does for a command naming nothing"
+    continue
+  fi
+  check_eq "$hook answers [$cmd] as it answers [$plain]" "$base" "$(answer "$hook" "$who" "$cmd")"
+done <<'FLAGS'
+no-verify-gate.sh|agent|git commit -n -m x|git c\ommit -\n -m x
+no-verify-gate.sh|agent|git commit -n -m x|git "c"'ommit' "-"'n' -m x
+no-verify-gate.sh|agent|git commit --no-verify -m x|git commit --no-verif\y -m x
+no-verify-gate.sh|agent|git commit --no-verify -m x|git c\ommit --no-verif\y -m x
+no-verify-gate.sh|agent|git commit --no-verify -m x|git c"om"mit "--no"'-verify' -m x
+no-verify-gate.sh|agent|git commit --no-verify -m x|git c\ommit $'--no-verify' -m x
+no-verify-gate.sh|agent|git push --no-verify origin feature|git pu\sh --n\o-verify origin feature
+no-verify-gate.sh|agent|git push --no-verify origin feature|git 'pu'"sh" \--no-verify origin feature
+amend-force-push-gate.sh|agent|git push --force origin main|git push --for\ce origin main
+amend-force-push-gate.sh|agent|git push --force origin main|git push "-"'-force' origin main
+amend-force-push-gate.sh|agent|git push --force origin main|git push '--for'"ce" origin main
+amend-force-push-gate.sh|agent|git push --force origin main|git push \--force origin main
+amend-force-push-gate.sh|agent|git push --force origin main|git push $'--force' origin main
+amend-force-push-gate.sh|agent|git push --force origin main|git push $'--f\x6frce' origin main
+amend-force-push-gate.sh|agent|git push -f origin main|git push -\f origin main
+amend-force-push-gate.sh|agent|git push -f origin main|git push "-"'f' origin main
+amend-force-push-gate.sh|agent|git commit --amend -m x|git commit --am\end -m x
+amend-force-push-gate.sh|agent|git commit --amend -m x|git commit "--"'amend' -m x
+amend-force-push-gate.sh|agent|echo "$(git push --force origin main)"|echo "$(g\it pu\sh --f\orce origin main)"
+no-verify-gate.sh|agent|echo "$(git commit -n -m x)"|echo "$(git c\ommit -\n -m x)"
+env-print-gate.sh|agent|echo "$(env)"|echo "$(e\nv)"
+FLAGS
+
 echo "a gate whose lib/brace-pair.sh is gone or cut short answers for a cut word as it does with it"
-# The gates this change gave the library's load line: each is asked a word cut by quoting from a
-# copy of the hooks with the library gone, and from one with it cut short above its code, where
-# the load line's stand in answers. A copy that could not be made is removed, so its rows fail.
+# A gate that loads the library by its line is asked a word cut by quoting from a copy of the
+# hooks with the library gone, and from one with it cut short above its code, where the load
+# line's stand in answers. A copy that could not be made is removed, so its rows fail.
 . "$DIR/lib/hooks-without.sh" || check "lib/hooks-without.sh loads" "it is missing beside this suite"
 for bp_how in gone cut; do
   hooks_without "$TMPROOT/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$TMPROOT/bp-$bp_how"
@@ -250,6 +302,8 @@ for bp_how in gone cut; do
     "$(answer amend-force-push-gate.sh agent 'git push --force origin main')" "$(answer_at "$TMPROOT/bp-$bp_how/amend-force-push-gate.sh" agent 'g\it push --force origin main')"
   check_eq "amend-force-push-gate.sh with lib/brace-pair.sh $bp_how refuses [git \"pu\"sh --force origin main]" \
     "$(answer amend-force-push-gate.sh agent 'git push --force origin main')" "$(answer_at "$TMPROOT/bp-$bp_how/amend-force-push-gate.sh" agent 'git "pu"sh --force origin main')"
+  check_eq "no-verify-gate.sh with lib/brace-pair.sh $bp_how refuses [git c\\ommit -n -m x]" \
+    "$(answer no-verify-gate.sh agent 'git commit -n -m x')" "$(answer_at "$TMPROOT/bp-$bp_how/no-verify-gate.sh" agent 'git c\ommit -n -m x')"
   check_eq "check-wrapped-commands.sh with lib/brace-pair.sh $bp_how refuses [bash /tmp/quoted-words.sh && g\\it status]" \
     "$(answer check-wrapped-commands.sh main 'bash /tmp/quoted-words.sh && git status')" "$(answer_at "$TMPROOT/bp-$bp_how/check-wrapped-commands.sh" main 'bash /tmp/quoted-words.sh && g\it status')"
   check_eq "check-wrapped-commands.sh with lib/brace-pair.sh $bp_how refuses [ba'sh' /tmp/quoted-words.sh && git status]" \
@@ -284,24 +338,139 @@ done
 alone_braced="$(answer_at "$TMPROOT/alone/pr-review-push-gate/pr-review-push-gate.sh" main 'ls src/{a,b}')"
 check_eq "control: pr-review-push-gate.sh alone still refuses a command holding a pair of braces" "2 -- said" "$alone_braced"
 
-echo "a word in a dollar quote is left as typed, so a gate that refuses it goes on refusing it"
-# `$'git'` and `$'g\x69t'` run git too. A word that starts with a $ is read by each gate as it
-# reads a program held in a variable, and some refuse it as a program known only as it runs
-# (the worktree gate here; the merge review gate and the design score gate the same way).
-# Writing it plain would swap those refusals for the plain command's answer, and what a gate
-# stops refusing is Dan's to decide, so the reader leaves such a word as typed.
+echo "a word in a dollar quote is read as the shells run it"
+# `$'git'` and `$'g\x69t'` run git, so the reader writes each plain and a gate answers it as
+# it answers the plain command. An escape is decoded only where bash and zsh read it alike, and
+# the word only where what it makes holds nothing but what a name, a flag or a path is written
+# with: a tab in a dollar quote (`sort -t$'\t'`) is an argument's value and stays as typed, and
+# so does bash's other dollar quote (`$"git"`), which zsh reads as a $ and a string. A double
+# quoted string is left as typed whole, a substitution it holds included: a gate that judges
+# what a substitution prints reads its words as typed there (`--title "$(\pwd)"` is refused by
+# the publish gate for the backslash), and a gate's reading of a command's words still finds a
+# word that a backslash or a quote cuts inside one.
+WT='worktree add /tmp/quoted-words-wt -b x'
 for how in dollar coded; do
-  cmd="$(spelled git "$how") worktree add /tmp/quoted-words-wt -b x"
-  check_eq "temp-worktree-gate.sh refuses the program spelled $how [$cmd]" "2 py said" "$(answer temp-worktree-gate.sh main "$cmd")"
-  check_eq "the reader leaves [$cmd] as typed" "$cmd" "$(printf '%s' "$cmd" | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
+  cmd="$(spelled git "$how") $WT"
+  check_eq "temp-worktree-gate.sh answers the program spelled $how [$cmd] as the plain command" \
+    "$(answer temp-worktree-gate.sh main "git $WT")" "$(answer temp-worktree-gate.sh main "$cmd")"
+  check_eq "the reader writes [$cmd] plain" "git $WT" "$(plain_of "$cmd")"
 done
-check_eq "the reader leaves a word in bash's other dollar quote as typed" '$"git" status' "$(printf '%s' '$"git" status' | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
-check_eq "the reader leaves a word a dollar quote is one piece of as typed" "g\$'i't status" "$(printf '%s' "g\$'i't status" | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
-check_eq "the reader writes a cut word plain beside one in a dollar quote, which it leaves" "git status; \$'git' status" "$(printf '%s' "g\\it status; \$'git' status" | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
+check_eq "control: temp-worktree-gate.sh reads the plain command" "differs" \
+  "$([ "$(answer temp-worktree-gate.sh main "git $WT")" != "$(answer temp-worktree-gate.sh main uptime)" ] && echo differs || echo same)"
+while IFS='|' read -r typed want; do
+  [ -n "$typed" ] || continue
+  check_eq "the reader writes [$typed] as [$want]" "$want" "$(plain_of "$typed")"
+done <<'DOLLARS'
+$'git' push origin feature:main|git push origin feature:main
+git $'push' origin main|git push origin main
+gh $'pr' merge 7|gh pr merge 7
+g$'i't status|git status
+"g"$'it' status|git status
+$'g\151t' status|git status
+g$''it status|git status
+git push $'--f\x6frce' origin main|git push --force origin main
+$"git" status|$"git" status
+sort -t$'\t' -k2 f.tsv|sort -t$'\t' -k2 f.tsv
+IFS=$'\n' read -r x|IFS=$'\n' read -r x
+X=$'git' status|X=$'git' status
+$'g\cit' status|$'g\cit' status
+$'git push' origin main|$'git push' origin main
+echo "$'g'it" status|echo "$'g'it" status
+g\it status; sort -t$'\t' f|git status; sort -t$'\t' f
+echo `git $'push' origin main`|echo `git push origin main`
+echo "$($'git' push --force origin main)"|echo "$($'git' push --force origin main)"
+x="$(g\it status)" y|x="$(g\it status)" y
+gh issue create --title "$(\pwd)" --body x|gh issue create --title "$(\pwd)" --body x
+echo "a `$'git' status` b"|echo "a `$'git' status` b"
+echo "$((1+2)) $'x'y g\it"|echo "$((1+2)) $'x'y g\it"
+echo "$(echo 'g'it" status|echo "$(echo 'g'it" status
+DOLLARS
+# An escape for a character by its number, which the two shells do not read alike. The backslash
+# is joined on here, so this file holds no such escape for an editor to decode.
+BACKSLASH='\'
+BY_NUMBER="\$'g${BACKSLASH}u0069t' status"
+check_eq "the reader leaves [$BY_NUMBER], which bash and zsh read apart, as typed" "$BY_NUMBER" "$(plain_of "$BY_NUMBER")"
+
+echo "a gate that reads gh commands reads a cut gh inside a command a shell runs"
+# The word gh inside `bash -c '...'`, a substitution or an eval stands in a quoted string, which
+# the reader leaves as typed, so a gate's own test for the word is asked of what the string
+# holds too. Each row is a gate and a gh command it answers for; the session link stands in a
+# comment's body, where its gate refuses it.
+CUT_GH='g\h'
+while IFS='|' read -r hook inner; do
+  [ -n "$hook" ] || continue
+  idle="$(answer "$hook" main uptime)"
+  while IFS= read -r shape; do
+    [ -n "$shape" ] || continue
+    plain="${shape//@/gh $inner}"
+    cmd="${shape//@/$CUT_GH $inner}"
+    base="$(answer "$hook" main "$plain")"
+    if [ "$base" = "$idle" ]; then
+      check "control: $hook reads [$plain]" "it answers [$base], as it does for a command naming nothing"
+      continue
+    fi
+    check_eq "$hook answers [$cmd] as it answers [$plain]" "$base" "$(answer "$hook" main "$cmd")"
+  done <<'SHAPES'
+bash -c '@'
+sh -c "@"
+echo "$(@)"
+echo `@`
+eval '@'
+SHAPES
+done <<'WRAPPED'
+check-work-names-publish.sh|pr create --title x --body y
+check-work-names-publish.sh|issue create --title x --body y
+check-work-names-publish.sh|pr comment 7 --body x
+no-session-link-in-comments.sh|pr comment 7 --body Claude-Session:x
+announce-label-ask.sh|pr edit 7 --add-label changelog/announce
+WRAPPED
+
+echo "in a repository, a cut word push gets the plain push's answer at the merge gates"
+# The rows above run in a folder that is no repository, where a merge gate has nothing to read
+# a push against. Here the gates stand in one: a branch one commit ahead of main, and an origin
+# whose default branch is main. A push of main to main lands nothing and passes; a push of the
+# branch onto main is refused, by an exit code or by a denial the gate prints. Each spelling is
+# held to the answer of the plain push it runs.
+REPO="$TMPROOT/repo"
+git init -q --bare "$TMPROOT/origin.git" && git init -q "$REPO"
+RG() { git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+RG symbolic-ref HEAD refs/heads/main
+RG commit -q --allow-empty -m one
+RG remote add origin "$TMPROOT/origin.git"
+RG push -q -u origin main 2>/dev/null
+git -C "$TMPROOT/origin.git" symbolic-ref HEAD refs/heads/main
+RG remote set-head origin main 2>/dev/null || true
+RG checkout -q -b feature 2>/dev/null
+RG commit -q --allow-empty -m two
+check_eq "control: the repository stands on a branch one commit ahead of origin's main" "feature 1" \
+  "$(RG branch --show-current) $(RG rev-list --count origin/main..HEAD 2>/dev/null)"
+ANSWER_CWD="$REPO"
+for hook in block-red-merge.sh design-score-gate.sh pr-review-gate.sh require-changelog-tag.sh check-closing-merge.sh \
+  require-verification-run.sh check-work-names-merge.sh lessons-merge-gate.sh; do
+  lands="$(answer "$hook" main 'git push origin feature:main')"
+  nothing="$(answer "$hook" main 'git push --force origin main')"
+  check_eq "control: $hook speaks up for [git push origin feature:main] in the repository" "said" "${lands##* }"
+  check_eq "control: $hook passes [git push --force origin main] in the repository with nothing said" "0 quiet" "${nothing%% *} ${nothing##* }"
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    check_eq "$hook answers [$cmd origin feature:main] as the plain push, a refusal" "$lands" "$(answer "$hook" main "$cmd origin feature:main")"
+    check_eq "$hook answers [$cmd --force origin main] as the plain push, a pass" "$nothing" "$(answer "$hook" main "$cmd --force origin main")"
+  done <<'PUSHES'
+g\it push
+"g"it push
+"g"'it' push
+$'git' push
+git pu\sh
+git 'pu'sh
+git $'push'
+PUSHES
+done
+unset ANSWER_CWD
 
 echo "an assignment is left as typed, so taking quoting off makes no override"
 # A gate takes `NAME=1` in a command's text for its override and does not take `NAME="1"` for
-# it. Written plain the second would be the first, and a command refused today would pass.
+# it. Written plain the second would be the first, and the gate would take an override the
+# command does not set.
 check_eq "the reader leaves a quoted value on its assignment" 'SKIP_WRAPPED_CHECK="1" git status' \
   "$(printf '%s' 'SKIP_WRAPPED_CHECK="1" g\it status' | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
 check_eq "and a name that quoting cuts" 'SKIP_WRAPPED_CH"ECK"=1 git status' \
@@ -333,7 +502,6 @@ echo "a word ends where the shell ends it, so a word quoted whole in front of a 
 # A reserved word or a number quoted whole is a command's name or an argument. Read on past the
 # ; or the < it stands against it would be written plain, and `'if';` would be the reserved word
 # and `'2'<f` a descriptor's redirection.
-plain_of() { printf '%s' "$1" | "$REAL_PY" "$DIR/lib/shell-words.py" plain; }
 check_eq "a word quoted whole in front of a ; is left as typed" "echo 'none'; git status" "$(plain_of "echo 'none'; g\\it status")"
 check_eq "a reserved word quoted whole in front of a ; stays a command's name" "'if'; git status" "$(plain_of "'if'; g\\it status")"
 check_eq "a number quoted whole in front of a < stays an argument" "echo '2'<f; git status" "$(plain_of "echo '2'<f; g\\it status")"
@@ -409,11 +577,35 @@ echo "don't stop"
 grep -n 'foo' file.txt
 printf '%s\n' "$x"
 tr '\n' ' ' < a.txt
+sort -t$'\t' -k2 f.tsv
+IFS=$'\n' read -r x
+echo 'it'"'"'s' "a b"
 ls "$HOME"/bin
 jq '.a' f.json
 sed 's/a/b/g' f
 QUIET
 done
+
+echo "the Slack drafts gate can read a hook that loads the library, when a command runs it"
+# That gate reads a script a command runs and every file it sources, and works out a sourced
+# path only from a name the script sets where the gate still follows its variables, which ends
+# at a case over the payload. A hook whose load line it cannot work out is refused whenever a
+# command runs it, its own suite's command among them.
+loaders=0
+for f in "$DIR"/*.sh; do
+  n="${f##*/}"
+  case "$n" in test-*) continue ;; esac
+  grep -q 'lib/brace-pair.sh" 2>/dev/null' "$f" || continue
+  loaders=$((loaders + 1))
+  got="$(answer slack-drafts-only-gate.sh main "bash $f")"
+  check_eq "the Slack drafts gate passes [bash $n]" "0 quiet" "${got%% *} ${got##* }"
+done
+check_eq "control: hooks that load the library were found to ask about" "found" "$([ "$loaders" -ge 10 ] && echo found || echo "only $loaders")"
+mkdir -p "$TMPROOT/sourced/lib" && printf '%s\n' 'x=1' > "$TMPROOT/sourced/lib/a.sh"
+printf '%s\n' '#!/bin/bash' 'payload="$(cat)"' 'case "$payload" in' '  *x*)' \
+  '    case "${BASH_SOURCE[0]}" in */*) D="${BASH_SOURCE[0]%/*}" ;; *) D=. ;; esac' '    . "$D/lib/a.sh" ;;' 'esac' > "$TMPROOT/sourced/inside.sh"
+got="$(answer slack-drafts-only-gate.sh main "bash $TMPROOT/sourced/inside.sh")"
+check_eq "control: it refuses a script that sources by a name set inside a case over the payload" "2 said" "${got%% *} ${got##* }"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

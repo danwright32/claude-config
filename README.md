@@ -4975,11 +4975,20 @@ backslash and a line break each run the plain command, and a gate that left on a
 a word the payload does not hold passed them. `hooks/test-quoted-words.sh` asks every hook
 registered before a Bash call a plain command it reads and then each spelling of its program
 and its subcommand: on main at bf0db2f98, 161 of the 485 such rows got another answer than the
-plain command's, each of them a pass with nothing said, at 36 of the 41 hooks the table holds
-(2026-12-16). `bp_holds_split` in `lib/brace-pair.sh` says which texts hold such a word: a
-quoted piece standing against a letter
-or a dash of the same word, a backslash in front of a letter inside a word, or a backslash and a
-line break inside a word. `bp_holds_pair` answers yes for one too, so every text test that sends
+plain command's at 36 of the 41 hooks the table holds (2026-12-16). Those rows run in a folder
+that is no repository, and there each was a pass with nothing said. In a repository main's
+merge gates answered a push by which word was cut, not by what it pushed: one whose `git` is
+cut was refused where the plain push passes (`g\it push --force origin main`), and one whose
+`push` is cut passed where the plain push is refused (`git pu\sh origin feature:main`). Each
+now gets the plain push's answer, a pass where that passes and a refusal where that is refused,
+which the suite holds in a repository of its own (on main's hooks 24 and 32 of those rows fail,
+2026-12-17).
+`bp_holds_split` in `lib/brace-pair.sh` says which texts hold such a word: a quoted piece
+standing against a letter, a digit or a dash of the same word or against a quote that opens its
+next piece (`"g"'it'`), a backslash in front of a letter or a digit inside a word (`sqlite\3`),
+a backslash and a line break inside a word, or a dollar quote that can hold a word's characters
+(`$'git'`, `$'g\x69t'`). `hooks/test-brace-pair.sh` asks it every way of writing a word as two
+such pieces. `bp_holds_pair` answers yes for one too, so every text test that sends
 a pair on sends these on, and the reader writes each such word plain before it cuts the line
 into commands (`quoting_off` in `lib/shell-words.py`), so a test that asks a command's own text
 for a word finds it. The library reads a text that opens as a payload does (a brace, a quote
@@ -4993,11 +5002,25 @@ list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests
 command whose text holds none of those shapes starts no reader; one that holds a shape inside a
 quoted string, where it cuts no word, is read and passed, at the cost given with the gates' other
 costs below.
-`amend-force-push-gate.sh`, `check-wrapped-commands.sh` and `db-write-ask.sh` load the library
-for it; the last asks before `ps\ql -c 'delete from t'`, which holds none of its screen's words.
-`check-add-scope.sh`'s text test takes a `git` or an `add` quoted whole (`"git" add -A`, which
-passed it), and the gh gates' scan writes the words plain where it writes a pair out
-(`written_out` in `gh_issue_scan.py`). A heredoc's body is left as typed, since it is what the
+`amend-force-push-gate.sh`, `no-verify-gate.sh`, `check-wrapped-commands.sh` and
+`db-write-ask.sh` load the library for it; the last asks before `ps\ql -c 'delete from t'`,
+which holds none of its screen's words. `check-add-scope.sh`'s text test takes a `git` or an
+`add` quoted whole or with a backslash in front (`"git" add -A` and `\git add -A`, which passed
+it), and the gh gates' scan writes the words plain where it writes a pair out (`written_out` in
+`gh_issue_scan.py`). Their test for the word gh is asked of what a quoted string holds too
+(`names_gh`), since the gh a shell is handed stands inside one (`bash -c 'g\h pr create'`,
+which the publish gate passed unread). A dollar quote is decoded where bash and zsh read its
+escapes alike and what it makes is a word (`$'git'`, `git $'push'`, `$'g\x69t'`), so
+`$'git' push origin feature:main` gets the plain push's answer; a tab in one (`sort -t$'\t'`)
+is an argument's value and stays as typed. A double quoted string is left as typed whole, a
+substitution it holds included: a gate's reading of a command's words still finds a word that a
+backslash or a quote cuts there (`echo "$(g\it push --force origin main)"` is refused), a dollar
+quote there, or as the first word inside backquotes, is not decoded
+(`echo "$($'git' push --force origin main)"` passes, as it did before the change), and
+`check-work-names-publish.sh` refuses `--title "$(\pwd)"` for the backslash, as output it does
+not work out. That gate judges a command as typed as well as written plain wherever the two
+hold different expansions it does not work out, so `--title $(\pwd)` outside a string keeps
+that refusal. A heredoc's body is left as typed, since it is what the
 command is fed. The reader finds each body from the one reading of the line a caller keeps, so
 a large script is cut into commands once, and reads the words outside the bodies as the one text
 they are to the shell: a quote that stands alone in a body pairs with nothing after it, and a
@@ -5022,11 +5045,9 @@ is made by a form the reader does not write out behind a builtin (`declare -{p..
 passed every gate asked on 2026-12-15, where `env -{u..u} HOME` and `en{u..v}` are refused for
 the mark); a path under `payload/` that a pair makes, which `payload-write-gate.sh` reads with
 its own parser (read only, not measured);
-and a word that holds a dollar quote (`$'git' push --force origin main`, `$'g\x69t'`, bash's
-`$"git"`), which runs the plain word and which the reader leaves as typed: `temp-worktree-gate.sh`,
-`pr-review-gate.sh` and `design-score-gate.sh` refuse one as a program known only as it runs
-(measured on main on 2026-12-16), so writing it plain would trade those refusals for the plain
-command's answer, and every other gate reads it as it reads a program held in a variable
+and a word in bash's other dollar quote (`$"git"`, which zsh reads as a `$` and a string) or in
+a dollar quote with an escape bash and zsh read apart (a character by its `\u` number), which
+the reader leaves as typed and every gate reads as it reads a program held in a variable
 (claude-config#5179). One word is written plain that the shell does not read the same either
 way: a pattern behind `=~` that holds an escaped character (`[[ $d =~ a\.b ]]`, where `\.` is a
 dot and `.` is any character). It is a command's argument and no gate reads a pattern, so the

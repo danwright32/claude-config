@@ -2024,10 +2024,11 @@ ps__commit_in_text() {   # $1 = text
 # options, is a variable or a substitution in a command that names add anywhere, alone or as a
 # value. Not any $ beside any add, which hands the parser every heredoc whose prose says add.
 # A word quoted whole is the word to the shells (`"git" add -A`, `git 'add' -A`, `$'git' add -A`,
-# claude-config#5179), so a quote may close the git and open the add. A word cut by quoting is not
-# these patterns' to find: ps__may_build asks for the reader, which reads it plain.
+# claude-config#5179), so a quote may close the git and open the add, and a backslash may stand in
+# front of either (`\git add -A`, `git \add -A`), which the shells take out. A word cut by quoting
+# inside it is not these patterns' to find: ps__may_build asks for the reader, which reads it plain.
 ps__git_add_in_chain() {
-  grep -Eq '(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git["'"'"']?([[:space:]]+[^[:space:]]+)*[[:space:]]+([$]?["'"'"'])?add([[:space:]"'"'"')`]|$)' <<< "$1" && return 0
+  grep -Eq '(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?\\?git["'"'"']?([[:space:]]+[^[:space:]]+)*[[:space:]]+([$]?["'"'"']|\\)?add([[:space:]"'"'"')`]|$)' <<< "$1" && return 0
   grep -Eq '(^|[[:space:];&|(`])"?(\$[{]?[A-Za-z_][A-Za-z0-9_]*[}]?|\$\([^)]*\)|`[^`]*`)"?[[:space:]]+add([[:space:];&|)`]|$)' <<< "$1" && return 0
   grep -Eq '(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|-[^Cc[:space:]][^[:space:]]*))*[[:space:]]+"?[$`]' <<< "$1" \
     && grep -Eq '(^|[[:space:];&|"'"'"'(`=])add([[:space:];&|"'"'"')`]|$)' <<< "$1"
@@ -2038,7 +2039,7 @@ ps__git_add_in_chain() {
 # add the parser finds being run; measured over 6,597 real commands, letting them reach that rule
 # too refused 40 that stage nothing, most of them a script run beside a heredoc whose prose says add.
 ps__git_names_add() {
-  grep -Eq '(^|[[:space:];&|"'"'"'])([^[:space:]]*/)?(rtk[[:space:]]+)?git["'"'"']?([[:space:]]+[^[:space:]]+)*[[:space:]]+([$]?["'"'"'])?add([[:space:]"'"'"']|$)' <<< "$1"
+  grep -Eq '(^|[[:space:];&|"'"'"'])([^[:space:]]*/)?(rtk[[:space:]]+)?\\?git["'"'"']?([[:space:]]+[^[:space:]]+)*[[:space:]]+([$]?["'"'"']|\\)?add([[:space:]"'"'"']|$)' <<< "$1"
 }
 # A pair of braces can make the -a, or the commit it stands behind, in a command whose text holds
 # neither (`git commit -{a,m} x`), so the pattern is asked of what the reader writes the pair out as

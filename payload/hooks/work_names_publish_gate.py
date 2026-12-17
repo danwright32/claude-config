@@ -2095,6 +2095,11 @@ def _expanded(shown, hit):
     return "expands %s, whose value names %s" % (shown, _shown(hit))
 
 
+def _unworked(text):
+    """The expansions in text this check does not work out (expansions' entries with no name)."""
+    return [shown for name, shown in expansions(text) if name is None]
+
+
 def variables_posted(text, place):
     """The variables text expands, judged where the command runs: [(shown, value, None)] for a value
     this check can read, [(shown, None, why not)] for one it cannot. A body file's path is not posted
@@ -2435,13 +2440,23 @@ def main():
         return 0
     command = (data.get("tool_input") or {}).get("command") or ""
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
+    typed = command
     if isinstance(command, str):
         # Judged as the shells run it: a pair of braces they expand makes the word gh in a
         # command that holds it nowhere (`env -u {X,g}h issue comment 5`).
         command = scan.written_out(command)
-    if not re.search(r"\bgh\b", command):
+    # Asked of what a quoted string holds too: the gh a shell is handed stands inside one.
+    if not scan.names_gh(command):
         return 0
     reasons = evaluate(command, cwd)
+    if isinstance(typed, str):
+        # Inside a substitution a word's quoting is itself judged: `$(\pwd)` is refused as output
+        # this check does not work out, where `$(pwd)` is judged by the directory. A command
+        # whose reading wrote such a word plain is judged as typed too, and what either reading
+        # refuses is refused (claude-config#5179).
+        as_typed = scan.written_out(typed, quoting=False)
+        if _unworked(as_typed) != _unworked(command):
+            reasons += [r for r in evaluate(as_typed, cwd) if r not in reasons]
     if reasons:
         body = "\n".join("  - " + r for r in reasons)
         json.dump(scan.deny_payload("%s:\n%s\n%s" % (HEAD, body, REMEDY)), sys.stdout)

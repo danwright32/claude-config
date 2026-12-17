@@ -113,12 +113,35 @@ done <<'ROWS'
 0|"/usr/bin/g"it push origin x
 0|e\nv
 0|{ "g"it push origin x; }
+0|"g"'it' push --force origin main
+0|'g'"it" push --force origin main
+0|git "pu"'sh' origin x
+0|gh pr "m"'erge' 7
+0|"e"'nv'
+0|"p"'sql' -c 'delete from t'
+0|"r"'tk' init -g
+0|git push "-"'-force' origin main
+0|''"git" push origin x
+0|sqlite\3 a.db 'drop table t'
+0|'sqlite'3 a.db 'drop table t'
+0|sqlite3'' a.db 'drop table t'
+0|$'git' push origin x
+0|$'g\x69t' push origin x
+0|$'g\151t' push origin x
+0|git $'push' origin x
+0|g$'i't push origin x
+0|g$''it push origin x
+1|sort -t$'\t' -k2 f.tsv
+1|IFS=$'\n' read -r x
+1|echo 'it'"'"'s'
+1|jq '.a == "x"' f.json
+1|echo '"hello"'
+1|sed 's/\(a\)/\1/' f
 1|ls -la
 1|git commit -m "a message"
 1|git commit -m 'a message'
 1|"git" push origin x
 1|\git status
-1|$'git' push origin x
 1|$"git" push origin x
 1|echo "don't stop"
 1|echo it's
@@ -146,6 +169,55 @@ for name in TWO_LINES QUOTED_THEN_LINE HEREDOC SPACED_JOIN; do
   check_eq "a command's text with a line break [$name]" "1" "$(bash "$FULL" "${!name}" 2>&1)"
   check_eq "the payload with a line break [$name]" "1" "$(bash "$FULL" "$(payload_of "${!name}")" 2>&1)"
 done
+# Every way of writing a word as two pieces, at every place it can be cut: each piece plain, in
+# single quotes, in double quotes, behind a backslash or in a dollar quote. bash runs each as the
+# word, so each is a yes as a command and as a payload, and the reader writes each plain. Two are
+# left out: both pieces plain, which is the word, and a backslash in front of the whole word,
+# whose text holds it.
+cat > "$TMPROOT/full/every.sh" <<'EVERY'
+#!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/brace-pair.sh"
+piece() {   # piece <name to set> <text> <kind>
+  case "$3" in
+    plain) printf -v "$1" '%s' "$2" ;;
+    single) printf -v "$1" "'%s'" "$2" ;;
+    double) printf -v "$1" '"%s"' "$2" ;;
+    escaped) printf -v "$1" '\\%s' "$2" ;;
+    dollar) printf -v "$1" "\$'%s'" "$2" ;;
+  esac
+}
+asked=0
+for word in git push --force sqlite3 no-verify; do
+  at=1
+  while [ "$at" -lt "${#word}" ]; do
+    for one in plain single double escaped dollar; do
+      for two in plain single double escaped dollar; do
+        case "$one $two" in "plain plain"|"escaped plain") continue ;; esac
+        piece first "${word:0:at}" "$one"
+        piece second "${word:at}" "$two"
+        text="$first$second x"
+        asked=$((asked + 1))
+        bp_holds_split "$text" command || echo "MISSED as a command: $text"
+        json="${text//\\/\\\\}"; json="${json//\"/\\\"}"
+        bp_holds_split "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"$json\"}}" || echo "MISSED as a payload: $text"
+        printf '%s\n' "$text" >> "$1"
+        printf '%s x\n' "$word" >> "$2"
+      done
+    done
+    at=$((at + 1))
+  done
+done
+echo "asked $asked"
+EVERY
+: > "$TMPROOT/every-typed.txt"; : > "$TMPROOT/every-plain.txt"
+EVERY_OUT="$(bash "$TMPROOT/full/every.sh" "$TMPROOT/every-typed.txt" "$TMPROOT/every-plain.txt" 2>&1)"
+check_eq "every way of writing a word as two pieces is a yes, as a command and as a payload" "" "$(printf '%s\n' "$EVERY_OUT" | grep -v '^asked ' | head -6)"
+EVERY_ASKED="${EVERY_OUT##*asked }"
+check_eq "control: the two piece spellings were asked, several hundred of them" "asked" \
+  "$([ "$EVERY_ASKED" -ge 500 ] 2>/dev/null && echo asked || echo "only [$EVERY_ASKED]")"
+python3 "$DIR/lib/shell-words.py" plain < "$TMPROOT/every-typed.txt" > "$TMPROOT/every-read.txt" 2>&1
+check_eq "the reader writes each of them plain" "" "$(diff "$TMPROOT/every-plain.txt" "$TMPROOT/every-read.txt" | head -6)"
+check_eq "control: the reader was handed the spellings" "$(grep -c . "$TMPROOT/every-typed.txt")" "$(grep -c . "$TMPROOT/every-read.txt")"
 # A command known to be one is read as one whatever it opens with: a single backslash in front
 # of n, r, t, b, f or u is a payload's own escape only in a payload.
 printf '%s\n' '#!/usr/bin/env bash' ". \"$TMPROOT/full/lib/brace-pair.sh\"" 'bp_holds_split "$1" command; echo "$?"' > "$TMPROOT/full/as-command.sh"

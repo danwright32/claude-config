@@ -423,7 +423,9 @@ def _judge_api(args, cwd, payload, notes):
 
 def judge_label(command, cwd, payload, notes):
     """None, or why the command may not put the label on what it names."""
-    if LABEL not in command.lower() or not re.search(r"\bgh\b", command):
+    # The word gh is asked of what a quoted string holds too: the gh a shell is handed stands
+    # inside one.
+    if LABEL not in command.lower() or not scan.names_gh(command):
         return None
     try:
         # How many commands of this call write to GitHub: an edit that leaves the description to

@@ -293,24 +293,26 @@ esac
 # `mon"go"sh`, and `"p"sql`, which holds sql and is no client's name to the classifier), since the
 # shells take the quoting out first (claude-config#5179). So a Bash call holding one is read, with
 # the quoting off. Which payload holds one is lib/brace-pair.sh's to say, asked only of a payload
-# holding a quote or a backslash and the word Bash; the folder is cut here without a subshell.
+# holding a quote or a backslash and the word Bash. This hook's folder is cut from its path here,
+# with no subshell and outside the case: the Slack drafts gate reads this file when a command
+# runs it, and works out a sourced path only from a name the script sets plainly before it.
 split_call=0
+case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 case "$payload" in
   *'"Bash"'*)
     case "$payload" in
       *[\'\\]*)
-        case "${BASH_SOURCE[0]}" in */*) _BP="${BASH_SOURCE[0]%/*}" ;; *) _BP=. ;; esac
         # shellcheck source=lib/brace-pair.sh
-        { . "$_BP/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+        { . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
         declare -F bp_holds_split >/dev/null || bp_holds_split() { bp_holds_pair "$@"; }
         if bp_holds_split "$payload" && payload_match "$payload" '"tool_name"[[:space:]]*:[[:space:]]*"Bash"'; then split_call=1; fi ;;
     esac ;;
 esac
 [ "$db_call$sf_call$commit_call$split_call" != 0000 ] || exit 0
 
-# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130). Found
-# below the screen, since it costs a subshell and nothing above this line reads it.
-case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
+# Its own folder as a full path, cut from its path in bash and never by dirname
+# (claude-config#2081, #2130). Made full below the screen, since that costs a subshell and nothing
+# above this line needs more than the cut.
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 
 load_notice
