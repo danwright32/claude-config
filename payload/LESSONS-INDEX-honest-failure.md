@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L934. A tag in a Slack channel reaches only members and posts fine either way, so check the person is in it or DM them.
 - L933. An alert counting failures counts distinct subjects, never attempts: one subject retried in a burst passes a small count and pages as an outage.
 - L928. A window monitor holding past records to the RUNNING code's expectations must judge each subject from its first record under them, not upload time.
 - L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.
