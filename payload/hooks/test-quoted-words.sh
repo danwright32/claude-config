@@ -449,6 +449,25 @@ check_eq "control: temp-worktree-gate.sh passes [\$X worktree addx /tmp/y], whic
   "0 py quiet" "$(answer temp-worktree-gate.sh main '$X worktree addx /tmp/y')"
 check_eq "temp-worktree-gate.sh answers [\$'git' worktree add\"x\" /tmp/y] as the plain command" \
   "$(answer temp-worktree-gate.sh main 'git worktree add"x" /tmp/y')" "$(answer temp-worktree-gate.sh main "\$'git' worktree add\"x\" /tmp/y")"
+# db-write-ask.sh answers by both writings too. It asks before a line it cannot read that names a
+# database client, and written plain `psql"x"` is the word psqlx, which names none.
+while IFS= read -r unread; do
+  [ -n "$unread" ] || continue
+  check_eq "db-write-ask.sh asks before [$unread], which it cannot read and which names a client as typed" "0 py said" "$(answer db-write-ask.sh main "$unread")"
+done <<'UNREAD'
+psql"x" -c "drop table t" 'unclosed
+supabase"x" db push 'unclosed
+echo psql\x 'unclosed
+echo "x"psql 'unclosed
+bash -c "$Y" psql"x" -c "delete from t"
+psql$'x' -c "drop table t" 'unclosed
+UNREAD
+check_eq "control: db-write-ask.sh passes [psqlx -c \"drop table t\" 'unclosed], which names no client" \
+  "0 py quiet" "$(answer db-write-ask.sh main "psqlx -c \"drop table t\" 'unclosed")"
+check_eq "control: db-write-ask.sh passes [psql\"x\" -c \"drop table t\"], which it can read" \
+  "0 py quiet" "$(answer db-write-ask.sh main 'psql"x" -c "drop table t"')"
+check_eq "db-write-ask.sh answers [supabase migration \$'list'] as the plain command" \
+  "$(answer db-write-ask.sh main 'supabase migration list')" "$(answer db-write-ask.sh main "supabase migration \$'list'")"
 while IFS='|' read -r typed want; do
   [ -n "$typed" ] || continue
   check_eq "the reader writes [$typed] as [$want]" "$want" "$(plain_of "$typed")"

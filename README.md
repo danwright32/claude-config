@@ -5014,7 +5014,10 @@ as typed and written plain (`git w\orktree add $(mktemp -d) -b x`); each passed 
 unread. That judge refuses what either writing is refused for: written plain, `add"x"` is the
 word addx, so a line refused for the `worktree add` it holds as typed
 (`$X worktree add"x" /tmp/y`, a command known only as it runs) is read a second time inside
-the reader's `as_typed`, where only a word that is one dollar quote whole is written plain. A
+the reader's `as_typed`, where only a word that is one dollar quote whole is written plain.
+`db-write-ask.sh` does the same with a call its first reading asks nothing about: it starts its
+classifier a second time on the command as typed and asks where either reading asks, since
+`psql"x" -c "drop table t" 'unclosed` names a client as typed and none written plain. A
 flag's value that the reader leaves as typed is read where a gate judges that one value: an
 interval of digits in a dollar quote at `check-gh-watch-interval.sh` (`--interval $'30'`) and
 a `state=closed` field in one at `design-score-gate.py` (`-f $'state=closed'`), each by asking

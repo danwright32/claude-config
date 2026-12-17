@@ -384,7 +384,12 @@ else:
 
 # -S: the hook uses the standard library only, and the site module was 5.2 ms of every start
 # (the personal MacBook, 2026-11-15, claude-config#3023).
-out="$(printf '%s' "$payload" | python3 -I -B -S -c '
+#
+# classify <how>: the classifier's verdict by one reading of the payload. <how> is 1 for a Bash
+# call read with the quoting off, typed for the same call read a second time as typed, and 0 for
+# every other call.
+classify() {
+  printf '%s' "$payload" | python3 -I -B -S -c '
 import atexit, importlib.util, json, os, re, sys
 sys.stdout.reconfigure(errors="replace")
 
@@ -518,14 +523,35 @@ tool = d.get("tool_name") if isinstance(d, dict) else None
 # Where the quoting could not be taken off, the command is read as typed, and asked about below
 # where it then names no client, since the quoting may be what hides one.
 SPLIT = tool == "Bash" and sys.argv[3:4] == ["1"]
+# A call that reading asks nothing about is read a second time (the third argument is then
+# "typed") with every word as typed but one that is a dollar quote whole, and the hook asks where
+# either reading asks. Written plain, `psql"x"` is the word psqlx, so a line this hook cannot
+# read, and asks about for the client it names as typed, would name none. Every reader loaded for
+# that reading is put inside its as_typed for the life of the process. A reader that has none
+# reads as it always does, and the second reading then says what the first said.
+TYPED = tool == "Bash" and sys.argv[3:4] == ["typed"]
+def reader():
+    lib, why = part("shell_words_shared", "shell-words.py")
+    typed = getattr(lib, "as_typed", None) if TYPED else None
+    if callable(typed):
+        typed().__enter__()
+    return lib, why
 split_sw, split_failed = None, None
 if SPLIT and isinstance(d.get("tool_input"), dict) and isinstance(d["tool_input"].get("command"), str):
-    split_sw, split_failed = part("shell_words_shared", "shell-words.py")
+    split_sw, split_failed = reader()
     try:
         d["tool_input"]["command"] = split_sw.quoting_off(d["tool_input"]["command"])
     except Exception as e:
         split_failed = split_failed or "lib/shell-words.py beside the hook could not take the quoting off (" + type(e).__name__ + ")"
         split_sw = None
+if TYPED and isinstance(d.get("tool_input"), dict) and isinstance(d["tool_input"].get("command"), str):
+    split_sw, _ = reader()
+    if callable(getattr(split_sw, "as_typed", None)):
+        try:
+            d["tool_input"]["command"] = split_sw.quoting_off(d["tool_input"]["command"])
+        except Exception:
+            # The command stays as typed, a dollar quote included: the reading that asks the most.
+            pass
 COMMIT_ONLY = tool == "Bash" and sys.argv[2:3] == ["0"] and not SPLIT
 calls, calls_why = None, None
 def load_calls():
@@ -590,7 +616,7 @@ if tool == "Bash":
     bcmd = bti.get("command") if isinstance(bti, dict) else None
     if isinstance(bcmd, str) and ("supabase-test-projects" in bcmd.lower() or "commit" in bcmd):
         ap, ap_why = part("db_apply_approval_shared", "db-apply-approval.py")
-        bsw, bsw_why = part("shell_words_shared", "shell-words.py")
+        bsw, bsw_why = reader()
         def strip(s, found=None):
             # Every redirection strip_redirects takes out holds < or >, so text holding neither
             # is its own answer (test-db-write-ask-approved-lines.sh holds that of the library).
@@ -704,7 +730,7 @@ if tool == "Bash":
             ask(split_failed + ", and a word of the command is written with a quote or a backslash inside it, so "
                 "whether it names a database client could not be told", "5179", "command")
         sys.exit()
-    sw, sw_why = (split_sw, None) if split_sw is not None else part("shell_words_shared", "shell-words.py")
+    sw, sw_why = (split_sw, None) if split_sw is not None else reader()
     if sw is None:
         ask(sw_why + ", so the command, which names a database client, could not be read", "2536")
     cwd = d.get("cwd")
@@ -814,10 +840,28 @@ if found is None:
 why, s = found
 ask(why + (", on " + where if isinstance(project, str) and project else "")
     + ("" if s is None else ". " + said(s)), "2536")
-' "$HOOK_DIR" "$db_call" "$split_call" 2>/dev/null)"
+' "$HOOK_DIR" "$db_call" "$1" 2>/dev/null
+}
+out="$(classify "$split_call")"
 rc=$?
 
 US=$'\x1f'
+# The second reading, of a call the first asks nothing about and refuses nothing of. It is made
+# only where the screen found a word this hook reads a command for, since a call it found none in
+# was never read as typed. A classifier that fails there, or says anything that is no verdict,
+# is answered below as one that failed.
+if [ "$rc" -eq 0 ] && [ "$split_call" = 1 ] && [ "$db_call$sf_call$commit_call" != 000 ]; then
+  case "$out" in
+    "ask$US"*|"deny$US"*) ;;
+    *)
+      typed="$(classify typed)" || rc=1
+      case "$typed" in
+        "ask$US"*|"deny$US"*) [ "$rc" -eq 0 ] && out="$typed" ;;
+        ''|"note$US"*|"allow$US"*|"pass$US"*) ;;
+        *) rc=1 ;;
+      esac ;;
+  esac
+fi
 if [ "$rc" -eq 0 ]; then
   case "$out" in
     '') exit 0 ;;
