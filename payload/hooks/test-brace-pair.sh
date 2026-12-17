@@ -211,12 +211,15 @@ echo "asked $asked"
 EVERY
 : > "$TMPROOT/every-typed.txt"; : > "$TMPROOT/every-plain.txt"
 EVERY_OUT="$(bash "$TMPROOT/full/every.sh" "$TMPROOT/every-typed.txt" "$TMPROOT/every-plain.txt" 2>&1)"
-check_eq "every way of writing a word as two pieces is a yes, as a command and as a payload" "" "$(printf '%s\n' "$EVERY_OUT" | grep -v '^asked ' | head -6)"
+# The first lines of each list are read from a file: a pipe into head ends its producer early.
+grep -v '^asked ' <<< "$EVERY_OUT" > "$TMPROOT/every-missed.txt" || true
+check_eq "every way of writing a word as two pieces is a yes, as a command and as a payload" "" "$(sed -n 1,6p "$TMPROOT/every-missed.txt")"
 EVERY_ASKED="${EVERY_OUT##*asked }"
 check_eq "control: the two piece spellings were asked, several hundred of them" "asked" \
   "$([ "$EVERY_ASKED" -ge 500 ] 2>/dev/null && echo asked || echo "only [$EVERY_ASKED]")"
 python3 "$DIR/lib/shell-words.py" plain < "$TMPROOT/every-typed.txt" > "$TMPROOT/every-read.txt" 2>&1
-check_eq "the reader writes each of them plain" "" "$(diff "$TMPROOT/every-plain.txt" "$TMPROOT/every-read.txt" | head -6)"
+diff "$TMPROOT/every-plain.txt" "$TMPROOT/every-read.txt" > "$TMPROOT/every-diff.txt" || true
+check_eq "the reader writes each of them plain" "" "$(sed -n 1,6p "$TMPROOT/every-diff.txt")"
 check_eq "control: the reader was handed the spellings" "$(grep -c . "$TMPROOT/every-typed.txt")" "$(grep -c . "$TMPROOT/every-read.txt")"
 # A command known to be one is read as one whatever it opens with: a single backslash in front
 # of n, r, t, b, f or u is a payload's own escape only in a payload.
