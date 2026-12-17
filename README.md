@@ -11792,8 +11792,30 @@ What it approves:
   letter) or naming a proxy, a background job, or any other command leaves the call to the usual
   check, and `db-write-ask.sh` asks. The reading is
   `scripted_queries()` in `lib/db-write-calls.py`.
+- Since #5307, the claude.ai Snowflake connection's `sql_exec_tool`, by exact name, when its input is
+  one `sql` field holding one statement that starts with `select`, `with`, `show`, `describe`, `desc`
+  or `explain`. That connection signs in with a role granted USAGE and SELECT only, and nearly every
+  read through it calls a Snowflake function or compares against a string, which the `execute_sql`
+  rule below asks about (32 of one session's 39 reads were put to Dan). So there a function call is
+  approved and the text of a string is taken out before the words are read. Left to the usual check,
+  and asked about by `db-write-ask.sh`: one of the write words below outside a string, `use` (a role
+  switch, since the login may hold a role that can write), `nextval`, `getnextval`, `identifier`, a
+  `system$` function, `->>`, a comment (`--`, `/*`, or `//` outside a string), a backslash, a
+  semicolon before the end, a character outside plain ASCII, a string or quoted name that never ends,
+  or any field beside `sql`. No other Snowflake connection is approved, the one that can write
+  included. It holds only while that role stays read only, which the hook cannot see.
 
-What it leaves to the usual check: any query that holds a semicolon other than one at the end, a
+Every connector's reads are replayed through this hook, `db-write-ask.sh` and
+`connector-change-ask.sh` together by `test-connector-read-replay.sh`, which fails when one of them
+would put a read to Dan, when the read hook stops approving a read it is meant to (in the settings
+as registered, so a matcher that drops a tool fails too), or when a write on a connector stops being
+asked about. Its calls are written by hand in `hooks/connector-read-replay-fixtures/calls.jsonl`,
+with made up names, in the shapes one session's 193 connector calls had. What it cannot hold: a read
+no hook approves (the writable Salesforce connection's, Regal's) prompts or not by each Mac's own
+allow rules, which the sync does not carry, so the suite names those tools and cannot fail on a
+missing rule.
+
+What it leaves to the usual check, of an `execute_sql`: any query that holds a semicolon other than one at the end, a
 comment, a character outside plain ASCII, any of the words insert, update, delete, merge, alter, drop,
 truncate, create, grant, revoke, into, share, execute, declare, call or copy anywhere (inside a string
 too), or a bracket after a name that is not a known pure built in function or a syntax word (so any
@@ -11828,7 +11850,10 @@ the statement and the project named) for:
     has a field named for SQL (`sql`, `sql_query`; the Supabase connector's `query_logs` has one), or
     whose server or name holds a database's name while its input has a `query` or `statement` field;
     any tool that applies a migration; and the Supabase connector's `run_notebook`, always, since its
-    statements are saved in the notebook and not in the call.
+    statements are saved in the notebook and not in the call. One of these tools is judged by rules
+    of its own (#5307): the claude.ai Snowflake connection's `sql_exec_tool`, whose role can only
+    read, by the Snowflake rules in "Read only queries are approved without asking" above. Every
+    other Snowflake connection keeps the rules written for `execute_sql`.
   - `psql`, `mysql`, `mariadb` and `sqlite3` in a Bash command, read from the commands
     `lib/shell-words.py` finds, so one inside `bash -c`, a substitution, an `if`, or behind `sudo`,
     `env`, an assignment, `docker exec`, `ssh` or `npx` is read, and a mention (a grep pattern, an
@@ -12074,8 +12099,9 @@ in none of them. Suite: `test-db-write-ask-unsure-line.sh`.
 What it does not cover: the commands inside a script file (`bash change.sh`); a client run by a name
 held in a variable; a program that opens a database itself (python, node, an ORM's own CLI such as
 prisma, or `wrangler d1`); a client run through a program not on the hook's list of carriers; a
-connector whose SQL tool has neither sql in its name nor a field named for a statement (the claude.ai
-Snowflake connector is not signed in on either Mac, so its tool names are unmeasured); PostHog's
+connector whose SQL tool has neither sql in its name nor a field named for a statement (one claude.ai
+Snowflake connection's tool was measured on 2026-12-16, `sql_exec_tool` with an `sql` field, which
+has both; any other Snowflake connection's tool names are unmeasured); PostHog's
 `exec`, whose `execute-sql` runs HogQL, which only reads; a tool Supabase adds later that changes a
 database with no statement, and any other host's tool of that kind (a Neon branch reset, say), until
 it is listed; and a connector deploy of an edge function that keeps JWT verification on, which is
