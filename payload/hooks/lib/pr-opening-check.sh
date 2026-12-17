@@ -606,12 +606,13 @@ in_own_group_exit(){   # $1 = the file its exit is written to, then the command 
 }
 # What a job started through in_own_group_exit exited with: what its first process wrote down, or
 # where that wrote nothing (it was killed, or never ran), what the shell's wait gives. Where neither
-# holds it, job_rc is empty, job_unread says why, and it returns 1.
+# holds it, job_rc is empty, job_unread says why, and it returns 1. The caller waits on the job
+# itself, by its own name for the pid, with what wait says going to <the file>.wait:
+#   wait "$pid" 2> "$file.wait"; job_exit $? "$file"
 job_rc=""; job_unread=""
-job_exit(){   # $1 = the job's pid, $2 = the file its exit was written to
-  local w said
+job_exit(){   # $1 = the exit the caller's wait gave, $2 = the file the job's exit was written to
+  local w="$1" said
   job_rc=""; job_unread=""
-  wait "$1" 2> "$2.wait"; w=$?
   { read -r job_rc < "$2"; } 2>/dev/null || true
   case "$job_rc" in ''|*[!0-9]*) job_rc="" ;; *) return 0 ;; esac
   said="$(tr '\n' ' ' < "$2.wait" 2>/dev/null | cut -c1-300)"
@@ -1104,7 +1105,8 @@ DIRECT
       if ! runner_wait "$kept" "$k" "the whole repository suites on $short"; then
         stopped="the whole repository suites ($(finished_in "$kept") of $k had finished)"
       else
-        job_exit "$runner_pid" "$work/runner.exit" \
+        wait "$runner_pid" 2> "$work/runner.exit.wait"
+        job_exit $? "$work/runner.exit" \
           || unread_add "the suite runner" "$job_unread, so whether it ran every suite it was dealt is not known and none is counted as passed"
         run_rc="$job_rc"; runner_pid=""
         bad_lines="$(failed_names "$kept")"
@@ -1230,7 +1232,8 @@ STILL
           "$SLEEP" "$POLL"
         done
         job_running "$d_pid" && continue
-        if ! job_exit "$d_pid" "$work/direct.$j.exit"; then
+        wait "$d_pid" 2> "$work/direct.$j.exit.wait"
+        if ! job_exit $? "$work/direct.$j.exit"; then
           direct_drop "$d_pid"
           { printf '\n==== %s (exit not read) ====\n' "$d_name"; cat "$work/direct.$j.out"; } >> "$kept" 2>/dev/null
           unread_add "$d_name" "it ended, but $job_unread, so it is not counted as passed. What it printed last: $(tail -n 3 "$work/direct.$j.out" | tr '\n' ' ' | cut -c1-300)"
