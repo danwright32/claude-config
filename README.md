@@ -5452,7 +5452,13 @@ Python twin `gh_allowance.py`, which reads the allowance from each answer's own 
 per bucket (GraphQL by GraphQL, REST by REST), and stops the run once what is left is under
 `GH_ALLOWANCE_FLOOR` (500 of 5,000, scaled to the bucket's limit). It says it stopped for the
 allowance, how much is left and when it resets in ET, exits 75 (or the reader's own documented
-code), and never prints a partial answer as a whole one. So that a bulk read finishes in one run
+code), and never prints a partial answer as a whole one. A run's stop and the counts beside it are
+kept in `$TMPDIR/gh-allowance/` (folder 700), or `GH_ALLOWANCE_STATE_DIR` where a caller sets one,
+so the sweep that removes them after a day reads that folder and never the whole of `$TMPDIR`,
+whose tens of thousands of entries cost each sweep up to 5 seconds (measured on the personal
+MacBook on 2026-12-16 and 17, claude-config#5312). The stop
+is also written in `$TMPDIR` itself and read from there, where a copy of the helper sourced before
+that change keeps it, so a run spanning both copies is held by either. So that a bulk read finishes in one run
 (claude-config#4830), the helper tries a read again when GitHub answers a server error (5xx) or a
 secondary rate limit, three more times after 2, 8 and 32 seconds (or GitHub's Retry-After), no
 wait ever longer than 300 seconds however many retries are set, and then names the status and the
