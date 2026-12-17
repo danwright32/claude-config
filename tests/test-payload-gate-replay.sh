@@ -318,6 +318,34 @@ else
   check "w03: with both gates exported from a git ref, it runs there too" "the throwaway repository could not be made"
 fi
 
+echo "11. --reading: what the one reading of the call would answer, beside the gate's verdicts"
+mkdir -p "$T/rlog"
+records "$T/rlog/refusals.jsonl" "$(cat <<'EOF'
+[["echo x > @DEV@/payload/LESSONS.md", [], ""],
+ ["W=@DEV@; cd $W/payload/hooks; grep -n '\\.claude/state\\|>> \\|HOME' a.sh | cut -c1-220", [], ""],
+ ["case x in a) echo x > \"$RA/payload/x\" ;; esac", [], ""]]
+EOF
+)"
+replay --old "$HOOKS" --new "$HOOKS" --log "$T/rlog" --results "$T/reading.tsv" --reading
+exits "g01: the reading changes no verdict of either gate, so the exit is still 0" 0
+says "g02: it counts what the reading would answer otherwise" "reading: would let through 1 the new gate refuses, would refuse 0 it lets through, answers 1 the same, reads 1 not at all"
+says "g03: and names the row it would let through" "READING LETS THROUGH refusals-0001"
+says "g04: with what reading a call cost" "reading cost a call: median"
+reading_is(){ # reading_is <name> <row> <verdict> <class>
+  local got; got="$(awk -F'\t' -v r="$2" '$1 == r { print $8 " " $9 }' "$T/reading.tsv")"
+  [ "$got" = "$3 $4" ] && check "$1" ok || check "$1" "row $2 read '$got', not '$3 $4'"
+}
+reading_is "g05: a plain payload write is refused by the reading too" refusals-0000 refused whole
+reading_is "g06: a search pattern holding a redirect sign is only text to it" refusals-0001 passed whole
+reading_is "g07: a form it does not know keeps today's verdict, never a pass" refusals-0002 today unread
+mkdir -p "$T/no-reading"
+: > "$T/no-reading/payload-write-gate.sh"
+replay --old "$HOOKS" --new "$T/no-reading" --log "$T/rlog" --results "$T/reading-none.tsv" --reading
+exits "g08: a new version with no reading of its own measures nothing" 3
+says "g08: and says why" "holds none"
+replay --old "$HOOKS" --new "$HOOKS" --log "$T/rlog" --results "$T/reading.tsv"
+exits "g09: a results file with a reading column is never added to by a run without one" 3
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

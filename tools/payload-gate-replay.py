@@ -4,6 +4,7 @@ Replays recorded refusals of payload-write-gate.sh, and the planted controls bel
 versions of the gate in a throwaway fixture, and lists every row whose verdict differs.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import time
 
 USAGE = """usage: payload-gate-replay.sh --old <version> --new <version> --results <file>
                               [--records <file>]... [--log <folder>] [--repo <checkout>]
-                              [--work <folder>] [--max <rows>]
+                              [--work <folder>] [--max <rows>] [--reading]
 
 Replays recorded refusals of the payload write gate through two versions of it, with planted
 controls, and lists every row whose verdict differs.
@@ -38,6 +39,12 @@ controls, and lists every row whose verdict differs.
               scratchpad. A new folder under $TMPDIR when left out, removed at the end. From
               a folder you name, only what this run made in it is removed.
   --max       at most this many rows this run, to keep one run inside a time limit.
+  --reading   also asks lib/call-reading.py of the new version what it would answer
+              (claude-config#5081, phase 1): the calls it reads a Bash call into, each asked of
+              the new gate in the same fixture. It changes no verdict above; each row gains three
+              columns, what it would answer (refused, passed, or today where it cannot read the
+              call), how fully it read the call, and why not, and the end lists every row where
+              it would answer otherwise than the new gate, with what the reading cost a call.
 
 Every row is judged in the fixture's checkout, never in the folder it was recorded in, so the
 verdict comes from the gate and not from what that folder holds today. The checkout a call was
@@ -92,13 +99,17 @@ def usage_mistake(why):
 
 
 def args_of(argv):
-    a = {"records": [], "max": None}
+    a = {"records": [], "max": None, "reading": False}
     i = 0
     while i < len(argv):
         k = argv[i]
         if k in ("-h", "--help"):
             print(USAGE)
             sys.exit(0)
+        if k == "--reading":
+            a["reading"] = True
+            i += 1
+            continue
         if k not in ("--old", "--new", "--results", "--records", "--log", "--repo", "--work", "--max") or i + 1 >= len(argv):
             usage_mistake("did not understand %s" % k)
         v = argv[i + 1]
@@ -365,10 +376,24 @@ def run_gate(gate, fix, tool, tool_input, state, root="", here=""):
     return p.returncode, said.replace(fix.root, "<FIX>")[:200]
 
 
-def replay(fix, gates, states, name, tool, tool_input, cwd, files):
+def read_with(reading, fix, gate, state, tool, tool_input, root, here):
+    """What the reading would answer for a Bash call: its verdict, with each call it reads the
+    command into asked of GATE in the same fixture and folder, and what reading the call cost."""
+    if tool != "Bash" or not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
+        return {"verdict": "-", "class": "not a Bash call", "why": "", "ms": None}
+    command = json.loads(json.dumps(moved(tool_input, root, fix.dev)).replace(DEV, fix.dev))["command"]
+    start = time.perf_counter()
+    reading.pieces(command)
+    ms = (time.perf_counter() - start) * 1000
+    v = reading.verdict(command, lambda c: run_gate(gate, fix, "Bash", {"command": c}, state, "", here)[0])
+    return {"verdict": v["verdict"], "class": v["class"], "why": v["why"], "ms": ms}
+
+
+def replay(fix, gates, states, name, tool, tool_input, cwd, files, reading=None):
     """(old answer, new answer), or None and why the row was not answered. The checkout the call
     was recorded in stands for the fixture's, so the call runs in the fixture's folder for the one
-    it was recorded in, which is made for the row where the fixture has none."""
+    it was recorded in, which is made for the row where the fixture has none. With READING, the
+    answer gains a third part: what the reading would answer (read_with)."""
     made, folders, why = [], [], ""
     root = root_of(cwd)
     here = fix.dev
@@ -385,6 +410,8 @@ def replay(fix, gates, states, name, tool, tool_input, cwd, files):
         if not why and not (os.path.isdir(here) and (os.path.realpath(here) + "/").startswith(fix.dev + "/")):
             why = "the folder the call ran in could not be made in the fixture"
         out = None if why else [run_gate(g, fix, tool, tool_input, s, root, here) for g, s in zip(gates, states)]
+        if out is not None and reading is not None:
+            out.append(read_with(reading, fix, gates[1], states[1], tool, tool_input, root, here))
     finally:
         for m in made:
             try:
@@ -399,6 +426,45 @@ def replay(fix, gates, states, name, tool, tool_input, cwd, files):
     if not fix.alive():
         raise Unmeasured("the stand in watcher died at %s, so its verdicts and every one after it prove nothing" % name)
     return out, why
+
+
+def load_reading(gate):
+    """(the module lib/call-reading.py beside GATE, what identifies it). Unmeasured when the
+    version has none: a reading column made from another version's reading would say nothing."""
+    path = os.path.join(os.path.dirname(gate), "lib", "call-reading.py")
+    if not os.path.isfile(path):
+        raise Unmeasured("--reading asks the new version's lib/call-reading.py, and %s holds none" % os.path.dirname(gate))
+    spec = importlib.util.spec_from_file_location("call_reading", path)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as e:
+        raise Unmeasured("the reading %s could not be loaded (%s: %s)" % (path, type(e).__name__, e))
+    data = open(path, "rb").read()
+    return module, "blob " + blob_of(data)
+
+
+def report_reading(done):
+    """Each row where the reading would answer otherwise than the new gate, and the counts."""
+    rows = [ln.split("\t") for ln in done.values() if len(ln.split("\t")) >= 11 and ln.split("\t")[3] != "unreplayable"]
+    frees = [f for f in rows if f[2] == "2" and f[7] == "passed"]
+    adds = [f for f in rows if f[2] == "0" and f[7] == "refused"]
+    today = [f for f in rows if f[7] == "today"]
+    classes = {}
+    for f in rows:
+        classes[f[8]] = classes.get(f[8], 0) + 1
+    print("reading: would let through %d the new gate refuses, would refuse %d it lets through, answers %d the same, "
+          "reads %d not at all (today's verdict kept)" % (len(frees), len(adds), len(rows) - len(frees) - len(adds) - len(today),
+                                                          len(today)))
+    print("reading classes: " + ", ".join("%s %d" % (k, classes[k]) for k in sorted(classes)))
+    costs = sorted(float(f[10]) for f in rows if f[10])
+    if costs:
+        print("reading cost a call: median %.2f ms, slowest %.2f ms, over %d calls"
+              % (costs[len(costs) // 2], costs[-1], len(costs)))
+    for f in frees:
+        print("READING LETS THROUGH %s (%s)" % (f[0], f[8]))
+    for f in adds:
+        print("READING REFUSES %s (%s)" % (f[0], f[8]))
 
 
 def lost_count(records):
@@ -436,6 +502,10 @@ def main():
         digest = hashlib.sha1("\n".join(os.path.abspath(r) + ":" + hashlib.sha1(open(r, "rb").read()).hexdigest()
                                         for r in records).encode()).hexdigest()
         header = "# old %s | new %s | records %s" % (old_id, new_id, digest)
+        reading = None
+        if a["reading"]:
+            reading, reading_id = load_reading(new_gate)
+            header += " | reading %s" % reading_id
         done = {}
         if os.path.isfile(a["results"]) and os.path.getsize(a["results"]):
             lines = open(a["results"], encoding="utf-8", errors="replace").read().splitlines()
@@ -474,11 +544,13 @@ def main():
                 texts, why = (None, "no tool call kept") if not tool or not isinstance(ti, dict) else bring_back(files, repo)
                 out = None
                 if texts is not None:
-                    out, why = replay(fix, gates, states, name, tool, ti, cwd, texts)
+                    out, why = replay(fix, gates, states, name, tool, ti, cwd, texts, reading)
                 if out is None:
                     line = "\t".join((name, "-", "-", "unreplayable", ",".join(flags + [why]), "", ""))
+                    if reading is not None:
+                        line += "\t-\t-\t\t"
                 else:
-                    o, n = out
+                    o, n = out[:2]
                     if o[0] != n[0]:
                         verdict = "DIFFERS"
                     elif o[0] == 2:
@@ -488,6 +560,10 @@ def main():
                     else:
                         verdict = "UNANSWERED"
                     line = "\t".join((name, str(o[0]), str(n[0]), verdict, ",".join(flags), o[1], n[1]))
+                    if reading is not None:
+                        r = out[2]
+                        line += "\t" + "\t".join((r["verdict"], r["class"], r["why"].replace("\t", " ")[:300],
+                                                   "" if r["ms"] is None else "%.2f" % r["ms"]))
                 results.write(line + "\n")
                 results.flush()
                 done[name] = line
@@ -511,6 +587,8 @@ def main():
         to_read = [ln.split("\t") for ln in done.values() if ln.split("\t")[3] in said]
         for f in to_read:
             print("%s %s: old %s, new %s%s" % (said[f[3]], f[0], f[1], f[2], (" (%s)" % f[4]) if f[4] else ""))
+        if reading is not None:
+            report_reading(done)
         if not [ln for ln in done.values() if ln.split("\t")[3] != "unreplayable"]:
             raise Unmeasured("no row was replayed (%d rows read, %d unreplayable, %d left)"
                              % (len(rows), counts.get("unreplayable", 0), left))
