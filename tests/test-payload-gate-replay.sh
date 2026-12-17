@@ -318,6 +318,46 @@ else
   check "w03: with both gates exported from a git ref, it runs there too" "the throwaway repository could not be made"
 fi
 
+echo "11. --reading: what the one reading of the call would answer, beside the gate's verdicts"
+mkdir -p "$T/rlog"
+# Read outside a substitution: bash 3.2 refuses a heredoc inside $( ) whose body holds an
+# unpaired apostrophe.
+IFS= read -r -d '' RLOG <<'EOF' || true
+[["echo x > @DEV@/payload/LESSONS.md", [], ""],
+ ["W=@DEV@; cd $W/payload/hooks; grep -n '\\.claude/state\\|>> \\|HOME' a.sh | cut -c1-220", [], ""],
+ ["case x in a) echo x > \"$RA/payload/x\" ;; esac", [], ""]]
+EOF
+records "$T/rlog/refusals.jsonl" "$RLOG"
+replay --old "$HOOKS" --new "$HOOKS" --log "$T/rlog" --results "$T/reading.tsv" --reading
+exits "h01: the reading changes no verdict of either gate, so the exit is still 0" 0
+says "h02: it counts what the reading would answer otherwise" "reading: would let through 1 the new gate refuses, would refuse 0 it lets through, answers 1 the same, reads 1 not at all"
+says "h03: and names the row it would let through" "READING LETS THROUGH refusals-0001"
+says "h04: with what reading a call cost" "reading cost a call: median"
+reading_is(){ # reading_is <name> <row> <verdict> <class>
+  local got; got="$(awk -F'\t' -v r="$2" '$1 == r { print $8 " " $9 }' "$T/reading.tsv")"
+  [ "$got" = "$3 $4" ] && check "$1" ok || check "$1" "row $2 read '$got', not '$3 $4'"
+}
+reading_is "h05: a plain payload write is refused by the reading too" refusals-0000 refused whole
+reading_is "h06: a search pattern holding a redirect sign is only text to it" refusals-0001 passed whole
+reading_is "h07: a form it does not know keeps today's verdict, never a pass" refusals-0002 today unread
+mkdir -p "$T/no-reading"
+: > "$T/no-reading/payload-write-gate.sh"
+replay --old "$HOOKS" --new "$T/no-reading" --log "$T/rlog" --results "$T/reading-none.tsv" --reading
+exits "h08: a new version with no reading of its own measures nothing" 3
+says "h08: and says why" "holds none"
+replay --old "$HOOKS" --new "$HOOKS" --log "$T/rlog" --results "$T/reading.tsv"
+exits "h09: a results file with a reading column is never added to by a run without one" 3
+# A fault in the reading on one call is that row's answer, never the end of the replay.
+mkdir -p "$T/bad-reading"
+cp "$HOOKS/payload-write-gate.sh" "$T/bad-reading/payload-write-gate.sh"
+cp -R "$HOOKS/lib" "$T/bad-reading/lib"
+printf 'def pieces(text):\n    raise ValueError("planted fault")\n\n\ndef verdict(text, ask):\n    raise ValueError("planted fault")\n' \
+  > "$T/bad-reading/lib/call-reading.py"
+replay --old "$HOOKS" --new "$T/bad-reading" --log "$T/rlog" --results "$T/reading-bad.tsv" --reading
+exits "h10: a reading that fails on every call still leaves every verdict replayed, exit 0" 0
+says "h11: and counts the rows it failed on" "fails on 3"
+says "h12: and names each one with why" "READING FAILED ON refusals-0001: ValueError: planted fault"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
