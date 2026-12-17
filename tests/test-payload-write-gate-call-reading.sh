@@ -235,6 +235,21 @@ for r in rows:
     print("note %s: a real write today's gate lets through too, so the reading only kept it as typed" % r["id"])
     say(v["class"] != "whole", "%s: a real write let through is never one the reading claims to have read whole" % r["id"],
         json.dumps({k: v[k] for k in ("class", "why", "calls")})[:600])
+# The reading leaves out a setting of a variable. These real writes reach a payload folder through
+# one, so they hold the reading to today's verdict on each: it lets none through that today refuses.
+EXTRA = [
+    ("e01", "N=%s/payload/hooks; echo x > \"$N/a.sh\"" % DEV),
+    ("e02", "N=%s/payload/hooks; cd \"$N\" && echo x > a.sh" % DEV),
+    ("e03", "N=%s/payload/hooks; cat >> \"$N/a.sh\" <<'EOF'\nx\nEOF\ntail -1 \"$N/a.sh\"" % DEV),
+    ("e04", "N=%s; sed -n '1,2p' $N/payload/hooks/x.sh | sed 's#a#b#' > $N/payload/hooks/y.sh" % DEV),
+]
+for name, cmd in EXTRA:
+    v = cr.verdict(cmd, ask)
+    if v["verdict"] == "passed":
+        say(ask(cmd) == 0, "%s: a write through a variable set in the call is never let through where today's gate refuses it" % name,
+            json.dumps({k: v[k] for k in ("class", "why", "calls", "answers", "verdict")})[:600])
+    else:
+        say(True, "%s: the reading answers %s" % (name, v["verdict"]))
 for rid in ("t01", "t10", "t11", "t12"):
     say(seen.get(rid) == "passed", "%s: the text form the reading is built for passes" % rid, str(seen.get(rid)))
 print("counts " + json.dumps({k: sum(1 for x in seen.values() if x == k) for k in ("refused", "passed", "today", "unanswered")}))

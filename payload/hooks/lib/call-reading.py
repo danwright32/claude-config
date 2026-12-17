@@ -912,9 +912,7 @@ def sed(args):
     ended = False
     while i < len(args):
         w, lit = args[i], args[i].literal
-        if lit is None and not ended:
-            if not scripts and not any(r for r in roles if r[1] == "script"):
-                raise Unknown("a sed script only the shell can work out")
+        if lit is None:
             files.append(w)
         elif ended or not lit.startswith("-") or lit == "-":
             files.append(w)
