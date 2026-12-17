@@ -45,7 +45,7 @@ refuse_unread() {   # $1 = the text to look in, $2 = why it could not be read
   # only of the library itself: its stand in says yes to most commands, which is a reading
   # where one can be made and would be a refusal of nearly everything here.
   if declare -F bp_holds_split >/dev/null && bp_holds_pair "$1"; then
-    refuse "this call holds a word written with a quote, a backslash or braces inside it, which can spell git worktree add, and $2, so whether it places a git worktree under a temp folder a restart empties cannot be told. Write the command's words plain, or install python3 or reinstall the hooks with claude-sync pull (claude-config#5179). If it places no worktree under a temp folder, for this one command: ALLOW_TEMP_WORKTREE=1 <the same command>."
+    refuse "this call holds a word written with a quote, a backslash or braces inside it, which can spell git worktree add, and $2, so whether it places a git worktree under a temp folder a restart empties cannot be told. Write the command's words plain, or put that right first (claude-config#5179). If it places no worktree under a temp folder, for this one command: ALLOW_TEMP_WORKTREE=1 <the same command>."
   fi
   exit 0
 }
