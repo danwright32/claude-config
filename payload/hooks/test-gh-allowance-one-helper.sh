@@ -173,6 +173,11 @@ elif mode == "merge_check":
     m = load("payload/skills/verification-guides/scripts/merge_check.py", "merge_check")
     for _ in range(3):
         print(m._gh(["api", "repos/a/b/pulls"])[1].strip())
+elif mode == "gate-cost-refit":
+    m = load("tools/gate-cost-refit.py", "gate_cost_refit")
+    run = m.allowance_gh()
+    for _ in range(3):
+        print(run(["api", "repos/a/b/actions/runs"]).returncode)
 elif mode == "twin":
     sys.path.insert(0, os.path.join(root, "payload", "hooks", "lib"))
     import gh_allowance as g
@@ -187,7 +192,7 @@ out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" control 2>&1)"
 check_eq "#4977 control: the recording bash counts two helpers started by hand as two" "control done|2" "$out|$(starts)"
 leftover "control"
 
-for caller in automode_environment match-open-issues posted-text-scan score_github old-pull-requests merge_check; do
+for caller in automode_environment match-open-issues posted-text-scan score_github old-pull-requests merge_check gate-cost-refit; do
   fresh
   out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" "$caller" 2>&1)"; rc=$?
   check_eq "#4977 $caller: its gh path ran, asking GitHub three times" "0|3" "$rc|$(asked)"
@@ -216,7 +221,7 @@ done <<PYFILES
 $pyfiles
 PYFILES
 check_eq "#4977 every Python caller of gh_allowance.run is driven by this suite" \
-  "payload/hooks/lib/automode_environment.py payload/hooks/lib/match-open-issues.py payload/hooks/lib/posted-text-scan.py payload/skills/design-rounds/score/score_github.py payload/skills/next-issue/old-pull-requests.py payload/skills/verification-guides/scripts/merge_check.py " \
+  "payload/hooks/lib/automode_environment.py payload/hooks/lib/match-open-issues.py payload/hooks/lib/posted-text-scan.py payload/skills/design-rounds/score/score_github.py payload/skills/next-issue/old-pull-requests.py payload/skills/verification-guides/scripts/merge_check.py tools/gate-cost-refit.py " \
   "$callers"
 else
   echo "SUITE-PART-UNMEASURED $DIR/.. is not the payload of a claude-config checkout, so no Python caller's gh path was driven"
