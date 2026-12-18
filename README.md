@@ -11457,9 +11457,10 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
-The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
-yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
-carried the yardstick (#4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
+The budget row is judged by the same rule as the others, red past its fitted line of 0.583 of its
+yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), refit on 2026-12-17 by that rule from the nine
+runs of main at its 77,731 steps, f4bf52f59 back to f2eae0bd6 (#5379; first fitted at 0.540 from the
+nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
 on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main

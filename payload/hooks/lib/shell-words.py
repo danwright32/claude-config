@@ -4792,12 +4792,12 @@ _QUOTING_UNITS = (r"""\$(?!['{])|\\[\s\S]|'[^']*'|\$\{""" + _quoting_frame(r"""[
                   + _quoting_run(r"""[^"\\`$]""") + r"""|\\[\s\S]|\$(?![({])|\$\("""
                   + _quoting_frame(r"""[^()'"`\\$]""", ")") + r"""\)|\$\{""" + _quoting_frame(r"""[^(}'"`\\$]""", "}")
                   + r"""\}|`""" + _quoting_frame(r"""[^('"`\\$]""", "`") + r"""`)*""" + '"')
-_QUOTING_SKIP = re.compile(r"""(?:[^\s;|&()<>\\'"`$]+|""" + _QUOTING_UNITS + ")+")
+_QUOTING_SKIP_TEXT = r"""(?:[^\s;|&()<>\\'"`$]+|""" + _QUOTING_UNITS + ")+"
 # Most of a long script _quoting_off_all reads in one match, from a place between two words to
 # the first word it must ask about (claude-config#5379): the text up to the last blank or one of
 # ;|&()<> before the next quote, backslash or #, which holds words with none of those and so none
 # the walk reads; a comment, a # where the walk takes one to start; and a word the walk would pass
-# whole in one _QUOTING_SKIP step and leave as typed, as its pieces stop before its end, or it is one
+# whole in one _QUOTING_SKIP_TEXT step and leave as typed, as its pieces stop before its end, or it is one
 # quoted string whole, or its pieces are only empty strings and joined lines, which _quoting_plain
 # gives back as no word. Such a word must have a quote or backslash before any blank or separator:
 # a word with only a # there is one the walk never starts on, and it reads the next quote after a
@@ -4810,12 +4810,22 @@ _QUOTING_SEP = r"\s;|&()<>"
 _QUOTING_PIECES_ALL = (r"""(?:[=""" + _QUOTING_CHARS + r"""]+(?![=""" + _QUOTING_CHARS + r"""])|'["""
                        + _QUOTING_CHARS + r"""]*'|"[""" + _QUOTING_CHARS + r"""]*"|\\[""" + _QUOTING_CHARS
                        + r"""]|\\\n|\$'(?:[^'\\]|\\.)*')+(?![^""" + _QUOTING_SEP + r"""])""")
-_QUOTING_STRETCH = re.compile(
+_QUOTING_STRETCH_TEXT = (
     r"""(?:[^'"\\#]*[""" + _QUOTING_SEP + r"""]|(?<![^\s;|&()])#[^\n]*|(?=[^\s;|&()<>'"\\]*['"\\])(?:(?!"""
     + _QUOTING_PIECES_ALL
     + r""")|(?=(?:'[""" + _QUOTING_CHARS + r"""]*'|"[""" + _QUOTING_CHARS + r"""]*"|(?:''|""|\\\n)+)(?![^"""
     + _QUOTING_SEP + r"""])))(?:[^\s;|&()<>\\'"`$]+(?![^\s;|&()<>\\'"`$])|""" + _QUOTING_UNITS + r""")+(?![^"""
     + _QUOTING_SEP + r"""]))*""")
+
+
+@functools.lru_cache(maxsize=None)
+def _quoting_patterns():
+    """(_QUOTING_SKIP_TEXT, _QUOTING_STRETCH_TEXT) compiled, on first use: the two are long, and
+    compiled where the file loads they would cost every start of the reader, which most texts never
+    ask about (claude-config#5379)."""
+    return re.compile(_QUOTING_SKIP_TEXT), re.compile(_QUOTING_STRETCH_TEXT)
+
+
 _QUOTING_ASSIGNS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 # Where a list an assignment holds opens, `NAME=(` or `NAME+=(` where a word starts, or what
 # closes one or says the text after it is no plain element: a parenthesis, so a substitution
@@ -5029,7 +5039,7 @@ def _quoting_listed(s, gaps, listed):
     gaps are the stretches of s outside every quoted string, in order, that were passed since
     listed was the answer: the last opening or closing in them decides, and listed where they
     hold none. Only text outside a quoted string is asked, so a `NAME=(` inside one opens
-    nothing. A gap of three, (start, end, None), is a stretch _QUOTING_STRETCH passed, read here
+    nothing. A gap of three, (start, end, None), is a stretch _QUOTING_STRETCH_TEXT passed, read here
     into the gaps the walk would have given only when the gaps after it answer nothing."""
     for gap in reversed(gaps):
         for a, b in reversed(_quoting_stretch_gaps(s, gap[0], gap[1]) if len(gap) == 3 else (gap,)):
@@ -5043,7 +5053,7 @@ def _quoting_listed(s, gaps, listed):
 
 def _quoting_stretch_gaps(s, start, end):
     """The gaps _quoting_off_all's walk gives for s from start to end, a stretch it passed in one
-    _QUOTING_STRETCH match: it rewrites no word there, so this is its walk without the rewrites."""
+    _QUOTING_STRETCH_TEXT match: it rewrites no word there, so this is its walk without the rewrites."""
     gaps, i, at, n = [], start, start, len(s)
     while True:
         m = _QUOTING_NEXT.search(s, at, end)
@@ -5070,8 +5080,9 @@ def _quoting_stretch_gaps(s, start, end):
 def _quoting_word_end(s, j, n, probe):
     """Where the word of s that starts at j ends, as _quoting_off_all's walk reads it: at a blank,
     one of ;|&()<> or the end. probe is s with a line break after it, or None to make it here."""
+    skip_one = _quoting_patterns()[0].match
     while j < n and not s[j].isspace() and s[j] not in _QUOTING_ENDS:
-        skip = _QUOTING_SKIP.match(s, j)
+        skip = skip_one(s, j)
         if skip is not None:
             j = skip.end()
             continue
@@ -5092,6 +5103,7 @@ def _quoting_off_all(s):
     """quoting_off with nothing known of the line's heredocs: every word of s it rewrites."""
     out, i, n, probe = [], 0, len(s), s + "\n"
     gaps, listed = [], False
+    stretch = _quoting_patterns()[1].match
     # The text from kept on is as typed so far: it is copied out only where a word is rewritten, and
     # most long texts have none (claude-config#5379).
     kept = 0
@@ -5099,7 +5111,7 @@ def _quoting_off_all(s):
     at = 0
     while i < n:
         if at == i:
-            passed = _QUOTING_STRETCH.match(s, i).end()
+            passed = stretch(s, i).end()
             if passed > i:
                 gaps.append((i, passed, None))
                 i = at = passed

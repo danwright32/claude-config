@@ -12,12 +12,16 @@
 # where it rewrites a word.
 #
 # What this suite holds (the pull request's "Must always be true"):
-#   R1  the pass gives the same text as the walk it replaced, kept below as REFERENCE, on every
-#       shell script the repository holds and on random texts made of the characters it reads,
-#       and the search for heredoc bodies finds what it found before in each of those scripts;
-#   R2  the one step reading takes a character for a blank exactly where the walk does;
-#   R3  over claude-sync the pass asks _past (a quoted string read a character at a time) and
-#       _quoting_plain at most once for every four quotes and backslashes the text holds.
+#   R1  the pass gives the same text as the walk it replaced, kept below as REFERENCE, on each
+#       shell script under payload/hooks, tools/*.sh, tests/*.sh and claude-sync, and on random
+#       texts made of the characters it reads, and the search for heredoc bodies finds what it
+#       found before in each of those scripts;
+#   R2  a word ends at each character str.isspace() takes for a blank, a non-breaking space
+#       among them, and at no other, as the walk ended it, both where the pass reads a blank in
+#       its one match and where it reads one a character at a time;
+#   R3  the pass asks _past (a quoted string read a character at a time) and _quoting_plain at
+#       most once for every 20 quotes and backslashes of claude-sync and every 100 of
+#       tests/test-claude-sync.sh, where the walk it replaced asked each once in three or four.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -259,38 +263,55 @@ for _ in range(100000):
 row("R1 the pass gives the walk's text on 100,000 random texts", "; ".join(apart[:5]))
 row("R1 control: some random texts hold a word the walk writes plain", "" if rewritten > 100 else "only %d changed" % rewritten)
 
-# R2: the walk ends a word at a character str.isspace() takes for a blank, and the one step
-# reading's \s must take the same characters, or a word would run on where the walk ends it.
-fast_re = getattr(sw, "_QUOTING_SKIP", None)
+# R2: the walk ends a word at a character str.isspace() takes for a blank, and at no other: a
+# non-breaking space ends one. Each character up to U+30FF, every blank among them, stands
+# between two words in places the pass reads in its one match and in places it asks about,
+# and the pass must give the walk's text for each.
+# An assignment the walk asks about and leaves as typed is passed a piece at a time after it, so
+# the last form reads the blank there, where the others read it in the one match.
+templates = ["g\\it%sx", "x%s'a'b", "\"a b\"%s'a'b", "y=1%s\\gx", "`#a`%s'a'b", "a=\"b\"%s'a'b"]
+apart, ended = [], 0
+for c in map(chr, range(0x3100)):
+    for form in templates:
+        text = form % c
+        fast, slow = sw._quoting_off_all(text), reference(text)
+        ended += c.isspace() and slow != text
+        if fast != slow:
+            apart.append("%r gives %r against %r" % (text, fast, slow))
 blanks = [c for c in map(chr, range(0x110000)) if c.isspace() != bool(re.match(r"\s", c))]
-row("R2 the one step reading takes a character for a blank exactly where the walk does",
-    "no one step reading" if fast_re is None else "apart on %r" % blanks[:5] if blanks else
-    "" if r"[^\s" in fast_re.pattern else "its plain run is not written with \\s")
+row("R2 a word ends at each character str.isspace() takes for a blank and at no other, as the walk ended it",
+    "; ".join(apart[:5]) if apart else "\\s and str.isspace() part on %r" % blanks[:5] if blanks else
+    "" if ended >= len(templates) * sum(1 for c in map(chr, range(0x3100)) if c.isspace()) - 5 else
+    "the walk wrote only %d of those texts plain, so the blanks were not what ended their words" % ended)
 
-# R3: the cost, in the two things the walk did for each quoted word in Python.
-text = read(os.path.join(repo, "claude-sync"))
-asked = {"_past": 0, "_quoting_plain": 0}
-real = {name: getattr(sw, name) for name in asked}
+# R3: the cost, in the two things the walk did for each quoted word in Python. Over the 92,998
+# quotes and backslashes of tests/test-claude-sync.sh the walk this replaced asked _past 23,840 times
+# and _quoting_plain 26,049, and this pass 165 and 258; over claude-sync's 33,901 this pass asks 363
+# and 559. Each text's bound sits a few times over what the pass asks, so a change that loses most
+# of it fails, and a script that grows has room.
+real = {name: getattr(sw, name) for name in ("_past", "_quoting_plain")}
+for label, path, per in (("claude-sync", "claude-sync", 20),
+                         ("tests/test-claude-sync.sh", "tests/test-claude-sync.sh", 100)):
+    text = read(os.path.join(repo, path))
+    asked = {name: 0 for name in real}
 
+    def counting(name):
+        def call(*args):
+            asked[name] += 1
+            return real[name](*args)
+        return call
 
-def counting(name):
-    def call(*args):
-        asked[name] += 1
-        return real[name](*args)
-    return call
-
-
-for name in asked:
-    setattr(sw, name, counting(name))
-try:
-    sw._quoting_off_all(text)
-finally:
-    for name in asked:
-        setattr(sw, name, real[name])
-words = len(re.findall(r"['\"\\]", text))
-for name in asked:
-    row("R3 over claude-sync the pass asks %s at most once for every four of the %d quotes and backslashes it holds" % (name, words),
-        "" if words >= 10000 and asked[name] * 4 <= words else "it asked %d times" % asked[name])
+    for name in real:
+        setattr(sw, name, counting(name))
+    try:
+        sw._quoting_off_all(text)
+    finally:
+        for name in real:
+            setattr(sw, name, real[name])
+    words = len(re.findall(r"['\"\\]", text))
+    for name in real:
+        row("R3 over %s the pass asks %s at most once for every %d of the %d quotes and backslashes it holds" % (label, name, per, words),
+            "" if words >= 10000 and asked[name] * per <= words else "it asked %d times" % asked[name])
 PY
 py_rc=$?
 [ "$py_rc" -eq 0 ] || check "the comparison ran" "python3 exited $py_rc"
@@ -300,7 +321,7 @@ while IFS=$'\t' read -r verdict what why; do
 done < "$T/rows.tsv"
 
 # A run that compared nothing must not read as a pass.
-[ "$pass" -ge 9 ] || check "the comparison checked its rows" "only $pass checks passed, of the 9 the suite makes"
+[ "$pass" -ge 11 ] || check "the comparison checked its rows" "only $pass checks passed, of the 11 the suite makes"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

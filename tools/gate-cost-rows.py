@@ -166,7 +166,8 @@ ROOM_PERCENT = 5
 # Refitted from the nine readings main's walk held at 77,731 steps, trees f4bf52f59 back to
 # f2eae0bd6, newest first: 0.509, 0.566, 0.508, 0.540, 0.593, 0.547, 0.547, 0.549, 0.542; their
 # middle 0.547 and one run's sd 0.0261, so 0.547 plus 3.29 times 1.25 of 0.0261 over three, 0.583.
-# The session chose this refit for Dan while he slept, as the issue's recommended answer.
+# The session chose this refit for Dan while he slept, as the issue's recommended answer. Main's
+# walk held 77,833 steps by #5359, 0.13% more, too little to move a share of the yardstick.
 # The two long lines rows printed a limit from #4370 on, so theirs rest on 18 runs (from the limit
 # the runners suite holds them to) and the scatter a middle of nine has under a normal curve,
 # 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
