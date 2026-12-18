@@ -9,9 +9,11 @@ to. One table (TABLE) then says, for each program it knows, which of its words a
 are written, which are only text and which are code. Text is whatever no program writes, runs or
 is handed as a command.
 
-Phase 1 changes no verdict, and no live hook reads this file. tools/payload-gate-replay.sh
---reading asks it what it would answer beside the gate, and the suite
-test-payload-write-gate-call-reading.sh pins it.
+The gate does not yet take its verdict from pieces() or verdict(): tools/payload-gate-replay.sh
+--reading asks them what they would answer beside the gate. payload-write-gate.sh does load this
+file on every Bash call, for find_words and added_writes: the writes a call's words do not show
+(claude-config#5331), each handed to the gate as a word to judge beside what it reads itself, so
+they can only add a refusal. The suite test-payload-write-gate-call-reading.sh pins both.
 
   call-reading.py read     stdin: a command. Prints the reading as JSON.
   call-reading.py pieces   stdin: a command. Prints {"class", "why", "calls"} as JSON.
@@ -33,6 +35,8 @@ What callers can rely on:
 - class "partial": some command was kept as typed because the table does not know it.
 - class "whole": every command was read, an inline Python script aside.
 - verdict() refuses when the gate refuses any of those calls, and passes only when it passes all.
+- find_words() and added_writes() name writes only, never a pass: a call or a find they cannot
+  read adds nothing, or for a find the folders it searches, and the gate keeps what it had.
 """
 import json
 import re
@@ -1921,6 +1925,540 @@ def verdict(text, ask):
         v = "unanswered"
     p.update(answers=answers, verdict=v)
     return p
+
+
+# ---------------------------------------------------------------------------------------------
+# THE WRITES A CALL'S WORDS DO NOT SHOW (claude-config#5331).
+#
+# The payload write gate reads a write from the words of the command that makes it. Three kinds
+# of write name the file somewhere else, and this part hands each to the gate as a word to judge
+# beside what the gate reads itself, so it can only ever add a refusal:
+#   find_words     a find that deletes, or runs a command not proven only to read: the folders
+#                  it searches, since every file it matches is under one of them;
+#   added_writes   "set": a write through a name the call sets once, at the top, to a plain
+#                  value, as the word with the value written out;
+#                  "patch": a file named by the diff a patch or a git apply is handed in the call.
+# A diff whose text is not in the call (a file the call does not write, a pipe) names its files
+# nowhere in it, so nothing is added for it: the gate names what it changed after the call
+# (claude-config#3855).
+# Every write comes with the folders the shell moved through to reach it, in order ("-" where
+# that cannot be told), each a cd word as typed or with its value written out.
+
+FOUND = "__found_by_find__"
+FIND_OPTIONS = ("-L", "-H", "-P", "-E", "-X", "-s", "-x", "-d")
+FIND_RUNS = ("-exec", "-execdir", "-ok", "-okdir")
+FIND_FILES = ("-fprint", "-fprint0", "-fls", "-fprintf")
+
+
+def ran_writes(ran, asks=None):
+    """(the words of its own a command find runs writes, whether it writes what find hands it).
+    asks: the caller's own answer for a command the table does not know, given its text with
+    FOUND where find puts a file, and whether that text is one command (True) or a string a
+    shell runs (False): whether it writes a word that holds FOUND or a value. With no caller to
+    ask, such a command is taken for one that writes what it is handed."""
+    if not ran:
+        return [], False
+    lits = [w.literal for w in ran]
+    if (lits[0] or "").rpartition("/")[2] in ("sh", "bash", "zsh", "dash") and lits[1:2] == ["-c"] \
+            and len(ran) > 2 and ran[2].literal is not None:
+        # A shell string is handed what find found as $1 and the rest. It writes nothing where
+        # every command in it is one the table proves reads or prints; any other is the
+        # caller's to judge, as it judges a command string.
+        inner = pieces(ran[2].literal)
+        if inner["class"] == "whole" and not inner["calls"]:
+            return [], False
+        if inner["class"] == "unread" or asks is None or any(c["kind"] == "code" for c in inner["commands"]):
+            return [], True
+        return [], bool(asks(ran[2].literal, False))
+    # The braces may be written with backslashes or in quotes, which the shell takes off.
+    text = " ".join(shlex.quote(w.literal.replace("{}", FOUND)) if w.literal is not None and "{}" in w.literal
+                    else w.raw.replace("{}", FOUND) for w in ran)
+    p = pieces(text)
+    if p["class"] == "unread" or any(c["kind"] == "code" for c in p["commands"]):
+        return [], True
+    if p["class"] != "whole" or any(c["kind"] == "unknown" for c in p["commands"]):
+        return [], asks is None or bool(asks(text, True))
+    words = [raw for c in p["commands"] for raw, role in c["words"] if role == WRITE]
+    return [w for w in words if FOUND not in w], any(FOUND in w for w in words)
+
+
+CUT = "\x00cut"
+
+
+def find_writes(args, asks=None):
+    """The words a find writes, from its words after its name: the folders it searches where it
+    deletes or runs a command that writes what it finds, and each word such a command, or an
+    action that prints to a file, writes by itself. No word for a find that only reads. A word
+    left after the whole expression is no find the shell would run: it is a word put after the
+    command by whoever reads it for xargs, so it is taken for a folder searched as well."""
+    def bare(w):
+        return not ((w.literal or "x").startswith(("-", "(", "!", ")", ",")) or w.literal in (";", "+"))
+
+    i = 0
+    while i < len(args) and args[i].literal in FIND_OPTIONS:
+        i += 1
+    if i < len(args) and args[i].literal == "--":
+        i += 1
+    roots = []
+    while i < len(args) and bare(args[i]):
+        roots.append(args[i].raw)
+        i += 1
+    out, below, first = [], False, i
+    while i < len(args):
+        lit = args[i].literal
+        if lit in FIND_ONE:
+            i += 2
+        elif lit == "-delete":
+            below = True
+            i += 1
+        elif lit in FIND_RUNS:
+            j = i + 1
+            while j < len(args) and args[j].literal != ";" and not (args[j].literal == "+" and args[j - 1].raw == "{}"):
+                j += 1
+            if any(w.literal == CUT for w in args[i + 1:j]):
+                # A cut inside a quoted word of this command: the whole command is read elsewhere.
+                i = j + 1
+                continue
+            words, handed = ran_writes(args[i + 1:j], asks)
+            if words and lit in ("-execdir", "-okdir"):
+                # Run in the folder of each file found, so a word of its own lands under the search.
+                words, handed = [], True
+            out += words
+            below = below or handed
+            i = j + 1
+        elif lit in FIND_FILES and i + 1 < len(args):
+            out.append(args[i + 1].raw)
+            i += 3 if lit == "-fprintf" else 2
+        else:
+            i += 1
+    if not below:
+        return out
+    j = len(args)
+    while j > first and bare(args[j - 1]):
+        j -= 1
+    left = args[j:] if j > first else []
+    if left and not (args[j - 1].literal in FIND_NONE or args[j - 1].literal in ("-delete", ";", "+")):
+        # The word before them takes a value, which the first of them is.
+        left = left[1:]
+    return (roots or ["."]) + [w.raw for w in left] + out
+
+
+def find_words(text, asks=None):
+    """find_writes for a find command given as text, its name first. Text this reading cannot
+    read (a quote left open by a cut) is read word by word at its spaces, which sees an action
+    wherever one may be. A command the find runs that holds the open quote is left out: a caller
+    that cuts a command inside a quoted word reads the whole command as well."""
+    midword = False
+    if text.rstrip().endswith(" \\"):
+        # A cut at the ";" that ends the command a find runs leaves the backslash before it.
+        text = text.rstrip() + ";"
+    elif text.endswith("\\") and not text.endswith("\\\\"):
+        # A backslash left on the end of a word: the cut fell inside that word, at a character
+        # the shell reads as part of it, so the word goes on past the text given here.
+        text, midword = text[:-1], True
+    try:
+        call = read_call(text)
+        andor, _ = call.items[0]
+        node = andor.items[0].items[0]
+        if len(call.items) != 1 or len(andor.items) != 1 or len(andor.items[0].items) != 1 or node.kind != "simple":
+            raise Unread("more than one command")
+        words = node.words
+    except (Unread, RecursionError, IndexError):
+        words = []
+        for t in text.split():
+            lit = None if t == "{}" else (";" if t == "\\;" else t.strip("\"'"))
+            # A bracket that closes a list in brackets is left on its last word by such a cut.
+            if lit and len(lit) > 1 and not lit.startswith("\\"):
+                lit = lit.rstrip(")") or lit
+            bare = re.sub(r"\\.", "", t)
+            if bare.count("'") % 2 or bare.count('"') % 2:
+                lit = CUT
+            words.append(Word(t, 0, 0, lit, []))
+    if midword and len(words) > 1:
+        words = list(words[:-1]) + [Word(words[-1].raw, 0, 0, CUT, [])]
+    return find_writes(words[1:], asks)
+
+
+def diff_paths(text, strip):
+    """The files a diff names to write, each with STRIP leading folders taken off, or its last
+    part alone where STRIP is None, which is how patch reads a name given no -p. A name is read
+    from a pair of header lines only (--- then +++, or *** then ---), since a line a hunk takes
+    away or adds can start the same way, and from the lines of a rename or a copy. A change
+    with no hunk (a mode, an empty file) is named by its diff --git line alone, and patch takes
+    a name from an Index: line; no line of a hunk starts as either does."""
+    out = []
+
+    def cut(name, n):
+        name = name.split("\t")[0].strip()
+        if len(name) > 1 and name[0] == name[-1] == '"':
+            # git writes a name holding a byte it will not print in quotes, the byte in octal.
+            name = re.sub(r"\\([0-7]{1,3}|.)", lambda m: chr(int(m.group(1), 8)) if m.group(1)[0] in "01234567"
+                          else {"t": "\t", "n": "\n"}.get(m.group(1), m.group(1)), name[1:-1])
+            name = name.encode("latin-1", "replace").decode("utf-8", "replace")
+        if not name or name == "/dev/null":
+            return ""
+        if n is None:
+            return name.rstrip("/").rpartition("/")[2]
+        for _ in range(n):
+            if "/" not in name:
+                return ""
+            name = name.split("/", 1)[1].lstrip("/")
+        return name
+
+    def keep(name, n):
+        name = cut(name, n)
+        if name and name not in out:
+            out.append(name)
+
+    lines = text.split("\n")
+    for k, line in enumerate(lines):
+        after = lines[k + 1] if k + 1 < len(lines) else ""
+        if (line.startswith("--- ") and after.startswith("+++ ")) or \
+                (line.startswith("*** ") and after.startswith("--- ") and not line.endswith(" ****")):
+            keep(line[4:], strip)
+            keep(after[4:], strip)
+        m = re.match(r"(?:rename|copy) (?:from|to) (.+)", line)
+        if m:
+            # git writes these names with no a/ or b/ before them, so it takes one folder fewer off.
+            keep(m.group(1), strip if not strip else strip - 1)
+        if line.startswith("Index: "):
+            keep(line[7:], strip)
+        if line.startswith("diff --git "):
+            # Both names are one file but in a rename, whose own lines name it. A name may hold
+            # a space, so the line is cut at each one until both halves name the same file.
+            rest = line[11:]
+            for at in [i for i, c in enumerate(rest) if c == " "]:
+                one, two = cut(rest[:at], strip), cut(rest[at + 1:], strip)
+                if one and one == two:
+                    keep(rest[:at], strip)
+                    break
+    return out
+
+
+PATCH_VALUED = {"p": "strip", "d": "dir", "i": "input", "o": "out", "r": "out", "B": "", "D": "", "F": "", "V": "",
+                "Y": "", "z": "", "g": ""}
+PATCH_LONG = {"--strip": "strip", "--directory": "dir", "--input": "input", "--output": "out", "--reject-file": "out",
+              "--prefix": "", "--basename-prefix": "", "--ifdef": "", "--fuzz": "", "--version-control": "",
+              "--suffix": "", "--get": ""}
+
+
+def patch_reads(args):
+    """What the words of a patch command say: strip (None with no -p), dir, input, out (the files
+    -o and -r name), pos (its file operands) and dry (a run that writes nothing). A folder or
+    file is a shell word, as typed or quoted here."""
+    got = {"strip": None, "dir": None, "input": None, "out": [], "pos": [], "dry": False}
+
+    def take(key, word):
+        if key == "strip":
+            got["strip"] = int(word) if re.fullmatch(r"\d+", word) else None
+        elif key == "out":
+            got["out"].append(word)
+        elif key:
+            got[key] = word
+
+    i, ended = 0, False
+    while i < len(args):
+        w = args[i]
+        lit = w.literal
+        i += 1
+        if ended or lit is None or not lit.startswith("-") or lit == "-":
+            got["pos"].append(w)
+        elif lit == "--":
+            ended = True
+        elif lit.startswith("--"):
+            name, eq, value = lit.partition("=")
+            if name in ("--dry-run", "--check"):
+                got["dry"] = True
+            if name in PATCH_LONG:
+                if eq:
+                    take(PATCH_LONG[name], value if PATCH_LONG[name] == "strip" else shlex.quote(value))
+                elif i < len(args):
+                    take(PATCH_LONG[name], args[i].raw)
+                    i += 1
+        else:
+            for j in range(1, len(lit)):
+                if lit[j] == "C":
+                    got["dry"] = True
+                if lit[j] in PATCH_VALUED:
+                    key, value = PATCH_VALUED[lit[j]], lit[j + 1:]
+                    if value:
+                        take(key, value if key == "strip" else shlex.quote(value))
+                    elif i < len(args):
+                        take(key, args[i].raw)
+                        i += 1
+                    break
+    return got
+
+
+GIT_APPLY_VALUED = ("--directory", "--exclude", "--include", "--whitespace", "--build-fake-ancestor")
+
+
+def git_apply_reads(args):
+    """What the words of a git command say when it is git apply, else None: dirs (each -C before
+    the subcommand), strip, prefix (--directory), files (the diffs it names) and writes (False
+    for one that only checks or reports, or changes the index alone)."""
+    i, dirs = 0, []
+    while i < len(args):
+        lit = args[i].literal
+        if lit is None:
+            return None
+        if lit in ("-C", "-c") and i + 1 < len(args):
+            if lit == "-C":
+                dirs.append(args[i + 1].raw)
+            i += 2
+        elif lit.startswith("-"):
+            i += 1
+        else:
+            break
+    if i >= len(args) or args[i].literal != "apply":
+        return None
+    got = {"dirs": dirs, "strip": 1, "prefix": None, "files": [], "writes": True}
+    rest = args[i + 1:]
+    lits = [w.literal for w in rest]
+    k = 0
+    while k < len(rest):
+        lit = rest[k].literal
+        k += 1
+        if lit is None or not lit.startswith("-") or lit == "-":
+            got["files"].append(rest[k - 1])
+        elif re.fullmatch(r"-p\d+", lit):
+            got["strip"] = int(lit[2:])
+        elif lit.startswith("--directory="):
+            got["prefix"] = lit.partition("=")[2]
+        elif lit in GIT_APPLY_VALUED and k < len(rest):
+            # Its value is the next word, which is no diff to read.
+            if lit == "--directory":
+                got["prefix"] = rest[k].literal if rest[k].literal is not None else rest[k].raw
+            k += 1
+        elif lit in ("--check", "--stat", "--numstat", "--summary", "--cached") and "--apply" not in lits:
+            got["writes"] = False
+    return got
+
+
+class Added:
+    """The walk behind added_writes. ctxs is every way the shell may have moved before a command:
+    (the cd words in order, whether a value was written out in one of them)."""
+    LIMIT = 8
+
+    def __init__(self, call, asks=None):
+        self.a = Analysis(call)
+        self.asks = asks
+        self.out, self.copied = [], {}
+
+    def emit(self, ctxs, form, **more):
+        for cds, _ in ctxs:
+            w = dict(more, form=form, cds=list(cds))
+            if w not in self.out:
+                self.out.append(w)
+
+    def through(self, ctxs, raw, written_out, **more):
+        """A word a command writes, given to the gate where a value was written out in the word
+        itself or in a cd before it. Any other word is one the gate reads as typed."""
+        self.emit([c for c in ctxs if written_out or c[1]], "set", word=raw, **more)
+
+    def merged(self, *groups):
+        out = []
+        for g in groups:
+            out += [c for c in g if c not in out]
+        return out if len(out) <= self.LIMIT else [(("-",), False)]
+
+    def step(self, ctx, dest):
+        cds, moved = ctx
+        if isinstance(dest, str):
+            return cds + (dest,), moved
+        r = self.a.resolved(dest)
+        return cds + (r.raw,), moved or r is not dest
+
+    def cd_of(self, p):
+        """Where a pipeline that is one cd, pushd or popd moves: a word, "~" for home, "-" where
+        it cannot be told. None for any other pipeline."""
+        if len(p.items) != 1 or p.items[0].kind != "simple":
+            return None
+        words = p.items[0].words
+        if not words or words[0].literal not in ("cd", "pushd", "popd"):
+            return None
+        args = [w for w in words[1:] if w.literal not in ("-P", "-L", "-e", "-q", "--")]
+        if words[0].literal == "popd" or len(args) > 1 or (not args and words[0].literal == "pushd"):
+            return "-"
+        return args[0] if args else "~"
+
+    def lst(self, node, ctxs, top=False, given=None):
+        """given: the text the commands of this list read as their input, where the group they
+        are in is handed a heredoc."""
+        for andor, sep in node.items:
+            before = ctxs
+            for k, p in enumerate(andor.items):
+                dest = self.cd_of(p)
+                if dest is None:
+                    ctxs = self.pipeline(p, ctxs, given)
+                else:
+                    for w in p.items[0].words:
+                        self.subs_of(w, ctxs)
+                    moved = [self.step(c, dest) for c in ctxs]
+                    # A cd that is not first in its list may not run, so both folders are kept.
+                    ctxs = moved if k == 0 else self.merged(ctxs, moved)
+                if top:
+                    self.a.remember(p, k, sep)
+            if sep == "&":
+                ctxs = before
+        return ctxs
+
+    def subs_of(self, word, ctxs):
+        for sub in word.subs:
+            self.lst(sub, ctxs)
+
+    def pipeline(self, p, ctxs, given=None):
+        if len(p.items) == 1:
+            return self.command(p.items[0], ctxs, False, given)
+        after = ctxs
+        for n, node in enumerate(p.items):
+            # Each part of a pipe runs in a shell of its own, but for the last one in zsh.
+            after = self.merged(ctxs, self.command(node, ctxs, n > 0, given))
+            # A cat with no file of its own hands on the text it is handed, and nothing else does.
+            given = self.handed(node, n > 0, given) if self.bare_cat(node) else None
+            given = given if given and given[0] == "body" else None
+        return after
+
+    def bare_cat(self, node):
+        if node.kind != "simple" or not node.words:
+            return False
+        try:
+            name, args = self.a.program([self.a.resolved(w) for w in node.words])
+        except Verbatim:
+            return False
+        return name == "cat" and all(w.literal == "-" for w in args)
+
+    def command(self, node, ctxs, fed, given=None):
+        for w in list(node.assigns) + list(node.words):
+            self.subs_of(w, ctxs)
+        for r in node.redirs:
+            if r.heredoc is not None:
+                for sub in r.heredoc.subs:
+                    self.lst(sub, ctxs)
+            elif r.target is not None:
+                self.subs_of(r.target, ctxs)
+        after = ctxs
+        if node.kind == "simple":
+            self.simple(node, ctxs, fed, given)
+        else:
+            # What a group is handed is the input of each command in it that is handed none.
+            own = self.handed(node, fed, given)
+            own = own if own and own[0] == "body" else None
+            if node.kind == "subshell":
+                self.lst(node.lists[0], ctxs, given=own)
+            else:
+                for inner in node.lists:
+                    after = self.merged(after, self.lst(inner, after, given=own))
+        for r in node.redirs:
+            if r.target is None or r.heredoc is not None or not (r.op in WRITE_OPS or r.op == ">&"):
+                continue
+            t = self.a.resolved(r.target)
+            if t.literal != "/dev/null" and not (r.op == ">&" and re.fullmatch(r"\d+|-", t.raw)):
+                self.through(ctxs, t.raw, t is not r.target, redirect=True)
+        return after
+
+    def simple(self, node, ctxs, fed, given=None):
+        if not node.words:
+            return
+        words = [self.a.resolved(w) for w in node.words]
+        try:
+            name, args = self.a.program(words)
+        except Verbatim:
+            return
+        if name is None:
+            return
+        out_of = set(r.raw for w, r in zip(node.words, words) if r is not w)
+        try:
+            roles = TABLE[name](args).roles if name in TABLE and name != "find" else []
+        except Unknown:
+            roles = []
+        if name == "find":
+            roles = [(w, WRITE) for w in find_writes(args, self.asks)]
+        typed = dict((r.raw, w.raw) for w, r in zip(node.words, words))
+        for raw, role in roles:
+            if role == WRITE and name == "find" and ("$" in raw or "`" in raw):
+                # A folder a find searches under a value this reading cannot work out is given
+                # as typed, for the caller to judge as it judges any such word.
+                self.emit(ctxs, "set", word=raw, program=name, typed=raw)
+            elif role == WRITE and name == "find":
+                self.through(ctxs, raw, raw in out_of, program=name, typed=typed.get(raw, raw))
+            elif role == WRITE:
+                self.through(ctxs, raw, raw in out_of, program=name)
+        docs = [r.heredoc for r in node.redirs if r.heredoc is not None]
+        if docs and name in ("cat", "tee"):
+            # The file a heredoc is copied into holds that text when a later command reads it.
+            outs = [r.target for r in node.redirs if r.heredoc is None and r.target is not None and r.op in WRITE_OPS]
+            if name == "tee":
+                outs += [w for w in args if not (w.literal or "-").startswith("-")]
+            elif args:
+                outs = []
+            for t in outs:
+                self.copied[t.raw] = docs[-1].body
+        if name == "patch":
+            got = patch_reads(args)
+            if got["dry"]:
+                return
+            inner = [self.step(c, got["dir"]) for c in ctxs] if got["dir"] else ctxs
+            for w in got["out"]:
+                self.emit(inner, "patch", word=w)
+            # Given the file to change by name, patch writes that file, a word the gate reads.
+            if not got["pos"]:
+                named = got["input"] not in (None, "-", "/dev/stdin", "/dev/fd/0")
+                self.applied(inner, ("file", got["input"]) if named else self.handed(node, fed, given), got["strip"])
+        elif name == "git":
+            got = git_apply_reads(args)
+            if got is None or not got["writes"]:
+                return
+            inner = ctxs
+            for d in got["dirs"]:
+                inner = [self.step(c, d) for c in inner]
+            files = [self.a.resolved(w) for w in got["files"]]
+            for f in [(w.literal, w.raw) for w in files] or [("-", "-")]:
+                source = self.handed(node, fed, given) if f[0] in ("-", "/dev/stdin", "/dev/fd/0") else ("file", f[1])
+                self.applied(inner, source, got["strip"], tree=True, prefix=got["prefix"])
+
+    def handed(self, node, fed, given=None):
+        """What a command reads on its input: ("body", the text), ("file", its word), ("pipe", None)
+        where the call cannot show it, or None where the call hands it nothing. given: the text
+        the pipe before it, or the group it is in, hands it."""
+        last = given if given is not None else (("pipe", None) if fed else None)
+        for r in node.redirs:
+            if r.heredoc is not None:
+                last = ("body", r.heredoc.body)
+            elif r.op == "<<<" and r.target is not None:
+                last = ("body", r.target.literal + "\n") if r.target.literal is not None else ("pipe", None)
+            elif r.op == "<" and r.target is not None and r.fd in ("", "0"):
+                last = ("file", self.a.resolved(r.target).raw)
+        return last
+
+    def applied(self, ctxs, source, strip, tree=False, prefix=None):
+        """The writes of a diff whose text is in the call: each file it names. tree: git applies
+        it from the top of the work tree as well."""
+        if source is None:
+            return
+        kind, value = source
+        if kind == "file" and value in self.copied:
+            kind, value = "body", self.copied[value]
+        if kind != "body":
+            return
+        more = {"tree": True} if tree else {}
+        for p in diff_paths(value, strip):
+            self.emit(ctxs, "patch", word=shlex.quote(prefix.rstrip("/") + "/" + p if prefix else p), **more)
+
+
+def added_writes(text, asks=None):
+    """{"class": read or unread, "why", "writes"}: the writes of a call its words do not show the
+    gate, as the header of this part says. unread is a form this reading does not know: it adds
+    nothing, and the gate keeps the verdict it had."""
+    try:
+        call = read_call(text)
+        walk_ = Added(call, asks)
+        walk_.lst(call, [((), False)], top=True)
+    except Unread as e:
+        return {"class": "unread", "why": str(e), "writes": []}
+    except RecursionError:
+        return {"class": "unread", "why": "a call nested deeper than this reading goes", "writes": []}
+    return {"class": "read", "why": "", "writes": walk_.out}
 
 
 def main(argv):

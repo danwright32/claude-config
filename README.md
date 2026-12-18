@@ -1450,8 +1450,8 @@ out, that row's text is read again by every reading.
 `hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
 also runs a draft of each row that asks less, to show that the twin it guards then gets through.
 
-One reading of the whole call is being built beside those rows (#5081, phase 1), and no hook
-reads it yet, so it changes no verdict. `hooks/lib/call-reading.py` reads a call once into its
+One reading of the whole call is being built beside those rows (#5081, phase 1). The gate does
+not take its verdict from it yet. `hooks/lib/call-reading.py` reads a call once into its
 commands, their words and quotes, their redirections and the command each heredoc is handed to,
 and one table (`TABLE`) says what each program it knows does with each word: read, written, text
 or code. It turns the call into the calls the gate is asked instead: a command the table proves
@@ -1468,6 +1468,37 @@ today's verdict, never a pass.
 row. `hooks/test-payload-write-gate-call-reading.sh` holds its cases and runs the 138 commands of
 `hooks/call-reading-fixtures/corpus.txt` through the gate: no real write today's gate refuses is
 let through by the reading.
+
+The gate does load that file on every Bash call, for the writes a call's words do not show
+(#5331). Each is handed to the gate as a word to judge beside what it reads itself, so this only
+adds refusals:
+
+- `find`: with `-delete`, or running a command (`-exec`, `-execdir`, `-ok`, `-okdir`) that
+  writes the file it is handed, it is judged as a remove of each folder it searches. The command
+  it runs is read as the gate reads it typed out: `rm`, `mv`, an in place `sed`, a redirection to
+  the file, a shell string holding one of those, or a script or interpreter handed the file. A
+  command that only reads (`grep`, `cmp`, `wc`) or a program the gate takes for no writer adds
+  nothing. A folder written under a variable is judged where the call's own setting of it puts
+  it, and as typed (as `rm` of it is) where the call does not set it. A `find` that searches a
+  folder above a config folder is judged by the folder it names, as `rm -r` of that folder is,
+  so it is let through.
+- A write through a variable the call sets once, at the top, to a plain value
+  (`N=<checkout>/payload/hooks; echo x > "$N/a.sh"`) is judged with the value written out. Only
+  what the gate reads as a write when typed: a redirection, the words of `cp`, `mv`, `rm`,
+  `touch`, `tee` and the like, an in place `sed`, `dd`, and a `find` that writes.
+- `patch` and `git apply`: the files named by a diff the call itself holds (a heredoc, a here
+  string, a heredoc on the group the command is in or handed on by `cat`, a file the same call
+  copies from a heredoc). A diff in a file already on disk, or from any other pipe, is still left
+  to the check after the call (#3855).
+- A shell script file the command runs: a redirection through a variable the script sets once
+  from its own path (`$0`, `BASH_SOURCE`, `dirname`, `pwd`, `git rev-parse --show-toplevel`). Any
+  other value (a temporary folder, an argument, a variable set twice) is left as it was (#3689).
+- A Python script file the command runs: a file it opens to write, or writes, removes or copies
+  to through `os`, `shutil` or a path object, where the place is made of the script's own path
+  and plain text alone.
+
+`hooks/test-payload-write-gate-call-reading.sh` holds a refused row for each of the seven forms
+the issue names and a let through row for the same form outside a config folder.
 
 How an inline Python script opens a file to write, and where, is read from what Python says the
 script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in

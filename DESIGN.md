@@ -3428,6 +3428,39 @@ piped or sent to the background, which the shared reader does not read as a shel
 two other gates the issue asked about are answered in the pull request, from a reading of their
 code.
 
+**The writes a call's words do not show (#5331).** Seven real writes into a config folder were
+let through, each measured on stand in files: `find` with `-delete`, `find` with `-exec rm`, a
+shell and a Python script file that write under their own checkout, `patch` and `git apply`
+handed a diff as a heredoc, and a redirection through a variable set earlier in the same call.
+Each is now read and judged as the same write typed out is. `lib/call-reading.py`, which already
+read a whole call once (#5081), reads the `find`, the variable and the diff; the gate asks it and
+judges each word it names by where it lands, so nothing the gate refused before is let through.
+Four choices, each made to keep a write outside a config folder from being refused:
+
+- A script file is read, not refused. The file is on disk before it runs, and refusing every
+  script the gate cannot judge in full would refuse every suite and tool run. Only a write whose
+  place the file's own text gives is judged: in a shell script, a redirection through a variable
+  set once from the script's own path; in a Python script, a write to a place made of
+  `__file__` and plain text. A place that needs a run to know (a temporary folder, an argument, a
+  variable set twice) is left to the check after the call, as #3689 chose: suites write to
+  `"$FIX/dev/payload/..."` under a temporary folder by the hundred.
+- A write through a variable is judged only where the same word typed out is a write the gate
+  reads, so `chmod` and a copy out of a config folder through a variable get the answer they get
+  typed out.
+- A diff is read only where its text is in the call. `git apply` of a patch file on disk stays
+  with the check after the call, as #3855 ruled.
+- The command a `find` runs is judged as the gate judges it typed out, never as a write because
+  it is unknown: a count over the Bash calls on record found `find` running `cmp`, `cp` out of
+  the folder and a compare in a shell string refused by a first draft that took every command it
+  could not prove harmless for a writer. A command whose last word was cut in the middle (a
+  search pattern that holds `find . -exec echo\|` is cut at the bar by the reading of lines) is
+  left out for the same reason: the same count found that search refused in a payload folder.
+
+Still let through, each left to the check after the call: a `find` that searches a folder above
+a config folder, `git am`, a diff fed by `echo` or `printf` through a pipe, a program a shell
+script file runs that writes by its own arguments (#3775), and `patch` or `git apply` inside a
+script file.
+
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
 script too large for the shared reader); a shell script that reader takes is not counted. What
