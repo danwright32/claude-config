@@ -2095,6 +2095,11 @@ def _expanded(shown, hit):
     return "expands %s, whose value names %s" % (shown, _shown(hit))
 
 
+def _unworked(text):
+    """The expansions in text this check does not work out (expansions' entries with no name)."""
+    return [shown for name, shown in expansions(text) if name is None]
+
+
 def variables_posted(text, place):
     """The variables text expands, judged where the command runs: [(shown, value, None)] for a value
     this check can read, [(shown, None, why not)] for one it cannot. A body file's path is not posted
@@ -2435,13 +2440,35 @@ def main():
         return 0
     command = (data.get("tool_input") or {}).get("command") or ""
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
+    as_typed = None
     if isinstance(command, str):
         # Judged as the shells run it: a pair of braces they expand makes the word gh in a
         # command that holds it nowhere (`env -u {X,g}h issue comment 5`).
+        as_typed = scan.written_out(command, quoting=False)
         command = scan.written_out(command)
-    if not re.search(r"\bgh\b", command):
+        if as_typed == command:
+            as_typed = None
+    # Asked of what a quoted string holds too: the gh a shell is handed stands inside one.
+    named = scan.names_gh(command)
+    if not named and (as_typed is None or not scan.names_gh(as_typed)):
         return 0
-    reasons = evaluate(command, cwd)
+    reasons = evaluate(command, cwd) if named else []
+    if as_typed is not None:
+        # A word's quoting is itself judged in two places, so a command whose reading wrote a
+        # word plain is judged as typed too, and what either reading refuses is refused
+        # (claude-config#5179). Inside a substitution `$(\pwd)` is refused as output this check
+        # does not work out, where `$(pwd)` is judged by the directory. And a line that cannot
+        # be read is refused for the posting command its text names, which `create"x"` names
+        # as typed and createx, the word written plain, does not. The reader leaves each word
+        # as typed inside its as_typed; one that has none reads the first kind only.
+        mode = getattr(getattr(scan, "_sw", None), "as_typed", None)
+        more = []
+        if callable(mode):
+            with mode():
+                more = evaluate(as_typed, cwd)
+        elif _unworked(as_typed) != _unworked(command):
+            more = evaluate(as_typed, cwd)
+        reasons += [r for r in more if r not in reasons]
     if reasons:
         body = "\n".join("  - " + r for r in reasons)
         json.dump(scan.deny_payload("%s:\n%s\n%s" % (HEAD, body, REMEDY)), sys.stdout)

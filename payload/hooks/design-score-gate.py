@@ -227,6 +227,17 @@ def _positionals(words, with_value):
     return out
 
 
+def _fields(words):
+    """The fields a gh api call's words send, each as written behind -f, -F, --field or --raw-field."""
+    fields = []
+    for i, w in enumerate(words):
+        if w in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(words):
+            fields.append(words[i + 1])
+        elif w.startswith(("--field=", "--raw-field=")):
+            fields.append(w.split("=", 1)[1])
+    return fields
+
+
 def targets(command, cwd):
     """What the command would close: [(kind, repo, number, how)], kind issue, milestone or graphql."""
     # Every command it runs, a shell's -c string, eval's words and env -S's string read as commands of
@@ -275,13 +286,16 @@ def targets(command, cwd):
             pos = _positionals(list(after), API_FLAGS_WITH_VALUE)
             endpoint = pos[0] if pos else ""
             method = (_flag_value(list(after), ["-X", "--method"]) or "").upper()
-            fields = []
-            for i, w in enumerate(after):
-                if w in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(after):
-                    fields.append(after[i + 1])
-                elif w.startswith(("--field=", "--raw-field=")):
-                    fields.append(w.split("=", 1)[1])
-            closes = any(re.match(r"^state=closed$", f) for f in fields)
+            fields = _fields(after)
+            # A field written in a dollar quote (`-f $'state=closed'`) is cut as a $ and its
+            # text, which reads as a variable. The reader says what each word was typed as, and
+            # a close written that way is a close. Only the close is read so: a reason that
+            # abandons the design is taken from the words as cut, so no dollar quote excuses a
+            # close from being judged. A reader without dollar_words, which a sync can leave
+            # beside this file for a while, says nothing.
+            typed = getattr(sw, "dollar_words", None)
+            typed = typed(text) if callable(typed) else None
+            closes = any(re.match(r"^state=closed$", f) for f in fields + (_fields(typed[1]) if typed else []))
             unread_input = _flag_value(list(after), ["--input"]) is not None
             reasons = [f.split("=", 1)[1] for f in fields if f.startswith("state_reason=")]
             abandoned = sg.abandons(reasons) and not unread_input

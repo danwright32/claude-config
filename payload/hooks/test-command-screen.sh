@@ -147,16 +147,21 @@ if [ "$work_ms" -le $((6 * scan_ms + 20)) ]; then pass=$((pass + 1)); else
   fail=$((fail + 1)); echo "FAIL: the cut and the screen of a 300 KB command naming issue cost $work_ms ms, over six scans of it ($scan_ms ms each) and 20 ms"; fi
 
 # A word already whole in the command is a yes before tr is started: a tr that records each start
-# is never started for it, and is for a command whose word only a removed quote joins.
+# is never started for it, and is for a command whose word only a removed line break joins. A
+# word a quote cuts is a yes before tr too, by lib/brace-pair.sh (claude-config#5179).
 TR_LOG="$(mktemp -d)"
+CS_NL=$'\n'
 printf '#!/bin/sh\necho started >> "%s/log"\nexec "%s" "$@"\n' "$TR_LOG" "$(command -v tr)" > "$TR_LOG/tr"
 chmod +x "$TR_LOG/tr"
 ( PATH="$TR_LOG:$PATH"; cs_may_name "gh issue comment 1 --body 'a \"b\"'" '*[iI][sS][sS][uU][eE]*' "$PR" )
 if [ ! -s "$TR_LOG/log" ]; then pass=$((pass + 1)); else
   fail=$((fail + 1)); echo "FAIL: a command naming issue whole, with quotes in it, started tr"; fi
-( PATH="$TR_LOG:$PATH"; cs_may_name "gh is''sue comment 1" '*[iI][sS][sS][uU][eE]*' "$PR" )
+( PATH="$TR_LOG:$PATH"; cs_may_name "gh is''sue comment 1" '*[iI][sS][sS][uU][eE]*' "$PR" ); cut_rc=$?
+if [ "$cut_rc" -eq 0 ] && [ ! -s "$TR_LOG/log" ]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: #5179 a word a quote cuts is a yes before tr is started (answered $cut_rc)"; fi
+( PATH="$TR_LOG:$PATH"; cs_may_name "gh is${CS_NL}sue comment 1 --body 'a'" '*[iI][sS][sS][uU][eE]*' "$PR" )
 if [ -s "$TR_LOG/log" ]; then pass=$((pass + 1)); else
-  fail=$((fail + 1)); echo "FAIL: control: a word only a removed quote joins must start tr, so the row above can fail"; fi
+  fail=$((fail + 1)); echo "FAIL: control: a word only a removed line break joins must start tr, so the rows above can fail"; fi
 rm -rf "$TR_LOG"
 
 # A read that fails leaves nothing to judge by, so the cut says so rather than handing the screen an

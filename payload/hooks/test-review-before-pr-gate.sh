@@ -1614,8 +1614,12 @@ for lib in pr-opening.sh merge-target.sh shell-words.py; do
   # holding one gets the answer a gh pr command gets, said of what it holds (claude-config#5178).
   payload_of "$REPO" "ls src/{a,b}" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
   check_eq "#5178 with lib/$lib missing, a command holding a pair of braces is refused as a gh pr command is" "2" "$rc"
-  check "#5178 as this command, saying what it holds" "Refusing this command, which holds a pair of braces that can make gh and pr: RECORD NOT READ" "$(cat "$ERR")"
+  check "#5178 as this command, saying what it holds" "Refusing this command, which holds a pair of braces or a word cut by a quote or a backslash that can make gh and pr: RECORD NOT READ" "$(cat "$ERR")"
   check_not "#5178 and never as one naming them" "which names gh and then pr" "$(cat "$ERR")"
+  # A word cut by quoting makes gh and pr too (claude-config#5179), and gets the same answer.
+  payload_of "$REPO" 'g\h p"r" create --fill' | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "#5179 with lib/$lib missing, a command whose words quoting cuts is refused as a gh pr command is" "2" "$rc"
+  check "#5179 as this command, saying what it may hold" "or a word cut by a quote or a backslash that can make gh and pr: RECORD NOT READ" "$(cat "$ERR")"
   payload_of "$REPO" "echo {a b}" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
   check_eq "#5178 control: with lib/$lib missing, a command whose braces are no pair passes" "0" "$rc"
 done
