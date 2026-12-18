@@ -29,6 +29,10 @@ import test_run_session as runs  # noqa: E402
 import verification as v  # noqa: E402
 
 
+def left_as_a_pipe(older_lock):
+    os.mkfifo(older_lock)  # nobody writes it: a start that opened it to wait would never return
+
+
 class ReceiptFolderTests(runs.RunFixture):
     def rewrite(self, rid, drop=(), **fields):
         """Rewrite the receipt beside the run, as the served app can."""
@@ -216,7 +220,7 @@ class ReceiptFolderTests(runs.RunFixture):
 
     def test_what_is_left_under_the_older_locks_name_that_no_harness_made_stops_no_start(self):
         sha = self.commit()
-        for left in (lambda path: os.symlink(os.path.join(self.fake, "hold.lock"), path), os.mkfifo, os.mkdir):
+        for left in (lambda path: os.symlink(os.path.join(self.fake, "hold.lock"), path), left_as_a_pipe, os.mkdir):
             with self.subTest(left=getattr(left, "__name__", "a symlink to a held file")):
                 self.hold()
                 left(self.older_lock())
