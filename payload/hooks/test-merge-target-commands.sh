@@ -675,6 +675,48 @@ unread_move "$MERGE 7 --squash && pushd $root/deep" "$root/plain" "pushd" \
   "#5300 a pushd after the merge is refused too: a loop or a function runs a later line first"
 unread_move "cd $root/plain && $MERGE 7; log() { echo x; }" "$root/parent" \
   "the shell function log, in a command that changes folder" "#5300 a function beside a cd is refused whatever its body holds"
+# Words that read like a function's header in a quoted string, a heredoc's body or a comment define
+# no function: only a header the shell itself reads is named.
+placed "cd $root/deep && $MERGE 7 --squash --subject \"Fix parse() (again)\" --body \"x\"" "$root/plain" "$root/deep" \
+  "#5300 a function's header in a quoted subject defines no function"
+placed "cd $root/deep && $MERGE 7 --squash --body \"Fix the function parse(text) so it reads a cd\"" "$root/plain" "$root/deep" \
+  "#5300 the word function in a quoted body defines none"
+placed "cd $root/deep && $MERGE 7 --squash --body \"see the function foo (bar) in lib\"" "$root/plain" "$root/deep" \
+  "#5300 the word function in front of a parenthesis in a quoted body defines none"
+placed "cd $root/deep && $MERGE 7 --squash --body 'calls main() (once)'" "$root/plain" "$root/deep" \
+  "#5300 a function's header in a single quoted body defines no function"
+placed "cd $root/deep && echo \"calls main() (once)\" && $MERGE 7 --squash" "$root/plain" "$root/deep" \
+  "#5300 a function's header in an echo's string defines no function"
+placed "cd $root/deep && $MERGE 7 --squash --body \"\$(cat <<'EOF'"$'\n'"Handle f() (old) and pushd"$'\n'"EOF"$'\n'")\"" "$root/plain" "$root/deep" \
+  "#5300 a function's header in a heredoc's body defines no function"
+placed "cd $root/deep && $MERGE 7 --squash # see f() (old)" "$root/plain" "$root/deep" \
+  "#5300 a function's header in a comment defines no function"
+unread_move "f() ( cd \"\$1\" && $MERGE 7 ); f $root/deep" "$root/plain" \
+  "the shell function f, in a command that changes folder" "control: a function whose body is a subshell is named"
+unread_move "cd $root/deep; bash -c 'f() ( $MERGE 7 ); f'" "$root/plain" \
+  "the shell function f, in a command that changes folder" "#5300 a function a shell's string defines with a subshell for its body is named"
+# What can change folder with nothing in the command saying where to: a command named by a
+# variable, an alias the command defines, an eval of a variable, a sourced file and a trap.
+MAY_MOVE='which can change folder'
+unread_move "\$P \"\$X\" && $MERGE 7" "$root/plain" "a command named by a variable, $MAY_MOVE" "#5300 a merge behind a command named by a variable"
+unread_move "p=pushd; \$p \"\$X\"; $MERGE 7" "$root/plain" "a command named by a variable, $MAY_MOVE" \
+  "#5300 a merge behind a command named by a variable the command sets"
+unread_move "\$(echo pushd) \"\$X\"; $MERGE 7" "$root/plain" "a command named by a variable, $MAY_MOVE" \
+  "#5300 a merge behind a command named by a substitution"
+unread_move "alias go='cd /tmp'"$'\n'"go"$'\n'"$MERGE 7" "$root/plain" "an alias defined here, $MAY_MOVE" "#5300 a merge behind an alias the command defines"
+unread_move "eval \"\$GO\"; $MERGE 7" "$root/plain" "eval of a variable, $MAY_MOVE" "#5300 a merge behind an eval of a variable"
+unread_move "eval \"\$(echo cd \$X)\"; $MERGE 7" "$root/plain" "eval of a variable, $MAY_MOVE" "#5300 a merge behind an eval of a substitution"
+unread_move "source ./go.sh; $MERGE 7" "$root/plain" "a sourced file, $MAY_MOVE" "#5300 a merge behind a sourced file"
+unread_move ". ./go.sh; $MERGE 7" "$root/plain" "a sourced file, $MAY_MOVE" "#5300 a merge behind a file sourced with a dot"
+unread_move "trap 'cd /tmp' EXIT; $MERGE 7" "$root/plain" "trap, $MAY_MOVE" "#5300 a merge beside a trap"
+# A cd handed to a runner that is a program is a program of its own, and moves no shell.
+placed "sudo cd $root/deep; $MERGE 7" "$root/plain" "$root/plain" "#5300 a cd handed to sudo moves no shell"
+placed "env cd $root/deep; $MERGE 7" "$root/plain" "$root/plain" "#5300 a cd handed to env moves no shell"
+placed "\"\$HOME/bin/tool\" x && $MERGE 7" "$root/plain" "$root/plain" "control: a program run by a path that holds a variable moves no shell"
+placed "alias; trap - EXIT; trap; $MERGE 7" "$root/plain" "$root/plain" "control: an alias listing and a trap put back set nothing"
+placed "echo \"\$P\" source trap alias; $MERGE 7" "$root/plain" "$root/plain" "control: a variable and the words in an echo's arguments name no command"
+placed "eval \"echo hi\"; $MERGE 7" "$root/plain" "$root/plain" "control: an eval of a string that changes no folder"
+placed "source ./go.sh; $MERGE 7 --repo acme/widget" "$root/plain" "$root/plain" "control: a merge naming its repository beside a sourced file"
 mt_runs_merge "pushd \"\$X\" && $MERGE 7" "$root/plain" </dev/null; mt_api_merge_untold "pushd \"\$X\" && $MERGE 7" || :
 if [[ "$MT_API_WHY" == *'cd <path>'* && "$MT_API_WHY" == *'--repo <owner>/<name>'* ]]; then pass
 else fail "#5300 the refusal says what to type in its place (said [$MT_API_WHY])"; fi
@@ -701,6 +743,9 @@ eq "$(move_of 'f() { ls; }; f')" "F:f||" "#5300 the reader names a function the 
 eq "$(move_of 'f() { cd /x; }')" "F:f|" "#5300 the cd that opens a function's body is the function's, never a form of its own"
 eq "$(move_of 'env -C /x ls')" "R:env -C" "#5300 the reader names a runner that starts its command in another folder"
 eq "$(move_of 'env -i ls; echo pushd')" "|" "control: a runner with no folder and a word in an echo are no folder change"
+eq "$(move_of '$P /x; ls')" "V:a command named by a variable, $MAY_MOVE|" "#5300 the reader names a command whose name is a variable"
+eq "$(move_of 'sudo cd /x; nice cd /y; command cd /z')" "||S:command cd" "#5300 the reader names no cd handed to a program, and the cd behind command"
+eq "$(move_of 'echo "see f() (x)"; ls')" "|" "#5300 the reader names no function for a header in a quoted string"
 # A merge that names its repository is that repository's wherever it runs, and a command with none
 # of the forms is placed as it always was.
 placed "pushd \"\$X\" && $MERGE 7 --repo acme/widget" "$root/plain" "$root/plain" "control: a merge naming its repository behind a pushd"

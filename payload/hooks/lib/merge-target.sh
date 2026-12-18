@@ -4687,6 +4687,7 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the comma
   esac
   mt__moves "${3:-}"
   if [ -n "$MT_MOVE_SHELL" ]; then MT_PLACE_FORM="$MT_MOVE_SHELL"
+  elif [ -n "$MT_MOVE_NAMED" ] && [ "$MT_MOVE_NAMED" != $'\x1e'"$rec"$'\x1e' ]; then MT_PLACE_FORM="$MT_MOVE_NAMED_FORM"
   else
     case "$MT_MOVE_OWN" in
       *$'\x1e'"$rec"$'\x1f'*)
@@ -4711,7 +4712,9 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the comma
 # force says nothing of where a command that changes folder any other way runs its merge: placed
 # by it, such a merge is judged as the pull request of a folder it may not run in.
 #   MT_MOVE_SHELL  the first form found that may move a shell of the command: pushd, popd, chdir,
-#                  a cd the reading does not follow (`command cd`), an eval holding a cd. With
+#                  a cd the reading does not follow (`command cd`), an eval holding a cd, and what
+#                  runs a text no reading holds: a sourced file, an alias the command defines, a
+#                  trap, a command named by a variable, an eval of a variable. With
 #                  none, a function the command defines beside any change of folder at all, a
 #                  plain cd included: a function's commands run in the folder each call is made
 #                  from, which no reading here follows. One of these ANYWHERE in the command
@@ -4722,13 +4725,18 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the comma
 #   MT_MOVE_OWN    each command a runner starts in another folder (`env -C`, `sudo -D`), as its
 #                  record, 0x1f and the runner with its option, 0x1e before and after each. It
 #                  moves that one command and no other.
+#   MT_MOVE_NAMED  each command whose own name is a variable or a substitution, as its record,
+#                  0x1e before and after each, a record once, and MT_MOVE_NAMED_FORM, what the
+#                  first is called. One may move the shell as a form above does, for every merge
+#                  of the command but itself: the merge asked about can be that very command
+#                  (`$GH pr merge 7`), which is no change of folder in front of itself.
 # Kept for the command it was read from, so the questions asked of one command walk its reading
 # once. To be called where the command's reading is held or can be made: it reads the command.
-MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_OWN=""
+MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_OWN=""; MT_MOVE_NAMED=""; MT_MOVE_NAMED_FORM=""
 mt__moves() {  # $1 = command
-  local key="$PATH"$'\x1f'"${PS_SHELL_WORDS-}"$'\x1f'"$1" cmd="$1" rc i end marks mark shell="" fn="" changes=0
+  local key="$PATH"$'\x1f'"${PS_SHELL_WORDS-}"$'\x1f'"$1" cmd="$1" rc i end marks mark shell="" fn="" changes=0 own
   [ "$key" != "$MT_MOVE_KEY" ] || return 0
-  MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_OWN=""
+  MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_OWN=""; MT_MOVE_NAMED=""; MT_MOVE_NAMED_FORM=""
   [ -n "$cmd" ] || return 0
   set --
   ps__read "$cmd"; rc=$?
@@ -4743,6 +4751,12 @@ mt__moves() {  # $1 = command
       case "$mark" in
         S:*) changes=1; [ -n "$shell" ] || shell="${mark#S:}" ;;
         F:*) [ -n "$fn" ] || fn="${mark#F:}" ;;
+        V:*)
+          own=$'\x1e'"${PS__R_DIR[$i]}"$'\x1f'"${PS__R_TEXT[$i]}"$'\x1e'
+          case "$MT_MOVE_NAMED" in
+            *"$own"*) ;;
+            *) MT_MOVE_NAMED="$MT_MOVE_NAMED$own"; [ -n "$MT_MOVE_NAMED_FORM" ] || MT_MOVE_NAMED_FORM="${mark#V:}" ;;
+          esac ;;
         R:*)
           # A runner that starts a shell or an eval elsewhere moves every command of the string
           # it hands over, and those are records of their own that carry no mark: it is read as

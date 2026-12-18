@@ -1744,6 +1744,8 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             # `function f ()` is the header's own.
             body = (not header and FUNC_BODY_OPENS.fullmatch(before)
                     and not (before.rstrip()[-1:] != ")" and EMPTY_PARENS.match(s, i)))
+            if body and nx != "(" and _SUB_BODIED[0] is not None:
+                _SUB_BODIED[0].append(before)
             # Right behind a brace that stands behind settings (f["inside"] is where its group
             # begins), a ( opens a subshell as at the start of any group: no shell runs such a
             # line, and the commands in it go on being read. The command as typed is kept, so
@@ -1790,6 +1792,10 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
 # that function does not know, and reads the wholes of the text it just read from here. One
 # entry, replaced whole, so a reader on another thread never pairs one text with another's.
 _LAST_WHOLES = [(None, ())]
+# The header of each function whose body is a subshell, `f() ( cmd )`, that a reading met while
+# read() was listening, or None while it is not. The header is on no record, and only the reading
+# knows it from the same words in a quoted string, a heredoc's body or a comment.
+_SUB_BODIED = [None]
 _commands_read = commands
 
 
@@ -5595,11 +5601,20 @@ def read(s):
     its own it is more than one command; a script run by its path or sourced (`direct`, `source`,
     claude-config#1623) holds none, so it can be alone as any plain command can.
     """
-    records, crude = _records(s, "", 0)
+    _SUB_BODIED[0] = []
+    try:
+        records, crude = _records(s, "", 0)
+    finally:
+        headers, _SUB_BODIED[0] = _SUB_BODIED[0], None
     out = []
     # A function whose body is a subshell leaves its header on no record, so it is named on the
-    # first one: what a caller asks is whether the command defines a function at all.
-    bodied = FUNC_SUB_BODY.search(s)
+    # first one: what a caller asks is whether the command defines a function at all. A text that
+    # could only be cut crudely had no reading to meet the header, so it is looked for in the text
+    # as written, where one in a quoted string is found too.
+    bodied = function_named(headers[0]) if headers else None
+    if bodied is None and crude:
+        written = FUNC_SUB_BODY.search(s)
+        bodied = _function_name(written.group(1)) if written else None
     for d, t, wrap, rest, assigns, field, _ in records:
         # A script run by its path or sourced holds no records of its own (claude-config#1623), so
         # it can be alone as any plain command can.
@@ -5612,7 +5627,7 @@ def read(s):
         # command is the record it always was for a copy of lib/push-scope.sh that reads ten.
         moves = folder_moves(t, words, rest, wrap, place)
         if bodied and not out:
-            moves = "\x1d".join(m for m in (moves, "F:" + _function_name(bodied.group(1))) if m)
+            moves = "\x1d".join(m for m in (moves, "F:" + bodied) if m)
         out.append("\x1c".join(fields + ((moves,) if moves else ())) + "\x1e")
     return "".join(out), 3 if crude else 0
 
@@ -5627,13 +5642,21 @@ def read(s):
 # the shell will not run it (lib/merge-target.sh mt__place). The directory each record carries is
 # the same with or without a name, so no other caller reads a command differently.
 SHELL_MOVES = ("pushd", "popd", "chdir")
+# Runners that are programs. A cd handed to one is a program of its own, started and ended with
+# the shell left where it was. A runner not listed is taken for a word of the shell, whose cd may
+# move it.
+RUNS_PROGRAM = frozenset(("caffeinate", "doas", "env", "gtimeout", "nice", "nohup", "rtk", "stdbuf", "sudo",
+                          "timeout", "xargs"))
+# What follows the name of a form that can change folder with nothing in the command saying
+# whether it does or where to: the text it runs is made as the line runs, or is in no reading.
+MAY_MOVE = ", which can change folder"
 # A runner that starts its command in the folder one of its own options names: the option's
 # letter and its long form.
 RUNNER_FOLDER = {"env": ("C", "--chdir"), "sudo": ("D", "--chdir")}
 # A function's header right before the ( of a body written as a subshell, `f() ( cmd )`, anywhere
-# in a command's text. The ( of `function f ()` is the header's own. It is looked for in the text
-# as written, so a header inside a quoted string is found too: a caller reads one more function
-# than the command defines, never one fewer.
+# in the text of a command no reading could follow. The ( of `function f ()` is the header's own.
+# It is looked for in the text as written, so a header inside a quoted string is found too: of
+# such a command a caller reads one more function than it defines, never one fewer.
 FUNC_SUB_BODY = re.compile(r"(?:^|[\s;&|({])(" + FUNC_HEAD.pattern + r")\((?!\(|\s*\))")
 
 
@@ -5681,19 +5704,69 @@ def _runner_folder(front):
     return None
 
 
+def _name_made_as_run(rest):
+    """Whether the name a command opens on is made as the line runs: a variable or a substitution
+    outside single quotes, in a word with no / written in it. Such a name can be pushd, a function
+    or an alias. With a / written in the word it is a path, and what a path runs is a program,
+    which moves no shell."""
+    s = rest.lstrip()
+    i, n, quoted, made, path = 0, len(s), False, False, False
+    while i < n:
+        c, nx = s[i], s[i + 1:i + 2]
+        if not quoted and (c.isspace() or c in ";|&<>()"):
+            break
+        if c == "\\":
+            i += 2
+        elif c == '"':
+            quoted = not quoted
+            i += 1
+        elif not quoted and (c == "'" or (c == "$" and nx == "'")):
+            end = _past(s, i)
+            path = path or "/" in s[i:end]
+            i = end
+        elif c == "`" or (c == "$" and nx == "{"):
+            made = True
+            i = _past(s, i)
+        elif c == "$" and nx == "(":
+            made = True
+            i = _past(s, i + 1)
+        elif c == "$" and re.match(r"[A-Za-z_0-9@*#?!$-]", nx):
+            made = True
+            i += 2
+        else:
+            path = path or c == "/"
+            i += 1
+    return made and not path
+
+
+def _trap_sets(args):
+    """Whether a trap's arguments set a command to run: an action, neither `-` nor empty, in front
+    of what it is set for. A trap that lists, or puts a signal back, sets none."""
+    while args[:1] == ["--"]:
+        args = args[1:]
+    return len(args) > 1 and args[0] not in ("-", "") and not re.fullmatch(r"-[lp]+", args[0])
+
+
 def folder_moves(text, words, rest, wrap, place):
     """What one command does to the folder commands run in that commands() does not follow, as
     marks with 0x1d between them, or "" for a command that does nothing of the kind:
 
       S:<form>  it may move the shell around it: pushd, popd, chdir, a cd that cd_target does not
-                read (`command cd`), or an eval or a braced word that holds a cd
+                read (`command cd`), an eval or a braced word that holds a cd, and what runs a
+                text no reading holds, MAY_MOVE after its name: a sourced file, an alias the
+                command defines, a trap, an eval of a variable
+      V:<form>  its own name is a variable or a substitution, MAY_MOVE after the form: it may
+                move the shell around it as an S form does. A mark of its own, because the
+                command a caller asks about can be this very one (`$GH pr merge 7`), which is
+                no change of folder in front of itself
       R:<form>  a runner starts it in another folder: `env -C`, `env --chdir`, `sudo -D`
       F:<name>  it opens the definition of a function, whose commands run in whatever folder each
                 call is made from, which no reading here follows
 
     A cd the reading follows has no mark, and neither has the cd that opens a function's body,
-    which the function's own mark covers: a caller finds either by the command's name. words, rest, wrap and place are the record's own: command_words of the text, the command from
-    its name on, its wrapper field and name_place. With no place the words in front of the name
+    which the function's own mark covers: a caller finds either by the command's name. A cd handed
+    to a runner that is a program (`sudo cd`) has none either. words, rest, wrap and place are the
+    record's own: command_words of the text, the command from its name on, its wrapper field and name_place. With no place the words in front of the name
     cannot be told, so no runner is read from them and a cd is named alone."""
     found = []
     name = function_named(text)
@@ -5706,10 +5779,21 @@ def folder_moves(text, words, rest, wrap, place):
         found.append("S:" + head)
     elif head == "cd" and name is None and cd_target(text) is None:
         before = [w for w in front if w not in RESERVED and not ASSIGNMENT.match(w)]
-        found.append("S:" + " ".join(before + ["cd"]) if before else "S:a cd written a way no gate reads")
+        if not any(w.split("/")[-1] in RUNS_PROGRAM for w in before):
+            found.append("S:" + " ".join(before + ["cd"]) if before else "S:a cd written a way no gate reads")
+    elif head in ("source", "."):
+        found.append("S:a sourced file" + MAY_MOVE)
+    elif head == "alias" and any("=" in w for w in own[1:]):
+        found.append("S:an alias defined here" + MAY_MOVE)
+    elif head == "trap" and _trap_sets(own[1:]):
+        found.append("S:trap" + MAY_MOVE)
+    elif _name_made_as_run(rest):
+        found.append("V:a command named by a variable" + MAY_MOVE)
     wrapper, _, why = wrap.partition("\x1d")
     if why == WHY_EVAL_CD:
         found.append("S:%s holding a cd" % (wrapper if wrapper != BRACE else "a word in braces"))
+    elif wrapper == "eval" and why == WHY_VARIABLE:
+        found.append("S:eval of a variable" + MAY_MOVE)
     runner = _runner_folder(front)
     if runner:
         found.append("R:" + runner)

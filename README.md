@@ -4107,6 +4107,13 @@ folder's pull request, when its command holds any other change of folder: `pushd
 `chdir`, a `cd` the reading does not follow (`command cd`), an `eval` or a word in braces that
 holds a `cd`, a shell function the command defines beside any change of folder at all, or the
 merge's own runner starting it elsewhere (`env -C`, `env --chdir`, `sudo -D`, `sudo --chdir`).
+So is a merge beside what runs a text the reading does not hold, which can change folder with
+nothing in the command saying so: a sourced file (`source`, `.`), an alias the command defines, a
+`trap` that sets a command, an `eval` of a variable or a substitution, and a command whose name
+is a variable or a substitution (`$P "$X"`), unless a `/` is written in that name, which makes it
+a path to a program. A `cd` handed to a runner that is a program (`sudo cd`, `env cd`) moves no
+shell and is no form. A function's header is read where the shell reads one: the same words in a
+quoted string, a heredoc's body or a comment define nothing.
 The refusal names the form and says to write `cd <path> && gh pr merge <number>` or to name the
 repository with `--repo`. Where the form stands in the command is not read: a loop or a function
 runs a later line before an earlier one, so a `pushd` written after the merge is refused too,
@@ -4115,10 +4122,10 @@ agree on three of them (measured 2026-12-18, bash 3.2.57, zsh 5.9, sh and dash, 
 `-c`): `command cd a` moves bash, sh and dash and leaves zsh where it was, `chdir a` moves zsh
 and dash and is no command to bash or sh, and `pushd a` moves bash, sh and zsh and is no command
 to dash. A merge that names its repository is judged by that name behind any of them. Not read:
-an `eval` or a sourced file whose text is a variable, a function or an alias the shell's own
-startup files define, and a `trap`, any of which may change folder unseen; and a push that lands
-on the default branch behind one of these forms other than `pushd`, which is still judged in the
-session's repository.
+a function or an alias the shell's own startup files define, a merge handed to a function as its
+arguments, and a runner the reader does not know, any of which may change folder unseen; and a
+push that lands on the default branch behind one of these forms other than `pushd`, which is
+still judged in the session's repository.
 
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
 (claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's
