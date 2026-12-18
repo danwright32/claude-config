@@ -548,7 +548,7 @@ case "$vrc" in
   0) ;;
   3)
     if [ "$frc" -eq 0 ] && [ "$r_state" = running ] && [ -n "${r_startfail:-}" ]; then
-      hold "STILL RUNNING: START FAILED: the lessons review of $label $branch at $short did not start. $(head -n 1 "$r_startfail" 2>/dev/null) It was started again now in the background. What it last wrote and its error output are kept in $r_startfail."
+      hold "STILL RUNNING: START FAILED: the lessons review of $label $branch at $short did not start. $(head -n 1 "$r_startfail" 2>/dev/null) It has been started again in the background. What it last wrote and its error output are kept in $r_startfail."
     elif [ "$push_skipped" = 1 ]; then
       hold "STILL RUNNING: REVIEW SKIPPED AT PUSH: the push of $label $branch at $short skipped the lessons review (SKIP_PR_REVIEW=1), so no review of it existed, and one was started now in the background."
     elif [ "$frc" -eq 0 ] && [ "$r_state" = running ] && [ "${r_seconds:--}" != - ] && [ "${r_deadline:--}" != - ]; then

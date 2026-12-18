@@ -871,17 +871,53 @@ ar__marker_field() {   # $1 = file, $2 = field
   awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }' "$1" 2>/dev/null
 }
 
-# 0 when the start the marker names is no longer running: no process has its pid, or one that started
-# at another time does. A pid or a start time that cannot be read says nothing either way, so it never
-# makes a live start read as gone.
-ar_start_gone() {   # $1 = pending marker
-  local pid st cur
-  pid="$(ar__marker_field "$1" starter)"; st="$(ar__marker_field "$1" starter_start)"
-  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null || return 0
-  [ -n "$st" ] || return 1
-  cur="$(ar_proc_startc "$pid")"
-  [ -n "$cur" ] && [ "$cur" != "$st" ]
+# 0 when the process is no longer running: no process has its pid, or one that started at another
+# time does. A pid or a start time that cannot be read says nothing either way, so it never makes a
+# live process read as gone.
+ar__proc_gone() {   # $1 = pid, $2 = its start time as recorded, in the fixed form
+  local cur
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 0
+  [ -n "$2" ] || return 1
+  cur="$(ar_proc_startc "$1")"
+  [ -n "$cur" ] && [ "$cur" != "$2" ]
+}
+ar_start_gone() {   # $1 = pending marker: 0 when the start it names is no longer running
+  ar__proc_gone "$(ar__marker_field "$1" starter)" "$(ar__marker_field "$1" starter_start)"
+}
+
+# THE HAND OVER. A start hands its head to the reviewer (writes the reviewer's marker over its own,
+# then launches the reviewer) only while it holds <marker>.handover, and whoever takes a start's
+# marker down holds the same file while it looks at the marker again and stops the start. So a start
+# is never stopped between writing the reviewer's marker and launching the reviewer, and a marker a
+# start has handed over is never taken down as the start's. The file names its holder by pid and
+# start time, and one whose holder is gone is taken back. Never called inside $( ), whose $$ is the
+# caller's.
+ar_handover_take() {   # $1 = pending marker -> 0 when this process now holds its hand over
+  local lock="$1.handover" mine="$1.handover.$$" stale="$1.handover.stale.$$" pid st
+  printf 'pid=%s\nstart=%s\n' "$$" "$(ar_proc_startc "$$")" > "$mine" 2>/dev/null || { rm -f "$mine" 2>/dev/null; return 1; }
+  if ln "$mine" "$lock" 2>/dev/null; then rm -f "$mine"; return 0; fi
+  pid="$(ar__marker_field "$lock" pid)"; st="$(ar__marker_field "$lock" start)"
+  if ar__proc_gone "$pid" "$st" && mv "$lock" "$stale" 2>/dev/null; then
+    # Only the holder judged gone is thrown away: one that took it in the meantime gets it back.
+    if [ "$(ar__marker_field "$stale" pid)" = "$pid" ]; then
+      rm -f "$stale"
+      if ln "$mine" "$lock" 2>/dev/null; then rm -f "$mine"; return 0; fi
+    else
+      ln "$stale" "$lock" 2>/dev/null; rm -f "$stale"
+    fi
+  fi
+  rm -f "$mine"; return 1
+}
+ar_handover_give() {   # $1 = pending marker; gives back only a hand over this process holds
+  [ "$(ar__marker_field "$1.handover" pid)" = "$$" ] && rm -f "$1.handover" 2>/dev/null
+  return 0
+}
+
+# Looked at again with the hand over held: the marker is still the start judged dead (the pid read
+# before judging it), still starting, and there is no record of the head.
+ar_still_start_of() {   # $1 = pending marker, $2 = the starter judged
+  [ ! -e "${1%.pending}" ] && [ "$(ar__marker_field "$1" phase)" = starting ] && [ "$(ar__marker_field "$1" starter)" = "$2" ]
 }
 
 # 0 when the start the marker names is provably still that process: its pid runs, with the start time

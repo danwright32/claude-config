@@ -511,7 +511,7 @@ dead_pid(){ local p; true & p=$!; wait "$p"; printf '%s' "$p"; }
 dead_start(){ # <started> [pid] [its start time]: a marker of a start of DATA_HEAD, by default one whose process is gone
   mkdir -p "$AI_REVIEW_STATE_DIR"
   printf 'repo=data-wt\nbranch=feat/data\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\nphase=starting\nstarter=%s\nstarter_start=%s\n' \
-    "$DATA_HEAD" "$1" "$PR_REVIEW_DEADLINE_SECONDS" "${2:-$(dead_pid)}" "${3:-Thu Jan  1 00:00:00 1970}" > "$DATA_PENDING"
+    "$DATA_HEAD" "$1" "$PR_REVIEW_DEADLINE_SECONDS" "${2:-$(dead_pid)}" "${3-Thu Jan  1 00:00:00 1970}" > "$DATA_PENDING"
 }
 DATA_FINAL="$(final_of "$DATA_HEAD")"
 held_count(){ if [ -f "$PRR_TEST_HOLD_LOG" ]; then grep -c '^held ' "$PRR_TEST_HOLD_LOG"; else echo 0; fi; }
@@ -566,13 +566,108 @@ first="$(sed -n 's/^starter=//p' "$DATA_PENDING" 2>/dev/null)"
 sed "s/^started=.*/started=$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))/" "$DATA_PENDING" > "$DATA_PENDING.t" && mv -f "$DATA_PENDING.t" "$DATA_PENDING"
 PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
 check_eq "#5410 a start past its deadline, still running, holds the pull request" "2" "$rc"
-check "#5410 saying it ran past its deadline and was stopped" "ran past its" "$err"
+check "#5410 saying it ran past its deadline and was stopped" "deadline, so it was stopped and taken down" "$err"
 hang_wait '[ "$(alive "$first")" = no ]'
 check_eq "#5410 the start past its deadline was stopped" "no" "$(alive "$first")"
 rm -f "$PRR_TEST_HOLD"
 wait_final "$DATA_HEAD" || bad "#5410 the start begun after the stopped one finished its review"
 check_eq "#5410 only the start begun again reached a reviewer" "1" "$(calls)"
 check "#5410 and its review finished as a review" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+
+# Two orders forced with stand ins that only wait, then run the real program, each on the PATH of
+# the one process whose order is forced. ORDER_ARMED names which one acts, once.
+ORDERBIN="$WORKDIR/orderbin"; TOUCHBIN="$WORKDIR/touchbin"; mkdir -p "$ORDERBIN" "$TOUCHBIN"
+export ORDER_ARMED="$WORKDIR/order-armed" ORDER_START="$WORKDIR/order-start" ORDER_TOUCH_HOLD="$WORKDIR/order-touch-hold" ORDER_TOUCH_LOG="$WORKDIR/order-touch.log"
+export FAKE_CLAUDE_HOLD="$WORKDIR/claude-hold"
+cat > "$TOUCHBIN/touch" <<'EOS'
+#!/usr/bin/env bash
+case "$*" in *.updated*)
+  if [ -e "$ORDER_TOUCH_HOLD" ]; then
+    printf 'held %s\n' "$$" >> "$ORDER_TOUCH_LOG"
+    t0=$SECONDS
+    while [ -e "$ORDER_TOUCH_HOLD" ] && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done
+  fi ;;
+esac
+exec /usr/bin/touch "$@"
+EOS
+# The check's listing of the processes under a start it is about to stop: the start is let go first,
+# and the listing waits until the start has written its next note or ended.
+cat > "$ORDERBIN/ps" <<'EOS'
+#!/usr/bin/env bash
+if [ -e "$ORDER_ARMED" ] && [ "$(cat "$ORDER_ARMED")" = ps ]; then
+  case " $* " in *" -A "*)
+    rm -f "$ORDER_ARMED"; : > "$ORDER_TOUCH_HOLD"; rm -f "$PRR_TEST_HOLD"
+    p="$(cat "$ORDER_START")"; t0=$SECONDS
+    while [ ! -s "$ORDER_TOUCH_LOG" ] && kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done ;;
+  esac
+fi
+exec /bin/ps "$@"
+EOS
+# The check's read of a start's start time, between its read of the pid and its look at the pid: the
+# start is let go first, and the read waits until the start has ended.
+cat > "$ORDERBIN/awk" <<'EOS'
+#!/usr/bin/env bash
+if [ -e "$ORDER_ARMED" ] && [ "$(cat "$ORDER_ARMED")" = awk ]; then
+  case " $* " in *"k=starter_start="*)
+    rm -f "$ORDER_ARMED" "$PRR_TEST_HOLD"
+    p="$(cat "$ORDER_START")"; t0=$SECONDS
+    while kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done ;;
+  esac
+fi
+exec /usr/bin/awk "$@"
+EOS
+chmod +x "$TOUCHBIN/touch" "$ORDERBIN/ps" "$ORDERBIN/awk"
+
+# A stop decided while the start was about to hand over to its reviewer: the start is never stopped
+# between writing the reviewer's marker and launching the reviewer, which left a marker no reviewer
+# owned, later recorded abandoned, a record this gate does not hold.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG" "$ORDER_TOUCH_LOG" "$ORDER_TOUCH_HOLD"; : > "$PRR_TEST_HOLD"
+PATH="$TOUCHBIN:$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
+sed -n 's/^starter=//p' "$DATA_PENDING" > "$ORDER_START"
+sed "s/^started=.*/started=$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))/" "$DATA_PENDING" > "$DATA_PENDING.t" && mv -f "$DATA_PENDING.t" "$DATA_PENDING"
+printf 'ps' > "$ORDER_ARMED"
+PATH="$ORDERBIN:$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+rm -f "$ORDER_TOUCH_HOLD"
+check_eq "#5410 a stop decided as the start hands over holds the pull request" "2" "$rc"
+check_eq "#5410 the order was forced: the check listed the start's processes" "no" "$([ -e "$ORDER_ARMED" ] && echo yes || echo no)"
+hang_wait '[ "$(calls)" -ge 1 ]'
+wait_final "$DATA_HEAD" || bad "#5410 the review after a stop at the hand over finished"
+check_eq "#5410 a reviewer ran, once" "1" "$(calls)"
+check "#5410 and the head's review finished as a review, never abandoned" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+
+# A start that hands over to its reviewer and ends between the check's read of its pid and its look
+# at that pid reads as gone. Looked at again, the marker is the reviewer's: it is left, and no
+# second start or reviewer begins.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"; : > "$FAKE_CLAUDE_HOLD"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
+sed -n 's/^starter=//p' "$DATA_PENDING" > "$ORDER_START"
+printf 'awk' > "$ORDER_ARMED"
+PATH="$ORDERBIN:$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a start that hands over as it is judged holds the pull request" "2" "$rc"
+check_eq "#5410 the order was forced: the check read the start time" "no" "$([ -e "$ORDER_ARMED" ] && echo yes || echo no)"
+check_not "#5410 and the start that handed over is never said to have failed" "START FAILED" "$err"
+check_not "#5410 its reviewer's marker is left standing" "phase=starting" "$(cat "$DATA_PENDING" 2>/dev/null)"
+rm -f "$FAKE_CLAUDE_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the review handed over as it was judged finished"
+runners_done || bad "#5410 a runner was still going after the review handed over as it was judged"
+check_eq "#5410 one reviewer, never a second start's" "1" "$(calls)"
+
+# A start past its deadline whose process cannot be proved to be that start (its start time was not
+# recorded) is taken down but never signaled, and the words say it was not stopped.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+/bin/sleep 300 & other=$!
+dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))" "$other" ""
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a start that cannot be proved holds the pull request" "2" "$rc"
+check "#5410 saying it was not signaled" "so it was not signaled" "$err"
+check_not "#5410 and never that it was stopped" "so it was stopped" "$err"
+check_eq "#5410 the process it names is never signaled" "yes" "$(alive "$other")"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the start begun after the unprovable one finished its review"
+unset FAKE_CLAUDE_HOLD
 
 # A marker naming a pid that now belongs to another process (the pid was reused) is a dead start:
 # taken down and begun again, and that other process is never signaled.
@@ -625,11 +720,11 @@ kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 rm -f "$DATA_PENDING"
 # The files a start and a skipped push leave are swept with the rest after 14 days.
 reset_state; mkdir -p "$AI_REVIEW_STATE_DIR"
-for s in startsaid startsaid.part startlog startfail skipped; do : > "$DATA_FINAL.$s"; touch -t 202001010000 "$DATA_FINAL.$s"; done
+for s in startsaid startsaid.part startlog startfail startfail.tmp skipped skipped.tmp pending.claim.1 pending.handover pending.handover.1 pending.handover.stale.1; do : > "$DATA_FINAL.$s"; touch -t 202001010000 "$DATA_FINAL.$s"; done
 # A record of another repository, so the nudge takes its full path, where the sweep is.
 printf 'repo=other\nsha=0\nstatus=ok\n\nNo issues found.\n' > "$AI_REVIEW_STATE_DIR/1-pr-0.txt"; touch "$AI_REVIEW_STATE_DIR/.updated"
 printf '{"session_id":"n5410sweep","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
-check_eq "#5410 a start's and a skip mark's files past 14 days are swept" "" "$(ls "$AI_REVIEW_STATE_DIR" | grep -E '\.txt\.(startsaid|startsaid\.part|startlog|startfail|skipped)$')"
+check_eq "#5410 a start's and a skip mark's files past 14 days are swept" "" "$(ls "$AI_REVIEW_STATE_DIR" | grep -E '\.txt\.(startsaid|startsaid\.part|startlog|startfail|startfail\.tmp|skipped|skipped\.tmp|pending\.claim\..*|pending\.handover.*)$')"
 unset FAKE_CLAUDE_OUT
 G worktree remove --force "$DATA_WT" 2>/dev/null
 
