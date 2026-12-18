@@ -1505,7 +1505,10 @@ asked: the gate answers as it did before #5331 and says so once to each session 
   `tee`, the last word of `cp`, `install`, `rsync`, the words of an in place `sed`, `perl` or
   `ruby`, and the paths of `git checkout`, `restore`, `rm` and `mv`. A word that hands the name
   to a command (`"$(dirname "$N")/out.txt"`) is left as typed, since what the command answers is
-  the path.
+  the path. Which git subcommand a command runs, here, under a `find` and for `git apply`, is
+  asked of `lib/shell-words.py`, the one reading of git every gate asks (#1188): the gate hands
+  the library the reading it has loaded. A git command that names another folder
+  (`git -C <dir> rm "$N"/x.sh`) is not read through a name yet.
 - `patch` and `git apply`: the files named by a diff the call itself holds (a heredoc, a here
   string, a heredoc on the group the command is in or handed on by `cat`, a file the same call
   copies from a heredoc). A diff in a file already on disk, or from any other pipe, is still left
