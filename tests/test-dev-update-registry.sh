@@ -244,8 +244,8 @@ SENV=(SYNC_NO_NOTIFY=1 SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 SYNC_CLAUDE_BIN
 # a CLAUDE_HOME that is HOME/.claude (the real config, as far as it can tell), which is the shape the
 # gate below needs, so the two are given different homes rather than the refusal being switched off.
 mkdir -p "$WORK/sync-home-A" "$WORK/sync-home-B"
-syncA(){ env "${SENV[@]}" HOME="$WORK/sync-home-A" CLAUDE_HOME="$CA" SYNC_REPO="$RA" SYNC_HOSTNAME=fixtureMacA bash "$SCRIPT" "$@" 2>&1; }
-syncB(){ env "${SENV[@]}" HOME="$WORK/sync-home-B" CLAUDE_HOME="$CB" SYNC_REPO="$RB" SYNC_HOSTNAME=fixtureMacB bash "$SCRIPT" "$@" 2>&1; }
+syncA(){ env -- "${SENV[@]}" HOME="$WORK/sync-home-A" CLAUDE_HOME="$CA" SYNC_REPO="$RA" SYNC_HOSTNAME=fixtureMacA bash "$SCRIPT" "$@" 2>&1; }
+syncB(){ env -- "${SENV[@]}" HOME="$WORK/sync-home-B" CLAUDE_HOME="$CB" SYNC_REPO="$RB" SYNC_HOSTNAME=fixtureMacB bash "$SCRIPT" "$@" 2>&1; }
 
 # Before the change: the file is tracked and installed on both Macs, which is where both are
 # today. The exclusion that keeps a copy under the old name from travelling arrives with this

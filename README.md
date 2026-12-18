@@ -4436,7 +4436,7 @@ whose throwaway repositories are pushed to by `git -C` to a variable
 (`bash payload/hooks/test-push-scope.sh`), until claude-config#4989: a builder could not run the
 suite of the code it had changed. A suite is now read apart. It is a file the repository's own
 runner runs: named `test-*.sh`, in a folder that holds a tracked `test-*.sh`, of a checkout that
-carries `payload/hooks/run-all-tests.sh`, whose first line of code (the first line that is neither
+tracks `payload/hooks/run-all-tests.sh`, whose first line of code (the first line that is neither
 blank nor a comment) is exactly `export GIT_ALLOW_PROTOCOL=file`, and which names that variable on
 no other line, a comment included. With that variable set git itself refuses a push over https,
 ssh or the git protocol before it reaches the network, so such a suite can push to a repository on
@@ -4452,11 +4452,32 @@ Everything else of a suite is read as any script's is: a push whose folder can b
 by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
 folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
 variable beneath a folder written out (`/some/repo/$sub`), a folder written out that is not
-there, a pair of braces the shell expands, a trap and a merge. A push of a suite that could undo
+there, a pair of braces the shell expands, a trap and a merge. A `git -C` behind a `cd` to a
+variable counts as beneath that variable only as a folder written out with no step up
+(`git -C work`): `$HOME`, a substitution, `$BASH_SOURCE`, `$OLDPWD`, a brace or a `..` names a
+folder elsewhere, and the file is refused. A push of a suite that could undo
 the line is not left unjudged either: one that names `GIT_ALLOW_PROTOCOL` or a `protocol.` setting
 itself, or runs under `env -i` (measured: a push line that sets the variable itself, and one under
 `env -i`, are attempted over https; `-c protocol.allow=always` is not, and is refused all the
-same). A suite without the line, with the line anywhere but first (after a command, in a function
+same). The same is asked of the whole file, since the push need not be the command that undoes
+the line (a function that runs its arguments under `env -i`, an `env -i bash -c '...'`, an
+`exec -c`, a loop that unsets every `GIT_` name). The file's commands are read by the shared
+reader, quotes removed, wherever they stand (a function, a wrapper, a `bash -c` written out), and
+the suite has no pass where they hold: a second command that names the variable once its quotes
+are read (`unset GIT_ALLOW_PROTO""COL`); an `env` with an option other than `-u` and a plain name
+(`-i`, a lone dash, `-S`, `-u "$name"`), or with a word the shell fills in where its options stand
+(`env "$@" A=1 cmd`; a double dash or a `NAME=value` written out ends the options, so
+`env -- "$@" A=1 cmd` is read); a variable set to `env` or `exec`; an `exec` with an option other
+than `-a`, or with a word the shell fills in behind it; an `unset` of a name the shell fills in;
+an `export`, `declare`, `typeset`, `local` or `readonly` of such a name, with a value or under
+`-n` or `+x`; a `read` or a `printf -v` into such a name; a trap that holds one of those commands;
+or a NUL byte, which the shell drops from a name as it reads the file. The line also sets the
+variable only where the suite is what the shell starts with (measured: `BASH_ENV=<file> bash
+<suite>` and a function named `export` in front of a sourced suite leave it setting nothing), so
+the pass is given only to a plain run: `bash` and the file's path, or the path alone, with no
+option to bash, no name set in front, nothing that runs it (`env`, `sh`, a `source`, a `bash -c`,
+another script), and beside it only commands of the harmless set and the readers (`cd`, `echo`, a
+pipe into `tail`). A suite without the line, with the line anywhere but first (after a command, in a function
 or a condition), with the variable spelled another way (`GIT_ALLOW_PROTOCOL=file:https`, quoted,
 assigned and exported apart, indented, with a comment behind it) or named a second time (set
 again, unset, or in a comment) is read as any script is. So is a suite with the line whose push
@@ -4466,7 +4487,9 @@ Counted on 2026-12-17 over the 600 tracked suites, each
 handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
 (141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
 folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
-the line as its first line of code, and 600 of the 601 tracked suites pass the gate. The one left
+the line as its first line of code, and 601 of the 602 suites tracked now pass the gate. Five of
+the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
+and now write a double dash in front of them, so their options can be read. The one left
 out is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
 for ssh, and under the line git refuses the ssh transport before it starts the stand in (measured:
 three rows fail with the line), so it stays refused when run alone and is run through the runner.
@@ -4475,10 +4498,20 @@ later that pushes between its own repositories needs the line too, or its run al
 Where the line is all such a suite lacks (every push of it stands behind its own variables, or
 the brace is the function form), the refusal ends with a sentence that names the line and says it
 comes before any push, at top level; a file that is no suite, a typed push, and a suite refused
-for anything the line would not lift are told nothing of it.
-Not read: what a file the suite sources, or a program it runs, does to the variable, and a later
-line that names it only once the shell has built the name (`eval`, a name split over a line's
-end). A suite with the line that pushes behind a folder one of its own variables names, or through
+for anything the line would not lift are told nothing of it. A suite with the line that lacks
+one other thing is told that instead: that the command is no plain run of it, or what its
+commands hold that could put the variable aside. A suite without the line that names an ssh
+program for git (`GIT_SSH`, `GIT_SSH_COMMAND`, `core.sshCommand`) is told that a suite which
+needs one cannot carry the line, since git starts none under it.
+Not read: the list of what puts the variable aside is of commands written out, and is no proof.
+Text the shell builds as it runs is not read, so these can still put the variable aside and push
+anywhere: an `eval` whose text the shell builds (suites that use `eval` keep the pass, Dan's
+decision of 2026-12-17 on claude-config#4989; an `eval` whose text is written out is read as any
+command is); a command whose own name the shell fills in from pieces (`"$@"`, `"$tool" -i`); a
+name or a `NAME=value` the shell builds and hands on in a variable; what a file the suite
+sources, a script it writes and runs, or a program it runs does; an alias. None of these opens
+what the runner's unread run of the same file does not already open. A suite with the line in
+force that pushes behind a folder one of its own variables names, or through
 a function handed the word push, can reach a repository on this machine, a real checkout
 included, and no other. The runner's run of the same files (`bash payload/hooks/run-all-tests.sh
 payload/hooks`) is read by no gate, as before. A script

@@ -457,7 +457,7 @@ grep -qiE 'no scanner|found none|nothing to scan' <<< "$o3" \
 fire_stdout(){       # $1 = repo  $2 = the command  [$3 = env assignment]  -> sets FS_OUT and FS_RC
   local payload
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"
-  bounded_run "$FIRE_DEADLINE" env ${3:+"$3"} bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$payload"
+  bounded_run "$FIRE_DEADLINE" env -- ${3:+"$3"} bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$payload"
   FS_OUT="$BOUNDED_OUT"; FS_RC="$BOUNDED_RC"
 }
 fire_stdout "$R3" "git push"

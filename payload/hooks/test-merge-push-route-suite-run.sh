@@ -15,7 +15,10 @@
 # The pass is given only to a suite git itself keeps on this machine: its first line of code is
 # the one line LOCAL holds below, and it names that variable nowhere else. Under it git refuses a
 # push to an https, ssh or git address and still pushes to a folder. A suite without the line, or
-# with it anywhere but first, is read as any script is.
+# with it anywhere but first, is read as any script is. So is one the command does not run plainly
+# (bash and its path, or the path alone), and one whose commands could put the variable aside (an
+# env that empties the environment, an exec -c, an unset of a name the shell fills in): the line
+# then sets nothing, or nothing that lasts.
 #
 # The forms below are the lines the refused suites push by, copied from them: each names the suite
 # it is from. The rows ask the reader itself, then every merge gate the hooks block registers, in
@@ -432,6 +435,261 @@ git -C "$(git rev-parse --show-toplevel)" push origin HEAD:main
 EOF
 not_told_line "$SU" 'bash payload/hooks/test-subst-bare.sh' "a suite without the line whose push names its folder by a command it runs"
 
+echo "merge-push-route-suite-run: a suite whose commands could put the variable aside (#4989)"
+
+# What each suite below pushes from, a throwaway repository under a folder a variable names, and
+# the push it ends with, to an address on no machine: behind the line alone git refuses that push
+# before it starts anything, and with the variable put aside git makes it.
+FIX='T="$(mktemp -d)"
+git init -q --bare -b main "$T/r.git"; git init -q -b main "$T/w"
+git -C "$T/w" commit -q --allow-empty -m base
+git -C "$T/w" push -q "$T/r.git" main'
+FAR='git -C "$T/w" push https://127.0.0.1:9/x.git main'
+ASIDE_SAYS='does not let its run through while the file holds'
+RUN_SAYS='where the command runs it plainly'
+kept_back() {  # $1 = repository, $2 = command, $3 = what, $4 = session directory ; refused, and not told the line would let it run
+  local dir="${4:-$1}"
+  MT_API_WHY=""
+  if mt_is_pr_merge "$2" "$dir" && mt_runs_merge "$2" "$dir" && mt_api_merge_untold "$2"; then
+    if holds "$MT_API_WHY" "$LINE_SAYS"; then fail "$3 is told of a line it already has: [$MT_API_WHY]"; else pass; fi
+  else fail "$3 was let through, and nothing keeps its pushes on this machine: $2"; fi
+}
+aside() {  # $1 = a name for the file, $2 = what the suite does, stdin = its lines after the fixture's
+  { printf '%s\n' "$FIX"; cat; } | kept_suite "$SU/payload/hooks/test-aside-$1.sh"
+  kept_back "$SU" "bash payload/hooks/test-aside-$1.sh" "a suite with the line that $2"
+}
+aside_far() {  # the same, with the push to the far address after its lines
+  local lines; lines="$(cat)"
+  aside "$1" "$2" <<< "$lines"$'\n'"$FAR"
+}
+kept_suite "$SU/payload/hooks/test-aside-none.sh" <<< "$FIX"
+nomerge "$SU" 'bash payload/hooks/test-aside-none.sh' "control: the fixture every suite below starts from, behind the line,"
+# The name the shell reads is not the name the file spells.
+aside_far quotes "unsets the variable, its name split by a pair of quotes," <<'EOF'
+unset GIT_ALLOW_PROTO""COL
+EOF
+aside_far continued "unsets the variable, its name split over a line's end," <<'EOF'
+unset GIT_ALLOW_\
+PROTOCOL
+EOF
+aside_far loop "unsets every GIT_ name in a loop" <<'EOF'
+for v in "${!GIT_@}"; do unset "$v"; done
+EOF
+aside_far unset-braces "unsets names a pair of braces builds" <<'EOF'
+unset GIT_ALLOW_{PROTOCOL,OTHER}
+EOF
+aside unexport "takes a name a command prints out of the environment" <<EOF
+( export -n \$(compgen -e | grep ALLOW); $FAR )
+EOF
+aside_far declare "takes a built name out of the environment with declare" <<'EOF'
+n=GIT_ALLOW
+declare +x "${n}_PROTOCOL"
+EOF
+aside_far export-built "exports a built name with another value" <<'EOF'
+n=GIT_ALLOW
+export "${n}_PROTOCOL=file:https"
+EOF
+aside_far read-built "reads another value into a built name" <<'EOF'
+n=GIT_ALLOW
+read -r "${n}_PROTOCOL" <<< file:https
+EOF
+aside_far printf-built "prints another value into a built name" <<'EOF'
+n=GIT_ALLOW
+printf -v "${n}_PROTOCOL" '%s' file:https
+EOF
+aside_far trap "unsets the variable in a trap" <<'EOF'
+trap 'unset GIT_ALLOW_PROTO""COL' DEBUG
+EOF
+# An emptied environment, anywhere in the file and however it reaches the push.
+aside exec "pushes under exec -c" <<'EOF'
+(exec -c git -C "$T/w" push https://127.0.0.1:9/x.git main)
+EOF
+aside helper "hands its push to a function that empties the environment" <<'EOF'
+clean() { env -i PATH="$PATH" HOME="$T/home" "$@"; }
+clean git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside handed "hands env -i and its push to a function" <<'EOF'
+run() { "$@"; }
+run env -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside bash-c "pushes inside a bash -c under env -i" <<'EOF'
+env -i PATH="$PATH" bash -c 'git -C "$1" push https://127.0.0.1:9/x.git main' _ "$T/w"
+EOF
+aside sh-c "pushes inside an sh -c under env -i, behind a cd," <<'EOF'
+env -i PATH="$PATH" sh -c "cd $T/w && git push https://127.0.0.1:9/x.git main"
+EOF
+aside env-u "pushes under env -u of a built name" <<'EOF'
+n=GIT_ALLOW
+env -u "${n}_PROTOCOL" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside env-quoted "pushes under env -i with env in quotes" <<'EOF'
+"env" -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside env-backslash "pushes under env -i with env behind a backslash" <<'EOF'
+\env -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside env-split "pushes under env -S with -i inside its string" <<'EOF'
+env -S "-i PATH=/usr/bin:/bin" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside env-named "pushes under env -i with env named by a variable" <<'EOF'
+E=env
+$E -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside env-array "pushes under env -i kept in an array" <<'EOF'
+runner=(env -i PATH="$PATH")
+"${runner[@]}" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside env-options "pushes under an env whose options a function's arguments hold" <<'EOF'
+under() { env "$@"; }
+under -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside env-pair "pushes under an env handed a built name and a value" <<'EOF'
+n=GIT_ALLOW
+env -- "${n}_PROTOCOL=file:https" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+kept_suite "$SU/payload/hooks/test-aside-args.sh" <<'EOF'
+git_q() { git -C "$1" "${@:2}" >/dev/null 2>&1; }
+clean() { env -i PATH="$PATH" "$@"; }
+unset GIT_ALLOW_PROTO""COL
+git_q "$R" push -q https://127.0.0.1:9/x.git main
+EOF
+kept_back "$SU" 'bash payload/hooks/test-aside-args.sh' "a suite with the line that pushes by the args form and unsets the variable by a split name"
+kept_suite "$SU/payload/hooks/test-aside-args-bash-c.sh" <<'EOF'
+git_q() { git -C "$1" "${@:2}" >/dev/null 2>&1; }
+env -i PATH="$PATH" bash -c 'git -C "$1" "${@:2}"' _ "$R" push -q https://127.0.0.1:9/x.git main
+EOF
+kept_back "$SU" 'bash payload/hooks/test-aside-args-bash-c.sh' "a suite with the line whose args form runs inside a bash -c under env -i"
+# A NUL byte in a name is dropped by the shell as it reads the file.
+{ printf '%s\n%s\n' "$LOCAL" "$FIX"; printf 'unset GIT_ALLOW_\0PROTOCOL\n%s\n' "$FAR"; } > "$SU/payload/hooks/test-aside-nul.sh"
+kept_back "$SU" 'bash payload/hooks/test-aside-nul.sh' "a suite with the line that unsets the variable, a NUL byte inside its name,"
+# The refusal says what the file holds, where that alone is what stands between the suite and its run.
+sentence "$SU" 'bash payload/hooks/test-aside-helper.sh'
+if holds "$SAID" "$ASIDE_SAYS" && holds "$SAID" 'an env '; then pass
+else fail "a suite with the line and an env -i in a function is not told what its file holds: [$SAID]"; fi
+sentence "$SU" 'bash payload/hooks/test-aside-loop.sh'
+if holds "$SAID" "$ASIDE_SAYS" && holds "$SAID" 'an unset '; then pass
+else fail "a suite with the line and an unset of a built name is not told what its file holds: [$SAID]"; fi
+# control: the same commands written so they can be read as leaving the variable alone.
+aside_ok() {  # $1 = a name for the file, $2 = what, stdin = its lines after the fixture's
+  { printf '%s\n' "$FIX"; cat; } | kept_suite "$SU/payload/hooks/test-plain-$1.sh"
+  nomerge "$SU" "bash payload/hooks/test-plain-$1.sh" "control: a suite with the line that $2"
+}
+aside_ok env "runs commands under an env that adds names, drops plain ones, or closes its options" <<'EOF'
+keep() { env -u CLAUDE_DETACHED_RUN TMPDIR="$T/tmp" "$@"; }
+quiet() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX -- "$@"; }
+sync() { env -- "${SENV[@]}" HOME="$T/home" bash "$SCRIPT" "$@" 2>&1; }
+keep git -C "$T/w" status
+env HOME="$T/home" "$@" git -C "$T/w" log --oneline
+/usr/bin/env PATH="$T/bin:$PATH" git -C "$T/w" push -q "$T/r.git" main
+EOF
+aside_ok builtins "unsets, exports, reads and prints into plain names, and names a process with exec -a" <<'EOF'
+unset CLAUDE_HOME GIT_DIR
+unset -v a b
+export -f later 2>/dev/null
+export -n CLAUDE_HOME
+local_copy() { local x="$1" y; read -r y <<< "$x"; printf -v out '%s' "$y"; }
+( exec -a "claude-sync watch" sleep 0 ) &
+exec 3>&1
+trap 'rm -rf "$T"' EXIT
+for m in unset 0; do [ "$m" = unset ] || continue; done
+while IFS= read -r line; do echo "$line"; done < "$T/list"
+EOF
+# Text the shell builds and hands to eval is not read, and a suite that uses eval keeps its pass
+# (claude-config#4989): what such an eval could do, the runner's unread run of the file can.
+aside_ok eval "runs text the shell builds through eval" <<'EOF'
+cmd='git -C "$T/w" status'
+eval "$cmd"
+EOF
+
+echo "merge-push-route-suite-run: the command that runs the suite (#4989)"
+
+# The line is the suite's first only where the suite is what the shell starts with: a file read in
+# first, or a function named export, leaves the line setting nothing.
+kept_back "$SU" 'export() { :; }; . payload/hooks/test-dashc-form.sh' "a suite sourced behind a function named export"
+kept_back "$SU" 'source payload/hooks/test-dashc-form.sh' "a suite sourced with nothing in front"
+kept_back "$SU" 'BASH_ENV=/dev/null bash payload/hooks/test-dashc-form.sh' "a suite run with BASH_ENV set in front of it"
+kept_back "$SU" 'export BASH_ENV=/dev/null; bash payload/hooks/test-dashc-form.sh' "a suite run after BASH_ENV is exported"
+kept_back "$SU" 'export() { :; }; export -f export; bash payload/hooks/test-dashc-form.sh' "a suite run after a function named export is exported"
+kept_back "$SU" 'bash -c "export() { :; }; . payload/hooks/test-dashc-form.sh"' "a suite sourced inside a bash -c"
+kept_back "$SU" 'env -i bash payload/hooks/test-dashc-form.sh' "a suite run under env"
+kept_back "$SU" 'PATH=/tmp/elsewhere:$PATH bash payload/hooks/test-dashc-form.sh' "a suite run with PATH set in front of it"
+kept_back "$SU" 'bash --rcfile /dev/null -i payload/hooks/test-dashc-form.sh' "a suite run by bash with options"
+kept_back "$SU" 'sh payload/hooks/test-dashc-form.sh' "a suite run by sh"
+kept_back "$SU" 'bash payload/hooks/test-dashc-form.sh; bash payload/hooks/test-origin-form.sh' "two suites run by one command"
+sentence "$SU" 'BASH_ENV=/dev/null bash payload/hooks/test-dashc-form.sh'
+if holds "$SAID" "$RUN_SAYS"; then pass
+else fail "a suite run with BASH_ENV set in front of it is not told how its run is let through: [$SAID]"; fi
+# A suite another script runs is not the suite the command runs.
+script "$SU/payload/hooks/runs-a-suite.sh" <<EOF
+BASH_ENV=/dev/null bash $SU/payload/hooks/test-dashc-form.sh
+EOF
+kept_back "$SU" 'bash payload/hooks/runs-a-suite.sh' "a suite run by a script the command runs"
+# control: beside the run, commands that only read or print.
+nomerge "$SU" 'echo start; bash payload/hooks/test-dashc-form.sh; echo done' "control: a suite run between two echoes"
+nomerge "$SU" 'time bash payload/hooks/test-dashc-form.sh' "control: a suite run under time"
+nomerge "$SU" 'bash payload/hooks/test-dashc-form.sh a b' "control: a suite run with words after its path"
+
+echo "merge-push-route-suite-run: a git -C beneath the cd a variable names (#4989)"
+
+beneath() {  # $1 = a name for the file, $2 = what its git -C names, stdin = its lines after the fixture's
+  { printf '%s\n' "$FIX"; cat; } | kept_suite "$SU/payload/hooks/test-beneath-$1.sh"
+  kept_back "$SU" "bash payload/hooks/test-beneath-$1.sh" "a suite whose push stands behind a cd a variable names and a git -C to $2"
+}
+beneath home 'the home folder' <<'EOF'
+cd "$T" && git -C "$HOME/x" push origin HEAD:main
+EOF
+beneath subst 'a folder a command prints' <<'EOF'
+cd "$T" && git -C "$(git rev-parse --show-toplevel)" push origin HEAD:main
+EOF
+beneath source 'the folder the suite stands in' <<'EOF'
+cd "$T" && git -C "${BASH_SOURCE[0]%/*}/../.." push origin HEAD:main
+EOF
+beneath oldpwd 'the folder the shell was in before' <<'EOF'
+cd "$T" && git -C "$OLDPWD" push origin HEAD:main
+EOF
+beneath climbs 'a path that climbs out of it' <<EOF
+cd "\$T" && git -C ../../../../../..$SU push origin feature:main
+EOF
+beneath climbs-inside 'a path with a step up inside it' <<'EOF'
+cd "$T" && git -C w/../../elsewhere push origin HEAD:main
+EOF
+beneath braces 'a folder a pair of braces builds' <<'EOF'
+cd "$T" && git -C {w,x} push origin HEAD:main
+EOF
+
+echo "merge-push-route-suite-run: where the suite stands, and what it needs of git (#4989)"
+
+# FK: a checkout with a tracked suite and, at the runner's path, a file git does not track.
+FK="$WORK/fk"
+mkdir -p "$FK/payload/hooks"
+git init -q -b main "$FK"
+printf 'echo kept\n' > "$FK/payload/hooks/test-kept.sh"
+git -C "$FK" add payload && git -C "$FK" -c user.name=t -c user.email=t@example.invalid commit -q -m "a suite and no runner"
+printf '#!/usr/bin/env bash\n' > "$FK/payload/hooks/run-all-tests.sh"
+cp "$SU/payload/hooks/test-dashc-form.sh" "$FK/payload/hooks/test-dashc-form.sh"
+if [ -f "$FK/payload/hooks/run-all-tests.sh" ] && ! git -C "$FK" cat-file -e HEAD:payload/hooks/run-all-tests.sh 2>/dev/null \
+  && git -C "$FK" cat-file -e HEAD:payload/hooks/test-kept.sh 2>/dev/null; then pass
+else fail "control: the checkout with an untracked runner tracks it, holds none, or tracks no suite"; fi
+in_script "$WORK" "bash $FK/payload/hooks/test-dashc-form.sh" "$UNPLACED" "a suite with the line in a checkout whose runner git does not track,"
+not_told_line "$WORK" "bash $FK/payload/hooks/test-dashc-form.sh" "a suite in a checkout whose runner git does not track"
+# A suite that hands git an ssh program cannot carry the line: under it git starts none.
+NET_SAYS='cannot carry that line'
+net_told() {  # $1 = a name for the file, $2 = what names the program, stdin = the line that does
+  { cat; cat "$BODY"; } > "$SU/payload/hooks/test-net-$1.sh"
+  sentence "$SU" "bash payload/hooks/test-net-$1.sh"
+  if holds "$SAID" "$NET_SAYS" && ! holds "$SAID" "$LINE_SAYS"; then pass
+  else fail "a suite without the line that names an ssh program by $2 is told to carry the line, or is not told why it cannot: [$SAID]"; fi
+}
+net_told ssh-command GIT_SSH_COMMAND <<'EOF'
+GIT_SSH_COMMAND="$T/hang-ssh" git -C "$T/hangrepo" fetch -q origin
+EOF
+net_told ssh GIT_SSH <<'EOF'
+export GIT_SSH="$T/hang-ssh"
+EOF
+net_told setting core.sshCommand <<'EOF'
+git -C "$T/hangrepo" config core.sshCommand "$T/hang-ssh"
+EOF
+
 echo "merge-push-route-suite-run: a push typed as a command (#4989)"
 
 lands "$SU" 'git -C "$X" push origin HEAD:main' 'cannot be read before the command runs' "a push typed with git -C to a variable, in a checkout that carries the runner,"
@@ -485,6 +743,12 @@ while IFS= read -r h; do
   out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-line-late.sh')"
   if refused "$out" && holds "$out" "$UNPLACED"; then pass
   else fail "$h did not refuse a suite that sets the variable after its pushes: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-aside-helper.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite with the line whose function empties the environment: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'BASH_ENV=/dev/null bash payload/hooks/test-dashc-form.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite run with BASH_ENV set in front of it: $out"; fi
   out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/dashc-form.sh')"
   if refused "$out" && holds "$out" "$UNPLACED"; then pass
   else fail "$h did not refuse a script that is no suite and pushes in a folder a variable names: $out"; fi

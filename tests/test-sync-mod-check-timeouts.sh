@@ -86,7 +86,7 @@ chmod +x "$WORK/notifier"
 N=0
 pull(){ # pull [VAR=value ...] -> the pull's output in $WORK/pull.<n>, its name in $OUT
   N=$((N + 1)); OUT="$WORK/pull.$N"
-  env "$@" HOME="$H" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=0 SYNC_NOTIFIER="$WORK/notifier" SYNC_CLAUDE_BIN="$FAKE" \
+  env -- "$@" HOME="$H" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=0 SYNC_NOTIFIER="$WORK/notifier" SYNC_CLAUDE_BIN="$FAKE" \
     CLAUDE_HOME="$C" SYNC_REPO="$R" bash "$SCRIPT" pull > "$OUT" 2>&1 < /dev/null
 }
 status(){ HOME="$H" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_CLAUDE_BIN="$FAKE" CLAUDE_HOME="$C" SYNC_REPO="$R" bash "$SCRIPT" status 2>&1 < /dev/null; }
@@ -239,7 +239,7 @@ for h in "$SHA" "$SHO"; do
 done
 gitrun(){ # gitrun <command> <home> <repo> <output file> [VAR=value ...]
   local cmd="$1" home="$2" repo="$3" out="$4"; shift 4
-  env "$@" HOME="$H" SYNC_NO_NOTIFY=1 SYNC_CLAUDE_BIN="$FAKE" CLAUDE_HOME="$home" SYNC_REPO="$repo" bash "$SCRIPT" "$cmd" > "$out" 2>&1 < /dev/null
+  env -- "$@" HOME="$H" SYNC_NO_NOTIFY=1 SYNC_CLAUDE_BIN="$FAKE" CLAUDE_HOME="$home" SYNC_REPO="$repo" bash "$SCRIPT" "$cmd" > "$out" 2>&1 < /dev/null
 }
 gitrun send "$SHA" "$SA" "$WORK/send.1"
 gitrun pull "$SHO" "$SO" "$WORK/send.2"
@@ -292,7 +292,7 @@ fi
 # read, so a tag left in somebody's shell cannot make two syncs one.
 pull; pull LATE=alpha-mod
 x_tag="$(awk -F '\t' '$1 == "alpha-mod" { print $5; exit }' "$RECORD" 2>/dev/null)"
-xapply(){ env "$@" HOME="$H" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_CLAUDE_BIN="$FAKE" CLAUDE_HOME="$C" SYNC_REPO="$R" bash "$SCRIPT" apply-only > "$WORK/apply.out" 2>&1 < /dev/null; }
+xapply(){ env -- "$@" HOME="$H" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_CLAUDE_BIN="$FAKE" CLAUDE_HOME="$C" SYNC_REPO="$R" bash "$SCRIPT" apply-only > "$WORK/apply.out" 2>&1 < /dev/null; }
 xapply LATE=alpha-mod SYNC_REEXECED=1 SYNC_RUN_TAG="$x_tag"
 check "fixture: the apply a hand over starts checked the mods" "grep -q 'could not check mod alpha-mod' '$WORK/apply.out'"
 check "the apply a hand over starts, given the sync's tag, adds nothing to the count" "[ -n '$x_tag' ] && grep -q '^alpha-mod	1	' '$RECORD'"
