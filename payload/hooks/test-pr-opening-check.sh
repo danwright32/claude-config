@@ -90,7 +90,8 @@ t0=$SECONDS
 # down in the file RUNNER_KILL_REPORT names what that ended and, beside it, that it ran.
 [ -z "${RUNNER_KILL_TREE:-}" ] || trap 'bash "$RUNNER_KILL_TREE" "$$" "$RUNNER_KILL_REPORT"; echo ran >> "$RUNNER_KILL_REPORT.ran"' EXIT
 [ -z "${RUNNER_ROOT_LOG:-}" ] || printf '%s\n' "$root" >> "$RUNNER_ROOT_LOG"
-[ -z "${RUNNER_PID_LOG:-}" ] || printf '%s\n' "$$" >> "$RUNNER_PID_LOG"
+# The job the check started it as is its process group, whose first process is not this one.
+[ -z "${RUNNER_PID_LOG:-}" ] || ps -o pgid= -p "$$" | tr -d ' ' >> "$RUNNER_PID_LOG"
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
 echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
 ran=0; failed=0; unmeasured=0; table=""; guessed=""; failed_names=""
@@ -190,8 +191,9 @@ mk(){
     suite_text > "$REPO/tests/test-alpha.sh"; suite_text > "$REPO/tests/test-beta.sh"; suite_text > "$REPO/tests/test-unlisted.sh"
     printf 'SUITE tests/test-alpha.sh\nWHEN-A-SUITE-CHANGES tests/test-beta.sh\n' > "$REPO/scanner-list.txt"
     printf '5\n' > "$REPO/tests/test-unlisted.sh.fails"
-    # It writes down its own process number as well, which is the job the check started it as.
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$1" "$2" >> "$DIRECT_LOG"\nprintf "%%s\\n" "$$" >> "$DIRECT_LOG.pids"\n[ ! -f direct-fails ]\n' > "$REPO/tools/ci-direct.sh"
+    # It writes down the number of its process group as well, which is the job the check started
+    # it as.
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$1" "$2" >> "$DIRECT_LOG"\nps -o pgid= -p "$$" | tr -d " " >> "$DIRECT_LOG.pids"\n[ ! -f direct-fails ]\n' > "$REPO/tools/ci-direct.sh"
     cat > "$REPO/.github/workflows/tests.yml" <<'YML'
 on:
   pull_request:
@@ -722,6 +724,72 @@ verdict
 check_eq "the verdict is a failure" "1" "$VRC"
 
 # ---------------------------------------------------------------------------
+echo "a job is judged by the exit it gave, even where the shell no longer holds that exit when it is waited on"
+# The shell drops a finished job's exit once it starts another process under the job's number,
+# and its wait then says the number is not a child of this shell and returns 127 (claude-config#5345).
+# Here wait is a function, read from the file BASH_ENV names, that does the same to the job
+# LOSE_EXIT_OF names, direct (a workflow's script) or runner, every time: it collects the job first,
+# so the wait the check makes finds nothing. With LOSE_EXIT_TOO it also removes the exit the job
+# wrote down for itself, so nothing anywhere says what the job exited with. Each job it did this to
+# is written to LOSE_EXIT_LOG.
+cat > "$W/lose-wait.sh" <<'EOS'
+wait(){
+  if [ -n "${1:-}" ] && { { [ "${LOSE_EXIT_OF:-}" = direct ] && [ "$1" = "${d_pid:-}" ]; } || { [ "${LOSE_EXIT_OF:-}" = runner ] && [ "$1" = "${runner_pid:-}" ]; }; }; then
+    builtin wait "$1" >/dev/null 2>&1
+    [ -z "${LOSE_EXIT_TOO:-}" ] || rm -f "${work:-/nonexistent}"/*.exit
+    printf '%s\n' "$1" >> "$LOSE_EXIT_LOG"
+    echo "pr-opening-check.sh: line 1: wait: pid $1 is not a child of this shell" >&2
+    return 127
+  fi
+  builtin wait "$@"
+}
+EOS
+lose_run(){   # $1 = direct or runner, $2 = too or nothing -> OUT, RC
+  : > "$W/lose-exit.log"
+  OUT="$(BASH_ENV="$W/lose-wait.sh" LOSE_EXIT_OF="$1" LOSE_EXIT_TOO="${2:-}" LOSE_EXIT_LOG="$W/lose-exit.log" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+  if [ -s "$W/lose-exit.log" ]; then ok; else bad "the stand in for wait never took the $1 job's exit, so the rows after it measured an ordinary run: ${OUT:0:600}"; fi
+}
+mk lost
+lose_run direct
+check_eq "a workflow's script that exited 0 passes the run, though the shell lost its exit" "0" "$RC"
+check_not "and it is not said to have failed" "FAILED: tools/ci-direct.sh" "$OUT"
+check_not "nor the 127 the shell's wait gave said as its exit" "exit 127" "$OUT"
+printf 'x\n' > "$REPO/direct-fails"; G add -A; G commit -q -m "break the direct check"
+lose_run direct
+check_eq "a workflow's script that exited 1 fails the run, though the shell lost its exit" "1" "$RC"
+check "by the exit it gave, never the 127 that begins the same way" "FAILED: tools/ci-direct.sh: exit 1: " "$OUT"
+check "a run with nothing not read counts its failure in its last line as it always has" "is not ready to open. 1 failed: tools/ci-direct.sh. " "$OUT"
+check "and says to fix it with a new commit" "Fix each with a new commit, then run this again: the record is for the exact head." "$OUT"
+check_not "and calls nothing not read" "could not be read" "$OUT"
+G rm -q direct-fails; G commit -q -m "the script passes again"
+lose_run direct too
+check_eq "a workflow's script whose exit nothing holds fails the run: it is not shown to have passed" "1" "$RC"
+check "and is said as not read, never as failed" "NOT READ: tools/ci-direct.sh: " "$OUT"
+check_not "with no exit it did not give" "FAILED: tools/ci-direct.sh" "$OUT"
+check "the run's last line counts it as not read" "is not ready to open. 1 could not be read: tools/ci-direct.sh. " "$OUT"
+check_not "and counts nothing as failed" "1 failed: " "$OUT"
+check "and says only a rerun is needed" "Run this again: a check whose exit could not be read needs no change, only another run." "$OUT"
+check_not "never a new commit" "Fix each with a new commit" "$OUT"
+verdict
+check_eq "and no pass is recorded: the verdict is a failure" "1" "$VRC"
+printf '2\n' > "$REPO/tests/test-beta.sh.fails"; G add -A; G commit -q -m "break beta while the script's exit is lost"
+lose_run direct too
+check_eq "a run with one check not read and one suite failing fails" "1" "$RC"
+check "and its last line counts the two apart" "is not ready to open. 1 failed: tests/test-beta.sh; and 1 could not be read: tools/ci-direct.sh. " "$OUT"
+check "and says the failure needs a new commit" "Fix each with a new commit, then run this again: the record is for the exact head." "$OUT"
+G rm -q tests/test-beta.sh.fails; G commit -q -m "beta passes again"
+G commit -q --allow-empty -m "the runner's exit is lost"
+lose_run runner
+check_eq "a runner whose every suite passed passes the run, though the shell lost its exit" "0" "$RC"
+check "and says they all passed" "All 2 whole repository suites passed" "$OUT"
+check_not "and the runner is not said to have failed" "FAILED: the suite runner" "$OUT"
+G commit -q --allow-empty -m "nothing holds the runner's exit"
+lose_run runner too
+check_eq "a runner whose exit nothing holds fails the run" "1" "$RC"
+check "and is said as not read" "NOT READ: the suite runner: " "$OUT"
+check_not "never as failed" "FAILED: the suite runner" "$OUT"
+
+# ---------------------------------------------------------------------------
 echo "a push gate that lists nothing is a failure, never a pass over nothing"
 mk nolist
 : > "$REPO/scanner-list.txt"; G add -A; G commit -q -m "list nothing"
@@ -1101,7 +1169,7 @@ echo "what a job leaves running in its group when it ends is stopped from inside
 mk leaves
 cat > "$REPO/tools/ci-direct.sh" <<'EOS'
 #!/usr/bin/env bash
-printf '%s\n' "$$" >> "$DIRECT_LOG.pids"
+ps -o pgid= -p "$$" | tr -d ' ' >> "$DIRECT_LOG.pids"
 if [ -f leaves-deaf ]; then
   perl -e '$SIG{TERM} = "IGNORE"; sleep 300' </dev/null >/dev/null 2>&1 &
 else

@@ -37,8 +37,9 @@ import re
 
 READINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kernel-log-readings.json")
 MEASURE = ("python3 ~/.claude/skills/verification-guides/scripts/kernel_log_measure.py --label <a name for this Mac>"
-           " --record <the folder of a checkout of the repository this skill is kept in>, then put the changed"
-           " kernel-log-readings.json in a pull request")
+           " --record <the folder of a checkout of the repository this skill is kept in>, then put the reading"
+           " in a pull request: from the checkout it names, or, where the sync's change watcher could write over"
+           " that checkout, by running the push command it prints for the fresh clone it committed the reading in")
 # The plan of one reading: a "none" from any other plan is not one.
 BURSTS = 10
 PER_BURST = 25

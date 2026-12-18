@@ -753,6 +753,18 @@ run "gh issue create --repo danwright-test/public-notes --title \"\$(\\pwd)\" --
 check "#2981 and pwd behind a backslash: $out" refused
 run "gh issue create --repo danwright-test/public-notes --title \"\$('pwd') \$(p\\wd)\" --body x"
 check "#2981 and pwd quoted: $out" refused
+# The same outside a string, where the reading of the command writes a cut word plain: the
+# refusal is for the word's quoting, so the command is judged as typed too (claude-config#5179).
+run "gh issue create --repo danwright-test/public-notes --title \$(\\pwd) --body x"
+check "#5179 and pwd behind a backslash, outside a string: $out" refused
+run "gh issue create --repo danwright-test/public-notes --title \$(p\\wd) --body x"
+check "#5179 and pwd with a backslash inside, outside a string: $out" refused
+run "gh issue create --repo danwright-test/public-notes --title \$('p'wd) --body x"
+check "#5179 and pwd with a quoted piece, outside a string: $out" refused
+RUN_DIR="$WORKCO" run "gh issue create --repo danwright-test/public-notes --title \$(\\pwd) --body x"
+check "#5179 and from a work checkout: $out" refused
+run "g\\h issue create --repo danwright-test/public-notes --title \"copied from the acme-widgets issue\" --body x"
+check "#5179 (control) a cut gh is still judged as the plain command is: $out" refused
 run "gh issue create --repo danwright-test/public-notes --title ~1 --body x"
 check "#2981 and a directory stack entry: $out" refused
 # Controls: a clean directory, and text the shell does not expand.
