@@ -143,9 +143,9 @@ for arm in held unheld; do
 done
 
 echo "slack drafts only: a file sourced from six places is cut into records once (#5387)"
-# Counted from the phase log, which no load can move (L290). The review suite's judgement asks for
-# one sourced library's commands 31 times, and each asking read the text for quoting and cut it into
-# records again. The control is the same script sourcing the file from one place: every_command must
+# Counted from the phase log, which no load can move (L290). A judgement asks for a sourced file's
+# commands once for each place that sources it, and each asking read the text for quoting and cut it
+# into records again. The control is the same script sourcing the file from one place: every_command must
 # be asked more often with six, or the fixture repeats nothing and an equal count proves nothing (L1).
 cat > "$T/held/sourced-lib.sh" <<'LIB'
 greet() {

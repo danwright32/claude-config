@@ -317,6 +317,39 @@ else check "#4328 and with the check on, the same exit, words and steps as shipp
 
 echo
 
+echo "slack drafts walk once: a kept walk of a text is used again only under the same reading (#5387)"
+# remember_readings keeps every_command's walk of each text. The reader writes a word cut by quoting
+# plain outside as_typed() and leaves it as typed inside, so a walk kept outside is no answer inside:
+# each must equal a fresh reader's walk asked the same way.
+typed_rows="$(python3 - "$DIR/slack_drafts_only_gate.py" "$DIR/lib/shell-words.py" <<'PY'
+import importlib.util, sys
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+gate, sw, fresh = load(sys.argv[1], "gate"), load(sys.argv[2], "sw"), load(sys.argv[2], "fresh")
+gate.remember_readings(sw)
+text = "g\\it push origin $'main'"
+outside = sw.every_command(text, "/tmp")
+with sw.as_typed():
+    inside = sw.every_command(text, "/tmp")
+with fresh.as_typed():
+    want_inside = fresh.every_command(text, "/tmp")
+want_outside = fresh.every_command(text, "/tmp")
+print("ok" if want_inside != want_outside else "a fresh reader walks the text alike either way, so this holds nothing")
+print("ok" if outside == want_outside else "outside as_typed it gave %r" % [r[1] for r in outside])
+print("ok" if inside == want_inside else "inside as_typed it gave %r, kept from outside, where a fresh reader gives %r"
+      % ([r[1] for r in inside], [r[1] for r in want_inside]))
+PY
+)"
+{ read -r typed_control; read -r typed_out; read -r typed_in; } <<< "$typed_rows"
+check "#5387 control: a fresh reader walks a word cut by quoting differently inside as_typed()" "${typed_control:-the probe printed nothing}"
+check "#5387 the kept walk outside as_typed() is a fresh reader's" "${typed_out:-the probe printed nothing}"
+check "#5387 inside as_typed() the walk is not the one kept outside it" "${typed_in:-the probe printed nothing}"
+
+echo
+
 echo "passed: $pass, failed: $fail"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

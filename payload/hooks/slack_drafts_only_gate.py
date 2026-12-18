@@ -2002,13 +2002,14 @@ def remember_readings(mod):
     # and fed shells' included: line() asks it of each text it judges, and a library sourced from many
     # places is judged, and was walked, once for each of them (claude-config#5387).
     # A list of tuples of strings and numbers, so each caller gets a list of its own. One asking for
-    # the script files a command runs is read afresh, and so is a text the reader cannot read.
+    # the script files a command runs is read afresh, and so is a text the reader cannot read. A walk
+    # is kept apart for inside the reader's as_typed(), where a word cut by quoting stays as typed.
     plain_every, everys = mod.every_command, {}
 
     def every_command(s, cwd="", scripts=None, feed=True):
         if scripts is not None:
             return plain_every(s, cwd, scripts, feed)
-        key = (s, cwd, feed)
+        key = (s, cwd, feed, bool(getattr(mod, "_AS_TYPED", 0)))
         got = everys.get(key)
         if got is None:
             got = everys[key] = tuple(plain_every(s, cwd, None, feed))

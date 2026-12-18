@@ -305,7 +305,7 @@ row("R2 a word ends at each character str.isspace() takes for a blank and at no 
 # and _quoting_plain 26,049, and this pass 165 and 258; over claude-sync's 33,901 this pass asks 363
 # and 559. Each text's bound sits a few times over what the pass asks, so a change that loses most
 # of it fails, and a script that grows has room.
-# The pass reads a quoted string with _quoting_past, which gives what _past gives (R1 below), so that
+# The pass reads a quoted string with _quoting_past, which gives what _past gives (R1 above), so that
 # is the one counted.
 real = {name: getattr(sw, name) for name in ("_quoting_past", "_quoting_plain")}
 for label, path, per in (("claude-sync", "claude-sync", 20),
