@@ -466,7 +466,7 @@ def refusal_rule(path_regex, tag):
     port let through with NO report, where every other route is still reported. With the second
     line after it, every route by every other program is reported as under profile_text alone. So
     what a compiled profile reports cannot be read off its text. The whole table of routes is
-    pinned by EgressTests in test_run_session.py, and every run proves the one that broke with a
+    pinned by EgressTests in test_run_session_egress.py, and every run proves the one that broke with a
     canary under this exact shape (CANARY_PARTS)."""
     who = '(process-path-regex "%s")' % path_regex
     return ('(deny network-outbound (require-all %s (remote udp "*:%d")) (with message "%s%s"))\n'
@@ -484,7 +484,7 @@ def drive_profile_text(tag, ledger=None):
     page served here never reads clean (claude-config#3700); macOS 26.6.2 reports none of them.
     With the line last this machine is left alone as under serve's profile, the refusal still
     refuses, and every other route off this machine is still reported. EgressTests in
-    test_run_session.py pins both halves against a real sandbox."""
+    test_run_session_egress.py pins both halves against a real sandbox."""
     return refusing_profile_text(HELPER_BROWSER_PATH, tag, ledger)
 
 
