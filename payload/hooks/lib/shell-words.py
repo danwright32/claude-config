@@ -4732,6 +4732,9 @@ def _typed_parts(cut, parts, wholes):
 _QUOTING_CHARS = r"A-Za-z0-9_./:@%+,-"
 _QUOTING_PIECE = re.compile(r"([=" + _QUOTING_CHARS + r"]+)|'([" + _QUOTING_CHARS + r"]*)'|\"([" + _QUOTING_CHARS
                             + r"]*)\"|\\([" + _QUOTING_CHARS + r"])|(\\\n)|\$'((?:[^'\\]|\\.)*)'")
+# The run of pieces _quoting_plain's walk reads from a place, in one match: the alternatives are
+# tried in the same order at each piece, so it ends where that walk stops.
+_QUOTING_PIECES = re.compile("(?:" + _QUOTING_PIECE.pattern + ")+")
 _QUOTING_WORD = re.compile(r"[" + _QUOTING_CHARS + r"]*")
 # What a text must hold for any word of it to be rewritten, wherever it stands: an escaped
 # character or a joined line, a quoted piece with another piece of its word against it, or a
@@ -4741,7 +4744,27 @@ _QUOTING_QUOTED = r"(?:'[" + _QUOTING_CHARS + r"]*'|\"[" + _QUOTING_CHARS + r"]*
 _QUOTING_MAYBE = re.compile(r"\\[\n" + _QUOTING_CHARS + r"]|[=" + _QUOTING_CHARS + r"]" + _QUOTING_QUOTED
                             + r"|" + _QUOTING_QUOTED + r"['\"=" + _QUOTING_CHARS + r"]|\$'")
 _QUOTING_ENDS = ";|&()<>"
-_QUOTING_NEXT = re.compile(r"['\"\\]|(?:^|(?<=[\s;|&()]))#")
+# Where _quoting_off_all next has something to read: a quote, a backslash, or a # that starts a
+# comment, one at the start of the text or behind a blank or one of ;|&() (_QUOTING_COMMENT_AFTER),
+# which the walk tells from a # inside a word itself. A pattern that asked that with a lookbehind
+# could not be searched for by its first character, and took most of the walk's time
+# (claude-config#5379).
+_QUOTING_NEXT = re.compile(r"['\"\\#]")
+_QUOTING_COMMENT_AFTER = ";|&()"
+# What _quoting_off_all passes over in a word it leaves as typed, read in one step rather than a
+# character at a time (claude-config#5379): plain characters, a $ that opens nothing, an escaped
+# character, a closed single quoted string, and a closed ${ }, pair of backquotes or double quoted
+# string, a $( ) inside the last too. A ${ }, a pair of backquotes and a $( ) hold only
+# _QUOTING_INNER, and a double quoted string only those and characters that open nothing: nothing
+# _past would open or close inside any of them but its one closer, so each ends where _past ends
+# it. \s is the
+# str.isspace() the walk ends a word on. Anything else stops it, and the walk reads that a character
+# at a time as before.
+_QUOTING_INNER = r"""(?:[^(){}'"`\\$]|\\[\s\S]|\$(?!['{(]))*"""
+_QUOTING_SKIP = re.compile(r"""(?:[^\s;|&()<>\\'"`$]+|\$(?!['{])|\\[\s\S]|'[^']*'|\$\{""" + _QUOTING_INNER
+                           + r"""\}|`""" + _QUOTING_INNER + r"""`|"(?:[^"\\`$]|\\[\s\S]|\$(?![({])|\$\("""
+                           + _QUOTING_INNER + r"""\)|\$\{""" + _QUOTING_INNER + r"""\}|`""" + _QUOTING_INNER
+                           + r"""`)*")+""")
 _QUOTING_ASSIGNS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 # Where a list an assignment holds opens, `NAME=(` or `NAME+=(` where a word starts, or what
 # closes one or says the text after it is no plain element: a parenthesis, so a substitution
@@ -4884,19 +4907,23 @@ def _quoting_bodies(s, parts):
         if not 0 <= at <= end <= n:
             return None
         spans.append((at, end))
-        for inner in sorted(p["inner"]):
-            if not at <= inner[0] <= inner[1] <= end:
-                return None
-            if inner[0] > at:
-                own.append((at, inner[0]))
-            at = inner[1]
+        # Most parts hold no substitution and open no heredoc, and a long script has thousands of
+        # parts (claude-config#5379).
+        if p["inner"]:
+            for inner in sorted(p["inner"]):
+                if not at <= inner[0] <= inner[1] <= end:
+                    return None
+                if inner[0] > at:
+                    own.append((at, inner[0]))
+                at = inner[1]
         if end > at:
             own.append((at, end))
-        opens.extend(o[0] for o in p["openers"])
+        if p["openers"]:
+            opens.extend(o[0] for o in p["openers"])
     own.sort()
     opens.sort()
     spans.sort()
-    bodies, at, k, waiting = [], 0, 0, []
+    bodies, at, k, waiting, passed = [], 0, 0, [], 0
     for start, end in own + [(n, n)]:
         if start < at:
             if end > at:
@@ -4917,7 +4944,12 @@ def _quoting_bodies(s, parts):
             waiting = []
             if j is not None:
                 runs, covered = [], line_break
-                for a, b in spans:
+                # Bodies are found in order, so a span starting before this one's line break is
+                # before every later one's too: each is passed once, not once for every body.
+                while passed < len(spans) and spans[passed][0] < line_break:
+                    passed += 1
+                for q in range(passed, len(spans)):
+                    a, b = spans[q]
                     if a >= j:
                         break
                     if a < covered:
@@ -4960,28 +4992,40 @@ def _quoting_off_all(s):
     """quoting_off with nothing known of the line's heredocs: every word of s it rewrites."""
     out, i, n, probe = [], 0, len(s), s + "\n"
     gaps, listed = [], False
+    # The text from kept on is as typed so far: it is copied out only where a word is rewritten, and
+    # most long texts have none (claude-config#5379).
+    kept = 0
+    # Where the search for the next thing to read starts: i, or past a # inside a word.
+    at = 0
     while i < n:
-        m = _QUOTING_NEXT.search(s, i)
+        m = _QUOTING_NEXT.search(s, at)
         if m is None:
             break
         p = m.start()
         if s[p] == "#":
+            if p and not s[p - 1].isspace() and s[p - 1] not in _QUOTING_COMMENT_AFTER:
+                at = p + 1
+                continue
             j = s.find("\n", p)
             j = n if j < 0 else j
-            out.append(s[i:j])
             gaps.append((i, p))
-            i = j
+            i = at = j
             continue
         w = p
         while w > i and not s[w - 1].isspace() and s[w - 1] not in _QUOTING_ENDS:
             w -= 1
-        out.append(s[i:w])
-        b = w
-        while b > 0 and s[b - 1] in " \t":
-            b -= 1
-        heredoc = s[max(0, b - 2):b] == "<<" or s[max(0, b - 3):b] == "<<-"
         gaps.append((i, w))
-        made = None if heredoc else _quoting_plain(s, w, n)
+        # _quoting_plain asked only of a word its pieces run to the end of, which few words are:
+        # its own walk of the pieces, done in one step.
+        made, run = None, _QUOTING_PIECES.match(s, w)
+        if run is not None and (run.end() == n or s[run.end()].isspace() or s[run.end()] in _QUOTING_ENDS):
+            made = _quoting_plain(s, w, n)
+        if made is not None:
+            b = w
+            while b > 0 and s[b - 1] in " \t":
+                b -= 1
+            if s[max(0, b - 2):b] == "<<" or s[max(0, b - 3):b] == "<<-":
+                made = None
         if made is not None:
             # Asked only for a word about to be rewritten, which few words are.
             listed = _quoting_listed(s, gaps, listed)
@@ -4989,11 +5033,16 @@ def _quoting_off_all(s):
             if listed:
                 made = None
         if made is not None:
+            out.append(s[kept:w])
             out.append(made[0])
-            i = made[1]
+            kept = i = at = made[1]
             continue
         j = w
         while j < n and not s[j].isspace() and s[j] not in _QUOTING_ENDS:
+            skip = _QUOTING_SKIP.match(s, j)
+            if skip is not None:
+                j = skip.end()
+                continue
             ch = s[j]
             if ch == "\\":
                 j += 2
@@ -5002,10 +5051,8 @@ def _quoting_off_all(s):
                 j = k if j < k <= n else j + 1
             else:
                 j += 1
-        j = min(j, n)
-        out.append(s[w:j])
-        i = j
-    out.append(s[i:])
+        i = at = min(j, n)
+    out.append(s[kept:])
     return "".join(out)
 
 
