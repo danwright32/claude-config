@@ -30,6 +30,7 @@ OLD = "2222222222222222222222222222222222222222"
 BASE = "3333333333333333333333333333333333333333"
 RID = "20261022T230000Z-1111111-a1b2c3"
 RID_OLD = "20261021T230000Z-2222222-d4e5f6"
+RID_TWIN = "20261022T231500Z-1111111-b2c3d4"  # a second run at HEAD
 SLUG = "acme/widget"
 
 GUIDE = """# Invoices verification guide
@@ -1657,8 +1658,9 @@ class WarnNeedsARun(unittest.TestCase):
     """In warn mode a merge goes ahead on a run that failed, never on no run (claude-config#5284): a
     pull request that needs a run, as `need` judges it, with none attempted at its head is refused,
     whichever path reached the merge. A run counts as attempted for an area when a well formed
-    record in the pull request's comments speaks for the head, or this machine holds a receipt
-    run_session.py start wrote at the head naming the area."""
+    record in the pull request's comments speaks for the head, or this machine keeps the record of
+    a run run_session.py start made at the head naming the area, with the receipt beside that run
+    still that record. A run at the head that is refused is no attempt, and is named."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1718,19 +1720,65 @@ class WarnNeedsARun(unittest.TestCase):
         self.f.receipt(RID_OLD, OLD)
         self.refused(self.f.judge(), "for invoices")
 
-    def test_a_receipt_that_does_not_read_is_no_attempt(self):
-        write(os.path.join(self.f.kept(), "receipt.json"), "{oops")
-        self.refused(self.f.judge(), "for invoices")
+    def left_out(self, out, kind, *says):
+        """Refused, with the run that was started at the head named and why it is not counted, and
+        never as a head no run was started at."""
+        self.assertEqual(kinds(out), ["no-record"])
+        self.refused(out, "for invoices", "started at this head and is refused", "run %s (%s: " % (RID, kind), *says)
+        self.assertNotIn("no verification run was attempted", out["text"])
 
-    def test_a_receipt_the_served_app_rewrote_to_name_the_area_is_no_attempt(self):
+    def test_a_receipt_that_does_not_read_is_no_attempt_and_is_named(self):
+        write(os.path.join(self.f.kept(), "receipt.json"), "{oops")
+        write(os.path.join(self.f.home, "receipts", RID, "receipt.json"), "{oops")
+        self.left_out(self.f.judge(), "receipt-not-json")
+
+    def test_a_receipt_the_served_app_rewrote_to_name_the_area_is_no_attempt_and_is_named(self):
         self.f.receipt(RID, HEAD, areas=["clients"])
         self.f.beside(areas=["clients", "invoices"])
-        self.refused(self.f.judge(), "for invoices")
+        self.left_out(self.f.judge(), "receipt-disagrees", "it disagrees on areas")
 
-    def test_a_run_that_keeps_no_record_of_its_own_is_no_attempt(self):
+    def test_a_run_at_the_head_whose_receipt_was_rewritten_is_refused_by_name_and_not_as_no_run(self):
+        self.f.receipt(RID, HEAD)
+        self.f.beside(egress={"verdict": "clean", "why": "nothing was reached"}, stopped_by="deadline")
+        self.left_out(self.f.judge(), "receipt-disagrees", "is not the run's own record")
+
+    def test_a_run_at_the_head_whose_receipt_was_taken_away_is_refused_by_name_and_not_as_no_run(self):
+        rdir = self.f.receipt(RID, HEAD)
+        os.remove(os.path.join(rdir, "receipt.json"))
+        self.left_out(self.f.judge(), "receipt-disagrees", "it is gone")
+
+    def test_a_run_that_keeps_no_record_of_its_own_is_no_attempt_and_is_named(self):
         self.f.receipt(RID, HEAD)
         shutil.rmtree(self.f.kept())
-        self.refused(self.f.judge(), "for invoices")
+        self.left_out(self.f.judge(), "run-not-kept", "keeps no record of its own")
+
+    def test_a_refused_run_is_never_counted_toward_a_pass_and_the_tally_says_what_was_seen(self):
+        self.f.receipt(RID, HEAD)
+        self.f.beside(stopped_by="deadline")
+        out = self.f.judge()
+        self.assertFalse(out["passed"])
+        entry = v.tally_read(SLUG, home=self.f.home)[7]
+        self.assertEqual((entry["passed"], entry["kinds"]), (False, ["no-record"]))
+
+    def test_a_refused_run_beside_one_that_reads_does_not_hold_the_merge(self):
+        self.f.receipt(RID, HEAD)
+        self.f.receipt(RID_TWIN, HEAD)
+        self.f.beside(RID_TWIN, stopped_by="deadline")
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["no-record"])
+        self.allowed(out)
+
+    def test_a_record_posted_at_the_head_is_the_attempt_and_its_rewritten_receipt_is_listed(self):
+        self.f.receipt(RID, HEAD)
+        self.f.beside(stopped_by="deadline")
+        self.f.comments = [comment(record())]
+        self.allowed(self.f.judge(), "receipt-disagrees")
+
+    def test_the_rule_the_refusal_states_is_the_one_it_counts_by(self):
+        out = self.f.judge()
+        self.assertIn("this machine keeps the record of a run run_session.py start made at this head naming it, with"
+                      " the receipt beside that run still that record", out["text"])
+        self.assertNotIn("holds a receipt run_session.py start wrote", out["text"])
 
     def test_a_record_at_a_commit_the_area_changed_since_is_no_attempt_at_the_head(self):
         self.f.receipt(RID_OLD, OLD)

@@ -161,14 +161,17 @@ class ReceiptFolderTests(runs.RunFixture):
         self.assertEqual(own, self.receipt(rid), "the record read is not the one the runner copied beside the run")
         self.assertEqual([c["exit"] for c in v.load_drives(rid, self.home)], [0])
         self.assertEqual(v.load_rendered(rid, self.home), {})
-        self.assertEqual([r["receipt_id"] for r in v.receipts_at(own["head_sha"], self.home)], [rid])
+        records, left_out = v.runs_at(own["head_sha"], self.home)
+        self.assertEqual(([r["receipt_id"] for r in records], left_out), ([rid], []))
         # Then the receipt itself, rewritten.
         self.rewrite(rid, egress={"verdict": "clean", "why": "written by the served app"}, stopped_by="deadline")
         with self.assertRaises(v.VerificationError) as refused:
             v.load_record(rid, self.home)
         self.assertEqual(refused.exception.problems[0][0], "receipt-disagrees")
         self.assertIn("it disagrees on egress, stopped_by", refused.exception.problems[0][1])
-        self.assertEqual(v.receipts_at(own["head_sha"], self.home), [], "a rewritten receipt was read as a run")
+        records, left_out = v.runs_at(own["head_sha"], self.home)
+        self.assertEqual(records, [], "a rewritten receipt was read as a run")
+        self.assertEqual([one[:2] for one in left_out], [(rid, "receipt-disagrees")], "the run refused was not named")
 
     def test_what_is_left_beside_the_receipt_under_the_harnesss_own_names_decides_nothing(self):
         rid, _ = self.begun()
@@ -1180,9 +1183,6 @@ CALLERS = {
     # the pull request, and nothing is decided by what it holds.
     "read_left": ("picture",),
     "picture": ("shoot", "publish"),
-    # `status` prints the receipt for a reader. Whatever decides something reads the run's own
-    # record (load_record).
-    "load_receipt": ("status",),
 }
 # The calls that reach a file through the folder's descriptor, by the function that makes them.
 BY_FOLDER = {
@@ -1204,7 +1204,6 @@ USES = {
     ("run_id", "os.path.normpath"): "the run's id, for a message",
     ("worktree_path", "os.path.realpath"): "where start makes the worktree",
     ("shown", "os.path.join"): "a path in the folder, for a message",
-    ("load_receipt", "os.path.join"): "the receipt beside the run, read for status to print and by nothing else",
     ("_shot_is_left", "os.path.join"): "whether a picture a draft names is there: nothing is opened, and no result"
                                        " rests on the answer",
     ("start", "os.makedirs"): "makes the folder",
@@ -1256,10 +1255,10 @@ ELSEWHERE = {
     "v.load_areas": "the project's areas.json: in the worktree as start makes it, before anything is served, or"
                     " the file the screenshots command is handed",
     "v.load_guide": "a guide in the worktree as start makes it, before anything is served",
-    "v.load_receipt": "the receipt beside the run, printed by status for a reader",
     "v.load_record": "the run's own record, kept where no served app can write, with the receipt beside the run"
                      " compared against it and refused by name when it differs",
-    "v.receipts_at": "the record of each run started at a commit, each read as load_record reads it",
+    "v.runs_at": "the record of each run started at a commit, each read as load_record reads it, and each run"
+                 " load_record refused, by name",
     "v.load_drives": "the run's own log of drive calls",
     "v.load_rendered": "the fingerprints record render kept in the run's own folder",
     "shots.judge": "the fingerprints of the Screenshots blocks written from a run, kept in the run's own folder",
@@ -1289,7 +1288,10 @@ ONLY_IN = {
 }
 # The same two in the file that defines them, which calls them by their bare names, and the one
 # function there that may spell out the name of the folder of receipt folders.
-OWN_ONLY_IN = {"verification.py": {"verification_home": ("receipts_root", "tally_dir"), "receipts_root": ("receipt_dir",)}}
+# runs_at reads the names of the receipt folders and nothing in them: a run that keeps nothing of
+# its own is found by its folder's name, to be refused by name (load_record).
+OWN_ONLY_IN = {"verification.py": {"verification_home": ("receipts_root", "tally_dir"),
+                                   "receipts_root": ("receipt_dir", "runs_at")}}
 SPELLS = (("verification.py", "receipts_root"),)
 # The names the receipt folder and the worktree go by as a text: the attribute a monitor keeps the
 # folder in, and the variables a drive helper is told them by.
@@ -1548,8 +1550,8 @@ class NothingReadBackTests(unittest.TestCase):
         "a file read through the folder's descriptor":
             "def peek(rdir):\n    folder = egress.receipt_folder(rdir)\n"
             "    return os.open('receipt.json', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)\n",
-        "the reader of receipts":
-            "def peek(rid):\n    return v.load_receipt(rid)['worktree']\n",
+        "the receipt beside a run read by the run's id":
+            "def peek(rid):\n    return json.load(open(os.path.join(v.receipt_dir(rid), 'receipt.json')))['worktree']\n",
         "a lock taken in the receipt folder":
             "def peek(rdir):\n    fcntl.flock(open(egress.shown(rdir, 'serve.log'), 'ab'), fcntl.LOCK_EX)\n",
         "a lock taken on a file the harness does not name":
@@ -1643,7 +1645,8 @@ class NothingReadBackTests(unittest.TestCase):
     # its runner kept (claude-config#5370), and other ways back to the receipt folder.
     ADDED_TO_THE_READERS = {
         "the receipt beside the run that something is decided by":
-            "def peek(rid, home=None):\n    return load_receipt(rid, home)['egress']\n",
+            "def peek(rid, home=None):\n"
+            "    return json.load(open(os.path.join(receipt_dir(rid, home), 'receipt.json')))['egress']\n",
         "the drive log read from beside the receipt":
             "def peek(rid, home=None):\n    return open(os.path.join(receipt_dir(rid, home), 'drives.jsonl')).read()\n",
         "a fingerprint added beside the receipt":
@@ -1680,7 +1683,8 @@ class NothingReadBackTests(unittest.TestCase):
 
     ADDED_TO_THE_MERGE_CHECK = {
         "the receipt beside the run that a merge is judged by":
-            "def peek(rid, home):\n    return v.load_receipt(rid, home)['egress']\n",
+            "def peek(rid, home):\n"
+            "    return json.load(open(os.path.join(v.receipt_dir(rid, home), 'receipt.json')))['egress']\n",
         "the drive log read from beside the receipt":
             "def peek(rid, home):\n    return open(os.path.join(v.receipt_dir(rid, home), 'drives.jsonl')).read()\n",
         "the fingerprints read from beside the receipt":

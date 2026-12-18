@@ -485,6 +485,17 @@ expect_allow "the override lets a warn mode merge with no run through" "$out"
 # command it hands over, under the read budget it names.
 out="$(MT_GATE_READ_BUDGET_SECONDS=60 run_hook "$MERGE 7 --repo acme/widget --squash --delete-branch --match-head-commit $HEAD")"
 expect_deny "warn mode with no run attempted, asked as the merge helper asks" "$out" "no verification run was attempted"
+# A run that was started at the head and is refused is no attempt, and is never told as a head no
+# run was started at (#5370): the refusal names the run and why it does not count.
+setup '{"mode": "warn", "no_record": true, "unmeasured": true, "rewritten": true}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5370 warn mode names a run at the head whose receipt was rewritten" "$out" \
+  "a verification run was started at this head and is refused" "receipt-disagrees: " "for invoices" "ALLOW_UNVERIFIED_MERGE=1"
+if says "$out" "no verification run was attempted"; then fail "a refused run was told as no run attempted: ${out:0:400}"; else pass; fi
+setup '{"mode": "warn", "no_record": true, "not_kept": true}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5370 warn mode names a run at the head that keeps no record of its own" "$out" \
+  "a verification run was started at this head and is refused" "run-not-kept: " "for invoices"
 # A run that was attempted and failed still merges, with the verdict said: that is what warn mode
 # measures.
 setup '{"mode": "warn", "fail": ["C2"]}'

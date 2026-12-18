@@ -345,10 +345,13 @@ fingerprints of rendered records from `kept/<id>/rendered.jsonl`. Nothing of tho
 the receipt is opened to decide anything. The receipt beside the run is compared with the record,
 under the lock the runner writes both under, and a run whose receipt differs, now or when its
 runner looked, is refused as `receipt-disagrees` by each of them. A run with no record of its own,
-or with no kept copy of a guide, is refused as `run-not-kept` (exit 8): start a new run. So a
+or with no kept copy of a guide, is refused as `run-not-kept` (exit 8): start a new run. A record
+still held to be written after ten seconds is refused as `record-held` (exit 5), naming the lock:
+run the command again. So a
 record rendered before fingerprints moved is refused by the merge check as `record-not-rendered`
 when its run keeps a record and as `run-not-kept` when it keeps none, and in `mode: warn` a
-receipt alone no longer counts as a run attempted unless the run keeps its record.
+receipt alone no longer counts as a run attempted: the run must keep its record, and the receipt
+beside it must still be that record (the warn mode rule below).
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
@@ -702,7 +705,9 @@ What the write holds to:
   as stale where a pictured area changed since.
 - **A write that failed is said, never passed over.** The command exits non zero with its refusal,
   and the head receipt keeps it as `screenshots_section` (`written`, `kind`, `detail`, the pull
-  request and when), which `run_session.py status <head receipt id>` prints. The refusals of the
+  request and when), which `run_session.py status <head receipt id>` prints. `status` prints the
+  run's own record (`kept/<id>/receipt.json`), never the receipt beside the run, and where that
+  receipt is not the record it exits 4 with `receipt-disagrees` after printing. The refusals of the
   edit itself: `screenshots-body-unreadable` (GitHub would not give the description, or its answer
   named no head commit; the description was left as it was, and the pictures were uploaded only
   where the refusal came at the second read, just before the edit), `screenshots-body-markers` (the description holds
@@ -903,12 +908,16 @@ either holds, and nothing else does:
 - the pull request's comments hold a well formed `verification-run` record for the area made at the
   head, or at an older commit since which the pull request's own patch leaves the area alone (the
   rule a record is accepted by), whatever its checks found;
-- this machine holds a receipt `run_session.py start` wrote at the head naming the area, so a run
-  that started and never posted a record, or ended at its deadline, still counts.
+- this machine keeps the record of a run `run_session.py start` made at the head naming the area
+  (`kept/<id>/receipt.json`), with the receipt beside that run still that record, so a run that
+  started and never posted a record, or ended at its deadline, still counts.
 
-A malformed record block alone, a record made before a later change to the area, a record whose
-"still describes the head" read GitHub did not answer, and a receipt that does not read are no
-attempt. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
+A malformed record block alone, a record made before a later change to the area, and a record whose
+"still describes the head" read GitHub did not answer are no attempt. Neither is a run at the head
+that is refused: one whose receipt was rewritten or taken away (`receipt-disagrees`), one that
+keeps no record of its own (`run-not-kept`), one whose record does not read. The refusal then says
+a run was started at the head and is refused, with its receipt id and why, in place of saying no
+run was attempted. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
 file no area owns never ask for a run, so they merge unverified in warn as before. Refused or not,
 the verdict is added to a
 tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
