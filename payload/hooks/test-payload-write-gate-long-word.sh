@@ -2,16 +2,13 @@
 # The payload write gate answers a command holding one very long word in time, with the answer it
 # always gave (claude-config#5301).
 #
-# Several of its readings took time growing with the square of one word's length: a pattern the
-# reading searched with, shlex reading a word one character at a time, and bash cutting a long text
-# at its first separator. A command holding one word of 70,000 characters took the gate about 28
-# seconds and one of 20,000 took 2.9 (measured 2026-12-16 with the Mac loaded), so a command near
-# 100 KB went past the hook's 60 second limit and was blocked by the time out rather than judged.
+# A reading whose time grows with the square of one word's length (a pattern searched from every
+# position, shlex building a word one character at a time, bash cutting a long text at a separator)
+# takes a command holding a word this long past the hook's own time limit, and the call is then
+# blocked by the time out rather than judged.
 #
 # Each case below puts one long word where one of those readings meets it, at 70,000 characters and
-# at 100,000, and holds the gate to its answer and to BOUND seconds. BOUND is set from the gate's
-# readings of every case, measured 2026-12-18 on the personal MacBook: see the note beside it.
-# Three of the cases are also read at 25,000 and 200,000 characters, and held to a time that grows
+# at 100,000, and holds the gate to its answer and to BOUND seconds. Three of the cases are also read at 25,000 and 200,000 characters, and held to a time that grows
 # no faster than the word does, which sees a reading too small at 100,000 for BOUND (GROWTH).
 set -uo pipefail
 
@@ -35,12 +32,10 @@ pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
 
-# The most seconds one answer may take, measured 2026-12-18 on the personal MacBook at a load
-# average of 13 to 14: six readings of every case at both lengths with the fix lay between 0.24
-# and 1.42 seconds, the slowest the first case at 100,000. One reading of each before the fix took
-# 19 to 47 seconds for the echo, first and unclosed cases, 11 and 23 for the destination, and 4.3
-# and 9.9 for the heredoc, whose own reading the check after the cases holds instead. The gate's
-# own limit is 60 seconds.
+# The most seconds one answer may take. A linear reading answers every case well inside it, which
+# leaves room for a busy Mac, and it sits far enough under the hook's own time limit, which the
+# hook's settings set, that a reading growing with the square of the word's length is stopped here
+# rather than there.
 BOUND=10
 
 FIX="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-long-word.XXXXXXXX")" && pwd -P)"
@@ -167,14 +162,11 @@ done < "$FIX/cases.tsv"
 # How the answer's time grows. A cost that is a fixed part plus a part in proportion to the word
 # takes at most 8 times as long for a word 8 times as long, whatever the Mac's speed or load, so a
 # time growing by more than GROWTH is a reading that grows with the square of the word's length,
-# one too small at 100,000 characters for BOUND to see. Each length's time is the least of 3
-# readings. Measured 2026-12-18 on the personal MacBook at a load average of 55 to 70: with the fix
-# these grew 1.9 to 2.3 times from 25,000 to 200,000 characters; with only the cut of the command
-# from its folder put back to main's they grew 12.2 to 19.8 times, with only the cut of the part
-# below a destination's folder 13.9 times, and with only the long word lexer switched off 9.5.
-# GROWTH_BOUND stops a reading, as BOUND does, but late enough that a stopped reading still shows
-# growth: main's code took 1.8 to 2.8 s at 25,000 characters, so a reading stopped at 30 s is over
-# 10 times as long. One stopped reading is not taken again.
+# one too small at 100,000 characters for BOUND to see: a word 8 times as long reads in about 8
+# times the time, and its square would be 64. Each length's time is the least of 3 readings.
+# GROWTH_BOUND stops a reading, as BOUND does, but late enough that a reading growing with the
+# square, stopped there, is still more than GROWTH times the short one. One stopped reading is not
+# taken again.
 GROWTH=8
 GROWTH_BOUND=30
 echo "payload write gate: the answer's time grows in proportion to the word's length"

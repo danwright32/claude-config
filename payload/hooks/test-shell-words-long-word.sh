@@ -94,10 +94,10 @@ def lex_time(text):
     return once
 
 
-# Linear: four times the length takes about four times as long, read against the same reading of
-# a quarter of the length in the same run, each the least of three. shlex's own reading of these
-# took about 16 times as long, 2026-12-18 on the personal MacBook. Each is one word: a text of
-# many short words was linear under shlex already.
+# Linear: a word four times as long reads in about four times the time, and its square would be 16,
+# so the bound of 8 sits between them. Each reading is against the same reading of a quarter of the
+# length in the same run, each the least of three. Each is one word: a text of many short words
+# was linear under shlex already.
 def one_word(name, n):
     if name == "a quoted word":
         return "'" + "a" * (n - 2) + "'"
