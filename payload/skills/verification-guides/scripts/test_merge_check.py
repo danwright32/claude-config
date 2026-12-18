@@ -153,14 +153,28 @@ class Fixture:
                "egress": {"verdict": "clean", "why": "the monitor saw no outside host"}}
         rec.update(over)
         rdir = os.path.join(self.home, "receipts", rid)
+        # The run's own record and its log of drive calls, as the runner keeps them, and the copy
+        # of the record it leaves beside the run.
+        write(os.path.join(self.kept(rid), "receipt.json"), json.dumps(rec))
         write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
-        os.makedirs(os.path.join(self.home, "kept", rid), exist_ok=True)  # the run's own folder, as start makes it
         if drives is not None:
-            write(os.path.join(rdir, "drives.jsonl"), "".join(json.dumps(d) + "\n" for d in drives))
+            write(os.path.join(self.kept(rid), "drives.jsonl"), "".join(json.dumps(d) + "\n" for d in drives))
         return rdir
 
+    def kept(self, rid=None):
+        """The folder a run keeps for itself, where the app it served can write nothing."""
+        return os.path.join(self.home, "kept", rid or RID)
+
+    def beside(self, rid=None, **said):
+        """Rewrite the receipt beside a run, as the app the run served can, to say `said`."""
+        path = os.path.join(self.home, "receipts", rid or RID, "receipt.json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec.update(said)
+        write(path, json.dumps(rec))
+
     def rendered(self, *records):
-        """Record each one as record render does, beside the receipt it names."""
+        """Record each one as record render does, in the run's own folder."""
         for rec in records:
             v.remember_rendered(rec["receipt_id"], [rec], self.home)
 
@@ -281,8 +295,66 @@ class Judging(unittest.TestCase):
         self.assertIn("Some-Other-Mac", out["text"])
 
     def test_receipt_unreadable(self):
-        write(os.path.join(self.f.home, "receipts", RID, "receipt.json"), "{not json")
+        write(os.path.join(self.f.kept(), "receipt.json"), "{not json")
         self.assertEqual(kinds(self.f.judge()), ["receipt-unreadable"])
+
+    def test_a_verdict_the_served_app_wrote_beside_the_run_is_refused_and_never_gone_by(self):
+        # The run's own record says its egress was not clean. The receipt beside the run, which the
+        # app it served can write, says it was (claude-config#5370).
+        self.f.receipt(RID, HEAD, egress={"verdict": "dirty", "why": "reached api.stripe.com"})
+        self.f.beside(egress={"verdict": "clean", "why": "the monitor saw no outside host"})
+        out = self.f.judge()
+        self.assertEqual((kinds(out), out["decision"], out["passed"]), (["receipt-disagrees"], "refuse", False))
+        for needle in ("the receipt beside run %s is not the run's own record" % RID, "it disagrees on egress",
+                       "Start a new run"):
+            self.assertIn(needle, out["text"])
+
+    def test_whatever_the_receipt_beside_the_run_is_rewritten_to_say_it_is_refused(self):
+        faults = {"stopped_at": (None, "2026-10-22T23:10:00Z"), "build_stamp": (OLD, HEAD),
+                  "areas": (["clients"], ["invoices"]), "head_sha": (OLD, HEAD), "checkout_sha": (OLD, HEAD)}
+        for key, (own, said) in faults.items():
+            with self.subTest(rewritten=key):
+                self.f.receipt(RID, HEAD, **{key: own})
+                self.f.beside(**{key: said})
+                out = self.f.judge()
+                self.assertEqual((kinds(out), out["decision"]), (["receipt-disagrees"], "refuse"))
+                self.assertIn("it disagrees on %s" % key, out["text"])
+
+    def test_a_receipt_the_runner_found_rewritten_while_the_run_was_live_is_refused(self):
+        self.f.receipt(RID, HEAD, receipt_refused=[{"at": "2026-10-22T23:05:00Z", "how": "it disagrees on egress"}])
+        out = self.f.judge()
+        self.assertEqual((kinds(out), out["decision"]), (["receipt-disagrees"], "refuse"))
+        self.assertIn("it disagrees on egress (found at 2026-10-22T23:05:00Z)", out["text"])
+
+    def test_a_receipt_taken_away_from_beside_its_run_is_refused_as_one_that_disagrees(self):
+        os.remove(os.path.join(self.f.home, "receipts", RID, "receipt.json"))
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["receipt-disagrees"])
+        self.assertIn("it is gone", out["text"])
+
+    def test_a_run_that_keeps_no_record_of_its_own_is_refused_by_name(self):
+        # What a runner from before the run's own folder leaves: a receipt beside the run and nothing kept.
+        self.f.render_all = False
+        shutil.rmtree(self.f.kept())
+        write(os.path.join(self.f.home, "receipts", RID, "rendered.jsonl"), json.dumps(
+            {"schema": v.RENDERED_SCHEMA, "area": "invoices", "digest": v.record_digest(record())}) + "\n")
+        out = self.f.judge()
+        self.assertEqual((kinds(out), out["decision"]), (["run-not-kept"], "refuse"))
+        for needle in ("run %s keeps no record of its own" % RID, "from before", "Start a new run"):
+            self.assertIn(needle, out["text"])
+
+    def test_a_drive_call_logged_only_beside_the_run_is_no_drive_call(self):
+        os.remove(os.path.join(self.f.kept(), "drives.jsonl"))
+        write(os.path.join(self.f.home, "receipts", RID, "drives.jsonl"), json.dumps({"area": "invoices", "exit": 0}) + "\n")
+        self.assertEqual(kinds(self.f.judge()), ["no-drive"])
+
+    def test_a_fingerprint_left_beside_the_run_passes_no_record(self):
+        self.f.render_all = False
+        write(os.path.join(self.f.home, "receipts", RID, "rendered.jsonl"), json.dumps(
+            {"schema": v.RENDERED_SCHEMA, "area": "invoices", "digest": v.record_digest(record())}) + "\n")
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["record-not-rendered"])
+        self.assertIn("in the run's own folder", out["text"])
 
     def test_receipt_not_stopped(self):
         self.f.receipt(RID, HEAD, stopped_at=None)
@@ -330,7 +402,7 @@ class Judging(unittest.TestCase):
 
     def test_an_unreadable_rendered_log_is_said_not_read_as_unrendered(self):
         self.f.render_all = False
-        write(os.path.join(self.f.home, "receipts", RID, "rendered.jsonl"), "{not json\n")
+        write(os.path.join(self.f.kept(), "rendered.jsonl"), "{not json\n")
         out = self.f.judge()
         self.assertEqual(kinds(out), ["receipt-unreadable"])
         self.assertIn("rendered", out["text"])
@@ -565,7 +637,7 @@ class ModelCheckArea(unittest.TestCase):
         """Post the comment the real record render writes for a served run whose receipt holds
         `receipt_guide`, the pull request head's copy of the guide."""
         self.f.render_all = False
-        write(os.path.join(self.f.home, "receipts", RID, "guides", "invoices.md"), receipt_guide)
+        write(os.path.join(self.f.kept(), "guide.invoices.md"), receipt_guide)
         transcripts = os.path.join(self.tmp.name, "projects")
         nonce = v.new_nonce()
         write(os.path.join(transcripts, "p/s/subagents/agent-a9f9.jsonl"),
@@ -1594,6 +1666,7 @@ class WarnNeedsARun(unittest.TestCase):
         self.f.areas = areas_doc(mode="warn")
         # No run was started at the head on this machine, and none is recorded.
         shutil.rmtree(os.path.join(self.f.home, "receipts", RID))
+        shutil.rmtree(self.f.kept())
         self.f.render_all = False
         self.f.comments = ["Looks good to me"]
 
@@ -1646,7 +1719,17 @@ class WarnNeedsARun(unittest.TestCase):
         self.refused(self.f.judge(), "for invoices")
 
     def test_a_receipt_that_does_not_read_is_no_attempt(self):
-        write(os.path.join(self.f.home, "receipts", RID, "receipt.json"), "{oops")
+        write(os.path.join(self.f.kept(), "receipt.json"), "{oops")
+        self.refused(self.f.judge(), "for invoices")
+
+    def test_a_receipt_the_served_app_rewrote_to_name_the_area_is_no_attempt(self):
+        self.f.receipt(RID, HEAD, areas=["clients"])
+        self.f.beside(areas=["clients", "invoices"])
+        self.refused(self.f.judge(), "for invoices")
+
+    def test_a_run_that_keeps_no_record_of_its_own_is_no_attempt(self):
+        self.f.receipt(RID, HEAD)
+        shutil.rmtree(self.f.kept())
         self.refused(self.f.judge(), "for invoices")
 
     def test_a_record_at_a_commit_the_area_changed_since_is_no_attempt_at_the_head(self):
@@ -2638,13 +2721,13 @@ class Readers(unittest.TestCase):
         self.assertEqual(v.load_drives(RID, home=self.home), [])
 
     def test_drives_read_every_call(self):
-        write(os.path.join(self.home, "receipts", RID, "drives.jsonl"),
+        write(os.path.join(self.home, "kept", RID, "drives.jsonl"),
               '{"at": "x", "area": "invoices", "args": [], "exit": 0}\n\n{"area": "clients", "exit": 2}\n')
         self.assertEqual([(d["area"], d["exit"]) for d in v.load_drives(RID, home=self.home)],
                          [("invoices", 0), ("clients", 2)])
 
     def test_a_malformed_drive_line_is_named(self):
-        write(os.path.join(self.home, "receipts", RID, "drives.jsonl"), '{"area": 3, "exit": "no"}\n')
+        write(os.path.join(self.home, "kept", RID, "drives.jsonl"), '{"area": 3, "exit": "no"}\n')
         with self.assertRaises(v.VerificationError) as e:
             v.load_drives(RID, home=self.home)
         self.assertEqual(e.exception.problems[0][0], "drives-bad-line")
@@ -3166,15 +3249,15 @@ class NextSteps(unittest.TestCase):
 
     def test_a_receipt_that_could_not_be_read(self):
         f = self.fresh()
-        write(os.path.join(f.home, "receipts", RID, "receipt.json"), "{not json")
+        write(os.path.join(f.kept(), "receipt.json"), "{not json")
         self.says(f.judge(), "receipt-unreadable", "receipt %s could not be read (" % RID, "). " + NEW_RECEIPT)
         f = self.fresh()
-        write(os.path.join(f.home, "receipts", RID, "drives.jsonl"), "{not json\n")
+        write(os.path.join(f.kept(), "drives.jsonl"), "{not json\n")
         self.says(f.judge(), "receipt-unreadable", "the drive log of receipt %s could not be read (" % RID,
                   "). " + NEW_RECEIPT)
         f = self.fresh()
         f.render_all = False
-        write(os.path.join(f.home, "receipts", RID, "rendered.jsonl"), "{not json\n")
+        write(os.path.join(f.kept(), "rendered.jsonl"), "{not json\n")
         self.says(f.judge(), "receipt-unreadable", "the rendered record log of receipt %s could not be read (" % RID,
                   "). " + NEW_RECEIPT)
 
