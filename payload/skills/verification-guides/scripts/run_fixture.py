@@ -81,7 +81,7 @@ elif os.environ.get("FAKE_CONNECT") == "outside":
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.setblocking(False)
     try:
-        s.connect(("192.0.2.1", 9))
+        s.connect((os.environ.get("FAKE_OUTSIDE", "192.0.2.1"), 9))
     except BlockingIOError:
         pass
     held.append(s)
@@ -90,6 +90,101 @@ with open(os.path.join(d, "ready.fifo"), "w") as f:
 while True:
     signal.pause()
 '''
+
+# The fake project's setup command (claude-config#5343). It says where it ran and whether serve had
+# started, then does what FAKE_SETUP names, a comma separated list:
+#   reach   a TCP connection to FAKE_SETUP_HOST (192.0.2.9 unless said: TEST-NET-1, which no host
+#           answers), held until the run's monitor has named it, as an install holds its own
+#   burst   five short processes one after another, each making 200 UDP connects to that host,
+#           which send no packet, and gone at once: the kernel folds such repeats into one line
+#   leave   a child in setup's own process group that never ends
+#   linger  a process in a session of its own that outlives setup, waits for serve to start, and
+#           only then reaches the host
+#   held    waits for the lock the test holds (RunFixture.hold), having said which process it is
+#   hang    never ends
+#   fail    exits 3
+# Every wait in it is on a condition and has a limit, so nothing it starts outlives its test long.
+FAKE_SETUP = r'''
+import fcntl, glob, os, signal, socket, subprocess, sys, time
+d = os.environ["FAKE_DIR"]
+how = [w for w in os.environ.get("FAKE_SETUP", "").split(",") if w]
+host = os.environ.get("FAKE_SETUP_HOST", "192.0.2.9")
+REACH_LIMIT_S, SERVE_LIMIT_S = 20, 120
+
+def named(address):
+    """Wait on the condition, up to a limit: the run's monitor naming the address in its log from
+    both of its readers, the sandbox's report and the kernel's connection log. Each reads where a
+    connection went while it is open, so one closed after the first alone leaves the other with
+    a line it could never read."""
+    deadline = time.monotonic() + REACH_LIMIT_S
+    while time.monotonic() < deadline:
+        seen = set()
+        for path in glob.glob(os.path.join(os.environ["VERIFICATION_HOME"], "receipts", "*", "egress.jsonl")):
+            try:
+                with open(path, errors="replace") as f:
+                    seen.update(reader for line in f if address in line for reader in ("report", "kernel")
+                                if '"event": "%s"' % reader in line)
+            except OSError:
+                pass
+        if seen == {"report", "kernel"}:
+            return True
+        time.sleep(0.05)
+    return False
+
+def reach(address):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setblocking(False)
+    try:
+        s.connect((address, 9))
+    except BlockingIOError:
+        pass
+    named(address)
+    s.close()
+
+if sys.argv[1:2] == ["burst"]:
+    for _ in range(200):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect((host, 9))
+        s.close()
+    sys.exit(0)
+if sys.argv[1:2] == ["linger"]:
+    deadline = time.monotonic() + SERVE_LIMIT_S
+    while not os.path.exists(os.path.join(d, "serve.pid")) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if os.path.exists(os.path.join(d, "serve.pid")):
+        reach(host)
+    sys.exit(0)
+if sys.argv[1:2] == ["leave"]:
+    signal.pause()
+
+with open(os.path.join(d, "setup-ran"), "w") as f:
+    f.write("%s\n%s\n" % (os.getcwd(), "serve had started" if os.path.exists(os.path.join(d, "serve.pid"))
+                          else "before serve"))
+print("setup says: %s" % (" ".join(how) or "nothing to do"), flush=True)
+if "reach" in how:
+    reach(host)
+if "burst" in how:
+    for _ in range(5):
+        subprocess.run([sys.executable, __file__, "burst"])
+if "leave" in how:
+    left = subprocess.Popen([sys.executable, __file__, "leave"])
+    with open(os.path.join(d, "setup-left.pid"), "w") as f:
+        f.write(str(left.pid))
+if "linger" in how:
+    subprocess.Popen([sys.executable, __file__, "linger"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if "held" in how:
+    said = os.path.join(d, "setup.pid")
+    with open(said + ".tmp", "w") as f:
+        f.write(str(os.getpid()))
+    os.rename(said + ".tmp", said)
+    with open(os.path.join(d, "hold.lock")) as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+if "hang" in how:
+    signal.pause()
+sys.exit(3 if "fail" in how else 0)
+'''
+SETUP_COMMAND = "exec python3 scripts/fake_setup.py"
 
 DRIVE = r'''printf '%s\n' "$@" > "$FAKE_DIR/drive-args"
 printf '%s' "$VERIFICATION_URL" > "$FAKE_DIR/drive-url"
@@ -306,6 +401,7 @@ class RunFixture(unittest.TestCase):
             ".claude/verification/areas.json": json.dumps(doc, indent=2),
             ".claude/verification/guides/invoices.md": GUIDE,
             "scripts/fake_serve.py": FAKE_SERVE,
+            "scripts/fake_setup.py": FAKE_SETUP,
             "scripts/drive.sh": DRIVE,
             "scripts/drive_browser.py": DRIVE_BROWSER,
         }

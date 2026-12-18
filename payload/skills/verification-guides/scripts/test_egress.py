@@ -35,11 +35,18 @@ LEDGERS = tempfile.TemporaryDirectory()
 os.environ["VERIFICATION_EGRESS_LEDGER"] = LEDGERS.name
 
 
-def report(pid, port, tag, process="node", dupes=None):
+def stamped(at):
+    """A moment as `log stream` stamps a line, or no stamp at all for None."""
+    if at is None:
+        return {}
+    return {"timestamp": datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f+0000")}
+
+
+def report(pid, port, tag, process="node", dupes=None, at=None):
     msg = "Sandbox: %s(%d) allow network-outbound remote:*:%d\n%s" % (process, pid, port, tag)
     if dupes:
         msg = "%d duplicate reports for %s" % (dupes, msg)
-    return json.dumps({"eventMessage": msg}).encode() + b"\n"
+    return json.dumps(dict({"eventMessage": msg}, **stamped(at))).encode() + b"\n"
 
 
 def refusal(pid, tag, process="chrome-headless-shell", port=443, dupes=None):
@@ -452,6 +459,218 @@ class ConnectionsToThisMachine(unittest.TestCase):
         self.assertEqual([(u["name_error"], u["this_machine"]) for u in out["unnamed"]],
                          [("lsof exited 2 reading pid 840: lsof: illegal option", [])])
         self.assertIn("lsof could not read it", out["why"])
+
+
+REGISTRY = "203.0.113.9"  # the one host setup may reach in these tests, and the app may not
+API = "203.0.113.50"  # the one host the app may reach, and setup may not
+
+
+class SetupStep(unittest.TestCase):
+    """The project's setup command (claude-config#5343): it runs to its end before serve, under a
+    profile tagged apart, and what it reaches is judged against egress.setup_allow, never against
+    the app's egress.allow. The app is judged against egress.allow alone, as it was. The same rules
+    against a real sandbox are SetupTests in test_run_session_egress.py."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.now = [1000.0]
+        self.m = self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+
+    def monitor(self, **kw):
+        m = reporting_mac(egress.Monitor(tempfile.mkdtemp(dir=self.tmp.name), RID, list(v.EGRESS_LOCAL_HOSTS) + [API],
+                                         30, **kw))
+        m.clock = lambda: self.now[0]
+        return m
+
+    def read(self, lines, names, m=None):
+        m = m or self.m
+        m.proc = FakeStream(lines)
+        with mock.patch.object(m, "_name", side_effect=lambda pid, port: (names.get(pid, []), None, [])):
+            m._read()
+
+    def set_up(self, lines=(), names=None, failure=None, m=None):
+        """Setup runs from 1000 to 1010, and the stream's lines are read once it has ended."""
+        m = m or self.m
+        m.setup_started(300)
+        self.now[0] = 1010.0
+        m.setup_ended(failure)
+        self.read(list(lines), names or {}, m)
+        return m
+
+    def test_what_setup_reached_on_its_own_list_is_clean_and_the_record_says_it_was_setup(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertEqual([(d["address"], d["port"], d["allowed"], d["by"], d["when"]) for d in out["destinations"]],
+                         [(REGISTRY, 443, True, "setup", "during")])
+        self.assertIn("%s port 443 (%s, by setup)" % (REGISTRY, REGISTRY), out["why"])
+        self.assertEqual((out["setup"]["state"], out["setup"]["why"]), ("ended", None))
+        self.assertEqual(out["setup"]["allowed_hosts"], list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+        self.assertEqual(out["allowed_hosts"], list(v.EGRESS_LOCAL_HOSTS) + [API])
+
+    def test_the_moment_setup_ended_is_in_the_monitors_own_log(self):
+        m = self.set_up()
+        with open(egress.shown(m.rdir, "egress.jsonl")) as f:
+            ended = [e for e in map(json.loads, f) if e.get("event") == "setup-ended"]
+        self.assertEqual([(e["pid"], e["t"], e["failure"]) for e in ended], [(300, 1010.0, None)])
+
+    def beating(self, reported):
+        """A monitor whose beat program runs: each test connection asked for is recorded, and is
+        reported at once where `reported`."""
+        m = self.m
+        m.beat_proc = object()
+
+        def beat_now():
+            m.beats.append({"beat": len(m.beats) + 1, "port": 20000, "at": "", "t": 0.0, "seen": reported})
+        return m, mock.patch.object(m, "beat_now", side_effect=beat_now)
+
+    def test_setups_end_is_taken_once_a_test_connection_made_after_setup_was_reported(self):
+        m, beat = self.beating(reported=True)
+        m.setup_started(300)
+        with beat as asked:
+            m.setup_ended()
+        self.assertEqual(asked.call_count, 1)
+        with open(egress.shown(m.rdir, "egress.jsonl")) as f:
+            ended = [e for e in map(json.loads, f) if e.get("event") == "setup-ended"]
+        self.assertEqual([e["settled"] for e in ended], ["a test connection made after setup was reported"])
+
+    def test_setups_end_waits_no_longer_than_its_limit_for_a_report_that_never_comes(self):
+        m, beat = self.beating(reported=False)
+        m.setup_started(300)
+        with beat, mock.patch.object(egress, "SETUP_SETTLE_S", 0.05):
+            m.setup_ended()
+        with open(egress.shown(m.rdir, "egress.jsonl")) as f:
+            ended = [e for e in map(json.loads, f) if e.get("event") == "setup-ended"]
+        self.assertEqual([e["settled"] for e in ended],
+                         ["a test connection made after setup was not reported within 0.05s"])
+        self.assertEqual(m.setup["failure"], None)
+
+    def test_a_setup_whose_end_could_not_be_written_to_the_log_is_not_read_as_one_that_ended_well(self):
+        self.m.setup_started(300)
+        with mock.patch.object(self.m, "_event", side_effect=OSError("disk full")):
+            self.m.setup_ended()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
+        self.assertIn("disk full", out["why"])
+
+    def test_the_app_reaching_the_host_setup_may_reach_is_not_clean_beside_a_setup_that_reached_it(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0), report(400, 443, self.m.tag, at=1020.0)],
+                          {300: [REGISTRY], 400: [REGISTRY]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("serve or the drive helper reached hosts outside egress.allow: %s port 443" % REGISTRY, out["why"])
+        self.assertNotIn("setup reached hosts outside", out["why"])
+        self.assertEqual(sorted((d["address"], d["allowed"], d.get("by")) for d in out["destinations"]),
+                         [(REGISTRY, False, None), (REGISTRY, True, "setup")])
+
+    def test_the_app_is_judged_as_it_was_whether_or_not_the_project_sets_up(self):
+        # One stream of the app's own reports, read by a monitor with a setup that ended and by one
+        # of a project with none: the same verdict, the same destinations and the same words.
+        lines = [report(400, 443, self.m.tag, at=1020.0), report(401, 443, self.m.tag, at=1021.0)]
+        names = {400: [REGISTRY], 401: [API]}
+        with_setup = self.set_up(lines, names).judge()
+        plain = self.monitor()
+        self.read(lines, names, plain)
+        without = plain.judge()
+        self.assertNotIn("setup", without)
+        for key in ("verdict", "why", "destinations", "unnamed", "refused", "allowed_hosts"):
+            self.assertEqual(with_setup[key], without[key], key)
+        self.assertEqual(without["verdict"], "not-clean", without)
+
+    def test_setup_reaching_a_host_outside_its_list_is_not_clean_and_the_record_says_it_was_setup(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: ["192.0.2.77"]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("setup reached hosts outside egress.setup_allow: 192.0.2.77 port 443", out["why"])
+        self.assertNotIn("serve or the drive helper reached", out["why"])
+        self.assertEqual([(d["address"], d["allowed"], d["by"], d["when"]) for d in out["destinations"]],
+                         [("192.0.2.77", False, "setup", "during")])
+
+    def test_the_apps_list_excuses_nothing_setup_reached(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [API]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("setup reached hosts outside egress.setup_allow: %s port 443" % API, out["why"])
+
+    def test_a_process_setup_left_running_is_judged_as_the_app_is_once_setup_has_ended(self):
+        # The registry is on setup's list alone, so a connection to it after setup ended is the
+        # app's to answer for, whatever profile the process that made it runs under.
+        out = self.set_up([report(301, 443, self.m.setup_tag, at=1010.5)], {301: [REGISTRY]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("after setup had ended", out["why"])
+        self.assertEqual([(d["allowed"], d["by"], d["when"]) for d in out["destinations"]], [(False, "setup", "after")])
+        allowed = self.set_up([report(301, 443, self.m.setup_tag, at=1010.5)], {301: [API]}, m=self.monitor(
+            setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])).judge()
+        self.assertEqual(allowed["verdict"], "clean", allowed)
+        self.assertEqual([(d["allowed"], d["when"]) for d in allowed["destinations"]], [(True, "after")])
+
+    def test_a_connection_made_as_setup_ended_is_still_setups(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1010.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual((out["verdict"], [d["when"] for d in out["destinations"]]), ("clean", ["during"]), out)
+
+    def test_a_report_under_setups_profile_with_no_time_to_read_is_never_clean(self):
+        # It cannot be told from a connection made after setup ended, so setup's list excuses
+        # nothing of it, and a host the app may reach does not make the run clean either.
+        out = self.set_up([report(300, 443, self.m.setup_tag)], {300: [REGISTRY]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(d["allowed"], d["when"]) for d in out["destinations"]], [(False, "unknown")])
+        other = self.set_up([report(300, 443, self.m.setup_tag)], {300: [API]}, m=self.monitor(
+            setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])).judge()
+        self.assertEqual(other["verdict"], "unmeasured", other)
+        self.assertIn("carried no time", other["why"])
+        self.assertIsNone(other["measured_to"])
+
+    def test_a_setup_that_failed_reads_unmeasured_and_says_why(self):
+        out = self.set_up(failure="it exited with 1").judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("it exited with 1", out["why"])
+        self.assertEqual((out["setup"]["state"], out["setup"]["why"]), ("failed", "it exited with 1"))
+        self.assertIsNone(out["measured_to"])
+
+    def test_what_a_failed_setup_reached_outside_its_list_is_still_not_clean(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: ["192.0.2.77"]},
+                          failure="it did not finish within 600s").judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("192.0.2.77", out["why"])
+        self.assertIn("there may have been more: setup (commands.setup) did not run to its end", out["why"])
+
+    def test_a_setup_that_never_ended_reads_unmeasured(self):
+        self.m.setup_started(300)
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual(out["setup"]["state"], "running")
+        self.assertIn("never told that it had ended", out["why"])
+
+    def test_a_project_that_sets_up_whose_setup_was_never_run_reads_unmeasured(self):
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "not-run"), out)
+        self.assertIn("was never run", out["why"])
+
+    def test_a_setup_connection_whose_address_was_never_read_is_never_clean(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)]).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(u["process"], u["port"], u["by"], u["when"]) for u in out["unnamed"]],
+                         [("node", 443, "setup", "during")])
+        self.assertIn("node port 443 (1 report, under setup's profile): closed before it could be read", out["why"])
+
+    def test_a_refusal_under_setups_tag_is_never_clean(self):
+        # Setup's profile refuses nothing, so a refusal under its tag is the sandbox doing what
+        # nobody chose.
+        out = self.set_up([refusal(300, self.m.setup_tag, process="node", port=443)]).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(r["process"], r["mismatch"]) for r in out["refused"]], [("node", True)])
+
+    def test_a_report_under_setups_tag_in_a_project_with_no_setup_is_never_clean(self):
+        plain = self.monitor()
+        self.read([report(300, 443, plain.setup_tag, at=1005.0)], {300: [API]}, plain)
+        out = plain.judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("no setup", out["why"])
+
+    def test_setups_profile_is_serves_under_a_tag_of_its_own(self):
+        self.assertEqual(self.m.setup_tag, self.m.tag + "-setup")
+        serve, setup = egress.profile_text(self.m.tag, "/l"), egress.profile_text(self.m.setup_tag, "/l")
+        self.assertEqual(setup, serve.replace('"%s"' % self.m.tag, '"%s"' % self.m.setup_tag))
+        self.assertNotEqual(setup, serve)
+        for tag in (self.m.attach_tag, self.m.canary_tag, self.m.drive_tag, self.m.beat_tag, self.m.refused_tag):
+            self.assertFalse(self.m.setup_tag.startswith(tag), tag)
 
 
 class Refusals(unittest.TestCase):
@@ -2641,7 +2860,7 @@ class KernelFixture(unittest.TestCase):
         env = mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "ledger"))
         env.start()
         self.addCleanup(env.stop)
-        self.m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        self.m = egress.Monitor(self.tmp.name, RID, list(self.allow), 30, **self.monitor_args)
         self.table = FakeTable(BASE)
         self.now = [1000.0]
         self.settings = dict(MEASURED_SETTINGS)
@@ -2649,6 +2868,8 @@ class KernelFixture(unittest.TestCase):
         self.names = {}
         self.exact = {}
         self.begin_reader()
+
+    allow, monitor_args = v.EGRESS_LOCAL_HOSTS, {}
 
     def begin_reader(self):
         """A reader that begins now, on this Mac as it stands, before the beat program and serve start."""
@@ -3531,6 +3752,122 @@ class KernelRule(KernelFixture):
         self.spawn(210, SERVE)
         self.read([kernel_connect(210, 443)])
         self.assertEqual(self.k.kept, [])
+
+
+SETUP = 180  # setup's own process in these tables, which leads its group
+
+
+class KernelSetup(KernelFixture):
+    """Setup's connections in the kernel's connection log (claude-config#5343): tied to setup by its
+    process, judged against setup's own hosts while setup ran, and as the app's once it had ended."""
+
+    allow = tuple(v.EGRESS_LOCAL_HOSTS) + (API,)
+    monitor_args = {"setup_allow": list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY]}
+
+    def begin_reader(self):
+        """Setup starts before serve does, runs two processes, and has ended by the time serve starts."""
+        self.table.procs = dict(BASE)
+        self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
+                                               routes6=self.routes, clock=lambda: self.now[0], me=ME,
+                                               reading=lambda: dict(MEASURED_READING))
+        self.m.clock = lambda: self.now[0]
+        self.k.begin()
+        self.k.attached = True
+        self.spawn(BEATS, ME, name="egress-beat")
+        self.k.beats_by(BEATS)
+        self.spawn(SETUP, ME, group=SETUP, name="sh")
+        self.m.setup_started(SETUP)
+        self.spawn(181, SETUP)
+
+    def end_setup(self, left=()):
+        """Setup's command ends, with everything it started but `left`, and serve starts."""
+        self.exits(*[pid for pid in (SETUP, 181) if pid not in left])
+        self.m.setup_ended()
+        self.now[0] += 1.0
+        self.spawn(SERVE, ME, name="sh")
+        self.m.serve_started(SERVE)
+
+    def tie(self, pid, when=None):
+        return self.k.kind(self.k.procs.at(pid, self.now[0] if when is None else when))[0]
+
+    def test_setup_and_what_it_started_are_setups_and_never_the_monitors_own(self):
+        self.spawn(182, 181)
+        self.table.procs[183] = (1, SETUP, "node")  # in setup's group, first seen after its parent had exited
+        self.tick()
+        self.assertEqual([self.tie(p) for p in (SETUP, 181, 182, 183)], ["setup"] * 4)
+        self.assertEqual(self.tie(BEATS), "own")
+
+    def test_serve_is_still_the_runs_beside_a_setup(self):
+        self.end_setup()
+        self.spawn(210, SERVE)
+        self.assertEqual([self.tie(SERVE), self.tie(210)], ["run", "run"])
+
+    def test_a_connection_setup_made_that_only_the_kernel_logged_is_judged_against_setups_list(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld() + [kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertTrue(out["kernel"]["stood_in"])
+        self.assertEqual([(k["addresses"], k["outside"], k["by"], k["when"]) for k in out["kernel"]["unreported"]],
+                         [([REGISTRY], [], "setup", "during")])
+        self.assertIn("%s port 443 (%s, by setup)" % (REGISTRY, REGISTRY), out["why"])
+
+    def test_a_connection_setup_made_outside_its_list_that_only_the_kernel_logged_is_not_clean(self):
+        self.names[(181, 443)] = [API]
+        self.read(self.withheld() + [kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("connections by setup to hosts outside egress.setup_allow that no sandbox report named: %s port 443"
+                      % API, out["why"])
+
+    def test_the_app_reaching_setups_host_in_the_kernels_log_is_not_clean_as_before(self):
+        self.end_setup()
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = [REGISTRY]
+        out = self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("connections by serve or the drive helper to hosts outside egress.allow that no sandbox report"
+                      " named: %s port 443" % REGISTRY, out["why"])
+
+    def test_a_process_setup_left_running_is_judged_as_the_app_is_in_the_kernels_log_too(self):
+        self.end_setup(left=(181,))
+        self.names[(181, 443)] = [REGISTRY]
+        out = self.judged(self.withheld() + [kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("after setup had ended", out["why"])
+        self.assertEqual([(k["outside"], k["when"]) for k in out["kernel"]["unreported"]], [([REGISTRY], "after")])
+
+    def test_a_report_made_while_setup_ran_covers_no_connection_the_same_process_made_after_it_ended(self):
+        # One process, one port, the registry both times: the report is of the connection made
+        # while setup ran, and the line the kernel wrote after setup ended is a connection no
+        # report was read for.
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld() + [report(181, 443, self.m.setup_tag, at=self.now[0])])
+        self.end_setup(left=(181,))
+        out = self.judged([kernel_connect(181, 443, protocol="tcp", interface="en0", local=51001)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(k["outside"], k["when"]) for k in out["kernel"]["unreported"]], [([REGISTRY], "after")])
+
+    def test_a_setup_connection_the_sandbox_reported_is_judged_once_by_its_report(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld() + [report(181, 443, self.m.setup_tag, at=self.now[0]),
+                                     kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["kernel"]["unreported"]), ("clean", []), out)
+        self.assertEqual([(d["address"], d["reports"], d["when"]) for d in out["destinations"]], [(REGISTRY, 1, "during")])
+
+    def test_a_line_by_setup_is_recorded_as_setups_when_it_is_read(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read([kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
+            self.assertEqual([(e["pid"], e["whose"]) for e in map(json.loads, f) if e.get("event") == "kernel"],
+                             [(181, "setup")])
 
 
 class KernelStarting(unittest.TestCase):

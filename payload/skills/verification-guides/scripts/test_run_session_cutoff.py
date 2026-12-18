@@ -101,7 +101,7 @@ class MonitorThatCannotStart(MonitorThatSaysClean):
     """Stands in for the egress monitor on a machine with no reporting sandbox, where it cannot start
     and the supervisor serves all the same, as a supervisor makes one."""
 
-    def __init__(self, *args):
+    def __init__(self, *args, **kwargs):
         super().__init__()
 
     def start(self):
@@ -1253,7 +1253,7 @@ class CutOffTests(RunFixture):
             drive_profile = "/dev/null"  # a supervisor records the profile of drive calls too (claude-config#3319)
             sandbox = self.stand_in("sandbox-exec", FAKE_SANDBOX)
 
-            def __init__(inner, *args):
+            def __init__(inner, *args, **kwargs):
                 super().__init__()
 
             def start(inner):
@@ -1286,7 +1286,7 @@ class CutOffTests(RunFixture):
             sandbox = self.stand_in("sandbox-exec", FAKE_SANDBOX)
             told = []
 
-            def __init__(inner, *args):
+            def __init__(inner, *args, **kwargs):
                 super().__init__()
 
             def start(inner):

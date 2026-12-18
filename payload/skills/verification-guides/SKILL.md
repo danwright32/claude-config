@@ -27,14 +27,15 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `schema` | `"verification-areas/1"` |
 | `mode` | `"warn"` or `"block"`: how the merge check treats a missing or failing record. Start at `warn`. |
 | `url` | Where serve listens. Only `http://127.0.0.1`, `http://localhost` or `http://[::1]`, any port: a run never drives a deployment. Optional with serve and ready when every area is native (below). |
+| `commands.setup` | Optional. What must be fetched before the app can be built: a dependency install. Run once from the checkout root, to its end, before serve is started, and judged against `egress.setup_allow` and never `egress.allow` (Setup, below). A project with nothing to serve may not give one (`areas-setup-no-serve`). |
 | `commands.serve` | Builds and serves the app in the foreground, from the checkout root. A production build, never a dev server, with no URL or key pointing at production (L719). |
 | `commands.ready` | Exits 0 once serve answers. Retried every `ready_interval_s` until `ready_s`. |
 | `commands.stop` | The project's own cleanup (containers, a seeded database). Run before serve's process group is stopped. |
 | `commands.drive` | The project's drive helper. Called with the arguments the runner passes, and with `VERIFICATION_URL` (when the run serves), `VERIFICATION_AREA`, `VERIFICATION_WORKTREE` and `VERIFICATION_RECEIPT_DIR` set; it saves screenshots into `VERIFICATION_RECEIPT_DIR`. |
 | `commands.stamp` | Optional. Prints the commit the SERVED build reports (a `/__build` route, a footer). Recorded as the receipt's `build_stamp`; the merge check wants it to equal the head SHA. |
 | `commands.native_shot` | Required when any screen is native, else absent. Runs the offscreen test that photographs one native screen, from the checkout root, with the shot named in `VERIFICATION_SHOT_*` (below). |
-| `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end). |
-| `egress` | Optional `{"allow": [<host>, ...]}`: the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. |
+| `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end), `setup_s` 600 (how long `commands.setup` may run before it is ended and the run with it). |
+| `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...]}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. |
 | `areas` | A list of `{"name", "guide", "owns", "screens"}`: a lower case hyphenated name, the guide's repository path, the glob patterns of the files the area owns, and optionally the screens its pull requests are pictured at (below). |
 | `exempt` | A list of `{"glob", "why"}`: files no area verifies, each with its reason. |
 | `seeds` | Optional `{<name>: {"synthetic": true or false, "why": <one line>}}`: the data each screen is shot with. `synthetic` true declares it made up, the only data a PUBLIC repository may show pictures of. |
@@ -119,9 +120,10 @@ used. Those are for a person to read: what a finished run is judged by is read f
 folder (below). It records the machine, the head and the commit checked out, when serve
 started, became ready and stopped and why (`stop`, `ready_failed`, `serve_exited`, `deadline`,
 `recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`,
-`egress_unavailable` (the egress monitor could not start, so nothing was served), and
+`egress_unavailable` (the egress monitor could not start, so nothing was served),
+`setup_failed` (`commands.setup` did not run to its end, so nothing was served: Setup, below), and
 `caller_gone`, which only a run started with a lifeline, as the tests start theirs, can record), the build
-stamp, and `egress` (below). The three `start_` reasons mean setup failed before serve started, and
+stamp, and `egress` (below). The three `start_` reasons mean the harness could not get the run ready before serve started, and
 `worktree_removed` says whether the worktree went: `start_failed` a named refusal, `start_error` any other error (a full disk, a
 failed copy), `start_interrupted` an interrupt. `stop_detail` carries the error itself and any
 cleanup step that also failed, which `start` reports too, as `start-cleanup-failed`. A stop that
@@ -172,6 +174,44 @@ own macOS sandbox fails under this one, which shows as serve stopping, and the k
 repeated reports, so `reports` is a lower bound. `egress.jsonl` beside the receipt is the monitor's
 own log of every report and every refusal as it arrived, and of every canary and test connection
 as it was made.
+
+**Setup.** A project whose app needs something fetched before it can be built (a dependency
+install) gives that as `commands.setup`, with the hosts it fetches from on `egress.setup_allow`.
+A package registry belongs on `setup_allow`, never on `egress.allow`: on `allow` the served app
+could reach it for the whole run and still read `clean`. What a run does with setup:
+
+- The supervisor runs setup once the monitor is live and before serve, from the worktree, and
+  waits for it to end. `start` returns only after that, so it can take `setup_s` longer than
+  `ready_s`. The run's deadline (`max_run_s`) is counted from serve's start. Setup's output is
+  in `setup.log` beside the receipt.
+- Setup runs under a profile of its own, so each connection it makes is reported as setup's. It
+  is judged against `127.0.0.1`, `localhost`, `::1` and `setup_allow`, and against nothing on
+  `egress.allow`. Serve and every drive call are judged against `egress.allow` as before, and
+  nothing on `setup_allow` is allowed to them. A host both need goes on both lists.
+- A setup that reaches a host outside its list makes the run `not-clean`, and `why` says it was
+  setup. In the receipt each of setup's entries under `destinations` and `unnamed` carries
+  `by: "setup"` and `when`, and `egress.setup` holds `state`, `why`, setup's `allowed_hosts`, and
+  when it started and ended. A project with no setup command has none of these, and its record
+  reads as it always did.
+- When setup's command ends, whatever is still running in its process group is killed before
+  serve is started; `setup_left` in the receipt says whether anything was. A process that got out
+  of that group keeps setup's profile, so its connections are still known as setup's. One it
+  makes after setup ended (`when: "after"`) is judged against `egress.allow`, as the served app
+  is. One whose time could not be read (`when: "unknown"`) is judged the same way, and the run
+  then never reads `clean`. The moment taken for setup's end is the `setup-ended` event in
+  `egress.jsonl`, beside the reports it is compared with. It is taken after setup's group has
+  gone, once a test connection the monitor then made has been reported or two seconds later
+  (the event's `settled` says which), and serve is started only after it: the kernel stamps the
+  one line it folds a burst of reports into a few milliseconds after the connections.
+- A `stop` asked for while setup runs ends setup and the run, with nothing served.
+- A setup that exits with anything but 0, runs past `timeouts.setup_s`, or is still running when
+  a stop is asked for is ended, and serve is not started: `start` exits 8 with `setup-failed`
+  and the last of `setup.log`, the receipt's `stopped_by` is `setup_failed`, the project's stop
+  command still runs, and `egress` reads `unmeasured`, since nothing of the served app was
+  measured.
+- The limits are serve's: a connection setup closed before `lsof` could read where it went is
+  never clean, whichever of the monitor's two readers missed it. On a machine with no reporting
+  sandbox setup runs under no profile, as serve does there, and the run is `unmeasured` already.
 
 Serve's profile refuses no connection. The profile of drive calls refuses one kind of connection and
 no other (#3319, Dan's decision of 2026-11-24): a UDP connect to port 443 on any address but
@@ -310,7 +350,7 @@ exits 5 with `run-busy` and names that lock, so a new run is never judged agains
 `stop` also removes no worktree whose path has since been made to lead somewhere else, and says
 where it leads in `stop_detail`. A `stop` that leaves the worktree behind, for that or any other
 reason, exits 8 with `worktree-left`. What the harness adds to in the receipt folder (`serve.log`,
-`supervisor.log`, `egress.jsonl`, `egress-beat.err` and the copy of `drives.jsonl`) is opened as
+`setup.log`, `supervisor.log`, `egress.jsonl`, `egress-beat.err` and the copy of `drives.jsonl`) is opened as
 a file and as nothing else: a symlink or a pipe the served app left under one of those names is
 refused as any failed write is, and never waited on. The same holds for what is quoted from
 there, which is the last few kilobytes of a log and nothing more.
@@ -520,7 +560,9 @@ For a project that has no `.claude/verification/areas.json` yet.
    against every tracked file: `git ls-files | python3 ~/.claude/skills/verification-guides/scripts/verification.py bucket .claude/verification/areas.json`
    must exit 0. Fix the rules until it does.
 3. Settle the commands. Serve must be a local production build reading no production credential;
-   read its env before writing it down. A project whose areas are all native leaves out serve,
+   read its env before writing it down. Where the build first has to fetch something (a
+   dependency install), that goes in `setup` and never in serve, with the registry it fetches from
+   on `egress.setup_allow` and never on `egress.allow` (Setup, above the profiles). A project whose areas are all native leaves out serve,
    ready and url unless it has something to serve. If the project has no drive helper, building one (a
    headless browser script or request sender the project owns) is its own issue in that project:
    the runner may never drive through the Playwright tools. Add `stamp` if the build can report

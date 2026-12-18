@@ -103,14 +103,18 @@ NATIVE_TEST_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,99}(/[A-Za-z_][A-Za-z0-9
 LOCAL_URL = re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?(/.*)?\Z")
 
 COMMANDS_REQUIRED = ("stop", "drive")
-COMMANDS_OPTIONAL = ("stamp", "native_shot")
+COMMANDS_OPTIONAL = ("stamp", "native_shot", "setup")
 # What a run needs to serve the app (claude-config#2951). Required unless the project is all native
 # (a native screen and no web one), which has nothing to serve and gives all three or none.
 SERVE_COMMANDS = ("serve", "ready")
 SERVE_SETTINGS = ("url",) + tuple("commands." + c for c in SERVE_COMMANDS)
-TIMEOUT_DEFAULTS = {"ready_s": 300, "ready_interval_s": 2, "max_run_s": 3600, "stop_s": 60, "egress_s": 30}
+TIMEOUT_DEFAULTS = {"ready_s": 300, "ready_interval_s": 2, "max_run_s": 3600, "stop_s": 60, "egress_s": 30,
+                    "setup_s": 600}
 # The hosts a served app may always reach: this machine. areas.json's egress.allow adds to them,
 # and a run's egress verdict is clean only when nothing outside the combined list was reached.
+# commands.setup, which runs to its end before serve starts, is judged against a list of its own:
+# these and egress.setup_allow. Neither list ever adds to the other, so a host setup may reach (a
+# package registry) is one the served app may not, unless egress.allow names it too.
 EGRESS_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 EGRESS_HOST = re.compile(r"^(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
                          r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\Z")
@@ -132,6 +136,7 @@ EXIT_BY_KIND = {
     "ready-timeout": 8, "serve-stopped": 8, "serve-survived": 8, "serve-unconfirmed": 8, "supervisor-failed": 8,
     "supervisor-hung": 8, "drive-failed": 8, "disk-full": 8, "start-error": 8, "start-cleanup-failed": 8,
     "egress-unavailable": 8, "run-not-kept": 8, "worktree-left": 8, "stop-command-not-run": 8,
+    "setup-failed": 8,
 }
 
 
@@ -359,22 +364,25 @@ def parse_areas(text, root=None):
     if not isinstance(egress, dict):
         p.append(("areas-wrong-type", "egress must be an object"))
         egress = {}
-    extra = egress.get("allow", [])
-    if not isinstance(extra, list):
-        p.append(("areas-wrong-type", "egress.allow must be a list"))
-        extra = []
-    for i, host in enumerate(extra):
-        if not egress_host_ok(host):
-            p.append(("areas-bad-egress-host", "egress.allow[%d] %r is not a host name or an IP address: give"
-                      " the bare host, with no scheme, port, path or wildcard" % (i, host)))
-        elif host not in allow:
-            allow.append(host)
+    _egress_hosts(p, egress, "allow", allow)
+    setup_allow = list(EGRESS_LOCAL_HOSTS)
+    _egress_hosts(p, egress, "setup_allow", setup_allow)
+    sets_up = isinstance(cmds, dict) and "setup" in cmds
+    if "setup_allow" in egress and not sets_up:
+        p.append(("areas-setup-allow-no-setup", "egress.setup_allow lists the hosts commands.setup may reach, and"
+                  " there is no commands.setup: nothing would ever be judged against it. Give the setup command, or"
+                  " take the list out"))
+    if sets_up and "serve" not in cmds:
+        p.append(("areas-setup-no-serve", "commands.setup runs before commands.serve, and this project gives no"
+                  " commands.serve, so setup would never be run"))
 
     if p:
         raise VerificationError(p)
     doc["timeouts"] = timeouts
     doc.setdefault("exempt", [])
-    doc["egress"] = dict(egress, allow=allow)
+    # setup_allow is there only for a project that sets up: one list for the app, one for setup.
+    doc["egress"] = dict({k: val for k, val in egress.items() if k != "setup_allow"}, allow=allow,
+                         **({"setup_allow": setup_allow} if sets_up else {}))
     doc["seeds"] = seeds
     # The screenshots block switch (claude-config#2516): present, and warn until it has been seen
     # working on real pull requests for a week.
@@ -382,6 +390,26 @@ def parse_areas(text, root=None):
     for area in doc["areas"]:
         area.setdefault("screens", [])
     return doc
+
+
+def _egress_hosts(p, egress, key, hosts):
+    """Add the hosts egress.<key> lists to `hosts`, in order and once each, with a problem for the
+    key when it is no list and for each entry that is no bare host."""
+    extra = egress.get(key, [])
+    if not isinstance(extra, list):
+        p.append(("areas-wrong-type", "egress.%s must be a list" % key))
+        return
+    for i, host in enumerate(extra):
+        if not egress_host_ok(host):
+            p.append(("areas-bad-egress-host", "egress.%s[%d] %r is not a host name or an IP address: give"
+                      " the bare host, with no scheme, port, path or wildcard" % (key, i, host)))
+        elif host not in hosts:
+            hosts.append(host)
+
+
+def sets_up(doc):
+    """Whether a run of this parsed areas.json runs a setup command before serve (claude-config#5343)."""
+    return "setup" in doc["commands"]
 
 
 def serves(doc):
