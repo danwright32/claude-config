@@ -130,6 +130,9 @@ check-zsh-words.sh|main|P='a.ts b.ts'; |grep||\$P notes.txt
 check-zsh-words.sh|main|P='x.ts y.ts'; |find||. -name \$P
 check-zsh-words.sh|main|F='src/a.ts src/b.ts'; |ssh||host wc -l \$F
 check-zsh-words.sh|main||export||G='git -C /x/y'; \$G status
+check-command-rules.sh|main||gh|auth|switch
+check-command-rules.sh|main||rg||-rl foo .
+check-command-rules.sh|main||git|stash|pop
 "
 
 # The table against the settings file: every hook before a Bash call is in one list.
