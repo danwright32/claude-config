@@ -1170,7 +1170,7 @@ def project_stop(rdir, rec, detail):
     except (OSError, ValueError) as e:
         if rdir not in STOP_COMMAND:  # said once: a cut off that follows a stop in this process comes here again
             detail = (detail + "; " if detail else "") + "areas.json copy unreadable, project stop not run: %s" % e
-            STOP_COMMAND[rdir] = None
+            STOP_COMMAND[rdir] = "not-run"
     stop_s =(doc or {}).get("timeouts", {}).get("stop_s", v.TIMEOUT_DEFAULTS["stop_s"])
     if rdir in STOP_COMMAND:
         if STOP_COMMAND[rdir] == "running":

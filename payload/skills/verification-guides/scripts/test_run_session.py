@@ -2849,7 +2849,7 @@ class CutOffTests(RunFixture):
         first_exit, detail, _ = run_session.project_stop(rdir, rec, None)
         again_exit, detail, _ = run_session.project_stop(rdir, rec, detail)  # as the cut off calls it
         self.assertEqual(detail.count("areas.json copy unreadable"), 1, detail)
-        self.assertEqual((first_exit, again_exit, self.stops_ran()), (None, None, 0))
+        self.assertEqual((first_exit, again_exit, self.stops_ran()), ("not-run", "not-run", 0))
 
     def test_a_stop_that_finishes_after_the_run_was_cut_off_does_not_rewrite_the_receipt(self):
         cut = {"verdict": "unmeasured", "why": "the run was cut off"}
@@ -2874,9 +2874,9 @@ class CutOffTests(RunFixture):
 
     def test_cutting_off_leaves_within_its_limit_even_when_the_receipt_cannot_be_written(self):
         rdir = self.a_run_on_disk()
-        lock = open(os.path.join(rdir, "receipt.lock"), "a")
+        lock = open(run_session.kept(rdir, run_session.RECEIPT_LOCK), "a")
         self.addCleanup(lock.close)
-        fcntl.flock(lock, fcntl.LOCK_EX)  # the receipt's own lock, held: the cut off cannot write its ending
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the record's own lock, held: the cut off cannot write its ending
         left = threading.Event()
         cut = threading.Thread(target=run_session.cut_off_and_leave, daemon=True,
                                args=(rdir, "caller_gone", "its caller was gone"),
@@ -4181,9 +4181,9 @@ class CutOffTests(RunFixture):
     def test_a_cut_off_that_cannot_write_its_ending_still_ends_serve_before_it_leaves(self):
         serve, stream = self.child(), self.child()
         rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        lock = open(os.path.join(rdir, "receipt.lock"), "a")
+        lock = open(run_session.kept(rdir, run_session.RECEIPT_LOCK), "a")
         self.addCleanup(lock.close)
-        fcntl.flock(lock, fcntl.LOCK_EX)  # the receipt's own lock, held: the cut off cannot write its ending
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the record's own lock, held: the cut off cannot write its ending
         left = threading.Event()
         cut = threading.Thread(target=run_session.cut_off_and_leave, daemon=True,
                                args=(rdir, "caller_gone", "its caller was gone"),

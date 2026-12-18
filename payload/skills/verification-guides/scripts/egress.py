@@ -786,7 +786,10 @@ def read_left(rdir, name):
 def in_kept(rdir, name, flags, mode=0o600):
     """Open the file of that name in what the run keeps for itself and return the descriptor: as a
     file alone, never through a symlink and never waited on. Raises OSError for anything else
-    under the name, and FileNotFoundError when the run keeps no folder or no such file."""
+    under the name, FileNotFoundError when the run keeps no folder or no such file, and ValueError
+    for a name that is a path, which could reach another run's folder."""
+    if os.path.basename(name) != name or name in ("", ".", ".."):
+        raise ValueError("%r is a path, not the name of a file a run keeps" % (name,))
     return a_file(os.open(os.path.join(kept_folder(rdir), name), flags | os.O_NOFOLLOW | os.O_NONBLOCK, mode), name)
 
 

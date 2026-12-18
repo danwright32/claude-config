@@ -315,6 +315,20 @@ class ReceiptFolderTests(runs.RunFixture):
             self.assertNotIn("forged", f.read())
 
     @runs.MEASURED
+    def test_a_stop_whose_kept_areas_copy_cannot_be_read_does_not_pass(self):
+        rid, made = self.begun(stop=': > "$FAKE_DIR/stop-ran"')
+        rdir = os.path.join(self.home, "receipts", rid)
+        egress.write_kept(run_session.kept(rdir, run_session.AREAS), "not json")
+        s = self.run_cli("stop", rid)
+        self.assertEqual(s.returncode, 8, s.stderr)
+        self.assertIn("verification: stop-command-not-run:", s.stderr)
+        self.assertIn("areas.json copy unreadable", s.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "stop-ran")))
+        rec = self.receipt_kept(rdir)
+        self.assertEqual((rec["stopped_by"], rec["stop_command_exit"]), ("stop", "not-run"), rec)
+        self.assertEqual(runs.wait_group_empty(rec["serve_pgid"]), [], "the serve this run started was left running")
+
+    @runs.MEASURED
     def test_a_stop_whose_project_stop_command_was_not_run_says_so_and_does_not_pass(self):
         rid, made = self.begun(stop=': > "$FAKE_DIR/stop-ran"')
         rdir = os.path.join(self.home, "receipts", rid)
@@ -784,6 +798,13 @@ class FingerprintTests(unittest.TestCase):
     def assert_the_other_run_is_as_it_was(self):
         with open(self.others) as f:
             self.assertEqual(f.read(), '{"drive": 1}\n', "another run's drive log was written")
+
+    def test_a_name_that_is_a_path_reaches_no_other_runs_folder(self):
+        rdir = os.path.join(self.home, "receipts", self.A)
+        for name in (os.path.join("..", self.B, "x"), "..", ".", "", "sub/x"):
+            with self.assertRaises(ValueError, msg=name):
+                egress.in_kept(rdir, name, os.O_WRONLY | os.O_CREAT)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.home, "kept", self.B))), ["drives.jsonl"])
 
     def unwaited(self, pipe, call):
         """What `call` returns, or the VerificationError it raises. Fails when it waited on `pipe`:
