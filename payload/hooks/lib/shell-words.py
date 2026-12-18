@@ -183,7 +183,7 @@ def shlex_quoted_split(text):
     while at < n:
         m = match(text, at)
         if m is None:
-            return shlex.split(text, posix=True)
+            return shlex_split(text)
         at = m.end()
         plain, single, double, escaped, space = m.groups()
         if space is not None:
@@ -2750,12 +2750,72 @@ def _rtk(rest):
     return ("rtk " + sub, " ".join(args), "")
 
 
+class _TokenPieces:
+    """The token a _LongWordLexer is reading, kept as its pieces. shlex adds one character at a
+    time to a string it holds, which copies the whole token each time, so the time to read one word
+    grows with the square of its length (claude-config#5301)."""
+    __slots__ = ("pieces",)
+
+    def __init__(self, pieces):
+        self.pieces = pieces
+
+    def __iadd__(self, more):
+        self.pieces.append(more)
+        return self
+
+    def __bool__(self):
+        return any(self.pieces)
+
+    def __eq__(self, other):
+        return "".join(self.pieces) == other
+
+    __hash__ = None
+
+
+class _LongWordLexer(shlex.shlex):
+    """shlex.shlex reading each token in time linear in its length, and otherwise exactly as shlex
+    does: its own read_token runs unchanged, on a token that grows by adding a piece rather than by
+    copying the string. Whether every token, error and position agree is
+    test-shell-words-long-word.sh's."""
+
+    @property
+    def token(self):
+        return self._token
+
+    @token.setter
+    def token(self, value):
+        self._token = value if value.__class__ is _TokenPieces else _TokenPieces([value] if value else [])
+
+    def read_token(self):
+        tok = shlex.shlex.read_token(self)
+        return tok if tok is None else "".join(tok.pieces)
+
+
+# Past this length a text is read by _LongWordLexer. Below it shlex's own copying costs less than
+# the pieces do, so a command of ordinary length is read by shlex itself.
+LONG_TEXT = 4096
+
+
+def shlex_lexer(text, punctuation_chars=False):
+    """shlex.shlex(text, posix=True, punctuation_chars=...), reading a long text in linear time."""
+    return (_LongWordLexer if len(text) > LONG_TEXT else shlex.shlex)(
+        text, posix=True, punctuation_chars=punctuation_chars)
+
+
+def shlex_split(text):
+    """shlex.split(text, posix=True), reading a long text in linear time."""
+    lex = shlex_lexer(text)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    return list(lex)
+
+
 def first_word(s):
     """(the first word of s with its quotes removed, the text after it as written), or (None, s)."""
     s = join_continuations(s).lstrip()
     if not s:
         return None, s
-    lex = shlex.shlex(s, posix=True)
+    lex = shlex_lexer(s)
     lex.whitespace_split = True
     lex.commenters = ""
     try:
@@ -3203,7 +3263,7 @@ def shell_tokens(text, commenters="", partial=False):
     commenters and partial are lib/merge-selector.py's, which read its tokens with a lexer of its own
     until #3322: a # starts a comment for it, and its walk stops at the first token the lexer cannot
     read and keeps the ones before it, where every other caller is given the ValueError."""
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer = shlex_lexer(text, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = commenters
     out, glue, at, bare_before = [], False, 0, False
