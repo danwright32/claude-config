@@ -69,6 +69,8 @@ import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
+
 AREAS_SCHEMA = "verification-areas/1"
 RUN_SCHEMA = "verification-run/1"
 RECEIPT_SCHEMA = "verification-receipt/1"
