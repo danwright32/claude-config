@@ -65,6 +65,8 @@ printf '%s\nT="$(mktemp -d)"\necho x > "$here/tests/out.txt"\necho x > "$T/dev/p
 printf 'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nOUT="$DIR/../payload/hooks/x.sh"\nprintf x >> "$OUT"\n' > "$FIX/dev/tests/w2.sh"
 printf 'top="$(git rev-parse --show-toplevel)"\nf() { echo x > "$top/payload/LESSONS.md"; }\nf\n' > "$FIX/dev/tests/w3.sh"
 printf '%s\nhere=/somewhere/else\necho x > "$here/payload/LESSONS.md"\n' "$SELF" > "$FIX/dev/tests/twice.sh"
+printf 'cd "$(dirname "$0")/.." || exit 1\necho x > payload/LESSONS.md\n' > "$FIX/dev/tests/w4.sh"
+printf 'cd "$(dirname "$0")/.." || exit 1\necho x > tests/out.txt\n' > "$FIX/dev/tests/ok4.sh"
 printf 'from pathlib import Path\nROOT = Path(__file__).resolve().parent.parent\n(ROOT / "payload" / "hooks" / "x.sh").write_text("x")\n' > "$FIX/dev/tests/w2.py"
 printf 'import os, shutil\nhere = os.path.dirname(os.path.abspath(__file__))\nshutil.copyfile(os.path.join(here, "a.sh"), os.path.join(here, "..", "payload", "hooks", "y.sh"))\n' > "$FIX/dev/tests/w3.py"
 printf 'import os, sys, tempfile\nhere = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\nprint(open(os.path.join(here, "payload", "LESSONS.md")).read())\nopen(os.path.join(here, "tests", "out.txt"), "w").write("x")\nopen(os.path.join(tempfile.mkdtemp(), "payload", "x"), "w").write("x")\nopen(os.path.join(sys.argv[1], "payload", "x"), "w").write("x")\nNOTE = "see payload/hooks/x.sh"\n' > "$FIX/dev/tests/ok.py"
@@ -237,7 +239,7 @@ KEPT = [
     ("k04", "for N in /a /b; do echo x > \"$N/c\"; done", "for N in", "echo x > \"$N/c\""),
     ("k05", "set -- /w/payload; echo x > \"$1/a\"", "set -- /w/payload", "echo x > \"$1/a\""),
     ("k06", "read N <<< /w/payload; echo x > \"$N/a\"", "read N", "echo x > \"$N/a\""),
-    ("k07", "export N=/w/payload; echo x > \"$N/a\"", "export N=/w/payload", "echo x > \"$N/a\""),
+    ("k07", "declare -u N=/w/payload; echo x > \"$N/a\"", "declare -u N=/w/payload", "echo x > \"$N/a\""),
     ("k08", "N=/w; echo x > $N/a; true || N=/z", "N=/w", "echo x > $N/a"),
     ("k09", "N=/w; cd \"$N\" && echo x > a; N=/z", "N=/w", "cd \"$N\" && : > a"),
     ("k10", "N=/w x; echo x > $N/a", "N=/w x", "echo x > $N/a"),
@@ -253,6 +255,13 @@ for name, text, head, typed in KEPT:
     p = cr.pieces(text)
     ok = p["class"] == "partial" and len(p["calls"]) == 1 and p["calls"][0].startswith(head) and typed in p["calls"][0]
     say(ok, "%s: %s keeps the write as typed, the setting with it" % (name, text), repr({k: p[k] for k in ("class", "why", "calls")}))
+# A name set by export, or from a name set before it, is written out as a bare setting is (#5331).
+for name, text, want in [
+    ("k18", "export N=/w/payload; echo x > \"$N/a\"", ": > /w/payload/a"),
+    ("k19", "W=/w; H=$W/payload/hooks; echo x > \"$H/a.sh\"", ": > /w/payload/hooks/a.sh"),
+]:
+    p = cr.pieces(text)
+    say(any(want in c for c in p["calls"]), "%s: %s has its write written out" % (name, text), repr(p["calls"]))
 UNREAD = [
     ("n01", "for f in a b; do cd $f; done"), ("n02", "case x in a) : ;; esac"), ("n03", "f() { :; }; f"),
     ("n04", "PATH=/x:$PATH; cp a b"), ("n05", "false && cd /tmp; touch x"), ("n06", "echo 'a"),
@@ -277,6 +286,7 @@ env.update({"SYNC_WATCH_PID_FILE": os.environ["PIDF"], "SYNC_HOLD_FILE": FIX + "
 
 
 GATE_SAID = [""]
+GATE_OUT = [""]
 
 
 def ask(command, hook=None):
@@ -285,6 +295,7 @@ def ask(command, hook=None):
     p = subprocess.run(["bash", hook or HOOK], input=json.dumps(call).encode(), stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE, env=env, cwd=DEV, timeout=120)
     GATE_SAID[0] = p.stderr.decode("utf-8", "replace").strip()[:400]
+    GATE_OUT[0] = p.stdout.decode("utf-8", "replace").strip()
     return p.returncode
 
 
@@ -429,6 +440,8 @@ FOUND = [
     ("f18", "find /w/pl -name x -exec rm \\{\\} \\;", ["/w/pl"]),
     ("f19", "find /w/pl -name x -exec grep -l a {} \\; -delete", ["/w/pl"]),
     ("f20", "find /w/pl -name x -exec cp \\{\\} /o/ \\;", ["/o/"]),
+    ("f26", "find /w/pl -name x -exec ls -l '{}' + -delete", ["/w/pl"]),
+    ("f27", "find /w/pl -name x -exec grep -q a \\{\\} + -exec rm \"{}\" +", ["/w/pl"]),
     ("f24", "find /w/pl -name x -exec rm\\", []),
     ("f25", "find /w/pl -delete -name x\\", ["/w/pl"]),
 ]
@@ -514,6 +527,28 @@ REFUSED = [
     ("g32", "a find that deletes under a variable set earlier in the call", "D=%s/payload/hooks; find $D -name x.sh -delete" % DEV),
     ("g33", "a find that runs a remove one of whose words holds a separator with a backslash before it",
      "find payload/hooks -name x.sh -exec rm {} a\\;b \\;"),
+    ("g34", "a find that deletes after a command ended by a plus whose braces are in quotes",
+     "find payload/hooks -name '*.bak' -exec ls -l '{}' + -delete"),
+    ("g35", "a find that runs a remove after a search ended by a plus whose braces have backslashes",
+     "find payload/hooks -name x.sh -exec grep -q a \\{\\} + -exec rm '{}' +"),
+    ("g36", "a find that runs python code that opens the file it is handed for writing",
+     "find payload/hooks -name x.sh -exec python3 -c 'import sys; open(sys.argv[1], \"w\").write(\"\")' {} \\;"),
+    ("g37", "a find that runs a shell string that copies over the file it is handed",
+     "find payload/hooks -name x.sh -exec sh -c 'cp %s/a.txt \"$1\"' _ {} \\;" % ELSE),
+    ("g38", "a find that runs git rm on what it finds", "find payload/hooks -name x.sh -exec git rm -q {} \\;"),
+    ("g39", "a redirect through a name set from another name the call sets",
+     "W=%s; H=$W/payload/hooks; echo x > \"$H/a.sh\"" % DEV),
+    ("g40", "a redirect through a name the call exports", "export N=%s/payload/hooks; echo x > \"$N/a.sh\"" % DEV),
+    ("g41", "a script file that writes payload, run after a cd through a name the call sets",
+     "W=%s; cd \"$W\" && bash tests/w.sh" % DEV),
+    ("g42", "a shell script file that moves to its checkout and then writes a payload file by a plain name",
+     "bash %s/tests/w4.sh" % DEV),
+    # The gate from before these readings could not place a script file run after a cd through a
+    # name, and refused the call where it names a payload path besides. That answer is kept.
+    ("g43", "a script file handed a payload path, run after a cd through a name the call sets, as it was refused before",
+     "W=%s; cd \"$W\" && bash tests/a.sh payload/hooks/x.sh" % DEV),
+    ("g44", "a script file run after a cd through a name into a payload folder, as it was refused before",
+     "W=%s/payload/hooks; cd \"$W\" && bash ../../tests/a.sh" % DEV),
     ("g22", "a python script file that writes through a path object made from its own path", "python3 %s/tests/w2.py" % DEV),
     ("g23", "a python script file that copies to a place made from its own path", "cd %s/tests && python3 w3.py" % DEV),
     ("g24", "a shell script file that appends under a name set from BASH_SOURCE", "bash %s/tests/w2.sh" % DEV),
@@ -563,6 +598,21 @@ ALLOWED = [
     ("k30", "a find that deletes under a variable that holds a folder outside every checkout",
      "S=%s; find $S/payload/hooks -name x.sh -delete" % ELSE),
     ("k31", "a find that runs a program the gate takes for no writer on payload files", "find payload/hooks -name x.sh -exec frobnicate {} \\;"),
+    ("k33", "a find that runs python code that only reads the file it is handed",
+     "find payload/hooks -name '*.py' -exec python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' {} \\;"),
+    ("k34", "a find that runs a perl search of what it finds", "find payload/hooks -name x.sh -exec perl -ne 'print if /x/' {} +"),
+    ("k35", "a find that runs a shell string that copies what it is handed out of payload",
+     "find payload/hooks -name '*.sh' -exec sh -c 'cp \"$1\" %s/' _ {} \\;" % ELSE),
+    ("k36", "a find that runs a shell string that appends a count to a file outside payload named after what it is handed",
+     "find payload/hooks -name '*.sh' -exec sh -c 'wc -l \"$1\" >> %s/$(basename \"$1\").txt' _ {} \\;" % ELSE),
+    ("k37", "a syntax check of a shell script file that writes payload when it runs", "bash -n %s/tests/w.sh" % DEV),
+    ("k38", "a syntax check among other flags, after a cd", "cd %s/tests && bash -xn w.sh && echo ok" % DEV),
+    ("k39", "a redirect outside payload through a name set from another name", "W=%s; H=$W/tests; echo x > \"$H/a.txt\"" % DEV),
+    ("k40", "a redirect outside every checkout through a name the call exports", "export N=%s; echo x > \"$N/a.txt\"" % ELSE),
+    ("k41", "a shell script file that moves to its checkout and then writes outside payload by a plain name",
+     "bash %s/tests/ok4.sh" % DEV),
+    ("k42", "a script file that writes outside payload, run after a cd through a name the call sets",
+     "W=%s; cd \"$W\" && bash tests/ok4.sh" % DEV),
     ("k32", "a search in a payload folder for text that holds a find and the command it runs",
      "cd %s/payload/hooks && grep -n \"a\\|find . -maxdepth 0 -exec echo\\|b\" x.sh | head -3" % DEV),
     ("k23", "a git apply in brackets of a diff that names no payload file", "(cd %s && git apply) <<'EOF'\n%sEOF" % (DEV, OUT)),
@@ -580,23 +630,64 @@ say(ask("N=%s/payload/hooks; chmod +x \"$N/x.sh\"" % DEV) == typed,
 typed = ask("rm -r $NOPE/payload/hooks")
 say(ask("find $NOPE/payload/hooks -name x.sh -delete") == typed,
     "g31: a find that deletes under a value the call does not set is judged as rm of that folder is", str(typed))
-# With the library missing (a sync can leave a newer gate beside an older lib folder) the gate
-# still answers, and a write it can no longer read is refused, never let through.
+# With the library missing or older than the gate (a sync can leave a newer gate beside an older
+# lib folder) the gate answers as it did before it read these writes, and says so once.
+import re
 import shutil
-BARE = os.path.join(os.environ["FIX"], "bare-hooks")
+BARE =os.path.join(os.environ["FIX"], "bare-hooks")
 os.makedirs(BARE)
 shutil.copy(HOOK, BARE)
 shutil.copytree(os.path.join(os.path.dirname(HOOK), "lib"), os.path.join(BARE, "lib"))
 os.remove(os.path.join(BARE, "lib", "call-reading.py"))
 BARE_HOOK = os.path.join(BARE, os.path.basename(HOOK))
-for name, what, cmd, want in [
-    ("m01", "a find that deletes payload files is still refused", "find %s/payload/hooks -name 'x.sh' -delete" % DEV, 2),
-    ("m02", "a write through a variable that names a payload folder is refused as one it cannot read", EXTRA[0][1], 2),
-    ("m03", "a plain write outside payload is still let through", "echo x > %s/tests/a.sh" % DEV, 0),
-    ("m04", "a write through a variable that names no payload folder is still let through", "N=%s; echo x > \"$N/a.txt\"" % ELSE, 0),
-]:
-    got = ask(cmd, BARE_HOOK)
-    say(got == want, "%s: with lib/call-reading.py missing, %s" % (name, what), "exit %s | the gate said: %s" % (got, GATE_SAID[0]))
+# An older library beside the gate: the one this branch ships with the line that says which
+# reading of writes it holds taken out, as a library from before that reading is.
+OLD = os.path.join(os.environ["FIX"], "old-hooks")
+os.makedirs(OLD)
+shutil.copy(HOOK, OLD)
+shutil.copytree(os.path.join(os.path.dirname(HOOK), "lib"), os.path.join(OLD, "lib"))
+lib_text = open(os.path.join(OLD, "lib", "call-reading.py")).read()
+say("\nWRITES_READING = " in lib_text, "m00: the library says which reading of writes it holds", "")
+open(os.path.join(OLD, "lib", "call-reading.py"), "w").write(re.sub(r"\nWRITES_READING = [^\n]*", "", lib_text))
+OLD_HOOK = os.path.join(OLD, os.path.basename(HOOK))
+SAID_FILE = os.path.join(FIX, "state", "library.said")
+NOTICE = "is answering as it did before"
+for tag, hook, state in (("m", BARE_HOOK, "missing"), ("n", OLD_HOOK, "older than the gate")):
+    if os.path.exists(SAID_FILE):
+        os.remove(SAID_FILE)
+    # The gate answers as it did before it read these writes, and refuses no read for want of the library.
+    for n, what, cmd, want in [
+        ("01", "a find that deletes payload files is answered as before, let through", "find %s/payload/hooks -name 'x.sh' -delete" % DEV, 0),
+        ("02", "a write through a variable is answered as before, let through", EXTRA[0][1], 0),
+        ("03", "a plain write outside payload is still let through", "echo x > %s/tests/a.sh" % DEV, 0),
+        ("04", "a plain write into payload is still refused", "echo x > %s/payload/hooks/a.sh" % DEV, 2),
+        ("05", "a read of a payload file with a name set before it is let through", "LC_ALL=C sort %s/payload/hooks/x.sh | head -3" % DEV, 0),
+        ("06", "a search of payload files by a find is let through", "find %s/payload/hooks -name '*.sh' -exec grep -l new {} +" % DEV, 0),
+        ("07", "a check of a diff beside a read of payload is let through", "git diff --stat -- payload/hooks; git apply --check %s/out.diff" % ELSE, 0),
+    ]:
+        got = ask(cmd, hook)
+        say(got == want, "%s%s: with lib/call-reading.py %s, %s" % (tag, n, state, what),
+            "exit %s | the gate said: %s" % (got, GATE_SAID[0]))
+    # It says so once, and not again while nothing changes.
+    os.remove(SAID_FILE) if os.path.exists(SAID_FILE) else None
+    ask(EXTRA[0][1], hook)
+    first = GATE_OUT[0]
+    ask(EXTRA[0][1], hook)
+    say(NOTICE in first and state in first and NOTICE not in GATE_OUT[0],
+        "%s08: with lib/call-reading.py %s, the gate says once that it answers as it did before" % (tag, state),
+        "first: %s | second: %s" % (first[:300], GATE_OUT[0][:300]))
+# With the library back, the next call that asks it clears the record, so a later fault speaks again.
+ask(EXTRA[0][1])
+say(not os.path.exists(SAID_FILE) and NOTICE not in GATE_OUT[0],
+    "m09: with the library in place the gate says nothing and keeps no record of a fault", GATE_OUT[0][:300])
+# The library is read only by a call that may hold one of these writes: reading it costs every
+# call that asks, and most calls hold none. A missing library is the probe: a call that never
+# asks for it has nothing to say about it.
+got = ask("ls payload/hooks && cat tests/a.sh | head -3 && echo x > %s/tests/a.sh" % DEV, BARE_HOOK)
+say(got == 0 and NOTICE not in GATE_OUT[0] and not os.path.exists(SAID_FILE),
+    "m10: a call with no find, no name set and no typed diff never asks for the library", "exit %s | %s" % (got, GATE_OUT[0][:300]))
+ask("find %s/tests -name a.sh -print" % DEV, BARE_HOOK)
+say(NOTICE in GATE_OUT[0], "m11: a call with a find asks for the library", GATE_OUT[0][:300])
 print("counts " + json.dumps({k: sum(1 for x in seen.values() if x == k) for k in ("refused", "passed", "today", "unanswered")}))
 print("checks-run %d" % SAID[0])
 PY
@@ -613,7 +704,7 @@ done < "$OUT"
 # A traceback partway leaves the checks before it counted, so the run is judged by how it ended
 # and how many checks it made, not by whether any passed. The rows that do not hang on the gate's
 # answer to a corpus row always run; the corpus adds two for each real write both let through.
-FIXED_CHECKS=278
+FIXED_CHECKS=319
 [ "$RAN" = "$((pass + fail))" ] || { fail=$((fail + 1)); echo "FAIL the checks did not all report (said ${RAN:-nothing})"; }
 [ "$PYRC" -eq 0 ] || { fail=$((fail + 1)); echo "FAIL the checks ended with exit $PYRC"; }
 [ "$pass" -gt 0 ] && [ "${RAN:-0}" -ge "$FIXED_CHECKS" ] || { fail=$((fail + 1)); echo "FAIL only ${RAN:-0} checks ran, fewer than the $FIXED_CHECKS every run makes"; }

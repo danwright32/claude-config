@@ -3452,14 +3452,49 @@ Four choices, each made to keep a write outside a config folder from being refus
 - The command a `find` runs is judged as the gate judges it typed out, never as a write because
   it is unknown: a count over the Bash calls on record found `find` running `cmp`, `cp` out of
   the folder and a compare in a shell string refused by a first draft that took every command it
-  could not prove harmless for a writer. A command whose last word was cut in the middle (a
+  could not prove harmless for a writer. So code typed into the command is read as it is typed
+  elsewhere (Python after `-c` by the calls that write, `perl` and `ruby` by `-i`), and a copy
+  writes its last word alone. One thing is judged more strictly than typed: a shell or a script
+  file handed the file is taken to write it, since what a script does with a word it is given
+  cannot be read from the command. A command whose last word was cut in the middle (a
   search pattern that holds `find . -exec echo\|` is cut at the bar by the reading of lines) is
   left out for the same reason: the same count found that search refused in a payload folder.
 
 Still let through, each left to the check after the call: a `find` that searches a folder above
 a config folder, `git am`, a diff fed by `echo` or `printf` through a pipe, a program a shell
-script file runs that writes by its own arguments (#3775), and `patch` or `git apply` inside a
-script file.
+script file runs that writes by its own arguments (#3775), `patch` or `git apply` inside a
+script file, a name set after `&&`, set twice or from `$PWD`, a script file named through a
+variable, and a script file the same call makes or replaces before it runs it (the gate reads
+the file as it is on disk before the call).
+
+Each new reading of a script file stands beside the old one, never in its place. A `cd` through
+a name the call sets is written out so the script after it can be found, and the call is read as
+typed as well: the gate as it was could not place such a script and refused the call where it
+names a payload path besides (`W=<checkout>; cd "$W" && bash tests/a.sh payload/hooks/x.sh`), and
+that answer is kept, though the script can now be read. A count over the Bash calls on record
+found 10 such calls in 162,246. Letting them through is a refusal lifted, which is Dan's choice
+and not made here. A plain name a script writes after its own `cd` is likewise placed both where
+the shared reader has the folder and where the `cd` worked out puts it.
+
+**The library is read only when a call may need it, and a library that does not match is not
+asked (#5331).** As first built the gate read `lib/call-reading.py` on every Bash call. Python
+reads that source afresh each time, because the gate starts it with `-B` and nothing keeps
+cached bytecode fresh in the installed folder: measured through the whole gate with no cache, a
+call that holds nothing to read cost about 21 ms more than on main. So the library is now read
+the first time a reading asks it for something, which only a call with a `find`, a name set, a
+typed diff or a script file does. What is left on a call with none of those, about 6 ms, is the
+gate's own reading being longer, which python parses on every call (18.6 ms on main, about 22 ms
+now). Not
+done: moving the script file reading (about 250 lines) into the library, which would take most
+of that back.
+
+A gate with no library beside it, or an older one, used to refuse as untold every call that
+names a payload path and sets a name, reads included (`LC_ALL=C sort payload/hooks/x.sh`). A
+sync can leave exactly that state, a newer gate beside an older lib folder. So the two files
+carry one number (`WRITES_READING`), and where they differ or the library is missing the gate
+answers as it did before it read these writes, and tells the session once. Failing closed there
+refused reads without stopping any write the gate had ever stopped. Where the library is in
+place and its reading fails on one call, that call is still refused as untold.
 
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell

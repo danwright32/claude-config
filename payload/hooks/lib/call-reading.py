@@ -11,9 +11,11 @@ is handed as a command.
 
 The gate does not yet take its verdict from pieces() or verdict(): tools/payload-gate-replay.sh
 --reading asks them what they would answer beside the gate. payload-write-gate.sh does load this
-file on every Bash call, for find_words and added_writes: the writes a call's words do not show
+file, for find_words and added_writes: the writes a call's words do not show
 (claude-config#5331), each handed to the gate as a word to judge beside what it reads itself, so
-they can only add a refusal. The suite test-payload-write-gate-call-reading.sh pins both.
+they can only add a refusal. It loads it only for a call that may hold one, since reading this
+source costs each call that does, and only where WRITES_READING below is the number the gate
+asks for. The suite test-payload-write-gate-call-reading.sh pins both.
 
   call-reading.py read     stdin: a command. Prints the reading as JSON.
   call-reading.py pieces   stdin: a command. Prints {"class", "why", "calls"} as JSON.
@@ -1587,15 +1589,33 @@ class Analysis:
     def remember(self, p, k, sep):
         """The value of each name p sets, where the call sets it once, at the top, unconditionally."""
         node = p.items[0]
-        if (k != 0 or sep == "&" or len(p.items) != 1 or p.bang or node.kind != "simple" or node.words
-                or ANY in self.counts):
+        if k != 0 or sep == "&" or len(p.items) != 1 or p.bang or node.kind != "simple" or ANY in self.counts:
             return
-        for a in node.assigns:
+        sets = list(node.assigns)
+        if node.words:
+            # export N=value and its kin set the name as a bare N=value does. A flag that
+            # changes the value kept (a number, a letter case, a list, a name of a name) does not.
+            if node.assigns or node.words[0].literal not in ("export", "declare", "typeset", "readonly", "local"):
+                return
+            sets = []
+            for w in node.words[1:]:
+                if (w.literal or "").startswith("-"):
+                    if not re.match(r"-[xrg]+\Z", w.literal):
+                        return
+                elif ASSIGNMENT.match(w.raw):
+                    sets.append(w)
+        for a in sets:
             m = ASSIGNMENT.match(a.raw)
             name = m.group(1)
-            if (self.counts.get(name) == 1 and a.literal is not None and not a.raw[:m.end()].endswith("+=")
-                    and "~" not in a.raw):
+            if self.counts.get(name) != 1 or a.raw[:m.end()].endswith("+=") or "~" in a.raw:
+                continue
+            if a.literal is not None:
                 self.values[name] = a.literal.partition("=")[2]
+            else:
+                # A value made of names set before it is kept with those written out.
+                v = expand(a.raw[m.end():], self.values)
+                if v is not None:
+                    self.values[name] = v
 
     def cd_text(self, p):
         """(the cd as asked, why the folder it moves to is not known, or "")."""
@@ -1945,6 +1965,9 @@ def verdict(text, ask):
 # that cannot be told), each a cd word as typed or with its value written out.
 
 FOUND = "__found_by_find__"
+# Which reading of these writes this file holds. The gate asks for the one it was written
+# against and answers without this file where another, or none, is beside it.
+WRITES_READING = 1
 FIND_OPTIONS = ("-L", "-H", "-P", "-E", "-X", "-s", "-x", "-d")
 FIND_RUNS = ("-exec", "-execdir", "-ok", "-okdir")
 FIND_FILES = ("-fprint", "-fprint0", "-fls", "-fprintf")
@@ -1967,16 +1990,16 @@ def ran_writes(ran, asks=None):
         inner = pieces(ran[2].literal)
         if inner["class"] == "whole" and not inner["calls"]:
             return [], False
-        if inner["class"] == "unread" or asks is None or any(c["kind"] == "code" for c in inner["commands"]):
+        if inner["class"] == "unread" or asks is None:
             return [], True
         return [], bool(asks(ran[2].literal, False))
     # The braces may be written with backslashes or in quotes, which the shell takes off.
     text = " ".join(shlex.quote(w.literal.replace("{}", FOUND)) if w.literal is not None and "{}" in w.literal
                     else w.raw.replace("{}", FOUND) for w in ran)
     p = pieces(text)
-    if p["class"] == "unread" or any(c["kind"] == "code" for c in p["commands"]):
+    if p["class"] == "unread":
         return [], True
-    if p["class"] != "whole" or any(c["kind"] == "unknown" for c in p["commands"]):
+    if p["class"] != "whole" or any(c["kind"] in ("unknown", "code") for c in p["commands"]):
         return [], asks is None or bool(asks(text, True))
     words = [raw for c in p["commands"] for raw, role in c["words"] if role == WRITE]
     return [w for w in words if FOUND not in w], any(FOUND in w for w in words)
@@ -2013,7 +2036,10 @@ def find_writes(args, asks=None):
             i += 1
         elif lit in FIND_RUNS:
             j = i + 1
-            while j < len(args) and args[j].literal != ";" and not (args[j].literal == "+" and args[j - 1].raw == "{}"):
+            # The shell takes quotes and backslashes off the braces, so find sees the same two
+            # words however they are typed. A word read at its spaces keeps them as typed.
+            while j < len(args) and args[j].literal != ";" and not (
+                    args[j].literal == "+" and (args[j - 1].raw == "{}" or args[j - 1].literal == "{}")):
                 j += 1
             if any(w.literal == CUT for w in args[i + 1:j]):
                 # A cut inside a quoted word of this command: the whole command is read elsewhere.
@@ -2458,7 +2484,7 @@ def added_writes(text, asks=None):
         return {"class": "unread", "why": str(e), "writes": []}
     except RecursionError:
         return {"class": "unread", "why": "a call nested deeper than this reading goes", "writes": []}
-    return {"class": "read", "why": "", "writes": walk_.out}
+    return {"class": "read", "why": "", "writes": walk_.out, "values": dict(walk_.a.values)}
 
 
 def main(argv):
