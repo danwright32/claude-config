@@ -383,6 +383,15 @@ expect_deny "#3838 the changes since an older record could not be read" "$out" "
 setup '{"unmeasured": true}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "unmeasured egress is never clean" "$out" "egress as unmeasured"
+# A verdict is the runner's, never the served app's (#5370): the run's own record says its egress was
+# unmeasured, and the receipt beside the run, which that app can write, says it was clean.
+setup '{"unmeasured": true, "rewritten": true}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5370 a receipt rewritten beside its run to say clean" "$out" "is not the run's own record" "it disagrees on egress"
+# What a runner from before the run's own folder leaves: a receipt beside the run and nothing kept.
+setup '{"not_kept": true}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5370 a run that keeps no record of its own" "$out" "keeps no record of its own" "Start a new run"
 setup '{"unrendered": true}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "a record record render never wrote" "$out" "record render"
