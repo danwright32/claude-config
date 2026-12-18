@@ -143,9 +143,17 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     a file there, to put another in its place or to move a folder above it is refused, and a
     whole run in which serve replaces the program and profile beside the receipt, leaves such a
     symlink where the receipt is written and has its drive helper rewrite the receipt still
-    makes its test connections by its own program and runs the next drive call under the
-    profile of drive calls. Only a monitor that could not start leaves no word, and then serve
-    runs under no profile and the run is `unmeasured` already.
+    makes its test connections by its own program and runs its drive calls under the profile
+    of drive calls. A monitor that could not start leaves no word. On a machine that has the
+    reporting sandbox that run serves nothing (run_session.supervise, claude-config#5352): under
+    no profile the app could write the ledger. Only where there is no such sandbox, and so no
+    run that measures, does serve run under no profile, and the run is `unmeasured` already.
+  * What a `stop` removes, signals and runs is kept out of serve's reach too
+    (claude-config#5352): the run's record, its copy of areas.json, its log of drive calls and
+    its locks are in a second folder of the run's own (kept_folder), found from the receipt
+    folder alone and never through a variable of whoever asks. Every profile refuses writes and
+    reads there (kept_rule): a lock is taken through a file opened only to read. What the
+    harness leaves in the receipt folder is for a reader and is reached through `shown`.
   * The kernel's own connection log is read too, by the same stream (claude-config#5236; the notes
     above KERNEL_SAYS hold what was measured). It logs the socket connects a process makes off
     this machine, whoever signed the program, but not a request NSURLSession makes, which left no
@@ -234,6 +242,7 @@ import ctypes
 import ctypes.util
 import datetime
 import errno
+import fcntl
 import ipaddress
 import json
 import os
@@ -242,6 +251,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -435,23 +445,46 @@ def ledger_rule(folder=None):
     place, through which a run's file is written all the same (measured, macOS 27.2). So each
     name on the way is refused too, as a name and no more: it cannot be renamed, removed or
     replaced, and a file or a folder made under it is made as under no sandbox (measured)."""
-    folder = os.path.abspath(folder or ledger_folder())
+    return closed_rule(folder or ledger_folder())
+
+
+def closed_rule(folder, reads=False):
+    """The lines that refuse every write under `folder` and to each name on the way to it (see
+    ledger_rule), and with `reads` every read under it too."""
+    folder = os.path.abspath(folder)
     real = os.path.realpath(folder)
 
     def quoted(name):
         return name.replace("\\", "\\\\").replace('"', '\\"')
     return ('(deny file-write* (subpath "%s"))\n' % quoted(real)
+            + ('(deny file-read* (subpath "%s"))\n' % quoted(real) if reads else "")
             + "".join('(deny file-write* (literal "%s"))\n' % quoted(name) for name in walked_to(folder) if name != real))
 
 
+def kept_rule(folder=None):
+    """Refuse every write and every READ under the folder of what runs keep for themselves
+    (kept_root), and every write to each name on the way to it (claude-config#5352). What a `stop`
+    removes, signals and runs is read from there, so nothing under a profile may write it. The
+    locks a supervisor holds are there too, and a lock is taken through a file opened to read:
+    measured on macOS 27.2, a program under a profile that refuses only writes to a folder still
+    takes an exclusive lock on a file in it and holds a `stop` at that lock, and one refused the
+    read cannot open the file at all."""
+    return closed_rule(folder or kept_root(), reads=True)
+
+
 def profile_text(tag, ledger=None):
-    """Serve's profile: every connection allowed, each one off this machine reported, and no write
-    to the ledger's folder (`ledger`, or the one the environment names). The ledger's rules go
-    before every rule about connections, whose order decides what a compiled profile reports
-    (refusal_rule)."""
+    """Serve's profile: every connection allowed, each one off this machine reported, no write to
+    the ledger's folder (`ledger`, or the one the environment names) and no write or read where
+    runs keep what is their own (kept_rule). Those rules go before every rule about connections,
+    whose order decides what a compiled profile reports (refusal_rule). A name on the way to both
+    folders is refused once."""
+    closed = []
+    for line in (ledger_rule(ledger) + kept_rule()).splitlines(True):
+        if line not in closed:
+            closed.append(line)
     return ("(version 1)\n"
             "(allow default)\n"
-            + ledger_rule(ledger)
+            + "".join(closed)
             + "(allow network-outbound (remote ip \"*:*\") (with report) (with message \"%s\"))\n" % tag
             + THIS_MACHINE)
 
@@ -613,12 +646,88 @@ def run_folders(folder):
     return [(rid, os.path.join(folder, rid + RUN_FOLDER)) for rid in ids if v.RECEIPT_ID_RE.match(rid)]
 
 
-def drive_wrap(receipt_id):
+# -- what a run keeps for itself, and what it leaves for a reader (claude-config#5352) -------------
+#
+# Everything the harness reads back to decide something is kept in a folder of the run's own under
+# VERIFICATION_HOME, beside the folder of receipts and never in it: the run's record, its copy of
+# areas.json, its log of drive calls, its locks, and what a supervisor says of its stop. Every
+# profile refuses every write and every read there (kept_rule). It is found from the receipt
+# folder's own place, the root `stop` finds the run by, and never through the ledger's folder,
+# which a variable in the caller's environment moves.
+#
+# What the harness leaves in the receipt folder is for a reader: serve and the drive helper write
+# there as under no sandbox, so none of it is read back to decide anything. Each such file is
+# named here and reached through `shown`, and a test holds every use of it to a write, to a tail
+# quoted in a message, or to the one comparison that refuses a rewritten receipt by name.
+KEPT = "kept"
+SHOWN = ("receipt.json", "drives.jsonl", "guides", "serve.log", "supervisor.log", "egress.jsonl", "egress-beat.err")
+
+
+def kept_root(home=None):
+    """The folder of what every run under this VERIFICATION_HOME keeps for itself."""
+    return os.path.join(home or v.verification_home(), KEPT)
+
+
+def kept_folder(rdir):
+    """What the run in receipt folder `rdir` keeps for itself: a folder named as the receipt folder
+    is, under the same VERIFICATION_HOME."""
+    rdir = os.path.normpath(rdir)
+    return os.path.join(os.path.dirname(os.path.dirname(rdir)), KEPT, os.path.basename(rdir))
+
+
+def shown(rdir, name, *below):
+    """The path of something the harness leaves in the receipt folder for a reader. Raises
+    ValueError for a name that is not one of them."""
+    if name not in SHOWN:
+        raise ValueError("%r is not something the harness leaves in a receipt folder" % (name,))
+    return os.path.join(rdir, name, *below)
+
+
+def open_shown(rdir, name):
+    """Open something the harness adds to in the receipt folder, to append, and return the
+    descriptor. Serve can leave a symlink or a pipe under the name, so it is opened as neither and
+    never waited on: raises OSError for anything there but a file. What comes back blocks as any
+    file does, since it is also what a child is handed as its output."""
+    fd = os.open(shown(rdir, name), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "what is under this name in the receipt folder is not a file", name)
+        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def shown_tail(rdir, name, limit=300):
+    """The end of something left in the receipt folder, as words for a message and nothing else:
+    serve can rewrite it. Empty when it cannot be read."""
+    try:
+        with open(shown(rdir, name), errors="replace") as f:
+            return " ".join(f.read().split())[-limit:]
+    except OSError:
+        return ""
+
+
+def no_sandbox_here():
+    """Why nothing on this machine can run under a reporting sandbox, or None when something can.
+    Asked of the machine and never of a monitor: on a machine that has the sandbox, other runs
+    measure and read this Mac's ledger, and a run whose own monitor failed must not serve an app
+    that could then write it (run_session.supervise)."""
+    if sys.platform != "darwin":
+        return "this machine runs %s, and the reporting sandbox is macOS's sandbox-exec" % sys.platform
+    if not os.access(SANDBOX_EXEC, os.X_OK):
+        return "%s is not on this machine" % SANDBOX_EXEC
+    return None
+
+
+def drive_wrap(receipt_id, folder=None):
     """What a run's monitor said its drive calls run under: {"sandbox": the command and profile a
-    drive call is run under, "ledger": the run's file in the ledger}. None when the monitor never
+    drive call is run under, "ledger": the run's file in the ledger}. `folder` is the run's own
+    folder, for a caller that holds it. None when the monitor never
     said, as one that never went live does not. Raises ValueError when what is there cannot be
     read as that: no word means no sandbox to a caller, so nothing unreadable may pass for none."""
-    path = os.path.join(run_folder(receipt_id), DRIVE_WRAP)
+    path = os.path.join(folder or run_folder(receipt_id), DRIVE_WRAP)
     try:
         with open(path, errors="replace") as f:
             said = json.load(f)
@@ -1826,7 +1935,6 @@ class Monitor:
         self.beat_tag = self.tag + "-beat"
         self.beat_profile = os.path.join(self.run_dir, "egress-beat.sb")
         self.beat_program = beat_program_path(self.run_dir)
-        self.beat_said = os.path.join(rdir, "egress-beat.err")
         self.codesign = os.environ.get("VERIFICATION_EGRESS_CODESIGN") or CODESIGN
         self.beat_proc = None
         self.beat_err = None
@@ -1855,7 +1963,8 @@ class Monitor:
         self.refusals = []
         self.canary_want = []  # the last round of canaries: (what the stream must show, in words; its message)
         self.reader_error = None
-        self.events_path = os.path.join(rdir, "egress.jsonl")
+        # The run's own log of drive calls, which the harness keeps where no drive call can write.
+        self.drives = os.path.join(kept_folder(rdir), DRIVES)
         self.sandbox = os.environ.get("VERIFICATION_EGRESS_SANDBOX") or SANDBOX_EXEC
         self.log = os.environ.get("VERIFICATION_EGRESS_LOG") or LOG
         self.proc = None
@@ -2110,7 +2219,7 @@ class Monitor:
         return sorted(away), None, sorted(here)
 
     def _event(self, obj):
-        fd = os.open(self.events_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = open_shown(self.rdir, "egress.jsonl")
         try:
             os.write(fd, (json.dumps(obj) + "\n").encode("ascii", "strict"))
         finally:
@@ -2294,7 +2403,7 @@ class Monitor:
             self._prune_ledgers()
             self._make_beat_program()
             self._write_profile(self.beat_profile, profile_text(self.beat_tag, self.ledger_dir))
-            self.beat_err = open(self.beat_said, "ab")
+            self.beat_err = os.fdopen(open_shown(self.rdir, "egress-beat.err"), "ab")
             proc = subprocess.Popen(self._beat_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.beat_err, start_new_session=True, bufsize=0)
             self.beat_proc = proc
@@ -2382,11 +2491,7 @@ class Monitor:
             return None
 
     def _beat_stderr(self):
-        try:
-            with open(self.beat_said, errors="replace") as f:
-                said = " ".join(f.read().split())[-300:]
-        except OSError:
-            said = ""
+        said = shown_tail(self.rdir, "egress-beat.err")
         return ", and said: " + said if said else ""
 
     def _beat_reported(self, port, count):
@@ -2584,12 +2689,12 @@ class Monitor:
         # A call can be short both ways, in the log with only its first test connection here, so
         # the larger count is taken and never the sum.
         try:
-            with open(os.path.join(self.rdir, DRIVES), errors="replace") as f:
+            with open(self.drives, errors="replace") as f:
                 drive["unclosed"] = max(drive["unclosed"], sum(1 for line in f if line.strip()) - closed)
         except FileNotFoundError:
             pass  # no drive call has ended in this run
         except OSError as e:
-            found["failure"] = "%s could not be read: %s" % (os.path.join(self.rdir, DRIVES), e)
+            found["failure"] = "%s could not be read: %s" % (self.drives, e)
         # Nothing is awaited past SETTLE_S after `until`, which is what finish_budget_s allows for.
         return found, min(max(due, default=now), until + SETTLE_S) - now
 
@@ -2636,9 +2741,10 @@ class Monitor:
         err, self.beat_err = self.beat_err, None
         if err is not None:
             try:
+                said_nothing = os.fstat(err.fileno()).st_size == 0
                 err.close()
-                if os.path.getsize(self.beat_said) == 0:  # it said nothing: leave no empty file in every receipt
-                    os.unlink(self.beat_said)
+                if said_nothing:  # leave no empty file in every receipt
+                    os.unlink(shown(self.rdir, "egress-beat.err"))
             except OSError:
                 pass
         left = remove_beat_program(self.run_dir)

@@ -116,9 +116,10 @@ outside `~/.claude` on purpose: the sync mirrors `~/.claude` into a public repos
 receipt folder holds screenshots of private apps. Beside it are the screenshots, `serve.log`,
 `drives.jsonl` (every drive call, its area, arguments and exit), `rendered.jsonl` (the fingerprint
 of every record `record render` wrote from this run, which the merge check matches the posted
-record against), and the copies of areas.json and the guides the run used. It records the machine, the head and the commit checked out, when serve
+record against), and the copies of the guides the run used. It records the machine, the head and the commit checked out, when serve
 started, became ready and stopped and why (`stop`, `ready_failed`, `serve_exited`, `deadline`,
-`recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`, and
+`recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`,
+`egress_unavailable` (the egress monitor could not start, so nothing was served), and
 `caller_gone`, which only a run started with a lifeline, as the tests start theirs, can record), the build
 stamp, and `egress` (below). The three `start_` reasons mean setup failed before serve started, and
 `worktree_removed` says whether the worktree went: `start_failed` a named refusal, `start_error` any other error (a full disk, a
@@ -128,8 +129,8 @@ could not finish is cut off (a killed serve that could not be collected, or a ru
 gone and whose stop was still going after the longest a working stop can take): `stop_detail` then
 says the run was cut off and why, and `egress` reads `unmeasured`, never a verdict. `recovered`
 means `stop` found the supervisor gone with no ending recorded. `stop` then ends the run's process
-groups by the numbers in the receipt only if the supervisor was killed outright before it began to
-end them itself, which the file `recover-by-receipt` beside the receipt says for as long as it is
+groups by the numbers in the run's own record only if the supervisor was killed outright before it began to
+end them itself, which the file `recover-by-receipt` in the run's own folder says for as long as it is
 there. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
 by then be another program's: `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
@@ -279,10 +280,35 @@ run's own folder is closed to writes once written and the receipt is never writt
 symlink: the app cannot have the harness rewrite `drive.json` for it. A receipt that names a
 sandbox when the run's own folder has no `drive.json` is refused with `drive-failed` and the
 helper is not run: that is a run started by a harness from before this folder, or a rewritten
-receipt, and the answer to both is to stop the run and start a new one. Only a monitor that could
-not start leaves no `drive.json`, and then the served app runs under no profile and the run is
-`unmeasured` already. The folder is kept after the run without the beat program, and a later
-run's monitor removes it once the run's ledger file is gone and the folder is a day old.
+receipt, and the answer to both is to stop the run and start a new one. A monitor that could not
+start leaves no `drive.json`. On a Mac that has the reporting sandbox, that run serves nothing:
+`start` exits 8 with `egress-unavailable` and the monitor's reason, the receipt's `stopped_by` is
+`egress_unavailable`, and neither serve nor the project's stop command is run, because an app
+under no profile could write the ledger every other run reads (#5352). Only on a machine with no
+reporting sandbox at all, where no run measures or reads a ledger, is the app served under no
+profile, and the run is `unmeasured` already. The folder is kept after the run without the beat
+program, and a later run's monitor removes it once the run's ledger file is gone and the folder
+is a day old.
+
+Nothing in the receipt folder decides what the harness removes, signals or runs (#5352). The
+record it goes by is in a second folder of the run's own, `~/.claude-verification/kept/<receipt
+id>/` (found from the receipt folder alone, so no variable moves it apart from `VERIFICATION_HOME`):
+`receipt.json`, the run's copy of areas.json, its log of drive calls, its locks, the supervisor's
+`stop-reason` and `recover-by-receipt`. The lock one run at a time holds for a project is beside
+those folders, in `kept/locks`. Every profile refuses both writes and reads under `kept`, since a
+lock can be taken through a file opened only to read. The `receipt.json` and `drives.jsonl` beside
+the run are copies for a reader, written again from the record after every change. Before the
+receipt is written again it is compared with the record, and one that differs was rewritten by
+something else: the record keeps that in `receipt_refused`, `stop` still ends the run from the
+record and then exits 4 with `receipt-disagrees`, and `drive` exits 4 with it before the helper
+is run. A run started by a harness from before the `kept` folder has no record: `stop`, `drive`
+and `screenshots` exit 8 with `run-not-kept`, signal and remove nothing, and quote what its
+receipt names, so look with `ps` for an app it left running and end that by hand. `stop` also
+removes no worktree whose path has since been made to lead somewhere else, and says where it
+leads in `stop_detail`. What the harness adds to in the receipt folder (`serve.log`,
+`supervisor.log`, `egress.jsonl`, `egress-beat.err` and the copy of `drives.jsonl`) is opened as
+a file and as nothing else: a symlink or a pipe the served app left under one of those names is
+refused as any failed write is, and never waited on.
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
