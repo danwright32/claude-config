@@ -167,6 +167,7 @@ class Base(unittest.TestCase):
         rec = {"schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(),
                "head_sha": sha, "areas": list(areas), "stopped_at": "2026-11-10T23:10:00Z", "stopped_by": "stop"}
         write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
+        os.makedirs(os.path.join(self.home, "kept", rid), exist_ok=True)  # the run's own folder, as start makes it
         for name in shots:
             write(os.path.join(rdir, name), PNG + name.encode())
         return rdir
@@ -442,7 +443,7 @@ class Block(Base):
         m = self.published(same=True)
         self.assertIn("No visible change measured", s.render_block(m))
 
-    def test_render_remembers_the_fingerprint_beside_the_head_receipt(self):
+    def test_render_remembers_the_fingerprint_in_the_head_runs_own_folder(self):
         m = self.published()
         body = s.render_into_body(m, "Fixes the list.\n", home=self.home)
         digests = s.load_block_digests(RID_H, self.home)
@@ -509,7 +510,7 @@ class Judging(Base):
 
     def test_a_block_whose_fingerprint_is_not_on_this_machine(self):
         body, _ = self.good_body()
-        os.remove(os.path.join(self.home, "receipts", RID_H, "rendered-screenshots.jsonl"))
+        os.remove(os.path.join(self.home, "kept", RID_H, "rendered-screenshots.jsonl"))
         self.assertEqual(self.kinds(self.judge(body)), ["screenshots-edited"])
 
     def test_a_block_rendered_at_an_older_head_is_stale_when_a_ui_file_changed_since(self):
