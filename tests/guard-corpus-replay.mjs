@@ -1,9 +1,9 @@
 // guard-corpus-replay.mjs: run Bash commands through the four guards that read what a command
 // writes, each by its own registered hook and mod-kit's own reader, and say which guards refuse
-// each one (claude-config#5329). tests/test-guard-corpus-replay.sh holds the two committed sets
+// each one (claude-config#5329). tests/test-guard-corpus-replay.sh holds the committed sets
 // to it; `--entries` replays any other file of commands the same way.
 //
-//   node tests/guard-corpus-replay.mjs <checkout> --mods <mods>        the two committed sets, judged
+//   node tests/guard-corpus-replay.mjs <checkout> --mods <mods>        the committed sets, judged
 //   node tests/guard-corpus-replay.mjs <checkout> --mods <mods> --entries <file> [--home <home>]
 //        [--roots <a,b> | --roots-file <file>] [--guards <a,b>]         one verdict line per command
 //
@@ -492,6 +492,22 @@ const main = async () => {
     const made = mine.filter(m => m.derived !== undefined).length
     process.stdout.write(`REPORT\tmust refuse\t${kind}: ${mine.length - made} real, ${made} derived\n`)
   }
+  // The invented set: each command gets, from the guard its row names, the verdict its row names.
+  const invented = readSet(join(dir, 'invented.jsonl'))
+  const inventedRows = await verdicts(invented, roots)
+  const inventedGaps = gapped(inventedRows)
+  for (const [i, entry] of invented.entries()) {
+    const v = inventedRows[i][entry.guard]
+    const what = `invented ${entry.id}`
+    if (v === undefined || (entry.must !== 'refuse' && entry.must !== 'pass')) fail(`${what} names no guard of the replay, or no verdict of refuse or pass`)
+    else if (v.gaps) continue
+    else if (v.threw !== undefined) fail(`${what}: the ${entry.guard} guard's code threw (${v.threw.slice(0, 120)}), so no rule of it read the command`)
+    else if (entry.must === 'pass') v.pass ? ok(`${what} passes the ${entry.guard} guard`) : fail(`${what} must pass the ${entry.guard} guard, which refused it: ${entry.command.slice(0, 160)}`)
+    else if (v.pass) fail(`${what} must be refused and passed the ${entry.guard} guard: ${entry.command.slice(0, 160)}`)
+    else if (typeof entry.expect !== 'string' || entry.expect === '') fail(`${what} carries no expected reason, so any refusal would count`)
+    else if (!v.why.includes(entry.expect)) fail(`${what} is refused by the ${entry.guard} guard for another reason than "${entry.expect}": ${v.why.slice(0, 160)}`)
+    else ok(`${what} is refused by the ${entry.guard} guard, which says "${entry.expect}"`)
+  }
   // The refused set: per guard, how many of the commands it refused that only read pass it today.
   const refusedRows = await verdicts(refused, roots)
   const refusedGaps = gapped(refusedRows)
@@ -514,8 +530,8 @@ const main = async () => {
   const held = Object.fromEntries(GUARDS.map(guard => [guard, refused.filter(e => e.guard === guard).reduce((n, e) => n + (e.count ?? 1), 0)]))
   if (JSON.stringify(held) === JSON.stringify(Object.fromEntries(GUARDS.map(guard => [guard, measured.in_set?.[guard]])))) ok(`the sets hold the refusals per guard that measured.json records (${GUARDS.map(g => `${g} ${held[g]}`).join(', ')})`)
   else fail(`the sets hold ${GUARDS.map(g => `${held[g]} refusals by the ${g} guard`).join(', ')}, and measured.json says ${JSON.stringify(measured.in_set)}: the sets and the record of them were not written together`)
-  for (const g of [...mustGaps, ...refusedGaps].slice(0, 20)) process.stdout.write(`GAP\t${g}\n`)
-  if (mustGaps.length + refusedGaps.length) return 3
+  for (const g of [...mustGaps, ...inventedGaps, ...refusedGaps].slice(0, 20)) process.stdout.write(`GAP\t${g}\n`)
+  if (mustGaps.length + inventedGaps.length + refusedGaps.length) return 3
   return bad ? 1 : 0
 }
 

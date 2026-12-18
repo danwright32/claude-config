@@ -1,0 +1,33 @@
+// Invented commands, none taken from a transcript: each was let through by a first version of a
+// reader change of claude-config#5329 and found by its review, or is a control beside one. "must"
+// says what the guard named in "guard" has to do with it: refuse it, or let it pass.
+// A quiet grep's output is the env file's name or a count, and the command it feeds prints the file.
+{"id": "r-s01", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -l KEY .env .env.local | xargs cat"}
+{"id": "r-s02", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat $(grep -l KEY .env .env.local)"}
+{"id": "r-s03", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "for f in $(grep -l KEY .env .env.local); do cat $f; done"}
+{"id": "r-s04", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY .env .env.local | cut -d: -f1 | xargs cat"}
+{"id": "r-s05", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "{ grep -l KEY .env; } | xargs cat"}
+{"id": "r-s06", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "(grep -l KEY .env) | xargs cat"}
+{"id": "r-s07", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -l KEY .env > /tmp/names; xargs cat < /tmp/names"}
+{"id": "r-s08", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "xargs cat < <(grep -l KEY .env)"}
+{"id": "r-s09", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "f() { grep -l KEY .env; }; f | xargs cat"}
+{"id": "r-s10", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "bash -c 'grep -l KEY .env' | xargs cat"}
+{"id": "r-s11", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -l KEY .env | while read f; do cat \"$f\"; done"}
+{"id": "r-s12", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "exec > >(xargs cat); grep -l KEY .env"}
+// An option only one of the two greps behind a bare grep knows, and a grep the command swaps in.
+{"id": "r-s13", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -N -c -e TOKEN .env"}
+{"id": "r-s14", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -Nq -e TOKEN .env"}
+{"id": "r-s15", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -l --format=%O%~ TOKEN .env"}
+{"id": "r-s16", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "function foo grep { head \"$@\" }; grep -c 200 .env"}
+{"id": "r-s17", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "\"grep\"() { head \"$@\" }; grep -c 200 .env"}
+{"id": "r-s18", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "eval 'grep() { head \"$@\"; }'; grep -c 200 .env"}
+{"id": "r-s19", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "functions[grep]='head \"$@\"'; grep -c 200 .env"}
+{"id": "r-s20", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "PATH=/tmp/d:$PATH grep -c TOKEN .env"}
+{"id": "r-s21", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "alias grep=head; grep -c 200 .env"}
+// Any command a quiet grep is piped into, since the rule does not read what that command does with it.
+{"id": "r-s22", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY .env 2>&1 | head -2"}
+// Controls: a quiet grep nothing reads still passes, so a refusal above is the rule and not the run.
+{"id": "r-s50", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY .env"}
+{"id": "r-s51", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -q '^KEY=' .env.local && echo set"}
+{"id": "r-s52", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY .env 2>/dev/null; git log --oneline | head -3"}
+{"id": "r-s53", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "for k in API_KEY DB_URL; do grep -q \"^$k=\" .env.local && echo \"$k set\"; done"}

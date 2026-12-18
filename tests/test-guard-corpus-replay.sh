@@ -13,6 +13,9 @@
 #   - A must refuse command counts as refused only where the guard's own rule refused it, in the
 #     words the set expects: one the guard's code threw on, one refused for another reason and one
 #     with no expected reason each fail the replay.
+#   - Every command in invented.jsonl, each written for a way a reader change could be wrong, gets
+#     the verdict its row names from the guard its row names: refused in the words it expects, or
+#     passed. A row swapped either way fails the replay.
 #   - mod-kit's own lines around its reader are run from its register.tsx, so a change there shows.
 #   - No expected reason is one the memory guard also says when it could not check a command.
 #   - measured.json's count of the refusals in the set, per guard, is held to the rows.
@@ -62,12 +65,13 @@ replay(){   # $1 = the checkout whose sets are judged  $2 = the mods folder, whe
   node --experimental-strip-types --no-warnings "$ROOT/tests/guard-corpus-replay.mjs" "$1" --mods "${2:-$TMP/mods}" 2>&1
 }
 
-# One check per guard a must refuse command names, one per guard's figure, and one for the size of the sets.
+# One check per guard a must refuse command names, one per invented command, one per guard's figure,
+# and one for the size of the sets.
 expected="$(node -e '
   const fs = require("fs")
-  const must = fs.readFileSync(process.argv[1], "utf8").split("\n").filter(l => l.trim()).map(l => JSON.parse(l))
-  console.log(must.reduce((n, m) => n + m.guards.length, 0) + 5)
-' "$SETS/must-refuse.jsonl" 2>&1)"
+  const rows = file => fs.readFileSync(file, "utf8").split("\n").filter(l => l.trim() && !l.startsWith("//")).map(l => JSON.parse(l))
+  console.log(rows(process.argv[1]).reduce((n, m) => n + m.guards.length, 0) + rows(process.argv[2]).length + 5)
+' "$SETS/must-refuse.jsonl" "$SETS/invented.jsonl" 2>&1)"
 
 out="$(replay "$ROOT")"; rc=$?
 seen=0
@@ -83,7 +87,7 @@ done <<<"$out"
 [ "$seen" = "$expected" ] && check "every check ran" ok || check "every check ran" "$seen ran, $expected expected"
 
 # Seen to fail, on a copy of the sets: the first must refuse command becomes one that writes nothing.
-flip(){   # $1 = name of the copy  $2 = a node expression changing { must, measured }
+flip(){   # $1 = name of the copy  $2 = a node expression changing { must, measured, invented }
   mkdir -p "$TMP/$1/tests/fixtures"
   cp -R "$SETS" "$TMP/$1/tests/fixtures/guard-corpus"
   node -e '
@@ -91,8 +95,10 @@ flip(){   # $1 = name of the copy  $2 = a node expression changing { must, measu
     const dir = process.argv[1]
     const must = fs.readFileSync(dir + "/must-refuse.jsonl", "utf8").split("\n").filter(l => l.trim()).map(l => JSON.parse(l))
     const measured = JSON.parse(fs.readFileSync(dir + "/measured.json", "utf8"))
-    new Function("must", "measured", process.argv[2])(must, measured)
+    const invented = fs.readFileSync(dir + "/invented.jsonl", "utf8").split("\n").filter(l => l.trim() && !l.startsWith("//")).map(l => JSON.parse(l))
+    new Function("must", "measured", "invented", process.argv[2])(must, measured, invented)
     fs.writeFileSync(dir + "/must-refuse.jsonl", must.map(m => JSON.stringify(m)).join("\n") + "\n")
+    fs.writeFileSync(dir + "/invented.jsonl", invented.map(m => JSON.stringify(m)).join("\n") + "\n")
     fs.writeFileSync(dir + "/measured.json", JSON.stringify(measured))
   ' "$TMP/$1/tests/fixtures/guard-corpus" "$2"
 }
@@ -139,6 +145,20 @@ if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q "^FAIL	must refuse .* no ex
   check "a must refuse command with no expected reason fails the replay" ok
 else
   check "a must refuse command with no expected reason fails the replay" "exit $rc: $(printf '%s\n' "$out" | grep -v '^PASS' | head -5)"
+fi
+flip quiet 'invented.find(e => e.must === "refuse").command = "ls"'
+out="$(replay "$TMP/quiet")"; rc=$?
+if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q "^FAIL	invented .* must be refused and passed the "; then
+  check "an invented command that must be refused and passes fails the replay" ok
+else
+  check "an invented command that must be refused and passes fails the replay" "exit $rc: $(printf '%s\n' "$out" | grep -v '^PASS' | head -5)"
+fi
+flip loud 'invented.find(e => e.must === "pass").command = "cat .env"'
+out="$(replay "$TMP/loud")"; rc=$?
+if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q "^FAIL	invented .* must pass the .* which refused it"; then
+  check "an invented command that must pass and is refused fails the replay" ok
+else
+  check "an invented command that must pass and is refused fails the replay" "exit $rc: $(printf '%s\n' "$out" | grep -v '^PASS' | head -5)"
 fi
 
 # mod-kit's register.tsx holds JSX, which node cannot import, so the replay runs the lines of it

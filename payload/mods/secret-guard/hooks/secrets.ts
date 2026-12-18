@@ -123,12 +123,15 @@ export const findKnownSecret = (text: string, values: readonly string[]): boolea
 
 // ---- commands that print a secret ----
 //
-// The command is read by mod-kit's one shared reader ($.modkit.commands): each simple command as
+// The command is read by mod-kit's one shared reader ($.modkit.pipeline): each simple command as
 // its words, quotes removed, sudo and env looked past, a shell's -c read as what it runs (L613).
 // This judges what it hands back. The gh token check alone reads the command as written, because
 // whether the token was captured into a variable is a property of how the command is spelled.
 
-const CAPTURED_GH_TOKEN = /\b[A-Za-z_][A-Za-z0-9_]*=\$\(\s*gh\s+auth\s+token\b[^)]*\)/g
+/** One simple command as mod-kit's reader gives it: its words, and the marks this guard reads. */
+export type Read = { words: string[]; pipedFrom?: string[]; substitution?: true; behind?: string[]; env?: string[] }
+
+const CAPTURED_GH_TOKEN =/\b[A-Za-z_][A-Za-z0-9_]*=\$\(\s*gh\s+auth\s+token\b[^)]*\)/g
 // Everything that prints a file's lines, the text tools included (lessons review: grep . .env).
 const READERS = new Set([
   'cat', 'head', 'tail', 'less', 'more', 'bat', 'nl', 'strings', 'xxd', 'od', 'tac',
@@ -146,29 +149,77 @@ const fileArgs = (head: string, args: string[]): string[] => {
 }
 
 // A grep that only counts, answers with its exit code or lists file names prints no line of the
-// file it reads, so it may read an env file (#5329). It is read the narrow way wherever a reading
-// could be wrong, and a grep this does not recognize is refused as before:
-//   - only grep, egrep and fgrep by their bare names or at /usr/bin, never ripgrep or a program of
-//     that name somewhere else, and never a grep the command itself defines or aliases;
-//   - only a flag among the options before the pattern, and the reading stops at the first option
-//     that takes a value, whose value could be the very letters looked for (`-e -c`, `-ec`);
-//   - only the whole long spelling, and only a cluster of plain letters and digits.
+// file it reads, so it may read an env file (#5329). What it does print is a count or the file's
+// name, and a command handed that can print the file, so the reading holds only where the Bash
+// call's own output is all that receives it, and only for a grep this can be sure of. Any other
+// grep is refused as before:
+//   - only grep, egrep and fgrep by their bare names or at /usr/bin, run as typed: never ripgrep
+//     or a program of that name somewhere else, never behind another program, with a setting on
+//     the command, or inside a substitution;
+//   - a quiet flag before the pattern, and no option but those a POSIX grep, BSD grep and ugrep
+//     all read as taking no value and printing nothing more. A bare grep in a Bash call is a
+//     shell function over two of those programs, and an option only one knows may take the quiet
+//     flag as its value or change what a quiet run prints;
+//   - its output reaches no other command: no pipe out of it or out of a block around it, no
+//     file and no other open stream, the null device and the error stream apart;
+//   - the command defines no function or alias, runs no text as code, and changes neither where
+//     the shell finds a program nor the options grep starts with.
 const QUIET_GREP = new Set(['grep', 'egrep', 'fgrep', '/usr/bin/grep', '/usr/bin/egrep', '/usr/bin/fgrep'])
 const QUIET_LONG = new Set(['--count', '--quiet', '--silent', '--files-with-matches', '--files-without-match'])
 const QUIET_LETTERS = 'cqlL'
-const GREP_VALUE_LETTERS = 'ABCDdefm'
-const GREP_REDEFINED = /(?:^|[\s;&|(){}])(?:function\s+[ef]?grep\b|[ef]?grep\s*\(\s*\)|alias\s+(?:-\S+\s+)*["']?[ef]?grep=)/
-const printsNoLine = (first: string, args: string[], raw: string): boolean => {
-  if (!QUIET_GREP.has(first) || GREP_REDEFINED.test(raw)) return false
+const PLAIN_LETTERS = 'EFHhinsvwx'
+const quietOptions = (args: string[]): boolean => {
+  let quiet = false
+  let operands = 0
   for (const arg of args) {
-    if (QUIET_LONG.has(arg)) return true
-    if (!/^-[A-Za-z0-9]+$/.test(arg)) return false
-    for (const letter of arg.slice(1)) {
-      if (QUIET_LETTERS.includes(letter)) return true
-      if (GREP_VALUE_LETTERS.includes(letter)) return false
-    }
+    if (arg === '--') break
+    if (!arg.startsWith('-')) operands++
+    else if (QUIET_LONG.has(arg)) quiet ||= operands === 0
+    else if (!/^-[A-Za-z]+$/.test(arg)) return false
+    else
+      for (const letter of arg.slice(1)) {
+        if (QUIET_LETTERS.includes(letter)) quiet ||= operands === 0
+        else if (!PLAIN_LETTERS.includes(letter)) return false
+      }
   }
-  return false
+  return quiet
+}
+
+// Whether a command's own words send what it prints somewhere a command can read it back: a file,
+// a process substitution or an open stream other than the call's output and its error stream.
+const sendsOutputAway = (words: string[]): boolean =>
+  words.some((w, i) => {
+    if (w.startsWith('>(')) return true
+    if (!/^(?:\d*|&)>/.test(w) || /^2>>?$/.test(w) || /^\d*>&[12]$/.test(w)) return false
+    return words[i + 1] !== '/dev/null'
+  })
+
+// The words that end a block of commands, which the reader gives as commands of their own: a pipe
+// or a redirect on one carries the output of every command inside the block.
+const BLOCK_ENDS = new Set(['}', ')', 'done', 'fi', 'esac'])
+// Commands that give a name another meaning, or run text the reader cannot see through.
+const REDEFINES = new Set(['alias', 'eval', 'source', '.', 'autoload', 'hash'])
+// Every way to write a function holds an empty pair of brackets or the function word.
+const DEFINES_FUNCTION = /\(\s*\)|(?<![\w.-])function(?![\w.-])/
+const CHANGES_GREP = /(?<![\w$])(?:PATH|path|fpath|FPATH|GREP_[A-Z_]+|functions|aliases)(?:\[[^\]]*\])?\+?=/
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((w, i) => w === b[i])
+
+// Whether every grep in the command is the one the shell starts with, printing to the call's own
+// output wherever no word of its own says otherwise.
+const grepAsTyped = (read: Read[], raw: string): boolean =>
+  !DEFINES_FUNCTION.test(raw) &&
+  !CHANGES_GREP.test(raw) &&
+  !read.some(c => {
+    const head = c.words[0] ?? ''
+    if (REDEFINES.has(head) || BLOCK_ENDS.has(c.pipedFrom?.[0] ?? '')) return true
+    return (BLOCK_ENDS.has(head) || /^(?:\d*|&)>/.test(head)) && sendsOutputAway(c.words)
+  })
+
+const printsNoLine = (c: Read, read: Read[], raw: string): boolean => {
+  const [first = '', ...args] = c.words
+  if (!QUIET_GREP.has(first) || !quietOptions(args)) return false
+  if (c.substitution || c.behind?.length || c.env?.length || sendsOutputAway(c.words)) return false
+  return !read.some(o => o.pipedFrom && same(o.pipedFrom, c.words)) && grepAsTyped(read, raw)
 }
 
 const secretVarIn = (word: string): string | undefined => {
@@ -183,13 +234,14 @@ const secretVarIn = (word: string): string | undefined => {
 
 // What a command would print, when that is a secret: a name, "the secrets in <file>", or every
 // variable. Undefined when the command is fine.
-export const blockedCommand = (cmds: string[][], raw: string): string | undefined => {
+export const blockedCommand = (cmds: readonly (string[] | Read)[], raw: string): string | undefined => {
   if (/\bgh\s+auth\s+token\b/.test(raw.replace(CAPTURED_GH_TOKEN, ''))) return 'the GitHub token'
-  for (const words of cmds) {
-    const [first, ...args] = words
+  const read = cmds.map(c => (Array.isArray(c) ? { words: c } : c))
+  for (const c of read) {
+    const [first, ...args] = c.words
     if (first === undefined) continue
     const head = first.split('/').pop() ?? first
-    if (READERS.has(head) && !printsNoLine(first, args, raw)) {
+    if (READERS.has(head) && !printsNoLine(c, read, raw)) {
       const file = fileArgs(head, args).find(isEnvFile)
       if (file) return `the secrets in ${file}`
     }
