@@ -641,8 +641,8 @@ except Exception:
 # diff names, a write through a name the call sets.
 #
 # It is read the first time a reading asks it for something, never before: python reads its
-# source afresh for every call that asks (about 20 ms), and most calls hold no find, no name set
-# and no typed diff. A file that is missing, or that holds another reading of these writes than
+# source afresh for every call that asks, and most calls hold no find, no name set and no typed
+# diff. A file that is missing, or that holds another reading of these writes than
 # the one this gate was written against (a sync can leave a newer gate beside an older lib
 # folder), is not asked: the gate then answers as it did before it read these writes, and says so
 # (LIBRARY, said once by the shell below). Refusing instead would refuse every read that sets a
@@ -666,6 +666,9 @@ class _Library(object):
             else:
                 if getattr(module, "WRITES_READING", None) == WRITES_READING:
                     kind.loaded, LIBRARY[0] = module, "ok"
+                    # The library reads a git command by the reading loaded above, never by one
+                    # of its own, and is spared loading that file a second time.
+                    module.GIT_COMMAND = [git_command]
                 elif getattr(module, "WRITES_READING", 0) > WRITES_READING:
                     kind.loaded, LIBRARY[0] = False, "newer than the gate"
                 else:
@@ -1259,7 +1262,8 @@ def find_hands(text, one):
                     return True
             elif not any(re.match(r"^-[A-Za-z0-9]*[enpE]", w) or w in ("--eval", "--print") for w in flags):
                 return True
-        if head == "git" and any(w in GIT_WRITERS for w in args) and any(given(w) for w in args):
+        ran_git = git_command([head] + args)
+        if ran_git and ran_git[0] in GIT_WRITERS and any(given(w) for w in args):
             return True
         named = plain_writes(head, args)
         if head in ("cp", "install", "rsync") and named:

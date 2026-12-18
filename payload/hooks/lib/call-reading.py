@@ -2234,27 +2234,60 @@ def patch_reads(args):
 GIT_APPLY_VALUED = ("--directory", "--exclude", "--include", "--whitespace", "--build-fake-ancestor")
 
 
-def git_apply_reads(args):
+# Which git subcommand a command runs is read in one place, lib/shell-words.py (git_command), the
+# reading every gate asks (claude-config#1188), so the readings here ask it too. A caller that has
+# that file loaded puts its git_command here. Otherwise the file beside this one is loaded the
+# first time a git command is asked about.
+GIT_COMMAND = [None]
+
+
+def git_read(name, args):
+    """A git command by the shared reading: (sub, front, rest), sub its subcommand, front the
+    Words of git's own options before it, rest the Words after it. None for any other program,
+    for git with no subcommand, and where the shared reading cannot be loaded."""
+    if "git" not in name:
+        return None
+    if GIT_COMMAND[0] is None:
+        GIT_COMMAND[0] = False
+        try:
+            import importlib.util
+            import os
+            beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shell-words.py")
+            spec = importlib.util.spec_from_file_location("shell_words", os.environ.get("PS_SHELL_WORDS") or beside)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            GIT_COMMAND[0] = module.git_command
+        except Exception:
+            pass
+    if not GIT_COMMAND[0]:
+        return None
+    found = GIT_COMMAND[0]([name] + [w.literal if w.literal is not None else w.raw for w in args])
+    if not found or not found[0]:
+        return None
+    # The words after the subcommand are the last ones, so the count of them places it.
+    cut = len(args) - len(found[2])
+    if cut < 1:
+        return None
+    return found[0], args[:cut - 1], args[cut:]
+
+
+def git_apply_reads(name, args):
     """What the words of a git command say when it is git apply, else None: dirs (each -C before
     the subcommand), strip, prefix (--directory), files (the diffs it names) and writes (False
     for one that only checks or reports, or changes the index alone)."""
-    i, dirs = 0, []
-    while i < len(args):
-        lit = args[i].literal
-        if lit is None:
-            return None
-        if lit in ("-C", "-c") and i + 1 < len(args):
-            if lit == "-C":
-                dirs.append(args[i + 1].raw)
-            i += 2
-        elif lit.startswith("-"):
-            i += 1
-        else:
-            break
-    if i >= len(args) or args[i].literal != "apply":
+    found = git_read(name, args)
+    if found is None or found[0] != "apply" or any(w.literal is None for w in found[1]):
         return None
+    front, rest = found[1], found[2]
+    i, dirs = 0, []
+    while i < len(front):
+        if front[i].literal in ("-C", "-c") and i + 1 < len(front):
+            if front[i].literal == "-C":
+                dirs.append(front[i + 1].raw)
+            i += 2
+        else:
+            i += 1
     got = {"dirs": dirs, "strip": 1, "prefix": None, "files": [], "writes": True}
-    rest = args[i + 1:]
     lits = [w.literal for w in rest]
     k = 0
     while k < len(rest):
@@ -2351,9 +2384,10 @@ def loose_writes(name, args):
         return pos
     if name in ("sed", "perl", "ruby") and any(lit is not None and re.match(r"-[A-Za-z]*i", lit) for lit in lits):
         return pos
-    if name == "git" and pos and pos[0].literal in GIT_MOVES and not any(
+    found = git_read(name, args)
+    if found and found[0] in GIT_MOVES and not any(
             lit in GIT_ELSEWHERE or (lit or "").startswith(("--work-tree=", "--git-dir=")) for lit in lits):
-        return pos[1:]
+        return [w for w in found[2] if w in pos]
     return []
 
 
@@ -2542,8 +2576,8 @@ class Added:
             if not got["pos"]:
                 named = got["input"] not in (None, "-", "/dev/stdin", "/dev/fd/0")
                 self.applied(inner, ("file", got["input"]) if named else self.handed(node, fed, given), got["strip"])
-        elif name == "git":
-            got = git_apply_reads(args)
+        else:
+            got = git_apply_reads(name, args)
             if got is None or not got["writes"]:
                 return
             inner = ctxs

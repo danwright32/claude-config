@@ -3494,8 +3494,8 @@ the shared reader has the folder and where the `cd` worked out puts it.
 **The library is read only when a call may need it, and a library that does not match is not
 asked (#5331).** As first built the gate read `lib/call-reading.py` on every Bash call. Python
 reads that source afresh each time, because the gate starts it with `-B` and nothing keeps
-cached bytecode fresh in the installed folder: measured through the whole gate with no cache, a
-call that holds nothing to read cost about 21 ms more than on main. So the library is now read
+cached bytecode fresh in the installed folder: measured through the whole gate with no cache on
+2026-12-18, a call that holds nothing to read cost about 21 ms more than on main. So the library is now read
 the first time a reading asks it for something, which only a call with a `find`, a name set, a
 typed diff or a script file does. What is left on a call with none of those, about 6 ms, is the
 gate's own reading being longer, which python parses on every call (18.6 ms on main, about 22 ms

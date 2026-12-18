@@ -571,6 +571,8 @@ REFUSED = [
      "TS=$(date +%%s); N=%s/payload/hooks; cp %s/a.txt \"$N/a.sh.$TS\"" % (DEV, ELSE)),
     ("g62", "a copy to a file whose name ends in the answer of a command, in a folder through a name",
      "N=%s/payload/hooks; cp %s/a.txt \"$N/a-$(date +%%s).sh\"" % (DEV, ELSE)),
+    ("g63", "a git remove of a pattern through a name, behind an option git takes with a value",
+     "N=%s/payload/hooks; git -c advice.rmHints=false rm \"$N\"/*.bak" % DEV),
     ("g54", "a sync into a folder through a name", "N=%s/payload/hooks; rsync -a %s/ \"$N/\"" % (DEV, ELSE)),
     ("g56", "an in place perl edit through a name", "N=%s/payload/hooks; perl -pi -e 's/a/b/' \"$N/x.sh\"" % DEV),
     # The braces of a find are filled in inside a shell string too.
@@ -646,6 +648,8 @@ ALLOWED = [
      "N=%s/payload/hooks; echo x > \"$(dirname \"$(dirname \"$N\")\")/tests/o.txt\"" % DEV),
     ("k53", "a move outside every checkout to a name a command takes from a name",
      "N=%s/payload/hooks; mv %s/a.txt \"%s/b-$(basename \"$N\")\"" % (DEV, ELSE, ELSE)),
+    ("k54", "a find that runs a git log whose search word is the name of a subcommand that writes",
+     "find payload/hooks -name x.sh -exec git log --oneline --grep rm -- {} \\;"),
     ("k39", "a redirect outside payload through a name set from another name", "W=%s; H=$W/tests; echo x > \"$H/a.txt\"" % DEV),
     ("k40", "a redirect outside every checkout through a name the call exports", "export N=%s; echo x > \"$N/a.txt\"" % ELSE),
     ("k41", "a shell script file that moves to its checkout and then writes outside payload by a plain name",
@@ -770,7 +774,7 @@ done < "$OUT"
 # A traceback partway leaves the checks before it counted, so the run is judged by how it ended
 # and how many checks it made, not by whether any passed. The rows that do not hang on the gate's
 # answer to a corpus row always run; the corpus adds two for each real write both let through.
-FIXED_CHECKS=353
+FIXED_CHECKS=355
 [ "$RAN" = "$((pass + fail))" ] || { fail=$((fail + 1)); echo "FAIL the checks did not all report (said ${RAN:-nothing})"; }
 [ "$PYRC" -eq 0 ] || { fail=$((fail + 1)); echo "FAIL the checks ended with exit $PYRC"; }
 [ "$pass" -gt 0 ] && [ "${RAN:-0}" -ge "$FIXED_CHECKS" ] || { fail=$((fail + 1)); echo "FAIL only ${RAN:-0} checks ran, fewer than the $FIXED_CHECKS every run makes"; }

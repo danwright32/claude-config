@@ -1472,8 +1472,8 @@ let through by the reading.
 The gate asks that file for the writes a call's words do not show (#5331). Each is handed to the
 gate as a word to judge beside what it reads itself, so this only adds refusals. The file is
 read only by a call that holds a `find`, a name set (`NAME=`), or a diff typed beside `patch` or
-`git apply`, or that runs a script file: python reads its source afresh each time (about 20 ms),
-and most calls hold none of those. A library that is missing, or that holds another reading of
+`git apply`, or that runs a script file: python reads its source afresh each time (about 20 ms,
+measured 2026-12-18), and most calls hold none of those. A library that is missing, or that holds another reading of
 these writes than the gate asks for (`WRITES_READING`, the same number in both files), is not
 asked: the gate answers as it did before #5331 and says so once to each session (a file named
 `library.said.` and the session, in the gate's state folder), until the library changes.
