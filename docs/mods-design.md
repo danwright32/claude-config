@@ -4975,6 +4975,20 @@ and the band question is removed rather than kept beside it (L29). Three defects
     shell changes itself (`$_`, `REPLY` and the like); and the path that gives matches the reader's.
     Anything else is judged as above. The gap left: a shell function from the profile, run by name,
     that sets the same variable, which no reader of the words can see.
+  - Since #5329, a second exception of the same kind: a word through the variable of a for loop
+    over plain words is judged where each of the loop's words lands, since `for n in 4172 4179; do
+    gh pr view $n; done` beside a read of a memory file was refused as a write that may reach it
+    (10 of the 45 read only commands the guard refused in the 30 days measured). The reader already
+    follows such a loop, but it reads a command once from start to end, so certain is again read by
+    the guard itself (`certainLoopPath`): the variable stands bare exactly once, in `for NAME in`,
+    and is read only whole; every word of the loop is plain text as typed, with no quote, space,
+    glob, substitution, `~` or `..`; the rest of the word is plain text too; the variable is not
+    set in the environment (a loop that never runs leaves the word to it) and is none the shell
+    changes itself; no `eval`, `source` or `.` runs text, nothing names `IFS`, no `printf -v` sets a
+    variable, and no builtin that sets the variable its word names (`read`, `export`, `unset` and
+    the like) is handed a name the shell works out as it runs (`read "$x"`); and the reader's path
+    is where the word lands with one of the loop's words in the variable's place. A word that lands
+    on lasting memory is asked about by that path, as before. The gap left is the one above.
   - **Chosen: when the command mentions no lasting memory anywhere, the write goes through.** Asking
     is the harmless side for one save, but this question would name no file, since there is none to
     name, and would come on Claude's routine writes (`>> "$LOG"`, `> "$tmp"`, `tee "$out"`) many

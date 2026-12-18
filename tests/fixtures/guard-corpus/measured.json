@@ -22,7 +22,7 @@
     },
     "memory": {
       "reads": 45,
-      "pass": 13
+      "pass": 23
     },
     "collision": {
       "reads": 0,

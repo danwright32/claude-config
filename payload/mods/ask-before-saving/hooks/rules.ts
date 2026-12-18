@@ -123,7 +123,8 @@ const unread = (f: { word: string; path?: string }) => !f.path || THROUGH.test(f
  * `F=<path>` included (#743), read from `read.text` where given: the command with the sentences
  * its python programs hold taken out (#940). One that mentions none goes through
  * (docs/mods-design.md). The one exception: a target through a variable the command itself fixed
- * for certain, at the path the reader gave (certainPath, #1241), is judged by that path alone.
+ * for certain, at the path the reader gave (certainPath, #1241), is judged by that path alone. So is
+ * a word through the variable of a for loop over plain words the command fixes (certainLoopPath).
  * A file handed to a script file as its argument (mod-kit's `runs`, #1592) is judged as a file the
  * words name, as an Edit of it is, since what the script does with it cannot be read before it runs;
  * one found only that way is put in `read.handed`, so the refusal says it is handed to a script.
@@ -166,8 +167,9 @@ export const lastingFiles = async (
     // A target through a variable that can hold no path, one only a fresh temporary file sets or
     // nothing sets at all, reaches no lasting memory, so what the command mentions is not read for it
     // (#830: an issue body written to `$(mktemp)` named a memory path). Nor does one through a
-    // variable the command fixed for certain, which lands where its path says (#1241, certainPath).
-    else if (unread(f) && !(f.path && certainPath(f.word, command, home) === f.path) && (await throughSettable(f.word, command, isSet)))
+    // variable the command fixed for certain, which lands where its path says (#1241, certainPath),
+    // nor one through the variable of a for loop whose words the command fixes (certainLoopPath).
+    else if (unread(f) && !(f.path && certainPath(f.word, command, home) === f.path) && !(f.path && (await certainLoopPath(f.word, f.path, command, home, isSet))) && (await throughSettable(f.word, command, isSet)))
       for (const m of (mentions ??= await mentioned(read.text ?? command, home, inCheckout, isSet))) add(m)
   }
   if (read.guessed) for (const m of out) if (!named.includes(m) && !read.guessed.includes(m)) read.guessed.push(m)
@@ -306,6 +308,64 @@ export const certainPath = (word: string, command: string, home: string): string
   const bare = command.match(new RegExp(`(^|[^$\\w{])${name}(?!\\w)`, 'gm')) ?? []
   if (bare.length !== 1 || command.split(`\${${name}`).length !== command.split(`\${${name}}`).length) return undefined
   return resolvePath(value + under, '/', home)
+}
+
+// A word of a for loop, and the text of a word around the loop's variable, as typed: characters the
+// shell neither splits, globs nor expands, with no part that climbs or stands still.
+const LOOP_TEXT = /^[\w.\/@%+,:=-]+$/
+const steady = (s: string) => LOOP_TEXT.test(s) && !s.includes('//') && !s.split('/').some(part => part === '..' || part === '.')
+const USES = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g
+// A changed IFS splits a word at characters no reading of the word expects; printf's -v names the
+// variable it sets joined to the flag, where no test for a bare name finds it; and a builtin that
+// sets the variable its word names may be handed a name the shell works out as it runs.
+const SPLITS_OR_SETS = /(?<![\w$])IFS(?!\w)|(?:^|[\s;&|(){}`])(?:printf\s+-\w*v|(?:export|declare|typeset|local|readonly|read|getopts|mapfile|readarray|unset|let)(?=\s)[^;&|\n]*[$`])/
+// The most readings several loop variables in one word may give before the word is left unread.
+const MAX_LOOP_READINGS = 4096
+
+/**
+ * The words of the one for loop over plain words that gives `name` its value, read from the
+ * command's own text; undefined where the text does not make them certain. Certain means the name
+ * stands bare exactly once in the command, in `for NAME in`, so nothing else assigns it, appends
+ * to it, reads into it, loops over it, counts with it or unsets it, and it is read only whole
+ * (`$n`, `${n}`); and every word of the loop is plain text as typed, the list ended by a `;` or a
+ * new line before `do`. A name straight after a dash, a dot, a slash or a backslash is the end of
+ * a flag, a file name or an escape (`-n`, `\n`) and names no variable.
+ */
+const loopWords = (name: string, command: string): string[] | undefined => {
+  const bare = command.match(new RegExp(`(?<![\\w$./\\\\{-])${name}(?!\\w)`, 'g')) ?? []
+  if (bare.length !== 1 || command.split(`\${${name}`).length !== command.split(`\${${name}}`).length) return undefined
+  const loop = new RegExp(`(?:^|[\\n;&|({]|\\bdo|\\bthen|\\belse)[ \\t]*for[ \\t]+${name}[ \\t]+in((?:[ \\t]+[^\\s;&|<>()"'\\x60\\\\$]+)+)[ \\t]*(?:;|\\n)[ \\t\\n]*do(?=[ \\t\\n])`).exec(command)
+  const words = loop?.[1]?.trim().split(/[ \t]+/)
+  return words?.length && words.every(steady) ? words : undefined
+}
+
+/**
+ * Whether a word through the variable of a for loop lands at `path` for certain (#5329: `for n in
+ * 4172 4179; do gh pr view $n; done` beside a read of a memory file was refused as a write that
+ * may reach it). The reader follows such a loop and gives the word once for each of the loop's
+ * words, but it reads the command from its start to its end once, so it cannot see a later
+ * statement change the variable before an outer loop comes round again, nor a loop that never
+ * runs leaving the word to the environment. So certain is read by the guard itself, as certainPath
+ * reads an assignment: every variable in the word is such a loop's (loopWords), is no variable the
+ * shell changes for itself, and is not set in the environment; the rest of the word is plain text;
+ * the command runs no text as shell code, names no IFS, sets no variable by printf and hands no
+ * builtin that sets a variable a name the shell works out (SPLITS_OR_SETS);
+ * and `path` is where the word lands with one of the loop's words in the variable's place. False
+ * whenever any of that does not hold, and the word is then judged as before.
+ */
+export const certainLoopPath = async (word: string, path: string, command: string, home: string, isSet: IsSet): Promise<boolean> => {
+  const names = [...new Set([...word.matchAll(USES)].map(m => (m[1] ?? m[2]) as string))]
+  if (!names.length || !steady(word.replace(USES, 'x')) || RUNS_TEXT.test(command) || SPLITS_OR_SETS.test(command)) return false
+  let readings = [word]
+  for (const name of names) {
+    if (SHELL_CHANGES.has(name) || (await isSet(name))) return false
+    const words = loopWords(name, command)
+    if (!words) return false
+    const use = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'g')
+    readings = readings.flatMap(r => words.map(v => r.replace(use, () => v)))
+    if (readings.length > MAX_LOOP_READINGS) return false
+  }
+  return readings.some(r => steady(r) && (r.startsWith('/') ? resolvePath(r, '/', home) === path : path.endsWith(`/${r}`)))
 }
 
 // A lasting memory file named in a script's or a patch's text: a path ending in one of the names,

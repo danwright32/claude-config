@@ -260,6 +260,86 @@ test('a write through a variable whose value the command cannot fix for certain 
   expect(await throughS(`S=${SP}; cp payload/LESSONS.md $S/../../../../../../..${'/Users'}/dan/.claude/CLAUDE.md`, `$S/../../../../../../..${'/Users'}/dan/.claude/CLAUDE.md`, `${'/Users'}/dan/.claude/CLAUDE.md`)).toEqual(['~/.claude/CLAUDE.md'])
 })
 
+// #5329: `for n in 4172 4179; do gh pr view $n; done; cat <a memory file>` was refused as a write
+// that may reach lasting memory, because a word through a variable is judged by everything the
+// command mentions. A for loop over plain words written out gives its variable those words and no
+// others while nothing else in the command names the variable, so such a word is judged where each
+// of them lands, read by the guard itself and matched against the reader's path, as #1241 is.
+const NOT_SET = async () => false
+const LOOP_DIR = `${'/Users'}/dan/Apps/slate`
+const looped = async (command: string, isSet: (name: string) => Promise<boolean> = NOT_SET) => {
+  const { inCheckout } = checkouts()
+  return lastingFiles(commandWrites(command, LOOP_DIR, HOME, '/bin/zsh'), HOME, inCheckout, command, isSet)
+}
+const READS_MEMORY = 'cat ~/.claude/CLAUDE.md | head -3'
+
+test('a word through the variable of a for loop over plain words is judged where each word lands', async () => {
+  const passed = [
+    `for n in 4172 4179 4176; do gh pr view $n --repo org/repo; done; ${READS_MEMORY}`,
+    `for n in 4172 4179; do gh pr view "$n" --repo org/repo; done; ${READS_MEMORY}`,
+    `for n in 4172 4179; do gh pr view \${n} --repo org/repo; done; ${READS_MEMORY}`,
+    `for n in 4172 4179\ndo\n  gh pr view $n --repo org/repo\ndone\n${READS_MEMORY}`,
+    `${READS_MEMORY}; for r in app web; do gh issue list -R org/$r --search "CLAUDE.md size" --limit 6; done`,
+    `for o in org1 org2; do for r in app web; do gh repo view $o/$r; done; done; ${READS_MEMORY}`,
+    // A flag or an escape that ends in the variable's letter names no variable.
+    `for n in 4172 4179; do gh pr view $n --jq '.body | split("\\n")'; done; sed -n 1,5p ~/.claude/CLAUDE.md`,
+    // A write through it that lands outside lasting memory is judged where it lands too.
+    `for f in a.txt b.txt; do cat ~/.claude/CLAUDE.md > /tmp/out/$f; done`,
+  ]
+  for (const command of passed) expect(`${command}: ${JSON.stringify(await looped(command))}`).toBe(`${command}: []`)
+})
+
+test('a word through a loop variable that lands on lasting memory is asked about by its path', async () => {
+  expect(await looped('for f in CLAUDE.md notes.txt; do gh gist create $f; done')).toEqual(['~/Apps/slate/CLAUDE.md'])
+  expect(await looped('for f in CLAUDE.md AGENTS.md; do echo x >> $f; done')).toEqual(['~/Apps/slate/CLAUDE.md', '~/Apps/slate/AGENTS.md'])
+  expect(await looped(`for d in ${HOME}/.claude ${LOOP_DIR}; do printf x >> $d/CLAUDE.md; done`)).toEqual(['~/.claude/CLAUDE.md', '~/Apps/slate/CLAUDE.md'])
+})
+
+test('a word through a loop variable whose words the command cannot fix for certain is still judged by everything it mentions', async () => {
+  // Each is a command whose word the reader follows through the loop, so only the guard's own
+  // reading stands between it and a judgement by that path alone.
+  const asked = [
+    // Set some other way after the word is read, which the next turn of an outer loop then meets.
+    `for n in 1 2; do gh pr view $n; n=${HOME}/.claude/CLAUDE.md; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; read n < f; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; n+=x; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; ((n++)); done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; printf -v n %s x; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; printf -vn %s x; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; : \${n:=x}; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; echo \${n%2}; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; typeset -n m=n; done; ${READS_MEMORY}`,
+    `for n in 1 2; do :; done; for n in 3 4; do gh pr view $n; done; ${READS_MEMORY}`,
+    // Set by a builtin handed a name it works out as it runs, which may be the loop's.
+    `for n in 1 2; do gh pr view $n; read "$V" < f; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; export "$V=${HOME}/.claude/CLAUDE.md"; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; unset $(cat names); done; ${READS_MEMORY}`,
+    // A word of the loop that climbs out of its folder.
+    `for n in a/../b; do gh pr view $n; done; ${READS_MEMORY}`,
+    // Text the shell runs may set anything, and a changed IFS splits a word where no reader expects.
+    `for n in 1 2; do gh pr view $n; eval "$X"; done; ${READS_MEMORY}`,
+    `for n in 1 2; do gh pr view $n; source env.sh; done; ${READS_MEMORY}`,
+    `for n in a/b c/d; do gh pr view $n; IFS=/; done; ${READS_MEMORY}`,
+    // A variable the shell changes for itself.
+    `for REPLY in 1 2; do gh pr view $REPLY; done; ${READS_MEMORY}`,
+  ]
+  for (const command of asked) expect(`${command}: ${(await looped(command)).length}`).not.toBe(`${command}: 0`)
+  // A word holding more than the loop's variable and plain text, whatever path a reader gives it.
+  const { inCheckout: checkout } = checkouts()
+  const plainLoop = `for n in 1 2; do gh pr view $n; done; ${READS_MEMORY}`
+  for (const word of ['$n$OTHER', '$n$(cat f)', '~/$n', '$n/../x', '$n/*', '${n:-1}', '$1'])
+    expect(`${word}: ${(await lastingFiles({ files: [], unnamed: [], runs: [{ script: 'gh', unknown: true as const, args: [{ word, path: `${LOOP_DIR}/1` }] }] }, HOME, checkout, plainLoop, NOT_SET)).length}`).not.toBe(`${word}: 0`)
+  // Set in the environment: a loop that never runs leaves the word holding that value.
+  const inEnvironment = `for n in 1 2; do gh pr view $n; done; ${READS_MEMORY}`
+  expect((await looped(inEnvironment, async name => name === 'n')).length).not.toBe(0)
+  // Whether it is set could not be asked: every variable is then taken as set.
+  const { inCheckout } = checkouts()
+  expect((await lastingFiles(commandWrites(inEnvironment, LOOP_DIR, HOME, '/bin/zsh'), HOME, inCheckout, inEnvironment)).length).not.toBe(0)
+  // The reader's path and the loop's own words disagree: the guard does not pick a side.
+  const elsewhere = { files: [], unnamed: [], runs: [{ script: 'gh', unknown: true as const, args: [{ word: '$n', path: `${LOOP_DIR}/9999` }] }] }
+  expect((await lastingFiles(elsewhere, HOME, inCheckout, inEnvironment, NOT_SET)).length).not.toBe(0)
+})
+
 // The route a target the words cannot name takes asks the disk about a temporary path it mentions,
 // as every other route does, and a disk that cannot answer fails the judgement: the hook then
 // refuses the write rather than let it through.
