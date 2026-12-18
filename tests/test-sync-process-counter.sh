@@ -8,6 +8,10 @@
 # Everything runs as a planted Mac: HOME is a throwaway inside WORK, launchctl a stub that keeps its
 # own table, and the heartbeat ages and the Mac's wake time are written in, never waited for. The
 # counter itself is never started here: its own suite is payload/hooks/test-process-counter.sh.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"

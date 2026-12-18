@@ -10,6 +10,9 @@
 #
 # The watcher here is a REAL process with a real command line, for the reason its sibling suite
 # gives: a stub would only confirm this suite's own assumption about what `ps` returns (L52).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

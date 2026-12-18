@@ -7,6 +7,9 @@
 #
 # The judge is the local `claude` CLI, stubbed here exactly as test-require-tests-before-push.sh
 # stubs it, so these drive the real hook as a subprocess with a JSON payload on stdin.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
