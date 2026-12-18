@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_session  # noqa: E402
 import verification as v  # noqa: E402
 from run_fixture import (  # noqa: E402
-    FAKE_SANDBOX, HELD_FIRST, NO_SANDBOX, RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS, RunFixture, git,
+    HELD_FIRST, NO_SANDBOX, RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS, RunFixture, git,
     live_members, make_pipe, running_from, stop_limit, wait_for_file, wait_gone, wait_group_empty,
     wait_not_running,
 )
@@ -48,7 +48,7 @@ class RunSessionTests(RunFixture):
         self.assertTrue(os.path.exists(os.path.join(rdir, "guides", "invoices.md")))
         self.assertTrue(os.path.exists(run_session.kept(rdir, "areas.json")))
         # While the supervisor has not begun to end its children, a later `stop` may recover the run
-        # by the numbers in the receipt, and the file beside the receipt says so.
+        # by the numbers in the run's record, and the file in the run's own folder says so.
         with open(run_session.kept(rdir, RECOVER_BY_RECEIPT)) as f:
             self.assertEqual(f.read(), RECOVER_BY_RECEIPT_SAYS)
 

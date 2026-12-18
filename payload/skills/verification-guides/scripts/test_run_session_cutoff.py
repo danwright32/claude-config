@@ -756,7 +756,7 @@ class CutOffTests(RunFixture):
         self.assertEqual(run_session.process_started(p.pid), started, "one process read twice gave two start times")
         self.assertIsNone(run_session.process_started(4194303))  # a pid no process can have
 
-    def test_a_stop_signals_nothing_for_a_run_with_no_such_file_beside_its_receipt(self):
+    def test_a_stop_signals_nothing_for_a_run_with_no_such_file_in_its_own_folder(self):
         # A run started by a version of the harness older than the file, whose supervisor was then
         # killed outright: serve is still running, and this `stop` cannot tell that from a supervisor
         # that ended its groups and left. It signals nothing and says so. The cost is named in the

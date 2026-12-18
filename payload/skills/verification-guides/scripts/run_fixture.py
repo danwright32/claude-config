@@ -211,8 +211,8 @@ else:
 # The sandbox the monitor would run its canaries and serve under, standing in where a test must not
 # depend on what this Mac's real one reports: it drops `-f <profile>` and runs the command as it is.
 FAKE_SANDBOX = '#!/bin/sh\nshift 2\nexec "$@"\n'
-# The file a supervisor keeps beside its receipt for as long as a later `stop` may recover the run
-# by the process group numbers in the receipt, and what it holds. Written out here, not read from
+# The file a supervisor keeps in the run's own folder for as long as a later `stop` may recover the
+# run by the process group numbers in the run's record, and what it holds. Written out here, not read from
 # run_session: the `stop` that reads it can be a later version than the supervisor that wrote it,
 # so the name and the words are a contract, and a test that borrowed them could not see one change.
 RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS = "recover-by-receipt", "held\n"
