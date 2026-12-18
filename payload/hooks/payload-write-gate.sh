@@ -87,6 +87,12 @@
 # one, and where it is missing or holds another reading than this gate asks for, the gate answers
 # as it did before it read these writes and says so once to each session (library_said).
 #
+# A folder change in front of a command does not move what the text of a script file names
+# (claude-config#5388). A quoted path in a script file that makes a link is placed in the folder
+# the file is run in, as a guess at what the script joins it to. Where the call changes folder
+# first and the name it runs is the same file from the folder the call starts in, the guess is
+# placed in the starting folder too, so this only ever adds a refusal (unmoved, start_guesses).
+#
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
 #
@@ -3923,6 +3929,21 @@ def script_links(text, base, bare):
     """The links a python, perl, ruby, node, php, deno or bun script makes, from its text: each quoted payload
     path it names, and each other quoted path by where it really is, when it calls anything that
     makes a link; and the words of an ln command it runs as a string."""
+    script_guesses(text, base, bare)
+    for m in re.finditer(LN_STRING, text):
+        # LN_STRING stops at the first quote mark of either kind. Stopped at one unlike the mark
+        # the string opened with, it is not read to its end, and its words are placed as written.
+        whole = text[m.start(1) - 1] == text[m.end() - 1]
+        place_link(m.group(1), base, True, whole and not CUT_BY_THE_SCRIPT.match(text, m.end()), whole)
+    # A symbolic link reads its target from its own folder (claude-config#3855). Only where that
+    # folder can be placed, as with every link read from a file: add_placed drops the rest. The
+    # target is text the link holds, so it is judged by where it is and never as a file written.
+    for w, folder in script_link_reads(text, base):
+        add_placed(w, folder, False)
+
+def script_guesses(text, base, bare):
+    """The quoted paths of a script that calls anything that makes a link, each placed in base. A
+    guess: the text does not say what the script joins such a word to, so base stands for it."""
     calls = LINK_CALLS + ((BARE_LINK,) if bare else ())
     if any(re.search(p, text) for p in calls):
         # A quoted path beside the call is one the script may write through only where some call
@@ -3944,16 +3965,6 @@ def script_links(text, base, bare):
                        "payload-write-gate.sh could not tell where all of them really are: it asks for at most %d." % MAYBE_MAX, base)
                 break
             add_maybe(m.group(1), base, written)
-    for m in re.finditer(LN_STRING, text):
-        # LN_STRING stops at the first quote mark of either kind. Stopped at one unlike the mark
-        # the string opened with, it is not read to its end, and its words are placed as written.
-        whole = text[m.start(1) - 1] == text[m.end() - 1]
-        place_link(m.group(1), base, True, whole and not CUT_BY_THE_SCRIPT.match(text, m.end()), whole)
-    # A symbolic link reads its target from its own folder (claude-config#3855). Only where that
-    # folder can be placed, as with every link read from a file: add_placed drops the rest. The
-    # target is text the link holds, so it is judged by where it is and never as a file written.
-    for w, folder in script_link_reads(text, base):
-        add_placed(w, folder, False)
 
 # A REDIRECTION IS NO WORD OF A LINK COMMAND (claude-config#3775). The shell takes every
 # redirection out of a command before the program is given its words, so one left among them is
@@ -4543,6 +4554,38 @@ def checks_only(text):
             return True
     return False
 
+# A FOLDER CHANGE IN FRONT DOES NOT MOVE WHAT THE TEXT OF A SCRIPT FILE NAMES (claude-config#5388).
+#
+# A quoted path beside a call that makes a link is a guess (script_guesses): the text does not say
+# what the script joins the word to, and the folder the file is run in stands for it. A cd in
+# front of the command moves that folder and nothing else: the file and its text are the same,
+# and what the script joins the word to is no better known. So where the call moves before it
+# runs a script file, and the name it runs is the same file from the folder the call starts in,
+# the guesses of that file are placed in the starting folder too. This only adds: every place
+# read before is still read, and a call that moves nowhere is read as it was. The texts are kept
+# here and placed after every other reading (FROM_START, below), so a call refused before is
+# refused for the destination it was refused for.
+#
+# WHAT STAYS JUDGED WHERE THE SHELL RUNS IT, each pinned in the suite as let through: a write
+# typed in the call after the cd, and a write whose whole place the text of the script says,
+# which land in the folder moved to; and a script file named by a relative path, where the cd
+# decides which file is run, so the call without the cd runs another file or none. That last one
+# is the same file and text as a run by its full path from the starting folder, and nothing here
+# tells the two calls are one: a gate that reads one call cannot.
+def unmoved(path, b):
+    """Whether the call moved to another folder than it started in before running the script
+    file named path in b, and that name is the same file from the starting folder."""
+    if not os.path.isabs(cwd) or b == cwd:
+        return False
+    there, why_there = file_found(path, b)
+    here, why_here = file_found(path, cwd)
+    return not why_there and not why_here and there == here
+
+FROM_START = []
+def start_guesses(text, bare):
+    if (text, bare) not in FROM_START:
+        FROM_START.append((text, bare))
+
 READING_NOW[0] = "script files"
 try:
     for script_cmd in ([cmd] if SCRIPT_CMD == cmd else [cmd, SCRIPT_CMD]):
@@ -4574,6 +4617,10 @@ try:
         # such a cd as typed, so a plain name written after it is placed here as well as where
         # the reader has it: the place the reader gives is still judged, so this only adds.
         cd_by = {}
+        # Whether the commands at a depth are those of a script file the call itself runs, which a
+        # folder change in front did not move (unmoved). A string such a file hands a shell is
+        # still its text; a script file it runs in turn is another file, read where it is run.
+        from_start = {}
         for at, (d, text, wrapper, why, depth) in enumerate(every):
             b = move(d, cwd) if d else cwd
             as_read = b
@@ -4608,6 +4655,8 @@ try:
                 shell_links(text, b)
                 shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth, at, set_by.get(depth))
                 script_links(text, b, bool(TICK_LANGUAGE.search(text)))
+                if from_start.get(depth):
+                    start_guesses(text, bool(TICK_LANGUAGE.search(text)))
             if wrapper or is_own:
                 # A test left open by one file covers no command of another.
                 open_past_quotes[0] = inside_test[0] = 0
@@ -4615,6 +4664,10 @@ try:
                 runner[depth + 1] = wrapper.rsplit("/", 1)[-1] if _sw.script_file(why) else ""
                 set_by[depth + 1] = None
                 cd_by.pop(depth + 1, None)
+                if _sw.script_file(why):
+                    from_start[depth + 1] = is_own and unmoved(_sw.script_file(why), b)
+                else:
+                    from_start[depth + 1] = bool(from_start.get(depth)) and not is_own
                 # A file a shell only checks (bash -n) runs none of its commands, so the names it
                 # sets place no write: it is read as it was before this gate worked those out.
                 if _sw.script_file(why) and not checks_only(text):
@@ -4673,6 +4726,8 @@ try:
                     if re.search(r"python", head or first):
                         for w in python_file_writes(body, full, b):
                             add_placed(w, b)
+                    if is_own and unmoved(path, b):
+                        start_guesses(body, bool(re.search(r"perl|ruby|php", head or first)))
                 else:
                     # A shell script larger than the shared reader takes: its link commands, as text. A
                     # redirection that holds an & (2>&1, >&, &>) is read to its end, never cut at the &,
@@ -4680,6 +4735,8 @@ try:
                     for m in re.finditer(r"(?:^|[\n;&|({])[ \t]*(ln|link)[ \t]+((?:[<>]&|&>|[^\n;&|])+)", body):
                         place_link(m.group(1) + " " + m.group(2), b, True)
                     script_links(body, b, False)
+                    if is_own and unmoved(path, b):
+                        start_guesses(body, False)
             if too_many:
                 break
         if unread:
@@ -4801,6 +4858,17 @@ for unread_text in WHOLE_UNREAD:
              + "\t" + (inside if inside.startswith("/") else ""))
         if t not in targets:
             targets.append(t)
+
+# The guesses of each script file a folder change in front did not move, placed in the folder the
+# call started in (claude-config#5388). Read last, so every reading above has named each
+# destination it named before this one adds its own.
+READING_NOW[0] = "script files at start"
+try:
+    for _text, _bare in FROM_START:
+        script_guesses(_text, cwd, _bare)
+except Exception:
+    untold("a command whose script files this gate could not read",
+           "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
 
 seen = []
 for t in targets:

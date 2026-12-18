@@ -1688,6 +1688,26 @@ pipeline and changes folder is followed one way, where bash and zsh differ. Goin
 anything follows the link's name: in `ln -s payload/hooks ../l5 2>/dev/null` the redirect is taken
 for the name.
 
+A folder change in front of a command does not move what the text of a script file names (#5388).
+A quoted path in a script file that makes a link is a guess: the text does not say what the script
+joins the word to, so the gate places it in the folder the file is run in. A `cd` in front of the
+same command moved that folder and nothing else, and a run refused where the session stood was
+let through behind it. Where a call changes folder before it runs a script file, and the name it
+runs is the same file from the folder the call starts in (a full path, most often), those guesses
+are now placed in the starting folder too, for a file an interpreter is given, a file run by its
+own name and each command of a shell script file. The refusal names this reading by a name of
+its own (`script files at start`), which the refusal log keeps. It only adds: every place read
+before is still read. A `pushd` in front was refused already, since the reading of script files
+does not move for one. Three things stay judged where the shell runs them, each pinned in the
+suite as let through: a write typed in the call after the `cd`; a write whose whole place the
+text of the script says, which lands in the folder moved to; and a script file named by a
+relative path, where the `cd` decides which file is run. That last one is how a suite is run from
+a builder's worktree (`cd <worktree> && bash payload/hooks/test-x.sh`), and it is also the same
+file and text as a run by its full path, so a refusal can still be stepped around by moving to
+the script's folder and naming it relatively: a gate that reads one call cannot tell the two
+calls are one. `hooks/test-payload-write-gate-folder-change.sh` holds the cases, on stand in
+files.
+
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
 folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
 payload`, typed outside every checkout, was judged where the session was and went through with no
