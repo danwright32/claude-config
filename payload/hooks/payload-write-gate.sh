@@ -85,7 +85,7 @@
 # through a name the script sets from its own path and a file a Python script opens to write.
 # lib/call-reading.py reads the call for the first three. It is read only by a call that may hold
 # one, and where it is missing or holds another reading than this gate asks for, the gate answers
-# as it did before it read these writes and says so once (library_said).
+# as it did before it read these writes and says so once to each session (library_said).
 #
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
@@ -359,15 +359,18 @@ STATE_DIR="${PAYLOAD_WRITE_STATE_DIR:-$HOME/.claude-payload-write-gate}"
 # SAID ONCE: the reading of a find, a typed diff, a name set in the call and a script file needs
 # lib/call-reading.py (claude-config#5331). Where that file is missing or holds another reading
 # than this gate asks for, the gate answers as it did before it read those writes. That is said
-# to the session the first time, and again only after the state changes: the record of what was
-# said is one line in library.said, dropped when the library answers again.
+# to each session the first time it asks, and again only after the state changes: the record of
+# what a session was told is one line in a file named for it, dropped when the library answers
+# that session again. A session that starts later has not heard it, so it is told as well.
+library_stamp(){ printf '%s/library.said.%s' "$STATE_DIR" "$(printf '%s' "${sid:-none}" | tr -c 'A-Za-z0-9_.-' '_')"; }
 library_said(){
-  local why="$1" stamp="$STATE_DIR/library.said" was="" text
+  local why="$1" stamp was="" text
+  stamp="$(library_stamp)"
   [ -r "$stamp" ] && IFS= read -r was < "$stamp"
   [ "$was" = "$why" ] && return 0
   mkdir -p "$STATE_DIR" 2>/dev/null
   printf '%s\n' "$why" > "$stamp" 2>/dev/null || true
-  text="claude-sync: the library of the payload write gate, hooks/lib/call-reading.py, is $why, so the gate is answering as it did before it read these writes (claude-config#5331): a find that deletes or runs a command, a diff typed beside patch or git apply, a write through a name set in the same call and a script file that writes under its own checkout are not refused before they run. The check after each call still reports what changed under payload. The installed hooks folder is only partly up to date: bring it up to date with ~/claude-config-sync/claude-sync pull. This is said once, until the library changes."
+  text="claude-sync: the library of the payload write gate, hooks/lib/call-reading.py, is $why, so the gate is answering as it did before it read these writes (claude-config#5331): a find that deletes or runs a command, a diff typed beside patch or git apply, a write through a name set in the same call and a shell script file that writes under its own checkout are not refused before they run. The check after each call still reports what changed under payload. The installed hooks folder is only partly up to date: bring it up to date with ~/claude-config-sync/claude-sync pull. This is said once to each session, until the library changes."
   printf '%s\n' "$text" >&2
   printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "%s"}}\n' "$text"
 }
@@ -1212,6 +1215,14 @@ PYTHON_MAY_WRITE = (
     r"|\b(?:os|shutil)\.(?:remove|unlink|rmdir|removedirs|rename|renames|replace|rmtree|move|copy\w*|truncate|makedirs|mkdir|symlink|link|system|popen|exec\w*|spawn\w*)\b"
     r"|\.(?:unlink|rename|replace|touch|mkdir|rmdir|symlink_to|hardlink_to|link_to)\("
     r"|\bsubprocess\b|\bfileinput\b|\bcompileall\b|\bpy_compile\b")
+def python_typed_writes(code):
+    """Whether Python code writes a file by the readings this gate gives an inline script typed
+    out (WRITE_CALLS, opens_to_write), which stand further down. Asked before they are defined
+    (a find that xargs runs, in the first reading), the code is taken to write."""
+    try:
+        return any(re.search(p, code) for p in WRITE_CALLS) or opens_to_write(code)
+    except NameError:
+        return True
 def find_hands(text, one):
     """Whether a command a find runs writes the file it is handed, read as this gate reads a
     command typed out. The file is FOUND in its text, or a value where a shell string names it.
@@ -1234,13 +1245,13 @@ def find_hands(text, one):
             return True
         if head in ("python", "python3", "perl", "ruby", "node"):
             # Code typed into the command is judged as it is typed outside a find: python by the
-            # calls that write (the crude reading), perl and ruby by -i below, and a module or
-            # node code by nothing. A script file is taken to write what it is handed, since
+            # calls that write (the pattern above and every reading of an inline script typed
+            # out), perl and ruby by -i below, and a module or node code by nothing. A script file is taken to write what it is handed, since
             # what it does with a word it is given cannot be read from the command.
             flags = [w for w in args if w.startswith("-")]
             if head.startswith("python"):
                 if "-c" in args:
-                    if re.search(PYTHON_MAY_WRITE, seg):
+                    if re.search(PYTHON_MAY_WRITE, seg) or python_typed_writes(seg):
                         return True
                 elif "-m" not in args:
                     return True
@@ -4474,8 +4485,13 @@ def checks_only(text):
     if head.rsplit("/", 1)[-1] not in ("bash", "sh", "zsh", "dash", "ksh"):
         return False
     for k, w in enumerate(args):
-        if not w.startswith("-"):
-            return k > 0 and args[k - 1] == "-o" and w == "noexec"
+        if k > 0 and args[k - 1] in ("-o", "+o", "-O", "+O"):
+            # The name of an option set by word, which is no file and no flag.
+            if args[k - 1] == "-o" and w == "noexec":
+                return True
+            continue
+        if not w.startswith(("-", "+")):
+            return False
         if re.match(r"-[A-Za-z]*n[A-Za-z]*\Z", w):
             return True
     return False
@@ -4697,7 +4713,9 @@ try:
             if top and top != b:
                 bases.append(top)
         if w["form"] == "set":
-            if w.get("redirect") or w.get("program") in MORE_PROGRAMS:
+            # loose: a word the library names by the plain rule for a command its table could
+            # not read (a pattern or braces beside the name, an edit in place, a git mv).
+            if w.get("redirect") or w.get("program") in MORE_PROGRAMS or w.get("loose"):
                 add(w["word"], b)
         elif w["form"] == "patch":
             for x in bases:
@@ -4768,9 +4786,9 @@ print("\n".join(seen))
     case "$read_out" in *$'\n'*) targets="${read_out#*$'\n'}" ;; *) targets="" ;; esac
     # The last thing that line says is how the reading found lib/call-reading.py when it asked
     # for it: nothing where it never asked, ok, or why it could not be asked. An answer given
-    # without it is said once, and the record of that is dropped when the library answers again.
+    # without it is said once to each session, and that record is dropped when the library answers again.
     case "$GATE_ORIGINS" in
-      *'"library": "ok"}') [ -e "$STATE_DIR/library.said" ] && rm -f "$STATE_DIR/library.said" ;;
+      *'"library": "ok"}') library_was="$(library_stamp)"; [ -e "$library_was" ] && rm -f "$library_was" ;;
       *'"library": ""}') ;;
       *'"library": "'*) library_why="${GATE_ORIGINS##*\"library\": \"}"; library_said "${library_why%%\"*}" ;;
     esac

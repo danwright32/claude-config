@@ -1482,31 +1482,36 @@ ARITH = re.compile(r"\$\(\((.*?)\)\)|\$\[(.*?)\]", re.S)
 ANY = "*any*"
 
 
-def expansion_sets(raw):
+def expansion_sets(raw, lenient=False):
     """The names an expansion in this text sets. An arithmetic expansion that may assign leaves
     the call unread, since which name it sets is not read here."""
     for m in ARITH.finditer(raw):
         body = m.group(1) if m.group(1) is not None else m.group(2)
-        if re.search(r"(?<![=!<>])=(?!=)|\+\+|--", body):
+        if re.search(r"(?<![=!<>])=(?!=)|\+\+|--", body) and not lenient:
             raise Unread("an arithmetic expansion that may set a variable")
     return EXPANSION_SET.findall(raw)
 
 
-def sets_of(node, nested):
+def sets_of(node, nested, lenient=False):
     """[(name, how)] for the names this command sets: how is "bare" for an assignment standing
     alone at the top of the call, "prefix" for one set only for the command it stands before,
     "cmd" for a command that sets it (export, read, printf -v, set --, ${N:=x}), and "other"
-    elsewhere. A danger name set any of these ways leaves the call unread."""
+    elsewhere. A danger name set any of these ways leaves the call unread. lenient: nothing
+    leaves the call unread. A name set in a way this cannot read is counted where its name can
+    be told and left out where it cannot, for a reader that only adds what it can prove."""
+    def risky(name):
+        return not lenient and danger(name)
+
     raws = [w.raw for w in list(node.assigns) + list(node.words)]
     raws += [r.target.raw for r in node.redirs if r.target is not None]
     raws += [r.heredoc.body for r in node.redirs if r.heredoc is not None and not r.heredoc.quoted]
-    by_expansion = [name for raw in raws for name in expansion_sets(raw)]
+    by_expansion = [name for raw in raws for name in expansion_sets(raw, lenient)]
     for name in by_expansion:
-        if danger(name):
+        if risky(name):
             raise Unread("sets %s, which changes what later commands do" % name)
     out = [(name, "other" if nested or node.kind != "simple" else "cmd") for name in by_expansion]
     if node.kind == "for":
-        if danger(node.var):
+        if risky(node.var):
             raise Unread("a for loop sets %s, which changes what later commands do" % node.var)
         return out + [(node.var, "other")]
     if node.kind != "simple":
@@ -1516,7 +1521,7 @@ def sets_of(node, nested):
         if node.words:
             out.append((name, "prefix"))
             continue
-        if danger(name):
+        if risky(name):
             raise Unread("sets %s, which changes what later commands do" % name)
         out.append((name, "other" if nested else "bare"))
     words = list(node.words)
@@ -1526,12 +1531,17 @@ def sets_of(node, nested):
         return out
     prog, args = words[0].literal.rpartition("/")[2], words[1:]
     named = []
-    if prog in ("eval", "source", "."):
+    if prog in ("eval", "source", ".") and not lenient:
         out.append((ANY, "other"))
     if prog in SETTERS:
         for w in args:
             if w.literal is None:
-                raise Unread("%s sets a name only the shell can work out" % prog)
+                if not lenient:
+                    raise Unread("%s sets a name only the shell can work out" % prog)
+                m = ASSIGNMENT.match(w.raw)
+                if m:
+                    named.append(m.group(1))
+                continue
             m = ASSIGNMENT.match(w.literal)
             if m:
                 named.append(m.group(1))
@@ -1539,10 +1549,12 @@ def sets_of(node, nested):
                 named.append(w.literal)
     elif prog in ("printf", "print") and args:
         first = args[0].literal
-        if first is None and prog == "printf":
+        if first is None and prog == "printf" and not lenient:
             raise Unread("printf whose first word only the shell can work out, which may be -v")
         if first == "-v":
             if len(args) < 2 or args[1].literal is None:
+                if lenient:
+                    return out
                 raise Unread("%s -v into a name only the shell can work out" % prog)
             named.append(args[1].literal)
         elif first is not None and first.startswith("-v"):
@@ -1551,7 +1563,7 @@ def sets_of(node, nested):
                                                    for w in args)):
         named += POSITIONAL
     for name in named:
-        if danger(name):
+        if risky(name):
             raise Unread("sets %s, which changes what later commands do" % name)
     return out + [(name, "cmd" if not nested else "other") for name in named]
 
@@ -1559,8 +1571,8 @@ def sets_of(node, nested):
 class Analysis:
     """With expand False, every word stays as typed, the settings carried beside it: the calls
     today's gate would be asked with the rest of the call taken away."""
-    def __init__(self, call, expand=True):
-        self.call, self.expand, self.expanded = call, expand, False
+    def __init__(self, call, expand=True, lenient=False):
+        self.call, self.expand, self.expanded, self.lenient = call, expand, False, lenient
         self.heredocs = getattr(call, "heredocs", [])
         self.log = []
         # Every name the call sets, how many times, and which top level pipelines set one as a
@@ -1569,7 +1581,7 @@ class Analysis:
         for andor, _ in call.items:
             for p in andor.items:
                 found = []
-                walk(p, False, lambda node, nested: found.extend(sets_of(node, nested)))
+                walk(p, False, lambda node, nested: found.extend(sets_of(node, nested, lenient)))
                 for name, how in found:
                     self.counts[name] = self.counts.get(name, 0) + 1
                 if any(how in ("bare", "cmd") for _, how in found):
@@ -1987,12 +1999,14 @@ def ran_writes(ran, asks=None):
         # A shell string is handed what find found as $1 and the rest. It writes nothing where
         # every command in it is one the table proves reads or prints; any other is the
         # caller's to judge, as it judges a command string.
-        inner = pieces(ran[2].literal)
+        # find fills in braces inside the string as well, so they are the file there too.
+        string = ran[2].literal.replace("{}", FOUND)
+        inner = pieces(string)
         if inner["class"] == "whole" and not inner["calls"]:
             return [], False
         if inner["class"] == "unread" or asks is None:
             return [], True
-        return [], bool(asks(ran[2].literal, False))
+        return [], bool(asks(string, False))
     # The braces may be written with backslashes or in quotes, which the shell takes off.
     text = " ".join(shlex.quote(w.literal.replace("{}", FOUND)) if w.literal is not None and "{}" in w.literal
                     else w.raw.replace("{}", FOUND) for w in ran)
@@ -2039,7 +2053,8 @@ def find_writes(args, asks=None):
             # The shell takes quotes and backslashes off the braces, so find sees the same two
             # words however they are typed. A word read at its spaces keeps them as typed.
             while j < len(args) and args[j].literal != ";" and not (
-                    args[j].literal == "+" and (args[j - 1].raw == "{}" or args[j - 1].literal == "{}")):
+                    args[j].literal == "+" and "{}" in (
+                        args[j - 1].literal, re.sub(r"[\"'\\]", "", args[j - 1].raw))):
                 j += 1
             if any(w.literal == CUT for w in args[i + 1:j]):
                 # A cut inside a quoted word of this command: the whole command is read elsewhere.
@@ -2261,13 +2276,96 @@ def git_apply_reads(args):
     return got
 
 
+SAFE_VALUE = re.compile(r"[A-Za-z0-9_./@%+,:=-]+\Z")
+# Programs whose every word is a place they write, and those that write their last word alone,
+# by the plain rule the gate has for the same command typed out.
+LOOSE_ALL = ("rm", "rmdir", "unlink", "touch", "mkdir", "tee", "truncate", "mv", "ln", "link")
+LOOSE_LAST = ("cp", "install", "rsync", "ditto", "scp")
+GIT_MOVES = ("checkout", "restore", "rm", "mv")
+GIT_ELSEWHERE = ("-C", "--work-tree", "--git-dir")
+
+
+def partly(raw, values):
+    """A word with each name in values written out and its quotes taken off, for a word the
+    shell alone can finish (a pattern, braces, another value beside the name): the part of it
+    that is known says which folder it lands in. None where it holds no such name, or holds one
+    in a form that changes its value, or hands one to a command: what that command answers is
+    the path, and the name says nothing of where it lands."""
+    out, i, n, quote, changed, depth, tick = [], 0, len(raw), "", False, 0, False
+    while i < n:
+        ch = raw[i]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+            else:
+                out.append(ch)
+            i += 1
+        elif ch == "$" and raw[i + 1:i + 2] == "(":
+            depth += 1
+            out.append("$(")
+            i += 2
+        elif ch in "()" and depth:
+            depth += 1 if ch == "(" else -1
+            out.append(ch)
+            i += 1
+        elif ch == "`":
+            tick = not tick
+            out.append(ch)
+            i += 1
+        elif ch == "$":
+            m = VAR_PLAIN.match(raw, i)
+            name = m and (m.group(1) or m.group(2))
+            if name in values:
+                if depth or tick:
+                    return None
+                if raw[m.end():m.end() + 1] in (":", "[") or not SAFE_VALUE.match(values[name]):
+                    return None
+                out.append(values[name])
+                changed = True
+                i = m.end()
+            else:
+                out.append(ch)
+                i += 1
+        elif ch == "\\" and i + 1 < n and quote != "'":
+            out.append(raw[i + 1])
+            i += 2
+        elif ch in "\"'" and (not quote or quote == ch):
+            quote = "" if quote else ch
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out) if changed and not quote else None
+
+
+def loose_writes(name, args):
+    """The words a command the table could not read writes, by the plain rule: every word of a
+    program that writes its words, the last word of a copy, the words of an edit in place, and
+    the words of a git command that moves or removes its paths in the folder it runs in."""
+    lits = [w.literal for w in args]
+    pos = [w for w in args if not (w.literal if w.literal is not None else w.raw).startswith("-")]
+    if name in LOOSE_LAST:
+        at = [k for k, lit in enumerate(lits) if lit in ("-t", "--target-directory")]
+        return args[at[0] + 1:at[0] + 2] if at else pos[-1:]
+    if name in LOOSE_ALL:
+        return pos
+    if name in ("sed", "perl", "ruby") and any(lit is not None and re.match(r"-[A-Za-z]*i", lit) for lit in lits):
+        return pos
+    if name == "git" and pos and pos[0].literal in GIT_MOVES and not any(
+            lit in GIT_ELSEWHERE or (lit or "").startswith(("--work-tree=", "--git-dir=")) for lit in lits):
+        return pos[1:]
+    return []
+
+
 class Added:
     """The walk behind added_writes. ctxs is every way the shell may have moved before a command:
     (the cd words in order, whether a value was written out in one of them)."""
     LIMIT = 8
 
     def __init__(self, call, asks=None):
-        self.a = Analysis(call)
+        # Lenient: a name set in a way this cannot read is unknown by itself, and the names
+        # beside it are still read, since this walk only adds writes it can prove.
+        self.a = Analysis(call, lenient=True)
         self.asks = asks
         self.out, self.copied = [], {}
 
@@ -2380,7 +2478,11 @@ class Added:
                 continue
             t = self.a.resolved(r.target)
             if t.literal != "/dev/null" and not (r.op == ">&" and re.fullmatch(r"\d+|-", t.raw)):
-                self.through(ctxs, t.raw, t is not r.target, redirect=True)
+                part = partly(t.raw, self.a.values) if t is r.target else None
+                if part is not None:
+                    self.through(ctxs, shlex.quote(part), True, redirect=True)
+                else:
+                    self.through(ctxs, t.raw, t is not r.target, redirect=True)
         return after
 
     def simple(self, node, ctxs, fed, given=None):
@@ -2394,10 +2496,19 @@ class Added:
         if name is None:
             return
         out_of = set(r.raw for w, r in zip(node.words, words) if r is not w)
+        read = name in TABLE
         try:
             roles = TABLE[name](args).roles if name in TABLE and name != "find" else []
-        except Unknown:
-            roles = []
+        except (Unknown, Unread):
+            roles, read = [], False
+        if not read:
+            # A command the table could not read (a word with a pattern, braces or a value
+            # beside the name, an option it does not know, a program it does not hold): each
+            # word it writes by the plain rule, where a name was written out in it.
+            for w in loose_writes(name, args):
+                part = partly(w.raw, self.a.values) if w.raw not in out_of else None
+                if w.raw in out_of or part is not None:
+                    self.through(ctxs, w.raw if part is None else shlex.quote(part), True, program=name, loose=True)
         if name == "find":
             roles = [(w, WRITE) for w in find_writes(args, self.asks)]
         typed = dict((r.raw, w.raw) for w, r in zip(node.words, words))

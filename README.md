@@ -1475,27 +1475,37 @@ read only by a call that holds a `find`, a name set (`NAME=`), or a diff typed b
 `git apply`, or that runs a script file: python reads its source afresh each time (about 20 ms),
 and most calls hold none of those. A library that is missing, or that holds another reading of
 these writes than the gate asks for (`WRITES_READING`, the same number in both files), is not
-asked: the gate answers as it did before #5331 and says so to the session once
-(`library.said` in the gate's state folder), until the library changes.
+asked: the gate answers as it did before #5331 and says so once to each session (a file named
+`library.said.` and the session, in the gate's state folder), until the library changes.
 
 - `find`: with `-delete`, or running a command (`-exec`, `-execdir`, `-ok`, `-okdir`) that
   writes the file it is handed, it is judged as a remove of each folder it searches. The command
   it runs is read as the gate reads it typed out: `rm`, `mv`, `git rm`, an in place `sed`, a
-  redirection to the file, a shell string holding one of those, Python code typed after `-c`
-  that opens, removes, moves or copies a file, or a shell or a script file handed the file. A
+  redirection to the file, a shell string holding one of those (on the file handed to it as
+  `$1`, or on braces inside the string, which `find` fills in too), Python code typed after `-c`
+  that writes by any reading the gate gives an inline script typed out, or a script file handed
+  the file. A
   command that only reads (`grep`, `cmp`, `wc`, `perl -ne`, Python code that only reads, a copy
   out to another folder) or a program the gate takes for no writer adds nothing. Every action is
-  read, whatever ends the command before it (`;`, or `+` after braces typed bare, in quotes or
-  with backslashes). A folder written under a variable is judged where the call's own setting of it puts
+  read, whatever ends the command before it (`;`, or `+` after braces typed bare, in quotes,
+  with backslashes or beside empty quotes). A folder written under a variable is judged where the call's own setting of it puts
   it, and as typed (as `rm` of it is) where the call does not set it. A `find` that searches a
   folder above a config folder is judged by the folder it names, as `rm -r` of that folder is,
   so it is let through.
 - A write through a variable the call sets once, at the top, to a plain value
   (`N=<checkout>/payload/hooks; echo x > "$N/a.sh"`) is judged with the value written out. So is
   one set by `export`, `declare`, `typeset`, `readonly` or `local`, and one made of names set
-  before it (`W=<checkout>; H=$W/payload/hooks`). Only
-  what the gate reads as a write when typed: a redirection, the words of `cp`, `mv`, `rm`,
-  `touch`, `tee` and the like, an in place `sed`, `dd`, and a `find` that writes.
+  before it (`W=<checkout>; H=$W/payload/hooks`). A name set in a way that cannot be read (a
+  value a command works out, `PATH`, a file read with `source`) is unknown by itself, and the
+  names beside it are still read. Only what the gate reads as a write when typed: a redirection,
+  the words of `cp`, `mv`, `rm`, `touch`, `tee` and the like, an in place `sed`, `dd`, and a
+  `find` that writes. A word the shell alone can finish (a pattern, braces, another value beside
+  the name: `"$N"/*.bak`, `"$N/x.sh"{,.bak}`, `"$N/a.$TS"`) is judged with the name written out
+  and the rest as typed, by the plain rule: every word of `rm`, `mv`, `ln`, `touch`, `mkdir`,
+  `tee`, the last word of `cp`, `install`, `rsync`, the words of an in place `sed`, `perl` or
+  `ruby`, and the paths of `git checkout`, `restore`, `rm` and `mv`. A word that hands the name
+  to a command (`"$(dirname "$N")/out.txt"`) is left as typed, since what the command answers is
+  the path.
 - `patch` and `git apply`: the files named by a diff the call itself holds (a heredoc, a here
   string, a heredoc on the group the command is in or handed on by `cat`, a file the same call
   copies from a heredoc). A diff in a file already on disk, or from any other pipe, is still left
@@ -1508,7 +1518,7 @@ asked: the gate answers as it did before #5331 and says so to the session once
   sets puts it (`W=<checkout>; cd "$W" && bash tests/w.sh`), and the call is still read as typed
   too, so a script file after such a `cd` with a payload path beside it is refused as it was
   before #5331. A shell that only checks a file
-  (`bash -n`, `-n` among other flags, `-o noexec`) runs none of its commands, so the names the
+  (`bash -n`, `-n` among other flags or after `-O extglob`, `-o noexec`) runs none of its commands, so the names the
   file sets place no write, and it is read as it was before #5331.
 - A Python script file the command runs: a file it opens to write, or writes, removes or copies
   to through `os`, `shutil` or a path object, where the place is made of the script's own path

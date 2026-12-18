@@ -3453,10 +3453,11 @@ Four choices, each made to keep a write outside a config folder from being refus
   it is unknown: a count over the Bash calls on record found `find` running `cmp`, `cp` out of
   the folder and a compare in a shell string refused by a first draft that took every command it
   could not prove harmless for a writer. So code typed into the command is read as it is typed
-  elsewhere (Python after `-c` by the calls that write, `perl` and `ruby` by `-i`), and a copy
-  writes its last word alone. One thing is judged more strictly than typed: a shell or a script
-  file handed the file is taken to write it, since what a script does with a word it is given
-  cannot be read from the command. A command whose last word was cut in the middle (a
+  elsewhere (Python after `-c` by every reading the gate gives an inline script typed out,
+  `perl` and `ruby` by `-i`), and a copy writes its last word alone. A shell string is read, with
+  the file standing where `$1` or braces put it. One thing is judged more strictly than typed: a
+  script file handed the file is taken to write it, since what a script does with a word it is
+  given cannot be read from the command. A command whose last word was cut in the middle (a
   search pattern that holds `find . -exec echo\|` is cut at the bar by the reading of lines) is
   left out for the same reason: the same count found that search refused in a payload folder.
 
@@ -3465,14 +3466,28 @@ a config folder, `git am`, a diff fed by `echo` or `printf` through a pipe, a pr
 script file runs that writes by its own arguments (#3775), `patch` or `git apply` inside a
 script file, a name set after `&&`, set twice or from `$PWD`, a script file named through a
 variable, and a script file the same call makes or replaces before it runs it (the gate reads
-the file as it is on disk before the call).
+the file as it is on disk before the call). A call the library cannot read at all (a function,
+a `case`, a `select`) gets none of the name and typed diff readings.
+
+A name the reading cannot work out makes that name unknown and nothing else. The library's
+reading for the gate's other uses gives up on the whole call where a declaring word holds a
+value a command works out, where `PATH` or its like is set, or where a file is read with
+`source`, because there a wrong value would change what the gate is asked. The reading of added
+writes only adds, so it reads on: `export PATH="...:$PATH"` in front of the work is an ordinary
+way for a call to start, and it left `N=<checkout>/payload/hooks; rm -f "$N/x.sh"` after it
+unread. A file read with `source` may set the name again, and the value the call itself wrote
+is still the one judged. In the same way one word the table cannot read (a pattern or braces
+beside the name) no longer drops the command: each word it writes by the gate's plain rule is
+judged with the name written out and the rest as typed. A word that hands the name to a command
+(`"$(dirname "$N")/out.txt"`) is not: what the command answers is the path, the gate lets the same
+word through typed out, and writing the name out inside it refused a write outside payload.
 
 Each new reading of a script file stands beside the old one, never in its place. A `cd` through
 a name the call sets is written out so the script after it can be found, and the call is read as
 typed as well: the gate as it was could not place such a script and refused the call where it
 names a payload path besides (`W=<checkout>; cd "$W" && bash tests/a.sh payload/hooks/x.sh`), and
 that answer is kept, though the script can now be read. A count over the Bash calls on record
-found 10 such calls in 162,246. Letting them through is a refusal lifted, which is Dan's choice
+found 10 such calls in 162,346. Letting them through is a refusal lifted, which is Dan's choice
 and not made here. A plain name a script writes after its own `cd` is likewise placed both where
 the shared reader has the folder and where the `cd` worked out puts it.
 
@@ -3492,7 +3507,8 @@ A gate with no library beside it, or an older one, used to refuse as untold ever
 names a payload path and sets a name, reads included (`LC_ALL=C sort payload/hooks/x.sh`). A
 sync can leave exactly that state, a newer gate beside an older lib folder. So the two files
 carry one number (`WRITES_READING`), and where they differ or the library is missing the gate
-answers as it did before it read these writes, and tells the session once. Failing closed there
+answers as it did before it read these writes, and tells each session once (the record is a
+file named for the session, so one that starts after another was told still hears it). Failing closed there
 refused reads without stopping any write the gate had ever stopped. Where the library is in
 place and its reading fails on one call, that call is still refused as untold.
 
