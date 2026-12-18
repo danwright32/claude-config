@@ -351,6 +351,262 @@ check "#5387 inside as_typed() the walk is not the one kept outside it" "${typed
 
 echo
 
+echo "slack drafts walk once: each reading the gate keeps within a judgement is a fresh reading's (#5387)"
+# The gate keeps a word's value, the folders a text's sys.path changes add, whether a command's first
+# word is worked out, a Python text's bindings, the words after an unknown program and a text's zsh
+# forms, each for the rest of one judgement. Each row asks a kept reading under a changed input, or a
+# second text after a first, and compares it with a fresh one; the skips in front of sh_value and
+# sh_binds are compared with asking without them. One row per line: its label, a tab, then ok or
+# what went wrong.
+IFS= read -r -d '' memo_prog <<'PY' || true
+import importlib.util, random, re, sys
+sys.dont_write_bytecode = True
+GATE = sys.argv[1]
+spec = importlib.util.spec_from_file_location("gate", GATE)
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+sw = gate.load_reader()
+
+
+def judge():
+    return gate.Judge(sw)
+
+
+def row(label, fn):
+    try:
+        got = fn()
+    except Exception as e:
+        got = "raised %s: %s" % (type(e).__name__, str(e)[:200])
+    print("%s\t%s" % (label, got))
+
+
+# (1) sh_value: a kept value is used again only while each variable it read still holds what it did.
+def value_recheck():
+    names = {"X": "one"}
+    j = judge()
+    j.sh_source_var = lambda name: names.get(name)
+    j.sh_cwd = lambda d: "/tmp"
+    first = j.sh_value('"$X"/a', "/tmp")
+    if not j.value_memo:
+        return "nothing was kept, so this holds nothing"
+    names["X"] = "two"
+    second = j.sh_value('"$X"/a', "/tmp")
+    if (first, second) != ("one/a", "two/a"):
+        return "gave %r then %r, where X was one then two" % (first, second)
+    return "ok"
+
+
+# (1) A word SH_VALUE_SPECIAL does not match is skipped, so its value must be the word itself: what
+# sh_value works out for it with the skip taken away.
+def plain_words():
+    j = judge()
+    j.sh_cwd = lambda d: "/tmp"
+    special, everything = gate.SH_VALUE_SPECIAL, re.compile("")
+    rnd = random.Random(5387)
+    alphabet = "aZ09_-./=:@%+,!#^" + "$`\\\"' \t*?[]{}~();&|<>" + "\u00e9"
+    words = ["~", "~/x", "a\\b", "a~", "x=~", "-", "."] + [
+        "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 6))) for _ in range(20000)]
+    plain = [w for w in words if not special.search(w)]
+    if len(plain) < 1000:
+        return "only %d plain words were made, so this holds little" % len(plain)
+    gate.SH_VALUE_SPECIAL = everything
+    try:
+        wrong = [(w, j.sh_value(w, "/tmp")) for w in plain]
+    finally:
+        gate.SH_VALUE_SPECIAL = special
+    wrong = [(w, v) for w, v in wrong if v != w]
+    return "ok" if not wrong else "%d plain words are not their own value, as %r" % (len(wrong), wrong[:3])
+
+
+# (2) py_inserts: the same text asked under another environment, folder or argv is read afresh, and
+# code with no sys.path change adds nothing, as the reading without that shortcut gives.
+INSERTS = "import os, sys\nsys.path.insert(0, os.environ['LIB'])\nsys.path.append(sys.argv[1])\nsys.path.append('rel')\n"
+
+
+def inserts_of(j, cmd):
+    j.py_cmd = dict(cmd)
+    got = ([], [])
+    j.py_inserts(INSERTS, "/w/x.py", got)
+    return got
+
+
+def inserts_fresh():
+    base = {"path": [], "cwd": "/w1", "interp": None, "argv": ["x.py", "/arg1"], "env": {"LIB": "/env1"}}
+    changed = [base, dict(base, env={"LIB": "/env2"}), dict(base, cwd="/w2"), dict(base, argv=["x.py", "/arg2"]), base]
+    j = judge()
+    wrong = []
+    for cmd in changed:
+        got, want = inserts_of(j, cmd), inserts_of(judge(), cmd)
+        if got != want:
+            wrong.append("%r gave %r, where a fresh reading gives %r" % (
+                {k: cmd[k] for k in ("cwd", "argv", "env")}, got, want))
+    if len({repr(inserts_of(judge(), c)) for c in changed}) < 4:
+        return "the readings do not differ by environment, folder and argv, so this holds nothing"
+    return "ok" if not wrong else "; ".join(wrong)
+
+
+NO_CHANGE = ["x = 1\n", "import os\np = os.path.join('a', 'b')\n", "import sys\nprint(sys.path)\n"]
+CHANGE = ["import sys\nsys.path.insert(0, '/a')\n", "import sys\nsys.path.append('/b')\n",
+          "import sys\nsys.path.extend(['/c', '/d'])\n", "import site\nsite.addsitedir('/e')\n",
+          "from site import addsitedir\naddsitedir('/f')\n", "import sys\np = '/g'\nsys.path.insert(0, p)\n"]
+
+
+def inserts_shortcut():
+    cmd = {"path": [], "cwd": "/w1", "interp": None}
+    short = {}
+    for t in NO_CHANGE + CHANGE:
+        j = judge()
+        j.py_cmd = dict(cmd)
+        short[t] = j.py_inserts_read(t, "/w/x.py")
+    real = gate.py_read
+    gate.py_read = lambda text, name, work: True if name == "changes sys.path" else real(text, name, work)
+    try:
+        full = {}
+        for t in NO_CHANGE + CHANGE:
+            j = judge()
+            j.py_cmd = dict(cmd)
+            full[t] = j.py_inserts_read(t, "/w/x.py")
+    finally:
+        gate.py_read = real
+    if any(not full[t] for t in CHANGE):
+        return "the full reading adds nothing for %r, so this holds nothing" % [t for t in CHANGE if not full[t]]
+    wrong = [t for t in NO_CHANGE + CHANGE if short[t] != full[t]]
+    if wrong:
+        return "with the shortcut %r gave %r, without it %r" % (wrong[0], short[wrong[0]], full[wrong[0]])
+    return "ok" if all(short[t] == () for t in NO_CHANGE) else "code with no sys.path change added a folder"
+
+
+# (3) sh_placed: each command's first word is checked for that command.
+PLACED = ["echo $X", "bash $X", "$CMD --flag", "printf %s $X", "python3 $X", "echo $X"]
+
+
+def placed():
+    names = {"X": "/t/run.sh", "CMD": "/t/tool"}
+    def one(j, c):
+        j.sh_source_var = lambda name: names.get(name)
+        j.sh_cwd = lambda d: "/tmp"
+        return j.sh_placed(c, "/tmp")
+    want = [one(judge(), c) for c in PLACED]
+    if all(w is None for w in want) or all(w is not None for w in want):
+        return "a fresh reading places %r alike, so this holds nothing" % want
+    wrong = []
+    for order in (PLACED, PLACED[::-1]):
+        j = judge()
+        for c in order:
+            got, w = one(j, c), want[PLACED.index(c)]
+            if got != w:
+                wrong.append("%r gave %r after the others, where a fresh reading gives %r" % (c, got, w))
+    return "ok" if not wrong else wrong[0]
+
+
+# (4) The prefilter in front of sh_binds (a name the text does not hold is skipped) agrees with
+# asking sh_binds of every name.
+def binds_prefilter():
+    rnd = random.Random(4868)
+    parts = ["X=1", "read", "read -r Y", "for Z in a b; do :; done", "local W", "unset V", "echo $X",
+             "((U++))", "export T", "declare -a S", "mapfile", "readarray A", "getopts ab OPT", "printf -v P x",
+             "echo REPLY", "XX+=1", "case $Q in a) ;; esac", "[[ -v R ]]", "trap 'K=1' EXIT"]
+    env = ["X", "Y", "Z", "W", "V", "U", "T", "S", "A", "OPT", "OPTARG", "OPTIND", "P", "XX", "Q", "R", "K",
+           "REPLY", "MAPFILE", "N"]
+    j, bound, wrong = judge(), 0, []
+    for _ in range(3000):
+        text = "; ".join(rnd.choice(parts) for _ in range(rnd.randint(1, 4)))
+        every = [n for n in env if j.sh_binds(n, text)]
+        held = [n for n in env if n in text and j.sh_binds(n, text)]
+        bound += len(every)
+        if every != held:
+            wrong.append((text, every, held))
+    if not bound:
+        return "sh_binds bound nothing here, so this holds nothing"
+    return "ok" if not wrong else "%r binds %r, and with the prefilter %r" % wrong[0]
+
+
+# (5) py_names' kept bindings, unknown-program's after_memo and zsh form_bodies: a second, different
+# text gets its own reading, and the same text the same one.
+PY_TEXTS = ["import runpy\np = 'e.py'\nrunpy.run_path(p)\n", "import runpy\np = 'g.py'\nrunpy.run_path(p)\n",
+            "import os\np = 'd.sh'\nos.system('bash ' + p)\n"]
+
+
+def py_bindings():
+    def one(j, t):
+        return j.py_names(gate.py_nodes(t), "/tmp", False, True)
+    want = [one(judge(), t) for t in PY_TEXTS]
+    if len({repr(w) for w in want}) < len(want):
+        return "a fresh reading gives two texts the same names, so this holds nothing"
+    j, wrong = judge(), []
+    for t in PY_TEXTS + PY_TEXTS[::-1]:
+        got = one(j, t)
+        if got != want[PY_TEXTS.index(t)]:
+            wrong.append("%r gave %r, where a fresh reading gives %r" % (t, got, want[PY_TEXTS.index(t)]))
+    return "ok" if not wrong else wrong[0]
+
+
+UNKNOWN = ["myrunner echo hi", "myrunner 1 2", "myrunner --opt='a b' 3", "myrunner 'c d' echo", "myrunner 1 2"]
+
+
+def after_reading():
+    # What the reading decides is which words are asked further: the words handed on (may_run_its_words)
+    # and each word holding white space asked whether it holds a command, recorded here.
+    def one(j, t):
+        asked = []
+        j.may_run_its_words = lambda words, d, depth: asked.append(("runs", tuple(words)))
+        real = j.holds_command
+        j.holds_command = lambda w, d, depth: asked.append(("holds", w)) or real(w, d, depth)
+        j.judge_behind_unknown("/tmp", t, "", 0, t, t)
+        return asked
+    want = [one(judge(), t) for t in UNKNOWN]
+    if len({repr(w) for w in want}) < 3:
+        return "a fresh reading asks the same of %r, so this holds nothing" % UNKNOWN
+    wrong = []
+    for order in (UNKNOWN, UNKNOWN[::-1]):
+        j = judge()
+        for t in order:
+            got = one(j, t)
+            if got != want[UNKNOWN.index(t)]:
+                wrong.append("%r asked %r after the others, where a fresh reading asks %r" % (t, got, want[UNKNOWN.index(t)]))
+    return "ok" if not wrong else wrong[0]
+
+
+FORMS = ["for x (1 2) echo $x", "if [[ -n a ]] { echo a }", "foo() { echo b }", "repeat 3 echo c",
+         "for x (1 2) echo $x"]
+
+
+def forms():
+    want = [judge().form_bodies(t) for t in FORMS]
+    if len({repr(w) for w in want}) < 3:
+        return "a fresh reading gives these texts the same forms %r, so this holds nothing" % want
+    wrong = []
+    for order in (FORMS, FORMS[::-1]):
+        j = judge()
+        for t in order:
+            got = j.form_bodies(t)
+            if got != want[FORMS.index(t)]:
+                wrong.append("%r gave %r after the others, where a fresh reading gives %r" % (t, got, want[FORMS.index(t)]))
+    return "ok" if not wrong else wrong[0]
+
+
+row("sh_value: a word asked again after its variable is set again gives the new value", value_recheck)
+row("sh_value: a word SH_VALUE_SPECIAL skips is its own value", plain_words)
+row("py_inserts: the same text under another environment, folder or argv is read afresh", inserts_fresh)
+row("py_inserts: code with no sys.path change adds nothing, as the reading without the shortcut", inserts_shortcut)
+row("sh_placed: a second, different command gets its own first word check", placed)
+row("the sh_binds prefilter agrees with sh_binds on a name the text does not hold", binds_prefilter)
+row("py_names: a second, different text gets its own bindings, and the same text the same", py_bindings)
+row("unknown programs: a second, different command gets its own reading of the words after", after_reading)
+row("zsh forms: a second, different text gets its own form bodies, and the same text the same", forms)
+PY
+memo_rows="$(python3 -B -c "$memo_prog" "$DIR/slack_drafts_only_gate.py" < /dev/null 2>&1)"
+memo_seen=0
+while IFS=$'\t' read -r memo_label memo_result; do
+  [ -n "$memo_label" ] || continue
+  memo_seen=$((memo_seen + 1))
+  check "#5387 $memo_label" "${memo_result:-the row printed no result}"
+done <<< "$memo_rows"
+if [ "$memo_seen" -eq 9 ]; then check "#5387 every kept reading row ran" ok
+else check "#5387 every kept reading row ran" "$memo_seen of 9 rows printed, the probe said: ${memo_rows:0:400}"; fi
+
+echo
+
 echo "passed: $pass, failed: $fail"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
