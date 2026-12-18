@@ -4561,7 +4561,10 @@ LOOP_INPUT
 # a merge behind `cd "$X"` would be judged as the pull request of a folder it does
 # not run in. Every gate refuses such a merge (mt_api_merge_untold). Only a merge that
 # names its repository itself is still answered, with the session's checkout: its
-# pull request is read by that name, wherever the merge runs.
+# pull request is read by that name, wherever the merge runs. A merge of a command
+# that changes folder some way the reading of a cd does not follow (pushd, `command
+# cd`, env -C, a function: mt__moves, claude-config#5300) is placed nowhere the same
+# way.
 #
 # This answers WHERE the merge runs. WHICH repository it is about can still be
 # named with --repo, which gh honours first: that is mt_repo_flag's question.
@@ -4578,7 +4581,7 @@ mt_repo_dir() {  # $1 = command, $2 = session cwd
   ps__read "$command" || :
   rec="$(ps__action_record "$command" mt_runs_merge)" || rec=""
   if [ -z "$rec" ]; then mt_checkout_dir "$d"; return 0; fi
-  mt__place "$rec" "$d"
+  mt__place "$rec" "$d" "$command"
   if [ -z "$MT_PLACE_UNREAD" ]; then printf '%s' "$MT_PLACE_DIR"; return 0; fi
   if [ "$MT_PLACE_UNREAD" = cd ] && [ -n "$(mt_repo_flag "${rec#*$'\x1f'}" </dev/null)" ]; then
     mt_checkout_dir "$d"; return 0
@@ -4657,13 +4660,15 @@ mt__typed_cd() {  # $1 = command, $2 = one record of it
 #         ps__record_dir, as a push's folder is read for the push route, and asked first because
 #         git -C places a push whatever cd is in force.
 #   cd    any other merge behind a cd that names no directory. gh has no option that names a
-#         folder, so the cd in force is all there is to read.
+#         folder, so the cd in force is all there is to read. And any other merge of a command
+#         that changes folder some way the reading of a cd does not follow (mt__moves,
+#         claude-config#5300): MT_PLACE_FORM then names the form, and is empty for a cd.
 # Kept as one function so the folder a merge is judged in, the count of a command's merges and the
 # refusal of an unplaced one cannot disagree.
-mt__place() {  # $1 = one record, $2 = session cwd (a directory)
+mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the command the record is of
   local rec="$1" d="$2" text rc
   text="${rec#*$'\x1f'}"
-  MT_PLACE_DIR=""; MT_PLACE_UNREAD=""
+  MT_PLACE_DIR=""; MT_PLACE_UNREAD=""; MT_PLACE_FORM=""
   case "$text" in
     *push*)
       # A program still in a variable in front of the word push is taken for git, as the push
@@ -4679,8 +4684,69 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory)
         return 0
       fi ;;
   esac
+  mt__moves "${3:-}"
+  if [ -n "$MT_MOVE_SHELL" ]; then MT_PLACE_UNREAD=cd; MT_PLACE_FORM="$MT_MOVE_SHELL"; return 0; fi
+  case "$MT_MOVE_OWN" in
+    *$'\x1e'"$rec"$'\x1f'*)
+      MT_PLACE_FORM="${MT_MOVE_OWN#*$'\x1e'"$rec"$'\x1f'}"; MT_PLACE_FORM="${MT_PLACE_FORM%%$'\x1e'*}"
+      MT_PLACE_UNREAD=cd
+      return 0 ;;
+  esac
   MT_PLACE_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || { MT_PLACE_DIR=""; MT_PLACE_UNREAD=cd; }
   return 0
+}
+
+# The folder changes of a command that the reading of a cd does not follow (claude-config#5300),
+# from what the reader names for each of its commands (PS__R_MOVE, lib/shell-words.py
+# folder_moves). The reading follows a cd the shell itself runs and nothing else, so the cd in
+# force says nothing of where a command that changes folder any other way runs its merge: placed
+# by it, such a merge is judged as the pull request of a folder it may not run in.
+#   MT_MOVE_SHELL  the first form found that may move a shell of the command: pushd, popd, chdir,
+#                  a cd the reading does not follow (`command cd`), an eval holding a cd. With
+#                  none, a function the command defines beside any change of folder at all, a
+#                  plain cd included: a function's commands run in the folder each call is made
+#                  from, which no reading here follows. One of these ANYWHERE in the command
+#                  places none of its merges. Where the form stands is not read, because a loop
+#                  or a function runs a later line before an earlier one, and neither is whether
+#                  a later cd undoes it: a merge refused for a form that could not have reached
+#                  it is told how to be written, and one placed wrongly lands unjudged.
+#   MT_MOVE_OWN    each command a runner starts in another folder (`env -C`, `sudo -D`), as its
+#                  record, 0x1f and the runner with its option, 0x1e before and after each. It
+#                  moves that one command and no other.
+# Kept for the command it was read from, so the questions asked of one command walk its reading
+# once. To be called where the command's reading is held or can be made: it reads the command.
+MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_OWN=""
+mt__moves() {  # $1 = command
+  local key="$PATH"$'\x1f'"${PS_SHELL_WORDS-}"$'\x1f'"$1" cmd="$1" rc i end marks mark shell="" fn="" changes=0
+  [ "$key" != "$MT_MOVE_KEY" ] || return 0
+  MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_OWN=""
+  [ -n "$cmd" ] || return 0
+  set --
+  ps__read "$cmd"; rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    case "${PS__R_CMD[$i]}" in cd|cd[[:space:]]*) changes=1 ;; esac
+    marks="${PS__R_MOVE[$i]-}"
+    while [ -n "$marks" ]; do
+      mark="${marks%%$'\x1d'*}"
+      case "$marks" in *$'\x1d'*) marks="${marks#*$'\x1d'}" ;; *) marks="" ;; esac
+      case "$mark" in
+        S:*) changes=1; [ -n "$shell" ] || shell="${mark#S:}" ;;
+        F:*) [ -n "$fn" ] || fn="${mark#F:}" ;;
+        R:*)
+          # A runner that starts a shell or an eval elsewhere moves every command of the string
+          # it hands over, and those are records of their own that carry no mark: it is read as
+          # a form that moves a shell, since which records are that string's is not kept.
+          if [ -n "${PS__R_WRAP[$i]-}" ]; then changes=1; [ -n "$shell" ] || shell="${mark#R:}"
+          else MT_MOVE_OWN="$MT_MOVE_OWN"$'\x1e'"${PS__R_DIR[$i]}"$'\x1f'"${PS__R_TEXT[$i]}"$'\x1f'"${mark#R:}"$'\x1e'; fi ;;
+      esac
+    done
+    i=$((i + 1))
+  done
+  if [ -n "$shell" ]; then MT_MOVE_SHELL="$shell"
+  elif [ -n "$fn" ] && [ "$changes" = 1 ]; then MT_MOVE_SHELL="the shell function $fn, in a command that changes folder"; fi
+  MT_MOVE_KEY="$key"
 }
 
 # The sentence for the first merge of the command that nothing can place and that names no
@@ -4697,18 +4763,19 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
   set --
   ps__read "$cmd"; rc=$?
   [ "$rc" -ne 1 ] || return 1
-  # Only a command with a cd in force for one of its commands, or with a push, can hold one, and
-  # that is read from the reading already held, before any merge is asked about.
+  # Only a command with a cd in force for one of its commands, with a folder change the reading
+  # does not follow, or with a push, can hold one, and that is read from the reading already held,
+  # before any merge is asked about.
   i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
   while [ "$i" -lt "$end" ]; do
-    if [ -n "${PS__R_DIR[$i]}" ]; then any=1; break; fi
+    if [ -n "${PS__R_DIR[$i]}" ] || [ -n "${PS__R_MOVE[$i]-}" ]; then any=1; break; fi
     case "${PS__R_TEXT[$i]}" in *push*) any=1; break ;; esac
     i=$((i + 1))
   done
   [ "$any" = 1 ] || return 1
   recs="$(ps__action_records "$cmd" mt_runs_merge)" || return 1
   while IFS= read -r -d $'\x1e' rec; do
-    mt__place "$rec" "$d"
+    mt__place "$rec" "$d" "$cmd"
     case "$MT_PLACE_UNREAD" in
       push)
         mt__route_push_unplaced
@@ -4716,6 +4783,10 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
         return 0 ;;
       cd)
         [ -z "$(mt_repo_flag "${rec#*$'\x1f'}" </dev/null)" ] || continue
+        if [ -n "$MT_PLACE_FORM" ]; then
+          printf 'this command merges beside a folder change no gate follows (%s), and the merge names no repository, so which folder the merge runs in, and so which repository and which pull request it merges, cannot be read here. The gates follow a plain cd and nothing else that changes folder, wherever in the command it stands. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Change folder with cd <path> && gh pr merge <number> in a command that holds no other change of folder, or name the repository in the merge itself: gh pr merge <number> --repo <owner>/<name>.' "$(mt__said_cd "$MT_PLACE_FORM")"
+          return 0
+        fi
         printf 'this command merges behind a cd that cannot be read before the command runs (cd %s: a folder that is a variable or a substitution, or is not there yet), and the merge names no repository, so which repository it merges in, and so which pull request, cannot be read here. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Write the folder out, as cd <path> && gh pr merge <number>, or name the repository in the merge itself: gh pr merge <number> --repo <owner>/<name>.' "$(mt__typed_cd "$cmd" "$rec")"
         return 0 ;;
     esac
@@ -4804,7 +4875,7 @@ MTEOF
 # A command typed with a pair of braces and the command the shells make of it are one merge, listed
 # twice, and it is counted once, as the command made (ps__fold_built in lib/push-scope.sh).
 mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fourth field
-  local cmd="$1" d="${2:-}" recs rec rc where unread flag pr top key slug id seen=$'\n'
+  local cmd="$1" d="${2:-}" recs rec rc where unread form flag pr top key slug id seen=$'\n'
   local -a hits=()
   [ -n "$d" ] && [ -d "$d" ] || d=$PWD
   # Read here first, so the subshell below and every question asked of each merge find the reading
@@ -4818,8 +4889,8 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
   ps__fold_built
   [ "${#hits[@]}" -gt 1 ] || return 1
   for rec in "${hits[@]}"; do
-    mt__place "$rec" "$d"
-    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; id=""
+    mt__place "$rec" "$d" "$cmd"
+    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; form="$MT_PLACE_FORM"; id=""
     if [ "$unread" = push ]; then
       flag=""; pr=""; slug=""; key="$MT_UNPLACED_PUSH"
     else
@@ -4830,6 +4901,11 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
         # Named, so read by that name wherever it runs: from the session's checkout when its own
         # cd cannot be read.
         [ -z "$unread" ] || where="$(mt_checkout_dir "$d")"
+      elif [ "$unread" = cd ] && [ -n "$form" ]; then
+        # Named by the form no gate follows, and told apart by the cd in force as well: the
+        # form places neither, so nothing shows two such merges run in one folder.
+        slug=""; key="$MT_UNPLACED_DIR ($(mt__said_cd "$form"))"
+        id="$MT_UNPLACED_DIR"$'\x1f'"$form"$'\x1f'"${rec%%$'\x1f'*}"
       elif [ "$unread" = cd ]; then
         # Named by the cd as typed, and told apart by the folder the reading joined: two cds
         # typed alike after different cds before them are two folders.
@@ -4858,7 +4934,9 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
 
 # EVERY merge in the command, for a hook that acts after a merge rather than gating one
 # (pr-merge-quiz.sh, sync-main-to-dev.sh, claude-config#1082). One line per distinct target, as
-# "<directory it runs in>" TAB "<the --repo it names, or empty>" TAB "<pr number, or empty>": the
+# "<directory it runs in, or empty for a merge nothing could place: one behind a cd that cannot be
+# read or a folder change no gate follows, naming no repository>" TAB "<the --repo it names, or
+# empty>" TAB "<pr number, or empty>": the
 # same three things those hooks read for a single merge with mt_repo_dir, mt_repo_flag and
 # mt_pr_number, which is exactly what they still print for a command running one merge.
 #

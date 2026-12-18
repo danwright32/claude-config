@@ -629,6 +629,89 @@ if mt_target_unplaced "${MT_UNPLACED_PUSH-}" && mt_target_unplaced "${MT_UNPLACE
   && ! mt_target_unplaced "$root/plain" && ! mt_target_unplaced "acme/widget" && ! mt_target_unplaced ""; then pass
 else fail "mt_target_unplaced tells a target nothing can place from a work tree and a repository's name"; fi
 
+echo "merge-target: a merge behind a folder change no gate follows is not the session's (#5300)"
+
+# The reading follows a plain cd and nothing else that changes folder. A merge in a command that
+# holds any other change is placed nowhere and refused by the form's name, wherever the form
+# stands in the command: the shells do not agree on where three of them leave the shell
+# (`command cd a` moves bash, sh and dash and leaves zsh where it was; `chdir a` moves zsh and
+# dash and is no command to bash or sh; `pushd a` moves bash, sh and zsh and is no command to
+# dash: bash 3.2.57, zsh 5.9, sh and dash of macOS 26, each run with -c in a throwaway folder).
+UNREAD_MOVE='beside a folder change no gate follows'
+unread_move() {  # $1 = command, $2 = session cwd, $3 = the form the refusal must name, $4 = what
+  local why dir rc
+  mt_runs_merge "$1" "$2" </dev/null || { fail "$4: not read as a merge at all"; return; }
+  if why="$(mt_merge_span_why "$1" "$2")"; then fail "$4: refused as more than one pull request (said [$why])"; return; fi
+  if mt_api_merge_untold "$1" && [ "$MT_API_ROUTE" = untold ] && [[ "$MT_API_WHY" == *"$UNREAD_MOVE ($3)"* ]]; then pass
+  else fail "$4: not refused as a merge behind a folder change no gate follows, named [$3] (said [$MT_API_WHY])"; fi
+  dir="$(mt_repo_dir "$1" "$2")"; rc=$?
+  if [ -z "$dir" ] && [ "$rc" -eq 2 ]; then pass
+  else fail "$4: mt_repo_dir placed it (rc=$rc, said [$dir])"; fi
+}
+# The six forms the review of #5151 found judged as the session's pull request.
+unread_move "pushd \"\$X\" && $MERGE 7 --squash" "$root/plain" "pushd" "#5300 a merge behind a pushd to a variable"
+unread_move "command cd \"\$X\" && $MERGE 7 --squash" "$root/plain" "command cd" "#5300 a merge behind a cd run through command"
+unread_move "chdir \"\$X\" && $MERGE 7 --squash" "$root/plain" "chdir" "#5300 a merge behind a chdir"
+unread_move "eval \"cd \$X\" && $MERGE 7 --squash" "$root/plain" "eval holding a cd" "#5300 a merge behind an eval that holds a cd"
+unread_move "env -C \"\$X\" $MERGE 7 --squash" "$root/plain" "env -C" "#5300 a merge started in another folder by env -C"
+unread_move "f() { cd \"\$1\" && $MERGE 7 --squash; }; f $root/deep" "$root/plain" \
+  "the shell function f, in a command that changes folder" "#5300 a merge inside a shell function that changes folder"
+unread_move "f() { cd \"\$1\"; }; f $root/deep && $MERGE 7 --squash" "$root/plain" \
+  "the shell function f, in a command that changes folder" "#5300 a merge behind a call of a shell function that changes folder"
+# The same forms written other ways, and a folder that is there to read: the form is what no gate
+# follows, whatever folder it names.
+unread_move "pushd $root/deep && $MERGE 7" "$root/plain" "pushd" "#5300 a merge behind a pushd to a folder that is there"
+unread_move "pushd $root/deep && ls && popd && $MERGE 7" "$root/plain" "pushd" "#5300 a merge behind a pushd and its popd"
+unread_move "popd && $MERGE 7" "$root/plain" "popd" "#5300 a merge behind a popd alone"
+unread_move "env --chdir=$root/deep $MERGE 7" "$root/plain" "env --chdir" "#5300 a merge started in another folder by env --chdir"
+unread_move "sudo -D $root/deep $MERGE 7" "$root/plain" "sudo -D" "#5300 a merge started in another folder by sudo -D"
+unread_move "env -C $root/deep bash -c '$MERGE 7'" "$root/plain" "env -C" "#5300 a merge in the string of a shell that env -C starts in another folder"
+unread_move "function f { cd $root/deep; }; f; $MERGE 7" "$root/plain" \
+  "the shell function f, in a command that changes folder" "#5300 a function written with the word function"
+unread_move "pushd \"\$X\" && ./scripts/merge-when-green.sh 7" "$root/plain" "pushd" "#5300 a repo's own merge tool behind a pushd"
+unread_move "pushd \"\$X\" && $MERGE 7 --squash || $MERGE 7 --squash --admin" "$root/plain" "pushd" \
+  "#5300 the same pull request twice behind one pushd is one merge nothing can place"
+unread_move "$MERGE 7 --squash && pushd $root/deep" "$root/plain" "pushd" \
+  "#5300 a pushd after the merge is refused too: a loop or a function runs a later line first"
+unread_move "cd $root/plain && $MERGE 7; log() { echo x; }" "$root/parent" \
+  "the shell function log, in a command that changes folder" "#5300 a function beside a cd is refused whatever its body holds"
+mt_runs_merge "pushd \"\$X\" && $MERGE 7" "$root/plain" </dev/null; mt_api_merge_untold "pushd \"\$X\" && $MERGE 7" || :
+if [[ "$MT_API_WHY" == *'cd <path>'* && "$MT_API_WHY" == *'--repo <owner>/<name>'* ]]; then pass
+else fail "#5300 the refusal says what to type in its place (said [$MT_API_WHY])"; fi
+span_says "pushd \"\$X\" && $MERGE 7; $MERGE 8 --repo acme/widget" "$root/plain" \
+  "pull request #7 in a folder that cannot be read before the command runs (pushd), pull request #8 in acme/widget" "$root/plain" \
+  "#5300 a merge behind a pushd beside a merge that names its repository is a target of its own, named by the form"
+eq "$(mt_merge_each "pushd \"\$X\" && $MERGE 7" "$root/plain")" $'\t\t'"7" \
+  "#5300 mt_merge_each hands a merge behind a pushd no directory"
+MT_SESSION_DIR="$root/plain"
+if [[ "$(mt__unplaced_why "pushd \"\$X\" && $MERGE 7")" == "this command merges $UNREAD_MOVE (pushd)"* ]]; then pass
+else fail "#5300 mt__unplaced_why names the form (said [$(mt__unplaced_why "pushd \"\$X\" && $MERGE 7")])"; fi
+# What the reader says of each command, which is all the placing reads.
+move_of() {  # $1 = command: the folder change the reader names for each of its commands, a | between
+  local i end out=""
+  ps__read "$1" || :
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do out="$out|${PS__R_MOVE[$i]-}"; i=$((i + 1)); done
+  printf '%s' "${out#|}" | tr '\035' ','
+}
+eq "$(move_of 'pushd /x && ls')" "S:pushd|" "#5300 the reader names a pushd"
+eq "$(move_of 'command cd /x; ls')" "S:command cd|" "#5300 the reader names a cd it does not follow"
+eq "$(move_of 'cd /x && ls; builtin cd /y && ls')" "|||" "control: a cd the reader follows, behind builtin too, has no mark"
+eq "$(move_of 'f() { ls; }; f')" "F:f||" "#5300 the reader names a function the command defines"
+eq "$(move_of 'f() { cd /x; }')" "F:f|" "#5300 the cd that opens a function's body is the function's, never a form of its own"
+eq "$(move_of 'env -C /x ls')" "R:env -C" "#5300 the reader names a runner that starts its command in another folder"
+eq "$(move_of 'env -i ls; echo pushd')" "|" "control: a runner with no folder and a word in an echo are no folder change"
+# A merge that names its repository is that repository's wherever it runs, and a command with none
+# of the forms is placed as it always was.
+placed "pushd \"\$X\" && $MERGE 7 --repo acme/widget" "$root/plain" "$root/plain" "control: a merge naming its repository behind a pushd"
+placed "env -C \"\$X\" $MERGE https://github.com/acme/widget/pull/7" "$root/plain" "$root/plain" "control: a merge naming its pull request by a link, started by env -C"
+placed "builtin cd $root/plain && $MERGE 7" "$root/parent" "$root/plain" "control: a cd behind builtin is followed"
+placed "{ cd $root/plain && $MERGE 7; }" "$root/parent" "$root/plain" "control: a cd in a brace group is followed"
+placed "env -C \"\$X\" ls; $MERGE 7" "$root/plain" "$root/plain" "control: env -C on another command moves no merge"
+placed "env GH_TOKEN=x $MERGE 7" "$root/plain" "$root/plain" "control: env with no folder is no folder change"
+placed "log() { echo \"\$1\"; }; log start; $MERGE 7" "$root/plain" "$root/plain" "control: a function in a command that changes no folder"
+placed "echo pushd popd chdir; $MERGE 7" "$root/plain" "$root/plain" "control: the words in an echo are no folder change"
+
 echo "merge-target: the repository a merge names with --repo (#463)"
 
 # gh takes the repository from --repo or -R before anything about the directory, so a gate that

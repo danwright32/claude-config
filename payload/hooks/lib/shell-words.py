@@ -25,6 +25,8 @@ hook that slow is killed and the command goes unscreened.
       cannot be read; `direct` or `source` with 0x1d and why, for a script file run by its path or
       sourced, which hands no string (claude-config#1623); else empty>" 0x1c "<the place of its
       own name among its words, counted from 0, or empty when none can be given, name_place>"
+      and, only for a command that has one, 0x1c "<the folder change it makes that the reading
+      does not follow, folder_moves>" (claude-config#5300),
       0x1e, the commands a wrapper runs being records of their own right
       after it (claude-config#1478), and so are the commands of a heredoc a shell reads its commands
       from, after that shell's record, which keeps its reason (claude-config#4497), and those of
@@ -5595,15 +5597,123 @@ def read(s):
     """
     records, crude = _records(s, "", 0)
     out = []
+    # A function whose body is a subshell leaves its header on no record, so it is named on the
+    # first one: what a caller asks is whether the command defines a function at all.
+    bodied = FUNC_SUB_BODY.search(s)
     for d, t, wrap, rest, assigns, field, _ in records:
         # A script run by its path or sourced holds no records of its own (claude-config#1623), so
         # it can be alone as any plain command can.
         container = wrap and wrap.partition("\x1d")[0] not in ("direct", "source")
         words = command_words(t)
+        place = name_place(words, rest)
         fields = (d, t, "\x1f".join(words), git_dir(rest), "1" if not container and alone(t) else "0",
-                  rest, assigns, field, wrap, name_place(words, rest))
-        out.append("\x1c".join(fields) + "\x1e")
+                  rest, assigns, field, wrap, place)
+        # The last field is written only for a command that has one, so a record of any other
+        # command is the record it always was for a copy of lib/push-scope.sh that reads ten.
+        moves = folder_moves(t, words, rest, wrap, place)
+        if bodied and not out:
+            moves = "\x1d".join(m for m in (moves, "F:" + _function_name(bodied.group(1))) if m)
+        out.append("\x1c".join(fields + ((moves,) if moves else ())) + "\x1e")
     return "".join(out), 3 if crude else 0
+
+
+# ---- a folder change the commands reading does not follow (claude-config#5300) -------------------
+# commands() moves a shell's directory for a cd that shell runs itself (cd_target) and for nothing
+# else, so the directory a record carries says nothing of a command that changes folder any other
+# way. The shells do not agree on where three of the other forms leave the shell (`command cd a`
+# moves bash, sh and dash and not zsh; `chdir a` moves zsh and dash and is no command to bash or
+# sh; `pushd a` moves bash, sh and zsh and is no command to dash: bash 3.2.57, zsh 5.9, sh and
+# dash), so none is followed here. Each is NAMED, for a caller that must not place a command where
+# the shell will not run it (lib/merge-target.sh mt__place). The directory each record carries is
+# the same with or without a name, so no other caller reads a command differently.
+SHELL_MOVES = ("pushd", "popd", "chdir")
+# A runner that starts its command in the folder one of its own options names: the option's
+# letter and its long form.
+RUNNER_FOLDER = {"env": ("C", "--chdir"), "sudo": ("D", "--chdir")}
+# A function's header right before the ( of a body written as a subshell, `f() ( cmd )`, anywhere
+# in a command's text. The ( of `function f ()` is the header's own. It is looked for in the text
+# as written, so a header inside a quoted string is found too: a caller reads one more function
+# than the command defines, never one fewer.
+FUNC_SUB_BODY = re.compile(r"(?:^|[\s;&|({])(" + FUNC_HEAD.pattern + r")\((?!\(|\s*\))")
+
+
+def _function_name(header):
+    """A function's name from its header as written, `f()` or `function f`."""
+    return re.sub(r"\s*\(\s*\)\s*$", "", re.sub(r"^function\s+", "", header.strip())).strip()
+
+
+def function_named(text):
+    """The name of the function whose definition one command's text opens (`f() { cmd`, `function f
+    { cmd`, zsh's `f() cmd`), or None. The header is found where command_rest passes it over: behind
+    the reserved words that only open or continue a compound command."""
+    s = spaced(join_continuations(text)).lstrip()
+    while True:
+        m = re.match(r"(\S+)(\s+|$)", s)
+        if m and m.group(1) in RESERVED:
+            s = s[m.end():]
+            continue
+        header = FUNC_HEAD.match(s)
+        if not header:
+            return None
+        return _function_name(header.group(0))
+
+
+def _runner_folder(front):
+    """The runner and option, `env -C`, that start a command in another folder, from the words in
+    front of the command's own name, or None. A short option is found inside a cluster up to the
+    first letter that takes a value, whose value the rest of the word is."""
+    for at, word in enumerate(front):
+        runner = word.split("/")[-1]
+        if runner not in RUNNER_FOLDER:
+            continue
+        letter, long_form = RUNNER_FOLDER[runner]
+        values = RUNNERS.get(runner, ("", set()))[0]
+        for option in front[at + 1:]:
+            if option == long_form or option.startswith(long_form + "="):
+                return "%s %s" % (runner, long_form)
+            if not option.startswith("-") or option.startswith("--"):
+                continue
+            for flag in option[1:]:
+                if flag == letter:
+                    return "%s -%s" % (runner, letter)
+                if flag in values:
+                    break
+    return None
+
+
+def folder_moves(text, words, rest, wrap, place):
+    """What one command does to the folder commands run in that commands() does not follow, as
+    marks with 0x1d between them, or "" for a command that does nothing of the kind:
+
+      S:<form>  it may move the shell around it: pushd, popd, chdir, a cd that cd_target does not
+                read (`command cd`), or an eval or a braced word that holds a cd
+      R:<form>  a runner starts it in another folder: `env -C`, `env --chdir`, `sudo -D`
+      F:<name>  it opens the definition of a function, whose commands run in whatever folder each
+                call is made from, which no reading here follows
+
+    A cd the reading follows has no mark, and neither has the cd that opens a function's body,
+    which the function's own mark covers: a caller finds either by the command's name. words, rest, wrap and place are the record's own: command_words of the text, the command from
+    its name on, its wrapper field and name_place. With no place the words in front of the name
+    cannot be told, so no runner is read from them and a cd is named alone."""
+    found = []
+    name = function_named(text)
+    if name is not None:
+        found.append("F:" + name)
+    own = _cut_words(rest)
+    head = own[0] if own else ""
+    front = words[:int(place)] if place else []
+    if head in SHELL_MOVES:
+        found.append("S:" + head)
+    elif head == "cd" and name is None and cd_target(text) is None:
+        before = [w for w in front if w not in RESERVED and not ASSIGNMENT.match(w)]
+        found.append("S:" + " ".join(before + ["cd"]) if before else "S:a cd written a way no gate reads")
+    wrapper, _, why = wrap.partition("\x1d")
+    if why == WHY_EVAL_CD:
+        found.append("S:%s holding a cd" % (wrapper if wrapper != BRACE else "a word in braces"))
+    runner = _runner_folder(front)
+    if runner:
+        found.append("R:" + runner)
+    return "\x1d".join(found)
 
 
 # ---- the flattened form the push hooks read (claude-config#3470) --------------------------------
