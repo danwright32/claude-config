@@ -82,3 +82,12 @@
 // Controls: a dollar and a brace the shell hands grep as typed, which the reader marks so.
 {"id": "r-s58", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -c 'KEY$' .env"}
 {"id": "r-s59", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -cE '^[A-Z_]{2,}=' .env.local"}
+// A word of the grep that starts with a pattern the shell fills in from file names, where a file named like an option becomes one, and arithmetic that sets the search path through a name built from pieces.
+{"id": "r-s45", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY * .env"}
+{"id": "r-s46", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY ?* .env"}
+{"id": "r-s47", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY [-]* .env"}
+{"id": "r-s48", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "x=pa; z=${x}th; (( ${z}[1] = 1 )); egrep -c KEY .env"}
+{"id": "r-s49", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "x=pa; z=${x}th; : $[ ${z}[1] = 1 ]; egrep -c KEY .env"}
+// Controls: a quoted pattern that starts with a set of characters, and one that starts with a caret, still pass.
+{"id": "r-s60", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -c \"[A-Z]\" .env"}
+{"id": "r-s61", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -c ^KEY= .env"}

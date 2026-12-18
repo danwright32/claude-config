@@ -235,7 +235,15 @@ describe('a grep that prints no line of an env file', () => {
     ['a loop variable zsh is told to split into words', [{ words: ['for', 'k', 'in', 'A'] }, { words: ['grep', '-c', 'KEY$=k', '.env'] }, { words: ['done'] }], 'for k in A; do grep -c KEY$=k .env; done'],
     ['a loop variable read with a default', [{ words: ['for', 'k', 'in', 'A'] }, { words: ['grep', '-c', 'KEY${k:-x}', '.env'] }, { words: ['done'] }], 'for k in A; do grep -c KEY${k:-x} .env; done'],
     ['a word of the grep that starts with braces the shell expands', [{ words: ['grep', '-c', 'KEY', '{-o,x}', '.env'] }], 'grep -c KEY {-o,x} .env'],
+    ['arithmetic, which can set a name the shell works out', [{ words: ['('] }, { words: ['('] }, { words: ['${z}[1]', '=', '1'] }, { words: [')'] }, { words: [')'] }, { words: ['egrep', '-c', 'KEY', '.env'] }], 'z=pa$y; (( ${z}[1] = 1 )); egrep -c KEY .env'],
+    ['arithmetic in its older spelling', [{ words: [':', '$[', '${z}[1]', '=', '1', ']'] }, { words: ['egrep', '-c', 'KEY', '.env'] }], 'z=pa$y; : $[ ${z}[1] = 1 ]; egrep -c KEY .env'],
   ]
+  // A file named like an option turns such a word into that option.
+  for (const word of ['*', '?*', '[-]*']) {
+    test(`still refuses a word of the grep that starts with a pattern the shell fills in from file names: ${word}`, () => {
+      expect(blockedCommand([{ words: ['grep', '-c', 'KEY', word, '.env'] }], `grep -c KEY ${word} .env`)).toBeDefined()
+    })
+  }
   for (const [name, cmds, raw] of other) {
     test(`still refuses ${name}`, () => {
       expect(blockedCommand(cmds, raw)).toBeDefined()
@@ -288,7 +296,10 @@ describe('a grep that prints no line of an env file', () => {
     ['a dollar in the pattern that the shell hands on as typed', [{ words: ['grep', '-c', '$X', '.env'], unexpanded: [false, false, true, false] }], "grep -c '$X' .env"],
     ['a pattern that starts with a quoted brace', [{ words: ['grep', '-cE', '{2,}', '.env'], literal: [false, false, true, false] }], "grep -cE '{2,}' .env"],
     ['a pattern that holds a brace after its first character', [{ words: ['grep', '-cE', '^[A-Z]{2,}=', '.env'] }], 'grep -cE ^[A-Z]{2,}= .env'],
-    ['a loop variable in braces inside the pattern', [{ words: ['for', 'k', 'in', 'A', 'B'] }, { words: ['grep', '-q', '^${k}=', '.env'] }, { words: ['done'] }], 'for k in A B; do grep -q "^${k}=" .env; done'],
+    ['a quoted pattern that starts with a set of characters', [{ words: ['grep', '-c', '[A-Z]', '.env'], literal: [false, false, true, false] }], 'grep -c "[A-Z]" .env'],
+    ['a pattern that starts with a star the shell is told to leave', [{ words: ['grep', '-c', '*x', '.env'], literal: [false, false, true, false] }], 'grep -c \\*x .env'],
+    ['a file word whose star comes after its first character', [{ words: ['grep', '-c', 'KEY', '.env*'] }], 'grep -c KEY .env*'],
+    ['a loop variable in braces inside the pattern',[{ words: ['for', 'k', 'in', 'A', 'B'] }, { words: ['grep', '-q', '^${k}=', '.env'] }, { words: ['done'] }], 'for k in A B; do grep -q "^${k}=" .env; done'],
     ['a loop variable inside the pattern, the loop on lines of its own', [{ words: ['for', 'k', 'in', 'A', 'B'] }, { words: ['grep', '-q', '^$k=', '.env'] }, { words: ['done'] }], 'for k in A B\ndo\n  grep -q "^$k=" .env\ndone'],
   ]
   for (const [name, cmds, raw] of alone) {

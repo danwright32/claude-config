@@ -161,14 +161,15 @@ const fileArgs = (head: string, args: string[]): string[] => {
 //     shell function over two of those programs, and an option only one knows may take the quiet
 //     flag as its value or change what a quiet run prints;
 //   - every word of it is one the shell hands on as a word that starts as typed: none starts
-//     with an expansion or with braces the shell expands, and a variable inside one is the
-//     variable of a for loop the command writes, which holds one word and never several;
+//     with an expansion, with braces the shell expands or with a pattern it fills in from file
+//     names, and a variable inside one is the variable of a for loop the command writes, which
+//     holds one word and never several;
 //   - its output reaches no other command: no pipe out of it or out of a block around it, no
 //     file and no other open stream, the null device and the error stream apart;
 //   - the command defines no function or alias, runs no text as code, holds no command the reader
 //     could not read, runs no builtin that sets a variable or an option of the shell, makes no
-//     array, and names neither where the shell finds a program nor the options grep starts with
-//     anywhere but where one is only read.
+//     array, writes no arithmetic command or expansion, and names neither where the shell finds
+//     a program nor the options grep starts with anywhere but where one is only read.
 const QUIET_GREP = new Set(['grep', 'egrep', 'fgrep', '/usr/bin/grep', '/usr/bin/egrep', '/usr/bin/fgrep'])
 const QUIET_LONG = new Set(['--count', '--quiet', '--silent', '--files-with-matches', '--files-without-match'])
 const QUIET_LETTERS = 'cqlL'
@@ -201,12 +202,13 @@ const sendsOutputAway = (words: string[]): boolean =>
 
 // Whether the shell hands grep this word as one word that starts as typed, so a word read as the
 // pattern or a file cannot arrive as an option. A value keeps the text before it, so only a word
-// that starts with an expansion, or with braces the shell expands, can turn into one; and only a
-// value of several words can put a word of its own after the first. The variable of a for loop
-// holds one word and zsh does not split it, so it is the one expansion read as safe inside a word.
+// that starts with an expansion, with braces the shell expands or with a pattern it fills in from
+// file names, one of which can be named like an option, can turn into one; and only a value of
+// several words can put a word of its own after the first. The variable of a for loop holds one
+// word and zsh does not split it, so it is the one expansion read as safe inside a word.
 const VARIABLE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g
 const oneWordAsTyped = (word: string, at: number, c: Read, raw: string): boolean => {
-  if (word.startsWith('{') && !c.literal?.[at]) return false
+  if (/^[{*?[]/.test(word) && !c.literal?.[at]) return false
   if (c.unexpanded?.[at] || !/[$`]/.test(word)) return true
   if (word.startsWith('$') || /[$`]/.test(word.replace(VARIABLE, ''))) return false
   return [...word.matchAll(VARIABLE)].every(m => new RegExp(`(?<![\\w$-])for\\s+${m[1] ?? m[2]}\\s+in\\s`).test(raw))
@@ -237,9 +239,9 @@ const DEFINES_FUNCTION = /\(\s*\)|(?<![\w.-])function(?![\w.-])/
 // name through an assignment, a loop or a command handed the name. Inside a longer name or a
 // file's path it is no such name.
 const NAMES_GREP_SETTING = /(?<![\w./-]|\$\{?)(?:PATH|path|fpath|FPATH|GREP_[A-Z_]+|functions|aliases)(?![\w./-])/
-// A value given inside an expansion, where the name can be worked out, and an array, whose words
-// stand as words of their own wherever it is read.
-const ASSIGNS_UNSEEN = /\$\{[^}]*=|=\(/
+// A value given inside an expansion, or by an arithmetic command or expansion, where the name can
+// be worked out, and an array, whose words stand as words of their own wherever it is read.
+const ASSIGNS_UNSEEN = /\$\{[^}]*=|=\(|\(\(|\$\[/
 const PLAIN_PROGRAM = /^[\w.\/+-]+$/
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((w, i) => w === b[i])
 
