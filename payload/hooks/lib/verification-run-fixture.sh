@@ -171,13 +171,24 @@ if spec.get("merged"):
     w(os.path.join(fake, "modes.map.json"), json.dumps(dict(zip((MB_THEN, OLD, MB_NOW, HEAD), modes))))
 if not spec.get("no_receipt"):
     egress = {"verdict": "unmeasured", "why": "no egress monitor exists"} if spec.get("unmeasured") else {"verdict": "clean", "why": "measured"}
-    w(os.path.join(home, "receipts", rid, "receipt.json"), json.dumps({
+    receipt = json.dumps({
         "schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(), "head_sha": sha,
         "checkout_sha": sha, "areas": ["invoices"], "stopped_at": "2026-10-22T23:10:00Z", "stopped_by": "stop",
-        "build_stamp": sha, "build_stamp_source": "stamp-command", "egress": egress}))
-    w(os.path.join(home, "receipts", rid, "drives.jsonl"), json.dumps({"area": "invoices", "exit": 0}) + "\n")
+        "build_stamp": sha, "build_stamp_source": "stamp-command", "egress": egress})
+    # The run's own record and its log of drive calls, as the runner keeps them where the app it
+    # served can write nothing, and the copy of the record it leaves beside the run for a reader.
+    # "not_kept" is what a runner from before that folder leaves: the receipt and the log beside the
+    # run alone. "rewritten" is a receipt the served app changed to say its egress was clean.
+    drives = json.dumps({"area": "invoices", "exit": 0}) + "\n"
+    if spec.get("not_kept"):
+        w(os.path.join(home, "receipts", rid, "drives.jsonl"), drives)
+    else:
+        w(os.path.join(home, "kept", rid, "receipt.json"), receipt)
+        w(os.path.join(home, "kept", rid, "drives.jsonl"), drives)
+    w(os.path.join(home, "receipts", rid, "receipt.json"), json.dumps(dict(
+        json.loads(receipt), egress={"verdict": "clean", "why": "measured"})) if spec.get("rewritten") else receipt)
     # The record posted is the one record render wrote (#1572), unless the case edits it afterwards.
-    if not spec.get("unrendered"):
+    if not spec.get("unrendered") and not spec.get("not_kept"):
         v.remember_rendered(rid, [dict(rec, checks=[dict(c, result="fail") for c in rec["checks"]])] if spec.get("edited") else [rec], home)
 if spec.get("block"):
     # A pictures block as screenshots.py publish and render make it, its pictures added in COMMIT.
@@ -187,8 +198,9 @@ if spec.get("block"):
     req = s.required_shots(parsed, ["invoices"])
     folder = "pr-%d/%s" % (pr, HEAD)
     base_rid = "20261022T225000Z-3333333-d4e5f6"
-    w(os.path.join(home, "receipts", base_rid, "receipt.json"), json.dumps({
-        "schema": "verification-receipt/1", "receipt_id": base_rid, "head_sha": BASE, "areas": ["invoices"]}))
+    for where in ("kept", "receipts"):
+        w(os.path.join(home, where, base_rid, "receipt.json"), json.dumps({
+            "schema": "verification-receipt/1", "receipt_id": base_rid, "head_sha": BASE, "areas": ["invoices"]}))
     m = {"schema": s.SCHEMA, "repo": "acme/widget", "pr": pr, "head_sha": HEAD, "base_sha": BASE,
          "head_receipt": rid, "base_receipt": base_rid, "mode": "images", "link": None, "commit": COMMIT,
          "folder": folder, "no_visible_change": False,

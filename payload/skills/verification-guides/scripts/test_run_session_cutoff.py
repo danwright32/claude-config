@@ -98,7 +98,8 @@ class MonitorHoldingAStream(run_session.egress.Monitor):
 
 
 class MonitorThatCannotStart(MonitorThatSaysClean):
-    """Stands in for the egress monitor on a Mac where it cannot start, as a supervisor makes one."""
+    """Stands in for the egress monitor on a machine with no reporting sandbox, where it cannot start
+    and the supervisor serves all the same, as a supervisor makes one."""
 
     def __init__(self, *args):
         super().__init__()
@@ -133,6 +134,11 @@ class CutOffTests(RunFixture):
         leaving = mock.patch.object(run_session, "leave_now", lambda: self.left_this_process.append(True))
         leaving.start()
         self.addCleanup(leaving.stop)
+        # A supervisor whose monitor cannot start serves, under no profile, only on a machine with
+        # no reporting sandbox, and that is the machine MonitorThatCannotStart stands in on.
+        nowhere = mock.patch.object(run_session.egress, "no_sandbox_here", return_value="a stand in with no sandbox")
+        nowhere.start()
+        self.addCleanup(nowhere.stop)
         self.addCleanup(lambda: self.assertEqual(self.left_this_process, [], "a supervisor's stop run inside this"
                                                  " test left, which would have ended the test process"))
 
@@ -150,35 +156,40 @@ class CutOffTests(RunFixture):
         p.stdin.close()
         p.stdout.close()
 
-    def a_run_on_disk(self, stop_command=None, serve_command=None, recoverable=False, **over):
-        """A receipt folder as a supervisor leaves it in the middle of a run. Returns its path.
+    def rdir_on_disk(self):
+        return os.path.join(self.home, "receipts", "20260101T000000Z-0000000-abcdef")
 
-        `recoverable` puts beside the receipt the file a supervisor keeps there from before it starts
-        its first child until it begins to end its children itself: the state of a run whose
+    def a_run_on_disk(self, stop_command=None, serve_command=None, recoverable=False, **over):
+        """A receipt folder and the run's own folder as a supervisor leaves them in the middle of a
+        run. Returns the receipt folder's path.
+
+        `recoverable` puts in the run's own folder the file a supervisor keeps there from before it
+        starts its first child until it begins to end its children itself: the state of a run whose
         supervisor is up, or was killed outright."""
-        rdir = os.path.join(self.home, "receipts", "20260101T000000Z-0000000-abcdef")
+        rdir = self.rdir_on_disk()
         wt = os.path.join(rdir, "worktree")
         os.makedirs(wt)
+        os.makedirs(run_session.egress.kept_folder(rdir))
         commands = {"stop": stop_command or 'echo ran >> "%s"' % os.path.join(self.fake, "stop-ran")}
         if serve_command:
             commands["serve"] = serve_command
-        with open(os.path.join(rdir, "areas.json"), "w") as f:
+        with open(run_session.kept(rdir, "areas.json"), "w") as f:
             json.dump({"commands": commands, "egress": {"allow": []},
                        "timeouts": {"stop_s": 1, "egress_s": 1, "max_run_s": 3600}}, f)
         rec = dict(schema=v.RECEIPT_SCHEMA, receipt_id=os.path.basename(rdir), repo=self.repo, worktree=wt,
                    stopped_at=None, stopped_by=None, stop_detail=None, serve_pid=None, serve_pgid=None,
                    egress_monitor_pgid=None, egress={"verdict": "unmeasured", "why": run_session.EGRESS_WHY})
         rec.update(over)
-        run_session.update_receipt(rdir, **rec)
+        run_session.update_receipt(rdir, first=True, **rec)
         if recoverable:
-            with open(os.path.join(rdir, RECOVER_BY_RECEIPT), "w") as f:
+            with open(run_session.kept(rdir, RECOVER_BY_RECEIPT), "w") as f:
                 f.write(RECOVER_BY_RECEIPT_SAYS)
         return rdir
 
     def recoverable(self, rdir):
         """Whether the file that lets a later `stop` recover the run by its recorded numbers is there, whole."""
         try:
-            with open(os.path.join(rdir, RECOVER_BY_RECEIPT)) as f:
+            with open(run_session.kept(rdir, RECOVER_BY_RECEIPT)) as f:
                 return f.read() == RECOVER_BY_RECEIPT_SAYS
         except FileNotFoundError:
             return False
@@ -295,11 +306,11 @@ class CutOffTests(RunFixture):
         rdir = self.a_run_on_disk()
         self.addCleanup(run_session.STOP_COMMAND.pop, rdir, None)
         rec = self.on_disk(rdir)
-        os.unlink(os.path.join(rdir, "areas.json"))
+        os.unlink(run_session.kept(rdir, "areas.json"))
         first_exit, detail, _ = run_session.project_stop(rdir, rec, None)
         again_exit, detail, _ = run_session.project_stop(rdir, rec, detail)  # as the cut off calls it
         self.assertEqual(detail.count("areas.json copy unreadable"), 1, detail)
-        self.assertEqual((first_exit, again_exit, self.stops_ran()), (None, None, 0))
+        self.assertEqual((first_exit, again_exit, self.stops_ran()), ("not-run", "not-run", 0))
 
     def test_a_stop_that_finishes_after_the_run_was_cut_off_does_not_rewrite_the_receipt(self):
         cut = {"verdict": "unmeasured", "why": "the run was cut off"}
@@ -324,9 +335,9 @@ class CutOffTests(RunFixture):
 
     def test_cutting_off_leaves_within_its_limit_even_when_the_receipt_cannot_be_written(self):
         rdir = self.a_run_on_disk()
-        lock = open(os.path.join(rdir, "receipt.lock"), "a")
+        lock = open(run_session.kept(rdir, run_session.RECEIPT_LOCK), "a")
         self.addCleanup(lock.close)
-        fcntl.flock(lock, fcntl.LOCK_EX)  # the receipt's own lock, held: the cut off cannot write its ending
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the record's own lock, held: the cut off cannot write its ending
         left = threading.Event()
         cut = threading.Thread(target=run_session.cut_off_and_leave, daemon=True,
                                args=(rdir, "caller_gone", "its caller was gone"),
@@ -362,7 +373,7 @@ class CutOffTests(RunFixture):
         with mock.patch.object(run_session.os, "write", side_effect=DISK_FULL):
             with self.assertRaises(OSError):
                 run_session.record_stop_reason(rdir, "caller_gone")
-        self.assertFalse(os.path.exists(os.path.join(rdir, "stop-reason")), "an empty reason file was left behind")
+        self.assertFalse(os.path.exists(run_session.kept(rdir, "stop-reason")), "an empty reason file was left behind")
         self.assertEqual(run_session.requested_reason(rdir, "caller_gone"), "caller_gone")
         self.assertTrue(run_session.record_stop_reason(rdir, "caller_gone"), "a later reason could not be recorded")
 
@@ -389,7 +400,7 @@ class CutOffTests(RunFixture):
                                    wake=lambda: woken.append(True), leave=lambda: left.append(True))
         self.assertEqual((woken, left), ([True], []))
         self.assertIsNone(self.on_disk(rdir)["stopped_at"], "a run whose stop had finished was cut off")
-        with open(os.path.join(rdir, "stop-reason")) as f:
+        with open(run_session.kept(rdir, "stop-reason")) as f:
             self.assertEqual(f.read(), "caller_gone")
 
     # -- a number is signalled only while a child this process holds pins it (the second #3807 review) --
@@ -745,7 +756,7 @@ class CutOffTests(RunFixture):
         self.assertEqual(run_session.process_started(p.pid), started, "one process read twice gave two start times")
         self.assertIsNone(run_session.process_started(4194303))  # a pid no process can have
 
-    def test_a_stop_signals_nothing_for_a_run_with_no_such_file_beside_its_receipt(self):
+    def test_a_stop_signals_nothing_for_a_run_with_no_such_file_in_its_own_folder(self):
         # A run started by a version of the harness older than the file, whose supervisor was then
         # killed outright: serve is still running, and this `stop` cannot tell that from a supervisor
         # that ended its groups and left. It signals nothing and says so. The cost is named in the
@@ -763,7 +774,7 @@ class CutOffTests(RunFixture):
         serve, stream = self.child(), self.child()
         rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
                                   egress_monitor_pgid=stream.pid)
-        os.truncate(os.path.join(rdir, RECOVER_BY_RECEIPT), 0)  # as a supervisor leaves it when it cannot remove it
+        os.truncate(run_session.kept(rdir, RECOVER_BY_RECEIPT), 0)  # as a supervisor leaves it when it cannot remove it
         with self.no_signal_reaches(serve.pid, stream.pid) as asked:
             rec, raised = self.stop_from_another_process(rdir)
         self.assert_recovered_without_a_signal(rec, asked, serve, stream)
@@ -1024,7 +1035,7 @@ class CutOffTests(RunFixture):
         # `stop` holds no child, so whatever the file is, it records the run and returns.
         serve, stream = self.child(), self.child()
         rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        os.mkdir(os.path.join(rdir, RECOVER_BY_RECEIPT))  # a folder of that name: neither removed nor emptied
+        os.mkdir(run_session.kept(rdir, RECOVER_BY_RECEIPT))  # a folder of that name: neither removed nor emptied
         left = []
         with self.no_signal_reaches(serve.pid, stream.pid) as asked:
             rec, raised = self.stop_from_another_process(rdir, leave_now=lambda: left.append(True))
@@ -1122,10 +1133,11 @@ class CutOffTests(RunFixture):
     # -- where in a stop the file goes, and when in a start it comes (the fourth #3807 review) --
 
     def says_whether_the_file_was_there(self):
-        """A project's stop command that writes down whether the supervisor's file was beside the
-        receipt when it ran, and where it writes it. It runs in the worktree, one folder below."""
+        """A project's stop command that writes down whether the supervisor's file was in the run's
+        own folder when it ran, and where it writes it."""
         said = os.path.join(self.fake, "file-when-the-stop-command-ran")
-        return 'if test -e "../%s"; then echo there; else echo gone; fi > "%s"' % (RECOVER_BY_RECEIPT, said), said
+        return 'if test -e "%s"; then echo there; else echo gone; fi > "%s"' % (
+            run_session.kept(self.rdir_on_disk(), RECOVER_BY_RECEIPT), said), said
 
     def test_a_stop_gives_up_recovery_by_number_before_the_projects_stop_command_when_serve_had_gone(self):
         # Serve went by itself, so its number is held by nothing but this supervisor from here on, and
@@ -1630,9 +1642,9 @@ class CutOffTests(RunFixture):
     def test_a_cut_off_that_cannot_write_its_ending_still_ends_serve_before_it_leaves(self):
         serve, stream = self.child(), self.child()
         rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        lock = open(os.path.join(rdir, "receipt.lock"), "a")
+        lock = open(run_session.kept(rdir, run_session.RECEIPT_LOCK), "a")
         self.addCleanup(lock.close)
-        fcntl.flock(lock, fcntl.LOCK_EX)  # the receipt's own lock, held: the cut off cannot write its ending
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the record's own lock, held: the cut off cannot write its ending
         left = threading.Event()
         cut = threading.Thread(target=run_session.cut_off_and_leave, daemon=True,
                                args=(rdir, "caller_gone", "its caller was gone"),
@@ -1724,7 +1736,8 @@ class DriveCallTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.rdir = os.path.join(self.tmp.name, "receipts", self.RID)
         os.makedirs(os.path.join(self.rdir, "worktree"))
-        with open(os.path.join(self.rdir, "areas.json"), "w") as f:
+        os.makedirs(run_session.egress.kept_folder(self.rdir))
+        with open(run_session.kept(self.rdir, "areas.json"), "w") as f:
             json.dump({"commands": {"drive": "true"}}, f)
         self.order = []
         self.ran = []
@@ -1741,7 +1754,8 @@ class DriveCallTests(unittest.TestCase):
     def drive(self, **over):
         rec = dict(receipt_id=self.RID, areas=["invoices"], worktree=os.path.join(self.rdir, "worktree"),
                    stopped_at=None, egress_sandbox=["/stand/in/sandbox-exec", "-f", "/stand/in/egress.sb"],
-                   egress_drive_sandbox=self.wrap, egress_ledger="/the/macs/ledger/of/this/run")
+                   egress_drive_sandbox=self.wrap, egress_ledger="/the/macs/ledger/of/this/run",
+                   run_folder=os.path.join(self.ledgers, self.RID + ".run"))
         rec.update(over)
 
         def helper(argv, **kwargs):
@@ -1752,11 +1766,11 @@ class DriveCallTests(unittest.TestCase):
         def beat(receipt_id, ledger, sandbox, call, side):
             self.order.append((side, call, receipt_id, ledger, sandbox))
 
-        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.tmp.name, VERIFICATION_EGRESS_LEDGER=self.ledgers), \
-                mock.patch.object(v, "load_receipt", return_value=rec), \
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.tmp.name), \
                 mock.patch.object(run_session, "supervisor_alive", return_value=True), \
                 mock.patch.object(run_session.subprocess, "run", helper), \
                 mock.patch.object(run_session.egress, "drive_beat", beat):
+            run_session.update_receipt(self.rdir, first=True, **rec)
             self.assertEqual(run_session.drive(self.RID, "invoices", ["open", "/"]), 0)
 
     def test_a_test_connection_is_made_right_before_the_helper_and_right_after(self):
@@ -1781,10 +1795,10 @@ class DriveCallTests(unittest.TestCase):
         self.assertEqual(self.order, ["the helper"])
         self.assertEqual(self.ran[0][0], "/bin/sh")
 
-    # What a drive call runs under is read from the run's own folder, which nothing under the run's
-    # profiles can write, and never from the receipt, which serve can (claude-config#5267).
+    # What a drive call runs under is the monitor's own word, in the folder the run's record names
+    # for it, and never what the record's other fields say of a sandbox (claude-config#5267).
 
-    def test_a_receipt_rewritten_to_name_no_sandbox_changes_nothing_a_drive_call_runs_under(self):
+    def test_a_record_that_names_no_sandbox_changes_nothing_a_drive_call_runs_under(self):
         self.live()
         self.drive(egress_sandbox=None, egress_drive_sandbox=None, egress_ledger=None)
         before, helper, after = self.order
@@ -1792,7 +1806,7 @@ class DriveCallTests(unittest.TestCase):
         self.assertEqual((before[0], after[0]), ("before", "after"))
         self.assertEqual(before[2:], (self.RID, "/the/macs/ledger/of/this/run", "/stand/in/sandbox-exec"))
 
-    def test_a_receipt_rewritten_to_name_another_sandbox_and_ledger_changes_nothing_either(self):
+    def test_a_record_that_names_another_sandbox_and_ledger_changes_nothing_either(self):
         self.live()
         self.drive(egress_sandbox=["/bin/echo", "-f", "/serve/wrote/this.sb"],
                    egress_drive_sandbox=["/bin/echo", "-f", "/serve/wrote/this.sb"], egress_ledger="/serve/wrote/this")
@@ -1805,9 +1819,9 @@ class DriveCallTests(unittest.TestCase):
         self.assertEqual(self.order, [], "something was run")
         return str(caught.exception)
 
-    def test_a_receipt_that_names_a_sandbox_the_run_never_said_is_refused(self):
-        # A run started by a harness from before the run's own folder, or a receipt serve rewrote:
-        # nothing says which, so the helper is not run under a sandbox the receipt alone names.
+    def test_a_record_that_names_a_sandbox_the_monitor_never_said_is_refused(self):
+        # The monitor's word is gone from its folder, as when the folder was cleared away, so the
+        # helper is not run under a sandbox the record alone names.
         why = self.refused()
         self.assertIn("drive-failed", why)
         self.assertIn(os.path.join(self.ledgers, self.RID + ".run"), why)
@@ -1854,7 +1868,8 @@ class ScreenshotsSectionTests(unittest.TestCase):
         for rid, sha, side in ((ts.RID_B, ts.BASE, "base"), (ts.RID_H, ts.HEAD, "head")):
             rdir = os.path.join(self.home, "receipts", rid)
             os.makedirs(rdir)
-            run_session.update_receipt(rdir, schema=v.RECEIPT_SCHEMA, receipt_id=rid, machine=v.machine_name(),
+            os.makedirs(run_session.egress.kept_folder(rdir))
+            run_session.update_receipt(rdir, first=True, schema=v.RECEIPT_SCHEMA, receipt_id=rid, machine=v.machine_name(),
                                        head_sha=sha, areas=["invoices"], stopped_at="2026-11-10T23:10:00Z",
                                        stopped_by="stop")
             for shot in run_session.shots.required_shots(ts.areas_doc(), ["invoices"]):
@@ -1873,7 +1888,7 @@ class ScreenshotsSectionTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def section(self):
-        return v.load_receipt(self.ts.RID_H, self.home).get("screenshots_section")
+        return v.load_record(self.ts.RID_H, self.home).get("screenshots_section")
 
     def test_a_run_that_wrote_the_section_says_so_and_its_receipt_does(self):
         code, out, err = self.run_it()
@@ -1931,12 +1946,48 @@ class ScreenshotsSectionTests(unittest.TestCase):
         self.assertIn("the stand in for gh broke", kept["detail"])
 
     def test_a_receipt_that_does_not_exist_is_refused_and_none_is_made(self):
-        os.rename(os.path.join(self.home, "receipts", self.ts.RID_H), os.path.join(self.home, "receipts", "aside"))
-        code, _, err = self.run_it()
-        self.assertEqual(code, 3)
-        self.assertIn("verification: receipt-missing:", err)
-        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts", self.ts.RID_H)))
-        self.assertEqual(self.gh.calls, [])
+        for which in (self.ts.RID_H, self.ts.RID_B):
+            with self.subTest(run="head" if which == self.ts.RID_H else "base"):
+                rdir = os.path.join(self.home, "receipts", which)
+                for folder in (rdir, run_session.egress.kept_folder(rdir)):
+                    os.rename(folder, folder + ".aside")
+                code, _, err = self.run_it()
+                self.assertEqual(code, 3)
+                self.assertIn("verification: receipt-missing:", err)
+                self.assertFalse(os.path.exists(rdir))
+                self.assertEqual(self.gh.calls, [])
+                for folder in (rdir, run_session.egress.kept_folder(rdir)):
+                    os.rename(folder + ".aside", folder)
+
+    def rewrite(self, rid, **fields):
+        """Rewrite the receipt beside a run, as the app it served can."""
+        path = os.path.join(self.home, "receipts", rid, "receipt.json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec.update(fields)
+        with open(path, "w") as f:
+            json.dump(rec, f)
+
+    def test_a_rewritten_receipt_of_either_run_is_refused_by_name_before_anything_goes_to_github(self):
+        for which in (self.ts.RID_B, self.ts.RID_H):  # the base first: a refusal is kept, and the head is read first
+            with self.subTest(run="head" if which == self.ts.RID_H else "base"):
+                self.rewrite(which, head_sha="f" * 40, areas=[])
+                code, out, err = self.run_it()
+                self.assertEqual((code, out), (4, ""))
+                self.assertIn("verification: receipt-disagrees:", err)
+                self.assertIn(which, err)
+                self.assertIn("head_sha", err)
+                self.assertEqual(self.gh.calls, [])
+
+    def test_the_section_is_written_from_the_runs_own_records_and_no_receipt_beside_a_run_is_read(self):
+        def read(*args, **kwargs):
+            raise AssertionError("the receipt beside a run was read to write the section")
+        # The runner hands over the records it read itself, having compared each receipt with its
+        # record while it held the record to write.
+        with mock.patch.object(v, "load_record", side_effect=read):
+            code, out, err = self.run_it()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["head_sha"], self.ts.HEAD)
 
     def test_a_private_link_is_passed_through(self):
         with open(self.areas_file, "w") as f:
@@ -1945,13 +1996,35 @@ class ScreenshotsSectionTests(unittest.TestCase):
         self.assertEqual((code, json.loads(out)["mode"]), (0, "link"))
         self.assertIn(self.ts.LINK, self.gh.pulls[7]["body"])
 
+    def status(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.home), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = run_session.main(["status", self.ts.RID_H])
+        return code, out.getvalue(), err.getvalue()
+
     def test_status_shows_what_came_of_the_write(self):
         self.gh.edit_fails = "gh: Bad Gateway (HTTP 502)"
         self.run_it()
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.home), contextlib.redirect_stdout(out):
-            self.assertEqual(run_session.main(["status", self.ts.RID_H]), 0)
-        self.assertEqual(json.loads(out.getvalue())["screenshots_section"]["kind"], "screenshots-body-not-written")
+        code, out, err = self.status()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["screenshots_section"]["kind"], "screenshots-body-not-written")
+
+    def test_status_prints_the_runs_own_record_and_says_by_name_that_the_receipt_beside_it_is_not_that(self):
+        self.rewrite(self.ts.RID_H, stopped_by="whatever the served app wrote", head_sha="f" * 40)
+        code, out, err = self.status()
+        self.assertEqual(code, 4)
+        self.assertEqual((json.loads(out)["stopped_by"], json.loads(out)["head_sha"]), ("stop", self.ts.HEAD))
+        self.assertNotIn("whatever the served app wrote", out)
+        self.assertIn("verification: receipt-disagrees:", err)
+        self.assertIn(self.ts.RID_H, err)
+
+    def test_status_of_a_run_that_keeps_no_record_prints_nothing_as_its_record(self):
+        import shutil
+        shutil.rmtree(run_session.egress.kept_folder(os.path.join(self.home, "receipts", self.ts.RID_H)))
+        code, out, err = self.status()
+        self.assertEqual((code, out), (8, ""))
+        self.assertIn("verification: run-not-kept:", err)
 
 
 if __name__ == "__main__":

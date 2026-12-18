@@ -8,6 +8,7 @@ in memory, so no picture leaves this Mac while the suite runs.
 import base64
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -166,10 +167,25 @@ class Base(unittest.TestCase):
         rdir = os.path.join(self.home, "receipts", rid)
         rec = {"schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(),
                "head_sha": sha, "areas": list(areas), "stopped_at": "2026-11-10T23:10:00Z", "stopped_by": "stop"}
+        # The run's own record, as the runner keeps it, and the copy it leaves beside the run.
+        write(os.path.join(self.home, "kept", rid, "receipt.json"), json.dumps(rec))
         write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
         for name in shots:
             write(os.path.join(rdir, name), PNG + name.encode())
         return rdir
+
+    def rewrite_beside(self, rid, **said):
+        """Rewrite the receipt beside a run, as the app the run served can, to say `said`."""
+        path = os.path.join(self.home, "receipts", rid, "receipt.json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec.update(said)
+        write(path, json.dumps(rec))
+
+    def refusal(self, call):
+        with self.assertRaises(v.VerificationError) as e:
+            call()
+        return e.exception.problems[0][0]
 
     def shoot_all(self, same=False):
         req = s.required_shots(self.areas, ["invoices"])
@@ -268,6 +284,24 @@ class Shooting(Base):
         self.assertEqual([label for label in map(s.label, failed)], ["invoices list head 1280 dark"],
                          "a helper that exits 0 without saving its picture is a failed shot")
 
+    def test_a_run_whose_receipt_beside_it_names_other_areas_is_refused_and_not_shot(self):
+        # The run served an area with no screens. The receipt beside it, which the app it served can
+        # write, names one that has them (claude-config#5370).
+        self.receipt(RID_H, HEAD, areas=("api",))
+        self.rewrite_beside(RID_H, areas=["invoices"])
+        calls = []
+        self.assertEqual(self.refusal(lambda: s.shoot(RID_H, "head", self.areas, run=calls.append, home=self.home)),
+                         "receipt-disagrees")
+        self.assertEqual(calls, [], "a drive call was made for a receipt the served app rewrote")
+
+    def test_a_run_that_keeps_no_record_of_its_own_is_not_shot(self):
+        self.receipt(RID_H, HEAD)
+        shutil.rmtree(os.path.join(self.home, "kept", RID_H))
+        calls = []
+        self.assertEqual(self.refusal(lambda: s.shoot(RID_H, "head", self.areas, run=calls.append, home=self.home)),
+                         "run-not-kept")
+        self.assertEqual(calls, [])
+
 
 class Publishing(Base):
     def test_public_repo_with_a_synthetic_seed_gets_images_on_an_orphan_branch(self):
@@ -283,6 +317,26 @@ class Publishing(Base):
         shot = m["shots"][0]
         self.assertIn("pr-7/%s/%s" % (HEAD, shot["name"]), files)
         self.assertEqual(shot["url"], "https://github.com/%s/blob/%s/pr-7/%s/%s?raw=true" % (SLUG, commit, HEAD, shot["name"]))
+
+    def test_nothing_is_published_from_a_run_whose_receipt_the_served_app_rewrote(self):
+        # The folder a picture is published under is named for the head run's commit, and the
+        # pictures needed are those of its areas: both are the run's own record's to say.
+        for rid, said in ((RID_H, {"head_sha": BASE}), (RID_H, {"areas": ["invoices", "api"]}), (RID_B, {"head_sha": HEAD})):
+            with self.subTest(rewritten=(rid, sorted(said))):
+                self.shoot_all()
+                self.rewrite_beside(rid, **said)
+                gh = FakeGitHub(private=False)
+                self.assertEqual(self.refusal(lambda: self.publish(gh)), "receipt-disagrees")
+                self.assertEqual(gh.calls, [], "GitHub was asked or written to for a receipt the served app rewrote")
+
+    def test_nothing_is_published_from_a_run_that_keeps_no_record_of_its_own(self):
+        for rid in (RID_H, RID_B):
+            with self.subTest(run=rid):
+                self.shoot_all()
+                shutil.rmtree(os.path.join(self.home, "kept", rid))
+                gh = FakeGitHub(private=False)
+                self.assertEqual(self.refusal(lambda: self.publish(gh)), "run-not-kept")
+                self.assertEqual(gh.calls, [])
 
     def test_a_second_publish_keeps_every_older_picture(self):
         self.shoot_all()
@@ -442,11 +496,24 @@ class Block(Base):
         m = self.published(same=True)
         self.assertIn("No visible change measured", s.render_block(m))
 
-    def test_render_remembers_the_fingerprint_beside_the_head_receipt(self):
+    def test_render_remembers_the_fingerprint_in_the_head_runs_own_folder(self):
         m = self.published()
         body = s.render_into_body(m, "Fixes the list.\n", home=self.home)
         digests = s.load_block_digests(RID_H, self.home)
         self.assertIn(s.block_digest(s.parse_block(body)["text"]), digests)
+
+    def test_no_block_is_written_from_a_head_run_whose_receipt_the_served_app_rewrote(self):
+        m = self.published()
+        self.rewrite_beside(RID_H, head_sha=BASE)
+        self.assertEqual(self.refusal(lambda: s.render_into_body(m, "Fixes the list.\n", home=self.home)),
+                         "receipt-disagrees")
+        self.assertEqual(s.load_block_digests(RID_H, self.home), set(), "a fingerprint was kept for a refused block")
+
+    def test_no_block_is_written_from_a_head_run_that_keeps_no_record_of_its_own(self):
+        m = self.published()
+        os.remove(os.path.join(self.home, "kept", RID_H, "receipt.json"))
+        self.assertEqual(self.refusal(lambda: s.render_into_body(m, "Fixes the list.\n", home=self.home)), "run-not-kept")
+        self.assertEqual(s.load_block_digests(RID_H, self.home), set())
 
     def test_a_body_github_gave_back_with_crlf_line_ends_has_the_same_fingerprint(self):
         m = self.published()
@@ -509,7 +576,7 @@ class Judging(Base):
 
     def test_a_block_whose_fingerprint_is_not_on_this_machine(self):
         body, _ = self.good_body()
-        os.remove(os.path.join(self.home, "receipts", RID_H, "rendered-screenshots.jsonl"))
+        os.remove(os.path.join(self.home, "kept", RID_H, "rendered-screenshots.jsonl"))
         self.assertEqual(self.kinds(self.judge(body)), ["screenshots-edited"])
 
     def test_a_block_rendered_at_an_older_head_is_stale_when_a_ui_file_changed_since(self):

@@ -11759,7 +11759,12 @@ own code does, never with an edit to `claude-sync`, its libs, the suite or a pro
 names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
 #4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
 turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
-after the next change to the gate's code. Since #4932 every other row
+after the next change to the gate's code. `python3 tools/gate-cost-refit.py <starting commit>
+[<row>]` does the walk a refit needs (#5135): from main's proved trees since that commit it prints
+each run's share, the middle of the last nine, one run's sd over the whole window and the line that
+fit gives, beside the line the row has now, and names each commit in the window that changed the
+gate's code, so a reader sees where the readings split. It prints and never edits `ROW_LINES`.
+Since #4932 every other row
 that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
 (slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
