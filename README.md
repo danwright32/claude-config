@@ -13124,7 +13124,8 @@ need no wrapper of their own. They run in pieces, the suites
 `hooks/lib/skill-python-tests-pieces.tsv` deals each test file to one piece by its measured cost
 (#5435). Run as one suite they cost more than half the wall limit at a load near 100, which the cost
 ceiling refuses. `payload/hooks/test-skill-python-tests.sh` proves the runner can fail and fails when
-a test file on disk is in no piece or in two, when a piece has no suite, and when one piece's
+a test file on disk is in no piece or in two, when a piece has no suite, when a piece's suite is
+not sent for a skill whose folder one of its test files names, and when one piece's
 recorded seconds add up past a third of the cost ceiling, naming the file to move and the piece to
 take it. So a new test file is refused until its line is added, with the seconds it took. To run
 one skill's alone: `python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`, or one

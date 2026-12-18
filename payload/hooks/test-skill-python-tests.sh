@@ -263,7 +263,8 @@ fi
 # lib/skill-python-tests-pieces.tsv, and run through one harness, lib/skill-python-tests-harness.sh.
 # Run as one suite they cost more than half the wall limit at a load near 100, which the cost
 # ceiling refuses (L315). This suite holds that list to the disk: every test file in exactly one
-# piece, every piece with a suite that runs it and sends for its skills, no suite for a piece the
+# piece, every piece with a suite that runs it and sends for its skills and for any other skill whose
+# folder its test files name, no suite for a piece the
 # list does not name, and no piece whose recorded cost is over a third of the ceiling. The checks are
 # seen to fail on fixtures first (L1), then run against the real list.
 # =================================================================================================
@@ -287,7 +288,7 @@ piece_suite 2 "skills/c/"
 LIST="$P/pieces.tsv"
 good_list() { printf '# piece\tseconds\tfile\n1\t50\ta/test_a.py\n1\t80\tb/tests/test_b.py\n\n2\t30\tc/test_c.py\n' > "$LIST"; }
 check_pieces() { # <limit>: sets out and rc
-  out="$(listing "$P/skills" | python3 "$PIECES_PY" check --limit "$1" "$LIST" "$P/hooks" 2>&1)"; rc=$?
+  out="$(listing "$P/skills" | python3 "$PIECES_PY" check --limit "$1" "$LIST" "$P/hooks" "$P/skills" 2>&1)"; rc=$?
 }
 
 good_list
@@ -360,6 +361,21 @@ check_pieces 200
   || bad "a piece suite whose send-gate scans leave out a skill it runs fails, naming the skill (rc=$rc)" "$out"
 piece_suite 1 "skills/a/ skills/b/"
 
+# A test that reaches into another skill's folder (a helper it runs from there) is broken by a change
+# to that skill too, so its piece has to be sent for that skill as well.
+mkdir -p "$P/skills/d"
+printf 'import os\nHELPER = os.path.join(os.path.dirname(__file__), "..", "d", "helper.sh")\ndef test_x():\n    pass\n' > "$P/skills/c/test_c.py"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'skills/d/' <<< "$out" && grep -q 'test-skill-python-tests-2.sh' <<< "$out" && grep -q 'c/test_c.py' <<< "$out" && ok \
+  || bad "a piece whose test names another skill's folder fails unless its send-gate line scans that skill (rc=$rc)" "$out"
+piece_suite 2 "skills/c/ skills/d/"
+check_pieces 200
+[ "$rc" -eq 0 ] && ok \
+  || bad "a piece whose send-gate line scans the other skill its test names passes (rc=$rc)" "$out"
+piece_suite 2 "skills/c/"
+printf 'def test_x():\n    pass\n' > "$P/skills/c/test_c.py"
+rmdir "$P/skills/d"
+
 out="$(python3 "$PIECES_PY" files "$LIST" 1 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ "$out" = "$(printf 'a/test_a.py\nb/tests/test_b.py')" ] && ok \
   || bad "a piece's files are listed in the list's order (rc=$rc)" "$out"
@@ -415,7 +431,7 @@ if [ "$expected" -eq 0 ]; then
 elif [ -z "$limit" ]; then
   bad "the limit for one piece could not be read from lib/suite-deadline.sh and run-all-tests.sh"
 else
-  out="$(listing "$SKILLS" | python3 "$PIECES_PY" check --limit "$limit" "$DIR/lib/skill-python-tests-pieces.tsv" "$DIR" 2>&1)"; rc=$?
+  out="$(listing "$SKILLS" | python3 "$PIECES_PY" check --limit "$limit" "$DIR/lib/skill-python-tests-pieces.tsv" "$DIR" "$SKILLS" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ]; then
     ok
     printf '%s\n' "$out" | grep '^PIECE\|^PIECES-OK'

@@ -5,6 +5,8 @@
 # <seconds> is the file's measured cost: the larger of two runs of the file alone, one file at a time,
 # on the work MacBook (18 cores) on 2026-12-18 at a load of 57 to 142, rounded up. Re-measure a file with
 #   time python3 payload/hooks/lib/skill-python-tests.py payload/skills/<file>
+# Piece 1's one file, test_run_session_egress.py, has measured up to 232 s run as its piece at a load
+# near 100 (2026-12-18), and once past the runner's 300 s per file limit; #5439 splits it.
 # test-skill-python-tests.sh fails when a test file on disk is in no piece or in two, when a piece has
 # no suite, and when the seconds of one piece add up past a third of the cost ceiling, naming the file
 # to move and the piece to take it. A new piece needs a suite copied from another, with its own name.

@@ -11,12 +11,13 @@ files into pieces, each run by a suite of its own (claude-config#5435).
         which is SUITE_COST_PERCENT (run-all-tests.sh) of SUITE_WALL_DEFAULT (lib/suite-deadline.sh),
         each read from its one home. Exit 2 when either cannot be read.
 
-    skill-python-tests-pieces.py check --limit <seconds> <list> <hooks folder>  < listing
+    skill-python-tests-pieces.py check --limit <seconds> <list> <hooks folder> <skills folder>  < listing
         Reads every test file on disk, one a line relative to payload/skills, on its input, and
         fails (exit 1, one FAIL line each) on: a line it cannot read; a file on disk in no piece; a
         file listed twice, in one piece or two; a listed file not on disk; a piece with no suite
         test-skill-python-tests-<piece>.sh in the hooks folder, or whose suite does not run that
-        piece or does not send for every skill the piece runs; such a suite for a piece the list
+        piece or does not send for every skill the piece runs, or for every other skill whose
+        folder one of its test files names; such a suite for a piece the list
         does not name; and a piece whose recorded seconds add up past the limit, naming a file to
         move and where. Prints one PIECE line a piece and PIECES-OK last when all hold.
 
@@ -104,10 +105,41 @@ def skill_of(rel):
     return "skills/" + rel.split("/", 1)[0] + "/"
 
 
-def check(limit, list_path, hooks, on_disk):
+def reaches(skills, rels, names):
+    """(test file, skills/<other>/, line) for each other skill whose folder name a test file's text
+    names as a quoted word or a path part, the way a test reaches a helper in another skill.
+
+    Read from the test file's own text only, never the modules it imports, and by spelling: a quoted
+    word that happens to equal a skill's name (an error kind such as "disk-full") counts too, which
+    costs only that piece being sent for one skill more than it needs.
+    """
+    found = []
+    for rel in rels:
+        try:
+            with open(os.path.join(skills, rel), encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue  # a listed file not on disk is reported on its own
+        own = rel.split("/", 1)[0]
+        for name in names:
+            if name == own:
+                continue
+            word = re.compile(r"[\"'/]" + re.escape(name) + r"[\"'/]")
+            for n, text in enumerate(lines, 1):
+                if word.search(text):
+                    found.append((rel, "skills/" + name + "/", n))
+                    break
+    return found
+
+
+def check(limit, list_path, hooks, skills, on_disk):
     rows, problems = read_list(list_path)
     if rows is None:
         return problems, []
+    try:
+        skill_names = sorted(d for d in os.listdir(skills) if os.path.isdir(os.path.join(skills, d)))
+    except OSError as exc:
+        return [f"the skills folder {skills} could not be listed: {exc}"], []
     pieces = {}
     seen = {}
     for n, piece, cost, rel in rows:
@@ -155,6 +187,11 @@ def check(limit, list_path, hooks, on_disk):
                 problems.append(f"{SUITE.format(piece)} runs tests of {skill} but its "
                                 f"`# send-gate: scans` line leaves {skill} out, so a send changing "
                                 f"that skill would not run it")
+        for rel, other, line in reaches(skills, [rel for rel, _ in pieces[piece]], skill_names):
+            if not any(other.startswith(s) for s in scopes if s.endswith("/")):
+                problems.append(f"{SUITE.format(piece)} runs {rel}, which names the folder of "
+                                f"{other} (line {line}), but its `# send-gate: scans` line leaves "
+                                f"{other} out, so a send changing that skill would not run it: add it")
     prefix, suffix = SUITE.split("{}")
     try:
         suites = sorted(os.listdir(hooks))
@@ -228,7 +265,7 @@ def main(argv):
             print(f"skill-python-tests-pieces: {exc}", file=sys.stderr)
             return 2
         return 0
-    if len(argv) == 5 and argv[0] == "check" and argv[1] == "--limit":
+    if len(argv) == 6 and argv[0] == "check" and argv[1] == "--limit":
         try:
             limit = float(argv[2])
             if not limit > 0:
@@ -241,7 +278,7 @@ def main(argv):
         if not on_disk:
             print("FAIL: no test file on disk was listed on the input, so nothing was checked.")
             return 1
-        problems, report = check(limit, argv[3], argv[4], on_disk)
+        problems, report = check(limit, argv[3], argv[4], argv[5], on_disk)
         for p in problems:
             print(f"FAIL: {p}")
         if problems:

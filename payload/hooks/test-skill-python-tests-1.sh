@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# send-gate: scans skills/verification-guides/ hooks/lib/skill-python-tests.py hooks/lib/skill-python-tests-harness.sh hooks/lib/skill-python-tests-pieces.py hooks/lib/skill-python-tests-pieces.tsv
+# send-gate: scans skills/verification-guides/ skills/design-rounds/ hooks/lib/skill-python-tests.py hooks/lib/skill-python-tests-harness.sh hooks/lib/skill-python-tests-pieces.py hooks/lib/skill-python-tests-pieces.tsv
 # runs: hooks/lib/skill-python-tests.py over payload/skills
 # Piece 1 of every skill's Python tests: the test files lib/skill-python-tests-pieces.tsv deals to
 # piece 1 by their measured cost, run through lib/skill-python-tests-harness.sh (claude-config#5435).
