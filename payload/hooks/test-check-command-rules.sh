@@ -596,8 +596,11 @@ check "#5333 and the refusal says the payload could not be read as a call" "hook
 
 # A byte that is no UTF-8 in front of the words: the payload is matched again in the C locale.
 printf '{"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/", "tool_input": {"command": "echo \377; gh auth switch"}}' > "$WORKDIR/byte.json"
-out="$(LC_ALL=en_US.UTF-8 bash "$HOOK" < "$WORKDIR/byte.json" 2>&1)"; rc=$?
-check_eq "#5333 gh auth switch after a byte that is no UTF-8 is refused under a UTF-8 locale" "2" "$rc"
+. "$DIR/lib/test_bad_byte_locale.sh" || bad "#5333 lib/test_bad_byte_locale.sh is missing, so the row has no UTF-8 locale to run under"
+if declare -F bad_byte_measured >/dev/null && bad_byte_measured regex "#5333 gh auth switch after a byte that is no UTF-8"; then
+  out="$(LC_ALL="$(bad_byte_locale)" bash "$HOOK" < "$WORKDIR/byte.json" 2>&1)"; rc=$?
+  check_eq "#5333 gh auth switch after a byte that is no UTF-8 is refused under a UTF-8 locale" "2" "$rc"
+fi
 
 # A folder given by a relative name says nothing of where a search runs, so a name that happens
 # to be there under the hook's own folder is not read as a place.
