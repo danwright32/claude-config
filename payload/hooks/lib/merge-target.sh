@@ -1938,6 +1938,33 @@ def fed_file(rest):
     if found and found[2] == sw.WHY_INPUT and len(feeds) == 1 and feeds[0]:
         return feeds[0]
     return None
+def suite_by_path(name, rd):
+    # (full path, text) of a file named as a suite, run by its path, whose first line the shared
+    # reader takes to name no shell, so it hands back nothing. The kernel still runs what that line
+    # names, which can be bash behind an env with options, so the file is read here and its pushes
+    # are judged like any script file. None for any other file, and for one the reader could not
+    # have read whatever its first line says.
+    if "$" in name or "`" in name:
+        return None
+    path = os.path.expanduser(name)
+    if not os.path.isabs(path):
+        if not os.path.isabs(rd or ""):
+            return None
+        path = os.path.join(rd, path)
+    path = os.path.normpath(path)
+    base = os.path.basename(path)
+    if not (base.startswith("test-") and base.endswith(".sh")):
+        return None
+    try:
+        if not os.path.isfile(path):
+            return None
+        with open(path, "rb") as f:
+            data = f.read(sw.SCRIPT_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if len(data) > sw.SCRIPT_MAX_BYTES or not data.startswith(b"#!"):
+        return None
+    return path, data.decode("utf-8", "replace")
 CHECK_FLAGS = set("nefuvx")
 CHECK_NAMES = {"errexit", "nounset", "pipefail", "xtrace", "verbose", "posix"}
 def syntax_only(t, name):
@@ -2326,6 +2353,8 @@ def walk(text, d, depth, me):
             unread.append(("made", ""))
             continue
         got = sw.script_text(name, rd, wrapper)
+        if got is None and wrapper == "direct":
+            got = suite_by_path(name, rd)
         founds = [got] if got is not None else []
         if not founds and rd and any(c in name for c in "*?["):
             # A name written as a pattern is every file it matches: the shell runs the first.
@@ -2747,6 +2776,14 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 # in first (BASH_ENV), a function named export, or a first line that names another program or
 # hands bash something leaves the line setting nothing.
 #
+# A first line that opens with `#!` says what runs the file and with what set, so a suite whose
+# first line opens so has the pass only where that line is `#!/usr/bin/env bash` or `#!/bin/bash`,
+# whole, however the file is run (mt__suite_first_line): `#!/usr/bin/env -S NAME=value bash` sets
+# something the file never shows. That line is read here, from the file. The shared reader leaves
+# a file run by its path unread where its `#!` line names no shell in its first two words, so the
+# walk reads a file named as a suite is whatever that line names (suite_by_path), and its pushes
+# are judged like any script's.
+#
 # It is given only to a file a search and the shell read alike (mt__suite_odd_bytes): one with no
 # NUL byte, which the shell drops from a name, and no carriage return, form feed or vertical tab,
 # which is white space to a search of the file and part of a word to the shell, so that a line
@@ -2758,16 +2795,22 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 # GIT_SSH), an ext:: address, or settings handed to git through its environment (GIT_CONFIG_COUNT,
 # _KEY_, _VALUE_, _PARAMETERS). With the line in force git still starts the program a push to a
 # folder names for the far side (measured on git 2.51.1). A whole line comment may name them.
-# GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM and a url.<base>.insteadOf setting are not held to this:
-# they say where git reads its settings and rewrite an address, and git holds the rewritten
-# address to the line (measured).
+#
+# The same two searches refuse the pass for a rewrite of an address (`insteadOf`, which is in
+# `pushInsteadOf` too), in a setting, a `-c` or a file the suite writes, and for any word that
+# names GIT_CONFIG but the two that say git reads no settings file of the person's or the
+# system's: `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, each a word of its own with
+# no quote in it. A settings file of the suite's own is read by no gate, and can hold a rewrite or
+# name a program. No form of a rewrite is let through, one between two folders of the suite's own
+# included.
 #
 # And it is given only to a file whose commands, as the shared reader reads them, hold nothing that
 # could put the variable aside (mt__suite_keeps_line), wherever in the file it stands, in a
 # function, behind a wrapper or inside a `bash -c` written out. A name the shell fills in is one
 # with a `$`, a backquote, a brace or a pattern character anywhere in it, and it is held to this
-# only where it could be the variable's: what is written of it before the first such character
-# opens GIT_ALLOW_PROTOCOL (so `"${n}_X"` and `GIT_AL$x`, and not `ROW_$i`).
+# only where it could be the variable's, or a name that says where git reads its settings: what
+# is written of it before the first such character opens GIT_ALLOW_PROTOCOL or GIT_CONFIG (so
+# `"${n}_X"`, `GIT_AL$x` and `GIT_CON$x`, and not `ROW_$i`).
 #
 #   a second line of the file, or a second command once its quotes are read, that names GIT_ALLOW;
 #   an `env` with an option other than `-u` and a plain name (so -i, a lone dash, -S), or with a
@@ -2865,6 +2908,11 @@ mt__push_in_suite() {
     ! mt__suite_names_ssh "$MT__PUSH_SUITE_FILE" || MT__PUSH_SUITE_IS=net
     return 1
   fi
+  mt__suite_first_line "$MT__PUSH_SUITE_FILE"
+  if [ $? -eq 2 ]; then
+    MT__PUSH_SUITE_IS=aside; MT__PUSH_SUITE_HOLDS="a first line that opens with #! and is neither #!/usr/bin/env bash nor #!/bin/bash, which can run the file with something set that the file does not show"
+    return 1
+  fi
   if [ "$MT__PUSH_SUITE_RUN" != plain ]; then MT__PUSH_SUITE_IS=run; return 1; fi
   if ! mt__suite_names_none "$MT__PUSH_SUITE_FILE"; then MT__PUSH_SUITE_IS=aside; return 1; fi
   if ! mt__suite_keeps_line "$MT__PUSH_WHOLE"; then MT__PUSH_SUITE_IS=aside; return 1; fi
@@ -2881,6 +2929,8 @@ MT__SUITE_RUN_SAYS='This file is a suite of the repository'"'"'s runner whose fi
 MT__SUITE_ASIDE_SAYS='This file is a suite of the repository'"'"'s runner, and the line that keeps a suite'"'"'s pushes on this machine (export GIT_ALLOW_PROTOCOL=file as its first line of code) does not let its run through while the file holds '
 MT__SUITE_ASIDE_WHY=', which could put that variable aside'
 MT__SUITE_PROGRAM_WHY=', which can name a program for git to start in place of its own'
+MT__SUITE_REWRITE_WHY=', which can send an address git is given to another'
+MT__SUITE_SETTINGS_WHY=' in words other than GIT_CONFIG_GLOBAL=/dev/null or GIT_CONFIG_NOSYSTEM=1, which can hand git settings nothing here reads'
 MT__SUITE_SAYS=""
 mt__push_suite_says() {
   MT__SUITE_SAYS=""
@@ -2906,6 +2956,19 @@ mt__suite_local_only() {  # $1 = a suite file, by its whole path
   [ "$first" = 'export GIT_ALLOW_PROTOCOL=file' ]
 }
 
+# What the file's first line says of what runs it: 0 where it is `#!/usr/bin/env bash` or
+# `#!/bin/bash`, whole, 2 where it opens with `#!` and is anything else, and 1 where it names
+# nothing, or the file cannot be read.
+mt__suite_first_line() {  # $1 = a suite file, by its whole path
+  local bang=""
+  IFS= read -r bang < "$1" 2>/dev/null || true
+  case "$bang" in
+    '#!/usr/bin/env bash'|'#!/bin/bash') return 0 ;;
+    '#!'*) return 2 ;;
+  esac
+  return 1
+}
+
 # Does the file hold a byte the shell and a search of the file read differently? The shell drops
 # a NUL as it reads a script, so a name split by one is whole to the shell and to no search. A
 # carriage return, form feed or vertical tab is white space to a search and part of a word to the
@@ -2921,21 +2984,36 @@ mt__suite_odd_bytes() {  # $1 = a suite file, by its whole path
 MT__SUITE_PROGRAM_RE='receive-?pack|upload-?pack|--exec|sshcommand|git_ssh|ext::|git_config_(count|key|value|parameters)'
 
 # Does the file name the variable's first nine letters on its first line of code alone, and
-# outside its whole line comments nothing of MT__SUITE_PROGRAM_RE? 1 with what was found, and why
-# the pass is not given with it, in MT__PUSH_SUITE_HOLDS. This is the search of the file as it is
-# written, which reaches text no command holds (the body of a here document); the same is asked of
-# each command once its quotes are read (MT__SUITE_ASIDE_AWK).
+# outside its whole line comments nothing of MT__SUITE_PROGRAM_RE, no rewrite of an address, and
+# GIT_CONFIG only in the two words that say git reads no settings file? 1 with what was found, and
+# why the pass is not given with it, in MT__PUSH_SUITE_HOLDS, and 1 where the file could not be
+# searched. This is the search of the file as it is written, which reaches text no command holds
+# (the body of a here document); the same is asked of each command once its quotes are read
+# (MT__SUITE_ASIDE_AWK).
 mt__suite_names_none() {  # $1 = a suite file, by its whole path
-  local word tab=$'\t'
+  local word code tab=$'\t'
   MT__PUSH_SUITE_HOLDS=""
   if [ "$(LC_ALL=C grep -a -c 'GIT_ALLOW' "$1" 2>/dev/null)" != 1 ]; then
     MT__PUSH_SUITE_HOLDS="a second line that names GIT_ALLOW$MT__SUITE_ASIDE_WHY"
     return 1
   fi
-  word="$(LC_ALL=C grep -a -v -E "^[ $tab]*#" "$1" 2>/dev/null | LC_ALL=C grep -a -i -o -E "$MT__SUITE_PROGRAM_RE" 2>/dev/null)"
+  code="$(LC_ALL=C grep -a -v -E "^[ $tab]*#" "$1" 2>/dev/null)"
+  word="$(LC_ALL=C grep -a -i -o -E "$MT__SUITE_PROGRAM_RE" <<< "$code" 2>/dev/null)"
   word="${word%%$'\n'*}"
+  if [ -n "$word" ]; then MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_PROGRAM_WHY"; return 1; fi
+  word="$(LC_ALL=C grep -a -i -o -E 'insteadof' <<< "$code" 2>/dev/null)"
+  word="${word%%$'\n'*}"
+  if [ -n "$word" ]; then MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_REWRITE_WHY"; return 1; fi
+  # Each word between blanks and the marks that end a command, as it is written: one that names
+  # GIT_CONFIG is one of the two let through, whole, or the pass is not given.
+  word="$(LC_ALL=C awk '
+    { n = split($0, tk, /[ \t;()&|`]+/)
+      for (i = 1; i <= n; i++) {
+        if (tolower(tk[i]) !~ /git_config/ || tk[i] == "GIT_CONFIG_GLOBAL=/dev/null" || tk[i] == "GIT_CONFIG_NOSYSTEM=1") continue
+        match(tolower(tk[i]), /git_config[a-z0-9_]*/); print substr(tk[i], RSTART, RLENGTH); exit
+      } }' <<< "$code" 2>/dev/null)" || { MT__PUSH_SUITE_HOLDS="text nothing here could search"; return 1; }
   [ -n "$word" ] || return 0
-  MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_PROGRAM_WHY"
+  MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_SETTINGS_WHY"
   return 1
 }
 
@@ -2954,16 +3032,20 @@ BEGIN {
   RS = "\036"; FS = "\037"; named = 0; found = ""; V = "GIT_ALLOW_PROTOCOL"
   ASIDE = ", which could put that variable aside"
   PROGRAM = ", which can name a program for git to start in place of its own"
+  REWRITE = ", which can send an address git is given to another"
+  SETTINGS = " in words other than GIT_CONFIG_GLOBAL=/dev/null or GIT_CONFIG_NOSYSTEM=1, which can hand git settings nothing here reads"
+  S = "GIT_CONFIG"
 }
 function plain(w) { return w ~ /^[A-Za-z_][A-Za-z0-9_]*$/ }
 # Does the shell fill in any part of a word, and could it make an option of it?
 function fills(w) { return w ~ /[$`{}*?\[]/ }
 function built(w) { return w ~ /^[$`{*?\[]/ }
-# Could a name the shell fills in be the variable: what is written of it opens the variable?
+# Could a name the shell fills in be the variable, or one that opens GIT_CONFIG: what is written
+# of it opens either?
 function mayname(n,   p) {
   if (!fills(n)) return 0
   p = n; sub(/[$`{}*?\[].*$/, "", p)
-  return substr(V, 1, length(p)) == p
+  return substr(V, 1, length(p)) == p || substr(S, 1, length(p)) == p
 }
 function redir(w) { return w ~ /^[0-9]*[<>]/ || w ~ /^&>/ || w ~ /^\{[A-Za-z_][A-Za-z0-9_]*\}[<>]/ }
 # The brackets a word of a declaration opens and closes: a substitution, a sum, a list.
@@ -2984,6 +3066,15 @@ found == "" {
   gsub(/["\047\\]/, "")
   if (index($0, "GIT_ALLOW")) named++
   if (match(tolower($0), /receive-?pack|upload-?pack|--exec|sshcommand|git_ssh|ext::|git_config_(count|key|value|parameters)/)) found = substr($0, RSTART, RLENGTH) PROGRAM
+  else if (match(tolower($0), /insteadof/)) found = substr($0, RSTART, RLENGTH) REWRITE
+  else {
+    # A word that names GIT_CONFIG is one of the two let through, whole, or the pass is not given.
+    nt = split($0, tk, /[\037 \t\n;()&|`]+/)
+    for (ti = 1; ti <= nt && found == ""; ti++) {
+      if (tolower(tk[ti]) !~ /git_config/ || tk[ti] == "GIT_CONFIG_GLOBAL=/dev/null" || tk[ti] == "GIT_CONFIG_NOSYSTEM=1") continue
+      match(tolower(tk[ti]), /git_config[a-z0-9_]*/); found = substr(tk[ti], RSTART, RLENGTH) SETTINGS
+    }
+  }
   for (k = 3; k <= NF && found == ""; k++) {
     w = $k; b = w; sub(/^.*\//, "", b)
     if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=\(?([^ ]*\/)?(env|exec)($|[ )])/ || w ~ /\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?[-=+]\(?([^ }]*\/)?(env|exec)($|[ )}])/) found = "a variable set to env or exec" ASIDE
@@ -3089,7 +3180,7 @@ mt__suite_keeps_line() {  # $1 = the suite's text
 # that line says what runs the file, and with what set. A file sourced, run by sh, run inside a
 # `bash -c`, or run by another script is none, and neither is a run nothing could read.
 mt__suite_run_plain() {  # $1 = the command, $2 = the script file, by its whole path
-  local rc i end j=0 n ran=0 file="$2" w0 w1 p bang
+  local rc i end j=0 n ran=0 file="$2" w0 w1 p
   local -a texts=() wraps=() assigns=() ats=() words=() dirs=()
   ps__read "$1"; rc=$?
   [ "$rc" -eq 0 ] || return 1
@@ -3117,8 +3208,7 @@ mt__suite_run_plain() {  # $1 = the command, $2 = the script file, by its whole 
             [ "$w0" = bash ] || return 1
             case "${words[$j]}" in *$'\x1f'*) w1="${words[$j]#*$'\x1f'}"; w1="${w1%%$'\x1f'*}" ;; *) return 1 ;; esac ;;
           *)
-            bang=""; IFS= read -r bang < "$file" 2>/dev/null || true
-            case "$bang" in '#!/usr/bin/env bash'|'#!/bin/bash') ;; *) return 1 ;; esac ;;
+            mt__suite_first_line "$file" || return 1 ;;
         esac
         case "$w1" in ''|-*) return 1 ;; esac
         p="$w1"

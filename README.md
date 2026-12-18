@@ -4546,7 +4546,7 @@ could be the variable's: what is written of it before the first such character o
 cuts a word at each blank inside a substitution, a sum or a list too, and those words are passed
 over as no names of a declaration only where the command's text holds no quote, backslash, `${`
 or `#`, so `local a=( "$x" )` and `local d=$(dirname "$1")` are refused with the pass, and
-`local at=$(( $1 - 2 ))` is not. Three more things take the pass from the file whole. A NUL byte,
+`local at=$(( $1 - 2 ))` is not. More things take the pass from the file whole. A NUL byte,
 which the shell drops from a name, and a carriage return, form feed or vertical tab, which is
 white space to a search of the file and part of a word to the shell (a line that opens with one
 and a `#` is a comment to the search and a command to bash). A word, outside a whole line comment,
@@ -4554,9 +4554,18 @@ that names a program for git to start in place of its own: `receive-pack`, `uplo
 `--exec`, a `receivepack` or `uploadpack` setting, `core.sshCommand`, `GIT_SSH`, an `ext::`
 address, or settings handed to git through its environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
 `GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`); measured, git with the line in force still starts
-the program a push to a folder names for the far side. `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`
-and a `url.<base>.insteadOf` setting are not held to this (measured: git holds the rewritten
-address to the line), and six and four of the suites that carry the line use them. The line also
+the program a push to a folder names for the far side. A rewrite of an address, outside a whole
+line comment: `insteadOf` or `pushInsteadOf`, in any capitals, in a settings file the suite
+writes, behind a `-c` or handed to `git config`, since it can send an address git is given to
+another. A word that names `GIT_CONFIG`, outside a whole line comment, other than
+`GIT_CONFIG_GLOBAL=/dev/null` or `GIT_CONFIG_NOSYSTEM=1`, each written whole and with no quote:
+any other can hand git a settings file nothing here reads, and those two say only that git reads
+none. And a first line that opens with `#!` and is neither `#!/usr/bin/env bash` nor
+`#!/bin/bash`, however the file is run: such a line can run the file with something set that the
+file does not show (`#!/usr/bin/env -S BASH_ENV=<file> bash`). The shared reader hands back
+nothing of a file run by its path whose first line names no shell in its first two words, so a
+file named `test-*.sh` that is run by its path is read by this gate itself where that reader
+reads none, and its pushes are judged like any script's. The line also
 sets the variable only where the suite is what the shell starts with (measured:
 `BASH_ENV=<file> bash <suite>` and a function named `export` in front of a sourced suite leave it
 setting nothing), so the pass is given only to a plain run: `bash` and the file's path, or the
@@ -4575,12 +4584,18 @@ Counted on 2026-12-17 over the 600 tracked suites, each
 handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
 (141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
 folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
-the line as its first line of code, and 609 of the 610 suites tracked on 2026-12-18 pass the
-gate. All 39 open with `#!/usr/bin/env bash`, and none holds one of the four bytes, a second
-naming of `GIT_ALLOW`, or a program word outside a comment. Five of
+the line as its first line of code. All 39 open with `#!/usr/bin/env bash`, and none holds one
+of the four bytes, a second naming of `GIT_ALLOW`, or a program word outside a comment. Five of
+the 39 have no pass all the same, and are refused when run alone, as they are without the line:
+four rewrite a GitHub address to a folder of their own with `insteadOf`
+(`payload/hooks/test-merge-when-ready-line.sh`, `payload/hooks/test-merge-when-ready-untested.sh`,
+`payload/hooks/test-pr-review-report.sh`, `tests/test-sleep-real-engine.sh`), three of those four
+also point `GIT_CONFIG_GLOBAL` at a settings file they write, and so does
+`payload/hooks/test-project-rules-behind.sh`. So 604 of the 610 suites tracked on 2026-12-18
+pass the gate, and those five are run through the runner. Five of
 the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
-and now write a double dash in front of them, so their options can be read. The one left
-out is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
+and now write a double dash in front of them, so their options can be read. The one of the 40
+without the line is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
 for ssh, and under the line git refuses the ssh transport before it starts the stand in (measured:
 three rows fail with the line), so it stays refused when run alone and is run through the runner.
 A suite written
@@ -4600,10 +4615,10 @@ decision of 2026-12-17 on claude-config#4989; an `eval` whose text is written ou
 command is); a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`); a command whose own
 name the shell fills in from pieces (`"$@"`, `"$tool" -i`); a
 name or a `NAME=value` the shell builds and hands on in a variable; what a file the suite
-sources, a script it writes and runs, or a program it runs does; an alias. A file run by its path
-whose first line names no shell in its first two words (`#!/usr/bin/env -S NAME=value bash`) is
-read by no gate at all, suite or not, as before: that is the shared reader's, and no tracked
-suite opens so. None of these opens
+sources, a script it writes and runs, or a program it runs does; an alias. A file not named
+`test-*.sh`, run by its path, whose first line names no shell in its first two words
+(`#!/usr/bin/env -S NAME=value bash`) is read by no gate at all, as before: that is the shared
+reader's. None of these opens
 what the runner's unread run of the same file does not already open. A suite with the line in
 force that pushes behind a folder one of its own variables names, or through
 a function handed the word push, can reach a repository on this machine, a real checkout

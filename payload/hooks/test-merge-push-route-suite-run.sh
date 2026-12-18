@@ -20,8 +20,11 @@
 # suites do), one whose commands could put the variable aside (an env that empties the
 # environment, an exec -c, an unset, export, declare, read or printf -v of a name the shell fills
 # in), one that names a program for git to start in place of its own (receive-pack, an ssh
-# program), and one that holds a byte the shell and a search of the file read differently: the
-# line then sets nothing, or nothing that lasts, or does not keep the push here.
+# program), one that rewrites an address (insteadOf) or says where git reads its settings in any
+# words but GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1, one whose first line opens with
+# #! and is spelled any other way than the tracked suites spell it, however the file is run, and
+# one that holds a byte the shell and a search of the file read differently: the line then sets
+# nothing, or nothing that lasts, or does not keep the push here.
 #
 # The forms below are the lines the refused suites push by, copied from them: each names the suite
 # it is from. The rows ask the reader itself, then every merge gate the hooks block registers, in
@@ -726,6 +729,61 @@ EOF
 aside_far_for settings-parameters "exports settings for git" 'GIT_CONFIG_PARAMETERS' <<'EOF'
 export GIT_CONFIG_PARAMETERS="'a.b=c'"
 EOF
+# Where git reads its settings: a file no gate reads can hold a rewrite or name a program, so the
+# only words let through are the two that say git reads none of the person's or the system's.
+SET_SAYS='which can hand git settings nothing here reads'
+aside_far_for settings-global "points git at a settings file of its own" "$SET_SAYS" <<'EOF'
+export GIT_CONFIG_GLOBAL="$T/gitconfig"
+EOF
+aside_far_for settings-global-front "points git at a settings file in front of one command" "$SET_SAYS" <<'EOF'
+GIT_CONFIG_GLOBAL="$T/gitconfig" git -C "$T/w" status
+EOF
+aside_far_for settings-global-tail "sets the settings file to /dev/null and more behind it" "$SET_SAYS" <<'EOF'
+x=/../gitconfig
+export GIT_CONFIG_GLOBAL=/dev/null$x
+EOF
+aside_far_for settings-nosystem "says git does read the system's settings" "$SET_SAYS" <<'EOF'
+export GIT_CONFIG_NOSYSTEM=0
+EOF
+aside_far_for settings-system "points git at a system settings file of its own" "$SET_SAYS" <<'EOF'
+export GIT_CONFIG_SYSTEM="$T/system"
+EOF
+aside_far_for settings-plain "sets GIT_CONFIG itself" "$SET_SAYS" <<'EOF'
+export GIT_CONFIG="$T/gitconfig"
+EOF
+aside_far_for settings-default "gives the settings file as a variable's default and exports it" "$SET_SAYS" <<'EOF'
+: "${GIT_CONFIG_GLOBAL:=$T/gitconfig}"
+export GIT_CONFIG_GLOBAL
+EOF
+aside_far_for settings-unset "unsets the settings file it set, so git reads the person's own" "$SET_SAYS" <<'EOF'
+export GIT_CONFIG_GLOBAL=/dev/null
+unset GIT_CONFIG_GLOBAL
+EOF
+aside_far_for settings-split "points git at a settings file, the name split by a pair of quotes," "$SET_SAYS" <<'EOF'
+export GIT_CON""FIG_GLOBAL="$T/gitconfig"
+EOF
+aside_far_for settings-continued "points git at a settings file, the name split over a line's end," "$SET_SAYS" <<'EOF'
+export GIT_CON\
+FIG_GLOBAL="$T/gitconfig"
+EOF
+aside_far_for settings-written "writes the name into a file it reads in" "$SET_SAYS" <<'EOF'
+cat > "$T/names" <<NAMES
+GIT_CONFIG_GLOBAL=$T/gitconfig
+NAMES
+set -a; . "$T/names"; set +a
+EOF
+aside_far_for settings-mid "exports a settings name whose end the shell fills in" 'an export of a name the shell fills in' <<'EOF'
+x=FIG_GLOBAL
+export GIT_CON$x="$T/gitconfig"
+EOF
+# control: the two words that say git reads no settings file, each way the tracked suites write
+# them, and a comment that names another.
+aside_ok settings "says git reads no settings file of the person's or the system's" <<'EOF'
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+( PATH="$T/bin:$PATH"; export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; git -C "$T/w" status )
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$T/w" status
+# GIT_CONFIG_GLOBAL="$T/gitconfig" would point git at a file of the suite's own.
+EOF
 # control: names the shell fills in that cannot be the variable's, sums and lists it works out
 # inside a declaration, and the two names that say where git reads its settings.
 aside_ok names "fills in names that cannot be the variable's and says where git reads its settings" <<'EOF'
@@ -782,12 +840,34 @@ EOF
 aside_for ext "pushes to an address that is a command" "$PROG_SAYS" <<'EOF'
 git -C "$T/w" push "ext::$T/stand-in %S" main
 EOF
-# control: an address sent to a folder through a rewrite, which git holds to the line (measured),
-# and a comment that names the program.
-aside_ok rewrite "sends an address to a folder through a rewrite, and names a program for git in a comment," <<'EOF'
-# receive-pack is the program git starts on the far side of a push.
+# A rewrite sends an address git is given to another, and no gate reads which. No form of one has
+# the pass, a rewrite between two folders of the suite's own included.
+REWRITE_SAYS='which can send an address git is given to another'
+aside_for rewrite "sends an address to a folder through a rewrite" "$REWRITE_SAYS" <<'EOF'
 git -C "$T/w" config url."$T/r.git".insteadOf https://github.com/acme/widget.git
 git -C "$T/w" push -q https://github.com/acme/widget.git main
+EOF
+aside_far_for rewrite-push "rewrites the address of a push alone, by -c," "$REWRITE_SAYS" <<'EOF'
+git -C "$T/w" -c url."$T/r.git".pushInsteadOf=https://github.com/acme/widget.git push -q https://github.com/acme/widget.git main
+EOF
+aside_far_for rewrite-file "writes a rewrite into a settings file" "$REWRITE_SAYS" <<'EOF'
+printf '[url "%s"]\n\tinsteadOf = https://github.com/acme/widget.git\n' "$T/r.git" > "$T/conf"
+EOF
+aside_far_for rewrite-capitals "sets a rewrite, its name in capitals," "$REWRITE_SAYS" <<'EOF'
+git -C "$T/w" config URL."$T/r.git".INSTEADOF https://github.com/acme/widget.git
+EOF
+aside_far_for rewrite-split "sets a rewrite, its name split by a pair of quotes," "$REWRITE_SAYS" <<'EOF'
+git -C "$T/w" config url."$T/r.git".instead""Of https://github.com/acme/widget.git
+EOF
+aside_far_for rewrite-local "rewrites one folder of its own to another" "$REWRITE_SAYS" <<'EOF'
+git init -q --bare -b main "$T/other.git"
+git -C "$T/w" config url."$T/r.git".insteadOf "$T/other.git"
+EOF
+# control: comments that name the program and the rewrite.
+aside_ok program-comment "names a program for git and a rewrite in comments" <<'EOF'
+# receive-pack is the program git starts on the far side of a push.
+# A url.<base>.insteadOf setting would send an address to another.
+git -C "$T/w" status
 EOF
 
 echo "merge-push-route-suite-run: a byte the shell and a search of the file read differently (#4989)"
@@ -834,22 +914,35 @@ script "$SU/payload/hooks/runs-a-suite.sh" <<EOF
 BASH_ENV=/dev/null bash $SU/payload/hooks/test-dashc-form.sh
 EOF
 kept_back "$SU" 'bash payload/hooks/runs-a-suite.sh' "a suite run by a script the command runs"
-# Run by its path alone, the file's first line says what runs it and with what set.
-# The shared reader reads a file run by its path only where the first two words of that line name
-# a shell, so the rows are of lines it reads.
-banged "$SU/payload/hooks/test-bang-option.sh" '#!/bin/bash -i' < "$SU/payload/hooks/test-dashc-form.sh"
-kept_back "$SU" 'payload/hooks/test-bang-option.sh' "a suite run by its path whose first line hands bash an option"
-banged "$SU/payload/hooks/test-bang-env-option.sh" '#!/usr/bin/env bash --rcfile /tmp/elsewhere' < "$SU/payload/hooks/test-dashc-form.sh"
-kept_back "$SU" './payload/hooks/test-bang-env-option.sh' "a suite run by its path whose first line hands bash a file to read first"
-banged "$SU/payload/hooks/test-bang-sh.sh" '#!/bin/sh' < "$SU/payload/hooks/test-dashc-form.sh"
-kept_back "$SU" 'payload/hooks/test-bang-sh.sh' "a suite run by its path whose first line names sh"
-banged "$SU/payload/hooks/test-bang-space.sh" '#!/usr/bin/env  bash' < "$SU/payload/hooks/test-dashc-form.sh"
-kept_back "$SU" 'payload/hooks/test-bang-space.sh' "a suite run by its path whose first line is spelled another way"
+# The file's first line says what runs it and with what set. Where it opens with #! it is spelled
+# as the tracked suites spell it, or the suite has no pass, by its path or by bash: this reading
+# asks the file itself, and takes nothing of what another reader made of that line.
+FIRST_SAYS='a first line that opens with #! and is neither #!/usr/bin/env bash nor #!/bin/bash'
+first_line() {  # $1 = a name for the file, $2 = its first line, $3 = what that line does
+  banged "$SU/payload/hooks/test-bang-$1.sh" "$2" < "$SU/payload/hooks/test-dashc-form.sh"
+  kept_back "$SU" "payload/hooks/test-bang-$1.sh" "a suite run by its path whose first line $3"
+  if holds "$MT_API_WHY" "$ASIDE_SAYS" && holds "$MT_API_WHY" "$FIRST_SAYS"; then pass
+  else fail "a suite run by its path whose first line $3 is not told of that line: [$MT_API_WHY]"; fi
+  kept_back "$SU" "bash payload/hooks/test-bang-$1.sh" "a suite run by bash whose first line $3"
+}
+first_line option '#!/bin/bash -i' "hands bash an option"
+first_line env-option '#!/usr/bin/env bash --rcfile /tmp/elsewhere' "hands bash a file to read first"
+first_line sh '#!/bin/sh' "names sh"
+first_line space '#!/usr/bin/env  bash' "is spelled with two blanks"
+first_line blank '#! /usr/bin/env bash' "is spelled with a blank after the #!"
+first_line envs '#!/usr/bin/env -S BASH_ENV=/tmp/elsewhere bash' "sets a name for bash through env -S"
+first_line envs-plain '#!/usr/bin/env -S bash' "names bash through env -S"
+first_line envs-i '#!/usr/bin/env -i bash' "empties the environment for bash"
+first_line perl '#!/usr/bin/perl' "names no shell"
+first_line tail '#!/usr/bin/env bash ' "ends in a blank"
+# With no such line the kernel starts nothing of the file's choosing: bash and its path has the
+# pass, and the path alone does not.
 kept_back "$SU" './payload/hooks/test-dashc-form.sh' "a suite run by its path with no first line that names what runs it"
-sentence "$SU" 'payload/hooks/test-bang-option.sh'
+sentence "$SU" './payload/hooks/test-dashc-form.sh'
 if holds "$SAID" "$RUN_SAYS" && holds "$SAID" "$BANG"; then pass
-else fail "a suite run by its path whose first line hands bash an option is not told which first line a run by path needs: [$SAID]"; fi
-nomerge "$SU" 'bash payload/hooks/test-bang-option.sh' "control: the same suite run by bash, which reads that first line as a comment,"
+else fail "a suite run by its path with no first line that names what runs it is not told which first line a run by path needs: [$SAID]"; fi
+nomerge "$SU" 'bash payload/hooks/test-by-path.sh' "control: a suite whose first line names bash through env, run by bash,"
+nomerge "$SU" 'bash payload/hooks/test-by-path-bin.sh' "control: a suite whose first line names /bin/bash, run by bash,"
 # Refused, and a known limit: a word the shell fills in beside the run, and a second script.
 kept_back "$SU" 'bash payload/hooks/test-dashc-form.sh; echo "exit=$?"' "a suite run with its exit code echoed behind it"
 script "$SU/payload/hooks/holds-the-mac.sh" <<< 'echo free'
@@ -951,15 +1044,20 @@ gate_past_registry() {  # as gate, past the changelog gate's question about this
   ( export CHANGELOG_REGISTRY="$WORK/registry-none.json"; gate "$@" )
 }
 # This checkout's own suites, the three the issue names: asked about where the suite under test
-# stands in a checkout that holds them, which an installed copy of the hooks does not.
+# stands in a checkout that holds them, which an installed copy of the hooks does not. Two have
+# the pass. The third points git at a settings file of its own that holds a rewrite, so it has
+# none and its run alone is refused as it was before the pass.
 TOP="$(bash "$HOOK_DIR/lib/checkout-root.sh" "$HOOK_DIR/.." 2>/dev/null || true)"
-REAL=""
+REAL=""; HELD=""
 if [ -n "$TOP" ] && [ -f "$TOP/payload/hooks/run-all-tests.sh" ]; then
-  for f in payload/hooks/test-merge-when-ready-line.sh payload/hooks/test-payload-write-gate.sh tests/test-payload-secret-scan.sh; do
+  for f in payload/hooks/test-payload-write-gate.sh tests/test-payload-secret-scan.sh; do
     [ ! -f "$TOP/$f" ] || REAL="$REAL $f"
   done
+  for f in payload/hooks/test-merge-when-ready-line.sh; do
+    [ ! -f "$TOP/$f" ] || HELD="$HELD $f"
+  done
 fi
-[ -n "$REAL" ] || echo "  NOTE: this copy of the hooks stands in no checkout that holds the three suites, so the rows about them did not run"
+[ -n "$REAL" ] && [ -n "$HELD" ] || echo "  NOTE: this copy of the hooks stands in no checkout that holds the three suites, so the rows about them did not run"
 gate_count=0
 while IFS= read -r h; do
   [ -n "$h" ] || continue
@@ -994,6 +1092,15 @@ while IFS= read -r h; do
   out="$(gate_past_registry "$h" "$SU" 'payload/hooks/test-bang-option.sh')"
   if refused "$out" && holds "$out" "$UNPLACED"; then pass
   else fail "$h did not refuse a suite run by its path whose first line hands bash an option: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'payload/hooks/test-bang-envs.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite run by its path whose first line sets a name for bash through env -S: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-aside-rewrite.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite with the line that sends an address to a folder through a rewrite: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-aside-settings-global.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite with the line that points git at a settings file of its own: $out"; fi
   out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/dashc-form.sh')"
   if refused "$out" && holds "$out" "$UNPLACED"; then pass
   else fail "$h did not refuse a script that is no suite and pushes in a folder a variable names: $out"; fi
@@ -1012,6 +1119,10 @@ for f in $REAL; do
   nomerge "$TOP" "bash $f" "the run of this checkout's own $f"  # row-may-skip: an installed copy of the hooks stands in no checkout that holds the suite
   out="$(gate_past_registry require-changelog-tag.sh "$TOP" "bash $f")"
   if refused "$out"; then fail "require-changelog-tag.sh refused the run of this checkout's own $f: $out"; else pass; fi  # row-may-skip: an installed copy of the hooks stands in no checkout that holds the suite
+done
+for f in $HELD; do
+  kept_back "$TOP" "bash $f" "the run of this checkout's own $f"  # row-may-skip: an installed copy of the hooks stands in no checkout that holds the suite
+  if holds "$MT_API_WHY" "$ASIDE_SAYS"; then pass; else fail "this checkout's own $f is not told what its file holds: [$MT_API_WHY]"; fi  # row-may-skip: an installed copy of the hooks stands in no checkout that holds the suite
 done
 if [ "$gate_count" -ge 2 ]; then pass; else fail "control: fewer than two merge gates were found to ask, so the rows above are about one gate: [$merge_gates]"; fi
 case "$merge_gates" in *require-changelog-tag.sh*) pass ;; *) fail "control: the hooks block lists no require-changelog-tag.sh as a merge gate, the gate the refusals were reported from: [$merge_gates]" ;; esac
