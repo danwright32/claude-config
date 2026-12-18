@@ -64,8 +64,8 @@ removes it as its first act when it begins to end its children, in a stop and in
 before the project's stop command, which is often what ends the app, and before any signal.
 Removing a file works on a disk with no room left, where nothing new can be written. While the
 file is there, the supervisor was killed outright, or left having signalled nothing (the next
-paragraph), and `stop` goes by the receipt's numbers (the report stream's only where the process
-under it started when the receipt says, and the stream also ends by itself once its supervisor is
+paragraph), and `stop` goes by the numbers in the run's own record (the report stream's only where
+the process under it started when the record says, and the stream also ends by itself once its supervisor is
 gone). Once it is gone, the supervisor ended those groups itself or left, the numbers may be anybody's, and
 `stop` signals nothing: it records the run as `recovered` and unmeasured, stop_detail names the
 groups it did not signal, and `stop` exits 8 as `serve-unconfirmed` where one of them was serve's,

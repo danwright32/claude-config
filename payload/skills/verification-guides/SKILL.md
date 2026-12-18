@@ -277,10 +277,11 @@ under. `drive` takes the sandbox and the ledger from that file and never from th
 receipt the served app rewrote changes nothing a drive call runs under. The harness also writes
 by name in the receipt folder, where the served app can leave a symlink, so each file in the
 run's own folder is closed to writes once written and the receipt is never written through a
-symlink: the app cannot have the harness rewrite `drive.json` for it. A receipt that names a
-sandbox when the run's own folder has no `drive.json` is refused with `drive-failed` and the
-helper is not run: that is a run started by a harness from before this folder, or a rewritten
-receipt, and the answer to both is to stop the run and start a new one. A monitor that could not
+symlink: the app cannot have the harness rewrite `drive.json` for it. `drive` reads whether a
+sandbox is named from the run's own record in `kept`, never from the receipt beside the run, and a
+run from a harness older than that record is refused earlier, as `run-not-kept`. A record that
+names a sandbox when the run's folder has no `drive.json` is refused with `drive-failed` and the
+helper is not run; the answer is to stop the run and start a new one. A monitor that could not
 start leaves no `drive.json`. On a Mac that has the reporting sandbox, that run serves nothing:
 `start` exits 8 with `egress-unavailable` and the monitor's reason, the receipt's `stopped_by` is
 `egress_unavailable`, and neither serve nor the project's stop command is run, because an app
