@@ -384,7 +384,7 @@ check_eq "#1610 control: that reader still passes a plain note" "0" "$rc"
 # to being a superset here.
 LONE1623="$WORKDIR/lone1623"; mkdir -p "$LONE1623/lib"
 cp "$HOOK" "$LONE1623/"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$LONE1623/lib" script-run-words.sh || bad "#2301 script-run-words.sh could not be installed beside the lone hook"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$LONE1623/lib" script-run-words.sh brace-pair.sh || bad "#2301 script-run-words.sh and brace-pair.sh could not be installed beside the lone hook"
 refused_file(){ # refused_file <name> <command> <the script file the refusal names>
   judge "$2"
   check_eq "#1623 refused: $1" "2" "$rc"

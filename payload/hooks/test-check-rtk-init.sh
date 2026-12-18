@@ -197,8 +197,15 @@ check_eq "#1468 control: a command naming neither passes in silence even with th
 # holding one gets the answer one naming them gets, said of what it holds (claude-config#5178).
 out="$(payload "ls src/{a,b}" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
 check_eq "#5178 with lib/shell-words.py missing a command holding a pair of braces is refused, as one naming rtk init is" "2" "$rc"
-check "#5178 and says what it holds" "holds a pair of braces, which can make the words rtk and init" "$out"
+check "#5178 and says what it holds" "holds a pair of braces or a word cut by a quote or a backslash, which can make the words rtk and init" "$out"
 check "#5178 and names that file" "shell-words.py" "$out"
+# A word cut by quoting makes both words too (claude-config#5179), and the refusal says what the
+# text may hold, since the question it asked covers both.
+out="$(payload 'r\tk in"it" -g' | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
+check_eq "#5179 with lib/shell-words.py missing a command whose words quoting cuts is refused, as one naming rtk init is" "2" "$rc"
+check "#5179 and says what it may hold" "or a word cut by a quote or a backslash, which can make the words rtk and init" "$out"
+out="$(payload "grep -n 'foo' \"a b\"" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
+check_eq "#5179 control: a command whose quoting cuts no word passes in silence there" "0|" "$rc|$out"
 out="$(payload "echo {a b}" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
 check_eq "#5178 control: a command whose braces are no pair passes in silence" "0|" "$rc|$out"
 nopy "ls src/{a,b}"
