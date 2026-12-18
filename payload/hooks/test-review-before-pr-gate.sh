@@ -446,6 +446,66 @@ fire "$REPO" "$CREATE"
 check_eq "a review that could not run does not hold the opening" "0" "$rc"
 check "and the gate says the pull request was not held for it, and why" "did not finish as a review" "$out"
 
+# #5410: a head with no review. The gate never does the start of one inside its own time limit:
+# the check writes the pending marker and hands the start to a process of its own, and waits for it
+# only as long as the gate allows. A head whose push skipped the review is refused by name at once.
+# A stand in for git holds the start at the first data file it may leave out, for as long as a hold
+# file is there: one of the per file diffs a branch of 2000 data files makes 2000 of, which took 35
+# to 124 s on this Mac, so a held start is the branch whose start outlasts the gate's 45 s stop.
+REAL_GIT="$(command -v git)"; export REAL_GIT
+HOLDBIN="$WORKDIR/holdbin"; mkdir -p "$HOLDBIN"
+cat > "$HOLDBIN/git" <<'EOS'
+#!/usr/bin/env bash
+case " $* " in
+  *" -U20 "*" :(literal)scripts/fixtures/"*)
+    if [ -n "${PRR_TEST_HOLD:-}" ] && [ -e "$PRR_TEST_HOLD" ]; then
+      printf 'held %s\n' "$$" >> "$PRR_TEST_HOLD_LOG"
+      t0=$SECONDS
+      while [ -e "$PRR_TEST_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+      printf 'ended %s\n' "$$" >> "$PRR_TEST_HOLD_LOG"
+    fi ;;
+esac
+exec "$REAL_GIT" "$@"
+EOS
+chmod +x "$HOLDBIN/git"
+export PRR_TEST_HOLD="$WORKDIR/git-hold" PRR_TEST_HOLD_LOG="$WORKDIR/git-hold.log"
+DATA_WT="$WORKDIR/data-wt"
+G worktree add -q -b feat/data "$DATA_WT" feat/sync
+D(){ git -C "$DATA_WT" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+mkdir -p "$DATA_WT/scripts/fixtures"
+for n in 01 02 03 04 05 06 07 08 09 10 11 12; do seq 1 300 | sed "s/^/md$n /" > "$DATA_WT/scripts/fixtures/f$n.json"; done
+printf 'def more():\n    pass\n' >> "$DATA_WT/engine/sync.py"
+D add scripts/fixtures engine/sync.py
+D commit -q -m "data"
+DATA_HEAD="$(D rev-parse HEAD)"
+DATA_PENDING="$(final_of "$DATA_HEAD").pending"
+export FAKE_CLAUDE_OUT='No issues found.'
+
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 an opening whose head has no review, with a start that outlasts the gate, is refused" "2" "$rc"
+check "#5410 as still running" "STILL RUNNING: the lessons review of" "$err"
+check_not "#5410 never as a record the gate ran out of time to read" "RECORD NOT READ" "$err"
+check "#5410 the start's pending marker is there for the next try to find" "phase=starting" "$(cat "$DATA_PENDING" 2>/dev/null)"
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the start the gate handed off went on to a review, which finished"
+
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+bash "$LIB" skipped --dir "$DATA_WT" --sha "$DATA_HEAD" >/dev/null 2>&1
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 an opening whose push skipped the review is refused" "2" "$rc"
+check "#5410 by name" "REVIEW SKIPPED AT PUSH" "$err"
+check "#5410 saying the review was started now in the background" "started now in the background" "$err"
+check "#5410 and to open it again once that review finishes" "run this gh pr create again" "$err"
+check_not "#5410 never as a record the gate ran out of time to read" "RECORD NOT READ" "$err"
+check "#5410 its start's pending marker is there" "phase=starting" "$(cat "$DATA_PENDING" 2>/dev/null)"
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the review the skipped head's opening started finished"
+fire "$DATA_WT" "$CREATE"
+check_eq "#5410 once that review finished with nothing found, the opening goes through" "0|" "$rc|$err"
+unset FAKE_CLAUDE_OUT
+G worktree remove --force "$DATA_WT" 2>/dev/null
+
 # ===========================================================================================
 # 3. A review agent the session declared for the branch, read from the session's transcript.
 # ===========================================================================================

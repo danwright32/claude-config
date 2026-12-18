@@ -3364,6 +3364,96 @@ check_eq "#2236 and names the main checkout as the repository" "repo" "$(meta "$
 G worktree remove --force "$WORKDIR/agent-pr-wt" 2>/dev/null
 runners_done || bad "#2236 a runner was still going at the end"
 
+# #5410: a check that finds no review of its head writes the pending marker first and hands the
+# whole start to a process of its own, then waits for it only as long as its caller allows
+# (--within). A start the check did itself was killed with any gate that ran out of time around
+# it, before anything was written, so every try began again and was killed at the same point.
+# A stand in for git holds the start at the first file it may leave out, for as long as a hold file
+# is there: one of the per file diffs a branch of 2000 data files makes 2000 of, which took 35 to
+# 124 s on this Mac. A held start is one longer than any gate's limit, with no clock involved.
+REAL_GIT="$(command -v git)"; export REAL_GIT
+HOLDBIN="$WORKDIR/holdbin"; mkdir -p "$HOLDBIN"
+cat > "$HOLDBIN/git" <<'EOS'
+#!/usr/bin/env bash
+case " $* " in
+  *" -U20 "*" :(literal)scripts/fixtures/"*)
+    if [ -n "${PRR_TEST_HOLD:-}" ] && [ -e "$PRR_TEST_HOLD" ]; then
+      printf 'held %s\n' "$$" >> "$PRR_TEST_HOLD_LOG"
+      t0=$SECONDS
+      while [ -e "$PRR_TEST_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+      printf 'ended %s\n' "$$" >> "$PRR_TEST_HOLD_LOG"
+    fi ;;
+esac
+exec "$REAL_GIT" "$@"
+EOS
+chmod +x "$HOLDBIN/git"
+export PRR_TEST_HOLD="$WORKDIR/git-hold" PRR_TEST_HOLD_LOG="$WORKDIR/git-hold.log"
+held_check(){ PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=$DCAP FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" check "$@" --dir "$REPO" --sha "$DATA_SHA" --base-ref "$DATA_BASE" 2>&1; }
+held_count(){ if [ -f "$PRR_TEST_HOLD_LOG" ]; then grep -c '^held' "$PRR_TEST_HOLD_LOG"; else echo 0; fi; }
+DF="$(final_of "$DATA_SHA")"
+
+reset_state; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+out="$(held_check --within 0)"; rc=$?
+check_eq "#5410 a check given no time to wait answers at once while the start is held" "3" "$rc"
+check "#5410 saying a review was started now in the background" "so one was started now in the background" "$out"
+check "#5410 and that it is still preparing what the reviewer reads" "still preparing what the reviewer reads" "$out"
+check_eq "#5410 its pending marker is written before any of the start's own work" "starting" "$(meta "$DF.pending" phase)"
+if [ "$rc" -eq 3 ]; then
+  hang_wait '[ "$(held_count)" -ge 1 ]'
+  out="$(held_check --within 0)"; rc=$?
+  check_eq "#5410 a second check while the start is held is refused as not finished" "3" "$rc"
+  check "#5410 said as still starting" "is still starting in the background" "$out"
+  check_eq "#5410 and the second check starts nothing more" "1" "$(held_count)"
+fi
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_SHA" && ok || bad "#5410 once let go, the start went on to the review, which finished"
+check_eq "#5410 one reviewer ran" "1" "$(calls)"
+out="$(held_check --within 0)"; rc=$?
+check_eq "#5410 and the next check reads that review's verdict" "0" "$rc"
+
+# The case reported: the gate's stop kills the check mid start, as lib/gate-budget.sh stops a run (its
+# leader killed, its process group hung up). The start goes on, so the next try finds it.
+reset_state; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=$DCAP FAKE_CLAUDE_OUT='No issues found.' \
+  perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' bash "$LIB" check --dir "$REPO" --sha "$DATA_SHA" --base-ref "$DATA_BASE" >/dev/null 2>&1 &
+kpid=$!
+hang_wait '[ "$(held_count)" -ge 1 ]'
+kill -KILL "$kpid" 2>/dev/null; kill -HUP -- "-$kpid" 2>/dev/null; kill -CONT -- "-$kpid" 2>/dev/null
+wait "$kpid" 2>/dev/null
+check "#5410 a check stopped mid start leaves its pending marker behind" "phase=starting" "$(cat "$DF.pending" 2>/dev/null)"
+out="$(held_check --within 0)"; rc=$?
+check_eq "#5410 so the next try is refused as not finished" "3" "$rc"
+check "#5410 finding the start still under way rather than beginning again" "is still starting in the background" "$out"
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_SHA" && ok || bad "#5410 the start outlived the stop, and its review finished"
+check_eq "#5410 and the branch was started once" "1" "$(held_count)"
+
+# A start that answers inside the time given is answered by the same check, in its own words.
+reset_state
+out="$(PATH="$(path_without noclaude5410 claude)" bash "$LIB" check --within "$HANG_S" --dir "$REPO" --sha "$HEAD_SHA" 2>&1)"; rc=$?
+check_eq "#5410 a start that cannot run, answered inside --within, refuses in the same check" "1" "$rc"
+check "#5410 saying it could not run" "could not run" "$out"
+check_eq "#5410 leaving no pending marker" "no" "$([ -e "$(final_of "$HEAD_SHA").pending" ] && echo yes || echo no)"
+
+# Control, passing before #5410 too: a start whose process died is swept by the abandoned rule.
+reset_state; mkdir -p "$AI_REVIEW_STATE_DIR"
+printf 'repo=repo\nbranch=feat/sync\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\nphase=starting\n' \
+  "$HEAD_SHA" "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))" "$PR_REVIEW_DEADLINE_SECONDS" > "$(final_of "$HEAD_SHA").pending"
+out="$(prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
+check_eq "#5410 a start that died long ago refuses" "1" "$rc"
+check "#5410 as abandoned" "started and never finished" "$out"
+
+# The mark a push that skipped the review leaves: read by outcome, for words only.
+reset_state
+prr skipped --dir "$REPO" --sha "$HEAD_SHA" >/dev/null
+check_eq "#5410 a head whose push skipped the review reads as skipped" "skipped	-	-	-" "$(prr outcome --dir "$REPO" --sha "$HEAD_SHA")"
+check_eq "#5410 control: a head with no mark reads as none" "none" "$(prr outcome --dir "$REPO" --sha "$DATA_SHA" | cut -f1)"
+out="$(FAKE_CLAUDE_OUT='No issues found.' prr check --within 0 --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
+check_eq "#5410 the mark allows nothing: a check of that head starts a review and refuses" "3" "$rc"
+check_eq "#5410 which then reads as running, not skipped" "running" "$(prr outcome --dir "$REPO" --sha "$HEAD_SHA" | cut -f1)"
+wait_final "$HEAD_SHA" && ok || bad "#5410 the review the check started finished"
+runners_done || bad "#5410 a runner was still going at the end"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

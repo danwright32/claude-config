@@ -466,6 +466,14 @@ out="$(fire_push "SKIP_PR_REVIEW=1 git push")"; rc=$?
 check_eq "the one command override lets the push through" "0" "$rc"
 check "and says to tell Dan" "Tell Dan" "$out"
 check_eq "without starting a review" "0" "$(calls)"
+# #5410: it leaves a mark of the skip for the head it pushed, which the pull request gate reads only
+# for its words, and which no gate reads as a review.
+skip_head="$(G rev-parse HEAD)"
+check "#5410 the skipped push leaves a mark for its head" "skipped=" "$(cat "$(final_of "$skip_head").skipped" 2>/dev/null)"
+check_eq "#5410 which outcome reads as skipped" "skipped" "$(bash "$DIR/lib/pr-review.sh" outcome --dir "$REPO" --sha "$skip_head" 2>/dev/null | cut -f1)"
+out="$(fire_push "git push")"; rc=$?
+check_eq "#5410 control: and a push of that head without the override is still held for its review" "2" "$rc"
+runners_done || bad "#5410 the review that push started was still going"
 # As one JSON object on stdout: plain stdout from a PreToolUse hook on exit 0 goes to the debug log
 # (hooks documentation), so neither Dan nor the session it addresses read it (claude-config#1906).
 . "$DIR/lib/hook-notice.sh"

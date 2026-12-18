@@ -11,9 +11,10 @@
 # gate waits for it.
 #
 #   pr-review.sh start   --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
-#   pr-review.sh check   --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
+#   pr-review.sh check   --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push] [--within <seconds>]
 #   pr-review.sh restart --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
 #   pr-review.sh outcome --dir <repo> [--sha <head>]
+#   pr-review.sh skipped --dir <repo> [--sha <head>]
 #
 # start: begins a detached review of <base>..<head> and returns at once. <base> is the merge base
 #   of the head with --base-ref (default: origin's default branch). A ref on origin is FETCHED
@@ -27,6 +28,19 @@
 #   this very check), so a caller that waits (lib/merge-when-ready.sh) can tell the two apart
 #   without reading the words. stdout says why in every case. A caller that only asks "may this
 #   merge" treats any non zero as a refusal, as before. No review yet for this head starts one.
+# THE START IN THE BACKGROUND (claude-config#5410). check never does the start of a review itself.
+#   It writes the pending marker first (phase=starting), made only where none is, so two checks
+#   asking at once start one review, and hands the whole start (the base fetch, the pull request's
+#   reads, the diff, leaving files out, the groups) to a process of its own, detached as a reviewer
+#   is. A start done inside the check died with any hook that stopped it for time before anything
+#   was written, so every try began again and was stopped at the same point: 35 to 124 s for a
+#   branch of 2000 data files, against the pull request gate's 45 s stop. check then waits for the
+#   start only for --within seconds (0 does not wait), by default for as long as a review is given
+#   (PR_REVIEW_DEADLINE_SECONDS), and ends its wait at once if the start's process is gone. A start
+#   that answered inside the wait is answered as before, its refusals (too large, could not run, an
+#   empty diff) included; one that has not is refused as not finished (exit 3), and the next check
+#   finds it starting. A start whose process died leaves its marker, which the abandoned rule below
+#   sweeps like any other.
 # --branch: the label the messages and the review file carry, which is the PULL REQUEST's head
 #   branch when the caller knows it (the merge gate reads headRefName). Without it, the checkout's
 #   branch is used only when the checkout stands on the reviewed head; otherwise the label is the
@@ -44,7 +58,11 @@
 #   claude-config#4358). It starts nothing, records nothing and decides nothing. One line, tab
 #   separated: none, running or finished; the finished review's status; the seconds it has run or
 #   took; its deadline in seconds while it runs. A field with nothing to say holds a dash, never
-#   nothing, since a reader splitting on tabs in a shell loses an empty field.
+#   nothing, since a reader splitting on tabs in a shell loses an empty field. Its first field is
+#   skipped in place of none where the push of this head skipped the review (below).
+# skipped: marks that the push of this head skipped the review (SKIP_PR_REVIEW=1), so that the pull
+#   request gate can say so when it finds no review (claude-config#5410). The mark is for words only:
+#   check never reads it, and nothing a gate allows depends on it.
 # --gate push: the push gate asking (pr-review-push-gate.sh, claude-config#599). Same verdicts, its
 #   own words, and a presented read key recorded where only pushes read it (see below).
 # A finished review is reused by check only when it covers the range asked about: with --base-ref,
@@ -185,6 +203,9 @@ PRR_PR_READ_BUDGET=15
 PRR_NET_BUDGET="${PR_REVIEW_NET_BUDGET:-15}"
 case "$PRR_NET_BUDGET" in ''|*[!0-9]*) PRR_NET_BUDGET=15 ;; esac
 PRR_SLEEP="${PR_REVIEW_SLEEP:-sleep}"
+# The pause between looks while a check waits for the start it handed off (#5410): a wait on the
+# start's own answer, so a test never waits on a clock (L524).
+PRR_START_SLEEP="${PR_REVIEW_START_SLEEP:-sleep}"
 PRR_SHOW_LINES=20
 PRR_LINE_CHARS=300
 PRR_OVERRIDE="SKIP_PR_REVIEW=1"
@@ -194,23 +215,25 @@ PRR_STEP_BACK_ROUNDS=3
 # The pull request's number, once answered_findings has read it, which a round is recorded under.
 prr_pr_number=""
 
-usage() { echo "usage: pr-review.sh start|check|restart|outcome --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]" >&2; exit 64; }
+usage() { echo "usage: pr-review.sh start|check|restart|outcome|skipped --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push] [--within <seconds>]" >&2; exit 64; }
 
 verb="${1:-}"; shift || true
-dir="."; sha=""; base_ref=""; branch_arg=""; gate="merge"; pr_arg=""
+dir="."; sha=""; base_ref=""; branch_arg=""; gate="merge"; pr_arg=""; within=""
 while [ $# -gt 0 ]; do
   case "$1" in
     # A flag given last has no value, and `shift 2` then fails WITHOUT shifting, which loops.
-    --dir|--sha|--base-ref|--branch|--gate|--pr)
+    --dir|--sha|--base-ref|--branch|--gate|--pr|--within)
       [ $# -ge 2 ] || { echo "pr-review.sh: $1 needs a value." >&2; usage; }
-      case "$1" in --dir) dir="$2" ;; --sha) sha="$2" ;; --base-ref) base_ref="$2" ;; --branch) branch_arg="$2" ;; --gate) gate="$2" ;; --pr) pr_arg="$2" ;; esac
+      case "$1" in --dir) dir="$2" ;; --sha) sha="$2" ;; --base-ref) base_ref="$2" ;; --branch) branch_arg="$2" ;; --gate) gate="$2" ;; --pr) pr_arg="$2" ;; --within) within="$2" ;; esac
       shift 2 ;;
     *) usage ;;
   esac
 done
 case "$pr_arg" in *[!0-9]*) echo "pr-review.sh: --pr takes the pull request's number, not $pr_arg." >&2; usage ;; esac
+case "$within" in *[!0-9]*) echo "pr-review.sh: --within takes whole seconds, not $within." >&2; usage ;; esac
 # _groups is internal: the detached process that runs a branch's groups and writes its review (#601).
-case "$verb" in start|check|restart|outcome|_groups) ;; *) usage ;; esac
+# So is _start: the detached process a check hands the start of a review to (#5410).
+case "$verb" in start|check|restart|outcome|skipped|_groups|_start) ;; *) usage ;; esac
 # --gate: which action is asking (claude-config#599). It changes the WORDS of check's answers and
 # where a presented read key is recorded, never the verdict: a push presenting the key records it in
 # <review>.push-acknowledged, which a later push reads and a merge does NOT, so the merge gate asks
@@ -242,6 +265,8 @@ push_acknowledged="$final.push-acknowledged"  # a push presented it; allows late
 leftout="$final.leftout"            # the files this review did not read, for its verdict (#583)
 embedded="$final.embedded"          # the embedded base64 it did not read, for its verdict (#2307)
 prread="$final.prread"              # what reading the pull request came to, for the ledger (#1168)
+startsaid="$final.startsaid"        # what a start a check handed off said, once it ended (#5410)
+skipmark="$final.skipped"           # the push of this head skipped the review: for words only (#5410)
 # A review in groups (#601) keeps each group's input and answer in a folder of its own RUN, named by
 # the run= its pending marker records, so a restarted review never reads an answer an earlier run's
 # reviewer left or was still writing (lessons review of #601). parts is that folder once known.
@@ -1059,7 +1084,7 @@ narrow_said() {
 do_start() {
   # Inputs of reviews killed with their runner, before anything else (claude-config#1745).
   prr_sweep_inputs
-  if [ -e "$final" ] || [ -e "$pending" ]; then
+  if [ -e "$final" ] || { [ -e "$pending" ] && ! start_is_ours; }; then
     echo "The lessons review of $repo_label $branch at $short has already been run, or is still running."
     return 0
   fi
@@ -1180,6 +1205,76 @@ do_start() {
   narrow_said
   ar_left_out_note "$leftout"
   embedded_said
+}
+
+# THE START IN THE BACKGROUND (claude-config#5410; the header says why). A check claims the start
+# with a pending marker of phase=starting and hands it to `_start`, a process of its own, which runs
+# do_start under that marker and says what it said in $startsaid once it has ended.
+start_is_ours() { [ "${prr_starting:-0}" = 1 ] && [ "$(meta_of "$pending" phase)" = starting ]; }
+
+# 0 when the marker names the process doing the start and that pid is no longer that process (dead,
+# or reused by another), so a wait for it ends rather than running to its limit.
+starter_gone() {
+  local pid st cur
+  pid="$(meta_of "$pending" starter)"; st="$(meta_of "$pending" starter_start)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ -n "$st" ] || return 1
+  cur="$( . "$PRR_LIB/merge-turn.sh" 2>/dev/null && turn_proc_start "$pid" )"
+  [ "$cur" != "$st" ]
+}
+
+# Claims the start and hands it off, then waits for it for --within seconds. Sets start_said to
+# what the start said, or that it is still preparing. Returns 1, starting nothing, when another
+# check's marker was there first, and 2 when no marker could be written at all.
+start_handed_off() {
+  start_said=""
+  if ! ( set -o noclobber
+         printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\ndir=%s\nphase=starting\n' \
+           "$repo_label" "$repository" "$branch" "${full_sha:-$sha}" "$(date +%s)" "$PRR_DEADLINE" "$top" > "$pending" ) 2>/dev/null; then
+    [ -e "$pending" ] && return 1
+    start_said="Its pending marker could not be written in $AR_STATE_DIR, so it was not started."
+    return 2
+  fi
+  touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
+  rm -f "$startsaid" "$startsaid.part"
+  local -a handed=(_start --dir "$top" --sha "${full_sha:-$sha}" --gate "$gate")
+  [ -n "$base_ref" ] && handed+=(--base-ref "$base_ref")
+  [ -n "$branch_arg" ] && handed+=(--branch "$branch_arg")
+  [ -n "$pr_arg" ] && handed+=(--pr "$pr_arg")
+  # Detached as a reviewer is (#1989): started by a subshell that ends at once, holding none of the
+  # caller's streams, with hangups ignored, so a hook stopped for time takes nothing of it along.
+  ( nohup bash "$PRR_LIB/pr-review.sh" "${handed[@]}" </dev/null >"$startsaid.part" 2>/dev/null & )
+  local t0="$SECONDS" limit="${within:-$PRR_DEADLINE}"
+  while [ ! -e "$startsaid" ] && [ $((SECONDS - t0)) -lt "$limit" ] && ! starter_gone; do
+    "$PRR_START_SLEEP" 0.1
+  done
+  if [ -e "$startsaid" ]; then
+    start_said="$(cat "$startsaid" 2>/dev/null)"
+  else
+    start_said="It is still preparing what the reviewer reads (the branch's diff, the files that need no reading, the groups of files)."
+  fi
+  return 0
+}
+
+# _start: the start a check handed off, run only while the marker that claimed it stands.
+do_start_handed() {
+  if [ -e "$pending" ] && [ "$(meta_of "$pending" phase)" = starting ]; then
+    local st
+    st="$( . "$PRR_LIB/merge-turn.sh" 2>/dev/null && turn_proc_start "$$" )"
+    { printf 'starter=%s\nstarter_start=%s\n' "$$" "$st" >> "$pending"; } 2>/dev/null || true
+    prr_starting=1
+    do_start
+    # A start that ended in a finished record, or in nothing at all as a start could before, takes
+    # its marker down; one that started a reviewer has written the reviewer's marker over it.
+    [ "$(meta_of "$pending" phase)" = starting ] && rm -f "$pending"
+  fi
+  mv -f "$startsaid.part" "$startsaid" 2>/dev/null || true
+}
+
+# The push of this head skipped the review (#5410): a mark for words, never read by check.
+do_skipped() {
+  [ -n "$full_sha" ] || return 0
+  { printf 'skipped=%s\nsha=%s\n' "$(date +%s)" "$full_sha" > "$skipmark.tmp" && mv -f "$skipmark.tmp" "$skipmark"; } 2>/dev/null || true
 }
 
 # One reviewer over one review input, waited for: the single review of a branch that fits, and
@@ -1882,7 +1977,11 @@ do_check() {
     else
       local of_groups=""
       [ -n "$gn" ] && of_groups=", $gdone of $gn groups returned"
-      echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still running ($(elapsed_text $((now - st))) of its $(elapsed_text "$dl") deadline$of_groups). Run the $act again once it has finished."
+      if [ "$(meta_of "$pending" phase)" = starting ]; then
+        echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still starting in the background, preparing what the reviewer reads ($(elapsed_text $((now - st))) of its $(elapsed_text "$dl") deadline). Run the $act again once it has finished."
+      else
+        echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still running ($(elapsed_text $((now - st))) of its $(elapsed_text "$dl") deadline$of_groups). Run the $act again once it has finished."
+      fi
       return 3
     fi
   fi
@@ -1903,11 +2002,13 @@ do_check() {
         refresh_base_ref "$base_ref"
         need="$(git merge-base "$base_ref" "$full_sha" 2>/dev/null)"
         if [ -n "$need" ] && ! git merge-base --is-ancestor "$rbase" "$need" 2>/dev/null; then
-          local again_msg
+          local start_said=""
           rm -f "$final" "$acknowledged" "$push_acknowledged" "$final.readkey"* "$final.readkeys"* "$final.round" 2>/dev/null
-          again_msg="$(do_start)"
+          local handed=0
+          start_handed_off || handed=$?
+          [ "$handed" -eq 1 ] && start_said="Another check started it a moment ago."
           if [ -e "$pending" ]; then
-            echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short read from ${rbase:0:7}, which does not cover everything $base_ref brings in from ${need:0:7}, so it was started again over the whole range. $again_msg Run the $act again once it has finished."
+            echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short read from ${rbase:0:7}, which does not cover everything $base_ref brings in from ${need:0:7}, so it was started again over the whole range, in the background. $start_said Run the $act again once it has finished."
             return 3
           fi
         fi
@@ -1915,13 +2016,17 @@ do_check() {
     fi
   fi
   if [ ! -e "$final" ]; then
-    local started_msg
-    started_msg="$(do_start)"
-    if [ -e "$pending" ]; then
-      echo "Refusing to $act yet: no lessons review existed for $repo_label at $short, so one was started now. $started_msg Run the $act again once it has finished."
+    local start_said="" handed=0
+    start_handed_off || handed=$?
+    if [ "$handed" -eq 1 ]; then
+      echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is being started in the background by another check. Run the $act again once it has finished."
       return 3
     fi
-    [ -e "$final" ] || { echo "Refusing to $act: the lessons review could neither start nor record why. $started_msg"; remedy; return 1; }
+    if [ -e "$pending" ]; then
+      echo "Refusing to $act yet: no lessons review existed for $repo_label at $short, so one was started now in the background. $start_said Run the $act again once it has finished."
+      return 3
+    fi
+    [ -e "$final" ] || { echo "Refusing to $act: the lessons review could neither start nor record why. $start_said"; remedy; return 1; }
   fi
   local status findings took
   status="$(meta_of "$final" status)"
@@ -2088,6 +2193,8 @@ do_outcome() {
     case "$st" in ''|*[!0-9]*) ;; *) span=$((now - st)) ;; esac
     case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
     printf 'running\t-\t%s\t%s\n' "$span" "$dl"
+  elif [ -e "$skipmark" ]; then
+    printf 'skipped\t-\t-\t-\n'
   else
     printf 'none\t-\t-\t-\n'
   fi
@@ -2096,11 +2203,13 @@ do_outcome() {
 case "$verb" in
   start) do_start ;;
   outcome) do_outcome ;;
+  skipped) do_skipped ;;
+  _start) do_start_handed ;;
   # Every verdict names what the review did not read (#583); a review still running is said by
   # its start line, which named them already.
   check) do_check; rc=$?; [ "$rc" -eq 3 ] || { ar_left_out_note "$leftout" "$(meta_of "$final" status)"; ar_embedded_note "$embedded" "$(meta_of "$final" status)"; pr_read_note; }; exit "$rc" ;;
   # A restart is asked for a fresh reading, so it never carries an earlier review (#1280 lessons review).
-  restart) rm -f "$final" "$pending" "$acknowledged" "$push_acknowledged" "$final.readkey"* "$final.readkeys"* "$final.round" "$leftout" "$embedded" "$prread"; rm -rf "$parts_root/$name".*; no_carry=1; do_start ;;
+  restart) rm -f "$final" "$pending" "$acknowledged" "$push_acknowledged" "$final.readkey"* "$final.readkeys"* "$final.round" "$leftout" "$embedded" "$prread" "$startsaid" "$startsaid.part"; rm -rf "$parts_root/$name".*; no_carry=1; do_start ;;
   _groups) do_groups ;;
 esac
 exit 0
