@@ -1146,8 +1146,7 @@ class KeptClosedWhateverTheHomeIsCalledTests(KeptClosedTests):
 # -- the guard: nothing in the receipt folder is read back -----------------------------------------
 #
 # One scan of the files that hold the harness, of the file that publishes a run's pictures for it,
-# and of the two that read a finished run (the readers every other file reads one through, and the
-# merge check, claude-config#5370), gone over again until it learns no new name. It
+# and of each file SCANNED names that reads a finished run (claude-config#5370), gone over again until it learns no new name. It
 # knows the receipt folder by the names the harness gives it: `rdir`, an attribute `.rdir`, a call
 # of `receipt_dir`, and each parameter of a function of the harness that is handed one of those,
 # under whatever name the parameter has. It knows the run's worktree, which is in that folder and
