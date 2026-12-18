@@ -859,3 +859,53 @@ sys.stdout.write(r if isinstance(r, str) else "")' 2>/dev/null)"
   fi
   printf '%s\n' "$text" | grep -oE 'https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+' | tail -1
 }
+
+# THE START OF A PULL REQUEST REVIEW (lib/pr-review.sh, claude-config#5410) runs in a process of its
+# own, named in its pending marker (phase=starting) by pid and by that process's start time in the
+# fixed form, the C locale and UTC0. ps prints a start time in the reader's own zone and language, so
+# any other form makes a live start read as gone to a check run under another zone (#2828).
+ar_proc_startc() {   # $1 = pid -> its start time in the fixed form, or nothing
+  ( . "$AR_COMMON_DIR/merge-turn.sh" 2>/dev/null && turn_proc_start "$1" c )
+}
+ar__marker_field() {   # $1 = file, $2 = field
+  awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }' "$1" 2>/dev/null
+}
+
+# 0 when the start the marker names is no longer running: no process has its pid, or one that started
+# at another time does. A pid or a start time that cannot be read says nothing either way, so it never
+# makes a live start read as gone.
+ar_start_gone() {   # $1 = pending marker
+  local pid st cur
+  pid="$(ar__marker_field "$1" starter)"; st="$(ar__marker_field "$1" starter_start)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 0
+  [ -n "$st" ] || return 1
+  cur="$(ar_proc_startc "$pid")"
+  [ -n "$cur" ] && [ "$cur" != "$st" ]
+}
+
+# 0 when the start the marker names is provably still that process: its pid runs, with the start time
+# the marker recorded.
+ar_start_is_live() {   # $1 = pending marker
+  local pid st cur
+  pid="$(ar__marker_field "$1" starter)"; st="$(ar__marker_field "$1" starter_start)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ -n "$st" ] || return 1
+  cur="$(ar_proc_startc "$pid")"
+  [ -n "$cur" ] && [ "$cur" = "$st" ]
+}
+
+# Takes a start's marker down, never recording it abandoned (an abandoned record is one the pull
+# request gate does not hold), so the next check starts it again. What the start last said and its
+# error output are kept in <review>.startfail, first line the reason it was taken down, which the next
+# check and the pull request gate name, and which stays until a start ends as a start should.
+ar_take_down_start() {   # $1 = pending marker, $2 = why, as a sentence
+  local final="${1%.pending}"
+  {
+    printf '%s\n' "$2"
+    if [ -s "$final.startsaid.part" ]; then printf '\nWhat it said:\n'; cat "$final.startsaid.part"; fi
+    if [ -s "$final.startlog" ]; then printf '\nIts error output:\n'; tail -n 40 "$final.startlog"; fi
+  } > "$final.startfail.tmp" 2>/dev/null && mv -f "$final.startfail.tmp" "$final.startfail" 2>/dev/null
+  rm -f "$final.startsaid.part" "$final.startlog" "$final.startfail.tmp" "$1" 2>/dev/null
+  touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
+}

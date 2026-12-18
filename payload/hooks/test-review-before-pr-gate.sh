@@ -508,22 +508,98 @@ check_eq "#5410 once that review finished with nothing found, the opening goes t
 # holds the pull request and starts the setup again, as a start that died and left nothing did
 # before; it never opens on an abandoned record, which the gate does not hold.
 dead_pid(){ local p; true & p=$!; wait "$p"; printf '%s' "$p"; }
-dead_start(){ # <started>: a marker of a start of DATA_HEAD whose process is gone
+dead_start(){ # <started> [pid] [its start time]: a marker of a start of DATA_HEAD, by default one whose process is gone
   mkdir -p "$AI_REVIEW_STATE_DIR"
-  printf 'repo=data-wt\nbranch=feat/data\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\nphase=starting\nstarter=%s\nstarter_start=Thu Jan  1 00:00:00 1970\n' \
-    "$DATA_HEAD" "$1" "$PR_REVIEW_DEADLINE_SECONDS" "$(dead_pid)" > "$DATA_PENDING"
+  printf 'repo=data-wt\nbranch=feat/data\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\nphase=starting\nstarter=%s\nstarter_start=%s\n' \
+    "$DATA_HEAD" "$1" "$PR_REVIEW_DEADLINE_SECONDS" "${2:-$(dead_pid)}" "${3:-Thu Jan  1 00:00:00 1970}" > "$DATA_PENDING"
 }
-reset_state; new_tx
+DATA_FINAL="$(final_of "$DATA_HEAD")"
+held_count(){ if [ -f "$PRR_TEST_HOLD_LOG" ]; then grep -c '^held ' "$PRR_TEST_HOLD_LOG"; else echo 0; fi; }
+startc_of(){ LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" | sed -e 's/^ *//' -e 's/ *$//'; }   # the fixed form, read here on its own
+alive(){ kill -0 "$1" 2>/dev/null && echo yes || echo no; }
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
 dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))"
-PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+printf 'pr-review.sh: line 1: boom: unbound variable\n' > "$DATA_FINAL.startlog"
+printf 'It is still preparing.\n' > "$DATA_FINAL.startsaid.part"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
 check_eq "#5410 a start killed outright, past its deadline, never opens the pull request" "2" "$rc"
-check "#5410 it is held as still running" "STILL RUNNING: the lessons review of" "$err"
-check_not "#5410 and is never recorded as abandoned" "status=abandoned" "$(cat "$(final_of "$DATA_HEAD")" 2>/dev/null)"
+check "#5410 it is held as still running" "STILL RUNNING: " "$err"
+check "#5410 saying the start before failed, not as a first start" "START FAILED" "$err"
+check "#5410 and why: its process was gone" "its process was gone" "$err"
+check "#5410 naming the file that keeps what it wrote" "$DATA_FINAL.startfail" "$err"
+check "#5410 that file keeps the dead start's error output" "boom: unbound variable" "$(cat "$DATA_FINAL.startfail" 2>/dev/null)"
+check "#5410 and what it last said" "It is still preparing." "$(cat "$DATA_FINAL.startfail" 2>/dev/null)"
+check_not "#5410 and is never recorded as abandoned" "status=abandoned" "$(cat "$DATA_FINAL" 2>/dev/null)"
+rm -f "$PRR_TEST_HOLD"
 if [ "$rc" -eq 2 ]; then
   hang_wait '[ "$(calls)" -ge 1 ]'
   check_eq "#5410 the setup was started again, as far as a reviewer" "1" "$(calls)"
 fi
 wait_final "$DATA_HEAD" || bad "#5410 the start begun again finished its review"
+check_eq "#5410 a start that ends as a start should takes the failed start's file down" "no" "$([ -e "$DATA_FINAL.startfail" ] && echo yes || echo no)"
+
+# A start begun under one time zone and checked from another is the same live start (#2828): its
+# start time is recorded and read in one fixed form, so it is never taken for dead and begun twice.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+export TZ=UTC0
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
+first="$(sed -n 's/^starter=//p' "$DATA_PENDING" 2>/dev/null)"
+export TZ=Asia/Tokyo
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+unset TZ
+check_eq "#5410 a start checked from another time zone holds the pull request" "2" "$rc"
+check_not "#5410 and is never read as a start that failed" "START FAILED" "$err"
+check "#5410 its marker still names the first start" "starter=$first"$'\n' "$(cat "$DATA_PENDING" 2>/dev/null)"$'\n'
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the start checked from another zone finished its review"
+hang_wait '[ "$(alive "$first")" = no ]'
+check_eq "#5410 one start ran, so one reviewer" "1" "$(calls)"
+check "#5410 and the review finished as a review" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+
+# A start still running past its deadline (a Mac that slept in the middle of it) is stopped before
+# its marker is taken down, so the start begun again is the only one writing.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
+first="$(sed -n 's/^starter=//p' "$DATA_PENDING" 2>/dev/null)"
+sed "s/^started=.*/started=$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))/" "$DATA_PENDING" > "$DATA_PENDING.t" && mv -f "$DATA_PENDING.t" "$DATA_PENDING"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a start past its deadline, still running, holds the pull request" "2" "$rc"
+check "#5410 saying it ran past its deadline and was stopped" "ran past its" "$err"
+hang_wait '[ "$(alive "$first")" = no ]'
+check_eq "#5410 the start past its deadline was stopped" "no" "$(alive "$first")"
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the start begun after the stopped one finished its review"
+check_eq "#5410 only the start begun again reached a reviewer" "1" "$(calls)"
+check "#5410 and its review finished as a review" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+
+# A marker naming a pid that now belongs to another process (the pid was reused) is a dead start:
+# taken down and begun again, and that other process is never signaled.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+/bin/sleep 300 & other=$!
+dead_start "$(date +%s)" "$other"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a marker naming a reused pid holds the pull request" "2" "$rc"
+check_not "#5410 and is taken down and begun again" "starter=$other"$'\n' "$(cat "$DATA_PENDING" 2>/dev/null)"$'\n'
+check_eq "#5410 the process that has the pid now is never signaled" "yes" "$(alive "$other")"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the start begun after the reused pid finished its review"
+
+# Two checks at once begin one start between them: the marker is claimed whole, by one of them.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+for w in a b; do
+  ( PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 bash "$LIB" check --gate push --within 0 --dir "$DATA_WT" --sha "$DATA_HEAD" </dev/null >/dev/null 2>&1
+    echo "$?" > "$WORKDIR/two-$w" ) &
+done
+wait
+check_eq "#5410 two checks at once both hold" "3 3" "$(cat "$WORKDIR/two-a" 2>/dev/null) $(cat "$WORKDIR/two-b" 2>/dev/null)"
+hang_wait '[ "$(held_count)" -ge 1 ]'
+check_eq "#5410 and the marker names one start" "1" "$(grep -c '^starter=' "$DATA_PENDING" 2>/dev/null)"
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the start two checks began finished its review"
+check_eq "#5410 one start, so one reviewer" "1" "$(calls)"
 reset_state; new_tx
 dead_start "$(date +%s)"
 dead="$(sed -n 's/^starter=//p' "$DATA_PENDING")"
@@ -537,6 +613,23 @@ dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))"
 printf '{"session_id":"n5410","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
 check_not "#5410 the nudge never records a dead start as abandoned" "status=abandoned" "$(cat "$(final_of "$DATA_HEAD")" 2>/dev/null)"
 check_eq "#5410 it takes the dead start's marker down" "no" "$([ -e "$DATA_PENDING" ] && echo yes || echo no)"
+check "#5410 keeping why, for the next check to say" "its process was gone" "$(cat "$DATA_FINAL.startfail" 2>/dev/null)"
+# A start still running, however old, is the next check's to stop: the nudge leaves it be.
+reset_state
+/bin/sleep 300 & other=$!
+dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))" "$other" "$(startc_of "$other")"
+printf '{"session_id":"n5410","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
+check_eq "#5410 the nudge leaves a live start's marker standing" "yes" "$([ -e "$DATA_PENDING" ] && echo yes || echo no)"
+check_eq "#5410 and never signals it" "yes" "$(alive "$other")"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+rm -f "$DATA_PENDING"
+# The files a start and a skipped push leave are swept with the rest after 14 days.
+reset_state; mkdir -p "$AI_REVIEW_STATE_DIR"
+for s in startsaid startsaid.part startlog startfail skipped; do : > "$DATA_FINAL.$s"; touch -t 202001010000 "$DATA_FINAL.$s"; done
+# A record of another repository, so the nudge takes its full path, where the sweep is.
+printf 'repo=other\nsha=0\nstatus=ok\n\nNo issues found.\n' > "$AI_REVIEW_STATE_DIR/1-pr-0.txt"; touch "$AI_REVIEW_STATE_DIR/.updated"
+printf '{"session_id":"n5410sweep","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
+check_eq "#5410 a start's and a skip mark's files past 14 days are swept" "" "$(ls "$AI_REVIEW_STATE_DIR" | grep -E '\.txt\.(startsaid|startsaid\.part|startlog|startfail|skipped)$')"
 unset FAKE_CLAUDE_OUT
 G worktree remove --force "$DATA_WT" 2>/dev/null
 

@@ -291,12 +291,11 @@ body_bound() {   # $1 = finished review file -> sets bound
   esac
   if [ -z "$age" ] || [ "$age" -gt $((limit + 60)) ]; then
     final="${p%.pending}"
-    # A start of a pull request review that never finished (lib/pr-review.sh, #5410) is taken down,
-    # never recorded abandoned: the next check starts it again, and the pull request gate holds
-    # that head meanwhile, where an abandoned record is one it does not hold.
+    # A start of a pull request review (lib/pr-review.sh, #5410) is never recorded abandoned, which
+    # the pull request gate does not hold. One whose process is gone is taken down, so the next check
+    # starts it again; one still running, however old, is left for that check, which stops it first.
     if [ "$m_phase" = starting ]; then
-      rm -f "$p" "$final.startsaid.part" 2>/dev/null
-      touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
+      ar_start_gone "$p" && ar_take_down_start "$p" "The last start of this review stopped before it finished: its process was gone."
       continue
     fi
     # A pull request review read in groups (#601) is settled by lib/pr-review.sh check, which knows
@@ -386,8 +385,10 @@ IFS=$' \t\n'
 # review is written to <review>.txt.tmp and renamed in the same breath, and <name>.diff, .marks and
 # .code are inputs the run removes when it ends. Nothing reads any of them by name afterwards and no
 # run lives longer than its deadline (minutes), so one older than 14 days is what a review killed
-# mid write (a crash, a power loss) left behind, never a live run's file.
-find "$AR_STATE_DIR" -maxdepth 1 \( -name '*.txt' -o -name '*.txt.delivered' -o -name '*.txt.readkey*' -o -name '*.txt.acknowledged' -o -name '*.txt.push-acknowledged' -o -name '*.txt.leftout' -o -name '*.txt.embedded' -o -name '*.diff.embedded' -o -name '*.txt.prread' -o -name '*.txt.round' -o -name '*.txt.tmp' -o -name '*.diff' -o -name '*.diff.reviewer' -o -name '*.marks' -o -name '*.code' \) -type f -mtime +14 -exec rm -f {} + 2>/dev/null || true
+# mid write (a crash, a power loss) left behind, never a live run's file. The names after those are a
+# pull request review's start and skip mark (lib/pr-review.sh, #5410), which nothing reads once its
+# head is done.
+find "$AR_STATE_DIR" -maxdepth 1 \( -name '*.txt' -o -name '*.txt.delivered' -o -name '*.txt.readkey*' -o -name '*.txt.acknowledged' -o -name '*.txt.push-acknowledged' -o -name '*.txt.leftout' -o -name '*.txt.embedded' -o -name '*.diff.embedded' -o -name '*.txt.prread' -o -name '*.txt.round' -o -name '*.txt.tmp' -o -name '*.diff' -o -name '*.diff.reviewer' -o -name '*.marks' -o -name '*.code' -o -name '*.txt.startsaid' -o -name '*.txt.startsaid.part' -o -name '*.txt.startlog' -o -name '*.txt.startfail' -o -name '*.txt.startfail.tmp' -o -name '*.txt.skipped' -o -name '*.txt.skipped.tmp' -o -name '*.txt.pending.claim.*' \) -type f -mtime +14 -exec rm -f {} + 2>/dev/null || true
 sweep_session_records
 
 # Last, so a run killed at any point before it has recorded nothing (see the header): what was

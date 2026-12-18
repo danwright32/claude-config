@@ -26,7 +26,8 @@
 #     question, asked of the pull request's branch and head: exit 0 passes, exit 3 is a review not
 #     finished (one that did not exist is started, in the background and not waited for, so the
 #     step answers at once: claude-config#5410; where the push of that head skipped the review, the
-#     refusal says so by name, REVIEW SKIPPED AT PUSH). The push gate always names the base the review
+#     refusal says so by name, REVIEW SKIPPED AT PUSH, and where the start before died, START FAILED,
+#     naming the file that keeps why). The push gate always names the base the review
 #     reads from; this hook names one only when the command does, with --base. Exit 1 is two
 #     things, told apart by the record's status (the `outcome` verb): status ok is findings no
 #     push or merge has read; any other status, one this hook has never met included, is a review
@@ -541,12 +542,14 @@ gb_phase "asking the lessons review of $branch at $short (lib/pr-review.sh check
 verdict="$(PR_REVIEW_READ="" bash "$HOOK_DIR/lib/pr-review.sh" "${check_args[@]}" 2>&1 </dev/null)"; vrc=$?
 gb_phase "reading the lessons review's record of $branch at $short (lib/pr-review.sh outcome)"
 facts="$(bash "$HOOK_DIR/lib/pr-review.sh" outcome "${args[@]}" 2>/dev/null </dev/null)"; frc=$?
-IFS=$'\t' read -r r_state r_status r_seconds r_deadline <<< "$facts" || true
+IFS=$'\t' read -r r_state r_status r_seconds r_deadline r_startfail <<< "$facts" || true
 span() { if [ "$1" -ge 60 ] 2>/dev/null; then printf '%dm %02ds' "$(($1 / 60))" "$(($1 % 60))"; else printf '%ss' "$1"; fi; }
 case "$vrc" in
   0) ;;
   3)
-    if [ "$push_skipped" = 1 ]; then
+    if [ "$frc" -eq 0 ] && [ "$r_state" = running ] && [ -n "${r_startfail:-}" ]; then
+      hold "STILL RUNNING: START FAILED: the lessons review of $label $branch at $short did not start. $(head -n 1 "$r_startfail" 2>/dev/null) It was started again now in the background. What it last wrote and its error output are kept in $r_startfail."
+    elif [ "$push_skipped" = 1 ]; then
       hold "STILL RUNNING: REVIEW SKIPPED AT PUSH: the push of $label $branch at $short skipped the lessons review (SKIP_PR_REVIEW=1), so no review of it existed, and one was started now in the background."
     elif [ "$frc" -eq 0 ] && [ "$r_state" = running ] && [ "${r_seconds:--}" != - ] && [ "${r_deadline:--}" != - ]; then
       hold "STILL RUNNING: the lessons review of $label $branch at $short is still running ($(span "$r_seconds") of its $(span "$r_deadline") deadline)."

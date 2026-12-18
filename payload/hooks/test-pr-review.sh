@@ -3442,7 +3442,8 @@ printf 'repo=repo\nbranch=feat/sync\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\np
   "$HEAD_SHA" "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))" "$PR_REVIEW_DEADLINE_SECONDS" > "$(final_of "$HEAD_SHA").pending"
 out="$(FAKE_CLAUDE_OUT='No issues found.' prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
 check_eq "#5410 a start that died long ago refuses as not finished" "3" "$rc"
-check "#5410 having started it again" "so one was started now in the background" "$out"
+check "#5410 having started it again" "It was started again now in the background" "$out"
+check "#5410 saying why the start before was taken down" "ran past its" "$out"
 check_not "#5410 never as abandoned" "started and never finished" "$out"
 wait_final "$HEAD_SHA" && ok || bad "#5410 the start begun again finished its review"
 
