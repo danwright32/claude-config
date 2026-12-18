@@ -70,6 +70,7 @@ READINGS = {
     "crude": "the crude reading of a command the shared reader could not read",
     "row: sed expression": "the sed expression row of the text table (TEXT_KINDS), the file sed -i would edit",
     "script files": "the script file reading, a script file the command runs",
+    "more writes": "the reading of the writes a call's words do not show: through a name the call sets, or named by a diff",
     "unread text": "the reading of text the shared reader could not read",
     "real path": "the real path reading, where the system says a destination really is",
     "pattern": "the pattern reading, a destination written as a pattern",

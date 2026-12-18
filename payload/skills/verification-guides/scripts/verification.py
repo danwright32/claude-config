@@ -126,6 +126,7 @@ EXIT_BY_KIND = {
     # run_session.py: the run itself failed
     "ready-timeout": 8, "serve-stopped": 8, "serve-survived": 8, "serve-unconfirmed": 8, "supervisor-failed": 8,
     "supervisor-hung": 8, "drive-failed": 8, "disk-full": 8, "start-error": 8, "start-cleanup-failed": 8,
+    "egress-unavailable": 8, "run-not-kept": 8, "worktree-left": 8, "stop-command-not-run": 8,
 }
 
 
@@ -160,10 +161,15 @@ def verification_home():
     return os.environ.get("VERIFICATION_HOME") or os.path.expanduser("~/.claude-verification")
 
 
+def receipts_root(home=None):
+    """The folder every run's receipt folder is made in."""
+    return os.path.join(home or verification_home(), "receipts")
+
+
 def receipt_dir(receipt_id, home=None):
     if not isinstance(receipt_id, str) or not RECEIPT_ID_RE.match(receipt_id):
         fail("receipt-bad-id", "%r is not a receipt id (shape 20261022T230000Z-0123456-a1b2c3)" % receipt_id)
-    return os.path.join(home or verification_home(), "receipts", receipt_id)
+    return os.path.join(receipts_root(home), receipt_id)
 
 
 def machine_name():
@@ -1037,7 +1043,7 @@ def load_receipt(receipt_id, home=None):
 def receipts_at(head_sha, home=None):
     """Every receipt on this machine that a run started at this commit wrote. One that does not read
     is left out: it shows no run."""
-    root = os.path.join(home or verification_home(), "receipts")
+    root = receipts_root(home)
     try:
         names = sorted(os.listdir(root))
     except OSError:

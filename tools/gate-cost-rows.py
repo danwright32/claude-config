@@ -160,6 +160,14 @@ ROOM_PERCENT = 5
 # times 1.25 of that sd over three, 0.540, the cold row's form, since nine runs make one window and
 # no spread between windows. Dan chose it on 2026-12-14. Refit it from main's runs when the budget,
 # the case it judges or the yardstick changes (L316).
+# REFIT ON 2026-12-17 (#5379): the case grew. The gate's own step count for this judgement, which
+# runner speed does not move, rose from 74,082 to 77,731 (4.9 percent) over 2026-12-15 to 17, and
+# the yardstick's median sample did not move (0.1058 s in the window fitted above, 0.1054 s after).
+# Refitted from the nine readings main's walk held at 77,731 steps, trees f4bf52f59 back to
+# f2eae0bd6, newest first: 0.509, 0.566, 0.508, 0.540, 0.593, 0.547, 0.547, 0.549, 0.542; their
+# middle 0.547 and one run's sd 0.0261, so 0.547 plus 3.29 times 1.25 of 0.0261 over three, 0.583.
+# The session chose this refit for Dan while he slept, as the issue's recommended answer. Main's
+# walk held 77,833 steps by #5359, 0.13% more, too little to move a share of the yardstick.
 # The two long lines rows printed a limit from #4370 on, so theirs rest on 18 runs (from the limit
 # the runners suite holds them to) and the scatter a middle of nine has under a normal curve,
 # 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
@@ -174,7 +182,7 @@ ROW_LINES = {
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
-    "budget-test-pr-review": 0.540,
+    "budget-test-pr-review": 0.583,
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.826,
     "own-suite-folder": 1.328,

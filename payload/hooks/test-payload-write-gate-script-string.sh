@@ -1043,7 +1043,7 @@ refused "#3775 a closed test whose quotes nest leaves the line after it read"
 # LET THROUGH UNTIL DECIDED (claude-config#3775). 3808's head refused each of these inside a
 # payload folder, only for the redirection word of the link command beside it; main lets each
 # through, and so does this gate with no link command in the script. What a program writes by its
-# own arguments is not read from a script file, and a link whose name is a value is not judged
+# own arguments is not read from a shell script file, and a link whose name is a value is not judged
 # (the pull request of #3689): both are named after the call. Refusing them before it is Dan's
 # choice (the pull request that added these lines).
 mkscript u1.sh "ln -s \"\$A\" \"\$B/t\" 2>/dev/null" "touch out.txt"
@@ -1055,13 +1055,20 @@ allowed "#3775 let through until decided: a link command whose output is piped t
 mklarge u3.sh "echo hi > out.txt"
 runbash "bash $FIX/scripts/u3.sh" "$HOOKS_DIR"
 allowed "#3775 let through until decided: a large script, read as text for its links alone, whose line writes a file there"
-# shellcheck disable=SC2016
-printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null")\nopen("out.txt", "w").write("x")\n' > "$FIX/scripts/u4.py"
-runbash "python3 $FIX/scripts/u4.py" "$HOOKS_DIR"
-allowed "#3775 let through until decided: a python script file with such a link command that also opens a file there for writing"
 mkscript u5.sh "ln -s $FIX/elsewhere/a.txt \"\$N\" 2>/dev/null"
 runbash "bash $FIX/scripts/u5.sh" "$HOOKS_DIR"
 allowed "#3775 let through until decided: a link whose name is a value, with a redirection, run inside a payload folder"
+# A file a python script file opens for writing is read from the file (claude-config#5331), so
+# this one is refused for its own write, whatever link command stands beside it.
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null")\nopen("out.txt", "w").write("x")\n' > "$FIX/scripts/u4.py"
+runbash "python3 $FIX/scripts/u4.py" "$HOOKS_DIR"
+refused "#5331 a python script file with such a link command that also opens a file there for writing"
+says "#5331 naming the file it opens" "a write to $HOOKS_DIR/out.txt."
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null")\nprint(open("out.txt").read())\n' > "$FIX/scripts/u4r.py"
+runbash "python3 $FIX/scripts/u4r.py" "$HOOKS_DIR"
+allowed "#5331 control: the same python script file opening the file there only to read it"
 mkscript u6.sh "ln -s $FIX/elsewhere/a.txt \"\$N\""
 runbash "bash $FIX/scripts/u6.sh" "$HOOKS_DIR"
 allowed "#3775 control: the same link with no redirection is let through, as it was"

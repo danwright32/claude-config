@@ -1450,8 +1450,8 @@ out, that row's text is read again by every reading.
 `hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
 also runs a draft of each row that asks less, to show that the twin it guards then gets through.
 
-One reading of the whole call is being built beside those rows (#5081, phase 1), and no hook
-reads it yet, so it changes no verdict. `hooks/lib/call-reading.py` reads a call once into its
+One reading of the whole call is being built beside those rows (#5081, phase 1). The gate does
+not take its verdict from it yet. `hooks/lib/call-reading.py` reads a call once into its
 commands, their words and quotes, their redirections and the command each heredoc is handed to,
 and one table (`TABLE`) says what each program it knows does with each word: read, written, text
 or code. It turns the call into the calls the gate is asked instead: a command the table proves
@@ -1468,6 +1468,70 @@ today's verdict, never a pass.
 row. `hooks/test-payload-write-gate-call-reading.sh` holds its cases and runs the 138 commands of
 `hooks/call-reading-fixtures/corpus.txt` through the gate: no real write today's gate refuses is
 let through by the reading.
+
+The gate asks that file for the writes a call's words do not show (#5331). Each is handed to the
+gate as a word to judge beside what it reads itself, so this only adds refusals. The file is
+read only by a call that holds a `find`, a name set (`NAME=`), or a diff typed beside `patch` or
+`git apply`, or that runs a script file: python reads its source afresh each time (about 20 ms,
+measured 2026-12-18), and most calls hold none of those. A library that is missing, or that holds another reading of
+these writes than the gate asks for (`WRITES_READING`, the same number in both files), is not
+asked: the gate answers as it did before #5331 and says so once to each session (a file named
+`library.said.` and the session, in the gate's state folder), until the library changes.
+
+- `find`: with `-delete`, or running a command (`-exec`, `-execdir`, `-ok`, `-okdir`) that
+  writes the file it is handed, it is judged as a remove of each folder it searches. The command
+  it runs is read as the gate reads it typed out: `rm`, `mv`, `git rm`, an in place `sed`, a
+  redirection to the file, a shell string holding one of those (on the file handed to it as
+  `$1`, or on braces inside the string, which `find` fills in too), Python code typed after `-c`
+  that writes by any reading the gate gives an inline script typed out, or a script file handed
+  the file. A
+  command that only reads (`grep`, `cmp`, `wc`, `perl -ne`, Python code that only reads, a copy
+  out to another folder) or a program the gate takes for no writer adds nothing. Every action is
+  read, whatever ends the command before it (`;`, or `+` after braces typed bare, in quotes,
+  with backslashes or beside empty quotes). A folder written under a variable is judged where the call's own setting of it puts
+  it, and as typed (as `rm` of it is) where the call does not set it. A `find` that searches a
+  folder above a config folder is judged by the folder it names, as `rm -r` of that folder is,
+  so it is let through.
+- A write through a variable the call sets once, at the top, to a plain value
+  (`N=<checkout>/payload/hooks; echo x > "$N/a.sh"`) is judged with the value written out. So is
+  one set by `export`, `declare`, `typeset`, `readonly` or `local`, and one made of names set
+  before it (`W=<checkout>; H=$W/payload/hooks`). A name set in a way that cannot be read (a
+  value a command works out, `PATH`, a file read with `source`) is unknown by itself, and the
+  names beside it are still read. Only what the gate reads as a write when typed: a redirection,
+  the words of `cp`, `mv`, `rm`, `touch`, `tee` and the like, an in place `sed`, and a
+  `find` that writes (`dd of="$N/a.sh"` is not read yet). A word the shell alone can finish (a pattern, braces, another value beside
+  the name: `"$N"/*.bak`, `"$N/x.sh"{,.bak}`, `"$N/a.$TS"`) is judged with the name written out
+  and the rest as typed, by the plain rule: every word of `rm`, `mv`, `ln`, `touch`, `mkdir`,
+  `tee`, the last word of `cp`, `install`, `rsync`, the words of an in place `sed`, `perl` or
+  `ruby`, and the paths of `git checkout`, `restore`, `rm` and `mv`. A word that hands the name
+  to a command (`"$(dirname "$N")/out.txt"`) is left as typed, since what the command answers is
+  the path. Which git subcommand a command runs, here, under a `find` and for `git apply`, is
+  asked of `lib/shell-words.py`, the one reading of git every gate asks (#1188): the gate hands
+  the library the reading it has loaded. A program that uses the library with no gate around it
+  gets that file loaded from beside the library, with bytecode off, and where it cannot be
+  loaded the library raises an error for every git command it is asked about, never an answer
+  that names no write. A git command that names another folder
+  (`git -C <dir> rm "$N"/x.sh`) is not read through a name yet.
+- `patch` and `git apply`: the files named by a diff the call itself holds (a heredoc, a here
+  string, a heredoc on the group the command is in or handed on by `cat`, a file the same call
+  copies from a heredoc). A diff in a file already on disk, or from any other pipe, is still left
+  to the check after the call (#3855).
+- A shell script file the command runs: a redirection through a variable the script sets once
+  from its own path (`$0`, `BASH_SOURCE`, `dirname`, `pwd`, `git rev-parse --show-toplevel`), and
+  a plain name written after the script moves itself by a `cd` made the same way
+  (`cd "$(dirname "$0")/.."`). Any other value (a temporary folder, an argument, a variable set
+  twice) is left as it was (#3689). The script is found where a `cd` through a name the call
+  sets puts it (`W=<checkout>; cd "$W" && bash tests/w.sh`), and the call is still read as typed
+  too, so a script file after such a `cd` with a payload path beside it is refused as it was
+  before #5331. A shell that only checks a file
+  (`bash -n`, `-n` among other flags or after `-O extglob`, `-o noexec`) runs none of its commands, so the names the
+  file sets place no write, and it is read as it was before #5331.
+- A Python script file the command runs: a file it opens to write, or writes, removes or copies
+  to through `os`, `shutil` or a path object, where the place is made of the script's own path
+  and plain text alone.
+
+`hooks/test-payload-write-gate-call-reading.sh` holds a refused row for each of the seven forms
+the issue names and a let through row for the same form outside a config folder.
 
 How an inline Python script opens a file to write, and where, is read from what Python says the
 script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
@@ -7489,6 +7553,89 @@ stray process); the marker line alone is run for real, in bash and in zsh, and t
 the command back from what each wrote. Its markers' start strings are in the shape of one a live
 shell recorded.
 
+### A repository's fast check when a builder hands back (#5338)
+
+Three hooks run before an agent's hand back is delivered (PreToolUse on SubagentHandback), each
+refusing at most twice for one agent and letting the third attempt through:
+`handback-claims-gate.sh` (a report that contradicts the agent's commands, below),
+`agent-leftovers-gate.sh` (a process its commands left running, above) and
+`builder-handback-check.sh`, this one.
+
+Over 30 days to 2026-12-17, 82 of 927 agents that committed handed back after their last test
+run ended red. `hooks/builder-handback-check.sh` runs the repository's own fast check at that
+moment and sends the builder back with the failing lines.
+
+- It acts on an agent of type builder and nobody else. The type is the payload's `agent_type`,
+  else the `agentType` in `agent-<id>.meta.json` beside the agent's own transcript, as
+  `builder-project-rules-gate.sh` reads it. An agent whose type cannot be told goes through, with
+  a notice that the check did not run.
+- A repository opts in by having `scripts/check.sh`. The script's contract: run from the root of
+  the tree; exit 0 green, exit 2 red with the failing lines on standard error, exit 3 could not
+  run (no install, out of time, Docker down); it holds its own limit of 4 minutes (a number the
+  contract sets, not a measurement). A tree without
+  the script is not touched and nothing is said. The script is run with every `GIT_` variable
+  removed from its environment, and the hook's own git reads are made the same way, so an
+  inherited `GIT_DIR` or `GIT_INDEX_FILE` cannot aim either at another repository.
+- The tree it judges is the one the agent's own commit commands ran in, never the agent's working
+  directory. `hooks/lib/agent-commit-folders.py` reads those commands from the agent's own
+  transcript (`git -C <folder> commit`, a commit after `cd`, a plain commit in the record's own
+  working directory; a command a hook refused is left out), and the hook takes each folder to its
+  git top level. It judges only when exactly one tree comes of that.
+  Why not the working directory: of 499 builders in one work repository that committed and handed
+  back in those 30 days, the working directory at the hand back was the builder's own tree for
+  108, the main checkout for 287 and a worktree the builder did not commit in for 62, so a check
+  there would have judged a tree the builder did not change for at least 305 of 499 (61%), and
+  could have refused a builder over another agent's work in progress. Read the new way, 491 of
+  that repository's 548 builder transcripts named exactly one tree, a worktree (the helper's own
+  answer, counted on 2026-12-17); 45 ran no commit, 7 named a folder through a variable, 4
+  committed in more than one tree and 1 committed outside a worktree.
+- Red (exit 2) refuses the hand back with the last 40 lines of what the script wrote to standard
+  error (at most 4,000 bytes, both numbers the hook sets, not measured; its standard output when
+  standard error is empty), names the tree,
+  and says to fix it or to name the failure in the report. A refusal is given only once it is
+  counted, in `~/.claude-handback-check/builder-check.<agent id>`, at most
+  `HANDBACK_CHECK_MAX_REFUSALS` times (default 2). The third hand back goes through with the
+  script run again: green passes in silence, and a red one is said to Dan and spooled for the
+  orchestrating session's end of turn review.
+- Not measured is never red. Each of these lets the hand back through with one line saying why,
+  and none is counted: exit 3 or any exit but 0 and 2; the script still running at the hook's own
+  limit of 270 seconds (a number the hook sets, not measured; `lib/run-with-limit.sh` ends the
+  script's whole process group at it), or leaving a
+  process behind; `lib/mac-hold.sh` saying anything but FREE, when the script is not run at all;
+  an agent that ran no commit, committed in more than one tree, or in a folder that cannot be
+  told (a variable, its own `--git-dir`); a transcript that cannot be read, is not this agent's
+  own (no record in it carries the agent's id), or is larger than the 256 MB the reader takes.
+  Where no tree was judged, the line is said only when a tree in question has the script (one the
+  agent committed in, or the one its working directory is in), so a repository with no script
+  hears nothing.
+- A payload it cannot read is let through, with a notice that the check did not run.
+
+What it costs: one read of the agent's own transcript at every builder hand back, a line at a
+time and never past 256 MB, holding at most 8 MB of one line. Over the 1,036 builder transcripts
+of those 30 days the read took a median of 0.03 seconds and 0.2 seconds for the largest, 105 MB
+(timed on 2026-12-17 in one process, the shell reader already loaded; the hook also starts
+python3 twice). Where the
+script runs, the hand back waits for it: up to 270 seconds, under a registered timeout of 360.
+
+What it does not see, or was not measured:
+
+- Changes left uncommitted in a tree the agent never committed in, and an agent that ends
+  without the hand back tool.
+- Claude Code ending the hook at its registered timeout refuses the hand back, and that refusal
+  is not counted. The 90 seconds between the hook's limit and the registered timeout are there
+  for it; whether a load high enough to use them up occurs was not measured.
+- That a hand back payload carries `agent_transcript_path` was not seen: no real payload was
+  logged. The hook takes it when it is there and otherwise reads
+  `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`, where a running agent's
+  transcript was found on 2026-12-17 with the agent's id on every record, and never the session's
+  own transcript, whose records carry no agent id and are refused by the reader.
+- The hook end to end was timed only inside its suite, never on a real transcript.
+- The agent type reading is written twice, here and in `builder-project-rules-gate.sh`.
+
+Tests: `hooks/test-builder-handback-check.sh` (a stand in script whose exit code a file in its
+tree chooses, and which logs where it ran, so "did not run" is read from the log) and
+`hooks/test-agent-commit-folders.sh` (the reader alone).
+
 ### A time limit that ends the whole process group (#3578)
 
 Every agent brief says a loop, a harness or a generated command runs under a time limit that ends
@@ -8055,7 +8202,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-six PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-seven PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -8644,6 +8791,20 @@ MacBook, 7,604 (5.9%) reach the judge and 31 are refused. Since #3472 the judge 
 a second time, asking the reader which lines it is unsure of: on `git log -1`, 30 runs a side taken
 turn about on 2026-11-27 at a load average of 23 to 27 gave a median of 59.0 ms before and 69.4
 after, least 53.2 and 65.6. A command that leaves before python starts costs what it did
+
+</td></tr>
+<tr><td>
+
+`check-zsh-words.sh` (#5334)
+
+</td><td>
+
+2026-12-17: 0.022 seconds a call on `ls -la`, 20 runs one after another at a load average of about
+132, timed from outside, since a command that sets no variable from a string or a substitution, or
+reads none, leaves before python starts; 0.155 seconds on a command the judge reads and passes, and
+0.200 on one it refuses, at the same load. Over 61,050 past Bash commands of the work MacBook that
+read a variable, 17,089 reach the judge and 37 are refused; over all 444,187 Bash calls of the same
+30 days about 3.8% reach the judge
 
 </td></tr>
 <tr><td>
@@ -11457,9 +11618,10 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
-The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
-yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
-carried the yardstick (#4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
+The budget row is judged by the same rule as the others, red past its fitted line of 0.583 of its
+yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), refit on 2026-12-17 by that rule from the nine
+runs of main at its 77,731 steps, f4bf52f59 back to f2eae0bd6 (#5379; first fitted at 0.540 from the
+nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
 on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
@@ -11927,6 +12089,90 @@ run on the work MacBook when this was written on 2026-11-27. For as long as the 
 account lists that share as not explained, the skill tells Dan the doubt at every review, with the
 run's own numbers, before it puts any rule to him.
 
+## A variable holding several words is refused before zsh runs it
+
+zsh, which runs the Bash tool on both Macs, does not split an unquoted variable into words, so a
+command, its flags or a list kept in one string reaches zsh as one word. A rule line said so in
+every session, and the mistake went on being made with the line loaded: 38 times in 444,187 Bash
+calls of 30 days on the work MacBook, on three models (claude-config#5334). So a gate refuses it
+before it runs.
+
+- **The gate**, `hooks/check-zsh-words.sh`, on every Bash call, with its judge
+  `hooks/zsh_words_gate.py` on the shared reader `hooks/lib/shell-words.py`. It refuses four
+  readings, each a row of the judge's `RULES` table, and each refusal says what zsh does and the
+  form to write:
+  - a command kept in one string (`G="git -C dir"; $G show`), which zsh reports as a command not
+    found;
+  - flags kept in one string (`R="--repo a/b --reason x"; gh issue close 5 $R`), which reach the
+    program as one flag;
+  - file names kept in one string (`F="a.ts b.ts"; wc -l $F`), which reach it as one file;
+  - a loop over a list kept in one string or taken from a substitution (`for d in $A`), which runs
+    once with the whole value.
+
+  The form it names is an array, `G=(git -C dir); "${G[@]}" show`. It reads only the text of the
+  call, and beyond that asks only whether a word names a program on PATH. A command in bash, sh or
+  another shell passes, and so does one that turns splitting on (`setopt shwordsplit`, `emulate sh`,
+  `${=G}`) and anything handed to `eval`. A variable standing where the command reads one value
+  passes whatever it holds: the value of an option that takes one (`git commit -m $MSG`,
+  `grep -e $PAT`, `--title $T`), a here string, a redirection's target, a search pattern, an element
+  of an array, a word after ssh's host. Which short options take a value is the judge's `VALUED`
+  table, one row a command: `wc -c $F`, `ls -t $F` and `grep -c $O` are refused, since those options
+  take none. A command's name is read as the shell runs it, with a quote or a backslash inside it or
+  quotes round the whole of it (`w\c -c $F` and `"wc" -c $F` are refused as `wc -c $F` is, and
+  `"echo" $F` passes as `echo $F` does); `hooks/test-quoted-words.sh` holds a row for each kind of
+  name the judge decides by. A loop word in quotes is no loop, as in zsh. After `--` no word is
+  read as flags, and file names there are still refused
+  (`git log -- $F`). What a variable was set to is kept only as far as zsh keeps it: a function's
+  `local` ends with the function, a subshell's and a substitution's assignments end with them, and
+  one written in front of a command lasts for that command alone, while one followed only by
+  redirections (`A=$(find . -name x) 2>/dev/null`) lasts like any other. A command the shared reader could only cut crudely, or that hands a shell
+  commands made as it runs, is not refused on that reading. With python3, the judge or the reader
+  missing, a command is refused only when a crude reading of the text finds both halves, a variable
+  first in a command and a string of several words set to a name. A new reading is a new function
+  and a new row, with a command a session really ran in
+  `hooks/check-zsh-words-fixtures/refused.jsonl` under the row's name; `passed.jsonl` beside it
+  holds real commands that must never be refused.
+- **What it does not refuse.** A list from a substitution passed as an argument
+  (`F=$(git ls-files | grep x); grep -n word $F`): of 100 such calls in the month measured, most
+  were the correct form for finding one file, and the text cannot tell the two apart. An array
+  built from such a string (`ARGS=( $G more )`), which runs nothing and holds one element where
+  several were meant. Flags or file names standing right after a long option written without `=`
+  (`gh pr list --draft $R`), which read as that option's value. File names or flags after a short
+  option the table gives a value for another use of the same command (`git diff -b $F`, since
+  `git checkout -b` takes a branch), and after `-m`, `-t`, `-e`, `-c`, `-b` or `-F` of a command
+  the table has no row for. A variable a function sets without `local` and the call then uses
+  (`f() { G="git -C dir"; }; f; $G show`), since the text does not say where the function runs. A
+  name set twice in a script handed to zsh by a heredoc or a pipe, when the call holds a
+  parenthesis, since a subshell's commands cannot be told from the rest there. And a zsh modifier
+  after a variable (`$B:path`, where zsh reads `:p` as a modifier), which is a separate item.
+- **The re-test**, `hooks/dated-corrections-retest.py`, run by hand. It counts, by model, the
+  mistake each dated correction in the global `CLAUDE.md` names, over the Bash calls in this Mac's
+  session transcripts of the last 30 days, and prints four lists: no longer showing up (a candidate
+  to delete), still happening, held by a check, and cannot tell. A zero counts only on a
+  model with enough calls, three times the calls in which one mistake was expected when the row was
+  sorted, and 100,000 where no rate is known. A command the gate's judge or the shared reader fails
+  on counts neither as the mistake nor as free of it: each list says how many there were, and a
+  zero beside any is listed as cannot tell, never as a candidate. It changes no rule. It takes about two minutes over
+  18,722 transcripts.
+- **The registry**, `hooks/lib/dated-corrections.tsv`, sorts every dated line of the global
+  `CLAUDE.md` that does not name Dan with its date as a correction, a fact or a decision, and
+  gives each correction the way its mistake is counted and the check that refuses it, where one
+  does. `dated-corrections-retest.py --check`, which the suite runs against the real files, fails
+  on a dated line with no row, and on a row that answers to no line and names no check that
+  exists. So a change that adds, rewords or removes a dated line there changes its row in the same
+  commit.
+- **The notice**, `hooks/dated-corrections-notice.sh`, at session start. It notes the model each
+  session runs on, and once a model was first seen two weeks ago with no re-test finished since
+  those two weeks were up, it says the re-test is due, in one line with the command, at most once a
+  day until a run finishes. It runs nothing. It takes the model from the hook payload where that
+  carries one, and otherwise from the last turn of the newest transcript in the session's folder;
+  whether the payload carries one had not been measured on a live session when this was written.
+  After a week in which no session's model could be told it says so at every start.
+
+State is in `~/.claude/state/dated-corrections/` on each Mac and is never synced: `seen/<model>`
+and `runs/<model>` (one time each), `last-learned`, `installed`, `last-offered` and the re-test's
+`lock`. It is per Mac because each Mac re-tests against its own sessions.
+
 ## Read only queries are approved without asking
 
 Auto mode's classifier refused a plain select against a production database on 2026-11-05 ("[Production
@@ -12279,6 +12525,8 @@ names were measured on the personal MacBook only. Suites: `test-db-write-ask.sh`
 
 The auto mode settings themselves (`autoMode` in `settings.json`, with its `soft_deny` and
 `environment` lists) are per Mac: the sync carries neither, so each Mac's copy is corrected on that Mac.
+The repository lines of `environment` are written there by `hooks/lib/automode_environment.py`
+("The repository lines are written from GitHub, and a line that goes wrong is said", below).
 
 ## Connector deletes and live changes ask Dan first
 
@@ -12422,6 +12670,99 @@ and goes through that hook's one notice per distinct answer per session record, 
 and again only when the answer changes. That record holds a hash of the answer, never its text,
 because on the work MacBook the paths name work repositories. Tests point it elsewhere with
 `TRUSTED_PATHS_SETTINGS_FILE`. Suites: `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`.
+
+### The repository lines are written from GitHub, and a line that goes wrong is said
+
+`autoMode.environment` replaces auto mode's built in environment lines unless the list holds
+`"$defaults"`, and its lines about repositories were written by hand, so they named a visibility, a
+default branch and a protection that nothing kept true (#5337). One command writes them on each
+Mac from that Mac's own project list and from GitHub:
+
+    python3 ~/.claude/hooks/lib/automode_environment.py
+
+It prints the diff and saves nothing. Under the diff it prints the same command with `--yes <id>`,
+and only that saves: the id is a hash of the list as it is and the list shown, so a list or an
+answer from GitHub that changed since is refused and shown again. A save keeps a copy of the
+settings file first in `~/.claude/state/automode-environment/` (the newest five are kept, and the
+command prints the `cp` that puts one back), replaces the bytes of that one list and nothing else,
+and refuses when the result does not parse or differs from the old settings anywhere but that
+list. `--list` prints the list it would write as JSON.
+
+It owns `"$defaults"` (put first where it is missing), the lines labeled Repository visibility,
+Default / protected branches, Source control and Trusted repos, and one line per repository
+labeled `Trusted repo: <owner>/<name>`, which says whether it is private or PUBLIC, where its
+checkout is, and what GitHub requires on its default branch, read from every active ruleset and
+branch protection rule that applies to it. A public repository's line says that anything written to
+it is published. A line that is word for word a built in line is dropped, since `"$defaults"` brings
+it. Every other line stays as it is.
+
+A line says the account is held to a rule only where GitHub's answer shows it. A list of who may
+bypass that GitHub did not give, a bypass actor it counted and would not describe, and a team whose
+members it hides are each written as not shown, never as no bypass. A team it listed only part of,
+and a role it does not place the account against, name the account as one that may hold the bypass.
+A bypass on the only rule that asks for a pull request is worded as what it is, a bypass of the
+pull request whose holder can push straight to the branch; "covers the approval only" is said only
+of a bypass used when merging a pull request, or where a rule nobody may bypass asks for a pull
+request as well. A branch protection rule's allowances to skip its pull request or to force push
+are read and named for the part of the rule they cover, and admins are named where the rule is not
+enforced for them. A role or an organization admin bypass is tied to the account from what GitHub
+says the account holds on that repository. Which branches a ruleset covers is read in the fnmatch
+syntax GitHub documents; where a pattern has two readings (`{a,b}`, or `**` with no slash after
+it), the ruleset is claimed for the default branch only when both include it and neither excludes
+it, and a ruleset left off for that reason is said to be one the command cannot place, never
+counted as none. The diff says which account GitHub was read as, since each of those sentences is
+about that account.
+
+A rule nobody may bypass holds only until an admin edits it. So where GitHub shows the account is
+an admin of the repository (the role it returns for the account that read, never assumed), the
+line ends by saying the account can edit or delete the repository's rulesets, its branch
+protection rule, or any ruleset added to a repository that has none. A ruleset set above the
+repository is counted as the account's to change only where GitHub shows it administers the
+organization that set it; otherwise the line says GitHub does not show that. Nothing is said where
+the role is lower or not shown, or on an archived repository's line. The check compares that
+sentence like the rest of the line, so an account that stops being an admin is a line that no
+longer matches.
+
+What is a choice and not a fact is read from the Mac's own `~/.claude/automode-environment.local.json`,
+which the sync never carries, and is never decided in code: `also_repositories` (checkouts to give
+a line that are not on the project list), `leave_out` (listed projects to give none),
+`own_approval_bypass` (`"say"` or `"leave out"`: whether a line says that the account sessions run
+as may merge a pull request without a ruleset's approval; the command stops and asks for it where
+such a bypass exists, and a bypass that lets the account push to the branch is said whatever it
+is), `account` (the GitHub account the lines are written for: a read made while `gh` is signed in
+as another is a read that could not be made, so it is never kept, and a reading kept as another
+account before the key was recorded is one the check says it will not judge lines by), `about` and `also`
+(words for one checkout's line), `lines` (a whole line worded by hand, by label) and `drop`
+(entries to remove). A key it does not know is refused. No repository name is written in the
+command or its suites, since this repository is public.
+
+GitHub is read in one GraphQL call for every ten repositories, through `lib/gh_allowance.py`. When
+the call fails, or any one repository is not answered, or an answer lacks a part that says which
+rules exist (its rulesets, a ruleset's rules or the branches it covers, a branch pattern that
+cannot be read, an error GitHub tied to no repository), the command exits 3 saying it could not
+read, and builds no line. Exit 2 is a refusal (a file that does not parse, a choice not recorded, an
+id that is not the shown list's). The daily read keeps what GitHub said when at least one
+repository was answered, as one account; one answered for no repository, or as two accounts, is a
+read that failed: it exits 3, the last good reading stays, and it counts toward the 3 days below.
+
+`hooks/check-trusted-paths.sh` asks three questions of the same lines on every prompt, with the
+command's own code, and prints nothing on a healthy day: does every `autoMode` list hold
+`"$defaults"`, does every project on this Mac's list (less `leave_out`, plus `also_repositories`)
+have a Trusted repo line, and does each line still say what GitHub said at the last read. The
+third also names a public repository's line that lost the sentence saying it is public, and the
+second a Trusted repo line for a checkout this Mac keeps no line for, which nothing checks. A no is
+one line and exit 1. `hooks/project-list-nudge.sh` starts that read (`--read`) detached, once a day,
+and again an hour after a try that failed; it keeps GitHub's answers in `reading.local.json` and
+the last try in `attempt.local.json`, in the same state folder. A read that failed says nothing
+about any line: once a read has been due for 3 days with none that worked, the check says it could
+not read GitHub, with the reason the last try gave, or says that none was tried, and exits 4. The
+days are counted from `asked-since`, written when a read falls due or fails and dropped by a read
+that works, never from the age of the last reading, so a Mac nobody used for a week is not told
+its reads failed. One repository that reads go on not answering for is named the same way once it
+has gone 3 days unread, with what GitHub said of it. A settings file named by `TRUSTED_PATHS_SETTINGS_FILE`
+is asked the first question only, and no read is started for it. Suites:
+`test-automode-environment.sh`, `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`, all
+three on the invented Mac in `hooks/automode-environment-fixtures/fixture.sh`.
 
 Each Mac's own project list, `~/.claude/projects.local.txt`, says which Mac it lists on a line
 `Mac: <short hostname>` (#4852). The work name guard reads its entries as work names only where

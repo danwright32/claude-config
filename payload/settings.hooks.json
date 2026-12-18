@@ -240,6 +240,12 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/check-zsh-words.sh",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-screenshot-window.sh",
             "timeout": 10,
             "onFailure": "block"
@@ -366,6 +372,12 @@
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/agent-leftovers-gate.sh",
             "timeout": 30,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/builder-handback-check.sh",
+            "timeout": 360,
             "onFailure": "block"
           }
         ]
@@ -772,6 +784,11 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/draft-edit-review-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/dated-corrections-notice.sh",
             "timeout": 5
           },
           {

@@ -1102,16 +1102,24 @@ def tool_calls(transcript, names):
     return [(inp, results.get(tid)) for tid, inp in uses]
 
 
+def refused(result):
+    """Whether a call's recorded result, (is an error, its text) or None, says the call never ran:
+    a call a hook or the platform refused has a result that is an error and does not open with
+    "Exit code". The one rule for it, asked by every reading of what an agent ran, the one in
+    lib/agent-commit-folders.py included."""
+    err, text = result or (False, "")
+    return bool(err) and not text.lstrip().startswith("Exit code")
+
+
 def ran_commands(transcript):
     """The Bash and Monitor commands the agent's transcript shows it RAN: a call a hook or the
-    platform refused never ran, and its result is an error that does not open with "Exit code"."""
+    platform refused never ran (refused, above)."""
     out = []
     for inp, result in tool_calls(transcript, ("Bash", "Monitor")):
         cmd = inp.get("command")
         if not isinstance(cmd, str):
             continue
-        err, text = result or (False, "")
-        if err and not text.lstrip().startswith("Exit code"):
+        if refused(result):
             continue
         out.append(cmd)
     return out
