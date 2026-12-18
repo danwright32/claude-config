@@ -109,6 +109,8 @@ FIND_BARE = {"-print", "-print0", "-delete", "-empty", "-ls", "-prune", "-depth"
 TAKES_TWO = {"--arg", "--argjson", "--slurpfile", "--rawfile"}
 # Commands whose first word that is no option is a pattern to search for, not a file.
 PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
+# A word in one pair of quotes whole that holds nothing a shell expands.
+QUOTED_WHOLE = re.compile(r"""(['"])([^\s'"$`\\]+)\1\Z""")
 
 
 def say(text, code):
@@ -260,6 +262,14 @@ def _named(word):
     return (m.group(1) or m.group(2)) if m else None
 
 
+def _program(word):
+    """A command's name as the shell runs it. The reader writes a word cut by quoting plain and
+    leaves a word quoted whole as typed, and zsh runs "wc" as it runs wc. A reserved word is the
+    exception, so a rule that asks for one asks the word as typed."""
+    m = QUOTED_WHOLE.match(word)
+    return m.group(2) if m else word
+
+
 def _shown(words):
     return " ".join(words).replace("\0", "$(...)")
 
@@ -287,7 +297,7 @@ def _short_takes_value(command, option):
 def _ssh_remote(words, at, i):
     """Whether words[i] comes after ssh's host: ssh joins those words with spaces and the shell at
     the far end splits them again, so one word there is as good as several."""
-    if os.path.basename(words[at]) != "ssh":
+    if os.path.basename(_program(words[at])) != "ssh":
         return False
     j = at + 1
     while j < i:
@@ -313,7 +323,7 @@ def _one_value(words, at, i):
     """Whether words[i] stands where the command reads one value, whatever that value holds: an
     option's value, a here string, a redirection's target."""
     before = words[i - 1]
-    if i - 1 > at and _short_takes_value(os.path.basename(words[at]), before):
+    if i - 1 > at and _short_takes_value(os.path.basename(_program(words[at])), before):
         return True
     if before.startswith("--") and len(before) > 2 and "=" not in before:
         return True
@@ -344,7 +354,7 @@ def unsplit_command(words, at, table):
 
 def unsplit_flags(words, at, table):
     """Several flags kept in one string and handed to a command as one word."""
-    if at >= len(words) or words[at] in ONE_WORD_IS_FINE:
+    if at >= len(words) or _program(words[at]) in ONE_WORD_IS_FINE:
         return None
     for i in range(at + 1, len(words)):
         name = _named(words[i])
@@ -368,7 +378,7 @@ def unsplit_flags(words, at, table):
 
 def unsplit_files(words, at, table):
     """Several file names kept in one string and handed to a command as one word."""
-    if at >= len(words) or words[at] in ONE_WORD_IS_FINE:
+    if at >= len(words) or _program(words[at]) in ONE_WORD_IS_FINE:
         return None
     for i in range(at + 1, len(words)):
         name = _named(words[i])
@@ -383,7 +393,7 @@ def unsplit_files(words, at, table):
             continue
         # The first word a search command reads that is no option is its pattern, and a pattern
         # of dotted words (console.log error.stack) reads like file names.
-        if os.path.basename(words[at]) in PATTERN_FIRST and all(w[:1] == "-" for w in words[at + 1:i]):
+        if os.path.basename(_program(words[at])) in PATTERN_FIRST and all(w[:1] == "-" for w in words[at + 1:i]):
             continue
         return ("this command hands $%s, which it set to \"%s\", to %s. zsh, which runs the Bash tool here, does "
                 "not split an unquoted variable into words, so %s is given all of it as one argument and looks "
@@ -489,7 +499,7 @@ def _front(words, header=False):
             header = False
             i = found[2]
             continue
-        elif words[i] not in past:
+        elif words[i] not in past and _program(words[i]) not in sw.ZSH_MODIFIERS:
             break
         header = False
         i += 1
@@ -542,7 +552,7 @@ class Shell:
 
     def note(self, words, at, sets):
         """Record what this command sets each variable to."""
-        head = words[at] if at < len(words) else ""
+        head = _program(words[at]) if at < len(words) else ""
         rest = words[at + 1:]
         if head in DECLARERS:
             local = any(self.open) and head not in LASTING and not any(GLOBAL_OPTION.match(w) for w in rest)

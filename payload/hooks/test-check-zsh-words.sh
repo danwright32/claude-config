@@ -270,6 +270,23 @@ refused "file names after -q, for a command with no row in the table" 'T="index.
 refused "file names after find -print, which takes no value" 'F="src/a.ts src/b.ts"; find . -print $F' '"${F[@]}"'
 refused "file names after git add -v, which takes no value" 'F="src/a.ts src/b.ts"; git add -v $F' '"${F[@]}"'
 refused "file names after wc -c, the command named by its path" 'F="src/a.ts src/b.ts"; /usr/bin/wc -c $F' '"${F[@]}"'
+# A name in quotes whole runs the same command (measured with zsh 5.9: "wc", "export", "command",
+# "noglob" and "read" each run as the bare word does), and the reader leaves such a word as typed.
+refused "file names after wc -c, the name in double quotes" 'F="src/a.ts src/b.ts"; "wc" -c $F' '"${F[@]}"'
+refused "file names after wc -c, the name in single quotes" "F=\"src/a.ts src/b.ts\"; 'wc' -c \$F" '"${F[@]}"'
+refused "file names after wc -c, the path in quotes" 'F="src/a.ts src/b.ts"; "/usr/bin/wc" -c $F' '"${F[@]}"'
+refused "file names after ls -t, the name in quotes" 'F="src/a.ts src/b.ts"; "ls" -t $F' '"${F[@]}"'
+refused "file names after wc -c, behind command in quotes" 'F="src/a.ts src/b.ts"; "command" wc -c $F' '"${F[@]}"'
+refused "a command run from a variable, behind noglob in quotes" 'G="git -C /x/y"; "noglob" $G status' '"${G[@]}"'
+refused "set with export in quotes" '"export" G="git -C /x/y"; $G status' '"${G[@]}"'
+allowed "file names for echo, the name in quotes" 'F="src/a.ts src/b.ts"; "echo" $F'
+allowed "file names for printf, the name in single quotes" "F=\"src/a.ts src/b.ts\"; 'printf' \$F"
+allowed "file names as a pattern for grep, the name in quotes" 'P="a.ts b.ts"; "grep" $P notes.txt'
+allowed "file names for the far command, ssh in quotes" 'F="src/a.ts src/b.ts"; "ssh" host wc -l $F'
+allowed "file names as a pattern for find -name, find in quotes" 'P="x.ts y.ts"; "find" . -name $P'
+allowed "a variable read sets again, read in quotes" 'G="git -C /x/y"; echo ls | { "read" G; $G; }'
+# A reserved word in quotes is no reserved word: zsh looks for a program named for.
+check_eq "a loop word in quotes is not read as a loop" "file names kept in one string" "$(rule_of 'F="a.ts b.ts"; "for" f in $F; do echo x; done')"
 allowed "a message after a run of options that ends in -m" 'MSG="a.ts b.ts"; git commit -am $MSG'
 allowed "a count after head -n" 'N="a.ts b.ts"; head -n $N'
 # The table is by command, so an option another subcommand reads a value after passes for all of

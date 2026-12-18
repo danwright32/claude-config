@@ -11969,7 +11969,11 @@ before it runs.
   `grep -e $PAT`, `--title $T`), a here string, a redirection's target, a search pattern, an element
   of an array, a word after ssh's host. Which short options take a value is the judge's `VALUED`
   table, one row a command: `wc -c $F`, `ls -t $F` and `grep -c $O` are refused, since those options
-  take none. After `--` no word is read as flags, and file names there are still refused
+  take none. A command's name is read as the shell runs it, with a quote or a backslash inside it or
+  quotes round the whole of it (`w\c -c $F` and `"wc" -c $F` are refused as `wc -c $F` is, and
+  `"echo" $F` passes as `echo $F` does); `hooks/test-quoted-words.sh` holds a row for each kind of
+  name the judge decides by. A loop word in quotes is no loop, as in zsh. After `--` no word is
+  read as flags, and file names there are still refused
   (`git log -- $F`). What a variable was set to is kept only as far as zsh keeps it: a function's
   `local` ends with the function, a subshell's and a substitution's assignments end with them, and
   one written in front of a command lasts for that command alone, while one followed only by
