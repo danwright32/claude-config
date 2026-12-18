@@ -63,7 +63,7 @@ say_notice() {   # the notice, once: stamped, then said as this hook's last word
 # {X,g}h issue comment 5`, claude-config#5178), so a payload holding one is read. Which payload
 # holds one is lib/brace-pair.sh's to say.
 # shellcheck source=lib/brace-pair.sh
-{ . "$HERE/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$HERE/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 if ! may_post "$payload" && ! bp_holds_pair "$payload"; then
   [ -n "$notice" ] && say_notice
   exit 0

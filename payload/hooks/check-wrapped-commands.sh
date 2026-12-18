@@ -167,6 +167,15 @@ SRW_LOADED=0
 case "${BASH_SOURCE[0]}" in */*) _SRW="${BASH_SOURCE[0]%/*}/lib/script-run-words.sh" ;; *) _SRW=lib/script-run-words.sh ;; esac
 # shellcheck source=lib/script-run-words.sh
 { . "$_SRW" 2>/dev/null && declare -F srw_may_run_script >/dev/null && SRW_LOADED=1; } || true
+# A quote or a backslash inside a word, which the shells take out, spells a wrapper or one of the
+# three programs in a text that holds neither (`ba\sh -c ...`, `g"i"t`, claude-config#5179).
+# Which texts hold such a word is lib/brace-pair.sh's to say. Without the file a text is asked
+# about quoting only where lib/shell-words.py stands beside this hook to write the word plain: a
+# single quote, a backslash, or a double quote in a text that is no payload is then taken for
+# one. With neither file it answers for a brace alone.
+_BP="${_SRW%/*}"
+{ . "$_BP/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+declare -F bp_holds_split >/dev/null || bp_holds_split() { bp_holds_pair "$@"; }
 GUARDED_WORD='(^|[^A-Za-z0-9_.-]|\\[nt])(git|gh|rtk)([^A-Za-z0-9_.-]|$)'
 # The same test on a command's own text, not its JSON. The one copy: lib/shell-words.py
 # data_set_aside is handed it (DATA_GUARDED_RE) rather than keeping one of its own (#1492).
@@ -199,6 +208,21 @@ payload="$(cat)"
 # word is written \n or \t there.
 BRACED=0
 payload_match "$payload" "$BRACE_PAYLOAD" && BRACED=1
+# A word cut by quoting can be the wrapper's name or the program's, so such a payload is read on
+# and judged by the command the shells make of it, written out below.
+SPLIT=0
+bp_holds_split "$payload" && SPLIT=1
+# Whether a command's text names git, gh or rtk. A text holding a word cut by quoting is asked
+# with every quote and backslash out as well: a name can be cut inside a longer quoted string
+# (`X='g''it push'; sh -c "$X"`), which is no word to write plain. Taking them out only joins
+# letters, and a tr that cannot run leaves nothing to judge by, so the answer is then yes.
+guarded_text() {   # $1 = a command's text
+  local bare
+  [[ $1 =~ $GUARDED_TEXT ]] && return 0
+  [ "$SPLIT" = 1 ] || return 1
+  bare="$(printf '%s' "$1" | LC_ALL=C tr -d "'\"\\\\" 2>/dev/null)" || return 0
+  [[ $bare =~ $GUARDED_TEXT ]]
+}
 if [ "$SRW_LOADED" = 0 ]; then
   # No filter: the reader below decides, and a refusal made before it can only say so.
   NAMED_WRAPPER=unfiltered
@@ -212,13 +236,15 @@ elif srw_may_run_script "$payload"; then
   esac
 elif [ "$BRACED" = 1 ]; then
   NAMED_WRAPPER=brace; NAMED_WHAT="holds braces a shell may expand into a program's name or another of its words"
+elif [ "$SPLIT" = 1 ]; then
+  NAMED_WRAPPER=quoted; NAMED_WHAT="holds a word cut by a quote or a backslash, which can spell a wrapper or a program its text does not hold,"
 else
   exit 0
 fi
 # A name in braces is judged whatever else the command names, so only a command with no such brace
 # leaves here for naming none of the three.
 GUARDED=1
-payload_match "$payload" "$GUARDED_WORD" || GUARDED=0
+payload_match "$payload" "$GUARDED_WORD" || [ "$SPLIT" = 1 ] || GUARDED=0
 [ "$GUARDED" = 1 ] || [ "$BRACED" = 1 ] || exit 0
 
 LEDGER_DIR="${WRAPPED_REFUSAL_LEDGER_DIR:-$HOME/.claude/state/wrapped-commands}"
@@ -274,6 +300,9 @@ say_record_note() {
   fi
 }
 
+# What an overridden refusal leaves with: 0, but for the first of a command's two readings
+# below, which has to tell the second that the command is already answered.
+OVERRIDDEN_EXIT=0
 not_judged() {   # $1 = what went wrong, as a clause  $2 = its reason category
   local wrapper="$NAMED_WRAPPER" what="$NAMED_WHAT beside git, gh or rtk, and whether it runs one of them where no gate can see it could not be read" issue=1478
   # Reached naming none of the three, the command is here for its braces alone.
@@ -282,7 +311,7 @@ not_judged() {   # $1 = what went wrong, as a clause  $2 = its reason category
     what="holds braces a shell may expand into a program's name or another of its words, and what they make could not be read"
   fi
   case "$payload" in
-    *"$OVERRIDE=1"*) record_refusal "$wrapper" "$2" overridden; say_record_note; exit 0 ;;
+    *"$OVERRIDE=1"*) record_refusal "$wrapper" "$2" overridden; say_record_note; exit "$OVERRIDDEN_EXIT" ;;
   esac
   record_refusal "$wrapper" "$2" refused
   echo "BLOCKED: this command $what: $1. So it is refused rather than passed unjudged (claude-config#$issue). $ASK${RECORD_NOTE:+ $RECORD_NOTE}" >&2
@@ -398,95 +427,119 @@ parsed="$(ps_parse_payload "$payload" raw)" \
   || not_judged "it could not read the hook payload (neither jq nor python3 could parse it as JSON)" payload-unreadable
 cmd="${parsed%%$'\x1f'*}"
 [ -n "$cmd" ] || exit 0
-[[ $cmd =~ $GUARDED_TEXT ]] || GUARDED=0
-payload_match "$cmd" "$BRACE_TEXT" || BRACED=0
-[ "$GUARDED" = 1 ] || [ "$BRACED" = 1 ] || exit 0
-# The override is read here and honoured below, once the command has been judged, so an override of
-# a real refusal is recorded as one (claude-config#1492). Only a command carrying it pays the reading.
-overridden=0
-ps_has_override "$cmd" "$OVERRIDE" && overridden=1
+# A command holding a word cut by quoting is judged twice, since the tests below ask the
+# command's text for a name: as the reader writes it, each such word plain (`"g"it` is git), and
+# then as typed (`git"x"` is the word gitx written plain, and holds the name as typed). What
+# either judgment refuses is refused.
+typed_cmd=""
+if [ "$SPLIT" = 1 ] && bp_holds_split "$cmd" command; then
+  plain="$(printf '%s' "$cmd" | python3 "$PS_SHELL_WORDS" plain 2>/dev/null)" && [ -n "$plain" ] \
+    || not_judged "$PS_SHELL_WORDS could not write out a word of the command that a quote or a backslash cuts" reader-failed
+  if [ "$plain" != "$cmd" ]; then typed_cmd="$cmd"; cmd="$plain"; fi
+fi
+# Judges $cmd and leaves the hook with the answer.
+judge() {
+  guarded_text "$cmd" || GUARDED=0
+  payload_match "$cmd" "$BRACE_TEXT" || BRACED=0
+  [ "$GUARDED" = 1 ] || [ "$BRACED" = 1 ] || exit 0
+  # The override is read here and honoured below, once the command has been judged, so an override of
+  # a real refusal is recorded as one (claude-config#1492). Only a command carrying it pays the reading.
+  overridden=0
+  ps_has_override "$cmd" "$OVERRIDE" && overridden=1
 
-ps__read "$cmd"
-case $? in
-  0|3) ;;
-  *)
-    if [ -f "$PS_SHELL_WORDS" ]; then not_judged "$PS_SHELL_WORDS could not read the command" reader-failed; fi
-    not_judged "$PS_SHELL_WORDS, the reader of the command, is missing (reinstall the hooks with claude-sync pull)" reader-missing ;;
-esac
+  ps__read "$cmd"
+  case $? in
+    0|3) ;;
+    *)
+      if [ -f "$PS_SHELL_WORDS" ]; then not_judged "$PS_SHELL_WORDS could not read the command" reader-failed; fi
+      not_judged "$PS_SHELL_WORDS, the reader of the command, is missing (reinstall the hooks with claude-sync pull)" reader-missing ;;
+  esac
 
-# A name in braces the reader could not work out is refused whatever else the command names
-# (claude-config#5128): what the braces make can be any program, one of the three included. So
-# is a command the reader marked for another word in such braces (claude-config#5178): what they
-# make can be an option or a subcommand of gh, git or rtk, the program itself, or where a cd
-# goes.
-if [ "$BRACED" = 1 ] && braced_name; then
-  why_category "$BRACE_WHY"
-  if [ "$overridden" = 1 ]; then
-    record_refusal brace "$REASON" overridden
-    say_record_note
-    exit 0
-  fi
-  record_refusal brace "$REASON" refused
-  if [ "$REASON" = brace-word ]; then
-    echo "BLOCKED: this command was not run, because $BRACE_WHY. Braces can spell an option, a subcommand or a program that a gate would refuse without the command holding it (--forc{e..e} is --force once the shell has read it), so no gate can judge what this command would run (claude-config#5178). That holds where the command is gh, git or rtk, where it runs what its own words make (a shell, eval, env -S, find, watch, script, parallel), where the braces stand in front of the program's name, and for a cd; braces among the words of any other program are left alone, and so is a word that begins with plain text behind a git command that only reads (git show HEAD~{0..2}). Write each word out in full, with no braces in it, so every gate can read it; one pair of plain words such as {a,b} is read and may stay. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2
+  # A name in braces the reader could not work out is refused whatever else the command names
+  # (claude-config#5128): what the braces make can be any program, one of the three included. So
+  # is a command the reader marked for another word in such braces (claude-config#5178): what they
+  # make can be an option or a subcommand of gh, git or rtk, the program itself, or where a cd
+  # goes.
+  if [ "$BRACED" = 1 ] && braced_name; then
+    why_category "$BRACE_WHY"
+    if [ "$overridden" = 1 ]; then
+      record_refusal brace "$REASON" overridden
+      say_record_note
+      exit "$OVERRIDDEN_EXIT"
+    fi
+    record_refusal brace "$REASON" refused
+    if [ "$REASON" = brace-word ]; then
+      echo "BLOCKED: this command was not run, because $BRACE_WHY. Braces can spell an option, a subcommand or a program that a gate would refuse without the command holding it (--forc{e..e} is --force once the shell has read it), so no gate can judge what this command would run (claude-config#5178). That holds where the command is gh, git or rtk, where it runs what its own words make (a shell, eval, env -S, find, watch, script, parallel), where the braces stand in front of the program's name, and for a cd; braces among the words of any other program are left alone, and so is a word that begins with plain text behind a git command that only reads (git show HEAD~{0..2}). Write each word out in full, with no braces in it, so every gate can read it; one pair of plain words such as {a,b} is read and may stay. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2
+      exit 2
+    fi
+    echo "BLOCKED: this command names the program it runs with braces: $BRACE_WHY. Braces can spell git, gh, rtk or any other program without the command holding its name, so no gate can judge what would run, and it is refused whatever else it names (claude-config#5128). Write the program's name out in full, with no braces in it, so every gate can read it. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2
     exit 2
   fi
-  echo "BLOCKED: this command names the program it runs with braces: $BRACE_WHY. Braces can spell git, gh, rtk or any other program without the command holding its name, so no gate can judge what would run, and it is refused whatever else it names (claude-config#5128). Write the program's name out in full, with no braces in it, so every gate can read it. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2
-  exit 2
-fi
-[ "$GUARDED" = 1 ] || exit 0
+  [ "$GUARDED" = 1 ] || exit 0
 
-ps_unreadable "$cmd" || exit 0
-# A declared read only call is no unread wrapper (claude-config#1669): the refusal is judged on the
-# first script record that is not one, and a command whose only ones are passes.
-first_unexcused "$cmd" || exit 0
-why_category "$PS_UNREAD_WHY"
-# A declared script call (or subcommand call), with nothing in front but the GH_TOKEN prefix and
-# nothing behind but 2>&1 and pipes into plain filters, whose git, gh and rtk all sit inside
-# arguments quoted whole, is set aside (claude-config#1574, #1610), and since #1492 it may stand
-# beside the command's other pipelines: lib/shell-words.py data_set_aside replaces each such call by
-# `:`, and what is left is judged as if the call were not there. Passed when what is left names none
-# of git, gh and rtk or holds no unread wrapper; otherwise refused for the first unread wrapper it
-# holds, which the gates could not see. A reader that fails or prints nothing sets nothing aside,
-# and a reading of what is left that fails refuses for the wrapper first found.
-if [ "$REASON" = script-file ]; then
-  rest="$(printf '%s' "$cmd" | DATA_GUARDED_RE="$GUARDED_TEXT" python3 "$PS_SHELL_WORDS" data-set-aside "${DATA_ARGUMENT_SCRIPTS[@]}" 2>/dev/null)" \
-    && [ -n "$rest" ] && {
-      [[ $rest =~ $GUARDED_TEXT ]] || exit 0
-      held_wrapper="$PS_UNREAD_WRAPPER"; held_why="$PS_UNREAD_WHY"
-      ps__read "$rest"
-      case $? in
-        0|3)
-          ps_unreadable "$rest" || exit 0
-          first_unexcused "$rest" || exit 0
-          why_category "$PS_UNREAD_WHY" ;;
-        *) PS_UNREAD_WRAPPER="$held_wrapper"; PS_UNREAD_WHY="$held_why" ;;
+  ps_unreadable "$cmd" || exit 0
+  # A declared read only call is no unread wrapper (claude-config#1669): the refusal is judged on the
+  # first script record that is not one, and a command whose only ones are passes.
+  first_unexcused "$cmd" || exit 0
+  why_category "$PS_UNREAD_WHY"
+  # A declared script call (or subcommand call), with nothing in front but the GH_TOKEN prefix and
+  # nothing behind but 2>&1 and pipes into plain filters, whose git, gh and rtk all sit inside
+  # arguments quoted whole, is set aside (claude-config#1574, #1610), and since #1492 it may stand
+  # beside the command's other pipelines: lib/shell-words.py data_set_aside replaces each such call by
+  # `:`, and what is left is judged as if the call were not there. Passed when what is left names none
+  # of git, gh and rtk or holds no unread wrapper; otherwise refused for the first unread wrapper it
+  # holds, which the gates could not see. A reader that fails or prints nothing sets nothing aside,
+  # and a reading of what is left that fails refuses for the wrapper first found.
+  if [ "$REASON" = script-file ]; then
+    rest="$(printf '%s' "$cmd" | DATA_GUARDED_RE="$GUARDED_TEXT" python3 "$PS_SHELL_WORDS" data-set-aside "${DATA_ARGUMENT_SCRIPTS[@]}" 2>/dev/null)" \
+      && [ -n "$rest" ] && {
+        guarded_text "$rest" || exit 0
+        held_wrapper="$PS_UNREAD_WRAPPER"; held_why="$PS_UNREAD_WHY"
+        ps__read "$rest"
+        case $? in
+          0|3)
+            ps_unreadable "$rest" || exit 0
+            first_unexcused "$rest" || exit 0
+            why_category "$PS_UNREAD_WHY" ;;
+          *) PS_UNREAD_WRAPPER="$held_wrapper"; PS_UNREAD_WHY="$held_why" ;;
+        esac
+      }
+  fi
+  if [ "$REASON" = script-file ]; then
+    # A script is unread only beside git, gh or rtk, so its remedy is to stand apart from them.
+    ASK="Run the script in a command of its own, and git, gh and rtk in commands of their own, so every gate can read those; or write out what it runs in full. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command."
+    # A declared script refused for its shape is told the shapes it passes in, rather than only to
+    # write the command out (claude-config#1610): the remedy is to change the call, not to unwrap it.
+    for entry in "${DATA_ARGUMENT_SCRIPTS[@]}"; do
+      script="${entry%% *}"
+      case "$PS_UNREAD_WHY" in
+        *"script file $script,"*|*"script file $HOME/${script#\~/},"*)
+          ASK="Its declared call, \`bash $entry\`, passes in its declared shape: run by bash or by its path, piped, if at all, only into grep, head, tail or cut, with git, gh and rtk only inside quoted arguments and nothing in front but GH_TOKEN=\$(gh auth token -u <login>); other commands may stand beside it after ;, && or ||. Run it that way, and anything else as a command of its own. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command."
+          break ;;
       esac
-    }
+    done
+  fi
+  if [ "$overridden" = 1 ]; then
+    record_refusal "$PS_UNREAD_WRAPPER" "$REASON" overridden
+    say_record_note
+    exit "$OVERRIDDEN_EXIT"
+  fi
+  record_refusal "$PS_UNREAD_WRAPPER" "$REASON" refused
+  case "$PS_UNREAD_WRAPPER" in
+    direct) runs="runs a script by its path, whose commands cannot be read before it runs" ;;
+    *) runs="runs \`$PS_UNREAD_WRAPPER\` on a command that cannot be read before it runs" ;;
+  esac
+  echo "BLOCKED: this command $runs: $PS_UNREAD_WHY. It also names git, gh or rtk, so the push, commit, add, merge, issue and rtk gates cannot see what it would run, and it is refused rather than passed unjudged (claude-config#1478). $ASK${RECORD_NOTE:+ $RECORD_NOTE}" >&2
+  exit 2
+}
+if [ -n "$typed_cmd" ]; then
+  # In a subshell, so that a reading that passes comes back here for the other one.
+  ( OVERRIDDEN_EXIT=90; judge )
+  rc=$?
+  case "$rc" in
+    0) cmd="$typed_cmd" ;;
+    90) exit 0 ;;
+    *) exit "$rc" ;;
+  esac
 fi
-if [ "$REASON" = script-file ]; then
-  # A script is unread only beside git, gh or rtk, so its remedy is to stand apart from them.
-  ASK="Run the script in a command of its own, and git, gh and rtk in commands of their own, so every gate can read those; or write out what it runs in full. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command."
-  # A declared script refused for its shape is told the shapes it passes in, rather than only to
-  # write the command out (claude-config#1610): the remedy is to change the call, not to unwrap it.
-  for entry in "${DATA_ARGUMENT_SCRIPTS[@]}"; do
-    script="${entry%% *}"
-    case "$PS_UNREAD_WHY" in
-      *"script file $script,"*|*"script file $HOME/${script#\~/},"*)
-        ASK="Its declared call, \`bash $entry\`, passes in its declared shape: run by bash or by its path, piped, if at all, only into grep, head, tail or cut, with git, gh and rtk only inside quoted arguments and nothing in front but GH_TOKEN=\$(gh auth token -u <login>); other commands may stand beside it after ;, && or ||. Run it that way, and anything else as a command of its own. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command."
-        break ;;
-    esac
-  done
-fi
-if [ "$overridden" = 1 ]; then
-  record_refusal "$PS_UNREAD_WRAPPER" "$REASON" overridden
-  say_record_note
-  exit 0
-fi
-record_refusal "$PS_UNREAD_WRAPPER" "$REASON" refused
-case "$PS_UNREAD_WRAPPER" in
-  direct) runs="runs a script by its path, whose commands cannot be read before it runs" ;;
-  *) runs="runs \`$PS_UNREAD_WRAPPER\` on a command that cannot be read before it runs" ;;
-esac
-echo "BLOCKED: this command $runs: $PS_UNREAD_WHY. It also names git, gh or rtk, so the push, commit, add, merge, issue and rtk gates cannot see what it would run, and it is refused rather than passed unjudged (claude-config#1478). $ASK${RECORD_NOTE:+ $RECORD_NOTE}" >&2
-exit 2
+judge

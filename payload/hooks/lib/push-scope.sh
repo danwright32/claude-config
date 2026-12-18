@@ -711,12 +711,17 @@ ps_is_git_add() { ps__runs_git_sub "$1" add; }
 
 # A pair of braces the shells expand can make a word in a command whose text does not hold it
 # (`git pu{sh,sh} origin x`, claude-config#5178), and the shared reader writes such a pair out as
-# a command of its own, whose text holds the word. So a question that leaves on a command's text
-# before any reading reads on a command that holds such a pair. Which text holds one is
-# lib/brace-pair.sh's to say, the one test every hook asks; with it not loadable every command
-# holding a brace that could open a pair is read on.
+# a command of its own, whose text holds the word. A quote or a backslash inside a word does the
+# same (`git pu"s"h origin x`, claude-config#5179), and the reader writes that word plain. So a
+# question that leaves on a command's text before any reading reads on a command that holds
+# either. Which text holds one is lib/brace-pair.sh's to say, the one test every hook asks. With
+# it not loadable, the stand in on its load line reads on every command holding a brace that could
+# open a pair and, where lib/shell-words.py is there to write a word plain, every command holding
+# a single quote, a backslash or a double quote.
 ps__may_build() {   # $1 = command
-  bp_holds_pair "$1"
+  # Asked as a command: one that opens with a brace and a quote would otherwise be read as a
+  # payload, where a single backslash in front of n, r, t or u is the payload's own.
+  bp_holds_pair "$1" command
 }
 
 # For a question that is a pattern over a command's text and has no reading behind it: the text of
@@ -822,7 +827,7 @@ ps__crude_cut() {   # $1 = command
 _PS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PS_LIB" != "${BASH_SOURCE[0]}" ] || _PS_LIB=.
 _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
 # shellcheck source=brace-pair.sh
-{ . "$_PS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$_PS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
 PS__M_ENV=""
 PS__HIT=0
@@ -2004,9 +2009,20 @@ ps_commit_in_chain() {
   ps__commit_in_text "$1" && return 0
   ps__built_text "$1" && ps__commit_in_text "$PS__BUILT"
 }
+# How a git and the subcommand it runs may be written, for the patterns below that find a commit
+# or an add in a command's text. A word quoted whole is the word to the shells (`"git" add -A`,
+# `git 'commit' -a`, `$'git' add -A`, claude-config#5179), so a quote may close the git and open
+# the subcommand, and a backslash may stand in front of either (`\git add -A`, `git \commit -a`),
+# which the shells take out. Every such pattern is built from these, so an add and a commit are
+# read alike. A word cut by quoting inside it is not theirs to find: ps__may_build asks for the
+# reader, which reads it plain.
+PS__WORD_CLOSES_RE='["'"'"']?'              # the quote that closes a word quoted whole
+PS__WORD_OPENS_RE='([$]?["'"'"']|\\)?'      # the quote, dollar quote or backslash in front of a word
+# From the git to where its subcommand starts: a path and rtk in front, then the words between.
+PS__RUNS_GIT_RE='([^[:space:]]*/)?(rtk[[:space:]]+)?\\?git'"$PS__WORD_CLOSES_RE"'([[:space:]]+[^[:space:]]+)*[[:space:]]+'"$PS__WORD_OPENS_RE"
 ps__commit_in_text() {   # $1 = text
-  local runs_git='(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+[^[:space:]]+)*[[:space:]]+'
-  grep -Eq "$runs_git"'(commit|merge[[:space:]]+--continue)([[:space:];&|"'"'"')`]|$)' <<< "$1"
+  local starts='(^|[[:space:];&|"'"'"'(`])' ends='([[:space:];&|"'"'"')`]|$)'
+  grep -Eq "${starts}${PS__RUNS_GIT_RE}(commit|merge${PS__WORD_CLOSES_RE}[[:space:]]+${PS__WORD_OPENS_RE}--continue)${ends}" <<< "$1"
 }
 
 # Does the command stage with a git add, and does its commit stage for itself with -a? Two
@@ -2021,8 +2037,10 @@ ps__commit_in_text() {   # $1 = text
 # a substitution with the word add straight after it, and a git whose subcommand, past its own
 # options, is a variable or a substitution in a command that names add anywhere, alone or as a
 # value. Not any $ beside any add, which hands the parser every heredoc whose prose says add.
+# A git or an add quoted whole, or behind a backslash, is found as a commit's is: PS__RUNS_GIT_RE.
 ps__git_add_in_chain() {
-  grep -Eq '(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]"'"'"')`]|$)' <<< "$1" && return 0
+  local starts='(^|[[:space:];&|"'"'"'(`])' ends='([[:space:]"'"'"')`]|$)'
+  grep -Eq "${starts}${PS__RUNS_GIT_RE}add${ends}" <<< "$1" && return 0
   grep -Eq '(^|[[:space:];&|(`])"?(\$[{]?[A-Za-z_][A-Za-z0-9_]*[}]?|\$\([^)]*\)|`[^`]*`)"?[[:space:]]+add([[:space:];&|)`]|$)' <<< "$1" && return 0
   grep -Eq '(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|-[^Cc[:space:]][^[:space:]]*))*[[:space:]]+"?[$`]' <<< "$1" \
     && grep -Eq '(^|[[:space:];&|"'"'"'(`=])add([[:space:];&|"'"'"')`]|$)' <<< "$1"
@@ -2033,7 +2051,8 @@ ps__git_add_in_chain() {
 # add the parser finds being run; measured over 6,597 real commands, letting them reach that rule
 # too refused 40 that stage nothing, most of them a script run beside a heredoc whose prose says add.
 ps__git_names_add() {
-  grep -Eq '(^|[[:space:];&|"'"'"'])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]"'"'"']|$)' <<< "$1"
+  local starts='(^|[[:space:];&|"'"'"'])' ends='([[:space:]"'"'"']|$)'
+  grep -Eq "${starts}${PS__RUNS_GIT_RE}add${ends}" <<< "$1"
 }
 # A pair of braces can make the -a, or the commit it stands behind, in a command whose text holds
 # neither (`git commit -{a,m} x`), so the pattern is asked of what the reader writes the pair out as
@@ -2042,8 +2061,10 @@ ps__commit_stages_all() {
   ps__stages_all_in_text "$1" && return 0
   ps__built_text "$1" && ps__stages_all_in_text "$PS__BUILT"
 }
+# Whatever opens a word quoted whole is taken by the runs of any character here, so the quote
+# that closes the git or the commit is the one thing to allow for.
 ps__stages_all_in_text() {   # $1 = text
-  grep -Eq 'git[[:space:]][^&|;]*commit[[:space:]][^&|;]*-[A-Za-z]*a' <<< "$1"
+  grep -Eq "git${PS__WORD_CLOSES_RE}[[:space:]][^&|;]*commit${PS__WORD_CLOSES_RE}[[:space:]][^&|;]*-[A-Za-z]*a" <<< "$1"
 }
 
 # What the git adds in a command stage, read before any of it runs. The one parser behind

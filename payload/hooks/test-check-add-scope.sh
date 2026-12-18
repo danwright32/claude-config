@@ -168,6 +168,17 @@ run "git add -${PAIR}A"
 refused "#3470 the option written across the pair is refused"
 run "git ${PAIR}add seed.txt"
 allowed "#3470 control: git, the pair, an add of one named file is allowed"
+# A backslash in front of a whole word is taken out by the shells too, so \git and \add run the
+# same add (claude-config#5179).
+run '\git add -A'
+refused "#5179 an add whose git has a backslash in front is refused as git add -A is"
+says "#5179 and it is the same file named" "later.txt"
+run 'git \add -A'
+refused "#5179 an add whose add has a backslash in front is refused"
+run "bash -c '\\git \\add -A'"
+refused "#5179 and so is one a shell is handed, both words with a backslash in front"
+run 'git \add seed.txt'
+allowed "#5179 control: an add of one named file with a backslash in front of add is allowed"
 run "git ${PAIR}status"
 allowed "#3470 control: git, the pair, status is no add"
 # An add whose word a pair of braces makes is the same add (claude-config#5178): bash and zsh make

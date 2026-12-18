@@ -20,9 +20,10 @@
 # WHO IS ASKED: everyone. A restart takes the main session's worktree as surely as an agent's.
 #
 # A call this cannot read (no python3, a library missing, a payload that is not a call, a path held
-# in a variable, the reader crashing) is refused when it names a worktree add or move, and passes
-# otherwise (L42, L490): a path nobody can know may be a temp one, and writing it literally costs one
-# retry.
+# in a variable, the reader crashing) is refused when it names a worktree add or move, or holds a
+# word cut by quoting or made by braces, which can spell either, and passes otherwise (L42, L490):
+# a path nobody can know may be a temp one, and writing it literally costs one retry. The cut word
+# is asked of lib/brace-pair.sh alone, so with that library missing as well such a call passes.
 #
 # Override, for one command and visible in it: ALLOW_TEMP_WORKTREE=1 <the same command>.
 
@@ -40,21 +41,29 @@ refuse_unread() {   # $1 = the text to look in, $2 = why it could not be read
     *"worktree add"*|*"worktree move"*|*EnterWorktree*path*)
       refuse "this call places a git worktree, and $2, so whether it goes under a temp folder a restart empties cannot be told. Put worktrees in the repository's .claude/worktrees/ folder, with the path written literally (claude-config#2528). If this worktree really is throwaway, for this one command: ALLOW_TEMP_WORKTREE=1 <the same command>." ;;
   esac
+  # A word cut by a quote or a backslash, or made by a pair of braces, can be the worktree or
+  # the add in a text that holds neither as typed, and nothing here can write it plain. Asked
+  # only of the library itself: its stand in says yes to most commands, which is a reading
+  # where one can be made and would be a refusal of nearly everything here.
+  if declare -F bp_holds_split >/dev/null && bp_holds_pair "$1"; then
+    refuse "this call holds a word written with a quote, a backslash or braces inside it, which can spell git worktree add, and $2, so whether it places a git worktree under a temp folder a restart empties cannot be told. Write the command's words plain, or put that right first (claude-config#5179). If it places no worktree under a temp folder, for this one command: ALLOW_TEMP_WORKTREE=1 <the same command>."
+  fi
   exit 0
 }
 
-{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F ps_read_payload >/dev/null; } || {
-  payload="$(cat)"
-  case "$payload" in *orktree*) ;; *) exit 0 ;; esac
-  refuse_unread "$payload" "lib/push-scope.sh could not be loaded from $HOOK_DIR/lib; reinstall the hooks with claude-sync pull"
-}
-
-payload="$(ps_read_payload)"
 # A pair of braces the shells expand makes the word in a text that holds it nowhere (`git
 # {-cx.y=wor,wor}ktree add /tmp/x`, claude-config#5178), so a text holding one is read like a text
 # holding the word. Which text holds one is lib/brace-pair.sh's to say.
 # shellcheck source=lib/brace-pair.sh
-{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+
+{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F ps_read_payload >/dev/null; } || {
+  payload="$(cat)"
+  case "$payload" in *orktree*) ;; *) bp_holds_pair "$payload" || exit 0 ;; esac
+  refuse_unread "$payload" "lib/push-scope.sh could not be loaded from $HOOK_DIR/lib; reinstall the hooks with claude-sync pull"
+}
+
+payload="$(ps_read_payload)"
 # Nearly every call leaves here, before anything starts.
 case "$payload" in
   *orktree*) ;;
@@ -88,7 +97,7 @@ sys.stdout.write((ti.get("path") or "") + "\x1f" + (cwd if isinstance(cwd, str) 
     parsed="$(ps_parse_payload "$payload" raw 2>/dev/null)" || unparsed
     case "${parsed%%$'\x1f'*}" in
       *worktree*) ;;
-      *) bp_holds_pair "${parsed%%$'\x1f'*}" || exit 0 ;;
+      *) bp_holds_pair "${parsed%%$'\x1f'*}" command || exit 0 ;;
     esac
     ps_payload_unread "$payload" command && unparsed ;;
 esac

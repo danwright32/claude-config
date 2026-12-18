@@ -44,20 +44,20 @@ named_whole() { case "$payload" in *rtk*) ;; *) return 1 ;; esac; case "$payload
 # lib/brace-pair.sh's to say, loaded from this file's own folder.
 case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
 # shellcheck source=lib/brace-pair.sh
-{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
   *) named_whole || bp_holds_pair "$payload" || exit 0 ;;
 esac
 
 # Refuse, saying the command could not be read rather than that it runs rtk init. A payload
-# that names the two words nowhere is refused as one that holds a pair of braces, which can make
-# the words rtk and init: nothing here can write the pair out.
+# that names the two words nowhere is refused as one that holds a pair of braces or a word cut
+# by quoting, either of which can make the words rtk and init: nothing here can write them out.
 not_judged() {   # $1 = what went wrong, as a clause
   local holds="names rtk and init"
   if ! named_whole; then
     bp_holds_pair "$payload" || exit 0
-    holds="holds a pair of braces, which can make the words rtk and init"
+    holds="holds a pair of braces or a word cut by a quote or a backslash, which can make the words rtk and init"
   fi
   case "$payload" in *"$OVERRIDE=1"*) exit 0 ;; esac
   echo "BLOCKED: this command $holds, and whether it runs rtk init could not be read: $1. $HARM So it is refused rather than guessed at. $DECISION $ASK" >&2
