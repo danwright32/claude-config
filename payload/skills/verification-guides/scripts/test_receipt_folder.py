@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -219,12 +220,42 @@ class ReceiptFolderTests(runs.RunFixture):
             with self.subTest(left=getattr(left, "__name__", "a symlink to a held file")):
                 self.hold()
                 left(self.older_lock())
-                r = self.start(sha)
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(self.run_cli("stop", json.loads(r.stdout)["receipt_id"]).returncode, 0)
-                self.let_go()
-                (os.rmdir if os.path.isdir(self.older_lock()) and not os.path.islink(self.older_lock()) else os.unlink)(
-                    self.older_lock())
+                begun = len(self.started)
+                try:
+                    r = self.never_waiting_to_read(self.older_lock(), lambda: self.start(sha))
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                finally:
+                    # A run left live would refuse the next start, and a second hold by this
+                    # process would wait on the first for ever.
+                    stops = [self.run_cli("stop", rid).returncode for rid in self.started[begun:]]
+                    self.let_go()
+                    (os.rmdir if os.path.isdir(self.older_lock()) and not os.path.islink(self.older_lock())
+                     else os.unlink)(self.older_lock())
+                self.assertEqual(stops, [0])
+
+    STARTED_WITHIN_S = 60
+
+    def never_waiting_to_read(self, path, begin):
+        """What `begin` returns. Fails when it waited to read a pipe at `path`: the wait is ended
+        here by opening the pipe to write, which only a waiting reader lets succeed."""
+        waited = []
+
+        def end_the_wait():
+            try:
+                if stat.S_ISFIFO(os.lstat(path).st_mode):
+                    os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+                    waited.append(path)
+            except OSError:
+                pass  # nothing is waiting to read it
+
+        ending = threading.Timer(self.STARTED_WITHIN_S, end_the_wait)
+        ending.start()
+        try:
+            r = begin()
+        finally:
+            ending.cancel()
+        self.assertEqual(waited, [], "the start waited on what was left under the older lock's name")
+        return r
 
     def test_a_run_from_before_the_runs_own_folder_is_refused_by_name_and_nothing_it_names_is_touched(self):
         rid = "20260101T000000Z-0000000-abcdef"
