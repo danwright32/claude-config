@@ -4487,7 +4487,7 @@ Counted on 2026-12-17 over the 600 tracked suites, each
 handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
 (141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
 folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
-the line as its first line of code, and 601 of the 602 suites tracked now pass the gate. Five of
+the line as its first line of code, and 602 of the 603 suites tracked now pass the gate. Five of
 the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
 and now write a double dash in front of them, so their options can be read. The one left
 out is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
