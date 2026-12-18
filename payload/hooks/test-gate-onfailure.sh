@@ -77,6 +77,7 @@ REFUSING=(
   builder-project-rules-gate.sh
   check-rtk-init.sh
   check-zsh-builtins.sh
+  check-zsh-words.sh
   check-screenshot-window.sh
   check-wrapped-commands.sh
   stacked-branch-delete-gate.sh
