@@ -1507,7 +1507,10 @@ asked: the gate answers as it did before #5331 and says so once to each session 
   to a command (`"$(dirname "$N")/out.txt"`) is left as typed, since what the command answers is
   the path. Which git subcommand a command runs, here, under a `find` and for `git apply`, is
   asked of `lib/shell-words.py`, the one reading of git every gate asks (#1188): the gate hands
-  the library the reading it has loaded. A git command that names another folder
+  the library the reading it has loaded. A program that uses the library with no gate around it
+  gets that file loaded from beside the library, with bytecode off, and where it cannot be
+  loaded the library raises an error for every git command it is asked about, never an answer
+  that names no write. A git command that names another folder
   (`git -C <dir> rm "$N"/x.sh`) is not read through a name yet.
 - `patch` and `git apply`: the files named by a diff the call itself holds (a heredoc, a here
   string, a heredoc on the group the command is in or handed on by `cat`, a file the same call

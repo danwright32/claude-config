@@ -2241,26 +2241,34 @@ GIT_APPLY_VALUED = ("--directory", "--exclude", "--include", "--whitespace", "--
 GIT_COMMAND = [None]
 
 
+class NoGitReading(Exception):
+    """lib/shell-words.py could not be loaded, so which git subcommand a command runs is unknown.
+    Raised for every git command asked about: an answer that named no write would read as a
+    command that makes none."""
+
+
 def git_read(name, args):
     """A git command by the shared reading: (sub, front, rest), sub its subcommand, front the
-    Words of git's own options before it, rest the Words after it. None for any other program,
-    for git with no subcommand, and where the shared reading cannot be loaded."""
+    Words of git's own options before it, rest the Words after it. None for any other program
+    and for git with no subcommand. Raises NoGitReading where the shared reading cannot be
+    loaded."""
     if "git" not in name:
         return None
     if GIT_COMMAND[0] is None:
-        GIT_COMMAND[0] = False
         try:
             import importlib.util
             import os
             beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shell-words.py")
+            # No cache is left beside the hooks, whatever the program that loaded this file set.
+            sys.dont_write_bytecode = True
             spec = importlib.util.spec_from_file_location("shell_words", os.environ.get("PS_SHELL_WORDS") or beside)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             GIT_COMMAND[0] = module.git_command
-        except Exception:
-            pass
-    if not GIT_COMMAND[0]:
-        return None
+        except Exception as e:
+            GIT_COMMAND[0] = NoGitReading("%s: %s" % (type(e).__name__, e))
+    if isinstance(GIT_COMMAND[0], NoGitReading):
+        raise GIT_COMMAND[0]
     found = GIT_COMMAND[0]([name] + [w.literal if w.literal is not None else w.raw for w in args])
     if not found or not found[0]:
         return None

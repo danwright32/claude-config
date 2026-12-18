@@ -758,6 +758,52 @@ say(got == 0 and NOTICE not in GATE_OUT[0] and not said_files(),
     "m10: a call with no find, no name set and no typed diff never asks for the library", "exit %s | %s" % (got, GATE_OUT[0][:300]))
 ask("find %s/tests -name a.sh -print" % DEV, BARE_HOOK)
 say(NOTICE in GATE_OUT[0], "m11: a call with a find asks for the library", GATE_OUT[0][:300])
+# The library used with no gate around it loads lib/shell-words.py from beside itself the first
+# time a git command is asked about. Each row gets its own copy, since a copy loads that file once.
+LIB_FILES = os.path.dirname(os.environ["LIB"])
+APPLY = "git apply <<\x27EOF\x27\n" + DIFF + "EOF"
+
+
+def alone(folder, with_reader):
+    os.makedirs(folder)
+    shutil.copy(os.environ["LIB"], folder)
+    if with_reader:
+        shutil.copy(os.path.join(LIB_FILES, "shell-words.py"), folder)
+    spec = importlib.util.spec_from_file_location("call_reading_alone", os.path.join(folder, "call-reading.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+kept = os.environ.pop("PS_SHELL_WORDS", None)
+with_it = alone(FIX + "/alone", True)
+sys.dont_write_bytecode = False
+try:
+    got = with_it.added_writes(APPLY)
+    named = [w.get("word") for w in got["writes"] if w["form"] == "patch"]
+except Exception as e:
+    named = "%s: %s" % (type(e).__name__, e)
+finally:
+    sys.dont_write_bytecode = True
+left = sorted(os.listdir(FIX + "/alone"))
+say(named == ["pl/x.sh"] and left == ["call-reading.py", "shell-words.py"],
+    "n01: used with no gate, the library reads a git apply and leaves nothing beside itself, in a program that keeps bytecode",
+    "named %s, the folder holds %s" % (named, left))
+without = alone(FIX + "/bare-lib", False)
+try:
+    got = "answered %s" % without.added_writes(APPLY)["writes"]
+except Exception as e:
+    got = type(e).__name__
+say(got == "NoGitReading",
+    "n02: with no lib/shell-words.py to ask, a git command is an error the caller hears, never an answer that names no write", got)
+try:
+    got = [w.get("word") for w in without.added_writes("N=/w/pl; rm \"$N\"/x.sh")["writes"]]
+except Exception as e:
+    got = "%s: %s" % (type(e).__name__, e)
+say(got == ["/w/pl/x.sh"],
+    "n03: with no lib/shell-words.py to ask, a call that runs no git is read as before", str(got))
+if kept is not None:
+    os.environ["PS_SHELL_WORDS"] = kept
 print("counts " + json.dumps({k: sum(1 for x in seen.values() if x == k) for k in ("refused", "passed", "today", "unanswered")}))
 print("checks-run %d" % SAID[0])
 PY
@@ -774,7 +820,7 @@ done < "$OUT"
 # A traceback partway leaves the checks before it counted, so the run is judged by how it ended
 # and how many checks it made, not by whether any passed. The rows that do not hang on the gate's
 # answer to a corpus row always run; the corpus adds two for each real write both let through.
-FIXED_CHECKS=355
+FIXED_CHECKS=358
 [ "$RAN" = "$((pass + fail))" ] || { fail=$((fail + 1)); echo "FAIL the checks did not all report (said ${RAN:-nothing})"; }
 [ "$PYRC" -eq 0 ] || { fail=$((fail + 1)); echo "FAIL the checks ended with exit $PYRC"; }
 [ "$pass" -gt 0 ] && [ "${RAN:-0}" -ge "$FIXED_CHECKS" ] || { fail=$((fail + 1)); echo "FAIL only ${RAN:-0} checks ran, fewer than the $FIXED_CHECKS every run makes"; }
