@@ -658,11 +658,17 @@ def ansi(text):
     return "".join(out)
 
 
+# How a word is split, as shlex.split reads it. A caller that has lib/shell-words.py loaded puts its
+# shlex_split here, which reads a long word in linear time where shlex.split takes time growing
+# with the square of its length (claude-config#5301).
+SHLEX_SPLIT = [shlex.split]
+
+
 def unquoted(raw):
     if "$" in raw or "`" in raw:
         return None
     try:
-        parts = shlex.split(raw)
+        parts = SHLEX_SPLIT[0](raw)
     except ValueError:
         return None
     return parts[0] if len(parts) == 1 else None
