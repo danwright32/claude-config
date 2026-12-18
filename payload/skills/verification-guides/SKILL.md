@@ -82,7 +82,7 @@ by its keys: a guide with sections of both is refused as `guide-mixed-kinds`.
 
 The run record is one fenced block per area in the run's PR comment, under a table a person reads.
 It is rendered by `verification.py record render`, never typed. Render also keeps a fingerprint of
-each record it wrote in `rendered.jsonl` beside the receipt, and the merge check refuses a posted
+each record it wrote in `rendered.jsonl` in the run's own folder, and the merge check refuses a posted
 record that matches none of them, so post the rendered comment unchanged: an edit after render, to a
 result, a note or a check's text, is refused as `record-edited` (claude-config#1572).
 
@@ -114,9 +114,9 @@ The receipt is written only by `run_session.py`, at
 `~/.claude-verification/receipts/<receipt id>/receipt.json` (`VERIFICATION_HOME` moves it). It is
 outside `~/.claude` on purpose: the sync mirrors `~/.claude` into a public repository, and a
 receipt folder holds screenshots of private apps. Beside it are the screenshots, `serve.log`,
-`drives.jsonl` (every drive call, its area, arguments and exit), `rendered.jsonl` (the fingerprint
-of every record `record render` wrote from this run, which the merge check matches the posted
-record against), and the copies of the guides the run used. It records the machine, the head and the commit checked out, when serve
+`drives.jsonl` (every drive call, its area, arguments and exit) and the copies of the guides the run
+used. Those are for a person to read: what a finished run is judged by is read from the run's own
+folder (below). It records the machine, the head and the commit checked out, when serve
 started, became ready and stopped and why (`stop`, `ready_failed`, `serve_exited`, `deadline`,
 `recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`,
 `egress_unavailable` (the egress monitor could not start, so nothing was served), and
@@ -277,10 +277,11 @@ under. `drive` takes the sandbox and the ledger from that file and never from th
 receipt the served app rewrote changes nothing a drive call runs under. The harness also writes
 by name in the receipt folder, where the served app can leave a symlink, so each file in the
 run's own folder is closed to writes once written and the receipt is never written through a
-symlink: the app cannot have the harness rewrite `drive.json` for it. A receipt that names a
-sandbox when the run's own folder has no `drive.json` is refused with `drive-failed` and the
-helper is not run: that is a run started by a harness from before this folder, or a rewritten
-receipt, and the answer to both is to stop the run and start a new one. A monitor that could not
+symlink: the app cannot have the harness rewrite `drive.json` for it. `drive` reads whether a
+sandbox is named from the run's own record in `kept`, never from the receipt beside the run, and a
+run from a harness older than that record is refused earlier, as `run-not-kept`. A record that
+names a sandbox when the run's folder has no `drive.json` is refused with `drive-failed` and the
+helper is not run; the answer is to stop the run and start a new one. A monitor that could not
 start leaves no `drive.json`. On a Mac that has the reporting sandbox, that run serves nothing:
 `start` exits 8 with `egress-unavailable` and the monitor's reason, the receipt's `stopped_by` is
 `egress_unavailable`, and neither serve nor the project's stop command is run, because an app
@@ -336,6 +337,22 @@ own folder, `kept/<id>/rendered-screenshots.jsonl`, and the merge check reads it
 else: a block whose fingerprint is only beside its receipt is refused as `screenshots-edited`, and
 is written again from a new run. A picture is read from the receipt folder as a file alone, so a
 symlink or a pipe left under a picture's name is a missing picture.
+
+A finished run is read the same way (#5370). `record render`, the merge check, `receipt show`
+and `screenshots.py`'s `shoot`, `publish` and `render` take the run's verdict, commit, areas and
+build stamp from `kept/<id>/receipt.json`, its drive calls from `kept/<id>/drives.jsonl`, the
+checks of its guides from the copies `start` keeps as `kept/<id>/guide.<area>.md`, and the
+fingerprints of rendered records from `kept/<id>/rendered.jsonl`. Nothing of those names beside
+the receipt is opened to decide anything. The receipt beside the run is compared with the record,
+under the lock the runner writes both under, and a run whose receipt differs, now or when its
+runner looked, is refused as `receipt-disagrees` by each of them. A run with no record of its own,
+or with no kept copy of a guide, is refused as `run-not-kept` (exit 8): start a new run. A record
+still held to be written after ten seconds is refused as `record-held` (exit 5), naming the lock:
+run the command again. So a
+record rendered before fingerprints moved is refused by the merge check as `record-not-rendered`
+when its run keeps a record and as `run-not-kept` when it keeps none, and in `mode: warn` a
+receipt alone no longer counts as a run attempted: the run must keep its record, and the receipt
+beside it must still be that record (the warn mode rule below).
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
@@ -689,7 +706,9 @@ What the write holds to:
   as stale where a pictured area changed since.
 - **A write that failed is said, never passed over.** The command exits non zero with its refusal,
   and the head receipt keeps it as `screenshots_section` (`written`, `kind`, `detail`, the pull
-  request and when), which `run_session.py status <head receipt id>` prints. The refusals of the
+  request and when), which `run_session.py status <head receipt id>` prints. `status` prints the
+  run's own record (`kept/<id>/receipt.json`), never the receipt beside the run, and where that
+  receipt is not the record it exits 4 with `receipt-disagrees` after printing. The refusals of the
   edit itself: `screenshots-body-unreadable` (GitHub would not give the description, or its answer
   named no head commit; the description was left as it was, and the pictures were uploaded only
   where the refusal came at the second read, just before the edit), `screenshots-body-markers` (the description holds
@@ -873,7 +892,8 @@ run and no longer changes makes the record stale whichever area owns it, claude-
 passes every check and done when
 item, with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
 build stamp equal to the record's commit, and a successful drive call for the area, and the record
-exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`). The
+exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`), all of
+it read from the run's own folder and none from the receipt folder the served app can write. The
 merge must pin that head with `--match-head-commit`.
 
 In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found, and the
@@ -889,12 +909,16 @@ either holds, and nothing else does:
 - the pull request's comments hold a well formed `verification-run` record for the area made at the
   head, or at an older commit since which the pull request's own patch leaves the area alone (the
   rule a record is accepted by), whatever its checks found;
-- this machine holds a receipt `run_session.py start` wrote at the head naming the area, so a run
-  that started and never posted a record, or ended at its deadline, still counts.
+- this machine keeps the record of a run `run_session.py start` made at the head naming the area
+  (`kept/<id>/receipt.json`), with the receipt beside that run still that record, so a run that
+  started and never posted a record, or ended at its deadline, still counts.
 
-A malformed record block alone, a record made before a later change to the area, a record whose
-"still describes the head" read GitHub did not answer, and a receipt that does not read are no
-attempt. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
+A malformed record block alone, a record made before a later change to the area, and a record whose
+"still describes the head" read GitHub did not answer are no attempt. Neither is a run at the head
+that is refused: one whose receipt was rewritten or taken away (`receipt-disagrees`), one that
+keeps no record of its own (`run-not-kept`), one whose record does not read. The refusal then says
+a run was started at the head and is refused, with its receipt id and why, in place of saying no
+run was attempted. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
 file no area owns never ask for a run, so they merge unverified in warn as before. Refused or not,
 the verdict is added to a
 tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
