@@ -1,7 +1,7 @@
 """Unit tests for egress.py, the egress monitor (claude-config#1571), on any platform.
 
 The end to end cases (a real sandbox, a real report stream, a real merge check) are EgressTests in
-test_run_session.py and run only on a Mac. These drive the monitor's reader and judgment with a
+test_run_session_egress.py and run only on a Mac. These drive the monitor's reader and judgment with a
 report stream written here, so the rules hold wherever the suite runs.
 """
 
@@ -303,7 +303,7 @@ class ConnectionsToThisMachine(unittest.TestCase):
     while the process held another one, to this machine, on the same port. So it stays unnamed and
     not clean, and the record says what lsof saw. A connection that had closed before lsof could
     read it keeps its own words. The same rule against a real sandbox is EgressTests in
-    test_run_session.py."""
+    test_run_session_egress.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -458,7 +458,7 @@ class Refusals(unittest.TestCase):
     """The one connection the sandbox refuses (claude-config#3319): a UDP connect to port 443 off this
     machine by the helper browser a drive call starts. A refusal is written into the record, counted
     apart from a connection that left, and never hides one. The same rules against a real sandbox,
-    and a real browser, are EgressTests in test_run_session.py."""
+    and a real browser, are EgressTests in test_run_session_egress.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1129,7 +1129,7 @@ SH_LOOP_REFUSED = 'while read -r n; do echo "$n 1"; done'
 class BeatProgram(unittest.TestCase):
     """How the test connections are made: by one long lived program the monitor tells a port at a
     time. A /bin/sh loop stands in for the ad hoc signed copy of bash, so these run anywhere; the
-    real copy, under the real sandbox, is EgressTests in test_run_session.py."""
+    real copy, under the real sandbox, is EgressTests in test_run_session_egress.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -2096,7 +2096,7 @@ class TheRunsOwnFolder(unittest.TestCase):
     profiles can write (claude-config#5267): every profile, the beat program and the word of what
     a drive call runs under, in a folder of the run's own inside the ledger's. The receipt folder
     is serve's and the drive helper's to write in, so nothing kept there is run or believed. The
-    same against a real sandbox is LedgerClosedTests and EgressTests in test_run_session.py."""
+    same against a real sandbox is LedgerClosedTests and EgressTests in test_run_session_egress.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

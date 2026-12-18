@@ -26,7 +26,8 @@ sys.path.insert(0, HERE)
 import egress  # noqa: E402
 import run_session  # noqa: E402
 import screenshots as shots  # noqa: E402
-import test_run_session as runs  # noqa: E402
+import run_fixture as runs  # noqa: E402
+import test_run_session_egress as forged  # noqa: E402
 import verification as v  # noqa: E402
 
 
@@ -1012,7 +1013,7 @@ class KeptClosedTests(unittest.TestCase):
         writes_only = "(version 1)\n(allow default)\n" + egress.closed_rule(os.path.join(self.home, "kept"))
         self.assertEqual(self.tried(writes_only, HOLD, self.file, self.rdir),
                          {"read": "DONE", "lock": "DONE", "list": "DONE", "beside": "DONE"})
-        self.assertEqual(self.tried(writes_only, runs.FORGE, self.file, self.out, "append"), {"append": "EPERM"})
+        self.assertEqual(self.tried(writes_only, forged.FORGE, self.file, self.out, "append"), {"append": "EPERM"})
 
     def test_every_profile_refuses_every_read_and_lock_of_what_a_run_keeps(self):
         for text in self.PROFILES:
@@ -1029,8 +1030,8 @@ class KeptClosedTests(unittest.TestCase):
     def test_every_profile_refuses_every_way_to_change_what_a_run_keeps(self):
         for text in self.PROFILES:
             with self.subTest(profile=text.__name__):
-                said = self.tried(self.profile(text), runs.FORGE, self.file, self.out, *runs.FORGE_WAYS)
-                self.assertEqual(said, {way: "EPERM" for way in runs.FORGE_WAYS})
+                said = self.tried(self.profile(text), forged.FORGE, self.file, self.out, *forged.FORGE_WAYS)
+                self.assertEqual(said, {way: "EPERM" for way in forged.FORGE_WAYS})
                 self.assertEqual(self.kept(), "kept\n")
                 self.assertEqual(os.listdir(self.folder), ["receipt.json"])
                 self.assertEqual(sorted(os.listdir(self.home)), ["kept", "receipts"])
@@ -1039,7 +1040,7 @@ class KeptClosedTests(unittest.TestCase):
     def test_the_folder_of_runs_cannot_be_taken_away_and_another_put_in_its_place(self):
         for text in self.PROFILES:
             with self.subTest(profile=text.__name__):
-                said = self.tried(self.profile(text), runs.FORGE, os.path.join(self.home, "kept", "a-run"), self.out,
+                said = self.tried(self.profile(text), forged.FORGE, os.path.join(self.home, "kept", "a-run"), self.out,
                                   "above-away")
                 self.assertEqual(said, {"above-away": "EPERM"})
                 self.assertEqual(sorted(os.listdir(self.top)), sorted([self.HOME, "ledger", "out", "p.sb"]))
