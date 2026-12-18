@@ -75,8 +75,14 @@ def made(cls, text, punct, split_ws, commenters):
     return lexer
 
 
-def least(seconds_of, n=3):
-    return min(seconds_of() for _ in range(n))
+def least_pair(short_of, long_of, n=3):
+    # Short and long readings taken in turn, so a change in the Mac's load between them falls on
+    # both sides alike rather than on the long side alone.
+    shorts, longs = [], []
+    for _ in range(n):
+        shorts.append(short_of())
+        longs.append(long_of())
+    return min(shorts), min(longs)
 
 
 def lex_time(text):
@@ -90,10 +96,17 @@ def lex_time(text):
 
 # Linear: four times the length takes about four times as long, read against the same reading of
 # a quarter of the length in the same run, each the least of three. shlex's own reading of these
-# took about 16 times as long, 2026-12-18 on the personal MacBook.
-for unit, name in (("a", "a plain word"), ("a\\ ", "a word of escaped blanks"), ("'" + "a" * 200 + "' ", "quoted strings")):
-    short, long = unit * (50000 // len(unit)), unit * (200000 // len(unit))
-    small, big = least(lex_time(short)), least(lex_time(long))
+# took about 16 times as long, 2026-12-18 on the personal MacBook. Each is one word: a text of
+# many short words was linear under shlex already.
+def one_word(name, n):
+    if name == "a quoted word":
+        return "'" + "a" * (n - 2) + "'"
+    unit = {"a plain word": "a", "a word of escaped blanks": "a\\ "}[name]
+    return unit * (n // len(unit))
+
+
+for name in ("a plain word", "a word of escaped blanks", "a quoted word"):
+    small, big = least_pair(lex_time(one_word(name, 50000)), lex_time(one_word(name, 200000)))
     ratio = big / max(small, 1e-6)
     row(ratio < 8, "%s four times as long is read in about four times the time" % name,
         "%.0f ms for 50,000 characters and %.0f ms for 200,000, %.1f times" % (small * 1000, big * 1000, ratio))

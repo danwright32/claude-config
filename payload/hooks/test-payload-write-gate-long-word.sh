@@ -178,19 +178,25 @@ done < "$FIX/cases.tsv"
 GROWTH=8
 GROWTH_BOUND=30
 echo "payload write gate: the answer's time grows in proportion to the word's length"
-least(){ # least <payload file>: the least seconds of up to 3 answers, in LEAST
-  LEAST=""
+# least_pair <short payload> <long payload>: the least seconds of up to 3 answers to each, in SMALL
+# and BIG, the short and the long taken in turn, so a change in the Mac's load between them falls
+# on both sides alike rather than on the long side alone.
+least_pair(){
+  local stopped=""
+  SMALL=""; BIG=""
   for _ in 1 2 3; do
     answer "$1" "$GROWTH_BOUND"
-    if [ -z "$LEAST" ] || awk -v s="$SECS" -v b="$LEAST" 'BEGIN { exit !(s < b) }'; then LEAST="$SECS"; fi
-    [ "$RC" -eq 124 ] && break
+    if [ -z "$SMALL" ] || awk -v s="$SECS" -v b="$SMALL" 'BEGIN { exit !(s < b) }'; then SMALL="$SECS"; fi
+    [ -n "$stopped" ] && continue
+    answer "$2" "$GROWTH_BOUND"
+    if [ -z "$BIG" ] || awk -v s="$SECS" -v b="$BIG" 'BEGIN { exit !(s < b) }'; then BIG="$SECS"; fi
+    [ "$RC" -eq 124 ] && stopped=yes
   done
 }
 grown=0
 while IFS=$'\t' read -r name n file; do
   [ "$n" = 25000 ] || continue
-  least "$file"; small="$LEAST"
-  least "${file%-25000.json}-200000.json"; big="$LEAST"
+  least_pair "$file" "${file%-25000.json}-200000.json"; small="$SMALL"; big="$BIG"
   grown=$((grown + 1))
   ratio="$(awk -v s="$small" -v b="$big" 'BEGIN { printf "%.1f", (s > 0 ? b / s : 99) }')"
   echo "  $name: $small s at 25000, $big s at 200000, $ratio times (load $(load))"
