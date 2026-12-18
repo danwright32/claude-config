@@ -303,12 +303,34 @@ something else: the record keeps that in `receipt_refused`, `stop` still ends th
 record and then exits 4 with `receipt-disagrees`, and `drive` exits 4 with it before the helper
 is run. A run started by a harness from before the `kept` folder has no record: `stop`, `drive`
 and `screenshots` exit 8 with `run-not-kept`, signal and remove nothing, and quote what its
-receipt names, so look with `ps` for an app it left running and end that by hand. `stop` also
-removes no worktree whose path has since been made to lead somewhere else, and says where it
-leads in `stop_detail`. What the harness adds to in the receipt folder (`serve.log`,
+receipt names, so look with `ps` for an app it left running and end that by hand. While such a
+run still holds the lock an older harness took for the project (`locks/` under the home), `start`
+exits 5 with `run-busy` and names that lock, so a new run is never judged against the old app.
+`stop` also removes no worktree whose path has since been made to lead somewhere else, and says
+where it leads in `stop_detail`. A `stop` that leaves the worktree behind, for that or any other
+reason, exits 8 with `worktree-left`. What the harness adds to in the receipt folder (`serve.log`,
 `supervisor.log`, `egress.jsonl`, `egress-beat.err` and the copy of `drives.jsonl`) is opened as
 a file and as nothing else: a symlink or a pipe the served app left under one of those names is
-refused as any failed write is, and never waited on.
+refused as any failed write is, and never waited on. The same holds for what is quoted from
+there, which is the last few kilobytes of a log and nothing more.
+
+The receipt folder itself cannot be swapped for another (#5352). Every profile refuses the
+renaming, removing, replacing and making of each receipt folder's name, of the folder they are
+all in, and of each run's `worktree`, so no app can leave a symlink where the harness then writes
+by name, or have a `stop` remove what a symlink names. What is inside a receipt folder and inside
+a worktree is written as under no sandbox. The harness also opens the receipt folder as a folder
+and never through a symlink, so one swapped by a program under no profile is refused by name in
+`receipt_refused` and nothing is written through it.
+
+The project's own ready, stamp and stop commands run under a profile too (#5369). They come from
+the commit under test and run files the served app can edit, so each is run under the run's
+sandbox with the rules about files every profile carries: no write to the ledger's folder, no
+read or write under `kept`, no swap of a receipt folder. Their connections are neither refused
+nor reported. On a machine that has the reporting sandbox, a command that has no profile to run
+under is not run: the ready command then never succeeds and `start` says why, and a stop command
+that was not run is in `stop_detail`. `screenshots` compares both runs' receipts with their
+records before anything goes to GitHub, exits 4 with `receipt-disagrees` when either differs, and
+writes the section from the records.
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,

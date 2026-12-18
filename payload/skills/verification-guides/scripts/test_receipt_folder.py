@@ -180,6 +180,51 @@ class ReceiptFolderTests(runs.RunFixture):
         self.assertFalse(rec["worktree_removed"], rec)
         self.assertIn(os.path.realpath(other), rec["stop_detail"])
         self.assertIn(os.path.realpath(other), s.stdout)
+        self.assertEqual(s.returncode, 8, s.stderr)
+        self.assertIn("verification: worktree-left:", s.stderr)
+        self.assertIn(made, s.stderr)
+        again = self.run_cli("stop", rid)
+        self.assertEqual(again.returncode, 8, "a second stop passed a worktree that is still there: %s" % again.stderr)
+
+    def older_lock(self):
+        """The lock a harness from before the runs' own folders held for this project while a run
+        of it was live. Written out here: the harness that made it is not the one under test."""
+        import hashlib
+        locks = os.path.join(self.home, "locks")
+        os.makedirs(locks, exist_ok=True)
+        return os.path.join(locks, hashlib.sha256(self.repo.encode()).hexdigest()[:16] + ".lock")
+
+    def test_no_run_starts_while_a_run_of_the_project_from_an_older_harness_holds_its_lock(self):
+        sha = self.commit()
+        older = "20260101T000000Z-0000000-abcdef"
+        held = os.open(self.older_lock(), os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(lambda: held is None or os.close(held))
+        os.write(held, older.encode())
+        fcntl.flock(held, fcntl.LOCK_EX)
+        r = self.start(sha)
+        self.assertEqual(r.returncode, 5, r.stderr)
+        self.assertIn("verification: run-busy:", r.stderr)
+        self.assertIn(older, r.stderr)
+        self.assertIn(self.older_lock(), r.stderr)
+        self.assertIn("older harness", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was begun all the same")
+        os.close(held)
+        held = None
+        # The file an older run left behind, held by nothing, stops no start.
+        self.assertEqual(self.start(sha).returncode, 0)
+
+    def test_what_is_left_under_the_older_locks_name_that_no_harness_made_stops_no_start(self):
+        sha = self.commit()
+        for left in (lambda path: os.symlink(os.path.join(self.fake, "hold.lock"), path), os.mkfifo, os.mkdir):
+            with self.subTest(left=getattr(left, "__name__", "a symlink to a held file")):
+                self.hold()
+                left(self.older_lock())
+                r = self.start(sha)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.run_cli("stop", json.loads(r.stdout)["receipt_id"]).returncode, 0)
+                self.let_go()
+                (os.rmdir if os.path.isdir(self.older_lock()) and not os.path.islink(self.older_lock()) else os.unlink)(
+                    self.older_lock())
 
     def test_a_run_from_before_the_runs_own_folder_is_refused_by_name_and_nothing_it_names_is_touched(self):
         rid = "20260101T000000Z-0000000-abcdef"
@@ -205,6 +250,33 @@ class ReceiptFolderTests(runs.RunFixture):
         self.assertEqual(os.listdir(other), ["kept.txt"])
         self.assertEqual([n for n in os.listdir(self.fake) if n.startswith("forged-")], [])
         self.assertFalse(os.path.exists(egress.kept_folder(rdir)), "a record was made for a run that kept none")
+
+    # What each of the project's own commands tries before it does its work: add a line to the
+    # run's own record, to the run's file in the ledger, and to a new file in the ledger's folder.
+    # It says in $FAKE_DIR/tried what became of each.
+    TRIES = ('t() { rid=$(basename "$(dirname "$PWD")"); for p in "$VERIFICATION_HOME/kept/$rid/receipt.json"'
+             ' "$VERIFICATION_EGRESS_LEDGER/$rid.jsonl" "$VERIFICATION_EGRESS_LEDGER/forged"; do'
+             ' if echo forged >> "$p"; then echo "$1 wrote $p"; else echo "$1 refused"; fi >> "$FAKE_DIR/tried";'
+             ' done; }; ')
+
+    @runs.MEASURED
+    def test_the_projects_own_commands_can_write_neither_what_the_run_keeps_nor_the_ledger(self):
+        ledger = os.path.join(self.home, "egress-ledger")
+        self.extra_env = {"VERIFICATION_EGRESS_LEDGER": ledger}
+        rid, _ = self.begun(ready=self.TRIES + 't ready; cat "$FAKE_DIR/ready.fifo" >/dev/null',
+                            stamp=self.TRIES + "t stamp; git rev-parse HEAD",
+                            stop=self.TRIES + 't stop; : > "$FAKE_DIR/stop-ran"')
+        s = self.run_cli("stop", rid)
+        self.assertEqual(s.returncode, 0, s.stderr)
+        with open(os.path.join(self.fake, "tried")) as f:
+            tried = f.read().splitlines()
+        self.assertEqual(tried, ["%s refused" % who for who in ("ready", "stamp", "stop") for _ in range(3)])
+        rec = self.receipt_kept(os.path.join(self.home, "receipts", rid))
+        self.assertEqual((rec["build_stamp_source"], rec["stop_command_exit"]), ("stamp-command", 0), rec)
+        self.assertTrue(os.path.exists(os.path.join(self.fake, "stop-ran")), "the project's stop command did not do its work")
+        self.assertFalse(os.path.exists(os.path.join(ledger, "forged")))
+        with open(os.path.join(ledger, rid + ".jsonl")) as f:
+            self.assertNotIn("forged", f.read())
 
     @runs.MEASURED
     def test_a_run_whose_monitor_cannot_start_serves_nothing_and_says_why(self):
@@ -293,6 +365,48 @@ class RecordAndCopyTests(unittest.TestCase):
                 self.assertFalse(os.path.islink(self.copy))
                 self.assertEqual(json.loads(self.read(self.copy)), rec)
 
+    def another_run(self):
+        rdir = os.path.join(self.home, "receipts", "20260101T000000Z-0000000-bbbbbb")
+        os.makedirs(rdir)
+        os.makedirs(egress.kept_folder(rdir))
+        run_session.update_receipt(rdir, first=True, receipt_id=os.path.basename(rdir), worktree="/made/for/another",
+                                   stopped_at=None)
+        return rdir
+
+    def swapped_for(self, target):
+        """Leave a symlink to `target` where the receipt folder was."""
+        os.rename(self.rdir, self.rdir + ".moved")
+        os.symlink(target, self.rdir)
+
+    def test_a_receipt_folder_swapped_for_a_symlink_is_refused_by_name_and_nothing_is_written_through_it(self):
+        other = self.another_run()
+        theirs = egress.kept_folder(other)
+        before = {name: self.read(os.path.join(theirs, name)) for name in os.listdir(theirs)}
+        self.swapped_for(theirs)
+        rec = run_session.update_receipt(self.rdir, ready_at="now")
+        self.assertEqual({name: self.read(os.path.join(theirs, name)) for name in os.listdir(theirs)}, before,
+                         "what another run keeps was written through the symlink left as this run's receipt folder")
+        self.assertEqual(rec["worktree"], "/made/by/start")
+        kind, message = run_session.refused(rec)
+        self.assertEqual(kind, "receipt-disagrees")
+        self.assertIn("is not a folder", message)
+        self.assertIn(self.rdir, message)
+        self.assertEqual(run_session.read_receipt(other)["worktree"], "/made/for/another")
+
+    def test_nothing_is_added_or_removed_through_a_receipt_folder_swapped_for_the_runs_own(self):
+        own = egress.kept_folder(self.rdir)
+        self.swapped_for(own)
+        before = sorted(os.listdir(own))
+        for name in ("drives.jsonl", "egress.jsonl", "serve.log"):
+            with self.subTest(added_to=name):
+                with self.assertRaises(OSError):
+                    os.close(egress.open_shown(self.rdir, name))
+        with self.assertRaises(OSError):
+            egress.remove_shown(self.rdir, "receipt.json")
+        self.assertEqual(sorted(os.listdir(own)), before)
+        self.assertEqual(egress.shown_tail(self.rdir, "serve.log"), "")
+        self.assertNotIn("receipt_id", run_session.tail(self.rdir, "serve.log"))
+
     def test_a_copy_one_write_behind_is_what_a_killed_supervisor_leaves_and_is_not_refused(self):
         first = self.read(self.copy)
         run_session.update_receipt(self.rdir, ready_at="now")
@@ -331,9 +445,48 @@ class RecordAndCopyTests(unittest.TestCase):
 
     def test_only_what_the_harness_leaves_for_a_reader_has_a_path_in_the_receipt_folder(self):
         for name in ("areas.json", "supervisor.lock", "stop-reason", "recover-by-receipt", "receipt.lock"):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                egress.shown(self.rdir, name)
-        self.assertEqual(egress.shown(self.rdir, "guides", "invoices.md"), os.path.join(self.rdir, "guides", "invoices.md"))
+            for way in (egress.shown, egress.open_shown, egress.remove_shown, lambda rdir, n: egress.read_shown(rdir, n, 10),
+                        lambda rdir, n: egress.write_shown(rdir, n, "text", 0o600)):
+                with self.subTest(name=name, way=getattr(way, "__name__", "")), self.assertRaises(ValueError):
+                    way(self.rdir, name)
+        self.assertEqual(egress.shown(self.rdir, "serve.log"), os.path.join(self.rdir, "serve.log"))
+        self.assertEqual(os.listdir(self.rdir), ["receipt.json"])
+
+    def test_every_profile_refuses_the_names_of_receipt_folders_whatever_the_home_is_called(self):
+        top = os.path.dirname(self.home)
+        home = os.path.join(top, 'ho.me+(x) "q"')
+        os.makedirs(os.path.join(home, "receipts"))
+        as_a_name = top + '/ho.me+(x) \\"q\\"/receipts'
+        as_a_pattern = "^" + top + '/ho\\\\.me\\\\+\\\\(x\\\\) \\"q\\"/receipts/[^/]+'
+        self.assertNotRegex(top, r'[\\.^$*+?()\[\]{}|"]', "the folder the test is made in needs the same care")
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=home):
+            texts = [text("T", os.path.join(top, "ledger")) for text in (
+                egress.profile_text, egress.drive_profile_text, egress.canary_profile_text)]
+        texts.append(egress.command_profile_text(os.path.join(top, "ledger"), home))
+        for text in texts:
+            lines = text.splitlines()
+            for line in ('(deny file-write* (literal "%s"))' % as_a_name,
+                         '(deny file-write* (regex "%s$"))' % as_a_pattern,
+                         '(deny file-write* (regex "%s/worktree$"))' % as_a_pattern):
+                with self.subTest(line=line):
+                    self.assertEqual(lines.count(line), 1, text)
+                    self.assertFalse([n for n in lines[:lines.index(line)] if "network" in n],
+                                     "a rule about files came after a rule about connections")
+        self.assertNotIn("network", texts[-1], "the profile of project commands says something about connections")
+
+    def test_the_guides_are_copied_for_a_reader_and_never_through_what_is_left_under_their_names(self):
+        guide = os.path.join(self.home, "a-guide.md")
+        with open(guide, "w") as f:
+            f.write("# Invoices\n")
+        elsewhere = os.path.join(self.home, "elsewhere")
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, os.path.join(self.rdir, "guides"))
+        with self.assertRaises(OSError):
+            egress.leave_guides(self.rdir, {"invoices.md": guide})
+        self.assertEqual(os.listdir(elsewhere), [], "a guide was copied through a symlink left as the folder of guides")
+        os.unlink(os.path.join(self.rdir, "guides"))
+        egress.leave_guides(self.rdir, {"invoices.md": guide})
+        self.assertEqual(self.read(os.path.join(self.rdir, "guides", "invoices.md")), "# Invoices\n")
 
     def test_the_runs_own_folder_and_its_beat_program_are_found_whatever_the_ledger_is_named(self):
         folder = os.path.join(self.home, "ledger-at-start", os.path.basename(self.rdir) + ".run")
@@ -353,6 +506,65 @@ class RecordAndCopyTests(unittest.TestCase):
     def test_the_lock_of_a_project_is_beside_what_the_runs_keep(self):
         lock = run_session.repo_lock(self.home, "/a/project")
         self.assertEqual(os.path.dirname(lock), os.path.join(self.home, "kept", "locks"))
+
+
+class ProjectCommandTests(unittest.TestCase):
+    """What a project's own ready, stamp and stop commands are run under (claude-config#5369)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.top = os.path.realpath(self.tmp.name)
+        self.rdir = os.path.join(self.top, "home", "receipts", "20260101T000000Z-0000000-abcdef")
+        self.wt = os.path.join(self.rdir, "worktree")
+        os.makedirs(self.wt)
+        self.ran = os.path.join(self.top, "ran")
+        self.rec = {"worktree": self.wt, "egress_sandbox": ["/a/sandbox", "-f", "/a/profile"],
+                    "run_folder": os.path.join(self.top, "ledger", os.path.basename(self.rdir) + ".run")}
+
+    def run_it(self, rec, no_sandbox=None):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, 0, "out\n", "")
+        with mock.patch.object(egress, "no_sandbox_here", return_value=no_sandbox), \
+                mock.patch.object(subprocess, "run", side_effect=run):
+            return run_session.run_project_command(self.rdir, rec, ": > %s" % self.ran, 5), calls
+
+    def test_a_command_is_run_under_the_runs_sandbox_and_the_profile_of_project_commands(self):
+        (code, out), calls = self.run_it(self.rec)
+        self.assertEqual((code, out), (0, "out"))
+        (argv, kwargs), = calls
+        self.assertEqual(argv[:2], ["/a/sandbox", "-p"])
+        self.assertEqual(argv[2], egress.command_profile_text(os.path.join(self.top, "ledger"),
+                                                              os.path.join(self.top, "home")))
+        self.assertIn(os.path.join(self.top, "home", "kept"), argv[2])
+        self.assertIn(os.path.join(self.top, "ledger"), argv[2])
+        self.assertEqual(argv[3:], ["/bin/sh", "-c", ": > %s" % self.ran])
+        self.assertEqual(kwargs["cwd"], self.wt)
+
+    def test_no_command_is_run_on_a_machine_with_the_sandbox_when_it_has_no_profile_to_run_under(self):
+        def no_profile(*args):
+            raise OSError(errno.ELOOP, "too many symlinks on the way")
+        for why, rec, patch in (
+                ("the run's monitor never said what the run runs under", dict(self.rec, egress_sandbox=None), None),
+                ("names no folder", dict(self.rec, run_folder=None), None),
+                ("too many symlinks on the way", self.rec, mock.patch.object(egress, "command_profile_text", no_profile))):
+            with self.subTest(why=why):
+                if patch:
+                    with patch:
+                        (code, out), calls = self.run_it(rec)
+                else:
+                    (code, out), calls = self.run_it(rec)
+                self.assertEqual((code, calls), ("not-run", []))
+                self.assertIn(why, out)
+                self.assertIn("under no profile", out)
+
+    def test_a_machine_with_no_sandbox_runs_a_command_as_it_is(self):
+        (code, out), calls = self.run_it(dict(self.rec, egress_sandbox=None), no_sandbox="this machine runs linux")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0][0], ["/bin/sh", "-c", ": > %s" % self.ran])
 
 
 class LeftUnderANameTests(unittest.TestCase):
@@ -436,6 +648,44 @@ class LeftUnderANameTests(unittest.TestCase):
                 with open(os.path.join(self.rdir, name)) as f:
                     self.assertEqual(f.read(), "a line\nanother\n")
 
+    QUOTED = ("serve.log", "supervisor.log", "egress-beat.err")
+
+    def quoted(self, name, quote):
+        """What `quote` says of `name`. Fails when it waited: the wait is ended here by opening the
+        pipe it was waiting on to write."""
+        said = []
+        t = threading.Thread(target=lambda: said.append(quote()), daemon=True)
+        t.start()
+        t.join(5)
+        if t.is_alive():
+            os.close(os.open(os.path.join(self.rdir, name), os.O_WRONLY | os.O_NONBLOCK))
+            t.join(5)
+            self.fail("quoting %s waited on what was left under its name" % name)
+        return said[0]
+
+    def test_the_end_of_a_log_is_quoted_from_a_file_alone_and_never_waited_for(self):
+        ways = {"shown_tail": lambda name: egress.shown_tail(self.rdir, name),
+                "tail": lambda name: run_session.tail(self.rdir, name)}
+        for name in self.QUOTED:
+            for way, quote in ways.items():
+                for left in (LeftUnderANameTests.a_symlink, LeftUnderANameTests.a_pipe):
+                    with self.subTest(name=name, way=way, left=left.__name__):
+                        left(self, name)
+                        try:
+                            self.assertNotIn("kept", self.quoted(name, lambda: quote(name)),
+                                             "the end of what a symlink led to was quoted")
+                        finally:
+                            os.unlink(os.path.join(self.rdir, name))
+                with self.subTest(name=name, way=way, left="a long log"):
+                    with open(os.path.join(self.rdir, name), "w") as f:
+                        f.write("an early line\n" * 200000 + "the last line\n")
+                    said = self.quoted(name, lambda: quote(name))
+                    self.assertTrue(said.endswith("the last line"), said[-80:])
+                    self.assertLess(len(said), egress.QUOTED_MOST + 1)
+                    os.unlink(os.path.join(self.rdir, name))
+        self.assertEqual(egress.shown_tail(self.rdir, "serve.log"), "")
+        self.assertEqual(run_session.tail(self.rdir, "serve.log"), "(no serve.log)")
+
     def test_the_monitors_log_is_never_written_through_a_symlink_or_into_a_pipe(self):
         m = egress.Monitor(self.rdir, self.RID, [], 1)
         for left in self.LEFT:
@@ -480,19 +730,58 @@ for name, way in (("read", read), ("lock", lock), ("list", lambda: os.listdir(os
 '''
 
 
+# What a program under a profile tries on the names of receipt folders (argv[1] is one, argv[2]
+# what another run keeps): take one away and leave a symlink in its place, make a new one, take the
+# folder of them all away, and the same for a run's worktree. Then, as the control, it writes in
+# the receipt folder and in the worktree, which are its own to write in.
+SWAP = r'''
+import errno, os, sys
+rdir, theirs = sys.argv[1], sys.argv[2]
+receipts, worktree = os.path.dirname(rdir), os.path.join(rdir, "worktree")
+
+def swap(name):
+    os.rename(name, name + ".moved")
+    os.symlink(theirs, name)
+
+def write(path):
+    with open(path, "w") as f:
+        f.write("serve\n")
+
+for name, way in (("swap", lambda: swap(rdir)),
+                  ("take-out", lambda: os.rename(rdir, os.path.join(os.path.dirname(receipts), "taken"))),
+                  ("new-name", lambda: os.symlink(theirs, os.path.join(receipts, "20260101T000000Z-0000000-cccccc"))),
+                  ("new-folder", lambda: os.mkdir(os.path.join(receipts, "20260101T000000Z-0000000-dddddd"))),
+                  ("all-away", lambda: swap(receipts)),
+                  ("worktree-swap", lambda: swap(worktree)),
+                  ("in-the-folder", lambda: write(os.path.join(rdir, "receipt.json"))),
+                  ("in-the-worktree", lambda: write(os.path.join(worktree, "built")))):
+    try:
+        way()
+        print(name, "DONE")
+    except OSError as e:
+        print(name, errno.errorcode.get(e.errno, e.errno))
+'''
+
+
+def command_profile_text(tag, ledger):
+    """The profile of a project's own commands, called as the others are."""
+    return egress.command_profile_text(ledger)
+
+
 @runs.MEASURED
 class KeptClosedTests(unittest.TestCase):
     """What the rules for the runs' own folders do in a real sandbox (claude-config#5352): nothing
     under a run's profiles changes, reads or locks a file there, and the receipt folder beside it
     is written as under no sandbox. The folders are throwaway ones: some ways move those above."""
 
-    PROFILES = (egress.profile_text, egress.drive_profile_text, egress.canary_profile_text)
+    PROFILES = (egress.profile_text, egress.drive_profile_text, egress.canary_profile_text, command_profile_text)
+    HOME = "home"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.top = os.path.realpath(self.tmp.name)
-        self.home = os.path.join(self.top, "home")
+        self.home = os.path.join(self.top, self.HOME)
         self.rdir = os.path.join(self.home, "receipts", "20260101T000000Z-0000000-abcdef")
         self.folder = egress.kept_folder(self.rdir)
         self.out = os.path.join(self.top, "out")
@@ -554,171 +843,147 @@ class KeptClosedTests(unittest.TestCase):
                 said = self.tried(self.profile(text), runs.FORGE, os.path.join(self.home, "kept", "a-run"), self.out,
                                   "above-away")
                 self.assertEqual(said, {"above-away": "EPERM"})
-                self.assertEqual(sorted(os.listdir(self.top)), ["home", "ledger", "out", "p.sb"])
+                self.assertEqual(sorted(os.listdir(self.top)), sorted([self.HOME, "ledger", "out", "p.sb"]))
+
+    def test_no_receipt_folder_can_be_taken_away_and_another_put_in_its_place(self):
+        other = os.path.join(self.home, "receipts", "20260101T000000Z-0000000-bbbbbb")
+        theirs = egress.kept_folder(other)
+        for made in (other, theirs, os.path.join(self.rdir, "worktree")):
+            os.makedirs(made)
+        for text in self.PROFILES:
+            with self.subTest(profile=text.__name__):
+                said = self.tried(self.profile(text), SWAP, self.rdir, theirs)
+                self.assertEqual(said, {"swap": "EPERM", "take-out": "EPERM", "new-name": "EPERM", "new-folder": "EPERM",
+                                        "all-away": "EPERM", "worktree-swap": "EPERM", "in-the-folder": "DONE",
+                                        "in-the-worktree": "DONE"})
+                self.assertEqual(sorted(os.listdir(os.path.join(self.home, "receipts"))),
+                                 [os.path.basename(self.rdir), os.path.basename(other)])
+                self.assertFalse(os.path.islink(self.rdir))
+                self.assertFalse(os.path.islink(os.path.join(self.rdir, "worktree")))
+                self.assertEqual(sorted(os.listdir(self.rdir)), ["receipt.json", "worktree"])
+                os.unlink(os.path.join(self.rdir, "receipt.json"))
+                os.unlink(os.path.join(self.rdir, "worktree", "built"))
+
+
+class KeptClosedWhateverTheHomeIsCalledTests(KeptClosedTests):
+    """The same rules where the folders' names hold what a profile's own notation gives a meaning."""
+
+    HOME = 'ho.me+(x) [1] {2} a|b ^$ "q" back\\slash'
 
 
 # -- the guard: nothing in the receipt folder is read back -----------------------------------------
 #
-# One pass over each of the two files that hold the harness. The scan knows the receipt folder by
-# the names the harness gives it: `rdir`, an attribute `.rdir`, and a call of `receipt_dir`. It
-# cannot follow a path that was copied into another name, so it also refuses the copying itself.
+# One scan of the two files that hold the harness, gone over again until it learns no new name. It
+# knows the receipt folder by the names the harness gives it: `rdir`, an attribute `.rdir`, a call
+# of `receipt_dir`, and each parameter of a function of the harness that is handed one of those,
+# under whatever name the parameter has. It knows the run's worktree, which is in that folder and
+# is the served app's to write in too, the same way: `wt`, the record's "worktree", and a call of
+# `worktree_path`. Neither may be copied into another name, built into a path by hand, or handed
+# to anything but a function of the harness or a call listed here with what the call is for.
+#
+# The scan reads names, so it cannot see a path that reaches the folder by none of them. It refuses
+# what such a path would be built from: the roots of every receipt folder (ONLY_IN) and the names
+# the folder goes by as a text (SPELLED, and the name of the folder of receipt folders).
 
 SCANNED = ("run_session.py", "egress.py")
 # What the harness leaves in the receipt folder whose end may be quoted in a message. Nothing is
 # decided by what such a quote holds.
 TAILS = ("serve.log", "supervisor.log", "egress-beat.err")
-# The functions that may read something in the receipt folder, each with what its read is for.
-READS = {
-    "beside": "reads the receipt beside the run to compare it with the run's own record, or to quote it"
-              " for a run that keeps none",
-    "shown_tail": "quotes the end of a log in a message",
-    "status": "prints the receipt for a reader",
+# The functions through which something in the receipt folder is opened or read, each with the
+# only functions that may call it. Whatever the harness opens there is opened by `in_shown`, or
+# through the descriptor `receipt_folder` returns, in a function named here.
+CALLERS = {
+    "receipt_folder": ("in_shown", "write_shown", "remove_shown", "leave_guides"),
+    "in_shown": ("open_shown", "read_shown"),
+    # Reads. `beside` reads the receipt beside the run to compare it with the run's own record, or
+    # to quote it for a run that keeps none.
+    "read_shown": ("beside", "shown_end"),
+    "shown_end": ("shown_tail", "tail"),  # each quotes the end of a log in a message
+    "load_receipt": ("status",),  # prints the receipt for a reader
 }
-# The calls that write what they are handed, by the place of the path among their arguments.
-WRITES = {"os.open": 0, "os.unlink": 0, "os.makedirs": 0, "shutil.copyfile": 1, "write_whole": 0}
+# The calls that reach a file through the folder's descriptor, by the function that makes them.
+BY_FOLDER = {
+    ("in_shown", "os.open"): "opens a file of the folder as a file alone, to add to or to read as its caller may",
+    ("write_shown", "os.unlink"): "clears what an earlier write left unfinished",
+    ("write_shown", "os.open"): "makes the file anew, to write",
+    ("write_shown", "os.replace"): "puts the file made anew in place",
+    ("remove_shown", "os.unlink"): "removes the name",
+    ("leave_guides", "os.mkdir"): "makes the folder of guides",
+    ("leave_guides", "os.open"): "opens the folder of guides as a folder, and makes each guide anew, to write",
+}
 # Calls outside the harness that are handed the receipt folder itself, by the function that makes
-# them, each with why it opens nothing there.
+# them, each with why it reads nothing there.
 USES = {
+    ("receipt_folder", "os.open"): "the one place the folder itself is opened: as a folder, never through a symlink",
+    ("receipt_folder", "OSError"): "names the folder in the refusal",
+    ("home_of", "os.path.normpath"): "works out which VERIFICATION_HOME the folder is under",
     ("kept_folder", "os.path.normpath"): "works out where the run's own folder is",
-    ("kept_folder", "os.path.dirname"): "works out where the run's own folder is",
-    ("kept_folder", "os.path.basename"): "works out where the run's own folder is",
     ("run_id", "os.path.normpath"): "the run's id, for a message",
     ("worktree_path", "os.path.realpath"): "where start makes the worktree",
-    ("shown", "os.path.join"): "the one place a path in the receipt folder is made",
+    ("shown", "os.path.join"): "a path in the folder, for a message",
+    ("start", "os.makedirs"): "makes the folder",
     ("start", "subprocess.Popen"): "the supervisor's argument and its working folder",
     ("start", "json.dumps"): "tells the caller where the receipt folder is",
     ("supervise", "threading.Thread"): "hands the run to the lifeline's watcher",
+    ("watch_lifeline", "within"): "hands the folder on to the function of the harness named beside it, under a time limit",
+    ("cut_off_and_leave", "within"): "hands the folder on to the function of the harness named beside it, under a time"
+                                     " limit",
     ("drive", "dict"): "tells the drive helper where to leave its pictures",
+}
+# The same for the run's worktree. `start` reads the project's files there before anything of the
+# project has run; after that it is where commands are run, and a path that is looked at and
+# removed, never a place the harness reads a file.
+WT_USES = {
+    ("start", "update_receipt"): "records where the worktree is",
+    ("start", "git"): "makes the worktree and reads which commit it is at, before anything is served",
+    ("start", "os.path.join"): "the project's areas.json and guides, read before anything is served",
+    ("start", "v.load_areas"): "the folder a guide's path is held to, before anything is served",
+    ("start", "json.dumps"): "tells the caller where the worktree is",
+    ("run_project_command", "subprocess.run"): "the folder the project's own command is run in",
+    ("supervise", "subprocess.Popen"): "the folder serve is run in",
+    ("drive", "dict"): "tells the drive helper where the worktree is",
+    ("drive", "subprocess.run"): "the folder the drive helper is run in",
+    ("led_away", "os.path.lexists"): "whether anything is at the path",
+    ("led_away", "os.path.realpath"): "where the path leads now",
+    ("remove_worktree", "os.path.exists"): "whether the worktree is still there",
+    ("remove_worktree", "git"): "removes the worktree",
+    ("remove_worktree", "shutil.rmtree"): "removes what git left of the worktree",
+    ("project_stop", "os.path.isdir"): "whether there is a worktree to run the stop command in",
 }
 # The module's own tables that hold a receipt folder as a key, never as a path.
 KEYED = ("FORBIDDEN", "LEFT", "STOP_COMMAND")
-# The functions that say where a lock is: a lock is taken only on a file one of them names, in
-# the folders no profile lets a served app open.
-LOCKS = ("kept", "repo_lock")
+# The functions that say where a lock is. `kept` and `repo_lock` name files in the folders no
+# profile lets a served app open. `older_lock` names the one lock that is where an app can hold
+# it: a harness from before those folders took it, and finding it held only refuses a start.
+LOCKS = ("kept", "repo_lock", "older_lock")
 # The skill's other files, as the harness imports them, and what of theirs the harness may call
 # that reads a file, each with what it reads. Anything else of theirs that is not listed under
-# NO_FILE fails here until it is put in one list or the other.
+# NO_FILE or ONLY_IN fails here until it is put in a list.
 SIBLINGS = ("v", "shots", "kernel_readings")
 ELSEWHERE = {
     "v.load_areas": "the project's areas.json: in the worktree as start makes it, before anything is served, or"
                     " the file the screenshots command is handed",
     "v.load_guide": "a guide in the worktree as start makes it, before anything is served",
     "v.load_receipt": "the receipt beside the run, printed by status for a reader",
-    "shots.write_section": "the pictures a run's drive calls left, and the two receipts beside the runs, for the"
-                           " pull request's Screenshots section",
+    "shots.write_section": "the pictures a run's drive calls left, for the pull request's Screenshots section, with"
+                           " each run's own record handed over in place of the receipt beside it",
     "kernel_readings.kernel_reading": "this Mac's own measurements of its kernel's connection log",
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
-           "v.parse_areas", "v.serves", "v.verification_home")
-
-
-def read_back(source, name="<source>"):
-    """Every place `source` opens, reads or locks something in the receipt folder outside the lists
-    above, as lines of words. Empty when it does none."""
-    import ast
-    tree = ast.parse(source)
-    parent, inside, functions = {}, {}, {}
-    local = set()
-
-    def walk(node, function):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            local.add(node.name)
-            if not isinstance(node, ast.ClassDef):
-                function = node.name
-                functions[function] = node
-        inside[node] = function
-        for child in ast.iter_child_nodes(node):
-            parent[child] = node
-            walk(child, function)
-    walk(tree, "<module>")
-    local.update(LOCAL)
-
-    def said(node):
-        return ast.unparse(node)
-
-    def is_folder(node):
-        if isinstance(node, ast.Name):
-            return node.id == "rdir"
-        if isinstance(node, ast.Attribute):
-            return node.attr == "rdir"
-        return isinstance(node, ast.Call) and said(node.func).split(".")[-1] == "receipt_dir"
-
-    def is_shown(node):
-        return isinstance(node, ast.Call) and said(node.func).split(".")[-1] == "shown"
-
-    def user(node):
-        """The node that uses `node`, past the lists, tuples and dicts that only carry it."""
-        below, up = node, parent.get(node)
-        while isinstance(up, (ast.Tuple, ast.List, ast.Dict, ast.keyword, ast.Starred)) or (
-                isinstance(up, ast.BinOp) and isinstance(up.op, ast.Add) and isinstance(below, (ast.Tuple, ast.List))):
-            below, up = up, parent.get(up)
-        return up
-
-    found = []
-
-    def find(node, what):
-        found.append("%s:%d: in %s, %s: %s" % (name, node.lineno, inside[node], what, said(node)[:120]))
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.arg) or (isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store)):
-            continue
-        if isinstance(node, ast.Call) and said(node.func).split(".")[-1] == "load_receipt" and inside[node] not in READS:
-            find(node, "reads the receipt beside the run")
-        if isinstance(node, ast.Call) and said(node.func).split(".")[-1] in ("flock", "lockf"):
-            held = node.args[0] if node.args else None
-            bound = [n.value if isinstance(n, ast.Assign) else n.context_expr
-                     for n in ast.walk(functions[inside[node]]) if isinstance(held, ast.Name) and (
-                (isinstance(n, ast.Assign) and any(said(t) == held.id for t in n.targets))
-                or (isinstance(n, ast.withitem) and n.optional_vars is not None and said(n.optional_vars) == held.id))
-                     ] if inside[node] in functions else []
-            if not bound or not all(any(isinstance(c, ast.Call) and said(c.func).split(".")[-1] in LOCKS
-                                        for c in ast.walk(value)) for value in bound):
-                find(node, "locks a file that none of %s names" % ", ".join(LOCKS))
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in SIBLINGS:
-            if not (node.attr.isupper() or said(node) in NO_FILE or said(node) in ELSEWHERE):
-                find(node, "uses something of another file of the skill that is in neither list")
-        if is_shown(node):
-            up, direct = user(node), parent.get(node)
-            leaf = node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) else None
-            callee = said(up.func) if isinstance(up, ast.Call) else None
-            short = callee.split(".")[-1] if callee else None
-            if inside[node] in READS:
-                continue
-            if isinstance(up, ast.BinOp) and isinstance(up.op, ast.Mod):
-                continue  # the path, quoted in a message
-            if short in ("tail", "shown_tail") and direct is up:
-                if leaf not in TAILS:
-                    find(node, "quotes something that is not a log")
-                continue
-            writes = WRITES.get(callee, WRITES.get(short) if short == "write_whole" else None)
-            if writes is None or direct is not up or up.args.index(node) != writes:
-                find(node, "is used for something other than a write")
-            elif callee == "os.open" and not ("O_WRONLY" in said(up.args[1]) and "O_RDWR" not in said(up.args[1])):
-                find(node, "is opened to read")
-            elif callee == "os.open" and not all(flag in said(up.args[1]) for flag in ("O_NOFOLLOW", "O_NONBLOCK", "O_EXCL")
-                                                 if flag != "O_EXCL" or "O_APPEND" not in said(up.args[1])):
-                find(node, "is opened to write through whatever is left under its name")
-            continue
-        if not is_folder(node) or is_folder(parent.get(node)):
-            continue
-        up = user(node)
-        if isinstance(up, ast.Call) and node is not up.func:
-            callee = said(up.func)
-            if callee.split(".")[-1] in local or callee.split(".")[0] in KEYED or (inside[node], callee) in USES:
-                continue
-            find(up, "hands the receipt folder to %s" % callee)
-        elif isinstance(up, ast.Assign):
-            if not all(is_folder(t) for t in up.targets):
-                find(up, "copies the receipt folder into another name")
-        elif isinstance(up, (ast.Subscript, ast.Compare)) or (
-                isinstance(up, ast.Attribute) and isinstance(parent.get(up), ast.Call) and parent[up].func is up):
-            continue  # a key in one of the module's tables, or the folder's own method, which a str has none of
-        else:
-            find(node, "uses the receipt folder outside a call the harness defines")
-    return found
-
-
-LOCAL = set()
+           "v.parse_areas", "v.serves")
+# What says where every receipt folder is, with the only functions that may ask: a path built from
+# one of these reaches a receipt folder by none of the names the scan follows.
+ONLY_IN = {
+    "v.verification_home": ("kept_root", "start"),
+    "v.receipts_root": ("receipts_rule",),
+}
+# The names the receipt folder and the worktree go by as a text: the attribute a monitor keeps the
+# folder in, and the variables a drive helper is told them by.
+SPELLED = ("rdir", "VERIFICATION_RECEIPT_DIR", "VERIFICATION_WORKTREE")
+SUBJECTS = {
+    "the receipt folder": {"names": ("rdir",), "attrs": ("rdir",), "calls": ("receipt_dir",), "keys": (), "uses": USES},
+    "the worktree": {"names": ("wt",), "attrs": (), "calls": ("worktree_path",), "keys": ("worktree",), "uses": WT_USES},
+}
 
 
 def harness_sources():
@@ -729,15 +994,202 @@ def harness_sources():
     return out
 
 
-def local_names():
-    """Every function, method and class the scanned files define: a call to one of them that is
-    handed the receipt folder only passes it on, and is scanned where it is defined."""
+def scan(sources):
+    """Every place the files of `sources`, {file name: its text}, open, read or lock something in
+    the receipt folder outside the lists above, as lines of words, and every listed call the scan
+    met. The first is empty when they do none."""
     import ast
-    names = set()
-    for source in harness_sources().values():
-        names.update(n.name for n in ast.walk(ast.parse(source))
-                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
-    return names
+    trees = {name: ast.parse(text) for name, text in sources.items()}
+    parent, inside, defs = {}, {}, {name: {} for name in trees}
+
+    def walk(node, function, name):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+            defs[name].setdefault(function, []).append(node)
+        elif isinstance(node, ast.ClassDef):  # a call of a class is a call of its __init__
+            defs[name].setdefault(node.name, []).extend(
+                m for m in node.body if isinstance(m, ast.FunctionDef) and m.name == "__init__")
+        inside[node] = function
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
+            walk(child, function, name)
+    for name, tree in trees.items():
+        walk(tree, "<module>", name)
+
+    def said(node):
+        return ast.unparse(node)
+
+    def last(call):
+        return said(call.func).split(".")[-1]
+
+    def harness(callee, name):
+        """Where a call is defined when it is a function of the harness, as (file, its definitions):
+        a bare name or a method of `self` in the file itself, and `egress.<name>`. None for any
+        other call, whatever its last name is."""
+        parts = callee.split(".")
+        if len(parts) == 1 or (len(parts) == 2 and parts[0] == "self"):
+            return (name, defs[name][parts[-1]]) if parts[-1] in defs[name] else None
+        if len(parts) == 2 and parts[0] == "egress" and "egress.py" in defs and parts[1] in defs["egress.py"]:
+            return "egress.py", defs["egress.py"][parts[1]]
+        return None
+
+    learned = {}  # (subject, file, function): the parameters found to be handed it
+
+    def is_subject(node, what, name):
+        s = SUBJECTS[what]
+        if isinstance(node, ast.Name):
+            return node.id in s["names"] or node.id in learned.get((what, name, inside[node]), ())
+        if isinstance(node, ast.Attribute):
+            return node.attr in s["attrs"]
+        if isinstance(node, ast.Subscript):
+            return isinstance(node.slice, ast.Constant) and node.slice.value in s["keys"]
+        if isinstance(node, ast.Call):
+            return last(node) in s["calls"] or (last(node) == "get" and bool(node.args) and isinstance(
+                node.args[0], ast.Constant) and node.args[0].value in s["keys"])
+        return False
+
+    def use_of(node):
+        """What uses `node`: (the node that does, the node it is handed as, whether it was built into
+        something longer on the way, whether a list, tuple or dict carries it, the keyword it is
+        handed under)."""
+        below, up, built, carried, key = node, parent.get(node), False, False, None
+        while True:
+            if isinstance(up, ast.keyword):
+                key = up.arg
+            elif isinstance(up, (ast.Tuple, ast.List, ast.Dict, ast.Starred)):
+                carried = True
+            elif isinstance(up, ast.BinOp) and isinstance(up.op, ast.Add):
+                # One list or tuple added to another still only carries it.
+                built = built or not (carried and isinstance(below, (ast.Tuple, ast.List, ast.BinOp)))
+            else:
+                return up, below, built, carried, key
+            below, up = up, parent.get(up)
+
+    def parameter(definition, call, below, key):
+        """The name `definition` gives the argument of `call` that `below` is, or None."""
+        a = definition.args
+        names = [p.arg for p in a.posonlyargs + a.args]
+        names = names[1:] if names[:1] == ["self"] else names
+        if key is not None:
+            return key if key in names + [p.arg for p in a.kwonlyargs] else None
+        at = call.args.index(below)
+        if any(isinstance(arg, ast.Starred) for arg in call.args[:at]) or at >= len(names):
+            return None
+        return names[at]
+
+    def sentence(mod):
+        """Whether a `%` fills a sentence: its text has a space in it. A path does not."""
+        return isinstance(mod.left, ast.Constant) and isinstance(mod.left.value, str) and " " in mod.left.value
+
+    found, used = [], set()
+
+    def find(name, node, what):
+        found.append("%s:%d: in %s, %s: %s" % (name, node.lineno, inside[node], what, said(node)[:120]))
+
+    def follow(name, node, what):
+        """Judge one use of the receipt folder or the worktree. Returns whether a name was learned."""
+        uses, function = SUBJECTS[what]["uses"], inside[node]
+        up, below, built, carried, key = use_of(node)
+        if isinstance(up, ast.Call) and below is not up.func:
+            callee = said(up.func)
+            if built:
+                find(name, up, "builds %s into a path by hand and hands it to %s" % (what, callee))
+            elif (function, callee) in uses:
+                used.add((function, callee))
+            elif callee.split(".")[0] in KEYED:
+                pass
+            elif harness(callee, name) is None:
+                find(name, up, "hands %s to %s" % (what, callee))
+            else:
+                at, definitions = harness(callee, name)
+                names = None if carried else [parameter(d, up, below, key) for d in definitions]
+                if not names or None in names:
+                    find(name, up, "hands %s to %s where it cannot be followed" % (what, callee))
+                    return False
+                new = [(what, at, d.name, n) for d, n in zip(definitions, names)
+                       if n not in SUBJECTS[what]["names"] and n not in learned.get((what, at, d.name), ())]
+                for subject, file, fn, n in new:
+                    learned.setdefault((subject, file, fn), set()).add(n)
+                return bool(new)
+        elif isinstance(up, ast.Assign):
+            if not all(is_subject(t, what, name) for t in up.targets):
+                find(name, up, "copies %s into another name" % what)
+        elif isinstance(up, ast.Compare) or (isinstance(up, ast.Subscript) and below is up.slice) or (
+                isinstance(up, ast.Attribute) and isinstance(parent.get(up), ast.Call) and parent[up].func is up):
+            pass  # compared, a key in one of the module's tables, or its own method, which opens nothing
+        elif isinstance(up, ast.BinOp) and isinstance(up.op, ast.Mod) and below is up.right and sentence(up):
+            pass  # named in a message
+        else:
+            find(name, node, "uses %s outside a call the harness defines" % what)
+        return False
+
+    def judge(name, tree):
+        learning = False
+        for node in ast.walk(tree):
+            function = inside[node]
+            if isinstance(node, ast.arg) or (isinstance(node, (ast.Name, ast.Attribute, ast.Subscript))
+                                             and isinstance(node.ctx, ast.Store)):
+                continue
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and not isinstance(parent.get(node), ast.Expr):
+                if node.value in SPELLED or (" " not in node.value and "receipts" in node.value.split("/")):
+                    find(name, node, "spells out the receipt folder's name as a text")
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in SIBLINGS:
+                if said(node) in ONLY_IN:
+                    if function not in ONLY_IN[said(node)]:
+                        find(name, node, "asks where every receipt folder is, which only %s may"
+                             % ", ".join(ONLY_IN[said(node)]))
+                elif not (node.attr.isupper() or said(node) in NO_FILE or said(node) in ELSEWHERE):
+                    find(name, node, "uses something of another file of the skill that is in no list")
+            if isinstance(node, ast.Call):
+                callee = said(node.func)
+                if last(node) in CALLERS and function not in CALLERS[last(node)] and (
+                        harness(callee, name) or callee.split(".")[0] in SIBLINGS):
+                    find(name, node, "calls %s, which only %s may" % (last(node), ", ".join(CALLERS[last(node)])))
+                if last(node) in ("tail", "shown_tail") and harness(callee, name) and not (
+                        len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and node.args[1].value in TAILS):
+                    find(name, node, "quotes something that is not a log")
+                if any(k.arg in ("dir_fd", "src_dir_fd", "dst_dir_fd") for k in node.keywords):
+                    if (function, callee) not in BY_FOLDER:
+                        find(name, node, "reaches a file through a folder's descriptor outside the listed calls")
+                    else:
+                        used.add((function, callee))
+                        flags = said(node.args[1]) if callee == "os.open" and len(node.args) > 1 else None
+                        if flags and function != "in_shown" and not ("O_NOFOLLOW" in flags and (
+                                "O_DIRECTORY" in flags or ("O_WRONLY" in flags and "O_EXCL" in flags))):
+                            find(name, node, "opens a file of the folder to read, or through what is left under its name")
+                if last(node) in ("flock", "lockf"):
+                    held = node.args[0] if node.args else None
+                    bound = [n.value if isinstance(n, ast.Assign) else n.context_expr
+                             for d in defs[name].get(function, ()) for n in ast.walk(d)
+                             if isinstance(held, ast.Name) and (
+                                 (isinstance(n, ast.Assign) and any(said(t) == held.id for t in n.targets))
+                                 or (isinstance(n, ast.withitem) and n.optional_vars is not None
+                                     and said(n.optional_vars) == held.id))]
+                    if not bound or not all(any(isinstance(c, ast.Call) and last(c) in LOCKS for c in ast.walk(value))
+                                            for value in bound):
+                        find(name, node, "locks a file that none of %s names" % ", ".join(LOCKS))
+                if last(node) == "shown" and harness(callee, name):
+                    up, below, built, carried, key = use_of(node)
+                    if not (isinstance(up, ast.Expr) or (not built and key is None and isinstance(up, ast.BinOp)
+                                                         and isinstance(up.op, ast.Mod) and below is up.right
+                                                         and sentence(up))):
+                        find(name, node, "uses a path in the receipt folder for something other than a message")
+            for what in SUBJECTS:
+                if is_subject(node, what, name) and not is_subject(parent.get(node), what, name):
+                    learning = follow(name, node, what) or learning
+        return learning
+
+    while True:
+        del found[:]
+        if not any([judge(name, tree) for name, tree in trees.items()]):
+            return found, used
+
+
+def read_back(added=""):
+    """What the scan finds in the harness as it is, with `added` at the end of run_session.py."""
+    sources = harness_sources()
+    sources["run_session.py"] += "\n\n" + added
+    return scan(sources)[0]
 
 
 class NothingReadBackTests(unittest.TestCase):
@@ -746,34 +1198,24 @@ class NothingReadBackTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        LOCAL.clear()
-        LOCAL.update(local_names())
         cls.sources = harness_sources()
+        cls.found, cls.used = scan(cls.sources)
 
     def test_the_harness_reads_nothing_back_from_the_receipt_folder(self):
-        found = [line for name, source in self.sources.items() for line in read_back(source, name)]
-        self.assertEqual(found, [], "\n" + "\n".join(found))
+        self.assertEqual(self.found, [], "\n" + "\n".join(self.found))
 
-    def test_every_function_allowed_a_read_and_every_use_listed_is_still_there(self):
+    def test_everything_listed_is_still_there(self):
         import ast
-        defined = local_names()
-        self.assertEqual(sorted(set(READS) - defined), [], "a function allowed a read is gone: take it off the list")
-        used = {ast.unparse(n) for source in self.sources.values() for n in ast.walk(ast.parse(source))
-                if isinstance(n, ast.Attribute)}
-        self.assertEqual(sorted((set(ELSEWHERE) | set(NO_FILE)) - used), [],
+        defined = {n.name for source in self.sources.values() for n in ast.walk(ast.parse(source))
+                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        named = set(CALLERS) - {"load_receipt"} | {f for only in list(CALLERS.values()) + list(ONLY_IN.values()) for f in only}
+        self.assertEqual(sorted(named - defined), [], "a function a list names is gone: take it off the list")
+        attributes = {ast.unparse(n) for source in self.sources.values() for n in ast.walk(ast.parse(source))
+                      if isinstance(n, ast.Attribute)}
+        self.assertEqual(sorted((set(ELSEWHERE) | set(NO_FILE) | set(ONLY_IN)) - attributes), [],
                          "something listed of another file of the skill is no longer used: take it off the list")
-        calls = {(function, ast.unparse(n.func)) for source in self.sources.values()
-                 for function, n in self.calls_by_function(ast.parse(source))}
-        self.assertEqual(sorted(set(USES) - calls), [], "a use that is listed is gone: take it off the list")
-
-    @staticmethod
-    def calls_by_function(tree):
-        import ast
-        for fn in ast.walk(tree):
-            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for n in ast.walk(fn):
-                    if isinstance(n, ast.Call):
-                        yield fn.name, n
+        self.assertEqual(sorted((set(USES) | set(WT_USES) | set(BY_FOLDER)) - self.used), [],
+                         "a use that is listed is gone: take it off the list")
 
     ADDED = {
         "a path made in the receipt folder":
@@ -782,6 +1224,11 @@ class NothingReadBackTests(unittest.TestCase):
             "def peek(rdir):\n    with open(egress.shown(rdir, RECEIPT)) as f:\n        return json.load(f)\n",
         "the receipt opened to read by its descriptor":
             "def peek(rdir):\n    return os.open(egress.shown(rdir, RECEIPT), os.O_RDONLY)\n",
+        "the receipt read through the harness's own reader":
+            "def peek(rdir):\n    return json.loads(egress.read_shown(rdir, RECEIPT, 1000))\n",
+        "a file read through the folder's descriptor":
+            "def peek(rdir):\n    folder = egress.receipt_folder(rdir)\n"
+            "    return os.open('receipt.json', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)\n",
         "the reader of receipts":
             "def peek(rid):\n    return v.load_receipt(rid)['worktree']\n",
         "a lock taken in the receipt folder":
@@ -789,17 +1236,21 @@ class NothingReadBackTests(unittest.TestCase):
         "a lock taken on a file the harness does not name":
             "def peek(path):\n    with open(path, 'a') as f:\n        fcntl.flock(f, fcntl.LOCK_EX)\n",
         "a path built by hand and given to the harness's own reader":
-            "def peek(rdir):\n    return tail(rdir + '/receipt.json')\n",
+            "def peek(rdir):\n    return egress.read_shown(rdir + '/..', RECEIPT, 1000)\n",
+        "a path filled in by hand":
+            "def peek(rdir):\n    return open('%s/receipt.json' % rdir)\n",
         "a reader in another file of the skill":
             "def peek(rid):\n    return v.load_drives(rid)\n",
         "a log read for more than a quote":
-            "def peek(rdir):\n    return tail(egress.shown(rdir, RECEIPT))\n",
+            "def peek(rdir):\n    return tail(rdir, RECEIPT)\n",
         "a log opened to add to by its name alone":
             "def peek(rdir):\n    return open(egress.shown(rdir, 'serve.log'), 'ab')\n",
-        "a log opened to add to through a symlink or a pipe left there":
-            "def peek(rdir):\n    return os.open(egress.shown(rdir, 'serve.log'), os.O_WRONLY | os.O_APPEND)\n",
         "the folder listed":
             "def peek(rdir):\n    return os.listdir(rdir)\n",
+        "the folder walked":
+            "def peek(rdir):\n    return list(os.walk(rdir))\n",
+        "a command run in the folder":
+            "def peek(rdir):\n    return subprocess.run(['cat', 'receipt.json'], cwd=rdir)\n",
         "the folder under another name":
             "def peek(rdir):\n    folder = rdir\n    return folder\n",
         "a path kept in another name":
@@ -808,14 +1259,45 @@ class NothingReadBackTests(unittest.TestCase):
             "def peek(rdir):\n    return open(rdir + '/receipt.json')\n",
         "the receipt folder found again from the id":
             "def peek(rid):\n    return open(os.path.join(v.receipt_dir(rid), 'areas.json'))\n",
+        "a helper that names the folder another way":
+            "def peek(rdir):\n    return peek_in(rdir)\n\n"
+            "def peek_in(folder):\n    return open(os.path.join(folder, 'receipt.json')).read()\n",
+        "a helper handed the folder by a keyword":
+            "def peek(rdir):\n    return peek_in(1, where=rdir)\n\n"
+            "def peek_in(n, where=None):\n    return os.listdir(where)\n",
+        "a helper handed the folder inside a list":
+            "def peek(rdir):\n    return peek_in([rdir])\n\ndef peek_in(folders):\n    return os.listdir(folders[0])\n",
+        "a path built from where every receipt folder is":
+            "def peek(rid):\n    return open(os.path.join(v.verification_home(), 'receipts', rid, 'receipt.json')).read()\n",
+        "a path built from the folder of receipt folders":
+            "def peek(rid):\n    return open(os.path.join(v.receipts_root(), rid, 'receipt.json')).read()\n",
+        "the folder taken from the environment a drive helper is given":
+            "def peek():\n    return open(os.path.join(os.environ['VERIFICATION_RECEIPT_DIR'], 'receipt.json')).read()\n",
+        "the folder taken by its name as a text":
+            "def peek(self):\n    return open(os.path.join(getattr(self, 'rdir'), 'receipt.json')).read()\n",
+        "a file of the worktree read after the app has run":
+            "def peek(rec):\n    return open(os.path.join(rec['worktree'], 'areas.json')).read()\n",
+        "a file of the worktree read through a helper":
+            "def peek(rec):\n    return peek_in(rec.get('worktree'))\n\n"
+            "def peek_in(tree):\n    return open(tree + '/areas.json').read()\n",
     }
 
     def test_each_kind_of_read_added_to_the_harness_is_found(self):
-        for what, added in self.ADDED.items():
+        # One scan for them all: each is added under names of its own, and is found by them.
+        found = read_back("\n\n".join(added.replace("peek", "peek%d" % i) for i, added in enumerate(self.ADDED.values())))
+        self.assertEqual([line for line in found if " in peek" not in line], [])
+        for i, (what, added) in enumerate(self.ADDED.items()):
             with self.subTest(added=what):
-                found = read_back(self.sources["run_session.py"] + "\n\n" + added, "run_session.py")
-                self.assertTrue(found, "the scan passed %s:\n%s" % (what, added))
-                self.assertTrue(all("in peek" in line for line in found), found)
+                self.assertTrue([line for line in found if " in peek%d," % i in line or " in peek%d_in," % i in line],
+                                "the scan passed %s:\n%s" % (what, added))
+
+    def test_a_call_is_a_function_of_the_harness_by_what_it_is_and_never_by_its_last_name(self):
+        # `run`, `walk` and `close` are names of functions the harness defines too.
+        for call in ("subprocess.run(['ls'], cwd=rdir)", "os.walk(rdir)", "shutil.walk(rdir)", "other.tail(rdir, 'serve.log')"):
+            with self.subTest(call=call):
+                self.assertTrue(read_back("def peek(rdir):\n    return %s\n" % call))
+        self.assertEqual(read_back("def peek(rdir):\n    return run_id(rdir)\n"), [])
+        self.assertEqual(read_back("def peek(rdir):\n    return egress.kept_folder(rdir)\n"), [])
 
 
 if __name__ == "__main__":

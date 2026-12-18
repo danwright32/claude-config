@@ -153,7 +153,11 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     its locks are in a second folder of the run's own (kept_folder), found from the receipt
     folder alone and never through a variable of whoever asks. Every profile refuses writes and
     reads there (kept_rule): a lock is taken through a file opened only to read. What the
-    harness leaves in the receipt folder is for a reader and is reached through `shown`.
+    harness leaves in the receipt folder is for a reader, and is opened through the folder
+    opened as a folder (receipt_folder). No profile lets a receipt folder's name, or a
+    worktree's, be taken away and a symlink left in its place (receipts_rule): the harness
+    writes there by name, under no profile. The project's own ready, stamp and stop commands
+    run under those same rules about files (command_profile_text, claude-config#5369).
   * The kernel's own connection log is read too, by the same stream (claude-config#5236; the notes
     above KERNEL_SAYS hold what was measured). It logs the socket connects a process makes off
     this machine, whoever signed the program, but not a request NSURLSession makes, which left no
@@ -448,14 +452,16 @@ def ledger_rule(folder=None):
     return closed_rule(folder or ledger_folder())
 
 
+def quoted(text):
+    """`text` as it is written between the quotes of a string in a profile."""
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def closed_rule(folder, reads=False):
     """The lines that refuse every write under `folder` and to each name on the way to it (see
     ledger_rule), and with `reads` every read under it too."""
     folder = os.path.abspath(folder)
     real = os.path.realpath(folder)
-
-    def quoted(name):
-        return name.replace("\\", "\\\\").replace('"', '\\"')
     return ('(deny file-write* (subpath "%s"))\n' % quoted(real)
             + ('(deny file-read* (subpath "%s"))\n' % quoted(real) if reads else "")
             + "".join('(deny file-write* (literal "%s"))\n' % quoted(name) for name in walked_to(folder) if name != real))
@@ -472,21 +478,55 @@ def kept_rule(folder=None):
     return closed_rule(folder or kept_root(), reads=True)
 
 
-def profile_text(tag, ledger=None):
-    """Serve's profile: every connection allowed, each one off this machine reported, no write to
-    the ledger's folder (`ledger`, or the one the environment names) and no write or read where
-    runs keep what is their own (kept_rule). Those rules go before every rule about connections,
-    whose order decides what a compiled profile reports (refusal_rule). A name on the way to both
-    folders is refused once."""
+WORKTREE = "worktree"  # what a run's worktree is called, in its receipt folder
+MATCHED = "\\.^$*+?()[]{}|"  # what a profile's regular expression gives a meaning of its own
+
+
+def receipts_rule(home=None):
+    """Refuse every write to the NAME of a receipt folder, of the folder they are all in and each
+    name on the way to it, and of a run's worktree: none can be renamed, removed, replaced or made.
+    What is inside a receipt folder and inside a worktree is written as under no sandbox, as the
+    names on the way to the ledger's folder are (ledger_rule; measured, macOS 27.2).
+
+    The harness writes in a receipt folder by name, under no profile. A served app that could take
+    its receipt folder away and leave a symlink to what another run keeps would have those writes
+    made there for it (claude-config#5352), and one that could do the same to a worktree would
+    have a `stop` remove what the symlink names. The names are refused for every run's folder and
+    not this run's alone: a write through one run's folder lands in another's."""
+    folder = os.path.abspath(v.receipts_root(home))
+    inside = "^" + "".join("\\" + c if c in MATCHED else c for c in os.path.realpath(folder)) + "/[^/]+"
+    return ("".join('(deny file-write* (literal "%s"))\n' % quoted(name) for name in walked_to(folder))
+            + "".join('(deny file-write* (regex "%s"))\n' % quoted(inside + end) for end in ("$", "/" + WORKTREE + "$")))
+
+
+def closed_text(ledger=None, home=None):
+    """The rules every profile carries about files: no write to the ledger's folder (`ledger`, or
+    the one the environment names), no write or read where runs keep what is their own
+    (kept_rule), and no write to the name of a receipt folder (receipts_rule), under `home` or the
+    VERIFICATION_HOME the environment names. A name on the way to more than one of them is
+    refused once."""
     closed = []
-    for line in (ledger_rule(ledger) + kept_rule()).splitlines(True):
+    for line in (ledger_rule(ledger) + kept_rule(kept_root(home)) + receipts_rule(home)).splitlines(True):
         if line not in closed:
             closed.append(line)
-    return ("(version 1)\n"
-            "(allow default)\n"
-            + "".join(closed)
+    return "".join(closed)
+
+
+def profile_text(tag, ledger=None):
+    """Serve's profile: every connection allowed, each one off this machine reported, and the rules
+    about files every profile carries (closed_text). Those go before every rule about connections,
+    whose order decides what a compiled profile reports (refusal_rule)."""
+    return (command_profile_text(ledger)
             + "(allow network-outbound (remote ip \"*:*\") (with report) (with message \"%s\"))\n" % tag
             + THIS_MACHINE)
+
+
+def command_profile_text(ledger=None, home=None):
+    """The profile of a project's own ready, stamp and stop commands: the rules about files every
+    profile carries and nothing about connections, which are neither refused nor reported. The
+    commands come from the commit under test and run what serve can edit, so they are as shut out
+    of the ledger's folder and of what runs keep as serve is (claude-config#5369)."""
+    return "(version 1)\n(allow default)\n" + closed_text(ledger, home)
 
 
 def refusal_rule(path_regex, tag):
@@ -657,10 +697,13 @@ def run_folders(folder):
 #
 # What the harness leaves in the receipt folder is for a reader: serve and the drive helper write
 # there as under no sandbox, so none of it is read back to decide anything. Each such file is
-# named here and reached through `shown`, and a test holds every use of it to a write, to a tail
-# quoted in a message, or to the one comparison that refuses a rewritten receipt by name.
+# named here and opened by the functions below, through the folder opened as a folder and never by
+# a path. A test holds every use of it to a write, to a tail quoted in a message, or to the one
+# comparison that refuses a rewritten receipt by name.
 KEPT = "kept"
-SHOWN = ("receipt.json", "drives.jsonl", "guides", "serve.log", "supervisor.log", "egress.jsonl", "egress-beat.err")
+SHOWN_GUIDES = "guides"
+SHOWN = ("receipt.json", "drives.jsonl", SHOWN_GUIDES, "serve.log", "supervisor.log", "egress.jsonl",
+         "egress-beat.err")
 
 
 def kept_root(home=None):
@@ -668,30 +711,62 @@ def kept_root(home=None):
     return os.path.join(home or v.verification_home(), KEPT)
 
 
+def home_of(rdir):
+    """The VERIFICATION_HOME the receipt folder `rdir` is under, from the folder's own place."""
+    return os.path.dirname(os.path.dirname(os.path.normpath(rdir)))
+
+
 def kept_folder(rdir):
     """What the run in receipt folder `rdir` keeps for itself: a folder named as the receipt folder
     is, under the same VERIFICATION_HOME."""
-    rdir = os.path.normpath(rdir)
-    return os.path.join(os.path.dirname(os.path.dirname(rdir)), KEPT, os.path.basename(rdir))
+    return os.path.join(kept_root(home_of(rdir)), os.path.basename(os.path.normpath(rdir)))
 
 
-def shown(rdir, name, *below):
-    """The path of something the harness leaves in the receipt folder for a reader. Raises
-    ValueError for a name that is not one of them."""
+def shown(rdir, name):
+    """The path of something the harness leaves in the receipt folder for a reader, for a message:
+    nothing is opened by it (in_shown). Raises ValueError for a name that is not one of them."""
     if name not in SHOWN:
         raise ValueError("%r is not something the harness leaves in a receipt folder" % (name,))
-    return os.path.join(rdir, name, *below)
+    return os.path.join(rdir, name)
+
+
+def receipt_folder(rdir):
+    """The receipt folder itself, open, as a descriptor every file in it is then reached from.
+    Raises OSError when what stands at `rdir` is anything but a folder, a symlink to one included:
+    whatever the harness writes by name in a folder taken away and replaced by a symlink is
+    written where the symlink leads (claude-config#5352). The profiles refuse that swap to all
+    they are handed to (receipts_rule); this refuses to go by one that was made all the same."""
+    try:
+        return os.open(rdir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise OSError(e.errno, "the receipt folder is not a folder (%s)" % e.strerror, rdir)
+
+
+def in_shown(rdir, name, flags, mode=0o600):
+    """Open the file of that name in the receipt folder and return the descriptor. Serve can leave
+    a symlink or a pipe under the name, so it is opened as neither and never waited on: raises
+    OSError for anything there but a file."""
+    shown(rdir, name)
+    folder = receipt_folder(rdir)
+    try:
+        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, mode, dir_fd=folder)
+    finally:
+        os.close(folder)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "what is under this name in the receipt folder is not a file", name)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def open_shown(rdir, name):
     """Open something the harness adds to in the receipt folder, to append, and return the
-    descriptor. Serve can leave a symlink or a pipe under the name, so it is opened as neither and
-    never waited on: raises OSError for anything there but a file. What comes back blocks as any
-    file does, since it is also what a child is handed as its output."""
-    fd = os.open(shown(rdir, name), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    descriptor (in_shown). What comes back blocks as any file does, since it is also what a child
+    is handed as its output."""
+    fd = in_shown(rdir, name, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(errno.EINVAL, "what is under this name in the receipt folder is not a file", name)
         fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
     except BaseException:
         os.close(fd)
@@ -699,12 +774,79 @@ def open_shown(rdir, name):
     return fd
 
 
-def shown_tail(rdir, name, limit=300):
-    """The end of something left in the receipt folder, as words for a message and nothing else:
-    serve can rewrite it. Empty when it cannot be read."""
+def read_shown(rdir, name, most, end=False):
+    """At most `most` bytes of something left in the receipt folder, from its start or, with `end`,
+    its last. For a comparison or a quote and nothing else: serve can rewrite it. Raises OSError
+    when there is no file of that name (in_shown)."""
+    with os.fdopen(in_shown(rdir, name, os.O_RDONLY), "rb") as f:
+        if end:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - most))
+        return f.read(most)
+
+
+def write_shown(rdir, name, text, mode):
+    """Write something the harness leaves in the receipt folder whole, and rename it into place:
+    never through a symlink left under its name, nor through one left as the folder."""
+    shown(rdir, name)
+    folder = receipt_folder(rdir)
     try:
-        with open(shown(rdir, name), errors="replace") as f:
-            return " ".join(f.read().split())[-limit:]
+        tmp = name + ".tmp"
+        try:
+            os.unlink(tmp, dir_fd=folder)
+        except FileNotFoundError:
+            pass
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=folder),
+                       "w", errors="replace") as f:
+            f.write(text)
+        os.replace(tmp, name, src_dir_fd=folder, dst_dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
+def remove_shown(rdir, name):
+    """Remove something the harness left in the receipt folder: the name, never what a symlink
+    under it leads to. Raises OSError when it cannot, FileNotFoundError when nothing is there."""
+    shown(rdir, name)
+    folder = receipt_folder(rdir)
+    try:
+        os.unlink(name, dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
+def leave_guides(rdir, guides):
+    """Make the folder of guides in the receipt folder and copy each guide of `guides`, {the name it
+    is left under: the file it is copied from}, into it, for a reader. Raises OSError when the
+    folder is already there or is not one."""
+    folder = receipt_folder(rdir)
+    try:
+        os.mkdir(SHOWN_GUIDES, dir_fd=folder)
+        inside = os.open(SHOWN_GUIDES, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+    finally:
+        os.close(folder)
+    try:
+        for name, source in guides.items():
+            with open(source, "rb") as f, os.fdopen(
+                    os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=inside), "wb") as out:
+                shutil.copyfileobj(f, out)
+    finally:
+        os.close(inside)
+
+
+QUOTED_MOST = 4096  # how much of the end of a log is read to be quoted
+
+
+def shown_end(rdir, name, most=QUOTED_MOST):
+    """The end of something left in the receipt folder, as text for a message and nothing else:
+    serve can rewrite it. Raises OSError when it cannot be read (read_shown)."""
+    return read_shown(rdir, name, most, end=True).decode("utf-8", "replace")
+
+
+def shown_tail(rdir, name, limit=300):
+    """The end of something left in the receipt folder as one line of words. Empty when it cannot
+    be read."""
+    try:
+        return " ".join(shown_end(rdir, name).split())[-limit:]
     except OSError:
         return ""
 
@@ -2744,7 +2886,7 @@ class Monitor:
                 said_nothing = os.fstat(err.fileno()).st_size == 0
                 err.close()
                 if said_nothing:  # leave no empty file in every receipt
-                    os.unlink(shown(self.rdir, "egress-beat.err"))
+                    remove_shown(self.rdir, "egress-beat.err")
             except OSError:
                 pass
         left = remove_beat_program(self.run_dir)

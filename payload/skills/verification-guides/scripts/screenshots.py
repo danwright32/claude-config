@@ -231,12 +231,20 @@ def _upload(gh, slug, files, message):
            " nothing was added. Publish again" % (BRANCH, slug, UPLOAD_TRIES))
 
 
-def publish(areas, slug, pr, base_rid, head_rid, gh=_gh, home=None, link=None):
+def _receipt(receipt_id, home, receipts):
+    """A run's receipt: the caller's own when it hands them over, {receipt id: receipt}, and the
+    one beside the run otherwise. run_session.py hands over each run's own record, which the app
+    the run served cannot write; the receipt beside a run is that app's to rewrite."""
+    return receipts[receipt_id] if receipts is not None else v.load_receipt(receipt_id, home)
+
+
+def publish(areas, slug, pr, base_rid, head_rid, gh=_gh, home=None, link=None, receipts=None):
     """Put a run's pictures where the PR body can show them, and return the manifest render reads.
 
     `areas` is the BASE areas.json, the one that judges the merge. Every refusal happens before
     anything is uploaded, the public repository rule above all (Dan, 2026-11-10: pictures in a
-    public repository only of made up seed data).
+    public repository only of made up seed data). `receipts` is the two runs' receipts for a
+    caller that holds them (_receipt).
     """
     if base_rid == head_rid:
         v.fail("screenshots-same-receipt", "the base and head receipts are both %s: the before pictures come from"
@@ -246,7 +254,7 @@ def publish(areas, slug, pr, base_rid, head_rid, gh=_gh, home=None, link=None):
     if link is not None and not ARTIFACT_RE.match(link):
         v.fail("screenshots-bad-link", "%r is not a claude.ai Artifact link: the private link is the page the"
                " pictures were published to with the Artifact tool, which only its owner can open" % link)
-    base, head = v.load_receipt(base_rid, home), v.load_receipt(head_rid, home)
+    base, head = _receipt(base_rid, home, receipts), _receipt(head_rid, home, receipts)
     required = required_shots(areas, head.get("areas", []))
     if not required:
         v.fail("screenshots-no-screens", "run %s covers %s, and none of them declares screens in areas.json, so"
@@ -502,21 +510,22 @@ def _pull(gh, slug, pr, head_sha):
     return body, pr_head
 
 
-def write_section(areas, slug, pr, base_rid, head_rid, gh=None, home=None, link=None):
+def write_section(areas, slug, pr, base_rid, head_rid, gh=None, home=None, link=None, receipts=None):
     """Publish a run's pictures and write their block into the pull request's body on GitHub.
 
     The body is read twice: before anything is uploaded, so a refusal there uploads nothing, and
     again right before the edit, so the body written into is the one GitHub holds then. A refusal
     at the second read comes after the pictures were uploaded and leaves the body as it was. Only the block is
     changed (apply_block). The edit counts as made once the body GitHub answers it with holds the
-    block. Returns what was written; every refusal is a VerificationError.
+    block. Returns what was written; every refusal is a VerificationError. `receipts` is the two
+    runs' receipts for a caller that holds them (_receipt).
     """
     gh = gh or _gh_exact
     if not isinstance(pr, int) or pr < 1:
         v.fail("usage", "--pr must be the pull request number")
-    head_sha = v.load_receipt(head_rid, home)["head_sha"]
+    head_sha = _receipt(head_rid, home, receipts)["head_sha"]
     _pull(gh, slug, pr, head_sha)
-    m = publish(areas, slug, pr, base_rid, head_rid, gh=gh, home=home, link=link)
+    m = publish(areas, slug, pr, base_rid, head_rid, gh=gh, home=home, link=link, receipts=receipts)
     block = render_block(m)
     body, pr_head = _pull(gh, slug, pr, head_sha)
     new = apply_block(body, block)

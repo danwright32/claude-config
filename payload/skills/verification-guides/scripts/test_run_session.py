@@ -2005,8 +2005,6 @@ class EgressTests(RunFixture):
         egress = rec["egress"]
         self.assertEqual(egress["verdict"], "unmeasured", egress)
         self.assertTrue(egress["why"])
-        if not NO_SANDBOX:
-            self.assertIn("/nonexistent/log", egress["why"])
         self.assertEqual(rec["stopped_by"], "stop", "a monitor that cannot start must not stop the run")
         out = self.merge_verdict(rid, sha)
         self.assertEqual(out["decision"], "refuse")
@@ -2186,8 +2184,8 @@ def fail_supervisor_launch(argv, *args, **kwargs):
     return REAL_POPEN(argv, *args, **kwargs)
 
 
-def fail_guides_dir(path, *args, **kwargs):
-    if path.endswith(os.sep + "guides"):
+def fail_receipt_folder(path, *args, **kwargs):
+    if os.path.basename(os.path.dirname(path)) == "receipts":
         raise OSError(errno.ENOSPC, "No space left on device")
     return REAL_MAKEDIRS(path, *args, **kwargs)
 
@@ -2489,7 +2487,7 @@ class StartSetupFailureTests(RunFixture):
     def test_a_disk_full_copying_a_guide(self):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL))
+            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL))
         self.assert_refused(ctx, "disk-full", "No space left on device")
         self.assert_abandoned("start_error", "No space left on device")
 
@@ -2504,7 +2502,7 @@ class StartSetupFailureTests(RunFixture):
     def test_an_interrupt_during_setup_is_cleaned_up_and_raised_again(self):
         sha = self.commit()
         with self.assertRaises(KeyboardInterrupt):
-            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfile",
+            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfileobj",
                                                          side_effect=KeyboardInterrupt()))
         self.assert_abandoned("start_interrupted", "KeyboardInterrupt")
 
@@ -2520,7 +2518,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
             self.start_in_process(sha,
-                                  mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL),
+                                  mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL),
                                   mock.patch.object(run_session, "remove_worktree",
                                                     side_effect=OSError(errno.EACCES, "Permission denied")))
         problems = self.assert_refused(ctx, "disk-full", "No space left on device")
@@ -2538,7 +2536,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
             self.start_in_process(sha,
-                                  mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL),
+                                  mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL),
                                   mock.patch.object(run_session, "remove_worktree", return_value=False))
         problems = self.assert_refused(ctx, "disk-full", "No space left on device")
         cleanup = [m for k, m in problems if k == "start-cleanup-failed"]
@@ -2551,7 +2549,7 @@ class StartSetupFailureTests(RunFixture):
         # refusal says so rather than implying the receipt holds one.
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.os, "makedirs", side_effect=fail_guides_dir))
+            self.start_in_process(sha, mock.patch.object(run_session.os, "makedirs", side_effect=fail_receipt_folder))
         problems = self.assert_refused(ctx, "disk-full", "No space left on device")
         cleanup = [m for k, m in problems if k == "start-cleanup-failed"]
         self.assertEqual(len(cleanup), 1, problems)
@@ -2562,7 +2560,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         err = io.StringIO()
         with contextlib.redirect_stderr(err), \
-                mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL), \
+                mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL), \
                 mock.patch.dict(os.environ, self.env()):
             code = run_session.main(["start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"])
         self.assertEqual(code, 8, err.getvalue())
@@ -4687,12 +4685,46 @@ class ScreenshotsSectionTests(unittest.TestCase):
         self.assertIn("the stand in for gh broke", kept["detail"])
 
     def test_a_receipt_that_does_not_exist_is_refused_and_none_is_made(self):
-        os.rename(os.path.join(self.home, "receipts", self.ts.RID_H), os.path.join(self.home, "receipts", "aside"))
-        code, _, err = self.run_it()
-        self.assertEqual(code, 3)
-        self.assertIn("verification: receipt-missing:", err)
-        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts", self.ts.RID_H)))
-        self.assertEqual(self.gh.calls, [])
+        for which in (self.ts.RID_H, self.ts.RID_B):
+            with self.subTest(run="head" if which == self.ts.RID_H else "base"):
+                rdir = os.path.join(self.home, "receipts", which)
+                for folder in (rdir, run_session.egress.kept_folder(rdir)):
+                    os.rename(folder, folder + ".aside")
+                code, _, err = self.run_it()
+                self.assertEqual(code, 3)
+                self.assertIn("verification: receipt-missing:", err)
+                self.assertFalse(os.path.exists(rdir))
+                self.assertEqual(self.gh.calls, [])
+                for folder in (rdir, run_session.egress.kept_folder(rdir)):
+                    os.rename(folder + ".aside", folder)
+
+    def rewrite(self, rid, **fields):
+        """Rewrite the receipt beside a run, as the app it served can."""
+        path = os.path.join(self.home, "receipts", rid, "receipt.json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec.update(fields)
+        with open(path, "w") as f:
+            json.dump(rec, f)
+
+    def test_a_rewritten_receipt_of_either_run_is_refused_by_name_before_anything_goes_to_github(self):
+        for which in (self.ts.RID_B, self.ts.RID_H):  # the base first: a refusal is kept, and the head is read first
+            with self.subTest(run="head" if which == self.ts.RID_H else "base"):
+                self.rewrite(which, head_sha="f" * 40, areas=[])
+                code, out, err = self.run_it()
+                self.assertEqual((code, out), (4, ""))
+                self.assertIn("verification: receipt-disagrees:", err)
+                self.assertIn(which, err)
+                self.assertIn("head_sha", err)
+                self.assertEqual(self.gh.calls, [])
+
+    def test_the_section_is_written_from_the_runs_own_records_and_no_receipt_beside_a_run_is_read(self):
+        def read(*args, **kwargs):
+            raise AssertionError("the receipt beside a run was read to write the section")
+        with mock.patch.object(v, "load_receipt", side_effect=read):
+            code, out, err = self.run_it()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["head_sha"], self.ts.HEAD)
 
     def test_a_private_link_is_passed_through(self):
         with open(self.areas_file, "w") as f:

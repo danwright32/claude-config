@@ -712,7 +712,9 @@ class Refusals(unittest.TestCase):
         above = [os.path.join(top, "home", "kept"), os.path.join(top, "home"), top]
         while above[-1] != os.path.dirname(above[-1]):
             above.append(os.path.dirname(above[-1]))
-        self.assertEqual(sorted(kept), sorted(above[:-1]), "every folder above it, and never the root")
+        # The folder of receipt folders is kept in place too, as a name beside those (receipts_rule).
+        self.assertEqual(sorted(kept), sorted(above[:-1] + [os.path.join(top, "home", "receipts")]),
+                         "every folder above it, and never the root")
         self.assertNotIn(folder, kept, "the folder itself is refused with everything under it")
 
     def test_a_symlink_on_the_way_to_the_ledgers_folder_is_kept_in_place_with_the_way_to_what_it_names(self):
