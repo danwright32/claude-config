@@ -285,14 +285,18 @@ refused "#4417 the sed after a cd into the payload folder is refused"
 runbash "rm -f /tmp/x 'note; payload/x'" "$FIX/dev"
 refused "#4417 a remove of a file whose quoted name holds a semicolon and then a payload path is refused"
 
-echo "what is still let through"
+echo "a find that writes, its quoted words holding a separator"
 
-# No part of this gate reads what find does with -delete or -exec, so a find is let through
-# whatever its words hold. These hold that answer in place: when find is read, they change with it.
+# What find does with -delete or -exec is read (claude-config#5331): the folders it searches are
+# where it writes, whatever separators its quoted words hold.
 runbash "find payload -regex '.*\\.(orig|rej)' -delete" "$FIX/dev"
-allowed "#4417 a find that deletes payload files matching a quoted pattern holding a bar is let through"
+refused "#5331 a find that deletes payload files matching a quoted pattern holding a bar is refused"
 runbash "find payload -name '*.md' -exec sed -i 's|a|b|g' {} +" "$FIX/dev"
-allowed "#4417 a find that runs an in place sed with a quoted bar on payload files is let through"
+refused "#5331 a find that runs an in place sed with a quoted bar on payload files is refused"
+runbash "find tests -regex '.*\\.(orig|rej)' -delete" "$FIX/dev"
+allowed "#5331 control: the same find that deletes in a folder outside payload is let through"
+runbash "find payload -regex '.*\\.(orig|rej)' -exec grep -l 'a|b' {} +" "$FIX/dev"
+allowed "#5331 control: a find that runs a search of payload files with a quoted bar is let through"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
