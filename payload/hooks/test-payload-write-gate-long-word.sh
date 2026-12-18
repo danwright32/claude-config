@@ -229,9 +229,9 @@ else
   check "the end word is split by lib/shell-words.py shlex_split" "the gate answered $BOUNDED_RC and the library split with: ${split:-nothing}"
 fi
 
-# The search for a script file the command runs ends in one that finds a slash anywhere, written
-# shorter by this change, so a script run by its path, with no shell named, is still read and
-# refused, with a short argument and with the long word.
+# The search for a script file the command runs finds one run by its path, with no shell named,
+# through the search's last branch, a plain slash. These rows prove such a script is still found,
+# read and refused, with a short argument and with the long word.
 echo "payload write gate: a script run by its path is read, with a short argument and a long one"
 printf 'echo x > %s\n' "$FIX/dev/payload/LESSONS.md" > "$FIX/dev/run-me.sh"
 chmod +x "$FIX/dev/run-me.sh"
@@ -250,6 +250,39 @@ for name in by-path by-path-long by-full-path; do
   [ "$RC" -eq 2 ] && said=ok || said="it answered $RC in $SECS s"
   check "the gate refuses a script that writes under payload, run $name" "$said"
 done
+
+# Finding the nearest folder that exists above a destination. macOS's dirname refuses a path longer
+# than the system takes, so on a Mac the destination case never walks the path's folders; GNU's
+# takes a path of any length, so on Linux a walk running dirname once per folder ran past BOUND.
+# A stand in that answers as GNU's does, first on PATH, makes this Mac walk as Linux does, and
+# counts its calls: one per destination, however many folders its path has.
+echo "payload write gate: a destination of many folders is answered in time with a dirname that takes any length"
+mkdir -p "$FIX/gnu"
+cat > "$FIX/gnu/dirname" <<'PL'
+#!/usr/bin/perl
+open(my $f, ">>", $ENV{LONG_WORD_DIRNAME_LOG}); print $f "call\n"; close $f;
+for my $s (@ARGV) {
+  if ($s =~ m{\A/+\z}) { print "/\n"; next; }
+  $s =~ s{/+\z}{};
+  if ($s !~ m{/}) { print ".\n"; next; }
+  $s =~ s{[^/]*\z}{};
+  $s =~ s{/+\z}{};
+  print(($s eq "" ? "/" : $s), "\n");
+}
+PL
+chmod +x "$FIX/gnu/dirname"
+: > "$FIX/dirname.log"
+saved_path="$PATH"
+export LONG_WORD_DIRNAME_LOG="$FIX/dirname.log"
+PATH="$FIX/gnu:$PATH" answer "$FIX/destination-100000.json"
+PATH="$saved_path"
+calls="$(grep -c . "$FIX/dirname.log")"
+echo "  destination 100000: answered $RC in $SECS s, dirname called $calls times"
+if [ "$RC" -eq 2 ] && [ "$calls" -ge 1 ] && [ "$calls" -le 3 ]; then
+  check "the gate refuses a destination of 50,000 folders within $BOUND s, calling dirname at most 3 times" ok
+else
+  check "the gate refuses a destination of 50,000 folders within $BOUND s, calling dirname at most 3 times" "it answered $RC in $SECS s and called dirname $calls times"
+fi
 
 echo
 echo "passed: $pass, failed: $fail"

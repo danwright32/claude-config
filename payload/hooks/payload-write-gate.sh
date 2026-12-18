@@ -113,6 +113,30 @@ cut_at(){
   if [ "${#CUT_HEAD}" -lt "${#1}" ]; then CUT_TAIL="${1:$(( ${#CUT_HEAD} + 1 ))}"; else CUT_TAIL="$1"; fi
 }
 
+# nearest_dir <folder>: NEAREST, the folder that walking up from <folder> with dirname stops at: the
+# first one that exists, or / or . at the top. The walk runs dirname once per folder of the path,
+# each time on the whole path, which a path of thousands of folders makes take minutes where
+# dirname takes a path of any length (GNU's does). This walks down from the top instead, with no
+# process, and reaches the same folder: a folder exists only where every folder above it does. A
+# path longer than 4096 characters is longer than Linux or macOS takes, so nothing past that is
+# looked at. An empty <folder>, what macOS's dirname gives for a path too long for it, is ., as
+# dirname gives for it.
+nearest_dir(){
+  local s="$1" n pos=0 end
+  if [ -d "$s" ] || [ "$s" = / ] || [ "$s" = . ]; then NEAREST="$s"; return 0; fi
+  case "$s" in /*) NEAREST=/ ;; *) NEAREST=. ;; esac
+  [ "${#s}" -gt 4096 ] && s="${s:0:4097}"
+  n="${#s}"
+  while :; do
+    while [ "$pos" -lt "$n" ] && [ "${s:$pos:1}" = / ]; do pos=$((pos + 1)); done
+    [ "$pos" -lt "$n" ] || return 0
+    cut_at "${s:$pos}" /
+    end=$((pos + ${#CUT_HEAD}))
+    [ -d "${s:0:$end}" ] || return 0
+    NEAREST="${s:0:$end}"; pos="$end"
+  done
+}
+
 # A LIBRARY THIS GATE CANNOT LOAD IS NOT NOTHING TO CHECK (claude-config#1900, L10, L1033).
 #
 # Both libraries below answer every question this gate asks: whether a watcher could revert the
@@ -5122,8 +5146,7 @@ while IFS= read -r t; do
   # Judged from the nearest directory that exists: one a command is about to make (mkdir -p, a copy
   # into a new folder) cannot be entered, and was skipped unjudged when this read only the target's
   # own directory (claude-config#2128).
-  d="$(dirname "$t")"
-  while [ ! -d "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do d="$(dirname "$d")"; done
+  nearest_dir "$(dirname "$t")"; d="$NEAREST"
   root="$(sc_clone_root_of "$d")" || continue
   [ -n "$root" ] || continue
   # Only payload/ is mirrored. An edit to claude-sync itself, or to tests/, is this checkout's own
