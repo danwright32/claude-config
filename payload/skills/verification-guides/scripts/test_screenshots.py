@@ -284,7 +284,7 @@ class Shooting(Base):
         self.assertEqual([label for label in map(s.label, failed)], ["invoices list head 1280 dark"],
                          "a helper that exits 0 without saving its picture is a failed shot")
 
-    def test_the_areas_shot_are_the_runs_own_whatever_the_receipt_beside_it_says(self):
+    def test_a_run_whose_receipt_beside_it_names_other_areas_is_refused_and_not_shot(self):
         # The run served an area with no screens. The receipt beside it, which the app it served can
         # write, names one that has them (claude-config#5370).
         self.receipt(RID_H, HEAD, areas=("api",))

@@ -50,7 +50,7 @@ lands on a stranger. So serve is collected LAST: the supervisor watches for it t
 collecting it, signals what is left of its group and waits for that, and only then collects it,
 whether or not the group was empty by then. Every signal this file sends to a child's group goes
 through signal_own, which sends nothing for a child already collected, and no supervisor signals a
-number read from the receipt. The egress monitor, which runs inside the supervisor, sends three
+number read from the run's record. The egress monitor, which runs inside the supervisor, sends three
 signals of its own that do not go through signal_own (egress.py: two in stop_stream, one in
 _end_beat_program); the notes above signal_own say what holds each. What cannot be signalled is
 said in the receipt's stop_detail and left.
@@ -602,10 +602,10 @@ def requested_reason(rdir, unrecorded="stop"):
 
 
 # ---------------------------------------------------------------------------------------------
-# whether a later `stop` may recover a run by the numbers in its receipt (the third #3807 review)
+# whether a later `stop` may recover a run by the numbers in its record (the third #3807 review)
 #
 # `stop`, finding the supervisor gone with no ending recorded, can only go by the two process group
-# numbers the receipt holds, and nothing pins those. That is sound for one case alone: a supervisor
+# numbers the run's record holds, and nothing pins those. That is sound for one case alone: a supervisor
 # killed outright before it began to end its children, whose serve is as a rule still running and
 # still has its number. A supervisor that began to end its groups itself, in a stop or a cut off,
 # and then died or left before it could record an ending (a full disk is enough) leaves the same two
@@ -759,7 +759,7 @@ def leave_unended(rdir, leave=None):
 
 
 def recovery_allowed(rdir):
-    """Whether `stop` may end this run's process groups by the numbers in its receipt: only while
+    """Whether `stop` may end this run's process groups by the numbers in its record: only while
     the supervisor's file is there and whole. A run started by a version of this file older than
     that file has none, and reads as no."""
     try:
@@ -826,7 +826,7 @@ def process_started(pid):
 # number came round about every 90 seconds. A signal sent to it then lands on whatever has it now.
 # So every signal this file sends to a child's group goes through signal_own, which sends while the
 # child is uncollected and not otherwise, and serve is collected in one place, collect, which a stop
-# calls LAST, after it has signalled serve's group and waited for it. A number read from the receipt
+# calls LAST, after it has signalled serve's group and waited for it. A number read from the run's record
 # pins nothing, and no supervisor signals one. Three signals a supervisor sends do NOT go through
 # signal_own: the egress monitor's own, in egress.py (stop_stream, twice, to the report stream's
 # group, and _end_beat_program, to the beat program's). Each follows a poll or a timed out wait on
@@ -1189,7 +1189,7 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     and the check is made on the value the receipt is about to hold (the sixth #3807 review).
 
     `stop`, finding the supervisor gone with no ending, has no child to hold. While recovery_allowed
-    it passes by_receipt, and it alone then signals the group numbers the receipt recorded, which
+    it passes by_receipt, and it alone then signals the group numbers the run's record holds, which
     nothing pins. Otherwise it passes neither, nothing is signalled, and serve_survivors is None
     where the receipt has a serve group: what ps shows under that number may be a stranger's. It
     holds no child, so it never leaves."""
@@ -1291,14 +1291,14 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
     Only a supervisor calls this: from the stop itself when a killed serve has not gone, or from
     the lifeline's thread when its caller is gone and the stop has not finished. It kills serve's
     group and the report stream's group, each only while the supervisor still holds that child
-    uncollected (see held), and never by a number read from the receipt or by matching a command
+    uncollected (see held), and never by a number read from the run's record or by matching a command
     (L1011). A group whose child was already collected is NOT signalled: the receipt's detail says
     so, and that anything left of it may still be running, and says the same of a group the stop
     had already dealt with and left survivors in, and of one the stop had killed without being able
     to list it. Serve is collected last, once its group has been signalled and waited for. It runs
     the project's stop command if the stop had not, and removes the worktree, or says in the detail
     that git could not be run to remove it (see worktree_gone). Before its first
-    signal it takes back the leave a later `stop` had to recover the run by the receipt's numbers
+    signal it takes back the leave a later `stop` had to recover the run by its record's numbers
     (see forbid_recovery), so a cut off that then cannot record its ending leaves no number to be
     signalled. A cut off that follows a stop in this process has that already, from the stop's own
     first act, and the disk is not asked again (see FORBIDDEN). When the system has never told this
@@ -1549,7 +1549,7 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 doc = json.load(f)
             rec = read_receipt(rdir)
             # Before the first child there is: from here until this supervisor begins to end its
-            # children itself, a `stop` that finds it gone may end them by the receipt's numbers.
+            # children itself, a `stop` that finds it gone may end them by its record's numbers.
             # And BEFORE THE LIFELINE'S THREAD IS STARTED (the sixth #3807 review): that thread is
             # the one other thread of a supervisor that ever asks for the file's removal, in a cut
             # off, and allow_recovery forgets a remembered removal and then writes. A removal
@@ -2059,7 +2059,7 @@ def stop(rid):
                 elif recovery_allowed(rdir):
                     # Killed outright before it began to end its children, or left because the
                     # system never told it the file was gone (see leave_unended), having signalled
-                    # nothing. By the numbers the receipt recorded: this process has no child to
+                    # nothing. By the numbers the run's record holds: this process has no child to
                     # hold, so nothing pins them (see held). The one path that signals such a number.
                     rec = do_stop(rdir, "recovered", detail="the supervisor was gone without stopping serve",
                                   by_receipt=True)
@@ -2068,7 +2068,7 @@ def stop(rid):
                     # left before it could record an ending; or a removal it had asked for and not
                     # seen answered landed after it left; or the run was started by a version of
                     # this file older than the supervisor's file. In each case nothing says the
-                    # receipt's numbers are still this run's, so none is signalled.
+                    # record's numbers are still this run's, so none is signalled.
                     rec = do_stop(rdir, "recovered", detail=left_unsignalled(rec), egress_why=EGRESS_LEFT)
     # Written once more, so that a receipt rewritten beside the run since its ending is found too.
     rec = update_receipt(rdir)
@@ -2092,7 +2092,7 @@ def stop(rid):
                                   + left + rewritten)
     if rec.get("serve_pgid") and rec.get("serve_survivors") is None:
         # The run has an ending, and serve's group was not signalled or could not be read when it
-        # was written: by a `stop` that could not go by the receipt's numbers, by a cut off that no
+        # was written: by a `stop` that could not go by its record's numbers, by a cut off that no
         # longer held serve or could not list its group, or by an ordinary stop whose ps failed or
         # could not be started, which killed the group unread. None is not "nothing left" (the
         # fourth #3807 review). A healthy stop records a list here, empty when all of serve went.
