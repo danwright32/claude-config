@@ -17,7 +17,12 @@
 #      a script that names no payload path, a session standing in no checkout, a hold, and a
 #      suite run by its relative name from a builder's worktree;
 #   5. what was refused before this change and still is;
-#   6. a draft of the gate with the added reading taken out, which these rows catch.
+#   6. a script file that runs the script file in turn, hands a shell a string that runs it, or
+#      is larger than the shared reader takes, each behind a cd, and a script file that moved
+#      itself, which stays let through;
+#   7. a cd to a folder only the shell can work out, where the script file is read as run from
+#      the starting folder too;
+#   8. drafts of the gate, each one line different, which these rows catch.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -95,6 +100,46 @@ printf '%s\n' "open('payload/hooks/x.sh', 'w').write('x')" > "$N/writes.py"
 sed 's|payload/hooks/y.sh|tests/y.sh|' "$N/probe.py" > "$N/plain.py"
 # A payload path in quotes and no call that makes a link: the gate reads no write from it.
 printf '%s\n' "print(len(open('payload/hooks/x.sh').read()))" > "$N/reads.py"
+# The same files in the checkout, by the names they have in the worktree: one relative name, two
+# files. And a shell script file there whose text says the whole place it writes.
+cp "$N/probe.py" "$D/tests/probe.py"
+cp "$N/probe.sh" "$D/tests/probe.sh"
+cp "$N/probe.sh" "$FIX/wt/tests/probe.sh"
+cp "$N/plain.py" "$D/tests/plain.py"
+cp "$N/writes.py" "$D/tests/writes.py"
+printf 'echo x > %s\n' "payload/hooks/x.sh" > "$D/tests/writes.sh"
+# Script files that run a script file in turn, each by its full path.
+cat > "$N/outer.sh" <<SH
+python3 $N/probe.py "\$1"
+SH
+cat > "$N/outer2.sh" <<SH
+bash $N/probe.sh "\$1"
+SH
+cat > "$N/outer3.sh" <<SH
+bash $N/outer.sh "\$1"
+SH
+# One that moves itself first to a folder written out in full, and one that moves beneath the
+# folder it starts in. The folder written out is beneath one a call can move to first, and has
+# the name the checkout has beneath the folder above it.
+mkdir -p "$FIX/par/dev"
+cat > "$N/outer-away.sh" <<SH
+cd $FIX/par/dev && python3 $N/probe.py "\$1"
+SH
+cat > "$N/outer-down.sh" <<SH
+cd dev && python3 $N/probe.py "\$1"
+SH
+# One that hands a shell a string which runs the script file.
+cat > "$N/hands.sh" <<SH
+bash -c "python3 $N/probe.py \\\$0" "\$1"
+SH
+# One whose string moves itself to a folder written out in full first.
+cat > "$N/hands-away.sh" <<SH
+bash -c "cd $FIX/par/dev && python3 $N/probe.py \\\$0" "\$1"
+SH
+# A shell script file larger than the shared reader takes.
+{ cat "$N/probe.sh"; python3 -c 'import sys; sys.stdout.write(("# " + "x" * 97 + "\n") * 2800)'; } > "$N/big.sh"
+[ "$(wc -c < "$N/big.sh")" -gt 262144 ] || not_run "the large shell script file did not come out larger than the shared reader takes"
+grep -q 'probe.py \\\$0" "\$1"' "$N/hands.sh" || not_run "the script file that hands a shell a string did not come out as written"
 
 HOLD="$FIX/hold"
 PIDF="$FIX/watch.pid"
@@ -229,7 +274,85 @@ runbash "cd $E && python3 $N/probe.py $E/out && echo x > $D/payload/LESSONS.md"
 refused "f4: a write typed after the script file's run, behind a cd"
 says "f4: by the destination it was refused for before, since the added reading is read last" "REFUSED a write to $D/payload/LESSONS.md"
 
-echo "6. drafts of the gate these rows would catch"
+echo "6. a script file run by a script file"
+
+runbash "bash $N/outer.sh $E/out"
+same_refusal "g1: a shell script file that runs the script file, where the session stands" "$STOOD"
+runbash "cd $E && bash $N/outer.sh $E/out"
+same_refusal "g2: a cd in front of it"
+runbash "bash $N/outer2.sh $E"
+same_refusal "g3: a shell script file that runs the shell script file, where the session stands" "$STOOD"
+runbash "cd $E && bash $N/outer2.sh $E"
+same_refusal "g4: a cd in front of it"
+runbash "cd $E && bash $N/outer3.sh $E/out"
+same_refusal "g5: a cd in front of a script file that runs one that runs the script file"
+runbash "bash $N/hands.sh $E/out"
+same_refusal "g6: a shell script file that hands a shell a string which runs the script file, where the session stands" "$STOOD"
+runbash "cd $E && bash $N/hands.sh $E/out"
+same_refusal "g7: a cd in front of it"
+runbash "bash $N/big.sh $E"
+same_refusal "g8: a shell script file larger than the shared reader takes, where the session stands" "$STOOD"
+runbash "cd $E && bash $N/big.sh $E"
+same_refusal "g9: a cd in front of it"
+runbash "bash $N/outer-down.sh $E/out" "$FIX"
+same_refusal "g10: a script file that moves beneath the folder it starts in, run by a session standing above the checkout" "$STOOD"
+runbash "cd $E && bash $N/outer-down.sh $E/out" "$FIX"
+same_refusal "g11: a cd in front of it"
+runbash "bash -c \"cd $E && python3 $N/probe.py $E/out\""
+same_refusal "g12: the cd and the command in a string handed to a shell"
+runbash "cd $E && bash -c \"python3 $N/probe.py $E/out\""
+same_refusal "g13: a cd in front of a string handed to a shell"
+runbash "cd $D && bash $N/outer.sh $E/out" "$E"
+same_refusal "g14: a cd into the checkout from a session standing outside it" "$STOOD"
+runbash "bash $N/outer-away.sh $E/out" "$FIX"
+allowed "twin: a script file that moves itself to a folder written out in full before it runs the script file"
+runbash "cd $FIX/par && bash $N/outer-away.sh $E/out" "$FIX"
+allowed "twin: the same behind a cd to the folder above that one, which is in the same folder either way"
+runbash "cd $FIX/par && bash $N/hands-away.sh $E/out" "$FIX"
+allowed "twin: a string a script file hands a shell that moves itself so, behind the same cd"
+runbash "cd $FIX/wt && bash tests/probe.sh $E"
+allowed "twin: a shell script file of a builder's worktree run by its relative name, with a file of that name in the checkout"
+runbash "cd $E && bash $N/outer.sh $E/out" "$E"
+allowed "twin: a script file that runs the script file, run by a session standing in no checkout"
+
+echo "7. a folder only the shell can work out"
+
+runbash "python3 tests/probe.py $E/out"
+same_refusal "k1: the checkout's script file by its relative name, where the session stands" "$STOOD"
+runbash "cd \"\$(pwd -P)\" && python3 tests/probe.py $E/out"
+same_refusal "k2: a cd in front to a folder only the shell can work out"
+runbash "bash tests/writes.sh"
+refused "k3: a shell script file by its relative name whose text says the whole place, where the session stands"
+runbash "cd \"\$(pwd -P)\" && bash tests/writes.sh"
+refused "k4: a cd in front to a folder only the shell can work out"
+says "k4: its reading" "$MOVED"
+runbash "python3 $N/writes.py"
+refused "k5: a script file by its full path whose text says the whole place, where the session stands"
+runbash "cd \"\$(pwd -P)\" && python3 $N/writes.py"
+refused "k6: a cd in front to a folder only the shell can work out"
+says "k6: its reading" "$MOVED"
+runbash "cd \"\$(pwd -P)\" && bash $N/outer.sh $E/out"
+same_refusal "k7: a script file that runs the script file, behind a cd to a folder only the shell can work out"
+EIGHT=""
+for k in 1 2 3 4 5 6 7 8; do EIGHT="$EIGHT && python3 $N/plain.py $E/out$k"; done
+runbash "cd \"\$(pwd -P)\"$EIGHT && python3 $N/plain.py $E/out9; ls payload/hooks"
+refused "k8: more script files in a folder only the shell can work out than are read again, beside a payload word"
+says "k8: what it could not tell" "more than 8 script files in a folder only the shell can work out"
+runbash "cd \"\$(pwd -P)\"$EIGHT && python3 $N/writes.py"
+allowed "k9: the ninth is not read again, as the ninth script file of a call is not read, and no payload word stands beside it"
+runbash "cd \"\$(pwd -P)\" && python3 $N/writes.py; F=$D/payload/LESSONS.md; echo x > \"\$F\""
+refused "k10: a write through a name the call sets, after the script file's run in such a folder"
+says "k10: by the destination it was refused for before, since what is read again is named last" "REFUSED a write to $D/payload/LESSONS.md"
+runbash "cd \"\$(pwd -P)\" && python3 tests/plain.py $E/out"
+allowed "twin: a script file with no payload path in it, in a folder only the shell can work out"
+runbash "cd \"\$(pwd -P)\" && python3 tests/nothere.py $E/out"
+allowed "twin: a relative name that is no file from the starting folder"
+runbash "cd \"\$(pwd -P)\" && python3 tests/probe.py $E/out" "$E"
+allowed "twin: the same call from a session standing in no checkout"
+runbash "cd \"\$(pwd -P)\" && python3 $N/writes.py" "$E"
+allowed "twin: a script whose text says the whole place, from a session standing in no checkout"
+
+echo "8. drafts of the gate these rows would catch"
 
 # A copy of the gate with one line changed, beside the same lib folder. A copy that did not come
 # out one line different proves nothing, so that is checked first.
@@ -251,6 +374,18 @@ sys.exit(0 if len(hits) == 1 else 1)
 }
 draft never-from-start '    return not why_there and not why_here and there == here' '    return False'
 draft always-from-start '    return not why_there and not why_here and there == here' '    return True'
+draft any-file-of-the-name '    return not why_there and not why_here and there == here' '    return not why_there and not why_here'
+draft only-the-calls-own-file '            body_sf = sf if sf and same_from(path, b, sf) else None' '            body_sf = sf if is_own and sf and same_from(path, b, sf) else None'
+draft only-the-calls-own-shell-file '                    start_of[depth + 1] = (as_read, sf) if sf and same_from(_sw.script_file(why), b, sf) else None' '                    start_of[depth + 1] = (as_read, sf) if is_own and sf and same_from(_sw.script_file(why), b, sf) else None'
+draft no-string-of-a-file '                    start_of[depth + 1] = (as_read, sf) if sf and not is_own else None' '                    start_of[depth + 1] = None'
+draft no-large-shell-file '                        start_guesses(body, False, body_sf)' '                        pass'
+draft file-that-moved-itself '    if any(at == x or at.startswith(x.rstrip("/") + "/") for x in own_cds):' '    if False:'
+draft string-that-moved-itself '                if went and went.group(1).strip("\"\x27").startswith(("/", "~")):' '                if False:'
+draft only-where-it-began '    if at.startswith(moved_to.rstrip("/") + "/"):' '    if False:'
+draft no-unknown-folder '            if sf and b.startswith(UNKNOWN) and not file_found(path, sf)[1]:' '            if False:'
+draft named-where-it-is-read 'if AGAIN_FROM[0] is not None:' 'if False:'
+draft no-word-of-the-most '    if MORE_AGAIN[0]:' '    if False:'
+draft no-most-read-again '    if len(SCRIPT_READS) - OWN_READS >= FILES_MAX:' '    if False:'
 KEPT_GATE="${GATE:-}"
 GATE="$DRAFTS/never-from-start/payload-write-gate.sh"
 runbash "cd $E && python3 $N/probe.py $E/out"
@@ -264,6 +399,54 @@ runbash "cd $N && python3 probe.py $E/out"
 refused "a draft that reads every script file from the starting folder refuses a twin: the script named by a relative path"
 runbash "cd $FIX/wt && python3 tests/probe.py $E/out"
 refused "the same draft refuses a twin: a script of a builder's worktree run by its relative name"
+GATE="$DRAFTS/any-file-of-the-name/payload-write-gate.sh"
+runbash "cd $FIX/wt && python3 tests/probe.py $E/out"
+refused "a draft that takes any file of the same relative name for the same file refuses a twin: a script of a builder's worktree"
+runbash "cd $FIX/wt && bash tests/probe.sh $E"
+refused "the same draft refuses a twin: a shell script file of a builder's worktree"
+runbash "cd $N && python3 probe.py $E/out"
+allowed "the same draft lets through a relative name that is no file from the starting folder"
+GATE="$DRAFTS/only-the-calls-own-file/payload-write-gate.sh"
+runbash "cd $E && bash $N/outer.sh $E/out"
+allowed "a draft that reads from the start only a file the call itself runs lets g2 through"
+runbash "cd $E && python3 $N/probe.py $E/out"
+refused "the same draft still refuses c1"
+GATE="$DRAFTS/only-the-calls-own-shell-file/payload-write-gate.sh"
+runbash "cd $E && bash $N/outer2.sh $E"
+allowed "a draft that follows only a shell script file the call itself runs lets g4 through"
+runbash "cd $E && bash $N/probe.sh $E"
+refused "the same draft still refuses e2"
+GATE="$DRAFTS/no-string-of-a-file/payload-write-gate.sh"
+runbash "cd $E && bash $N/hands.sh $E/out"
+allowed "a draft that does not follow a string a script file hands a shell lets g7 through"
+GATE="$DRAFTS/no-large-shell-file/payload-write-gate.sh"
+runbash "cd $E && bash $N/big.sh $E"
+allowed "a draft that keeps no start reading of a large shell script file lets g9 through"
+GATE="$DRAFTS/file-that-moved-itself/payload-write-gate.sh"
+runbash "cd $FIX/par && bash $N/outer-away.sh $E/out" "$FIX"
+refused "a draft that forgets a script file moved itself refuses a twin: the same folder either way"
+GATE="$DRAFTS/string-that-moved-itself/payload-write-gate.sh"
+runbash "cd $FIX/par && bash $N/hands-away.sh $E/out" "$FIX"
+refused "a draft that forgets a string moved itself refuses a twin: the same folder either way"
+runbash "cd $FIX/par && bash $N/outer-away.sh $E/out" "$FIX"
+allowed "the same draft still lets through the script file that moved itself"
+GATE="$DRAFTS/only-where-it-began/payload-write-gate.sh"
+runbash "cd $E && bash $N/outer-down.sh $E/out" "$FIX"
+allowed "a draft that follows no move beneath the folder a script file began in lets g11 through"
+GATE="$DRAFTS/no-unknown-folder/payload-write-gate.sh"
+runbash "cd \"\$(pwd -P)\" && python3 tests/probe.py $E/out"
+allowed "a draft that reads nothing again from the starting folder lets k2 through"
+runbash "cd \"\$(pwd -P)\" && bash tests/writes.sh"
+allowed "the same draft lets k4 through"
+GATE="$DRAFTS/named-where-it-is-read/payload-write-gate.sh"
+runbash "cd \"\$(pwd -P)\" && python3 $N/writes.py; F=$D/payload/LESSONS.md; echo x > \"\$F\""
+says "a draft that names what is read again where it is read refuses k10 for another destination" "REFUSED a write to $D/payload/hooks"
+GATE="$DRAFTS/no-word-of-the-most/payload-write-gate.sh"
+runbash "cd \"\$(pwd -P)\"$EIGHT && python3 $N/plain.py $E/out9; ls payload/hooks"
+allowed "a draft that says nothing of the ones it does not read again lets k8 through"
+GATE="$DRAFTS/no-most-read-again/payload-write-gate.sh"
+runbash "cd \"\$(pwd -P)\"$EIGHT && python3 $N/writes.py"
+refused "a draft that reads every one of them again refuses k9"
 GATE="$KEPT_GATE"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in

@@ -1695,13 +1695,20 @@ same command moved that folder and nothing else, and a run refused where the ses
 let through behind it. Where a call changes folder before it runs a script file, and the name it
 runs is the same file from the folder the call starts in (a full path, most often), those guesses
 are now placed in the starting folder too, for a file an interpreter is given, a file run by its
-own name and each command of a shell script file. The refusal names this reading by a name of
+own name and each command of a shell script file. That goes down: to a string the file hands a
+shell, and to a script file it runs in turn by a name that is the same file from the folder that
+command would have stood in. A folder only the shell can work out (`cd "$(pwd -P)"`) may be the
+starting folder, and no write of a script file can be placed in it, so a command that runs a
+script file there, by a name that is a file from the starting folder, is read again as a call
+from the starting folder: the whole reading of script files, as the call with no `cd` gets, for
+at most eight such commands of one call. The refusal names this reading by a name of
 its own (`script files at start`), which the refusal log keeps. It only adds: every place read
 before is still read. A `pushd` in front was refused already, since the reading of script files
-does not move for one. Three things stay judged where the shell runs them, each pinned in the
+does not move for one. Four things stay judged where the shell runs them, each pinned in the
 suite as let through: a write typed in the call after the `cd`; a write whose whole place the
-text of the script says, which lands in the folder moved to; and a script file named by a
-relative path, where the `cd` decides which file is run. That last one is how a suite is run from
+text of the script says, which lands in the folder moved to when that folder is known; a script
+file that moved itself to a folder written out in full, which is there either way; and a script
+file named by a relative path, where the `cd` decides which file is run. That is how a suite runs from
 a builder's worktree (`cd <worktree> && bash payload/hooks/test-x.sh`), and it is also the same
 file and text as a run by its full path, so a refusal can still be stepped around by moving to
 the script's folder and naming it relatively: a gate that reads one call cannot tell the two
