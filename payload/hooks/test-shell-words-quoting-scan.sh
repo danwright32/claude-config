@@ -15,11 +15,12 @@
 #   R1  the pass gives the same text as the walk it replaced, kept below as REFERENCE, on each
 #       shell script under payload/hooks, tools/*.sh, tests/*.sh and claude-sync, and on random
 #       texts made of the characters it reads, and the search for heredoc bodies finds what it
-#       found before in each of those scripts;
+#       found before in each of those scripts, and _quoting_past ends where _past ends at every
+#       place of random texts;
 #   R2  a word ends at each character str.isspace() takes for a blank, a non-breaking space
 #       among them, and at no other, as the walk ended it, both where the pass reads a blank in
 #       its one match and where it reads one a character at a time;
-#   R3  the pass asks _past (a quoted string read a character at a time) and _quoting_plain at
+#   R3  the pass asks _quoting_past (a quoted string read as _past reads it) and _quoting_plain at
 #       most once for every 20 quotes and backslashes of claude-sync and every 100 of
 #       tests/test-claude-sync.sh, where the walk it replaced asked each once in three or four.
 set -uo pipefail
@@ -263,6 +264,21 @@ for _ in range(100000):
 row("R1 the pass gives the walk's text on 100,000 random texts", "; ".join(apart[:5]))
 row("R1 control: some random texts hold a word the walk writes plain", "" if rewritten > 100 else "only %d changed" % rewritten)
 
+# R1 for the quoted strings the pass reads: _quoting_past, which passes a run of characters that opens
+# and closes nothing in one match (#5387), ends where _past ends at every place of random texts made
+# of the characters either reads, not only at the places the pass asks it about.
+pieces = ["'", '"', "`", "$", "(", ")", "{", "}", "\\", " ", "a", "\n", ";", "x", "$(", "${", "$'", "\\'", '\\"']
+rng = random.Random(5387)
+apart, asked = [], 0
+for _ in range(6000):
+    text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 30)))
+    for i in range(len(text) + 1):
+        asked += 1
+        if sw._quoting_past(text, i) != sw._past(text, i):
+            apart.append("%r at %d: %d against %d" % (text, i, sw._quoting_past(text, i), sw._past(text, i)))
+row("R1 _quoting_past ends where _past ends at each of %d places in random texts" % asked,
+    "; ".join(apart[:5]) if apart else "" if asked >= 50000 else "only %d places were asked" % asked)
+
 # R2: the walk ends a word at a character str.isspace() takes for a blank, and at no other: a
 # non-breaking space ends one. Each character up to U+30FF, every blank among them, stands
 # between two words in places the pass reads in its one match and in places it asks about,
@@ -289,7 +305,9 @@ row("R2 a word ends at each character str.isspace() takes for a blank and at no 
 # and _quoting_plain 26,049, and this pass 165 and 258; over claude-sync's 33,901 this pass asks 363
 # and 559. Each text's bound sits a few times over what the pass asks, so a change that loses most
 # of it fails, and a script that grows has room.
-real = {name: getattr(sw, name) for name in ("_past", "_quoting_plain")}
+# The pass reads a quoted string with _quoting_past, which gives what _past gives (R1 above), so that
+# is the one counted.
+real = {name: getattr(sw, name) for name in ("_quoting_past", "_quoting_plain")}
 for label, path, per in (("claude-sync", "claude-sync", 20),
                          ("tests/test-claude-sync.sh", "tests/test-claude-sync.sh", 100)):
     text = read(os.path.join(repo, path))
@@ -321,7 +339,7 @@ while IFS=$'\t' read -r verdict what why; do
 done < "$T/rows.tsv"
 
 # A run that compared nothing must not read as a pass.
-[ "$pass" -ge 11 ] || check "the comparison checked its rows" "only $pass checks passed, of the 11 the suite makes"
+[ "$pass" -ge 12 ] || check "the comparison checked its rows" "only $pass checks passed, of the 12 the suite makes"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
