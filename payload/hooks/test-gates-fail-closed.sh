@@ -992,6 +992,10 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   # It reports what an agent's commands left running and stops nothing, so a hand back it cannot
   # read is let through, saying the check did not run, by the decision in its header (#3561).
   judged agent-leftovers-gate.sh      SubagentHandback '{"message": "Done. cut @@", "description": "cut @@"}' "{\"agent_id\": \"a1b2c3d4\", \"agent_transcript_path\": \"$WORK/hb/agent.jsonl\"}" "notice agent-leftovers-gate.sh header"
+  # It runs a repository's own check for a builder and refuses only on a script that said red, so a
+  # hand back it cannot read is let through, saying the check did not run, by the decision in its
+  # header (#5338).
+  judged builder-handback-check.sh    SubagentHandback '{"message": "Done. cut @@", "description": "cut @@"}' "{\"agent_id\": \"a1b2c3d4\", \"agent_type\": \"builder\", \"agent_transcript_path\": \"$WORK/hb/agent.jsonl\"}" "notice builder-handback-check.sh header"
   # It only tightens, and a session cannot change a payload Claude Code wrote, so refusing the edit
   # would stop work with no remedy (#2517).
   judged fresh-worktree-base-gate.sh  Edit '{"file_path": "/nonexistent-2517/notes-@@.md", "old_string": "cut @@", "new_string": "b"}' '{}' "notice fresh-worktree-base-gate.sh header"
