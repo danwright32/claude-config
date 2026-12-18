@@ -221,8 +221,8 @@ elapsed_text() {   # $1 = seconds -> "1m 42s" or "42s"
   if [ "$s" -ge 60 ]; then printf '%dm %02ds' "$((s / 60))" "$((s % 60))"; else printf '%ds' "$s"; fi
 }
 
-read_meta() {   # $1 = file -> sets m_repo m_repository m_branch m_sha m_started m_finished m_status m_deadline m_dir m_groups
-  m_repo=""; m_repository=""; m_branch=""; m_sha=""; m_started=""; m_finished=""; m_status=""; m_deadline=""; m_dir=""; m_groups=""
+read_meta() {   # $1 = file -> sets m_repo m_repository m_branch m_sha m_started m_finished m_status m_deadline m_dir m_groups m_phase
+  m_repo=""; m_repository=""; m_branch=""; m_sha=""; m_started=""; m_finished=""; m_status=""; m_deadline=""; m_dir=""; m_groups=""; m_phase=""
   local line
   while IFS= read -r line; do
     [ -n "$line" ] || break
@@ -236,6 +236,7 @@ read_meta() {   # $1 = file -> sets m_repo m_repository m_branch m_sha m_started
       status=*) m_status="${line#status=}" ;;
       deadline=*) m_deadline="${line#deadline=}" ;;
       dir=*) m_dir="${line#dir=}" ;;
+      phase=*) m_phase="${line#phase=}" ;;
       groups=*) m_groups="${line#groups=}" ;;
     esac
   done < "$1"
@@ -290,6 +291,14 @@ body_bound() {   # $1 = finished review file -> sets bound
   esac
   if [ -z "$age" ] || [ "$age" -gt $((limit + 60)) ]; then
     final="${p%.pending}"
+    # A start of a pull request review that never finished (lib/pr-review.sh, #5410) is taken down,
+    # never recorded abandoned: the next check starts it again, and the pull request gate holds
+    # that head meanwhile, where an abandoned record is one it does not hold.
+    if [ "$m_phase" = starting ]; then
+      rm -f "$p" "$final.startsaid.part" 2>/dev/null
+      touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
+      continue
+    fi
     # A pull request review read in groups (#601) is settled by lib/pr-review.sh check, which knows
     # its groups: it writes the review up from answers that exist, or records it abandoned naming
     # the groups that never came. Only if that cannot run (its checkout gone) is it written up here.

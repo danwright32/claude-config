@@ -39,8 +39,9 @@
 #   (PR_REVIEW_DEADLINE_SECONDS), and ends its wait at once if the start's process is gone. A start
 #   that answered inside the wait is answered as before, its refusals (too large, could not run, an
 #   empty diff) included; one that has not is refused as not finished (exit 3), and the next check
-#   finds it starting. A start whose process died leaves its marker, which the abandoned rule below
-#   sweeps like any other.
+#   finds it starting. A start whose process is gone, or that outran its deadline, is taken down by
+#   the next check, which starts it again, as a start that died and left nothing always was. It is
+#   never recorded as abandoned, which the pull request gate does not hold.
 # --branch: the label the messages and the review file carry, which is the PULL REQUEST's head
 #   branch when the caller knows it (the merge gate reads headRefName). Without it, the checkout's
 #   branch is used only when the checkout stands on the reviewed head; otherwise the label is the
@@ -1212,15 +1213,32 @@ do_start() {
 # do_start under that marker and says what it said in $startsaid once it has ended.
 start_is_ours() { [ "${prr_starting:-0}" = 1 ] && [ "$(meta_of "$pending" phase)" = starting ]; }
 
-# 0 when the marker names the process doing the start and that pid is no longer that process (dead,
-# or reused by another), so a wait for it ends rather than running to its limit.
+# 0 when the marker names the process doing the start and that pid is no longer that process: no
+# process has it, or one that started at another time does. A start time that cannot be read says
+# nothing either way, so it never makes a live start read as gone.
 starter_gone() {
   local pid st cur
   pid="$(meta_of "$pending" starter)"; st="$(meta_of "$pending" starter_start)"
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 0
   [ -n "$st" ] || return 1
   cur="$( . "$PRR_LIB/merge-turn.sh" 2>/dev/null && turn_proc_start "$pid" )"
-  [ "$cur" != "$st" ]
+  [ -n "$cur" ] && [ "$cur" != "$st" ]
+}
+
+# A start whose process is gone, or that has outrun its deadline, is taken down, so this check
+# starts it again, as a start that died and left nothing always was. It is never recorded as
+# abandoned: an abandoned record is one the pull request gate does not hold.
+take_down_dead_start() {   # $1 = now
+  [ ! -e "$final" ] && [ -e "$pending" ] && [ "$(meta_of "$pending" phase)" = starting ] || return 0
+  local st dl
+  st="$(meta_of "$pending" started)"; dl="$(meta_of "$pending" deadline)"
+  case "$st" in ''|*[!0-9]*) st="$1" ;; esac
+  case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
+  if starter_gone || [ $(($1 - st)) -gt $((dl + 60)) ]; then
+    rm -f "$pending" "$startsaid.part" 2>/dev/null
+  fi
+  return 0
 }
 
 # Claims the start and hands it off, then waits for it for --within seconds. Sets start_said to
@@ -1265,8 +1283,13 @@ do_start_handed() {
     prr_starting=1
     do_start
     # A start that ended in a finished record, or in nothing at all as a start could before, takes
-    # its marker down; one that started a reviewer has written the reviewer's marker over it.
-    [ "$(meta_of "$pending" phase)" = starting ] && rm -f "$pending"
+    # its marker down; one that started a reviewer has written the reviewer's marker over it. A
+    # marker naming another start (this one outran its deadline and was taken down and begun again)
+    # is that start's, and so are its words.
+    if [ "$(meta_of "$pending" phase)" = starting ]; then
+      [ "$(meta_of "$pending" starter)" = "$$" ] || return 0
+      rm -f "$pending"
+    fi
   fi
   mv -f "$startsaid.part" "$startsaid" 2>/dev/null || true
 }
@@ -1937,6 +1960,7 @@ show_part() {   # $1 = fix | advisory
 
 do_check() {
   local now; now="$(date +%s)"
+  take_down_dead_start "$now"
   # A review in groups whose groups have all answered is written here too, should the process
   # waiting on them have died before it could (#601). Its groups are in its own run's folder.
   if [ ! -e "$final" ] && [ -e "$pending" ] && [ -n "$(meta_of "$pending" groups)" ]; then

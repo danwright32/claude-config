@@ -503,6 +503,40 @@ rm -f "$PRR_TEST_HOLD"
 wait_final "$DATA_HEAD" || bad "#5410 the review the skipped head's opening started finished"
 fire "$DATA_WT" "$CREATE"
 check_eq "#5410 once that review finished with nothing found, the opening goes through" "0|" "$rc|$err"
+
+# A start killed outright (a restart of the Mac) leaves its marker and no process. The next opening
+# holds the pull request and starts the setup again, as a start that died and left nothing did
+# before; it never opens on an abandoned record, which the gate does not hold.
+dead_pid(){ local p; true & p=$!; wait "$p"; printf '%s' "$p"; }
+dead_start(){ # <started>: a marker of a start of DATA_HEAD whose process is gone
+  mkdir -p "$AI_REVIEW_STATE_DIR"
+  printf 'repo=data-wt\nbranch=feat/data\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\nphase=starting\nstarter=%s\nstarter_start=Thu Jan  1 00:00:00 1970\n' \
+    "$DATA_HEAD" "$1" "$PR_REVIEW_DEADLINE_SECONDS" "$(dead_pid)" > "$DATA_PENDING"
+}
+reset_state; new_tx
+dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a start killed outright, past its deadline, never opens the pull request" "2" "$rc"
+check "#5410 it is held as still running" "STILL RUNNING: the lessons review of" "$err"
+check_not "#5410 and is never recorded as abandoned" "status=abandoned" "$(cat "$(final_of "$DATA_HEAD")" 2>/dev/null)"
+if [ "$rc" -eq 2 ]; then
+  hang_wait '[ "$(calls)" -ge 1 ]'
+  check_eq "#5410 the setup was started again, as far as a reviewer" "1" "$(calls)"
+fi
+wait_final "$DATA_HEAD" || bad "#5410 the start begun again finished its review"
+reset_state; new_tx
+dead_start "$(date +%s)"
+dead="$(sed -n 's/^starter=//p' "$DATA_PENDING")"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a start killed outright inside its deadline holds the pull request" "2" "$rc"
+check_not "#5410 and its marker is taken down and the setup started again" "starter=$dead"$'\n' "$(cat "$DATA_PENDING" 2>/dev/null)"$'\n'
+wait_final "$DATA_HEAD" || bad "#5410 the start begun again inside the deadline finished its review"
+# The nudge, which sweeps markers past their deadline on every prompt, takes such a marker down too.
+reset_state
+dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))"
+printf '{"session_id":"n5410","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
+check_not "#5410 the nudge never records a dead start as abandoned" "status=abandoned" "$(cat "$(final_of "$DATA_HEAD")" 2>/dev/null)"
+check_eq "#5410 it takes the dead start's marker down" "no" "$([ -e "$DATA_PENDING" ] && echo yes || echo no)"
 unset FAKE_CLAUDE_OUT
 G worktree remove --force "$DATA_WT" 2>/dev/null
 

@@ -3435,13 +3435,16 @@ check_eq "#5410 a start that cannot run, answered inside --within, refuses in th
 check "#5410 saying it could not run" "could not run" "$out"
 check_eq "#5410 leaving no pending marker" "no" "$([ -e "$(final_of "$HEAD_SHA").pending" ] && echo yes || echo no)"
 
-# Control, passing before #5410 too: a start whose process died is swept by the abandoned rule.
+# A start that died long ago is taken down and begun again, never recorded as abandoned, which the
+# pull request gate would not hold.
 reset_state; mkdir -p "$AI_REVIEW_STATE_DIR"
 printf 'repo=repo\nbranch=feat/sync\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\nphase=starting\n' \
   "$HEAD_SHA" "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))" "$PR_REVIEW_DEADLINE_SECONDS" > "$(final_of "$HEAD_SHA").pending"
-out="$(prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
-check_eq "#5410 a start that died long ago refuses" "1" "$rc"
-check "#5410 as abandoned" "started and never finished" "$out"
+out="$(FAKE_CLAUDE_OUT='No issues found.' prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
+check_eq "#5410 a start that died long ago refuses as not finished" "3" "$rc"
+check "#5410 having started it again" "so one was started now in the background" "$out"
+check_not "#5410 never as abandoned" "started and never finished" "$out"
+wait_final "$HEAD_SHA" && ok || bad "#5410 the start begun again finished its review"
 
 # The mark a push that skipped the review leaves: read by outcome, for words only.
 reset_state
