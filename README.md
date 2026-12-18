@@ -8137,7 +8137,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-six PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-seven PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -8726,6 +8726,20 @@ MacBook, 7,604 (5.9%) reach the judge and 31 are refused. Since #3472 the judge 
 a second time, asking the reader which lines it is unsure of: on `git log -1`, 30 runs a side taken
 turn about on 2026-11-27 at a load average of 23 to 27 gave a median of 59.0 ms before and 69.4
 after, least 53.2 and 65.6. A command that leaves before python starts costs what it did
+
+</td></tr>
+<tr><td>
+
+`check-zsh-words.sh` (#5334)
+
+</td><td>
+
+2026-12-17: 0.022 seconds a call on `ls -la`, 20 runs one after another at a load average of about
+132, timed from outside, since a command that sets no variable from a string or a substitution, or
+reads none, leaves before python starts; 0.155 seconds on a command the judge reads and passes, and
+0.200 on one it refuses, at the same load. Over 61,050 past Bash commands of the work MacBook that
+read a variable, 17,089 reach the judge and 37 are refused; over all 444,187 Bash calls of the same
+30 days about 3.8% reach the judge
 
 </td></tr>
 <tr><td>
@@ -12008,6 +12022,90 @@ equally, and far fewer would make it less likely without ruling it out. Neither 
 run on the work MacBook when this was written on 2026-11-27. For as long as the reader's own
 account lists that share as not explained, the skill tells Dan the doubt at every review, with the
 run's own numbers, before it puts any rule to him.
+
+## A variable holding several words is refused before zsh runs it
+
+zsh, which runs the Bash tool on both Macs, does not split an unquoted variable into words, so a
+command, its flags or a list kept in one string reaches zsh as one word. A rule line said so in
+every session, and the mistake went on being made with the line loaded: 38 times in 444,187 Bash
+calls of 30 days on the work MacBook, on three models (claude-config#5334). So a gate refuses it
+before it runs.
+
+- **The gate**, `hooks/check-zsh-words.sh`, on every Bash call, with its judge
+  `hooks/zsh_words_gate.py` on the shared reader `hooks/lib/shell-words.py`. It refuses four
+  readings, each a row of the judge's `RULES` table, and each refusal says what zsh does and the
+  form to write:
+  - a command kept in one string (`G="git -C dir"; $G show`), which zsh reports as a command not
+    found;
+  - flags kept in one string (`R="--repo a/b --reason x"; gh issue close 5 $R`), which reach the
+    program as one flag;
+  - file names kept in one string (`F="a.ts b.ts"; wc -l $F`), which reach it as one file;
+  - a loop over a list kept in one string or taken from a substitution (`for d in $A`), which runs
+    once with the whole value.
+
+  The form it names is an array, `G=(git -C dir); "${G[@]}" show`. It reads only the text of the
+  call, and beyond that asks only whether a word names a program on PATH. A command in bash, sh or
+  another shell passes, and so does one that turns splitting on (`setopt shwordsplit`, `emulate sh`,
+  `${=G}`) and anything handed to `eval`. A variable standing where the command reads one value
+  passes whatever it holds: the value of an option that takes one (`git commit -m $MSG`,
+  `grep -e $PAT`, `--title $T`), a here string, a redirection's target, a search pattern, an element
+  of an array, a word after ssh's host. Which short options take a value is the judge's `VALUED`
+  table, one row a command: `wc -c $F`, `ls -t $F` and `grep -c $O` are refused, since those options
+  take none. A command's name is read as the shell runs it, with a quote or a backslash inside it or
+  quotes round the whole of it (`w\c -c $F` and `"wc" -c $F` are refused as `wc -c $F` is, and
+  `"echo" $F` passes as `echo $F` does); `hooks/test-quoted-words.sh` holds a row for each kind of
+  name the judge decides by. A loop word in quotes is no loop, as in zsh. After `--` no word is
+  read as flags, and file names there are still refused
+  (`git log -- $F`). What a variable was set to is kept only as far as zsh keeps it: a function's
+  `local` ends with the function, a subshell's and a substitution's assignments end with them, and
+  one written in front of a command lasts for that command alone, while one followed only by
+  redirections (`A=$(find . -name x) 2>/dev/null`) lasts like any other. A command the shared reader could only cut crudely, or that hands a shell
+  commands made as it runs, is not refused on that reading. With python3, the judge or the reader
+  missing, a command is refused only when a crude reading of the text finds both halves, a variable
+  first in a command and a string of several words set to a name. A new reading is a new function
+  and a new row, with a command a session really ran in
+  `hooks/check-zsh-words-fixtures/refused.jsonl` under the row's name; `passed.jsonl` beside it
+  holds real commands that must never be refused.
+- **What it does not refuse.** A list from a substitution passed as an argument
+  (`F=$(git ls-files | grep x); grep -n word $F`): of 100 such calls in the month measured, most
+  were the correct form for finding one file, and the text cannot tell the two apart. An array
+  built from such a string (`ARGS=( $G more )`), which runs nothing and holds one element where
+  several were meant. Flags or file names standing right after a long option written without `=`
+  (`gh pr list --draft $R`), which read as that option's value. File names or flags after a short
+  option the table gives a value for another use of the same command (`git diff -b $F`, since
+  `git checkout -b` takes a branch), and after `-m`, `-t`, `-e`, `-c`, `-b` or `-F` of a command
+  the table has no row for. A variable a function sets without `local` and the call then uses
+  (`f() { G="git -C dir"; }; f; $G show`), since the text does not say where the function runs. A
+  name set twice in a script handed to zsh by a heredoc or a pipe, when the call holds a
+  parenthesis, since a subshell's commands cannot be told from the rest there. And a zsh modifier
+  after a variable (`$B:path`, where zsh reads `:p` as a modifier), which is a separate item.
+- **The re-test**, `hooks/dated-corrections-retest.py`, run by hand. It counts, by model, the
+  mistake each dated correction in the global `CLAUDE.md` names, over the Bash calls in this Mac's
+  session transcripts of the last 30 days, and prints four lists: no longer showing up (a candidate
+  to delete), still happening, held by a check, and cannot tell. A zero counts only on a
+  model with enough calls, three times the calls in which one mistake was expected when the row was
+  sorted, and 100,000 where no rate is known. A command the gate's judge or the shared reader fails
+  on counts neither as the mistake nor as free of it: each list says how many there were, and a
+  zero beside any is listed as cannot tell, never as a candidate. It changes no rule. It takes about two minutes over
+  18,722 transcripts.
+- **The registry**, `hooks/lib/dated-corrections.tsv`, sorts every dated line of the global
+  `CLAUDE.md` that does not name Dan with its date as a correction, a fact or a decision, and
+  gives each correction the way its mistake is counted and the check that refuses it, where one
+  does. `dated-corrections-retest.py --check`, which the suite runs against the real files, fails
+  on a dated line with no row, and on a row that answers to no line and names no check that
+  exists. So a change that adds, rewords or removes a dated line there changes its row in the same
+  commit.
+- **The notice**, `hooks/dated-corrections-notice.sh`, at session start. It notes the model each
+  session runs on, and once a model was first seen two weeks ago with no re-test finished since
+  those two weeks were up, it says the re-test is due, in one line with the command, at most once a
+  day until a run finishes. It runs nothing. It takes the model from the hook payload where that
+  carries one, and otherwise from the last turn of the newest transcript in the session's folder;
+  whether the payload carries one had not been measured on a live session when this was written.
+  After a week in which no session's model could be told it says so at every start.
+
+State is in `~/.claude/state/dated-corrections/` on each Mac and is never synced: `seen/<model>`
+and `runs/<model>` (one time each), `last-learned`, `installed`, `last-offered` and the re-test's
+`lock`. It is per Mac because each Mac re-tests against its own sessions.
 
 ## Read only queries are approved without asking
 
