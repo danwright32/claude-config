@@ -29,7 +29,13 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SW="$DIR/lib/shell-words.py"
-REPO="$(cd "$DIR/../.." && pwd)"
+REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+# The comparison reads the repository's own scripts, so with no checkout there is nothing to compare
+# against, said in the one shape the runner reads as NOT RUN.
+if [ -z "$REPO" ] || [ ! -d "$REPO" ]; then
+  printf 'SUITE-NOT-RUN %s\n' "needs the repository's scripts to compare against, and $DIR/.. is not the payload of a claude-config checkout"
+  exit 2
+fi
 
 pass=0
 fail=0
