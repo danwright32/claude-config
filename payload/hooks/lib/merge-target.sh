@@ -4116,69 +4116,15 @@ mt__push_hidden() {  # $1 = command
   if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="the push written inside a trap, which the shell runs later, after whatever else the command does"; return 0; fi
   re='(^|[[:space:];&|(])git[[:space:]]+\{'
   if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
-  # The same behind git's own options, a piece of the crude cut at a time. No reading says which
-  # file is a suite run plainly, so no brace has a suite's pass here.
+  # The same behind git's own options, a piece of the crude cut at a time, by the crude reading's
+  # own finding of the subcommand (lib/push-scope.sh). No reading says which file is a suite run
+  # plainly, so no brace has a suite's pass here.
   while IFS= read -r seg; do
     case "$seg" in *git*'{'*) ;; *) continue ;; esac
-    if mt__crude_git_braced "$seg"; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
+    if ps__crude_git_braced "$seg"; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
   done <<MTEOF
 $(ps__crude_cut "$1")
 MTEOF
-  return 1
-}
-
-# With nothing to cut a command into words: does one piece of the crude cut run git with a
-# subcommand that holds a brace? The subcommand is found as the shared reader finds it
-# (lib/shell-words.py, GIT_VALUED): the first word behind git that is no option of git's own, no
-# value of one that takes a value, and no redirection. git is a word that is git or ends in /git,
-# with what opens a group or a substitution or sends a command to the background in front of it,
-# and its quotes, taken off.
-#
-# These words are cut at every blank, so a word written with a blank in quotes, or with an escaped
-# blank, is more words than the shell reads, and the word taken for the subcommand may be the end
-# of an option's value. Behind a word in front of the subcommand that holds an odd count of either
-# quote or ends in a backslash, a brace in any later word of the piece is taken for the
-# subcommand's, which refuses more commands than run one.
-mt__crude_git_braced() {  # $1 = one piece of the crude cut
-  local -a w=()
-  local k=0 n word q lost step
-  read -r -a w <<MTWORDS
-$1
-MTWORDS
-  n=${#w[@]}
-  while [ "$k" -lt "$n" ]; do
-    word="${w[$k]}"; k=$((k + 1))
-    word="${word##*[\(\`\&]}"; word="${word//[\"\'\\]/}"
-    [ "${word##*/}" = git ] || continue
-    lost=0
-    while [ "$k" -lt "$n" ] && [ "$lost" -eq 0 ]; do
-      # How many words stand in front of the subcommand here: an option and its value, an option
-      # alone, a redirection written apart from its file, or one written against it.
-      case "${w[$k]//[\"\']/}" in
-        -C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env) step=2 ;;
-        -?*) step=1 ;;
-        [0-9]'>'|[0-9]'>>'|[0-9]'<'|'>'|'>>'|'<'|'<<'|'<<-'|'<<<'|'&>'|'&>>'|'>|') step=2 ;;
-        [0-9]'>'*|[0-9]'<'*|'>'*|'<'*|'&>'*) step=1 ;;
-        *) break ;;
-      esac
-      while [ "$step" -gt 0 ] && [ "$k" -lt "$n" ]; do
-        word="${w[$k]}"
-        q="${word//[!\"]/}"; [ "$((${#q} % 2))" -eq 0 ] || lost=1
-        q="${word//[!\']/}"; [ "$((${#q} % 2))" -eq 0 ] || lost=1
-        case "$word" in *\\) lost=1 ;; esac
-        k=$((k + 1)); step=$((step - 1))
-      done
-    done
-    if [ "$lost" -eq 1 ]; then
-      while [ "$k" -lt "$n" ]; do
-        case "${w[$k]}" in *'{'*) return 0 ;; esac
-        k=$((k + 1))
-      done
-      return 1
-    fi
-    [ "$k" -lt "$n" ] || return 1
-    case "${w[$k]}" in *'{'*) return 0 ;; esac
-  done
   return 1
 }
 

@@ -1507,7 +1507,7 @@ ps__runs_tool() {   # $1 = one command, $2 = gh | git, $3 = the subcommand, $4 =
   read -r -a words <<< "$1"
   for w in ${words[@]+"${words[@]}"}; do
     w="${w#[(\{]}"; w="${w%%[)\}]*}"
-    [ "${w##*/}" = "$2" ] && tool=1   # gh-reader: the crude reading, when there is no other
+    ps__crude_names "$w" "$2" && tool=1
     if [ "$w" = "$3" ] && [ "$sub" = 0 ]; then
       sub=1
       if [ -z "${4:-}" ] || [ "$any_act" = 1 ]; then last=$k; fi
@@ -1522,6 +1522,78 @@ ps__runs_tool() {   # $1 = one command, $2 = gh | git, $3 = the subcommand, $4 =
   # No redirection is among them, as none is among the reader's (ps__drop_redirections).
   ps__drop_redirections
   return 0
+}
+
+# The crude reading's one test of whether a word names the program, bare or by a path.
+ps__crude_names() {   # $1 = one word, $2 = gh | git
+  [ "${1##*/}" = "$2" ]   # gh-reader: the crude reading, when there is no other
+}
+
+# With nothing to cut a command into words: does one piece of the crude cut run git with a
+# subcommand that holds a brace, which the shell fills in as it runs? The subcommand is found as
+# the shared reader finds it (lib/shell-words.py, GIT_VALUED): the first word behind git that is
+# no option of git's own, no value of one that takes a value, and no redirection. git is a word
+# that names it once what opens a group or a substitution or sends a command to the background in
+# front of it, and its quotes, are taken off.
+#
+# These words are cut at every blank, so a word written with a blank in quotes, or with an escaped
+# blank, is more words than the shell reads, and the word taken for the subcommand may be the end
+# of an option's value. Behind a word in front of the subcommand that holds an odd count of either
+# quote, ends in a backslash or is longer than PS__CRUDE_WORD_MAX, a brace in any later word of
+# the piece is taken for the subcommand's, which refuses more commands than run one. The length
+# is what keeps bash 3.2's pattern substitution, whose cost grows with the square of the word, off
+# a long word: a longer word that ends in git is taken for git unread.
+PS__CRUDE_WORD_MAX=256
+ps__crude_git_braced() {   # $1 = one piece of the crude cut
+  local -a w=()
+  local k=0 n word q lost step
+  case "$1" in *git*'{'*) ;; *) return 1 ;; esac
+  read -r -a w <<PSWORDS
+$1
+PSWORDS
+  n=${#w[@]}
+  while [ "$k" -lt "$n" ]; do
+    word="${w[$k]}"; k=$((k + 1))
+    case "$word" in *git|*git[\"\']) ;; *) continue ;; esac
+    if [ "${#word}" -le "$PS__CRUDE_WORD_MAX" ]; then
+      word="${word##*[\(\`\&]}"; word="${word//[\"\'\\]/}"
+      ps__crude_names "$word" git || continue
+    fi
+    lost=0
+    while [ "$k" -lt "$n" ] && [ "$lost" -eq 0 ]; do
+      word="${w[$k]}"
+      if [ "${#word}" -gt "$PS__CRUDE_WORD_MAX" ]; then lost=1; k=$((k + 1)); break; fi
+      # How many words stand in front of the subcommand here: an option and its value, an option
+      # alone, a redirection written apart from its file, or one written against it.
+      case "${word//[\"\']/}" in
+        -C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env) step=2 ;;
+        -?*) step=1 ;;
+        [0-9]'>'|[0-9]'>>'|[0-9]'<'|'>'|'>>'|'<'|'<<'|'<<-'|'<<<'|'&>'|'&>>'|'>|') step=2 ;;
+        [0-9]'>'*|[0-9]'<'*|'>'*|'<'*|'&>'*) step=1 ;;
+        *) break ;;
+      esac
+      while [ "$step" -gt 0 ] && [ "$k" -lt "$n" ]; do
+        word="${w[$k]}"
+        if [ "${#word}" -gt "$PS__CRUDE_WORD_MAX" ]; then lost=1
+        else
+          q="${word//[!\"]/}"; [ "$((${#q} % 2))" -eq 0 ] || lost=1
+          q="${word//[!\']/}"; [ "$((${#q} % 2))" -eq 0 ] || lost=1
+          case "$word" in *\\) lost=1 ;; esac
+        fi
+        k=$((k + 1)); step=$((step - 1))
+      done
+    done
+    if [ "$lost" -eq 1 ]; then
+      while [ "$k" -lt "$n" ]; do
+        case "${w[$k]}" in *'{'*) return 0 ;; esac
+        k=$((k + 1))
+      done
+      return 1
+    fi
+    [ "$k" -lt "$n" ] || return 1
+    case "${w[$k]}" in *'{'*) return 0 ;; esac
+  done
+  return 1
 }
 
 # ps_runs_gh and ps_runs_git for the command at record $2 of a reading this shell holds (ps__read,

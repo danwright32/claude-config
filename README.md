@@ -4689,8 +4689,9 @@ comment or a quoted string counts, which refuses more scripts than push. A git w
 holds a brace (`git -C "$1" "${@:2}"` in a function) is refused there as it is with python3, typed
 or in a script, where until claude-config#5347 only a brace written straight behind `git` was: the
 subcommand is the first word behind git that is no option of git's own, no value of one and no
-redirection, and where one of those words leaves a quote open or ends in a backslash, a brace in
-any later word of that command counts. No suite has its pass there, since nothing says how the
+redirection (`ps__crude_git_braced` in `lib/push-scope.sh`), and where one of those words leaves a
+quote open, ends in a backslash or is longer than 256 characters, a brace in any later word of
+that command counts. No suite has its pass there, since nothing says how the
 file is run, so the function form is refused in a suite with the line too.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
