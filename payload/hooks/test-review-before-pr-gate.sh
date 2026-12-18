@@ -636,19 +636,24 @@ wait_final "$DATA_HEAD" || bad "#5410 the review after a stop at the hand over f
 check_eq "#5410 a reviewer ran, once" "1" "$(calls)"
 check "#5410 and the head's review finished as a review, never abandoned" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
 
-# A start that hands over to its reviewer and ends between the check's read of its pid and its look
-# at that pid reads as gone. Looked at again, the marker is the reviewer's: it is left, and no
-# second start or reviewer begins.
+# A start that hands over to its reviewer and ends between the nudge's read of its marker and its
+# look at the pid reads as gone. Looked at again with the hand over held, the marker is the
+# reviewer's: it is left, and no second start or reviewer begins. (A check decides from one read of
+# the marker and looks at the pid with no program run in between, so this order is forced here on
+# the nudge, which reads the start time with a program.)
 reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"; : > "$FAKE_CLAUDE_HOLD"
 PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
 hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
 sed -n 's/^starter=//p' "$DATA_PENDING" > "$ORDER_START"
+sed "s/^started=.*/started=$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))/" "$DATA_PENDING" > "$DATA_PENDING.t" && mv -f "$DATA_PENDING.t" "$DATA_PENDING"
 printf 'awk' > "$ORDER_ARMED"
-PATH="$ORDERBIN:$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
-check_eq "#5410 a start that hands over as it is judged holds the pull request" "2" "$rc"
-check_eq "#5410 the order was forced: the check read the start time" "no" "$([ -e "$ORDER_ARMED" ] && echo yes || echo no)"
-check_not "#5410 and the start that handed over is never said to have failed" "START FAILED" "$err"
-check_not "#5410 its reviewer's marker is left standing" "phase=starting" "$(cat "$DATA_PENDING" 2>/dev/null)"
+printf '{"session_id":"n5410race","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | PATH="$ORDERBIN:$PATH" bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
+check_eq "#5410 the order was forced: the nudge read the start time" "no" "$([ -e "$ORDER_ARMED" ] && echo yes || echo no)"
+check_eq "#5410 a marker handed over as the nudge judged its start is left standing" "yes" "$([ -e "$DATA_PENDING" ] && echo yes || echo no)"
+check_not "#5410 as the reviewer's, never the start's" "phase=starting" "$(cat "$DATA_PENDING" 2>/dev/null)"
+check_eq "#5410 and the start that handed over is never said to have failed" "no" "$([ -e "$DATA_FINAL.startfail" ] && echo yes || echo no)"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 the next opening is held while that reviewer runs" "2" "$rc"
 rm -f "$FAKE_CLAUDE_HOLD"
 wait_final "$DATA_HEAD" || bad "#5410 the review handed over as it was judged finished"
 runners_done || bad "#5410 a runner was still going after the review handed over as it was judged"
@@ -667,6 +672,102 @@ check_eq "#5410 the process it names is never signaled" "yes" "$(alive "$other")
 kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 rm -f "$PRR_TEST_HOLD"
 wait_final "$DATA_HEAD" || bad "#5410 the start begun after the unprovable one finished its review"
+
+# The hand over held by another process (a second check in its takedown, the nudge, or the start
+# handing over) when a check meets a start past its deadline: the check answers still starting and
+# leaves it for the next try, never records it abandoned, a record this gate does not hold.
+hand_over_by(){ # <pid> <taken>: a hand over file of DATA_HEAD's marker naming that process
+  printf 'pid=%s\nstart=%s\ntaken=%s\n' "$1" "$(startc_of "$1")" "$2" > "$DATA_PENDING.handover"
+}
+reset_state; new_tx
+dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))"
+/bin/sleep 300 & other=$!
+hand_over_by "$other" "$(date +%s)"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a dead start past its deadline, its hand over held by a live process, holds the pull request" "2" "$rc"
+check_not "#5410 and is never recorded abandoned" "status=abandoned" "$(cat "$DATA_FINAL" 2>/dev/null)"
+check "#5410 its marker is left for the next try" "phase=starting" "$(cat "$DATA_PENDING" 2>/dev/null)"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+# Once that holder is gone, its file is taken back and the start begun again.
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 with the holder gone, the next try holds and starts it again" "2" "$rc"
+check "#5410 saying the start before failed" "START FAILED" "$err"
+wait_final "$DATA_HEAD" || bad "#5410 the start begun after a dead holder's hand over finished its review"
+check_eq "#5410 one reviewer" "1" "$(calls)"
+check "#5410 and a review, never abandoned" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+check_eq "#5410 the dead holder's file is gone" "no" "$([ -e "$DATA_PENDING.handover" ] && echo yes || echo no)"
+
+# A hand over held past its bound by a process that is alive (its start time unread, its pid reused)
+# is taken back: no holder keeps a head waiting.
+reset_state; new_tx
+dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))"
+/bin/sleep 300 & other=$!
+hand_over_by "$other" "$(( $(date +%s) - 1000 ))"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a hand over held past its bound holds the pull request" "2" "$rc"
+check "#5410 and is taken back, the start begun again" "START FAILED" "$err"
+check_eq "#5410 its holder is never signaled" "yes" "$(alive "$other")"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+wait_final "$DATA_HEAD" || bad "#5410 the start begun after a hand over past its bound finished its review"
+check "#5410 and its review finished as a review" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+
+# A live start past its deadline that is handing over to its reviewer when a check comes: held as
+# still starting for that moment, then its reviewer's review, never abandoned while it runs.
+DATEBIN="$WORKDIR/datebin"; mkdir -p "$DATEBIN"
+export ORDER_DATE_HOLD="$WORKDIR/order-date-hold" ORDER_DATE_LOG="$WORKDIR/order-date.log"
+cat > "$DATEBIN/date" <<'EOS'
+#!/usr/bin/env bash
+# Holds the start's first clock read made while it holds the hand over.
+if [ -e "$ORDER_DATE_HOLD" ] && [ "$*" = "+%s" ]; then
+  for h in "$AI_REVIEW_STATE_DIR"/*.pending.handover; do
+    if [ -f "$h" ] && [ "$(sed -n 's/^pid=//p' "$h")" = "$(cat "$ORDER_START" 2>/dev/null)" ]; then
+      printf 'held\n' >> "$ORDER_DATE_LOG"
+      t0=$SECONDS
+      while [ -e "$ORDER_DATE_HOLD" ] && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done
+    fi
+  done
+fi
+exec /bin/date "$@"
+EOS
+chmod +x "$DATEBIN/date"
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG" "$ORDER_DATE_LOG"; : > "$PRR_TEST_HOLD"; : > "$ORDER_DATE_HOLD"
+PATH="$DATEBIN:$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
+sed -n 's/^starter=//p' "$DATA_PENDING" > "$ORDER_START"
+rm -f "$PRR_TEST_HOLD"
+hang_wait '[ -s "$ORDER_DATE_LOG" ]'
+sed "s/^started=.*/started=$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))/" "$DATA_PENDING" > "$DATA_PENDING.t" && mv -f "$DATA_PENDING.t" "$DATA_PENDING"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a start handing over past its deadline holds the pull request" "2" "$rc"
+check_eq "#5410 the order was forced: the start held the hand over" "1" "$(grep -c held "$ORDER_DATE_LOG" 2>/dev/null)"
+check_not "#5410 and is never recorded abandoned" "status=abandoned" "$(cat "$DATA_FINAL" 2>/dev/null)"
+rm -f "$ORDER_DATE_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the start that was handing over finished its review"
+check_eq "#5410 its one reviewer ran" "1" "$(calls)"
+check "#5410 and the head's review finished as a review" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+
+# A dead start's marker left beside the head's record (the start wrote the record, then could not
+# take its marker down) is removed, by a check and by the nudge, never left for ever.
+reset_state; new_tx
+dead_start "$(( $(date +%s) - 5 ))"
+printf 'repo=data-wt\nbranch=feat/data\nsha=%s\nstarted=1\nfinished=2\nstatus=ok\nkind=pr\nbase=\nfindings=\n\nNo issues found.\n' "$DATA_HEAD" > "$DATA_FINAL"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a check removes a dead start's marker left beside a record" "no" "$([ -e "$DATA_PENDING" ] && echo yes || echo no)"
+check "#5410 and the record stands" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))"
+printf '{"session_id":"n5410beside","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
+check_eq "#5410 so does the nudge" "no" "$([ -e "$DATA_PENDING" ] && echo yes || echo no)"
+check "#5410 leaving the record" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+# The nudge leaves a dead start's marker whose hand over is held by a live process.
+rm -f "$DATA_FINAL"
+dead_start "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))"
+/bin/sleep 300 & other=$!
+hand_over_by "$other" "$(date +%s)"
+printf '{"session_id":"n5410busy","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
+check_eq "#5410 the nudge leaves a marker whose hand over another process holds" "yes" "$([ -e "$DATA_PENDING" ] && echo yes || echo no)"
+check_not "#5410 never recording it abandoned" "status=abandoned" "$(cat "$DATA_FINAL" 2>/dev/null)"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+rm -f "$DATA_PENDING" "$DATA_PENDING.handover"
 unset FAKE_CLAUDE_HOLD
 
 # A marker naming a pid that now belongs to another process (the pid was reused) is a dead start:

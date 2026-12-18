@@ -890,22 +890,39 @@ ar_start_gone() {   # $1 = pending marker: 0 when the start it names is no longe
 # then launches the reviewer) only while it holds <marker>.handover, and whoever takes a start's
 # marker down holds the same file while it looks at the marker again and stops the start. So a start
 # is never stopped between writing the reviewer's marker and launching the reviewer, and a marker a
-# start has handed over is never taken down as the start's. The file names its holder by pid and
-# start time, and one whose holder is gone is taken back. Never called inside $( ), whose $$ is the
-# caller's.
+# start has handed over is never taken down as the start's. The file names its holder by pid, start
+# time and when it was taken. Every holder keeps it for seconds, so one whose holder is gone, or that
+# is older than AR_HANDOVER_HOLD_SECONDS, is taken back: a holder that can never be proved gone (its
+# start time unread, its pid reused) cannot keep a head waiting. Taking back is done by one taker at
+# a time, under <marker>.handover.break, which looks at the file again before removing it, so two
+# takers can never both come away holding it. Never called inside $( ), whose $$ is the caller's.
+AR_HANDOVER_HOLD="${AR_HANDOVER_HOLD_SECONDS:-120}"
+case "$AR_HANDOVER_HOLD" in ''|*[!0-9]*) AR_HANDOVER_HOLD=120 ;; esac
+ar__handover_stale() {   # $1 = a hand over or break file, $2 = now, $3 = seconds it may be held
+  [ -e "$1" ] || return 1
+  local tk
+  tk="$(ar__marker_field "$1" taken)"
+  case "$tk" in ''|*[!0-9]*) ;; *) [ $(($2 - tk)) -gt "$3" ] && return 0 ;; esac
+  ar__proc_gone "$(ar__marker_field "$1" pid)" "$(ar__marker_field "$1" start)"
+}
 ar_handover_take() {   # $1 = pending marker -> 0 when this process now holds its hand over
-  local lock="$1.handover" mine="$1.handover.$$" stale="$1.handover.stale.$$" pid st
-  printf 'pid=%s\nstart=%s\n' "$$" "$(ar_proc_startc "$$")" > "$mine" 2>/dev/null || { rm -f "$mine" 2>/dev/null; return 1; }
+  local lock="$1.handover" mine="$1.handover.$$" brk="$1.handover.break" brkmine="$1.handover.break.$$" now
+  now="$(date +%s)"
+  printf 'pid=%s\nstart=%s\ntaken=%s\n' "$$" "$(ar_proc_startc "$$")" "$now" > "$mine" 2>/dev/null || { rm -f "$mine" 2>/dev/null; return 1; }
   if ln "$mine" "$lock" 2>/dev/null; then rm -f "$mine"; return 0; fi
-  pid="$(ar__marker_field "$lock" pid)"; st="$(ar__marker_field "$lock" start)"
-  if ar__proc_gone "$pid" "$st" && mv "$lock" "$stale" 2>/dev/null; then
-    # Only the holder judged gone is thrown away: one that took it in the meantime gets it back.
-    if [ "$(ar__marker_field "$stale" pid)" = "$pid" ]; then
-      rm -f "$stale"
-      if ln "$mine" "$lock" 2>/dev/null; then rm -f "$mine"; return 0; fi
-    else
-      ln "$stale" "$lock" 2>/dev/null; rm -f "$stale"
+  if ar__handover_stale "$lock" "$now" "$AR_HANDOVER_HOLD"; then
+    # A break file is held for an instant, so one left by a taker that died is taken back after ten
+    # seconds.
+    ar__handover_stale "$brk" "$now" 10 && rm -f "$brk" 2>/dev/null
+    if printf 'pid=%s\nstart=%s\ntaken=%s\n' "$$" "$(ar_proc_startc "$$")" "$now" > "$brkmine" 2>/dev/null \
+       && ln "$brkmine" "$brk" 2>/dev/null; then
+      ar__handover_stale "$lock" "$now" "$AR_HANDOVER_HOLD" && rm -f "$lock" 2>/dev/null
+      if ln "$mine" "$lock" 2>/dev/null; then
+        rm -f "$brk" "$brkmine" "$mine"; return 0
+      fi
+      rm -f "$brk" 2>/dev/null
     fi
+    rm -f "$brkmine" 2>/dev/null
   fi
   rm -f "$mine"; return 1
 }
@@ -915,9 +932,23 @@ ar_handover_give() {   # $1 = pending marker; gives back only a hand over this p
 }
 
 # Looked at again with the hand over held: the marker is still the start judged dead (the pid read
-# before judging it), still starting, and there is no record of the head.
-ar_still_start_of() {   # $1 = pending marker, $2 = the starter judged
-  [ ! -e "${1%.pending}" ] && [ "$(ar__marker_field "$1" phase)" = starting ] && [ "$(ar__marker_field "$1" starter)" = "$2" ]
+# before judging it) and still starting.
+ar_start_marker_of() {   # $1 = pending marker, $2 = the starter judged
+  [ "$(ar__marker_field "$1" phase)" = starting ] && [ "$(ar__marker_field "$1" starter)" = "$2" ]
+}
+
+# With the hand over held, settles the marker of a start judged gone: one left beside the head's
+# record (the start wrote it, then could not take its marker down) is removed, and one with no record
+# is taken down for the next check to start again. Anything else is left. 0 when it took one down.
+ar_settle_gone_start() {   # $1 = pending marker, $2 = the starter judged, $3 = why, as a sentence
+  local final="${1%.pending}"
+  ar_start_marker_of "$1" "$2" || return 1
+  if [ -e "$final" ]; then
+    rm -f "$1" "$final.startsaid.part" "$final.startlog" 2>/dev/null
+    touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
+    return 1
+  fi
+  ar_take_down_start "$1" "$3"
 }
 
 # 0 when the start the marker names is provably still that process: its pid runs, with the start time

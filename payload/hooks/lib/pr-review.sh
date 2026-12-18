@@ -306,6 +306,9 @@ elapsed_text() {   # seconds -> "1m 42s" or "42s"
 meta_of() {   # $1 = file, $2 = field
   awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }' "$1" 2>/dev/null
 }
+text_field() {   # $1 = a marker's text, read once, $2 = field
+  printf '%s\n' "$1" | awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }'
+}
 
 # A review that could not begin still becomes a finished file, in its own words.
 record() {   # $1 = status, $2 = body, $3 = base or empty, $4 = how many groups, for a review in groups
@@ -1061,7 +1064,7 @@ narrow_start() {
   handover_begin || return 0
   started="$(date +%s)"
   printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\nsince=%s\ndir=%s\n' \
-    "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$since" "$top" > "$pending" 2>/dev/null \
+    "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$since" "$top" | write_marker \
     || { rm -f "$diff_file"; record could-not-run "Could not write $pending."; echo "The lessons review could not run: could not write its state."; return 0; }
   touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
   # Started by a subshell that ends at once, so the reviewer is never this hook's child, and one that
@@ -1176,7 +1179,7 @@ do_start() {
       handover_begin || { rm -rf "$parts"; return 0; }
       started="$(date +%s)"
       printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\ndir=%s\ngroups=%s\nrun=%s\n' \
-        "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" "$groups_n" "$run_id" > "$pending" 2>/dev/null \
+        "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" "$groups_n" "$run_id" | write_marker \
         || { rm -rf "$parts"; record could-not-run "Could not write $pending."; echo "The lessons review could not run: could not write its state."; return 0; }
       touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
       # Detached, as one reviewer is: the process that runs every group at once, waits for them,
@@ -1208,7 +1211,7 @@ do_start() {
   handover_begin || return 0
   started="$(date +%s)"
   printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\ndir=%s\n' \
-    "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" > "$pending" 2>/dev/null \
+    "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" | write_marker \
     || { rm -f "$diff_file"; record could-not-run "Could not write $pending."; echo "The lessons review could not run: could not write its state."; return 0; }
   touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
   # Detached: no standard streams held, not waited for, and started by a subshell that ends at once,
@@ -1268,21 +1271,36 @@ stop_start() {
 # as abandoned: an abandoned record is one the pull request gate does not hold. Both are decided
 # again with the hand over held: a start handing over to its reviewer is left to finish, and a marker
 # that is no longer the start judged (handed over, or begun again by another check) is left alone.
+# A check that cannot take the hand over (another check, the nudge or the start holds it) leaves the
+# marker as it is, and do_check answers it as still starting, never abandoned. A dead start's marker
+# left beside the head's record is removed.
 take_down_dead_start() {   # $1 = now
-  [ ! -e "$final" ] && [ -e "$pending" ] && [ "$(meta_of "$pending" phase)" = starting ] || return 0
-  local st dl judged arm
-  st="$(meta_of "$pending" started)"; dl="$(meta_of "$pending" deadline)"
-  judged="$(meta_of "$pending" starter)"
+  [ -e "$pending" ] || return 0
+  local line ph="" st="" dl="" judged="" jst="" arm
+  # One read of the marker decides, so no field comes from a marker written in between.
+  while IFS= read -r line; do
+    [ -n "$line" ] || break
+    case "$line" in
+      phase=*) ph="${line#phase=}" ;;
+      started=*) st="${line#started=}" ;;
+      deadline=*) dl="${line#deadline=}" ;;
+      starter=*) judged="${line#starter=}" ;;
+      starter_start=*) jst="${line#starter_start=}" ;;
+    esac
+  done < "$pending" 2>/dev/null
+  [ "$ph" = starting ] || return 0
   case "$st" in ''|*[!0-9]*) st="$1" ;; esac
   case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
-  if ar__proc_gone "$judged" "$(meta_of "$pending" starter_start)"; then arm=gone
-  elif [ $(($1 - st)) -gt $((dl + 60)) ]; then arm=deadline
+  if ar__proc_gone "$judged" "$jst"; then arm=gone
+  elif [ ! -e "$final" ] && [ $(($1 - st)) -gt $((dl + 60)) ]; then arm=deadline
   else return 0
   fi
   ar_handover_take "$pending" || return 0
-  if ar_still_start_of "$pending" "$judged"; then
-    if [ "$arm" = gone ]; then
-      ar_take_down_start "$pending" "The last start of this review stopped before it finished: its process was gone."
+  if [ "$arm" = gone ]; then
+    ar_settle_gone_start "$pending" "$judged" "The last start of this review stopped before it finished: its process was gone."
+  elif [ ! -e "$final" ] && ar_start_marker_of "$pending" "$judged"; then
+    if [ -z "$judged" ]; then
+      ar_take_down_start "$pending" "The last start of this review ran past its $(elapsed_text "$dl") deadline, so it was taken down. It never named its process, so none was signaled."
     elif stop_start; then
       ar_take_down_start "$pending" "The last start of this review ran past its $(elapsed_text "$dl") deadline, so it was stopped and taken down."
     else
@@ -1291,6 +1309,12 @@ take_down_dead_start() {   # $1 = now
   fi
   ar_handover_give "$pending"
   return 0
+}
+
+# The reviewer's marker, written by a start holding the hand over, is renamed into place, so a check
+# reading it at the same moment reads the start's marker or the reviewer's, never part of either.
+write_marker() {   # stdin = the marker
+  cat > "$pending.w.$$" 2>/dev/null && mv -f "$pending.w.$$" "$pending" 2>/dev/null || { rm -f "$pending.w.$$" 2>/dev/null; return 1; }
 }
 
 # Claims the start and hands it off, then waits for it for --within seconds. Sets start_said to
@@ -2043,8 +2067,11 @@ do_check() {
     assemble_groups
   fi
   if [ ! -e "$final" ] && [ -e "$pending" ]; then
-    local st dl gn gdone=0 gmissing="" k
-    st="$(meta_of "$pending" started)"; dl="$(meta_of "$pending" deadline)"; gn="$(meta_of "$pending" groups)"
+    local st dl gn gdone=0 gmissing="" k mk ph
+    # One read of the marker decides, so a start writing the reviewer's marker in between never lends
+    # one field to the other's.
+    mk="$(cat "$pending" 2>/dev/null)"
+    st="$(text_field "$mk" started)"; dl="$(text_field "$mk" deadline)"; gn="$(text_field "$mk" groups)"; ph="$(text_field "$mk" phase)"
     case "$st" in ''|*[!0-9]*) st="$now" ;; esac
     case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
     case "$gn" in ''|*[!0-9]*) gn="" ;; esac
@@ -2062,6 +2089,17 @@ do_check() {
     fi
     if [ -e "$final" ]; then
       :
+    elif [ "$ph" = starting ]; then
+      # A start is never recorded abandoned here, a record the pull request gate does not hold: one
+      # past its deadline that is still standing was left by take_down_dead_start because another
+      # process held its hand over (another check, the nudge, or the start handing over), and the
+      # next check decides it.
+      if [ $((now - st)) -gt $((dl + 60)) ]; then
+        echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still starting in the background, past its $(elapsed_text "$dl") deadline, and another process is handing it over or taking it down at this moment. Run the $act again in a moment."
+      else
+        echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still starting in the background, preparing what the reviewer reads ($(elapsed_text $((now - st))) of its $(elapsed_text "$dl") deadline). Run the $act again once it has finished."
+      fi
+      return 3
     elif [ $((now - st)) -gt $((dl + 60)) ]; then
       if [ -n "$gn" ] && [ -n "$gmissing" ]; then
         record abandoned "The review was started in $gn groups of files and never finished: $(elapsed_text $((now - st))) passed with no answer from $gmissing, which means a background runner died. The branch was not read." "$(meta_of "$pending" base)" "$gn"
@@ -2076,11 +2114,7 @@ do_check() {
     else
       local of_groups=""
       [ -n "$gn" ] && of_groups=", $gdone of $gn groups returned"
-      if [ "$(meta_of "$pending" phase)" = starting ]; then
-        echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still starting in the background, preparing what the reviewer reads ($(elapsed_text $((now - st))) of its $(elapsed_text "$dl") deadline). Run the $act again once it has finished."
-      else
-        echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still running ($(elapsed_text $((now - st))) of its $(elapsed_text "$dl") deadline$of_groups). Run the $act again once it has finished."
-      fi
+      echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still running ($(elapsed_text $((now - st))) of its $(elapsed_text "$dl") deadline$of_groups). Run the $act again once it has finished."
       return 3
     fi
   fi

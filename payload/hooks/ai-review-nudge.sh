@@ -299,8 +299,7 @@ body_bound() {   # $1 = finished review file -> sets bound
     if [ "$m_phase" = starting ]; then
       judged="$(ar__marker_field "$p" starter)"
       if ar__proc_gone "$judged" "$(ar__marker_field "$p" starter_start)" && ar_handover_take "$p"; then
-        ar_still_start_of "$p" "$judged" \
-          && ar_take_down_start "$p" "The last start of this review stopped before it finished: its process was gone."
+        ar_settle_gone_start "$p" "$judged" "The last start of this review stopped before it finished: its process was gone."
         ar_handover_give "$p"
       fi
       continue
@@ -395,7 +394,7 @@ IFS=$' \t\n'
 # mid write (a crash, a power loss) left behind, never a live run's file. The names after those are a
 # pull request review's start and skip mark (lib/pr-review.sh, #5410), which nothing reads once its
 # head is done.
-find "$AR_STATE_DIR" -maxdepth 1 \( -name '*.txt' -o -name '*.txt.delivered' -o -name '*.txt.readkey*' -o -name '*.txt.acknowledged' -o -name '*.txt.push-acknowledged' -o -name '*.txt.leftout' -o -name '*.txt.embedded' -o -name '*.diff.embedded' -o -name '*.txt.prread' -o -name '*.txt.round' -o -name '*.txt.tmp' -o -name '*.diff' -o -name '*.diff.reviewer' -o -name '*.marks' -o -name '*.code' -o -name '*.txt.startsaid' -o -name '*.txt.startsaid.part' -o -name '*.txt.startlog' -o -name '*.txt.startfail' -o -name '*.txt.startfail.tmp' -o -name '*.txt.skipped' -o -name '*.txt.skipped.tmp' -o -name '*.txt.pending.claim.*' -o -name '*.txt.pending.handover*' \) -type f -mtime +14 -exec rm -f {} + 2>/dev/null || true
+find "$AR_STATE_DIR" -maxdepth 1 \( -name '*.txt' -o -name '*.txt.delivered' -o -name '*.txt.readkey*' -o -name '*.txt.acknowledged' -o -name '*.txt.push-acknowledged' -o -name '*.txt.leftout' -o -name '*.txt.embedded' -o -name '*.diff.embedded' -o -name '*.txt.prread' -o -name '*.txt.round' -o -name '*.txt.tmp' -o -name '*.diff' -o -name '*.diff.reviewer' -o -name '*.marks' -o -name '*.code' -o -name '*.txt.startsaid' -o -name '*.txt.startsaid.part' -o -name '*.txt.startlog' -o -name '*.txt.startfail' -o -name '*.txt.startfail.tmp' -o -name '*.txt.skipped' -o -name '*.txt.skipped.tmp' -o -name '*.txt.pending.claim.*' -o -name '*.txt.pending.handover*' -o -name '*.txt.pending.w.*' \) -type f -mtime +14 -exec rm -f {} + 2>/dev/null || true
 sweep_session_records
 
 # Last, so a run killed at any point before it has recorded nothing (see the header): what was
