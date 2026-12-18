@@ -74,7 +74,7 @@ for i in 1 2 3 4 5; do commit "c$i" n.txt; done
 commit c6 payload/hooks/lib/sh-walk-shapes.py
 for i in 7 8 9 10 11 12; do commit "c$i" n.txt; done
 git -C "$R" commit -q --allow-empty -m "c13 subject"
-sha(){ git -C "$R" log --format='%H %s' | awk -v s="$1 subject" '$0 ~ " " s "$" { print $1; exit }'; }
+sha(){ git -C "$R" log --format='%H %s' | awk -v s="$1 subject" '$0 ~ " " s "$" && !f { f = $1 } END { print f }'; }
 tree(){ git -C "$R" rev-parse "$(sha "$1")^{tree}"; }
 START="$(sha c0)"; C6="$(sha c6)"; PRE="$(sha pre)"
 
@@ -104,13 +104,17 @@ before="$(shasum "$ROWS")"
 out="$(python3 -B "$TOOL" "$START" one-lesson 2>&1)"; rc=$?
 check "refit exits 0 having printed a row" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
 has "it says what it read main as, and from where" "main read as main at $(git -C "$R" rev-parse --short=10 main), from ${START:0:10} (c0 subject) on" "$out"
-has "it gives each run's share newest first, with its commit and run" "${START:0:10}" "$out"
+has "it gives each run's share newest first, with its commit and run" "$(printf '%-10s  %-15s  0.490' "${START:0:10}" "run 1012")" "$out"
 has "the newest commit's run, with the middle of nine from it back" "$(printf '%-10s  %-15s  0.600  0.590' "$(sha c13 | cut -c1-10)" "run 1001")" "$out"
 has "the next run's middle of nine" "$(printf '%-10s  %-15s  0.580  0.580' "$(sha c11 | cut -c1-10)" "run 1002")" "$out"
 has "a run with fewer than nine behind it has no middle of its own" "$(printf '%-10s  %-15s  0.490  -' "${START:0:10}" "run 1012")" "$out"
 has "the middle of the last nine, the median and one run's sd over the whole window" "middle of the last 9: 0.590; median of all 12: 0.575; one run's sd over all 12: 0.0522" "$out"
 has "the fitted line by the rule above ROW_LINES, beside the line it has now" "fitted line: 0.590 + 3.29 x 1.25 x 0.0522 / 3 = 0.662, against its line now of 0.826" "$out"
-has "a commit in the window that changed the gate's code is named with what it changed" "${C6:0:10}" "$out"
+has "a commit in the window that changed the gate's code is named with what it changed" "$(printf "changed in the window at:\n  %s 20" "${C6:0:10}")" "$out"
+check "a git that cannot list the gate's changes is said, never read as no change" "$(python3 -B -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("refit", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+m.git = lambda args: None
+print("ok" if m.gate_changes("a", "b") is None else "read as no change")' "$TOOL")"
 has "and the files it changed there" "payload/hooks/lib/sh-walk-shapes.py" "$out"
 hasnt "a gate change before the starting commit is not named" "${PRE:0:10}" "$out"
 has "the runs either side of the change are summed up apart" "$(printf '    since %s: 7 runs, median 0.600\n    before %s: 5 runs, median 0.500' "${C6:0:10}" "${C6:0:10}")" "$out"

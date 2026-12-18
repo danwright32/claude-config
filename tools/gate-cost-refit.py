@@ -74,11 +74,14 @@ def repo_name():
 
 
 def gate_changes(since, head):
-    """{sha: (date in ET, subject, files of the gate's code it changed)} after since, up to head."""
+    """{sha: (date in ET, subject, files of the gate's code it changed)} after since, up to head, or
+    None where git could not list them."""
     log = git(["log", "--first-parent", "--date=format-local:%Y-%m-%d %H:%M", "--format=%x00%H%x09%cd%x09%s",
                "--name-only", "%s..%s" % (since, head), "--"] + list(GATE_CODE))
+    if log is None:
+        return None
     changes, cur = {}, None
-    for l in (log or "").splitlines():
+    for l in log.splitlines():
         if l.startswith("\0"):
             sha, date, subject = l[1:].split("\t", 2)
             cur = changes[sha] = (date, subject, [])
@@ -244,6 +247,10 @@ def refit(since, case=None, gh_run=None):
         return 2
     commits, runs, skipped = walked
     changes = gate_changes(full, head)
+    if changes is None:
+        print("refit: git could not list the changes to the gate's code from %s to %s, so where the readings split is unknown"
+              % (full[:10], ref), file=sys.stderr)
+        return 2
     print("main read as %s at %s, from %s (%s) on: %d commits, %d runs with cost rows, %d skipped"
           % (ref, head[:10], full[:10], commits[-1][1] if commits else "", len(commits), len(runs), len(skipped)))
     for sha, why in skipped:
