@@ -4685,7 +4685,13 @@ holding `B=main` and `git push origin HEAD:$B` passes where the same lines typed
 stands in front of the script's run is read: `git checkout feature && ./pushmain.sh` is refused
 as the same checkout in front of the typed push is. With no python3 the script is the file the command's
 first words name, its pushes are read in the session's folder, and a push written only in a
-comment or a quoted string counts, which refuses more scripts than push.
+comment or a quoted string counts, which refuses more scripts than push. A git whose subcommand
+holds a brace (`git -C "$1" "${@:2}"` in a function) is refused there as it is with python3, typed
+or in a script, where until claude-config#5347 only a brace written straight behind `git` was: the
+subcommand is the first word behind git that is no option of git's own, no value of one and no
+redirection, and where one of those words leaves a quote open or ends in a backslash, a brace in
+any later word of that command counts. No suite has its pass there, since nothing says how the
+file is run, so the function form is refused in a suite with the line too.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until

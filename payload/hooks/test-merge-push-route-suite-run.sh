@@ -1252,15 +1252,104 @@ echo "merge-push-route-suite-run: with nothing to read the script by (#4989)"
 if PATH="$NOPY" "$NOPY/bash" -c 'command -v python3 >/dev/null 2>&1'; then
   fail "the bare directory still reaches a python3, so nothing here measures its absence"
 else pass; fi
-# The three forms that push. The crude cut finds no push in the args form, in a suite or out of
-# one, so its answer says nothing about a suite.
-for f in dashc origin cd; do
+# No reading says how the script is run there, so no suite has its pass, and each form is refused.
+for f in $FORMS; do
   out="$(nopy_answer "$SU" "bash payload/hooks/test-$f-form.sh")"
   case "$out" in
     "untold "*) pass ;;
     *) fail "with no python3, the run of a suite that pushes by the $f form was let through unread: $out" ;;
   esac
 done
+# The args form holds no push the crude cut finds: git's subcommand is a word the shell fills in.
+# It is refused for that word, in a suite and out of one, as it is with python3 (claude-config#5347).
+nopy_braced() {  # $1 = repository, $2 = command, $3 = what
+  local out
+  out="$(nopy_answer "$1" "$2")"
+  case "$out" in
+    "untold "*"$BRACED"*) pass ;;
+    *) fail "with no python3, $3 was not refused for a subcommand of git written with a brace: $out" ;;
+  esac
+}
+nopy_braced "$SU" 'bash payload/hooks/args-form.sh' "the args form in a file that is no suite"
+nopy_braced "$SU" 'bash payload/hooks/test-args-bare.sh' "the args form in a suite without the line"
+nopy_braced "$SU" 'bash payload/hooks/test-args-form.sh' "the args form in a suite with the line"
+nopy_braced "$SU" 'GG(){ git -C "$1" "${@:2}"; }; GG . push origin HEAD:main' "the args form typed as a command"
+# The two readings give one answer for each way the subcommand can be written: refused where it
+# holds a brace, wherever git's own options, a value of one or a redirection stand in front of it,
+# and let through where a brace stands only in an option's value or behind a subcommand written
+# out. Each file holds the word push, which is what sends a script to this reading at all.
+both_ways() {  # $1 = a name for the file, $2 = refused | passed, $3 = what, stdin = the line that runs git
+  local out
+  { cat; printf '%s\n' 'echo "no push here"'; } > "$SU/payload/hooks/way-$1.sh"; chmod +x "$SU/payload/hooks/way-$1.sh"
+  sentence "$SU" "bash payload/hooks/way-$1.sh"
+  out="$(nopy_answer "$SU" "bash payload/hooks/way-$1.sh")"
+  case "$2" in
+    refused)
+      if holds "$SAID" "$BRACED"; then pass; else fail "control: with python3, $3 is not refused for the brace: [$SAID]"; fi
+      case "$out" in
+        "untold "*"$BRACED"*) pass ;;
+        *) fail "with no python3, $3 was let through, or refused in other words, where the reading with python3 refuses it: $out" ;;
+      esac ;;
+    *)
+      if [ -z "$SAID" ]; then pass; else fail "control: with python3, $3 is refused: [$SAID]"; fi
+      if [ "$out" = passed ]; then pass; else fail "with no python3, $3 was refused where the reading with python3 lets it through: $out"; fi ;;
+  esac
+}
+both_ways first refused "a script whose git is handed all its own arguments" <<'EOF'
+g() { git "${@}"; }
+EOF
+both_ways options refused "a script whose brace stands behind git's own options" <<'EOF'
+g() { git -C "$1" -c user.name=t --no-pager "${@:2}"; }
+EOF
+both_ways git-dir refused "a script whose brace stands behind --git-dir and its value" <<'EOF'
+g() { git --git-dir "$1/.git" "${@:2}"; }
+EOF
+both_ways pair refused "a script whose subcommand is a pair of braces" <<'EOF'
+git -C w {push,fetch} origin
+EOF
+both_ways bare-pair refused "a script whose pair of braces stands straight behind git" <<'EOF'
+git {push,fetch} origin
+EOF
+both_ways background refused "a script whose git with a brace for a subcommand stands behind an ampersand" <<'EOF'
+g() { true &git -C "$1" "${@:2}"; }
+EOF
+both_ways by-path refused "a script that runs git by its path with a brace for a subcommand" <<'EOF'
+g() { /usr/bin/git -C "$1" "${@:2}"; }
+EOF
+both_ways substitution refused "a script whose git with a brace for a subcommand stands in a substitution" <<'EOF'
+g() { out="$(git -C "$1" "${@:2}")"; }
+EOF
+both_ways value passed "a script whose only brace is the folder git -C names" <<'EOF'
+git -C "${R}" status
+EOF
+both_ways behind passed "a script whose only brace stands behind a subcommand written out" <<'EOF'
+git -C "$R" log -1 "${REF}"
+EOF
+both_ways setting passed "a script whose only brace is in a setting git -c is handed" <<'EOF'
+git -c user.name="${WHO}" -C "$R" status
+EOF
+# Where the crude cut cannot tell which word is the subcommand, it refuses for a brace anywhere
+# behind: a value of an option that opens a quote it does not close, or ends in a backslash.
+nopy_lost() {  # $1 = a name for the file, $2 = what, stdin = the line that runs git
+  local out
+  { cat; printf '%s\n' 'echo "no push here"'; } > "$SU/payload/hooks/lost-$1.sh"; chmod +x "$SU/payload/hooks/lost-$1.sh"
+  sentence "$SU" "bash payload/hooks/lost-$1.sh"
+  if holds "$SAID" "$BRACED"; then pass; else fail "control: with python3, $2 is not refused for the brace: [$SAID]"; fi
+  out="$(nopy_answer "$SU" "bash payload/hooks/lost-$1.sh")"
+  case "$out" in
+    "untold "*"$BRACED"*) pass ;;
+    *) fail "with no python3, $2 was let through, or refused in other words: $out" ;;
+  esac
+}
+nopy_lost quoted "a script whose brace stands behind a setting with a blank in its quotes" <<'EOF'
+g() { git -c user.name="A B" "${@:2}"; }
+EOF
+nopy_lost escaped "a script whose brace stands behind a folder with an escaped blank" <<'EOF'
+g() { git -C my\ work "${@:2}"; }
+EOF
+nopy_lost redirected "a script whose brace stands behind a redirection" <<'EOF'
+g() { git 2>/dev/null -C "$1" "${@:2}"; }
+EOF
 
 echo "merge-push-route-suite-run: every merge gate the hooks block registers (#4989)"
 
