@@ -1583,13 +1583,12 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             # (the helper browser's UDP connect to port 443 off this machine, claude-config#3319).
             # The receipt records what the run ran under, for a reader of it. A drive call takes
             # neither its sandbox nor its ledger from here: the receipt is serve's to rewrite, so
-            # `drive` reads the monitor's own word in the run's own folder (egress.drive_wrap).
+            # `drive` reads the monitor's own word in the run's own folder (egress.drive_wrap), and
+            # the ledger is not recorded here at all.
             drive_wrap = None if unavailable else [monitor.sandbox, "-f", monitor.drive_profile]
             update_receipt(rdir, egress_sandbox=wrap, egress_drive_sandbox=drive_wrap,
                            egress_monitor_pgid=None if unavailable else monitor.proc.pid,
                            egress_monitor_started=None if unavailable else stream_started(monitor))
-            if not unavailable:
-                update_receipt(rdir, egress_ledger=monitor.ledger)
             if v.serves(doc):
                 log = os.fdopen(egress.open_shown(rdir, "serve.log"), "ab")
                 # One test connection right before serve is started and one right after: the heartbeat
