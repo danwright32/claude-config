@@ -1754,7 +1754,7 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual([e["k"] for e in self.ledger_lines()], ["drive-77-1-before"])
 
     def logged(self, calls):
-        """The harness's own log of the drive calls that ended, one line each, in the run's own folder."""
+        """The harness's own log of the drive calls that ended, one line each, in the folder the runner keeps for the run (kept)."""
         os.makedirs(egress.kept_folder(self.rdir), exist_ok=True)
         with open(self.m.drives, "w") as f:
             f.write('{"area": "invoices", "exit": 0}\n' * calls)

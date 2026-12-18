@@ -515,29 +515,32 @@ class EgressTests(RunFixture):
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
 
-    def assert_nothing_found_on_a_mac_that_withheld(self, rid, sha, egress):
+    def assert_nothing_found_on_a_mac_that_withheld(self, rid, sha, egress, merge=True):
         """What a run that made no connection off this machine reads on a Mac that withheld a report
         (claude-config#5236). Where the kernel's connection log was whole it stands in for the
         reports that were lost, and the run is clean and says on whose word. Where it was not, the
-        run is unmeasured as it always was, and says why the log could not stand in."""
+        run is unmeasured as it always was, and says why the log could not stand in. With merge
+        False the merge check is left to the caller, for a run refused at merge whatever its egress."""
         self.assertEqual(self.logged_only(egress), [], egress)
         if not self.kernel_stood_in(egress):
             self.assertIn("kernel's connection log could not stand in", egress["why"])
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress, merge)
         if egress["verdict"] != "clean":
             # Something other than a lost report was short, which no other log makes up for.
             drives = egress["ledger"]["drive_beats"]
             self.assertTrue(drives["unmade"] or drives["unclosed"] or egress["ledger"]["other_runs"]["failure"], egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress, merge)
         self.assertTrue(egress["kernel"]["stood_in"], egress)
         self.assertIn(WITHHELD, egress["why"])
         self.assertIn("kernel's own connection log stood in", egress["why"])
         self.assertIn("UDP datagram sent without connecting", egress["why"])
         self.assertIsNotNone(egress["measured_to"])
+        if not merge:
+            return
         out = self.merge_verdict(rid, sha)
         self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
 
-    def assert_unmeasured_because_reports_were_withheld(self, rid, sha, egress):
+    def assert_unmeasured_because_reports_were_withheld(self, rid, sha, egress, merge=True):
         """What a run reads on a Mac that withheld a report, where the kernel's connection log could
         not stand in for it: unmeasured, saying so, and no merge."""
         self.assertEqual(egress["verdict"], "unmeasured", egress)
@@ -545,6 +548,8 @@ class EgressTests(RunFixture):
         self.assertIn(WITHHELD, egress["why"])
         self.assertIn("cannot be trusted", egress["why"])
         self.assertIsNone(egress["measured_to"])
+        if not merge:
+            return
         out = self.merge_verdict(rid, sha)
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-unmeasured"])
@@ -642,9 +647,13 @@ class EgressTests(RunFixture):
             self.assertTrue(os.path.exists(os.path.join(rdir, "egress-beat")), "serve's own program beside the receipt")
             self.assertTrue(os.path.exists(os.path.join(rdir, "shot.png")), "the drive helper's own file beside the receipt")
         self.assert_no_beat_program_left(rid)
+        with self.subTest("a run whose receipt was rewritten is refused at merge, whatever its egress read"):
+            out = self.merge_verdict(rid, sha)
+            self.assertEqual((out["decision"], sorted({p["kind"] for p in out["problems"]})),
+                             ("refuse", ["receipt-disagrees"]), out)
         egress_field = rec["egress"]
         if self.withheld(egress_field, drive_calls=2):
-            return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress_field)
+            return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress_field, merge=False)
         self.assertEqual(egress_field["verdict"], "clean", egress_field)
 
     def assert_the_real_beat_program_ended_well(self, rid):
