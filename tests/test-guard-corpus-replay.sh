@@ -179,6 +179,16 @@ else
   fi
 fi
 
+# A file of commands with a comment and a blank line above a line that is not JSON names that line
+# by its place in the file.
+printf '%s\n' '// an invented note' '' '{"id": "bad",' >"$TMP/numbered.jsonl"
+out="$(node --experimental-strip-types --no-warnings "$ROOT/tests/guard-corpus-replay.mjs" "$ROOT" --mods "$TMP/mods" --entries "$TMP/numbered.jsonl" 2>&1)"; rc=$?
+if [ "$rc" -eq 3 ] && printf '%s\n' "$out" | grep -q "numbered.jsonl line 3 is not JSON"; then
+  check "a line that is not JSON is named by its line in the file, comments and blank lines counted" ok
+else
+  check "a line that is not JSON is named by its line in the file, comments and blank lines counted" "exit $rc: $(printf '%s\n' "$out" | head -3)"
+fi
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

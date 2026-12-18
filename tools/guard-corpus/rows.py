@@ -9,7 +9,6 @@ import json, os, random, sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import names
 import label as L
 
 AREA_SAMPLE = 100

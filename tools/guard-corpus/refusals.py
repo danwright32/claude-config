@@ -59,6 +59,8 @@ def guard_of(text):
 
 
 def scan(path):
+    """The refused or held calls in one transcript, or None when it could not be read, which a
+    caller counts apart: an unread transcript is not one with no refusals."""
     hits = {}
     try:
         with open(path, "rb") as f:
@@ -109,7 +111,7 @@ def scan(path):
                         inp = b.get("input") or {}
                         h["command"] = inp.get("command") if isinstance(inp.get("command"), str) else None
     except OSError:
-        return []
+        return None
     return [dict(h, id=i) for i, h in hits.items()]
 
 
@@ -365,12 +367,15 @@ def secret_kind(cmd):
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "tally"
     paths = list(files())
-    seen = {}
+    seen, unread = {}, 0
     with Pool(8) as pool:
         for found in pool.imap_unordered(scan, paths, chunksize=64):
+            if found is None:
+                unread += 1
+                continue
             for h in found:
                 seen.setdefault(h["id"], h)
-    print(f"transcripts read: {len(paths)}; records since {CUTOFF}Z; distinct refused or held tool calls: {len(seen)}")
+    print(f"transcripts read: {len(paths) - unread}; could not be read, so left out of every count below: {unread}; records since {CUTOFF}Z; distinct refused or held tool calls: {len(seen)}")
     by = {}
     for h in seen.values():
         by.setdefault(h["guard"], []).append(h)

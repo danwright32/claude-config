@@ -10,7 +10,7 @@
 // What is real: each guard's register.ts, imported as it is and handed the call on the event it
 // decides on (the secret guard's tool.call, the others' tool.check, and for a command a subagent
 // sent, marked `agent`, the tool.call hook the memory guard and the area check judge it by), and mod-kit's reader behind
-// $.modkit (commands, writes, pipeline, git, gh, pythonText), reached through the lines mod-kit's own
+// $.modkit (the members of KIT_LINES), reached through the lines mod-kit's own
 // register.tsx hands a call to it by, run from that file. No rule of a guard is written again here.
 // `--mods` is the folder they are imported from: the suite hands in a copy of payload/mods made for
 // the run, byte for byte, with one stand in beside it, because ask-before-saving imports a value
@@ -402,12 +402,13 @@ const judge = async (guard, hook, entry, where, kit, collide) => {
 const readSet = file =>
   readFileSync(file, 'utf8')
     .split('\n')
-    .filter(l => l.trim() && !l.startsWith('//'))
-    .map((l, i) => {
+    .map((l, i) => [l, i + 1])
+    .filter(([l]) => l.trim() && !l.startsWith('//'))
+    .map(([l, n]) => {
       try {
         return JSON.parse(l)
       } catch (err) {
-        throw new Error(`${file} line ${i + 1} is not JSON: ${err.message}`)
+        throw new Error(`${file} line ${n} is not JSON: ${err.message}`)
       }
     })
 

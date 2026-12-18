@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dump every Bash command a guard refused or held in the last 30 days, raw, to raw.jsonl in the
 private work folder (GUARD_CORPUS_WORK). The scan is refusals.py's, plus the folder each call ran in."""
-import json, os, re, sys
+import json, os, sys
 from multiprocessing import Pool
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -11,7 +11,7 @@ import refusals as c
 def scan(path):
     hits = c.scan(path)
     if not hits:
-        return []
+        return hits
     ids = {h["id"] for h in hits}
     want = [i.encode() for i in ids if i]
     cwd = {}
@@ -38,9 +38,12 @@ def scan(path):
 
 if __name__ == "__main__":
     paths = list(c.files())
-    seen = {}
+    seen, unread = {}, 0
     with Pool(8) as pool:
         for found in pool.imap_unordered(scan, paths, chunksize=64):
+            if found is None:
+                unread += 1
+                continue
             for h in found:
                 seen.setdefault(h["id"], h)
     out = os.path.join(names.work(), "raw.jsonl")
@@ -53,4 +56,4 @@ if __name__ == "__main__":
     for h in seen.values():
         if h.get("tool") == "Bash" and h.get("command"):
             by[h["guard"]] = by.get(h["guard"], 0) + 1
-    print(f"transcripts {len(paths)}; refused or held calls {len(seen)}; Bash commands written {n}; by guard {by}; cutoff {c.CUTOFF}Z")
+    print(f"transcripts read {len(paths) - unread}; could not be read, so left out of every count here {unread}; refused or held calls {len(seen)}; Bash commands written {n}; by guard {by}; cutoff {c.CUTOFF}Z")

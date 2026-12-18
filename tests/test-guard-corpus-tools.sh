@@ -168,6 +168,24 @@ strip "a quoted run of three words keeps none of them, and one of two keeps both
   'sort|list|print' \
   'gh issue create --milestone "w* w* w*" --label tests; grep -c "the test" notes.txt'
 
+# A transcript that cannot be read is counted apart from the ones read, never as one with no refusals.
+mkdir -p "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger"
+printf '%s\n' '{"type":"user","message":{"content":"hello"}}' >"$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/readable.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"hello"}}' >"$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"
+chmod 000 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"
+if [ -r "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl" ]; then
+  echo "SUITE-PART-UNMEASURED a transcript that cannot be read, because this suite runs as a user who can read a file with no permissions"
+else
+  out="$(invented "$TOOLS/refusals.py" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "^transcripts read: 1; could not be read, so left out of every count below: 1;"; then
+    check "a transcript that cannot be read is counted apart, not as read" ok
+  else
+    check "a transcript that cannot be read is counted apart, not as read" "exit $rc: $(printf '%s\n' "$out" | head -3)"
+  fi
+fi
+chmod 600 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"
+rm -rf "$TMP/home/zzuser/.claude"
+
 # The labeler reads the commands around a heredoc, never its body: the marker is the whole word after
 # the <<, quotes taken out, as lib/shell-words.py reads it. It runs under the invented home, which holds
 # no installed ~/.claude, so every module it loads must come from this checkout, as on CI.
