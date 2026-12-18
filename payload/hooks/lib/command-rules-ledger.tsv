@@ -11,7 +11,7 @@
 #   holder  the rule's name, or the path; - for prose
 #   reason  why the line stays prose; - for the other kinds
 # A rule's row may outlive its line. A hook's or a prose row goes when its line does.
-rule	Never run `gh auth switch`	gh-account	-
+rule	Never change the active `gh` CLI account	gh-account	-
 rule	Never cluster `rg`'s `-r` with other short flags	rg-replace	-
 rule	never stash, and never pop a stash this session did not push	git-stash	-
 rule	Always write `DISABLE_TELEMETRY=1` on the command itself	web-guidance-telemetry	-

@@ -275,6 +275,19 @@ pass|uptime; date
 pass|git status --short
 gh-account|git stash list; gh auth switch; rg -rl foo
 git-stash|rg -l foo; git stash pop; gh auth switch
+pass|gh browse login
+pass|gh pr switch
+pass|gh repo view logout
+pass|rg --regexp -rl file
+pass|DISABLE_TELEMETRY=1 bash -c 'npx -y modern-web-guidance@latest search x'
+web-guidance-telemetry|bash -c 'export DISABLE_TELEMETRY=1'; npx -y modern-web-guidance@latest search x
+web-guidance-telemetry|bash -c 'export DISABLE_TELEMETRY=1'; bash -c 'npx -y modern-web-guidance@latest search x'
+pass|open /Applications/Safari.app --args report.html
+pass|open notes.txt.bak
+pass|open -o out.html src/app.ts
+pass|open --env PAGE=a.html src/app.ts
+gh-account|echo $(date)# x; gh auth switch
+unread|git commit -m "a `b # c` d" && git status
 CASES
 n_cases="$(grep -c . "$WORKDIR/cases")"
 "$REAL_PY" - "$JUDGE" "$DISK" "$WORKDIR/cases" > "$WORKDIR/table.out" 2>"$WORKDIR/table.err" <<'PY'
@@ -316,6 +329,44 @@ done < "$WORKDIR/table.out"
 # A table that asked fewer commands than it holds judged nothing for the rest (L98, L288).
 check_eq "#5333 every command of the table was asked of the judge" "$n_cases" "$asked"
 [ "$n_cases" -ge 230 ] && ok || bad "#5333 the table holds $n_cases commands, fewer than the 230 it was written with"
+
+# A first reading that fails is never a pass, though the second reading finds nothing to refuse.
+flaky="$("$REAL_PY" - "$JUDGE" "$DISK" 2>&1 <<'PY'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("command_rules_gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+asked = []
+def fails_once(command, cwd):
+    asked.append(command)
+    if len(asked) == 1:
+        raise RuntimeError("a reading that fails")
+    return None
+gate._first_refusal = fails_once
+print(gate.verdict("ls -la", sys.argv[2])[0])
+PY
+)"
+check_eq "#5333 a command whose first reading fails is unread, not passed" "unread" "$flaky"
+
+# What only the second reading finds is refused, though the first reading found nothing.
+late="$("$REAL_PY" - "$JUDGE" "$DISK" 2>&1 <<'PY'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("command_rules_gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+asked = []
+def finds_it_second(command, cwd):
+    asked.append(command)
+    if len(asked) == 1:
+        return None
+    return ("rg-replace", "found by the second reading", "how to write it")
+gate._first_refusal = finds_it_second
+print("|".join(gate.verdict("ls -la", sys.argv[2])[:2]))
+PY
+)"
+check_eq "#5333 a command only the second reading refuses is refused" "refuse|rg-replace" "$late"
 
 # ---------------------------------------------------------------------------
 echo "the hook as Claude Code runs it"
@@ -500,6 +551,16 @@ unread_allowed "control: the reader missing, git stash show then a git pull" "gi
 own_reading="$(grep -cE '(gh|git)\[\[:space:\]\]' "$HOOK")"
 check_eq "#5333 the hook holds no pattern of its own for the word after gh or git" "0" "$own_reading"
 
+# Each of the cruder readings, and what each lets through.
+unread_refused "the reader missing, rg -r ending a cluster" "rg -nr foo src" "$LONE/check-command-rules.sh" "shell-words.py" "rg -l -n"
+unread_refused "the reader missing, rg -r given a dot" "rg -n foo -r ." "$LONE/check-command-rules.sh" "shell-words.py" "rg -l -n"
+unread_refused "the reader missing, open with no app named" "open shot.png" "$LONE/check-command-rules.sh" "shell-words.py" "open -a"
+unread_allowed "control: the reader missing, open with the app named" "open -a Preview shot.png" "$LONE/check-command-rules.sh"
+unread_refused "the reader missing, the BBEdit helper with no flag" "bbedit_tool notes.md" "$LONE/check-command-rules.sh" "shell-words.py" "--front-window"
+unread_allowed "control: the reader missing, the BBEdit helper with its flag" "bbedit_tool --front-window notes.md" "$LONE/check-command-rules.sh"
+unread_allowed "control: the reader missing, git stash --help" "git stash --help" "$LONE/check-command-rules.sh"
+unread_allowed "control: the reader missing, git stash -h" "git stash -h" "$LONE/check-command-rules.sh"
+
 # With the judge gone.
 NOJUDGE="$WORKDIR/nojudge"; mkdir -p "$NOJUDGE/lib"
 cp "$HOOK" "$NOJUDGE/" 2>/dev/null
@@ -507,6 +568,42 @@ cp "$HOOK" "$NOJUDGE/" 2>/dev/null
   || bad "#5333 the hook helpers could not be installed into $NOJUDGE/lib"
 unread_refused "the judge missing, gh auth switch" "gh auth switch" "$NOJUDGE/check-command-rules.sh" "command_rules_gate.py" "Dan"
 unread_allowed "control: the judge missing, gh auth status" "gh auth status" "$NOJUDGE/check-command-rules.sh"
+write_payload "gh auth switch" Write
+out="$(bash "$NOJUDGE/check-command-rules.sh" < "$WORKDIR/p.json" 2>&1)"; rc=$?
+check_eq "#5333 control: the judge missing, a call of another tool that names the words passes in silence" "0|" "$rc|$out"
+
+# A judge that fails, and one that refuses without saying what the command does, are no judge:
+# the cruder reading decides, and the refusal says which of the two it was.
+stand_in(){ # stand_in <folder> <the judge's whole text>: the hook and its libraries beside that judge
+  mkdir -p "$1/lib"
+  cp "$HOOK" "$1/" 2>/dev/null
+  "$REAL_PY" "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$1/lib" push-scope.sh brace-pair.sh shell-words.py \
+    || bad "#5333 the hook helpers could not be installed into $1/lib"
+  printf '%s\n' "$2" > "$1/command_rules_gate.py"
+}
+stand_in "$WORKDIR/crash" 'import sys; sys.exit(7)'
+unread_refused "the judge failing, gh auth switch" "gh auth switch" "$WORKDIR/crash/check-command-rules.sh" "failed while reading it" "Dan"
+unread_allowed "control: the judge failing, a command that breaks no rule" "gh auth status && rg -n foo ." "$WORKDIR/crash/check-command-rules.sh"
+stand_in "$WORKDIR/mute" 'import sys; sys.stdout.write("gh-account\n"); sys.exit(3)'
+unread_refused "the judge refusing with no sentence, gh auth switch" "gh auth switch" "$WORKDIR/mute/check-command-rules.sh" "refused it without saying why" "Dan"
+unread_allowed "control: the judge refusing with no sentence, a command that breaks no rule" "gh auth status && rg -n foo ." "$WORKDIR/mute/check-command-rules.sh"
+
+# A command sent as a list of its words is no text the judge reads: the cruder reading decides.
+printf '{"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/", "tool_input": {"command": ["gh", "auth", "switch"]}}' > "$WORKDIR/list.json"
+out="$(bash "$HOOK" < "$WORKDIR/list.json" 2>&1)"; rc=$?
+check_eq "#5333 a command sent as a list of its words that runs gh auth switch is refused" "2" "$rc"
+check "#5333 and the refusal says the payload could not be read as a call" "hook payload as a call" "$out"
+
+# A byte that is no UTF-8 in front of the words: the payload is matched again in the C locale.
+printf '{"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/", "tool_input": {"command": "echo \377; gh auth switch"}}' > "$WORKDIR/byte.json"
+out="$(LC_ALL=en_US.UTF-8 bash "$HOOK" < "$WORKDIR/byte.json" 2>&1)"; rc=$?
+check_eq "#5333 gh auth switch after a byte that is no UTF-8 is refused under a UTF-8 locale" "2" "$rc"
+
+# A folder given by a relative name says nothing of where a search runs, so a name that happens
+# to be there under the hook's own folder is not read as a place.
+write_payload "rg -n foo -r scripts" Bash disk
+out="$(cd "$WORKDIR" && bash "$HOOK" < "$WORKDIR/p.json" 2>&1)"; rc=$?
+check_eq "#5333 control: rg -r with a name beside a folder given by a relative name passes" "0|" "$rc|$out"
 
 # With no python3 at all.
 NOPY="$WORKDIR/nopy"; mkdir -p "$NOPY"
@@ -546,6 +643,9 @@ judge 'echo "a `b # c` d" && open report.html'
 check_eq "#5333 a judged command beside a line the reader is unsure of is still refused" "2" "$rc"
 check "#5333 and by its own rule" "no app named" "$out"
 allowed "a line the reader is unsure of, in a command that runs nothing judged" 'git commit -m "say `open # x` here" && git stash list'
+judge 'git commit -m "a `b # c` d, never stash" && git status'
+check_eq "#5333 a command naming a rule's words beside a line the reader is unsure of is refused" "2" "$rc"
+check "#5333 and the refusal says it could not be read word by word" "could not be read word by word" "$out"
 
 # ---------------------------------------------------------------------------
 echo "the table of rules, and the registration"

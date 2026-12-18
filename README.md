@@ -8823,8 +8823,10 @@ average of about 77, timed from outside, since a command naming none of the word
 leaves before python starts; 0.181 on `gh auth status`, which the judge reads twice and passes
 (least 0.123), and 0.106 on `rg -rl foo .`, which its first reading refuses. Of the 441,743 Bash
 calls of 30 days on the work MacBook, 33,523 (7.6%) meet the hook's first test by their command,
-description or folder and start python, besides those a pair of braces or a word cut by quoting
-sends on, which were not counted; 6 are refused
+description or folder and start python. A pair of braces or a word cut by quoting sends more on:
+with those counted, 267 of a 2,398 call sample (11.1%, one in 40 of the 94,011 Bash calls of 3
+days) start python, counted by running the hook with a stand in `python3` that records each
+start. Of the 30 days' calls, 6 are refused
 
 </td></tr>
 <tr><td>
