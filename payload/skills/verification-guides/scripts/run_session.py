@@ -2109,8 +2109,11 @@ def stop(rid):
 
 
 def status(rid):
-    """Print the receipt beside the run, for a reader. It decides nothing here."""
-    print(json.dumps(v.load_receipt(rid), indent=2))
+    """Print the run's own record, never the receipt beside the run, which the app the run served
+    can write. Where that receipt is not the record, the record is still printed and the command
+    then refuses by name (v.load_record), so what was printed is not taken for a run in order."""
+    print(json.dumps(read_receipt(v.receipt_dir(rid)), indent=2))
+    v.load_record(rid)
     return 0
 
 

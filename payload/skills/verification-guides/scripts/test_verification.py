@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
@@ -1244,6 +1245,116 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(kinds_of(cm.exception), ["run-not-kept"])
         self.assertEqual(cm.exception.code, 8)
         self.assertFalse(os.path.exists(kept_dir(self.home)), "a folder was made for a run that kept none")
+
+    def record_refused(self):
+        with self.assertRaises(v.VerificationError) as cm:
+            v.load_record(RECEIPT_ID, self.home)
+        self.assertEqual(len(cm.exception.problems), 1)
+        return cm.exception.problems[0]
+
+    def test_a_refusal_noted_in_the_record_in_any_form_is_a_refusal(self):
+        # The runner notes a refusal as a list of what it found, and goes by any value that is not
+        # empty. So does a reader of the record.
+        for noted in ("yes", {"how": "it disagrees on egress"}, ["it disagrees on egress"], [[]], 1):
+            with self.subTest(noted=noted):
+                stopped_receipt(self.home, receipt_refused=noted)
+                kind, said = self.record_refused()
+                self.assertEqual(kind, "receipt-disagrees")
+                self.assertIn("its runner never writes", said)
+
+    def test_a_record_with_no_refusal_noted_reads(self):
+        # Null is what start writes, before any comparison was made.
+        for over in ({}, {"receipt_refused": None}, {"receipt_refused": []}):
+            with self.subTest(over=over):
+                stopped_receipt(self.home, **over)
+                self.assertEqual(v.load_record(RECEIPT_ID, self.home)["receipt_id"], RECEIPT_ID)
+
+    def test_a_run_whose_own_folder_holds_no_record_is_told_that_and_not_that_its_runner_was_older(self):
+        stopped_receipt(self.home)
+        os.remove(os.path.join(kept_dir(self.home), "receipt.json"))
+        kind, said = self.record_refused()
+        self.assertEqual(kind, "run-not-kept")
+        self.assertIn("keeps no record of its own", said)
+        self.assertIn("its folder, %s, holds no receipt.json" % kept_dir(self.home), said)
+        self.assertNotIn("from before", said)
+
+    def test_a_run_with_neither_a_record_nor_a_receipt_is_told_which_of_its_folders_is_there(self):
+        rdir = stopped_receipt(self.home)
+        os.remove(os.path.join(kept_dir(self.home), "receipt.json"))
+        os.remove(os.path.join(rdir, "receipt.json"))
+        kind, said = self.record_refused()
+        self.assertEqual(kind, "run-not-kept")
+        self.assertIn("holds no receipt.json", said)
+        self.assertIn("No receipt is beside it either", said)
+        self.assertNotIn("can be rewritten", said)
+        # With no folder of its own either, nothing on this machine is of that run.
+        shutil.rmtree(kept_dir(self.home))
+        self.assertEqual(self.record_refused()[0], "receipt-missing")
+
+    def test_a_run_with_no_folder_of_its_own_is_told_that(self):
+        stopped_receipt(self.home)
+        shutil.rmtree(kept_dir(self.home))
+        kind, said = self.record_refused()
+        self.assertEqual(kind, "run-not-kept")
+        self.assertIn("keeps no record of its own", said)
+        self.assertIn("it has no folder at %s" % kept_dir(self.home), said)
+        self.assertNotIn("holds no receipt.json", said)
+
+    def test_a_file_of_the_run_that_cannot_be_opened_is_named_itself(self):
+        # Each under its own name: a refusal naming the record for a fault in the lock sends a
+        # person to the wrong file.
+        for name in ("receipt.lock", "receipt.was.json", "receipt.json"):
+            with self.subTest(name=name):
+                stopped_receipt(self.home)
+                path = os.path.join(kept_dir(self.home), name)
+                if os.path.exists(path):
+                    os.remove(path)
+                os.symlink(os.path.join(self.tmp.name, "elsewhere"), path)
+                kind, said = self.record_refused()
+                os.remove(path)
+                self.assertEqual(kind, "receipt-unreadable")
+                self.assertIn(path, said)
+                self.assertIn("could not be", said)
+                for other in {"receipt.lock", "receipt.was.json", "receipt.json"} - {name}:
+                    self.assertNotIn(os.path.join(kept_dir(self.home), other), said)
+
+    def test_a_record_held_past_the_limit_is_refused_by_name_and_never_waited_on_for_good(self):
+        import fcntl
+        stopped_receipt(self.home)
+        lock_path = os.path.join(kept_dir(self.home), "receipt.lock")
+        now, slept = [100.0], []
+
+        def sleep(s):
+            slept.append(s)
+            now[0] += s
+            if sum(slept) > v.RECORD_HELD_WAIT_S + 5:
+                raise AssertionError("the reader was still waiting on the lock well past its limit")
+        with open(lock_path, "a") as lock, mock.patch.object(v, "_held_sleep", sleep), \
+                mock.patch.object(v, "_held_clock", lambda: now[0]):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            kind, said = self.record_refused()
+        self.assertEqual(kind, "record-held")
+        self.assertIn(lock_path, said)
+        self.assertIn("%g seconds" % v.RECORD_HELD_WAIT_S, said)
+        self.assertGreaterEqual(sum(slept), v.RECORD_HELD_WAIT_S)
+        self.assertLess(sum(slept), v.RECORD_HELD_WAIT_S + 1)
+        self.assertEqual(v.VerificationError((kind, said)).code, 5)
+
+    def test_a_record_held_for_the_length_of_a_write_is_waited_for_and_read(self):
+        import fcntl
+        stopped_receipt(self.home)
+        lock = open(os.path.join(kept_dir(self.home), "receipt.lock"), "a")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        polls = []
+
+        def sleep(s):
+            polls.append(s)
+            if len(polls) == 3:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+        with mock.patch.object(v, "_held_sleep", sleep):
+            self.assertEqual(v.load_record(RECEIPT_ID, self.home)["receipt_id"], RECEIPT_ID)
+        self.assertEqual(len(polls), 3)
 
     def test_the_checks_recorded_are_the_guides_the_runner_kept_whatever_is_beside_the_receipt(self):
         rdir = stopped_receipt(self.home)

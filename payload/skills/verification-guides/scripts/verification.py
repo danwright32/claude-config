@@ -47,7 +47,7 @@ CLI (every refusal prints `verification: <kind>: <message>` on stderr, one line 
 
 Exit codes, one per class of cause:
   0 ok  2 usage  3 not found (areas-missing, record-none, receipt-missing, agent-not-found)
-  4 malformed or refused  5 ambiguous  6 record-other-sha  7 bucket-unowned or bucket-ambiguous
+  4 malformed or refused  5 ambiguous or held (record-held)  6 record-other-sha  7 bucket-unowned or bucket-ambiguous
   8 the run itself failed (run_session.py)  9 guide-stale (a model check to run again)
 
 Env: VERIFICATION_HOME (default ~/.claude-verification, outside ~/.claude on purpose: the sync
@@ -121,7 +121,7 @@ EXIT_BY_KIND = {
     "usage": 2,
     "areas-missing": 3, "record-none": 3, "receipt-missing": 3, "agent-not-found": 3,
     "commit-missing": 3,
-    "agent-ambiguous": 5, "run-busy": 5,
+    "agent-ambiguous": 5, "run-busy": 5, "record-held": 5,
     "record-other-sha": 6,
     "bucket-unowned": 7, "bucket-ambiguous": 7,
     # a model check guide whose area has changed since it was last checked, or never checked
@@ -1026,25 +1026,6 @@ def _render_area(rec):
     return lines
 
 
-def load_receipt(receipt_id, home=None):
-    """The receipt beside a run, for a person to read and for nothing else: the app the run served
-    can rewrite it. Whatever decides something reads the run's own record (load_record)."""
-    rdir = receipt_dir(receipt_id, home)
-    path = os.path.join(rdir, "receipt.json")
-    try:
-        with open(path, errors="strict") as f:
-            text = f.read()
-    except FileNotFoundError:
-        fail("receipt-missing", "no receipt %s at %s" % (receipt_id, path))
-    try:
-        rec = json.loads(text)
-    except ValueError as e:
-        fail("receipt-not-json", "%s is not JSON: %s" % (path, e))
-    if not isinstance(rec, dict) or rec.get("schema") != RECEIPT_SCHEMA:
-        fail("receipt-schema-unsupported", "%s is not a %s receipt" % (path, RECEIPT_SCHEMA))
-    return rec
-
-
 # What a finished run is read from (claude-config#5370). The app a run serves can write in the run's
 # receipt folder, so nothing there says what the run found: its verdict, its commit, its drive
 # calls, the checks of its guides and the fingerprints of what was rendered from it are all read
@@ -1069,91 +1050,154 @@ def _kept_path(receipt_id, name, home=None):
     return os.path.join(egress.kept_folder(receipt_dir(receipt_id, home)), name)
 
 
+def _kept_read(receipt_id, name, home=None):
+    """_kept_text for a reader that refuses by name: a file that is there and cannot be read as one
+    is refused under its own path. FileNotFoundError is left to the caller, which knows what a
+    missing one means."""
+    try:
+        return _kept_text(receipt_id, name, home, "replace")
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        fail("receipt-unreadable", "%s could not be read as a file: %s"
+             % (_kept_path(receipt_id, name, home), e.strerror or type(e).__name__))
+
+
+# A runner holds its record's lock for one write. A reader that finds it held longer than this
+# refuses by name: whatever asked would otherwise end at its own time limit, with no reason given.
+RECORD_HELD_WAIT_S = 10.0
+RECORD_HELD_POLL_S = 0.05
+_held_sleep, _held_clock = time.sleep, time.monotonic
+
+
 @contextlib.contextmanager
-def _record_held(rdir):
+def _record_held(receipt_id, home=None):
     """Hold, shared, the lock a runner writes its run's record under. The runner writes the record
     and then the copy beside the run under that lock, so a run still live, read between the two,
     would be taken for one whose receipt was rewritten. A record with no lock has no runner writing
-    it."""
+    it. Refused by name: a lock that cannot be opened as a file (receipt-unreadable), and one still
+    held after RECORD_HELD_WAIT_S (record-held)."""
     import egress
+    path = _kept_path(receipt_id, egress.RECEIPT_LOCK, home)
     try:
-        lock = egress.in_kept(rdir, egress.RECEIPT_LOCK, os.O_RDONLY)
+        lock = egress.in_kept(receipt_dir(receipt_id, home), egress.RECEIPT_LOCK, os.O_RDONLY)
     except FileNotFoundError:
         yield
         return
+    except OSError as e:
+        fail("receipt-unreadable", "the lock run %s's record is written under, %s, could not be opened as a file: %s"
+             % (receipt_id, path, e.strerror or type(e).__name__))
     try:
-        fcntl.flock(lock, fcntl.LOCK_SH)
+        until = _held_clock() + RECORD_HELD_WAIT_S
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if _held_clock() >= until:
+                    fail("record-held", "the record of run %s was still held to be written after %g seconds (its"
+                         " lock is %s), and a runner holds it only for the length of one write. Nothing of the run"
+                         " was read. Run this again; the lock is let go when the process holding it ends, and"
+                         " lsof %s names that process" % (receipt_id, RECORD_HELD_WAIT_S, path, path))
+                _held_sleep(RECORD_HELD_POLL_S)
         yield
     finally:
         os.close(lock)
 
 
+def _noted_refusals(rec):
+    """What a record's runner noted of a receipt it found rewritten while the run was live, each in
+    words. The runner writes null at start and then a list of {"at", "how"}, and goes by any value
+    that is not empty (run_session.refused), so any such value is a refusal here too, in whatever
+    form it is in."""
+    noted = rec.get("receipt_refused")
+    if not noted:
+        return []
+    if not isinstance(noted, list):
+        return ["the record notes a refusal in a form its runner never writes (%.80r)" % (noted,)]
+    return ["%s (found at %s)" % (r["how"], r["at"])
+            if isinstance(r, dict) and isinstance(r.get("how"), str) and isinstance(r.get("at"), str)
+            else "the record notes a refusal in a form its runner never writes (%.80r)" % (r,) for r in noted]
+
+
 def load_record(receipt_id, home=None):
     """A run's own record, as its runner kept it. Refused by name: a run that keeps none
-    (run-not-kept, what a runner from before the run's own folder leaves), and a run whose receipt
-    beside it is not this record, now or when its runner looked (receipt-disagrees). The receipt
-    beside the run is only ever compared: nothing it says is returned."""
+    (run-not-kept: it has no folder of its own, as a runner from before that folder leaves, or the
+    folder holds no record), a run whose receipt beside it is not this record, now or when its
+    runner looked (receipt-disagrees), and a record still held to be written (record-held). The
+    receipt beside the run is only ever compared: nothing it says is returned."""
     import egress
     rdir = receipt_dir(receipt_id, home)
     path = _kept_path(receipt_id, egress.RECEIPT, home)
-    try:
-        with _record_held(rdir):
-            own = _kept_text(receipt_id, egress.RECEIPT, home, "replace")
+    how = None
+    with _record_held(receipt_id, home):
+        try:
+            own = _kept_read(receipt_id, egress.RECEIPT, home)
+        except FileNotFoundError:
+            own = None
+        if own is not None:
             try:
-                was = _kept_text(receipt_id, egress.RECEIPT_WAS, home, "replace")
+                was = _kept_read(receipt_id, egress.RECEIPT_WAS, home)
             except FileNotFoundError:
                 was = own
             how = egress.differs(rdir, (own, was))
-    except FileNotFoundError:
+    if own is None:
         try:
             left = egress.beside(rdir) is not None
         except ValueError:
             left = True
-        if not left:
+        folder = egress.kept_folder(rdir)
+        if not left and not os.path.isdir(folder):
             fail("receipt-missing", "no receipt %s at %s" % (receipt_id, egress.shown(rdir, egress.RECEIPT)))
-        fail("run-not-kept", "run %s keeps no record of its own at %s: it was started by a runner from before a run"
-             " kept one, and the receipt beside it, %s, can be rewritten by the app it served, so nothing it says"
-             " is gone by. Start a new run with run_session.py start"
-             % (receipt_id, path, egress.shown(rdir, egress.RECEIPT)))
-    except OSError as e:
-        fail("receipt-unreadable", "%s could not be read as a file: %s" % (path, e.strerror or type(e).__name__))
+        why = ("its folder, %s, holds no %s, which is what a start that ended before its first write leaves"
+               % (folder, egress.RECEIPT) if os.path.isdir(folder) else
+               "it has no folder at %s, which is what a runner from before a run kept one leaves" % folder)
+        fail("run-not-kept", "run %s keeps no record of its own: %s. %s. Start a new run with run_session.py start"
+             % (receipt_id, why, "The receipt beside it, %s, can be rewritten by the app it served, so nothing it"
+                " says is gone by" % egress.shown(rdir, egress.RECEIPT) if left else "No receipt is beside it either"))
     try:
         rec = json.loads(own)
     except ValueError as e:
         fail("receipt-not-json", "%s is not JSON: %s" % (path, e))
     if not isinstance(rec, dict) or rec.get("schema") != RECEIPT_SCHEMA:
         fail("receipt-schema-unsupported", "%s is not a %s receipt" % (path, RECEIPT_SCHEMA))
-    found = [(r.get("how"), r.get("at")) for r in rec.get("receipt_refused") or [] if isinstance(r, dict)]
+    found = _noted_refusals(rec)
     if how:
-        found.append((how, utc_now()))
+        found.append("%s (found at %s)" % (how, utc_now()))
     if found:
         fail("receipt-disagrees", "the receipt beside run %s is not the run's own record: %s. The app the run served"
              " can write that receipt, so nothing it says is gone by, and a run whose receipt was rewritten is"
-             " refused. Start a new run with run_session.py start"
-             % (receipt_id, "; ".join("%s (found at %s)" % one for one in found)))
+             " refused. Start a new run with run_session.py start" % (receipt_id, "; ".join(found)))
     return rec
 
 
-def receipts_at(head_sha, home=None):
-    """The record of every run on this machine that was started at this commit, each as its runner
-    kept it (load_record). One that does not read, or is refused, is left out: it shows no run."""
+def runs_at(head_sha, home=None):
+    """Every run on this machine whose id names this commit, as (records, refused). `records` is
+    the record of each that reads and was started at the commit, as its runner kept it
+    (load_record). `refused` is (receipt id, kind, message) for each that load_record refuses: no
+    record to go by, and never dropped unsaid, so whoever asks can say a run was there and why it
+    does not count. A run is looked for under both roots, so one that keeps nothing is found too;
+    only the names of the folders are read from the root of the receipt folders."""
     import egress
-    try:
-        names = sorted(os.listdir(egress.kept_root(home)))
-    except OSError:
-        return []
-    out = []
-    for rid in names:
+    ids = set()
+    for root in (egress.kept_root(home), receipts_root(home)):
+        try:
+            ids.update(os.listdir(root))
+        except OSError:
+            pass
+    records, refused = [], []
+    for rid in sorted(ids):
         # A receipt's id carries the first seven characters of its commit, so only those are opened.
         if not RECEIPT_ID_RE.match(rid) or rid.split("-")[1] != head_sha[:7]:
             continue
         try:
             r = load_record(rid, home)
-        except (VerificationError, OSError, UnicodeDecodeError):
+        except VerificationError as e:
+            refused.append((rid,) + tuple(e.problems[0]))
             continue
         if r.get("head_sha") == head_sha:
-            out.append(r)
-    return out
+            records.append(r)
+    return records, refused
 
 
 # Keys a reader adds to a record it parsed, never part of what record render wrote.

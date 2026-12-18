@@ -40,8 +40,9 @@
 # (claude-config#5284). It also refuses a merge that does not pin the head judged, where a run
 # verifies an area it touches: an unpinned auto merge can land a later push no run was attempted
 # at. A run is attempted for an area once the pull request's comments hold a well
-# formed record for it that speaks for the head, or this machine holds a receipt run_session.py start
-# wrote at the head naming it. Either way warn appends the verdict to a tally keyed by pull request
+# formed record for it that speaks for the head, or this machine keeps the record of a run
+# run_session.py start made at the head naming it, with the receipt beside that run still that
+# record; a run at the head that is refused is no attempt, and the refusal names it (#5370). Either way warn appends the verdict to a tally keyed by pull request
 # (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan whether to switch to
 # block once the pass rate in that tally moves, or holds high for a week (claude-config#5226), and
 # starts the count that adds the merges no hook saw to it. Where the mode cannot be read (the pull
