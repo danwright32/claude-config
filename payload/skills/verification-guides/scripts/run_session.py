@@ -368,9 +368,8 @@ def tail(rdir, name, n=12):
 # record, written whole after every change and never read back except to be compared with it: one
 # that differs was rewritten by something else, and is refused by name (refused).
 
-RECEIPT, RECEIPT_WAS, RECEIPT_LOCK = "receipt.json", "receipt.was.json", "receipt.lock"
+RECEIPT, RECEIPT_WAS, RECEIPT_LOCK = egress.RECEIPT, egress.RECEIPT_WAS, egress.RECEIPT_LOCK
 AREAS, DRIVES, SUPERVISOR_LOCK, STOP_REASON = "areas.json", egress.DRIVES, "supervisor.lock", "stop-reason"
-BESIDE_MAX = 1 << 20  # more than this beside the run is not a receipt the harness wrote
 REFUSALS_KEPT = 20  # how many refusals of a rewritten receipt a record keeps
 
 
@@ -383,45 +382,6 @@ def run_id(rdir):
     return os.path.basename(os.path.normpath(rdir))
 
 
-def beside(rdir):
-    """What is in the receipt beside the run, as text, or None when nothing is there. Read to be
-    compared or quoted and for nothing else. Raises ValueError for anything but a file of a
-    receipt's size, and never waits on one: serve can leave a pipe under the name."""
-    try:
-        raw = egress.read_shown(rdir, RECEIPT, BESIDE_MAX + 1)
-    except FileNotFoundError:
-        return None
-    except OSError as e:
-        raise ValueError("it is not a file" if e.errno == errno.EINVAL else
-                         "it could not be opened as a file (%s)" % e.strerror)
-    if len(raw) > BESIDE_MAX:
-        raise ValueError("it is larger than any receipt the harness writes")
-    return raw.decode("utf-8", "replace")
-
-
-def differs(rdir, texts):
-    """How the receipt beside the run differs from the run's own record, in words, or None when it
-    is that record. `texts` is the record as it stands and as it stood one write before: a
-    supervisor killed between writing the record and copying it leaves the older copy beside the
-    run, which nothing rewrote."""
-    try:
-        there = beside(rdir)
-    except ValueError as e:
-        return str(e)
-    if there is None:
-        return "it is gone"
-    if there in texts:
-        return None
-    try:
-        said, own = json.loads(there), json.loads(texts[0])
-    except ValueError:
-        return "it is not JSON"
-    if not isinstance(said, dict):
-        return "it is not a receipt"
-    fields = sorted(k for k in set(said) | set(own) if k not in said or k not in own or said[k] != own[k])
-    return "it disagrees on %s" % ", ".join(fields) if fields else "it is written another way"
-
-
 def not_kept(rdir):
     """Refuse, by name, to go by a run that keeps no record of its own. Never returns.
 
@@ -429,7 +389,7 @@ def not_kept(rdir):
     which the app it served can rewrite. Nothing there is acted on: what it names is quoted, so a
     person can look before ending anything by hand."""
     try:
-        there = beside(rdir)
+        there = egress.beside(rdir)
         if there is None:
             v.fail("receipt-missing", "no receipt %s at %s" % (run_id(rdir), egress.shown(rdir, RECEIPT)))
         said = json.loads(there)
@@ -507,7 +467,7 @@ def update_receipt(rdir, first=False, **fields):
                     was = f.read()
             except FileNotFoundError:
                 was = own
-            how = differs(rdir, (own, was))
+            how = egress.differs(rdir, (own, was))
             if how:
                 refuse(rec, how)
             write_whole(kept(rdir, RECEIPT_WAS), own, 0o600)
@@ -1912,6 +1872,7 @@ def start(repo, sha, areas_csv):
         guides = {area["name"] + ".md": os.path.join(wt, area["guide"]) for area in doc["areas"] if area["name"] in wanted}
         for guide in guides.values():
             v.load_guide(guide)
+        egress.keep_guides(rdir, guides)
         egress.leave_guides(rdir, guides)
         r_fd, w_fd = os.pipe()
         opened.extend((r_fd, w_fd))

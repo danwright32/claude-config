@@ -82,7 +82,7 @@ by its keys: a guide with sections of both is refused as `guide-mixed-kinds`.
 
 The run record is one fenced block per area in the run's PR comment, under a table a person reads.
 It is rendered by `verification.py record render`, never typed. Render also keeps a fingerprint of
-each record it wrote in `rendered.jsonl` beside the receipt, and the merge check refuses a posted
+each record it wrote in `rendered.jsonl` in the run's own folder, and the merge check refuses a posted
 record that matches none of them, so post the rendered comment unchanged: an edit after render, to a
 result, a note or a check's text, is refused as `record-edited` (claude-config#1572).
 
@@ -114,9 +114,9 @@ The receipt is written only by `run_session.py`, at
 `~/.claude-verification/receipts/<receipt id>/receipt.json` (`VERIFICATION_HOME` moves it). It is
 outside `~/.claude` on purpose: the sync mirrors `~/.claude` into a public repository, and a
 receipt folder holds screenshots of private apps. Beside it are the screenshots, `serve.log`,
-`drives.jsonl` (every drive call, its area, arguments and exit), `rendered.jsonl` (the fingerprint
-of every record `record render` wrote from this run, which the merge check matches the posted
-record against), and the copies of the guides the run used. It records the machine, the head and the commit checked out, when serve
+`drives.jsonl` (every drive call, its area, arguments and exit) and the copies of the guides the run
+used. Those are for a person to read: what a finished run is judged by is read from the run's own
+folder (below). It records the machine, the head and the commit checked out, when serve
 started, became ready and stopped and why (`stop`, `ready_failed`, `serve_exited`, `deadline`,
 `recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`,
 `egress_unavailable` (the egress monitor could not start, so nothing was served), and
@@ -336,6 +336,19 @@ own folder, `kept/<id>/rendered-screenshots.jsonl`, and the merge check reads it
 else: a block whose fingerprint is only beside its receipt is refused as `screenshots-edited`, and
 is written again from a new run. A picture is read from the receipt folder as a file alone, so a
 symlink or a pipe left under a picture's name is a missing picture.
+
+A finished run is read the same way (#5370). `record render`, the merge check, `receipt show`
+and `screenshots.py`'s `shoot`, `publish` and `render` take the run's verdict, commit, areas and
+build stamp from `kept/<id>/receipt.json`, its drive calls from `kept/<id>/drives.jsonl`, the
+checks of its guides from the copies `start` keeps as `kept/<id>/guide.<area>.md`, and the
+fingerprints of rendered records from `kept/<id>/rendered.jsonl`. Nothing of those names beside
+the receipt is opened to decide anything. The receipt beside the run is compared with the record,
+under the lock the runner writes both under, and a run whose receipt differs, now or when its
+runner looked, is refused as `receipt-disagrees` by each of them. A run with no record of its own,
+or with no kept copy of a guide, is refused as `run-not-kept` (exit 8): start a new run. So a
+record rendered before fingerprints moved is refused by the merge check as `record-not-rendered`
+when its run keeps a record and as `run-not-kept` when it keeps none, and in `mode: warn` a
+receipt alone no longer counts as a run attempted unless the run keeps its record.
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
@@ -873,7 +886,8 @@ run and no longer changes makes the record stale whichever area owns it, claude-
 passes every check and done when
 item, with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
 build stamp equal to the record's commit, and a successful drive call for the area, and the record
-exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`). The
+exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`), all of
+it read from the run's own folder and none from the receipt folder the served app can write. The
 merge must pin that head with `--match-head-commit`.
 
 In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found, and the

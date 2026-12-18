@@ -114,6 +114,8 @@ on the base branch, which no run record verifies, #3471), base-guide-kind-unknow
 files-incomplete, unowned-file,
 ambiguous-file, no-record, malformed-record, failing-record, record-not-base-guide,
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
+run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
+receipt-disagrees (the receipt beside a run is not the run's own record, #5370),
 receipt-mismatch, receipt-not-stopped, record-not-rendered, record-edited, egress-unmeasured,
 egress-not-clean, stamp-missing, stamp-failed, stamp-mismatch, no-drive, merge-unpinned,
 merge-pinned-elsewhere. The screenshots check (#2516, screenshots.py) has its own, judged under
@@ -966,7 +968,7 @@ class _Verdict:
                " reads" % self.head[:7]
 
     def rerun(self):
-        """What to do about a receipt, or a log beside it, that cannot be read on this machine."""
+        """What to do about a run's record, or a log kept with it, that cannot be read on this machine."""
         return "Run this area again at %s on this machine: a new run writes a new receipt" % self.head[:7]
 
     def base_commit(self, q):
@@ -1162,12 +1164,16 @@ class _Verdict:
             self.add("receipt-other-machine", name, "%s was run on %s, and its receipt lives only there. Merge from %s,"
                      " or run the area again on this machine (%s)" % (at, rec["machine"], rec["machine"], this))
             return
+        # The run's own record, which the app the run served cannot write. The receipt beside the
+        # run is that app's to rewrite, so it is compared with the record and never judged.
         try:
-            r = v.load_receipt(rid, self.home)
+            r = v.load_record(rid, self.home)
         except v.VerificationError as e:
             kind, msg = e.problems[0]
             if kind == "receipt-missing":
                 self.add("receipt-missing", name, "receipt %s, named by its record, is not on this machine: %s" % (rid, msg))
+            elif kind in ("run-not-kept", "receipt-disagrees"):
+                self.add(kind, name, msg)
             else:
                 self.add("receipt-unreadable", name, "receipt %s could not be read (%s: %s). %s" % (rid, kind, msg, self.rerun()))
             return
@@ -1217,8 +1223,10 @@ class _Verdict:
     def judge_rendered(self, name, rec, rid, at):
         """Is the posted record exactly one record render wrote for this receipt (#1572)?
 
-        The receipt proves the run happened; only the fingerprint render left beside it proves the
-        results posted are the ones it rendered, so a comment edited by hand afterwards is refused.
+        The run's record proves the run happened; only the fingerprint render kept in the run's own
+        folder proves the results posted are the ones it rendered, so a comment edited by hand
+        afterwards is refused. A fingerprint beside the receipt, where the app the run served can
+        write one, proves nothing and is never opened.
         """
         try:
             rendered = v.load_rendered(rid, self.home)
@@ -1227,9 +1235,10 @@ class _Verdict:
                 rid, *e.problems[0], self.rerun()))
             return
         if name not in rendered:
-            self.add("record-not-rendered", name, "receipt %s holds no record render wrote for this area, so %s was not"
-                     " written by verification.py record render on this machine (or was rendered before render kept"
-                     " fingerprints). Render it with record render and post that comment unchanged" % (rid, at))
+            self.add("record-not-rendered", name, "the run of receipt %s keeps no fingerprint of a record render wrote"
+                     " for this area, so %s was not written by verification.py record render on this machine (or"
+                     " was rendered before render kept fingerprints in the run's own folder). Render it with record"
+                     " render and post that comment unchanged" % (rid, at))
         elif v.record_digest(rec) not in rendered[name]:
             self.add("record-edited", name, "%s is not any record verification.py record render wrote for it: the"
                      " comment was changed after it was rendered (a result, a note or a check's text). Post the"

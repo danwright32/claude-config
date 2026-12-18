@@ -1079,10 +1079,27 @@ def stopped_receipt(home, **over):
         "egress": {"verdict": "unmeasured", "why": "no egress monitor"},
     }
     rec.update(over)
+    # What the runner keeps of the run where the app it served can write nothing: its record and its
+    # copy of each guide. Beside the run it leaves a copy of each for a reader.
+    write(os.path.join(kept_dir(home), "receipt.json"), json.dumps(rec))
+    write(os.path.join(kept_dir(home), "guide.invoices.md"), GUIDE)
     write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
     write(os.path.join(rdir, "guides", "invoices.md"), GUIDE)
     write(os.path.join(rdir, "C1-list.png"), "png")
     return rdir
+
+
+def kept_dir(home):
+    return os.path.join(home, "kept", RECEIPT_ID)
+
+
+def rewrite_beside(home, **said):
+    """Rewrite the receipt beside the run, as the app the run served can, to say `said`."""
+    path = os.path.join(home, "receipts", RECEIPT_ID, "receipt.json")
+    with open(path) as f:
+        rec = json.load(f)
+    rec.update(said)
+    write(path, json.dumps(rec))
 
 
 class RenderTests(unittest.TestCase):
@@ -1137,10 +1154,14 @@ class RenderTests(unittest.TestCase):
         self.assertIn("Old check", body)
         self.assertIn("Why", body)
 
-    def test_render_remembers_what_it_rendered_beside_the_receipt(self):
-        stopped_receipt(self.home)
+    def test_render_remembers_what_it_rendered_in_the_runs_own_folder(self):
+        rdir = stopped_receipt(self.home)
         rec = v.parse_comment(self.render(self.draft()), sha=SHA)["matching"][0]
         self.assertIn(v.record_digest(rec), v.load_rendered(RECEIPT_ID, self.home)[rec["area"]])
+        with open(os.path.join(kept_dir(self.home), "rendered.jsonl")) as f:
+            self.assertEqual(json.loads(f.read())["digest"], v.record_digest(rec))
+        self.assertFalse(os.path.lexists(os.path.join(rdir, "rendered.jsonl")),
+                         "a fingerprint was left where the served app can write")
         edited = dict(rec, checks=[dict(c, result="pass") for c in rec["checks"]])
         self.assertNotIn(v.record_digest(edited), v.load_rendered(RECEIPT_ID, self.home)[rec["area"]])
 
@@ -1161,9 +1182,83 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(v.load_rendered(RECEIPT_ID, self.home), {})
 
     def test_render_refuses_when_it_cannot_remember(self):
-        rdir = stopped_receipt(self.home)
-        os.makedirs(os.path.join(rdir, "rendered.jsonl"))
+        stopped_receipt(self.home)
+        os.makedirs(os.path.join(kept_dir(self.home), "rendered.jsonl"))
         self.refused(self.draft(), "render-not-remembered")
+
+    def test_a_receipt_the_served_app_rewrote_cannot_be_recorded_and_is_never_gone_by(self):
+        # The run's own record says serve never stopped, another commit, another area. The receipt
+        # beside the run, which the app it served can write, says what render asks for (claude-config#5370).
+        for own, said in (({"stopped_at": None}, {"stopped_at": "2026-10-22T23:10:00Z"}),
+                          ({"head_sha": OTHER_SHA}, {"head_sha": SHA}),
+                          ({"areas": ["clients"]}, {"areas": ["invoices"]})):
+            with self.subTest(rewritten=sorted(own)):
+                stopped_receipt(self.home, **own)
+                rewrite_beside(self.home, **said)
+                with self.assertRaises(v.VerificationError) as cm:
+                    self.render(self.draft())
+                self.assertEqual(kinds_of(cm.exception), ["receipt-disagrees"])
+                self.assertIn("it disagrees on %s" % sorted(own)[0], cm.exception.problems[0][1])
+                self.assertEqual(v.load_rendered(RECEIPT_ID, self.home), {})
+
+    def test_a_receipt_the_runner_found_rewritten_while_the_run_was_live_cannot_be_recorded(self):
+        stopped_receipt(self.home, receipt_refused=[{"at": "2026-10-22T23:05:00Z", "how": "it disagrees on egress"}])
+        with self.assertRaises(v.VerificationError) as cm:
+            self.render(self.draft())
+        self.assertEqual(kinds_of(cm.exception), ["receipt-disagrees"])
+        self.assertIn("it disagrees on egress (found at 2026-10-22T23:05:00Z)", cm.exception.problems[0][1])
+
+    def test_a_record_is_read_under_the_lock_its_runner_writes_it_under(self):
+        # A runner writes the record, then the copy beside the run, under one lock. Read between
+        # the two, a run still live would be taken for one whose receipt was rewritten.
+        import fcntl
+        import threading
+        rdir = stopped_receipt(self.home, stopped_by="stop")
+        with open(os.path.join(kept_dir(self.home), "receipt.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            read, done = [], threading.Event()
+
+            def reader():
+                try:
+                    read.append(v.load_record(RECEIPT_ID, self.home)["stopped_by"])
+                except v.VerificationError as e:
+                    read.append(e)
+                done.set()
+            threading.Thread(target=reader, daemon=True).start()
+            done.wait(0.5)
+            # The runner's write, half made and then whole, with the lock still held.
+            with open(os.path.join(kept_dir(self.home), "receipt.json")) as f:
+                rec = dict(json.load(f), stopped_by="deadline")
+            write(os.path.join(kept_dir(self.home), "receipt.json"), json.dumps(rec))
+            self.assertFalse(done.is_set(), "the record was read while its runner held it to write: %r" % read)
+            write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        self.assertTrue(done.wait(30), "the record was never read once its lock was let go")
+        self.assertEqual(read, ["deadline"])
+
+    def test_a_run_that_keeps_no_record_of_its_own_cannot_be_recorded(self):
+        stopped_receipt(self.home)
+        shutil.rmtree(kept_dir(self.home))
+        with self.assertRaises(v.VerificationError) as cm:
+            self.render(self.draft())
+        self.assertEqual(kinds_of(cm.exception), ["run-not-kept"])
+        self.assertEqual(cm.exception.code, 8)
+        self.assertFalse(os.path.exists(kept_dir(self.home)), "a folder was made for a run that kept none")
+
+    def test_the_checks_recorded_are_the_guides_the_runner_kept_whatever_is_beside_the_receipt(self):
+        rdir = stopped_receipt(self.home)
+        write(os.path.join(rdir, "guides", "invoices.md"), GUIDE.replace("every sent invoice", "nothing at all"))
+        rec = v.parse_comment(self.render(self.draft()), sha=SHA)["matching"][0]
+        self.assertEqual(rec["checks"][0]["text"], "The list shows every sent invoice with its client name.")
+
+    def test_a_run_that_kept_no_copy_of_its_guide_cannot_be_recorded(self):
+        stopped_receipt(self.home)
+        os.remove(os.path.join(kept_dir(self.home), "guide.invoices.md"))
+        with self.assertRaises(v.VerificationError) as cm:
+            self.render(self.draft())
+        self.assertEqual(kinds_of(cm.exception), ["run-not-kept"])
+        self.assertIn("keeps no copy of the guide of invoices", cm.exception.problems[0][1])
+        self.assertEqual(v.load_rendered(RECEIPT_ID, self.home), {})
 
     def test_a_running_receipt_cannot_be_recorded(self):
         stopped_receipt(self.home, stopped_at=None, stopped_by=None)
@@ -1187,7 +1282,7 @@ class RenderTests(unittest.TestCase):
         """A served run never checked a model, so a record for a model check area would read as a
         checked one: render refuses it, and the merge check cannot be passed that way (#3471)."""
         stopped_receipt(self.home)
-        write(os.path.join(self.home, "receipts", RECEIPT_ID, "guides", "invoices.md"), MODEL_GUIDE)
+        write(os.path.join(kept_dir(self.home), "guide.invoices.md"), MODEL_GUIDE)
         self.refused(self.draft(guide_edits=[], checks=[
             {"id": "C1", "result": "pass", "note": "x"}, {"id": "C2", "result": "pass", "note": "x"},
             {"id": "C3", "result": "pass", "note": "x"}]), "render-model-check")

@@ -704,6 +704,11 @@ KEPT = "kept"
 SHOWN_GUIDES = "guides"
 SHOWN = ("receipt.json", "drives.jsonl", SHOWN_GUIDES, "serve.log", "supervisor.log", "egress.jsonl",
          "egress-beat.err")
+# The run's record, the record as it stood one write before, and the lock the record is written
+# under, by their names in what the run keeps. The first is also the name of the copy left beside
+# the run.
+RECEIPT, RECEIPT_WAS, RECEIPT_LOCK = "receipt.json", "receipt.was.json", "receipt.lock"
+BESIDE_MAX = 1 << 20  # more than this beside the run is not a receipt the harness wrote
 
 
 def kept_root(home=None):
@@ -816,6 +821,45 @@ def read_shown(rdir, name, most, end=False):
         return f.read(most)
 
 
+def beside(rdir):
+    """What is in the receipt beside the run, as text, or None when nothing is there. Read to be
+    compared or quoted and for nothing else. Raises ValueError for anything but a file of a
+    receipt's size, and never waits on one: serve can leave a pipe under the name."""
+    try:
+        raw = read_shown(rdir, RECEIPT, BESIDE_MAX + 1)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise ValueError("it is not a file" if e.errno == errno.EINVAL else
+                         "it could not be opened as a file (%s)" % e.strerror)
+    if len(raw) > BESIDE_MAX:
+        raise ValueError("it is larger than any receipt the harness writes")
+    return raw.decode("utf-8", "replace")
+
+
+def differs(rdir, texts):
+    """How the receipt beside the run differs from the run's own record, in words, or None when it
+    is that record. `texts` is the record as it stands and as it stood one write before: a
+    supervisor killed between writing the record and copying it leaves the older copy beside the
+    run, which nothing rewrote."""
+    try:
+        there = beside(rdir)
+    except ValueError as e:
+        return str(e)
+    if there is None:
+        return "it is gone"
+    if there in texts:
+        return None
+    try:
+        said, own = json.loads(there), json.loads(texts[0])
+    except ValueError:
+        return "it is not JSON"
+    if not isinstance(said, dict):
+        return "it is not a receipt"
+    fields = sorted(k for k in set(said) | set(own) if k not in said or k not in own or said[k] != own[k])
+    return "it disagrees on %s" % ", ".join(fields) if fields else "it is written another way"
+
+
 def write_shown(rdir, name, text, mode):
     """Write something the harness leaves in the receipt folder whole, and rename it into place:
     never through a symlink left under its name, nor through one left as the folder."""
@@ -863,6 +907,22 @@ def leave_guides(rdir, guides):
                 shutil.copyfileobj(f, out)
     finally:
         os.close(inside)
+
+
+def kept_guide(name):
+    """The name a run keeps its copy of a guide under, for the name the guide is left under in the
+    receipt folder's folder of guides."""
+    return "guide." + name
+
+
+def keep_guides(rdir, guides):
+    """Copy each guide of `guides`, as leave_guides takes them, into what the run keeps for itself.
+    The checks a record is rendered with are read from these copies: the ones left in the receipt
+    folder are the served app's to rewrite. Raises OSError when a copy is already there."""
+    for name, source in guides.items():
+        with open(source, "rb") as f, os.fdopen(
+                in_kept(rdir, kept_guide(name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as out:
+            shutil.copyfileobj(f, out)
 
 
 QUOTED_MOST = 4096  # how much of the end of a log is read to be quoted
