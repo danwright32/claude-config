@@ -1999,8 +1999,8 @@ def remember_readings(mod):
         return got
 
     # every_command(s, cwd) too, the reader's walk of a whole text into the commands it runs, wrappers'
-    # and fed shells' included: line() asks it of each text it judges, and a library that is sourced
-    # from 31 places is judged, and was walked, 31 times judging the review suite (claude-config#5387).
+    # and fed shells' included: line() asks it of each text it judges, and a library sourced from many
+    # places is judged, and was walked, once for each of them (claude-config#5387).
     # A list of tuples of strings and numbers, so each caller gets a list of its own. One asking for
     # the script files a command runs is read afresh, and so is a text the reader cannot read.
     plain_every, everys = mod.every_command, {}
@@ -2780,7 +2780,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             files.append((target, self.sh_value(target, d), fd in ("", "1", "&") or kind == ">&", kind == ">>"))
         # Of several redirections of the output, the shell writes it to the last; each earlier one
         # is only opened, emptied unless appended to (lessons review at 4949370: `> decoy > run.sh`).
-        last = max((k for k, f in enumerate(files) if f[2]), default=None) if files else None
+        last = max((k for k, f in enumerate(files) if f[2]), default=None)
         for k, (target, v, takes, append) in enumerate(files):
             if k == last:
                 if v is None and self.shell.get("on_disk"):

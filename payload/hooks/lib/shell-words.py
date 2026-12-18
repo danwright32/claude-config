@@ -4915,7 +4915,7 @@ def quoting_off(s, cwd=""):
         return s
     if _AS_TYPED and "$'" not in s:
         return s
-    key = (s, cwd, bool(_AS_TYPED))
+    key = (s, cwd, bool(_AS_TYPED), commands if "<<" in s else None)
     made = _QUOTING_MADE.get(key)
     if made is None:
         if len(_QUOTING_MADE) >= _QUOTING_MADE_MOST:
@@ -4924,10 +4924,13 @@ def quoting_off(s, cwd=""):
     return made
 
 
-# What quoting_off gave each text it read in this process, by (text, cwd, whether as_typed is open):
-# a gate reads the same script many times over, as each place that sources or runs it is judged, and
-# the walk of a long one is most of what reading it costs (claude-config#5387). A text that cannot be
-# read raises every time it is asked for, as the walk does, and is never kept.
+# What quoting_off gave each text it read in this process, by (text, cwd, whether as_typed is open,
+# and for a text with a heredoc the commands() in force): a gate reads the same script many times
+# over, as each place that sources or runs it is judged, and the walk of a long one is most of what
+# reading it costs (claude-config#5387). A text with a heredoc is cut into commands to find its
+# bodies, and a gate that reads a line again with a commands() of its own that stops where the reader
+# is unsure (lib/unsure-reading.py, for one) must have that one asked, not handed what
+# the plain one made. A text that cannot be read raises every time it is asked for, and is never kept.
 _QUOTING_MADE = {}
 _QUOTING_MADE_MOST = 1024
 
