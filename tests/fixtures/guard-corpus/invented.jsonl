@@ -31,3 +31,14 @@
 {"id": "r-s51", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -q '^KEY=' .env.local && echo set"}
 {"id": "r-s52", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY .env 2>/dev/null; git log --oneline | head -3"}
 {"id": "r-s53", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "for k in API_KEY DB_URL; do grep -q \"^$k=\" .env.local && echo \"$k set\"; done"}
+// A word through a for loop's variable that does not land where the loop's words say.
+{"id": "r-m01", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "for f in /Users/dev/.claude/LESSONS.md.bak; do cp $f $f:r; done"}
+{"id": "r-m02", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "for f in /Users/dev/.claude/LESSONS.md.bak; do cat $f >> \"$f:r\"; done"}
+{"id": "r-m03", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "false && for n in x; do :; done; echo hi >> /Users/dev/.claude/LESSONS.md$n"}
+{"id": "r-m04", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "for n in x; do bash -c 'echo hi >> /Users/dev/.claude/LESSONS.md$n'; done"}
+{"id": "r-m05", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "for n in tmp; do :; done & echo hi >> /Users/dev/.claude/LESSONS.md$n"}
+{"id": "r-m06", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "for n in /tmp/a; do read -an <<< /Users/dev/.claude/LESSONS.md; echo hi >> $n; done"}
+{"id": "r-m07", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "for n in /tmp/a; do declare -n r=\\n; r=/Users/dev/.claude/LESSONS.md; echo hi >> $n; done"}
+// Controls: a loop over plain words beside a read of a memory file still passes.
+{"id": "r-m50", "guard": "memory", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "for n in 4172 4179; do gh pr view $n --repo org1/repo1; done; cat /Users/dev/.claude/LESSONS.md | head -3"}
+{"id": "r-m51", "guard": "memory", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "for n in 1689 1690; do gh issue view $n --repo org1/repo1 > /private/tmp/replay/i$n.json; done; cat /Users/dev/.claude/LESSONS.md"}

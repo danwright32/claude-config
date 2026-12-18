@@ -8,7 +8,7 @@ import { NO_FACTS, cannotHold, cannotName, coversFacts, entriesTouched, factName
 import { SHAPED, entryOf, without } from './lessons-shaped.ts'
 import { LESSON_SHORT_KEY, MAX_CHECK, MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SHORT, MAX_SHORT_TEXT, QUESTION_COLUMNS, addsThis, askFault, checkLine, editedFile, indexLineAdded, linksOnlyTo, memoryFileOf, readCheckLine, readShortLine, rowsAt, ruleText, shellAppended, shortLine, shownFault, unseenIn } from '../hooks/rules.ts'
 import type { AskBeforeSavingApproval } from '../types/index.d.ts'
-import { APPROVAL_MS, untimed, addedText, addsLesson, lessonAddition, lessonPlaced, callShown, cannotCheck, display, lapseWait, lastingFiles, lastingMemory, madePermanent, mentioned, askInstruction, dialogOptions, patchNames, rerunInGrace, resolvePath, ruleOf, saveIdOf, saveKey, sourceOf, stands, withoutPythonText, writesWhat } from '../hooks/rules.ts'
+import { APPROVAL_MS, untimed, certainLoopPath, addedText, addsLesson, lessonAddition, lessonPlaced, callShown, cannotCheck, display, lapseWait, lastingFiles, lastingMemory, madePermanent, mentioned, askInstruction, dialogOptions, patchNames, rerunInGrace, resolvePath, ruleOf, saveIdOf, saveKey, sourceOf, stands, withoutPythonText, writesWhat } from '../hooks/rules.ts'
 import { pythonText } from './mod-kit/hooks/code.ts'
 import { INDEX_LINE_CASES } from './index-lines.ts'
 
@@ -338,6 +338,104 @@ test('a word through a loop variable whose words the command cannot fix for cert
   // The reader's path and the loop's own words disagree: the guard does not pick a side.
   const elsewhere = { files: [], unnamed: [], runs: [{ script: 'gh', unknown: true as const, args: [{ word: '$n', path: `${LOOP_DIR}/9999` }] }] }
   expect((await lastingFiles(elsewhere, HOME, inCheckout, inEnvironment, NOT_SET)).length).not.toBe(0)
+})
+
+// Each command below was asked about before the loop rule and, by a fault of the rule, passed once
+// it was in. One test a command, so a rule broken in one place names the commands it lets through.
+const LESSONS = `${HOME}/.claude/LESSONS.md`
+const stillAsked: [string, string][] = [
+  // zsh reads a colon after a bare variable as a modifier of its value: `:r` drops the extension.
+  ['a modifier that drops the extension of the loop word', `for f in ${LESSONS}.bak; do cp $f $f:r; done`],
+  ['that modifier inside double quotes', `for f in ${LESSONS}.bak; do cp $f "$f:r"; done`],
+  ['a modifier that keeps the folder of the loop word', `for f in /tmp/a/b; do echo hi >> $f:h; done; ${READS_MEMORY}`],
+  ['a modifier that swaps text in the loop word', `for f in /tmp/a.bak; do cp $f $f:s/bak/md/; done; ${READS_MEMORY}`],
+  ['a modifier that changes the case of the loop word', `for f in /tmp/claude.md; do cp $f $f:u; done; ${READS_MEMORY}`],
+  ['an append to the word a modifier makes', `for f in ${LESSONS}.bak; do cat $f >> $f:r; done`],
+  ['an edit in place of the word a modifier makes', `for f in ${LESSONS}.bak; do sed -i '' 1d $f:r; done`],
+  // Where the loop never ran, or ran in another shell, the variable is empty and the text beside it is the file.
+  ['a loop behind a command that fails', `false && for n in x; do :; done; echo hi >> ${LESSONS}$n`],
+  ['a loop inside an if that is false', `if false; then for n in x; do :; done; fi; echo hi >> ${LESSONS}$n`],
+  ['a loop in a function never called', `f() { for n in x; do :; done; }; echo hi >> ${LESSONS}$n`],
+  ['a loop left running in the background', `for n in tmp; do :; done & echo hi >> ${LESSONS}$n`],
+  ['a loop on the feeding side of a pipe', `for n in x; do echo $n; done | cat; echo hi >> ${LESSONS}$n`],
+  ['a word read by a shell the loop starts', `for n in x; do bash -c 'echo hi >> ${LESSONS}$n'; done`],
+  ['a file name beside the variable, in the folder the command runs in', 'false && for n in x; do :; done; echo hi >> CLAUDE.md$n'],
+  ['a folder name that is the variable, above a memory file', `false && for n in x; do :; done; echo hi >> ${HOME}/.claude/$n/LESSONS.md`],
+  // A builtin that sets the variable its word names, with the name joined to a flag or escaped.
+  ['a read into the variable named after a flag', `for n in /tmp/a; do read -an <<< ${LESSONS}; echo hi >> $n; done`],
+  ['a mapfile into the variable named after a flag', `for n in /tmp/a; do mapfile -tn < list; echo hi >> $n; done; ${READS_MEMORY}`],
+  ['a reference to the variable by an escaped name', `for n in /tmp/a; do declare -n r=\\n; r=${LESSONS}; echo hi >> $n; done`],
+  ['a print into the variable named after a flag', `for n in 1 2; do gh pr view $n; print -rvn x; done; ${READS_MEMORY}`],
+  ['a value given through a name the shell works out, zsh', `for n in 1 2; do gh pr view $n; : \${(P)V::=x}; done; ${READS_MEMORY}`],
+  ['a value given through a name the shell works out, bash', `for n in 1 2; do gh pr view $n; : \${!V:=x}; done; ${READS_MEMORY}`],
+]
+for (const [name, command] of stillAsked)
+  test(`a word through a loop variable is still asked about: ${name}`, async () => {
+    expect(`${command}: ${(await looped(command)).length}`).not.toBe(`${command}: 0`)
+  })
+
+test('a word through a loop variable that is empty where it is read is judged where it then lands', async () => {
+  // The variable empty leaves no word, or a path that is no lasting memory: still certain.
+  const passed = [
+    `for n in 1689 1690; do gh issue view $n > i$n.json; done; ${READS_MEMORY}`,
+    `for r in app web; do gh api repos/org/$r/contents > out-$r.txt; done; ${READS_MEMORY}`,
+  ]
+  for (const command of passed) expect(`${command}: ${JSON.stringify(await looped(command))}`).toBe(`${command}: []`)
+})
+
+// certainLoopPath itself, on readings a reader may or may not give: what it calls certain.
+const NEVER_LASTING = async () => false
+const certain = (word: string, path: string, command: string, lasting: (abs: string) => Promise<boolean> = NEVER_LASTING) => certainLoopPath(word, path, command, HOME, NOT_SET, lasting)
+test('a loop word that is not plain text leaves every word of its loop unread', async () => {
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok other; do echo hi >> $n; done')).toBe(true)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok *.md; do echo hi >> $n; done')).toBe(false)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok sub/../x; do echo hi >> $n; done')).toBe(false)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok ./x; do echo hi >> $n; done')).toBe(false)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok =ls; do echo hi >> $n; done')).toBe(false)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok a//b; do echo hi >> $n; done')).toBe(false)
+})
+test('a word that is not plain text around its loop variable is unread, though a reader places it', async () => {
+  const command = 'for n in ok; do echo hi >> out; done'
+  expect(await certain('$n.txt', `${LOOP_DIR}/ok.txt`, command)).toBe(true)
+  expect(await certain('$n*', `${LOOP_DIR}/ok*`, command)).toBe(false)
+  expect(await certain('$n[1]', `${LOOP_DIR}/ok[1]`, command)).toBe(false)
+  expect(await certain('sub//$n', `${LOOP_DIR}/sub//ok`, command)).toBe(false)
+})
+test('a word of more readings than the guard will follow is unread', async () => {
+  const eight = '1 2 3 4 5 6 7 8'
+  const three = `for a in ${eight}; do for b in ${eight}; do for c in ${eight}; do :; done; done; done`
+  const four = `for a in ${eight}; do for b in ${eight}; do for c in ${eight}; do for d in ${eight}; do :; done; done; done; done`
+  expect(await certain('x$a$b$c', `${LOOP_DIR}/x111`, three)).toBe(true)
+  expect(await certain('x$a$b$c$d', `${LOOP_DIR}/x1111`, four)).toBe(false)
+})
+test('a colon straight after a loop variable leaves the word unread, braced or not', async () => {
+  const command = 'for f in a.bak; do cp $f out; done'
+  expect(await certain('$f.txt', `${LOOP_DIR}/a.bak.txt`, command)).toBe(true)
+  expect(await certain('x-${f}-y', `${LOOP_DIR}/x-a.bak-y`, command)).toBe(true)
+  expect(await certain('$f:r', `${LOOP_DIR}/a.bak:r`, command)).toBe(false)
+  expect(await certain('${f}:r', `${LOOP_DIR}/a.bak:r`, command)).toBe(false)
+  expect(await certain('pre:$f', `${LOOP_DIR}/pre:a.bak`, command)).toBe(true)
+})
+test('a word that lands on lasting memory with a loop variable empty is not certain', async () => {
+  const command = 'for n in x; do :; done'
+  const lessons = async (abs: string) => abs === LESSONS
+  expect(await certain(`${LESSONS}$n`, `${LESSONS}x`, command, lessons)).toBe(false)
+  expect(await certain(`${HOME}/.claude/$n/LESSONS.md`, `${HOME}/.claude/x/LESSONS.md`, command, lessons)).toBe(false)
+  expect(await certain(`${HOME}/.claude/NOTES.md$n`, `${HOME}/.claude/NOTES.mdx`, command, lessons)).toBe(true)
+  // A relative word is placed in the folder the reader placed the whole word in.
+  const here = async (abs: string) => abs === `${LOOP_DIR}/CLAUDE.md`
+  expect(await certain('CLAUDE.md$n', `${LOOP_DIR}/CLAUDE.mdx`, command, here)).toBe(false)
+  expect(await certain('sub/$n/CLAUDE.md', `${LOOP_DIR}/sub/x/CLAUDE.md`, command, async abs => abs === `${LOOP_DIR}/sub/CLAUDE.md`)).toBe(false)
+  expect(await certain('notes$n.md', `${LOOP_DIR}/notesx.md`, command, here)).toBe(true)
+  // Two variables: either one empty is read, and both.
+  const two = 'for a in x; do for b in y; do :; done; done'
+  expect(await certain(`${LESSONS}$a$b`, `${LESSONS}xy`, two, lessons)).toBe(false)
+  expect(await certain(`${HOME}/.claude/$a/LESSONS.md$b`, `${HOME}/.claude/x/LESSONS.mdy`, two, async abs => abs === `${HOME}/.claude/x/LESSONS.md`)).toBe(false)
+  // With the variable empty the word climbs, or starts at the root where the reader placed it elsewhere.
+  expect(await certain('$n../x', `${LOOP_DIR}/x../x`, command)).toBe(false)
+  expect(await certain('$n/CLAUDE.md', `${LOOP_DIR}/x/CLAUDE.md`, command, async abs => abs === '/CLAUDE.md')).toBe(false)
+  // One variable holds the root of the word: without it the word is placed where no reading says.
+  expect(await certain('$d$n', '/a/b', 'for d in /a/; do for n in b; do :; done; done')).toBe(false)
 })
 
 // The route a target the words cannot name takes asks the disk about a temporary path it mentions,

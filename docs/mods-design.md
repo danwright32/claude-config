@@ -4987,7 +4987,16 @@ and the band question is removed rather than kept beside it (L29). Three defects
     changes itself; no `eval`, `source` or `.` runs text, nothing names `IFS`, no `printf -v` sets a
     variable, and no builtin that sets the variable its word names (`read`, `export`, `unset` and
     the like) is handed a name the shell works out as it runs (`read "$x"`); and the reader's path
-    is where the word lands with one of the loop's words in the variable's place. A word that lands
+    is where the word lands with one of the loop's words in the variable's place. Three more
+    conditions came from the review of the first version, each for a command it passed that wrote
+    LESSONS.md: no colon stands straight after the variable (`cp $f $f:r` over `LESSONS.md.bak`
+    drops `.bak`, a zsh modifier); no builtin that sets a variable has a word ending in the name
+    after a flag or an escape (`read -an`, `declare -n r=\n`), nor does an expansion give a value
+    through a worked out name (`${(P)V::=x}`); and with any of the word's variables empty, as it
+    is wherever its loop did not run in the shell that reads the word (a loop behind `false &&`,
+    in the background, in a function never called, or a `bash -c` that does not hold it), the
+    word lands on nothing that is lasting memory, does not climb, and is still a path from the
+    root where the whole word was one. A word that lands
     on lasting memory is asked about by that path, as before. The gap left is the one above.
   - **Chosen: when the command mentions no lasting memory anywhere, the write goes through.** Asking
     is the harmless side for one save, but this question would name no file, since there is none to
