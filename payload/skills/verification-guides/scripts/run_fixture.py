@@ -106,7 +106,7 @@ PIPE_LIMIT_S = 300  # only a hang reaches it: every wait a test makes at a pipe 
 def make_pipe(*words):
     """Makes the named pipe the last of WORDS names, and returns its path."""
     made = subprocess.run([sys.executable, "-I", KEEPER, "make", str(PIPE_LIMIT_S), str(os.getpid())] + list(words),
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, errors="replace")
     if made.returncode != 0:
         raise AssertionError("no pipe could be made at %s: %s" % (words[-1], made.stderr.strip() or made.returncode))
     return words[-1]
@@ -114,7 +114,8 @@ def make_pipe(*words):
 
 def git(repo, *args):
     r = subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
-                        "-c", "commit.gpgsign=false"] + list(args), capture_output=True, text=True)
+                        "-c", "commit.gpgsign=false"] + list(args), capture_output=True, text=True,
+                       errors="replace")
     if r.returncode != 0:
         raise AssertionError("git %s failed: %s" % (args, r.stderr))
     return r.stdout.strip()
@@ -122,7 +123,7 @@ def git(repo, *args):
 
 def live_members(pgid):
     """Pids in the process group that are not zombies, read straight from ps."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="], capture_output=True, text=True)
+    out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="], capture_output=True, text=True, errors="replace")
     if out.returncode != 0:
         raise AssertionError("ps failed: " + out.stderr)
     live = []
@@ -135,7 +136,7 @@ def live_members(pgid):
 
 def running_from(program):
     """Pids of the processes whose command starts with `program`, read straight from ps."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True)
+    out = subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True, errors="replace")
     if out.returncode != 0:
         raise AssertionError("ps failed: " + out.stderr)
     found = []
@@ -159,7 +160,7 @@ def wait_not_running(program, limit_s=20):
 def stop_limit(rdir):
     """How long the product itself allows the stop of the run in `rdir`, which is what a test waits
     for one: a shorter guess reads a correct stop on a loaded Mac as a hung one (the #3807 review)."""
-    with open(os.path.join(rdir, "areas.json")) as f:
+    with open(os.path.join(rdir, "areas.json"), errors="replace") as f:
         return run_session.stop_wait_s(json.load(f)["timeouts"])
 
 
@@ -168,7 +169,7 @@ def wait_for_file(path, limit_s):
     deadline = time.monotonic() + limit_s
     while True:
         try:
-            with open(path) as f:
+            with open(path, errors="replace") as f:
                 return f.read()
         except FileNotFoundError:
             if time.monotonic() >= deadline:
@@ -260,7 +261,7 @@ class RunFixture(unittest.TestCase):
         folder = os.path.join(self.fake, "bin")
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, name)
-        with open(path, "w") as f:
+        with open(path, "w", errors="replace") as f:
             f.write(text)
         os.chmod(path, 0o755)
         return path
@@ -271,7 +272,8 @@ class RunFixture(unittest.TestCase):
     def tearDown(self):
         self.let_go()  # before the stops below: a supervisor a stand in holds cannot finish one
         for rid in self.started:
-            r = subprocess.run(self.cli("stop", rid), capture_output=True, text=True, env=self.env())
+            r = subprocess.run(self.cli("stop", rid), capture_output=True, text=True, errors="replace",
+                               env=self.env())
             if r.returncode != 0:  # the lifeline still ends the run with this process, so it is named, not failed
                 print("tearDown: stop %s exited %d: %s" % (rid, r.returncode, r.stderr.strip()[-300:]), file=sys.stderr)
         if self.tie:
@@ -310,7 +312,7 @@ class RunFixture(unittest.TestCase):
         for rel, text in files.items():
             p = os.path.join(self.repo, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w") as f:
+            with open(p, "w", errors="replace") as f:
                 f.write(text)
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "fixture")
@@ -344,7 +346,8 @@ class RunFixture(unittest.TestCase):
         return [sys.executable, os.path.join(HERE, "run_session.py")] + list(args)
 
     def run_cli(self, *args, scale="1", deadline="1"):
-        return subprocess.run(self.cli(*args), capture_output=True, text=True, env=self.env(scale, deadline),
+        return subprocess.run(self.cli(*args), capture_output=True, text=True, errors="replace",
+                              env=self.env(scale, deadline),
                               pass_fds=self.tie[:1] if self.tie else ())
 
     def start(self, sha, scale="1", areas="invoices", deadline="1"):
@@ -360,7 +363,7 @@ class RunFixture(unittest.TestCase):
         self.tie = self.tie[:1]
 
     def receipt(self, rid):
-        with open(os.path.join(self.home, "receipts", rid, "receipt.json")) as f:
+        with open(os.path.join(self.home, "receipts", rid, "receipt.json"), errors="replace") as f:
             return json.load(f)
 
     def only_receipt_id(self):
@@ -386,7 +389,7 @@ def sandbox_unavailable():
     if not os.path.exists("/usr/bin/sandbox-exec"):
         return "/usr/bin/sandbox-exec is not on this Mac"
     r = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         return "sandbox-exec cannot apply a profile here (exit %d: %s)" % (r.returncode, r.stderr.strip()[:200])
     return None
@@ -476,7 +479,7 @@ UNTIED_DEADLINE_SCALE = "0.25"  # of the fixture's 3600 seconds: 15 minutes, man
 
 def alive(pid):
     """Whether the pid names a process that is not a zombie, read straight from ps."""
-    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, errors="replace")
     stat = out.stdout.strip()
     return out.returncode == 0 and bool(stat) and not stat.startswith("Z")  # ps exits 1 for no such pid
 
