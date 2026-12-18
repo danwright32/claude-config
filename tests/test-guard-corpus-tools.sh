@@ -182,6 +182,10 @@ else
   else
     check "a transcript that cannot be read is counted apart, not as read" "exit $rc: $(printf '%s\n' "$out" | head -3)"
   fi
+  # The dump reads a transcript a second time for the folder each call ran in. One that fails there,
+  # after the first read found refusals in it, is unread too, never refusals with no folder.
+  out="$(invented -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import extract; extract.c.scan = lambda path: [{"id": "toolu_zz"}]; print(extract.scan(sys.argv[2]))' "$TOOLS" "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl" 2>&1)"
+  [ "$out" = "None" ] && check "a transcript the dump cannot read again for the folders is counted as unread" ok || check "a transcript the dump cannot read again for the folders is counted as unread" "it gave $out"
 fi
 chmod 600 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"
 rm -rf "$TMP/home/zzuser/.claude"

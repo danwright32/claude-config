@@ -9,6 +9,8 @@ import names
 import refusals as c
 
 def scan(path):
+    """refusals.scan's calls with the folder each ran in, or None when either read of the
+    transcript fails: a call with no folder would be replayed as if it ran in home."""
     hits = c.scan(path)
     if not hits:
         return hits
@@ -30,7 +32,7 @@ def scan(path):
                     if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id") in ids:
                         cwd[b["id"]] = rec.get("cwd")
     except OSError:
-        pass
+        return None
     for h in hits:
         h["cwd"] = cwd.get(h["id"])
         h["path"] = path
