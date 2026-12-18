@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# send-gate: scans skills/ hooks/lib/skill-python-tests.py
-# runs: hooks/lib/skill-python-tests.py over payload/skills
-# Runs every Python test file a skill ships, found from disk, and proves the runner that does it
-# can fail (claude-config#676).
+# send-gate: scans skills/ hooks/lib/skill-python-tests.py hooks/lib/skill-python-tests-pieces.py hooks/lib/skill-python-tests-pieces.tsv hooks/lib/skill-python-tests-harness.sh hooks/test-skill-python-tests-1.sh hooks/test-skill-python-tests-2.sh hooks/test-skill-python-tests-3.sh hooks/test-skill-python-tests-4.sh
+# Proves the runner of every skill's Python tests can fail, and holds the list that deals the real
+# skills' test files into pieces to the disk (claude-config#676, #5435).
 #
 # Skill tests used to need a `test-*.sh` wrapper each before run-all-tests.sh would find them, and a
 # skill that forgot one shipped tests nothing ran: payload/skills/reel-plan/scripts/
 # test_render_card.py held 28 tests and had no wrapper, so none of them ran anywhere. A behaviour
 # every skill has to opt into is one the next skill forgets (L621), so there is one runner,
-# hooks/lib/skill-python-tests.py, and this one suite hands it the whole skills folder. A test file
-# added to any skill runs on the day it lands, with nothing to register, and no file is run twice
-# because nothing else runs them.
+# hooks/lib/skill-python-tests.py. The real skills' test files run in the pieces
+# test-skill-python-tests-<piece>.sh, which lib/skill-python-tests-pieces.tsv deals them to, and this
+# suite fails when a test file on disk is in no piece or in two, so a test file added to any skill
+# is refused here until it is dealt to one, and no file is run twice.
 #
 # The runner is checked against fixtures first, each built so a broken runner would pass it
 # (L1, L98): a failing test, a module that cannot import, a folder with no tests, a test file with no
 # tests in it, a test that asks for an argument it cannot be given, and a file whose process ends
-# without reporting. Only then is the real tree run and its counts added to this suite's own.
+# without reporting. Then the pieces list and the harness are checked against fixtures, and last the
+# real list against the real skills.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -225,6 +226,24 @@ run "$TMP/no-such-folder"
 [ "$rc" -eq 2 ] && grep -q 'no-such-folder' <<< "$out" && ok \
   || bad "a folder that does not exist is refused by name, not treated as empty (rc=$rc)" "$out"
 
+# --- a test file named by its path runs alone, which is how each piece runs its share -------------
+run "$TMP/good/tests/test_unit.py"
+[ "$rc" -eq 0 ] && [ "$(result_of)" = "1 0" ] && [ "$(grep -c '^FILE ' <<< "$out")" = "1" ] \
+  && grep -q '^FILE .*/good/tests/test_unit.py passed=1 failed=0$' <<< "$out" && ok \
+  || bad "a test file named by its path runs alone, not its whole folder (rc=$rc, result=$(result_of))" "$out"
+
+run "$TMP/good/tests/test_unit.py" "$TMP/red/test_red.py"
+[ "$rc" -eq 1 ] && [ "$(result_of)" = "2 1" ] && [ "$(grep -c '^FILE ' <<< "$out")" = "2" ] && ok \
+  || bad "two test files named by path both run, and a failure in either fails the run (rc=$rc, result=$(result_of))" "$out"
+
+run "$TMP/good/tests/test_no_such_file.py"
+[ "$rc" -eq 2 ] && grep -q 'test_no_such_file.py' <<< "$out" && ok \
+  || bad "a test file that does not exist is refused by name, never run as nothing (rc=$rc)" "$out"
+
+run "$TMP/empty/scripts/tool.py"
+[ "$rc" -eq 2 ] && grep -q 'tool.py' <<< "$out" && grep -q 'not a test file' <<< "$out" && ok \
+  || bad "a file not shaped like a test is refused by name, never run as one (rc=$rc)" "$out"
+
 # --- a timeout that is not a number is refused by name, never a traceback -----------------------
 out="$(SKILL_PY_TESTS_TIMEOUT=soon python3 "$RUNNER" "$TMP/good" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && grep -q 'SKILL_PY_TESTS_TIMEOUT must be a number' <<< "$out" && ok \
@@ -238,29 +257,171 @@ else
   ok
 fi
 
-# --- the real skills, every test file found from disk --------------------------------------------
-# The runner's discovery is compared with an independent listing, so a runner that silently stopped
-# finding a folder could not shrink the run and still pass (L70, L288).
-expected="$(find "$SKILLS" \( -name '__pycache__' -o -name node_modules -o -name .git \) -prune -o -type f \( -name 'test_*.py' -o -name '*_test.py' \) -print | wc -l | tr -d ' ')"
-run "$SKILLS"
-printf '%s\n' "$out" | grep '^FILE '
-ran="$(printf '%s\n' "$out" | grep -c '^FILE ' || true)"
-if [ "$expected" -eq 0 ]; then
-  bad "no Python test file exists under $SKILLS, so the real run would prove nothing"
-elif [ "$ran" != "$expected" ]; then
-  bad "the runner ran $ran test files, but $expected exist under $SKILLS" "$out"
-else
+# =================================================================================================
+# THE PIECES (claude-config#5435). The real skills' test files run in pieces, each a suite of its
+# own, test-skill-python-tests-<piece>.sh, dealt by each file's measured cost in one list,
+# lib/skill-python-tests-pieces.tsv, and run through one harness, lib/skill-python-tests-harness.sh.
+# Run as one suite they cost more than half the wall limit at a load near 100, which the cost
+# ceiling refuses (L315). This suite holds that list to the disk: every test file in exactly one
+# piece, every piece with a suite that runs it and sends for its skills, no suite for a piece the
+# list does not name, and no piece whose recorded cost is over a third of the ceiling. The checks are
+# seen to fail on fixtures first (L1), then run against the real list.
+# =================================================================================================
+PIECES_PY="$DIR/lib/skill-python-tests-pieces.py"
+HARNESS="$DIR/lib/skill-python-tests-harness.sh"
+
+listing() { # <skills folder>: every test file under it, relative to it, found without the runner's own discovery (L70)
+  local f
+  find "$1" \( -name '__pycache__' -o -name node_modules -o -name .git \) -prune -o -type f \( -name 'test_*.py' -o -name '*_test.py' \) -print \
+    | while IFS= read -r f; do printf '%s\n' "${f#"$1"/}"; done | LC_ALL=C sort
+}
+
+P="$TMP/pieces"
+mkdir -p "$P/skills/a" "$P/skills/b/tests" "$P/skills/c" "$P/hooks"
+for f in a/test_a.py b/tests/test_b.py c/test_c.py; do printf 'def test_x():\n    pass\n' > "$P/skills/$f"; done
+piece_suite() { # <piece> <scopes> [<piece it runs>]: a piece suite, written as the real ones are
+  printf '#!/usr/bin/env bash\n# send-gate: scans %s hooks/lib/skill-python-tests.py\nskill_py_run_piece %s\n' "$2" "${3:-$1}" > "$P/hooks/test-skill-python-tests-$1.sh"
+}
+piece_suite 1 "skills/a/ skills/b/"
+piece_suite 2 "skills/c/"
+LIST="$P/pieces.tsv"
+good_list() { printf '# piece\tseconds\tfile\n1\t50\ta/test_a.py\n1\t80\tb/tests/test_b.py\n\n2\t30\tc/test_c.py\n' > "$LIST"; }
+check_pieces() { # <limit>: sets out and rc
+  out="$(listing "$P/skills" | python3 "$PIECES_PY" check --limit "$1" "$LIST" "$P/hooks" 2>&1)"; rc=$?
+}
+
+good_list
+check_pieces 200
+[ "$rc" -eq 0 ] && grep -q '^PIECES-OK pieces=2 files=3 largest=1 130s limit=200s$' <<< "$out" && ok \
+  || bad "a list holding every file once, each piece with its suite and under the limit, passes (rc=$rc)" "$out"
+
+check_pieces 120
+[ "$rc" -eq 1 ] && grep -q 'piece 1' <<< "$out" && grep -q '130' <<< "$out" \
+  && grep -q 'move a/test_a.py (50s) to piece 2' <<< "$out" && ok \
+  || bad "a piece whose recorded cost is over the limit fails, naming the file to move and the piece to take it (rc=$rc)" "$out"
+
+printf '1\t50\ta/test_a.py\n1\t80\tb/tests/test_b.py\n2\t130\tc/test_c.py\n' > "$LIST"
+check_pieces 120
+[ "$rc" -eq 1 ] && grep -q 'c/test_c.py' <<< "$out" && grep -q 'alone' <<< "$out" && ok \
+  || bad "a file whose own cost is over the limit fails, saying no piece can hold it (rc=$rc)" "$out"
+
+good_list
+printf 'def test_x():\n    pass\n' > "$P/skills/c/test_new.py"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'c/test_new.py' <<< "$out" && grep -q 'in no piece' <<< "$out" && grep -q 'piece 2' <<< "$out" && ok \
+  || bad "a test file on disk that no piece lists fails by name, offering the cheapest piece (rc=$rc)" "$out"
+rm -f "$P/skills/c/test_new.py"
+
+printf '2\t50\ta/test_a.py\n' >> "$LIST"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'a/test_a.py' <<< "$out" && grep -q 'in two pieces' <<< "$out" && ok \
+  || bad "a test file listed in two pieces fails by name, since it would run twice (rc=$rc)" "$out"
+
+good_list
+printf '1\t50\ta/test_a.py\n' >> "$LIST"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'a/test_a.py' <<< "$out" && grep -q 'listed 2 times' <<< "$out" && ok \
+  || bad "a test file listed twice in one piece fails by name (rc=$rc)" "$out"
+
+good_list
+printf '2\t5\tc/test_gone.py\n' >> "$LIST"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'c/test_gone.py' <<< "$out" && grep -q 'not on disk' <<< "$out" && ok \
+  || bad "a listed test file that is not on disk fails by name, never a piece that runs nothing (rc=$rc)" "$out"
+
+good_list
+printf '2\tfast\tc/test_c.py\n' > "$LIST"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'line 1' <<< "$out" && grep -q 'fast' <<< "$out" && ok \
+  || bad "a line whose cost is not a number of seconds fails, naming the line (rc=$rc)" "$out"
+
+good_list
+rm -f "$P/hooks/test-skill-python-tests-2.sh"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'test-skill-python-tests-2.sh' <<< "$out" && ok \
+  || bad "a piece with no suite to run it fails, naming the suite to write (rc=$rc)" "$out"
+piece_suite 2 "skills/c/"
+
+piece_suite 3 "skills/c/"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'test-skill-python-tests-3.sh' <<< "$out" && ok \
+  || bad "a piece suite for a piece the list does not name fails by name (rc=$rc)" "$out"
+rm -f "$P/hooks/test-skill-python-tests-3.sh"
+
+piece_suite 2 "skills/c/" 1
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'test-skill-python-tests-2.sh' <<< "$out" && grep -q 'skill_py_run_piece 2' <<< "$out" && ok \
+  || bad "a piece suite that runs another piece than its name fails (rc=$rc)" "$out"
+piece_suite 2 "skills/c/"
+
+piece_suite 1 "skills/a/"
+check_pieces 200
+[ "$rc" -eq 1 ] && grep -q 'skills/b/' <<< "$out" && grep -q 'test-skill-python-tests-1.sh' <<< "$out" && ok \
+  || bad "a piece suite whose send-gate scans leave out a skill it runs fails, naming the skill (rc=$rc)" "$out"
+piece_suite 1 "skills/a/ skills/b/"
+
+out="$(python3 "$PIECES_PY" files "$LIST" 1 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = "$(printf 'a/test_a.py\nb/tests/test_b.py')" ] && ok \
+  || bad "a piece's files are listed in the list's order (rc=$rc)" "$out"
+out="$(python3 "$PIECES_PY" files "$LIST" 9 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'piece 9' <<< "$out" && ok \
+  || bad "a piece the list does not name has no files and is refused by name (rc=$rc)" "$out"
+
+# The limit is a third of the cost ceiling, read from each number's one home, never a copy here.
+out="$(python3 "$PIECES_PY" limit "$P/hooks" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && grep -q 'SUITE_WALL_DEFAULT' <<< "$out" && ok \
+  || bad "a hooks folder holding no wall limit is refused by name, never a limit guessed (rc=$rc)" "$out"
+wall="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$DIR/lib/suite-deadline.sh")"
+pct="$(sed -n 's/^[[:space:]]*SUITE_COST_PERCENT=\([0-9][0-9]*\)$/\1/p' "$DIR/run-all-tests.sh")"
+limit="$(python3 "$PIECES_PY" limit "$DIR" 2>&1)"; rc=$?
+if [ -n "$wall" ] && [ -n "$pct" ] && [ "$rc" -eq 0 ] && [ "$limit" = "$(( wall * pct / 100 / 3 ))" ]; then
   ok
-fi
-real="$(result_of)"
-if [ -z "$real" ]; then
-  bad "the run over the real skills printed no result line (rc=$rc)" "$out"
 else
-  rp="${real% *}"; rf="${real#* }"
-  pass=$((pass + rp))
-  fail=$((fail + rf))
-  [ "$rf" -eq 0 ] || printf '%s\n' "$out" | tail -n 80
-  [ "$rc" -eq 0 ] || [ "$rf" -gt 0 ] || bad "the real run exited $rc with no failure counted" "$out"
+  bad "the limit is a third of SUITE_COST_PERCENT of SUITE_WALL_DEFAULT (wall=$wall, percent=$pct, rc=$rc)" "$limit"
+fi
+
+# --- the harness each piece suite runs through ---------------------------------------------------
+H="$TMP/harness"
+mkdir -p "$H"
+run_piece() { # <list> <piece> [<runner>]: runs one piece through the harness; sets out and rc
+  out="$(DIR="$DIR" SKILL_PY_RUNNER="${3:-$RUNNER}" SKILL_PY_PIECES_FILE="$1" SKILL_PY_SKILLS="$TMP" \
+    bash -c '. "$DIR/lib/skill-python-tests-harness.sh" && skill_py_run_piece "$1"' _ "$2" 2>&1)"; rc=$?
+}
+printf 'g\t1\tgood/tests/test_unit.py\ng\t1\tgood/scripts/test_bare.py\nr\t1\tred/test_red.py\n' > "$H/pieces.tsv"
+run_piece "$H/pieces.tsv" g
+[ "$rc" -eq 0 ] && grep -q '^SUITE-RESULT passed=3 failed=0$' <<< "$out" && [ "$(grep -c '^FILE ' <<< "$out")" = "2" ] && ok \
+  || bad "a piece runs exactly its own files and passes when they pass (rc=$rc)" "$out"
+run_piece "$H/pieces.tsv" r
+[ "$rc" -eq 1 ] && grep -q '^SUITE-RESULT passed=2 failed=1$' <<< "$out" && ok \
+  || bad "a piece holding a failing test fails and counts it (rc=$rc)" "$out"
+run_piece "$H/pieces.tsv" nothing
+[ "$rc" -eq 1 ] && grep -q 'nothing' <<< "$out" && grep -q '^SUITE-RESULT passed=0 failed=1$' <<< "$out" && ok \
+  || bad "a piece the list does not name fails, never an empty pass (rc=$rc)" "$out"
+# A runner that reports fewer files than the piece names cannot pass it (L288).
+cat > "$H/short-runner.py" <<'PY'
+import sys
+print(f"FILE {sys.argv[1]} passed=1 failed=0")
+print("PY-TESTS-RESULT passed=1 failed=0")
+PY
+run_piece "$H/pieces.tsv" g "$H/short-runner.py"
+[ "$rc" -eq 1 ] && grep -q 'test_bare.py' <<< "$out" && ok \
+  || bad "a piece whose runner reported fewer files than it names fails, naming the one not run (rc=$rc)" "$out"
+
+# --- the real list ------------------------------------------------------------------------------
+expected="$(listing "$SKILLS" | grep -c . || true)"
+limit="$(python3 "$PIECES_PY" limit "$DIR" 2>&1)" || limit=""
+if [ "$expected" -eq 0 ]; then
+  bad "no Python test file exists under $SKILLS, so the pieces would prove nothing"
+elif [ -z "$limit" ]; then
+  bad "the limit for one piece could not be read from lib/suite-deadline.sh and run-all-tests.sh"
+else
+  out="$(listing "$SKILLS" | python3 "$PIECES_PY" check --limit "$limit" "$DIR/lib/skill-python-tests-pieces.tsv" "$DIR" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    ok
+    printf '%s\n' "$out" | grep '^PIECE\|^PIECES-OK'
+  else
+    bad "the real pieces list holds every one of the $expected test files under $SKILLS once, each piece under ${limit}s (rc=$rc)" "$out"
+  fi
 fi
 
 echo

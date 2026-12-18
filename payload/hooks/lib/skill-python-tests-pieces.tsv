@@ -1,0 +1,34 @@
+# The pieces every skill's Python test file runs in, each piece a suite of its own,
+# hooks/test-skill-python-tests-<piece>.sh, run through lib/skill-python-tests-harness.sh
+# (claude-config#5435). One line a test file, tab separated: <piece> <seconds> <file under payload/skills>.
+#
+# <seconds> is the file's measured cost: the larger of two runs of the file alone, one file at a time,
+# on the work MacBook (18 cores) on 2026-12-18 at a load of 57 to 142, rounded up. Re-measure a file with
+#   time python3 payload/hooks/lib/skill-python-tests.py payload/skills/<file>
+# test-skill-python-tests.sh fails when a test file on disk is in no piece or in two, when a piece has
+# no suite, and when the seconds of one piece add up past a third of the cost ceiling, naming the file
+# to move and the piece to take it. A new piece needs a suite copied from another, with its own name.
+1	181	verification-guides/scripts/test_run_session_egress.py
+2	134	verification-guides/scripts/test_receipt_folder.py
+2	4	reel-plan/scripts/test_render_card.py
+2	4	verification-guides/scripts/test_shoot_native.py
+2	2	verification-guides/scripts/test_egress_replay.py
+2	1	audit-sessions/test_extract_friction.py
+2	1	reel-plan/scripts/test_push_to_notes.py
+3	78	verification-guides/scripts/test_run_session.py
+3	19	verification-guides/scripts/test_verification.py
+3	16	verification-guides/scripts/test_merge_check.py
+3	13	architecture-pass/test_measure.py
+3	10	verification-guides/scripts/test_egress.py
+3	4	regal-journey-edits/tests/test_jdiff.py
+3	2	slack-alerts/tests/test_check_alert.py
+3	2	verification-guides/scripts/test_kernel_readings.py
+3	1	coffee-profile/tests/test_analyze.py
+4	68	verification-guides/scripts/test_run_session_lifecycle.py
+4	44	verification-guides/scripts/test_run_session_cutoff.py
+4	15	verification-guides/scripts/test_kernel_log_measure.py
+4	6	verification-guides/scripts/test_merge_check_modes.py
+4	6	verification-guides/scripts/test_model_tools.py
+4	3	verification-guides/scripts/test_file_call_watches.py
+4	2	verification-guides/scripts/test_screenshots.py
+4	1	nudge/test_nudge.py
