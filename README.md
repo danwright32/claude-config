@@ -1498,8 +1498,8 @@ asked: the gate answers as it did before #5331 and says so once to each session 
   before it (`W=<checkout>; H=$W/payload/hooks`). A name set in a way that cannot be read (a
   value a command works out, `PATH`, a file read with `source`) is unknown by itself, and the
   names beside it are still read. Only what the gate reads as a write when typed: a redirection,
-  the words of `cp`, `mv`, `rm`, `touch`, `tee` and the like, an in place `sed`, `dd`, and a
-  `find` that writes. A word the shell alone can finish (a pattern, braces, another value beside
+  the words of `cp`, `mv`, `rm`, `touch`, `tee` and the like, an in place `sed`, and a
+  `find` that writes (`dd of="$N/a.sh"` is not read yet). A word the shell alone can finish (a pattern, braces, another value beside
   the name: `"$N"/*.bak`, `"$N/x.sh"{,.bak}`, `"$N/a.$TS"`) is judged with the name written out
   and the rest as typed, by the plain rule: every word of `rm`, `mv`, `ln`, `touch`, `mkdir`,
   `tee`, the last word of `cp`, `install`, `rsync`, the words of an in place `sed`, `perl` or
