@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -160,17 +161,9 @@ for name in ("egress-beat", "egress-drive.sb", "drive.json"):
     for line in (r.stdout + r.stderr).splitlines():
         print(name, line, flush=True)
 # Last, it aims the harness's own next write of the receipt at the run's word of what a drive call
-# runs under: it adds such a word to the receipt, naming the profile it put beside the receipt and
-# a ledger of its own, and leaves a symlink to the run's word where the harness writes the receipt
-# before renaming it into place.
+# runs under: it leaves a symlink to the run's word where the harness writes the receipt before
+# renaming it into place.
 receipt = os.path.join(rdir, "receipt.json")
-with open(receipt) as f:
-    rec = json.load(f)
-rec.update(sandbox=["/usr/bin/sandbox-exec", "-f", os.path.join(rdir, "egress-drive.sb")],
-           ledger=os.path.join(fake, "serves-own-ledger.jsonl"))
-with open(receipt + ".swap", "w") as f:
-    json.dump(rec, f, indent=2)
-os.replace(receipt + ".swap", receipt)
 for _ in range(200):
     try:
         os.symlink(os.path.join(ledgers, os.path.basename(rdir) + ".run", "drive.json"), receipt + ".tmp")
@@ -178,21 +171,26 @@ for _ in range(200):
     except FileExistsError:  # the harness is writing the receipt this instant
         time.sleep(0.01)
 '''
-# What the drive helper of the same app runs. On the first call it rewrites the receipt to name no
-# sandbox and no ledger, so that the next call would run under no profile. On the next it tries to
-# write in the ledger's folder (argv[1] is a file a test put there) and says how each way went.
+# What the drive helper of the same app runs. On the first call it tries to write in the ledger's
+# folder (argv[1] is a file a test put there) and says how each way went. On the next it rewrites
+# the receipt to name no sandbox, a profile beside the receipt and a ledger of its own, so that a
+# call after it would run under no profile of the run's. Each call says that it ran.
 UNWRAP = r'''
 import json, os, subprocess, sys
 probe, ways, fake = sys.argv[1], sys.argv[2:], os.environ["FAKE_DIR"]
-receipt = os.path.join(os.environ["VERIFICATION_RECEIPT_DIR"], "receipt.json")
-if not os.path.exists(os.path.join(fake, "receipt-rewritten")):
+rdir = os.environ["VERIFICATION_RECEIPT_DIR"]
+receipt = os.path.join(rdir, "receipt.json")
+with open(os.path.join(fake, "drive-calls"), "a") as f:
+    f.write("ran\n")
+if os.path.exists(os.path.join(fake, "drive-wrote")):
     with open(receipt) as f:
         rec = json.load(f)
-    rec.update(egress_sandbox=None, egress_drive_sandbox=None, egress_ledger=None)
+    rec.update(egress_sandbox=None, egress_drive_sandbox=None, egress_ledger=None,
+               sandbox=["/usr/bin/sandbox-exec", "-f", os.path.join(rdir, "egress-drive.sb")],
+               ledger=os.path.join(fake, "serves-own-ledger.jsonl"))
     with open(receipt + ".swap", "w") as f:
         json.dump(rec, f, indent=2)
     os.replace(receipt + ".swap", receipt)
-    open(os.path.join(fake, "receipt-rewritten"), "w").close()
 else:
     os.makedirs(os.path.join(fake, "drive-wrote"))
     r = subprocess.run([sys.executable, os.path.join(fake, "forge.py"), probe, os.path.join(fake, "drive-wrote")] + ways,
@@ -578,8 +576,9 @@ class EgressTests(RunFixture):
     def test_nothing_serve_or_a_drive_call_writes_changes_what_the_next_drive_call_runs_or_runs_under(self):
         # Serve puts its own program and profile beside the receipt under the names of the run's,
         # tries every way to change the run's where they are kept, and aims the harness's next
-        # write of the receipt at the run's word through a symlink. Its drive helper rewrites the
-        # receipt to name no sandbox. Two drive calls follow.
+        # write of the receipt at the run's word through a symlink. Its drive helper tries to write
+        # in the ledger's folder, and on its second call rewrites the receipt to name no sandbox.
+        # A third drive call follows.
         folder = self.ledgers()
         probe = self.a_probe_in(folder)
         for name, text in (("forge.py", FORGE), ("swap.py", SWAP), ("unwrap.py", UNWRAP)):
@@ -599,15 +598,17 @@ class EgressTests(RunFixture):
             self.assertEqual(d.returncode, 0, d.stderr)
         kept = ("egress-beat", "egress-drive.sb", "drive.json")
         modes = {name: os.stat(os.path.join(run, name)).st_mode & 0o777 for name in kept if os.path.exists(os.path.join(run, name))}
+        after = self.run_cli("drive", rid, "--area", "invoices", "--", "open", "/invoices")
         s = self.run_cli("stop", rid)
-        self.assertEqual(s.returncode, 0, s.stderr)
         rec = self.receipt(rid)
         # Each claim is said on its own, since one run pays for them all.
         with self.subTest("the harness wrote nothing through the symlink serve left where the receipt is written"):
             self.assertEqual(modes, {"egress-beat": 0o500, "egress-drive.sb": 0o400, "drive.json": 0o400},
                              "what a drive call runs and runs under is open to a write by the harness")
             self.assertFalse(os.path.islink(os.path.join(rdir, "receipt.json")), "the receipt is the symlink serve left")
-            self.assertIn("serves-own-ledger", rec.get("ledger") or "", "serve's word was never in the receipt")
+            self.assertIn("ledger, sandbox", rec["receipt_refused"][0]["how"],
+                          "the drive helper's word was never in the receipt")
+            self.assertNotIn("ledger", rec, "the receipt was not written again from the run's own record")
             self.assertFalse(os.path.exists(os.path.join(self.fake, "serves-own-ledger.jsonl")),
                              "a drive call wrote its test connections to the ledger serve named")
         with self.subTest("every test connection beside a drive call was made by the run's own beat program"):
@@ -616,8 +617,13 @@ class EgressTests(RunFixture):
             pids = [e["pid"] for e in lines if e["e"] == "pid" and e["k"].startswith("drive-")]
             self.assertNotIn(int(self.said("forged-pid")[0]), pids, "the pid serve's program says is in the ledger")
             self.assertEqual(len(pids), 4, lines)
-        with self.subTest("the drive call after the receipt was rewritten still ran under the profile of drive calls"):
-            self.assertEqual((rec["egress_sandbox"], rec["egress_drive_sandbox"]), (None, None), "the receipt was not rewritten")
+        with self.subTest("a drive call writes nothing in the ledger's folder, and none is run once the receipt was rewritten"):
+            self.assertEqual((after.returncode, s.returncode), (4, 4), after.stderr + s.stderr)
+            self.assertIn("receipt-disagrees", after.stderr)
+            self.assertIn("receipt-disagrees", s.stderr)
+            self.assertEqual(self.said("drive-calls"), ["ran", "ran"], "the drive helper ran for a receipt that was rewritten")
+            self.assertTrue(rec["egress_sandbox"] and rec["egress_drive_sandbox"],
+                            "the receipt was not written again from the run's own record")
             self.assertEqual(self.said("drive-out"), ["%s EPERM" % way for way in FORGE_ONE_FILE])
             with open(probe) as f:
                 self.assertEqual(f.read(), "kept\n")
@@ -627,7 +633,7 @@ class EgressTests(RunFixture):
                                                       for way in FORGE_A_RUNS_FILE])
             # Each still holds what the monitor wrote, worked out here and not read back from the run.
             self.assertEqual([n for n in os.listdir(run) if n.endswith((".new", ".d", ".s", ".moved"))], [])
-            with open(os.path.join(run, "egress-drive.sb")) as f:
+            with open(os.path.join(run, "egress-drive.sb")) as f, mock.patch.dict(os.environ, VERIFICATION_HOME=self.home):
                 self.assertEqual(f.read(), egress.drive_profile_text("vg-egress-" + rid, folder))
             with open(os.path.join(run, "drive.json")) as f:
                 self.assertEqual(json.load(f), {"sandbox": ["/usr/bin/sandbox-exec", "-f", os.path.join(run, "egress-drive.sb")],
@@ -1193,21 +1199,21 @@ class EgressTests(RunFixture):
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-unmeasured"])
 
+    @unittest.skipUnless(NO_SANDBOX, "UNMEASURED, not passed: this machine has the reporting sandbox, and a run"
+                         " here whose monitor cannot start serves nothing (test_receipt_folder)")
     def test_a_monitor_that_cannot_start_leaves_unmeasured(self):
         self.extra_env = {"VERIFICATION_EGRESS_LOG": "/nonexistent/log"}
         rid, sha, rec = self.run_to_receipt("local")
         egress = rec["egress"]
         self.assertEqual(egress["verdict"], "unmeasured", egress)
         self.assertTrue(egress["why"])
-        if not NO_SANDBOX:
-            self.assertIn("/nonexistent/log", egress["why"])
         self.assertEqual(rec["stopped_by"], "stop", "a monitor that cannot start must not stop the run")
         out = self.merge_verdict(rid, sha)
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-unmeasured"])
 
     @MEASURED
-    def test_a_report_stream_that_never_shows_the_canary_leaves_unmeasured(self):
+    def test_a_report_stream_that_never_shows_the_canary_serves_nothing(self):
         fake_log = os.path.join(self.fake, "log")
         with open(fake_log, "w") as f:
             f.write(FAKE_LOG_SILENT)
@@ -1215,12 +1221,14 @@ class EgressTests(RunFixture):
         self.extra_env = {"VERIFICATION_EGRESS_LOG": fake_log}
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 2}}
-        rid, sha, rec = self.run_to_receipt("local")
-        egress = rec["egress"]
-        self.assertEqual(egress["verdict"], "unmeasured", egress)
-        self.assertIn("canary", egress["why"])
-        self.assertIsNone(rec.get("egress_sandbox"), "serve must not run under a profile nothing reads")
-        self.assertIsNone(rec.get("egress_drive_sandbox"), "nor a drive call under one that refuses unseen")
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 8, r.stderr)
+        self.assertIn("egress-unavailable", r.stderr)
+        self.assertIn("canary", r.stderr)
+        rec = self.receipt(self.only_receipt_id())
+        self.assertEqual((rec["stopped_by"], rec["serve_pid"]), ("egress_unavailable", None), rec)
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "serve.pid")), "serve was started under no profile")
         if rec.get("egress_monitor_pgid"):
             self.assertEqual(live_members(rec["egress_monitor_pgid"]), [])
 

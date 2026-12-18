@@ -1450,8 +1450,8 @@ out, that row's text is read again by every reading.
 `hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
 also runs a draft of each row that asks less, to show that the twin it guards then gets through.
 
-One reading of the whole call is being built beside those rows (#5081, phase 1), and no hook
-reads it yet, so it changes no verdict. `hooks/lib/call-reading.py` reads a call once into its
+One reading of the whole call is being built beside those rows (#5081, phase 1). The gate does
+not take its verdict from it yet. `hooks/lib/call-reading.py` reads a call once into its
 commands, their words and quotes, their redirections and the command each heredoc is handed to,
 and one table (`TABLE`) says what each program it knows does with each word: read, written, text
 or code. It turns the call into the calls the gate is asked instead: a command the table proves
@@ -1468,6 +1468,70 @@ today's verdict, never a pass.
 row. `hooks/test-payload-write-gate-call-reading.sh` holds its cases and runs the 138 commands of
 `hooks/call-reading-fixtures/corpus.txt` through the gate: no real write today's gate refuses is
 let through by the reading.
+
+The gate asks that file for the writes a call's words do not show (#5331). Each is handed to the
+gate as a word to judge beside what it reads itself, so this only adds refusals. The file is
+read only by a call that holds a `find`, a name set (`NAME=`), or a diff typed beside `patch` or
+`git apply`, or that runs a script file: python reads its source afresh each time (about 20 ms,
+measured 2026-12-18), and most calls hold none of those. A library that is missing, or that holds another reading of
+these writes than the gate asks for (`WRITES_READING`, the same number in both files), is not
+asked: the gate answers as it did before #5331 and says so once to each session (a file named
+`library.said.` and the session, in the gate's state folder), until the library changes.
+
+- `find`: with `-delete`, or running a command (`-exec`, `-execdir`, `-ok`, `-okdir`) that
+  writes the file it is handed, it is judged as a remove of each folder it searches. The command
+  it runs is read as the gate reads it typed out: `rm`, `mv`, `git rm`, an in place `sed`, a
+  redirection to the file, a shell string holding one of those (on the file handed to it as
+  `$1`, or on braces inside the string, which `find` fills in too), Python code typed after `-c`
+  that writes by any reading the gate gives an inline script typed out, or a script file handed
+  the file. A
+  command that only reads (`grep`, `cmp`, `wc`, `perl -ne`, Python code that only reads, a copy
+  out to another folder) or a program the gate takes for no writer adds nothing. Every action is
+  read, whatever ends the command before it (`;`, or `+` after braces typed bare, in quotes,
+  with backslashes or beside empty quotes). A folder written under a variable is judged where the call's own setting of it puts
+  it, and as typed (as `rm` of it is) where the call does not set it. A `find` that searches a
+  folder above a config folder is judged by the folder it names, as `rm -r` of that folder is,
+  so it is let through.
+- A write through a variable the call sets once, at the top, to a plain value
+  (`N=<checkout>/payload/hooks; echo x > "$N/a.sh"`) is judged with the value written out. So is
+  one set by `export`, `declare`, `typeset`, `readonly` or `local`, and one made of names set
+  before it (`W=<checkout>; H=$W/payload/hooks`). A name set in a way that cannot be read (a
+  value a command works out, `PATH`, a file read with `source`) is unknown by itself, and the
+  names beside it are still read. Only what the gate reads as a write when typed: a redirection,
+  the words of `cp`, `mv`, `rm`, `touch`, `tee` and the like, an in place `sed`, and a
+  `find` that writes (`dd of="$N/a.sh"` is not read yet). A word the shell alone can finish (a pattern, braces, another value beside
+  the name: `"$N"/*.bak`, `"$N/x.sh"{,.bak}`, `"$N/a.$TS"`) is judged with the name written out
+  and the rest as typed, by the plain rule: every word of `rm`, `mv`, `ln`, `touch`, `mkdir`,
+  `tee`, the last word of `cp`, `install`, `rsync`, the words of an in place `sed`, `perl` or
+  `ruby`, and the paths of `git checkout`, `restore`, `rm` and `mv`. A word that hands the name
+  to a command (`"$(dirname "$N")/out.txt"`) is left as typed, since what the command answers is
+  the path. Which git subcommand a command runs, here, under a `find` and for `git apply`, is
+  asked of `lib/shell-words.py`, the one reading of git every gate asks (#1188): the gate hands
+  the library the reading it has loaded. A program that uses the library with no gate around it
+  gets that file loaded from beside the library, with bytecode off, and where it cannot be
+  loaded the library raises an error for every git command it is asked about, never an answer
+  that names no write. A git command that names another folder
+  (`git -C <dir> rm "$N"/x.sh`) is not read through a name yet.
+- `patch` and `git apply`: the files named by a diff the call itself holds (a heredoc, a here
+  string, a heredoc on the group the command is in or handed on by `cat`, a file the same call
+  copies from a heredoc). A diff in a file already on disk, or from any other pipe, is still left
+  to the check after the call (#3855).
+- A shell script file the command runs: a redirection through a variable the script sets once
+  from its own path (`$0`, `BASH_SOURCE`, `dirname`, `pwd`, `git rev-parse --show-toplevel`), and
+  a plain name written after the script moves itself by a `cd` made the same way
+  (`cd "$(dirname "$0")/.."`). Any other value (a temporary folder, an argument, a variable set
+  twice) is left as it was (#3689). The script is found where a `cd` through a name the call
+  sets puts it (`W=<checkout>; cd "$W" && bash tests/w.sh`), and the call is still read as typed
+  too, so a script file after such a `cd` with a payload path beside it is refused as it was
+  before #5331. A shell that only checks a file
+  (`bash -n`, `-n` among other flags or after `-O extglob`, `-o noexec`) runs none of its commands, so the names the
+  file sets place no write, and it is read as it was before #5331.
+- A Python script file the command runs: a file it opens to write, or writes, removes or copies
+  to through `os`, `shutil` or a path object, where the place is made of the script's own path
+  and plain text alone.
+
+`hooks/test-payload-write-gate-call-reading.sh` holds a refused row for each of the seven forms
+the issue names and a let through row for the same form outside a config folder.
 
 How an inline Python script opens a file to write, and where, is read from what Python says the
 script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
@@ -7489,6 +7553,89 @@ stray process); the marker line alone is run for real, in bash and in zsh, and t
 the command back from what each wrote. Its markers' start strings are in the shape of one a live
 shell recorded.
 
+### A repository's fast check when a builder hands back (#5338)
+
+Three hooks run before an agent's hand back is delivered (PreToolUse on SubagentHandback), each
+refusing at most twice for one agent and letting the third attempt through:
+`handback-claims-gate.sh` (a report that contradicts the agent's commands, below),
+`agent-leftovers-gate.sh` (a process its commands left running, above) and
+`builder-handback-check.sh`, this one.
+
+Over 30 days to 2026-12-17, 82 of 927 agents that committed handed back after their last test
+run ended red. `hooks/builder-handback-check.sh` runs the repository's own fast check at that
+moment and sends the builder back with the failing lines.
+
+- It acts on an agent of type builder and nobody else. The type is the payload's `agent_type`,
+  else the `agentType` in `agent-<id>.meta.json` beside the agent's own transcript, as
+  `builder-project-rules-gate.sh` reads it. An agent whose type cannot be told goes through, with
+  a notice that the check did not run.
+- A repository opts in by having `scripts/check.sh`. The script's contract: run from the root of
+  the tree; exit 0 green, exit 2 red with the failing lines on standard error, exit 3 could not
+  run (no install, out of time, Docker down); it holds its own limit of 4 minutes (a number the
+  contract sets, not a measurement). A tree without
+  the script is not touched and nothing is said. The script is run with every `GIT_` variable
+  removed from its environment, and the hook's own git reads are made the same way, so an
+  inherited `GIT_DIR` or `GIT_INDEX_FILE` cannot aim either at another repository.
+- The tree it judges is the one the agent's own commit commands ran in, never the agent's working
+  directory. `hooks/lib/agent-commit-folders.py` reads those commands from the agent's own
+  transcript (`git -C <folder> commit`, a commit after `cd`, a plain commit in the record's own
+  working directory; a command a hook refused is left out), and the hook takes each folder to its
+  git top level. It judges only when exactly one tree comes of that.
+  Why not the working directory: of 499 builders in one work repository that committed and handed
+  back in those 30 days, the working directory at the hand back was the builder's own tree for
+  108, the main checkout for 287 and a worktree the builder did not commit in for 62, so a check
+  there would have judged a tree the builder did not change for at least 305 of 499 (61%), and
+  could have refused a builder over another agent's work in progress. Read the new way, 491 of
+  that repository's 548 builder transcripts named exactly one tree, a worktree (the helper's own
+  answer, counted on 2026-12-17); 45 ran no commit, 7 named a folder through a variable, 4
+  committed in more than one tree and 1 committed outside a worktree.
+- Red (exit 2) refuses the hand back with the last 40 lines of what the script wrote to standard
+  error (at most 4,000 bytes, both numbers the hook sets, not measured; its standard output when
+  standard error is empty), names the tree,
+  and says to fix it or to name the failure in the report. A refusal is given only once it is
+  counted, in `~/.claude-handback-check/builder-check.<agent id>`, at most
+  `HANDBACK_CHECK_MAX_REFUSALS` times (default 2). The third hand back goes through with the
+  script run again: green passes in silence, and a red one is said to Dan and spooled for the
+  orchestrating session's end of turn review.
+- Not measured is never red. Each of these lets the hand back through with one line saying why,
+  and none is counted: exit 3 or any exit but 0 and 2; the script still running at the hook's own
+  limit of 270 seconds (a number the hook sets, not measured; `lib/run-with-limit.sh` ends the
+  script's whole process group at it), or leaving a
+  process behind; `lib/mac-hold.sh` saying anything but FREE, when the script is not run at all;
+  an agent that ran no commit, committed in more than one tree, or in a folder that cannot be
+  told (a variable, its own `--git-dir`); a transcript that cannot be read, is not this agent's
+  own (no record in it carries the agent's id), or is larger than the 256 MB the reader takes.
+  Where no tree was judged, the line is said only when a tree in question has the script (one the
+  agent committed in, or the one its working directory is in), so a repository with no script
+  hears nothing.
+- A payload it cannot read is let through, with a notice that the check did not run.
+
+What it costs: one read of the agent's own transcript at every builder hand back, a line at a
+time and never past 256 MB, holding at most 8 MB of one line. Over the 1,036 builder transcripts
+of those 30 days the read took a median of 0.03 seconds and 0.2 seconds for the largest, 105 MB
+(timed on 2026-12-17 in one process, the shell reader already loaded; the hook also starts
+python3 twice). Where the
+script runs, the hand back waits for it: up to 270 seconds, under a registered timeout of 360.
+
+What it does not see, or was not measured:
+
+- Changes left uncommitted in a tree the agent never committed in, and an agent that ends
+  without the hand back tool.
+- Claude Code ending the hook at its registered timeout refuses the hand back, and that refusal
+  is not counted. The 90 seconds between the hook's limit and the registered timeout are there
+  for it; whether a load high enough to use them up occurs was not measured.
+- That a hand back payload carries `agent_transcript_path` was not seen: no real payload was
+  logged. The hook takes it when it is there and otherwise reads
+  `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`, where a running agent's
+  transcript was found on 2026-12-17 with the agent's id on every record, and never the session's
+  own transcript, whose records carry no agent id and are refused by the reader.
+- The hook end to end was timed only inside its suite, never on a real transcript.
+- The agent type reading is written twice, here and in `builder-project-rules-gate.sh`.
+
+Tests: `hooks/test-builder-handback-check.sh` (a stand in script whose exit code a file in its
+tree chooses, and which logs where it ran, so "did not run" is read from the log) and
+`hooks/test-agent-commit-folders.sh` (the reader alone).
+
 ### A time limit that ends the whole process group (#3578)
 
 Every agent brief says a loop, a harness or a generated command runs under a time limit that ends
@@ -11476,9 +11623,10 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
-The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
-yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
-carried the yardstick (#4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
+The budget row is judged by the same rule as the others, red past its fitted line of 0.583 of its
+yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), refit on 2026-12-17 by that rule from the nine
+runs of main at its 77,731 steps, f4bf52f59 back to f2eae0bd6 (#5379; first fitted at 0.540 from the
+nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
 on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main

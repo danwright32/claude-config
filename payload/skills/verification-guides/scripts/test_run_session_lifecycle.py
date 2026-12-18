@@ -34,7 +34,7 @@ from run_fixture import (  # noqa: E402
 # other call through untouched.
 REAL_GIT = run_session.git
 REAL_UPDATE_RECEIPT = run_session.update_receipt
-REAL_DUMP = json.dump
+REAL_WRITE_WHOLE = run_session.write_whole
 REAL_POPEN = subprocess.Popen
 REAL_MAKEDIRS = os.makedirs
 
@@ -52,10 +52,10 @@ def fail_after_worktree_add(repo, *args, check=True):
     return r
 
 
-def fail_areas_copy(obj, f, *args, **kwargs):
-    if getattr(f, "name", "").endswith(os.sep + "areas.json"):
+def fail_areas_copy(path, *args, **kwargs):
+    if path.endswith(os.sep + "areas.json"):
         raise OSError(errno.ENOSPC, "No space left on device")
-    return REAL_DUMP(obj, f, *args, **kwargs)
+    return REAL_WRITE_WHOLE(path, *args, **kwargs)
 
 
 def fail_supervisor_launch(argv, *args, **kwargs):
@@ -64,8 +64,8 @@ def fail_supervisor_launch(argv, *args, **kwargs):
     return REAL_POPEN(argv, *args, **kwargs)
 
 
-def fail_guides_dir(path, *args, **kwargs):
-    if path.endswith(os.sep + "guides"):
+def fail_receipt_folder(path, *args, **kwargs):
+    if os.path.basename(os.path.dirname(path)) == "receipts":
         raise OSError(errno.ENOSPC, "No space left on device")
     return REAL_MAKEDIRS(path, *args, **kwargs)
 
@@ -163,7 +163,7 @@ class ReportStreamTests(RunFixture):
         self.addCleanup(stopping.communicate)
         self.assertIsNotNone(wait_for_file(os.path.join(self.fake, "stopper-held", "pid"), 120),
                              "the supervisor never ran the project's stop command")
-        self.assertFalse(os.path.exists(os.path.join(rdir, RECOVER_BY_RECEIPT)),
+        self.assertFalse(os.path.exists(run_session.kept(rdir, RECOVER_BY_RECEIPT)),
                          "the supervisor ran the project's stop command before it took back recovery by number")
         self.assertTrue(run_session.supervisor_alive(rdir))
         os.kill(rec["supervisor_pid"], signal.SIGKILL)
@@ -200,7 +200,7 @@ class ReportStreamTests(RunFixture):
         rdir = os.path.join(self.home, "receipts", rid)
         self.assertIsNone(self.receipt(rid)["egress_monitor_pgid"], "the stream's number was recorded before it"
                           " had shown its canaries")
-        holders = lock_holders(os.path.join(rdir, "supervisor.lock"))
+        holders = lock_holders(run_session.kept(rdir, "supervisor.lock"))
         self.assertEqual(len(holders), 1, "the supervisor is the one process holding its lock: %s" % holders)
         os.kill(holders[0], signal.SIGKILL)
         self.assert_none_left([stream], "a report stream whose number was not yet recorded outlived its supervisor")
@@ -360,14 +360,14 @@ class StartSetupFailureTests(RunFixture):
     def test_a_disk_full_copying_areas_json(self):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.json, "dump", side_effect=fail_areas_copy))
+            self.start_in_process(sha, mock.patch.object(run_session, "write_whole", side_effect=fail_areas_copy))
         self.assert_refused(ctx, "disk-full", "No space left on device")
         self.assert_abandoned("start_error", "No space left on device")
 
     def test_a_disk_full_copying_a_guide(self):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL))
+            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL))
         self.assert_refused(ctx, "disk-full", "No space left on device")
         self.assert_abandoned("start_error", "No space left on device")
 
@@ -382,7 +382,7 @@ class StartSetupFailureTests(RunFixture):
     def test_an_interrupt_during_setup_is_cleaned_up_and_raised_again(self):
         sha = self.commit()
         with self.assertRaises(KeyboardInterrupt):
-            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfile",
+            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfileobj",
                                                          side_effect=KeyboardInterrupt()))
         self.assert_abandoned("start_interrupted", "KeyboardInterrupt")
 
@@ -398,7 +398,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
             self.start_in_process(sha,
-                                  mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL),
+                                  mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL),
                                   mock.patch.object(run_session, "remove_worktree",
                                                     side_effect=OSError(errno.EACCES, "Permission denied")))
         problems = self.assert_refused(ctx, "disk-full", "No space left on device")
@@ -416,7 +416,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
             self.start_in_process(sha,
-                                  mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL),
+                                  mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL),
                                   mock.patch.object(run_session, "remove_worktree", return_value=False))
         problems = self.assert_refused(ctx, "disk-full", "No space left on device")
         cleanup = [m for k, m in problems if k == "start-cleanup-failed"]
@@ -429,7 +429,7 @@ class StartSetupFailureTests(RunFixture):
         # refusal says so rather than implying the receipt holds one.
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.os, "makedirs", side_effect=fail_guides_dir))
+            self.start_in_process(sha, mock.patch.object(run_session.os, "makedirs", side_effect=fail_receipt_folder))
         problems = self.assert_refused(ctx, "disk-full", "No space left on device")
         cleanup = [m for k, m in problems if k == "start-cleanup-failed"]
         self.assertEqual(len(cleanup), 1, problems)
@@ -440,7 +440,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         err = io.StringIO()
         with contextlib.redirect_stderr(err), \
-                mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL), \
+                mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL), \
                 mock.patch.dict(os.environ, self.env()):
             code = run_session.main(["start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"])
         self.assertEqual(code, 8, err.getvalue())
@@ -594,7 +594,7 @@ class SuiteStoppedAsAGroupTests(unittest.TestCase):
         self.kill_suite(suite)
         self.assert_ended_by_its_lifeline(*tied)
         rdir, rec = untied
-        self.assertFalse(os.path.exists(os.path.join(rdir, "stop-reason")),
+        self.assertFalse(os.path.exists(run_session.kept(rdir, "stop-reason")),
                          "a run with no lifeline was asked to stop when its caller went")
         self.assertTrue(run_session.supervisor_alive(rdir), "a run with no lifeline ended with its caller")
         self.assertTrue(alive(rec["supervisor_pid"]))

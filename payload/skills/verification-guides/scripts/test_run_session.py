@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_session  # noqa: E402
 import verification as v  # noqa: E402
 from run_fixture import (  # noqa: E402
-    FAKE_SANDBOX, HELD_FIRST, RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS, RunFixture, git,
+    HELD_FIRST, NO_SANDBOX, RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS, RunFixture, git,
     live_members, make_pipe, running_from, stop_limit, wait_for_file, wait_gone, wait_group_empty,
     wait_not_running,
 )
@@ -46,10 +46,10 @@ class RunSessionTests(RunFixture):
         self.assertTrue(live_members(rec["serve_pgid"]))
         rdir = os.path.join(self.home, "receipts", rid)
         self.assertTrue(os.path.exists(os.path.join(rdir, "guides", "invoices.md")))
-        self.assertTrue(os.path.exists(os.path.join(rdir, "areas.json")))
+        self.assertTrue(os.path.exists(run_session.kept(rdir, "areas.json")))
         # While the supervisor has not begun to end its children, a later `stop` may recover the run
-        # by the numbers in the receipt, and the file beside the receipt says so.
-        with open(os.path.join(rdir, RECOVER_BY_RECEIPT)) as f:
+        # by the numbers in the run's record, and the file in the run's own folder says so.
+        with open(run_session.kept(rdir, RECOVER_BY_RECEIPT)) as f:
             self.assertEqual(f.read(), RECOVER_BY_RECEIPT_SAYS)
 
         d = self.run_cli("drive", rid, "--area", "invoices", "--", "open", "/invoices")
@@ -69,7 +69,7 @@ class RunSessionTests(RunFixture):
         # Serve left by itself on the SIGTERM the stop sent it. A supervisor that started serve with
         # the stop signals blocked hands serve that block, and then has to kill it (the #3807 review).
         self.assertEqual(self.receipt(rid)["serve_exit"], 0, "serve did not end on the SIGTERM it was sent")
-        self.assertFalse(os.path.exists(os.path.join(rdir, RECOVER_BY_RECEIPT)),
+        self.assertFalse(os.path.exists(run_session.kept(rdir, RECOVER_BY_RECEIPT)),
                          "a supervisor that ended its own groups left them to be recovered by number")
 
         again = self.run_cli("drive", rid, "--area", "invoices", "--", "open", "/")
@@ -163,19 +163,20 @@ class RunSessionTests(RunFixture):
         self.assertEqual(s.returncode, 0, s.stderr)
         self.assert_fully_stopped(self.receipt(rid), "stop")
 
-    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: the monitor whose start holds the"
-                     " supervisor here only starts on macOS")
     def test_a_caller_that_goes_while_the_run_is_starting_is_acted_on_once_serve_is_recorded(self):
+        if NO_SANDBOX:
+            self.skipTest("UNMEASURED, not passed: %s" % NO_SANDBOX)
         # The supervisor is held inside the egress monitor's start, before serve exists, by a report
         # stream that says nothing until the test lets it go. A stop acted on there would interrupt
         # the start of a child, which leaves that child running with nothing recorded to stop it by
         # (the #3807 review). So the stop must wait until serve's pid and group are in the receipt.
+        # Let go, the stand in becomes the real report stream: a monitor that could not start would
+        # serve nothing on this Mac, and the order of serve's start and the stop would go unseen.
         self.stand_in("log", HELD_FIRST % {
-            "python": sys.executable, "name": "log", "then": "",
-            "before": 'print("Filtering the log data using the fake predicate", flush=True)'})
+            "python": sys.executable, "name": "log", "before": "pass",
+            "then": 'os.execv("/usr/bin/log", ["log"] + sys.argv[1:])'})
         self.hold()
-        self.extra_env = {"VERIFICATION_EGRESS_LOG": os.path.join(self.fake, "bin", "log"),
-                          "VERIFICATION_EGRESS_SANDBOX": self.stand_in("sandbox-exec", FAKE_SANDBOX)}
+        self.extra_env = {"VERIFICATION_EGRESS_LOG": os.path.join(self.fake, "bin", "log")}
         # egress_s is how long the monitor waits on that stream by itself: long, so only the test ends the hold.
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 120}}
@@ -191,21 +192,22 @@ class RunSessionTests(RunFixture):
         rdir = os.path.join(self.home, "receipts", rid)
         self.assertIsNone(self.receipt(rid)["serve_pid"], "serve was started before the monitor was")
         self.cut_lifeline()
-        self.assertEqual(wait_for_file(os.path.join(rdir, "stop-reason"), 120), "caller_gone",
+        self.assertEqual(wait_for_file(run_session.kept(rdir, "stop-reason"), 120), "caller_gone",
                          "the supervisor never saw its caller go")
-        self.let_go()  # the stream ends, the monitor gives up, and the supervisor goes on to start serve
+        self.let_go()  # the stream reports, the monitor goes live, and the supervisor goes on to start serve
         try:
-            run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir))
+            run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir) + 120)
         except v.VerificationError as e:
             self.fail("a stop asked for during the start was never acted on: %s" % e)
         rec = self.receipt(rid)
+        self.assertTrue(rec["egress_sandbox"], "the monitor never went live: the stop interrupted its start, or it"
+                        " could not start and nothing here shows when serve was started: %s" % rec)
         self.assertIsNotNone(rec["serve_pid"], "the stop was acted on before serve's pid and group were"
                              " recorded, so it interrupted the supervisor while it was starting: %s" % rec)
         self.assertEqual(rec["serve_pgid"], rec["serve_pid"])
         self.assertEqual(rec["stopped_by"], "caller_gone", rec)
         self.assertEqual(wait_group_empty(rec["serve_pgid"]), [], "serve outlived the stop")
         self.assertTrue(rec["worktree_removed"], rec)
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
 
     def test_a_second_stop_signal_does_not_interrupt_the_stop_already_under_way(self):
         # The supervisor is held at the first thing a stop signal makes it do, reading why it was
@@ -218,7 +220,7 @@ class RunSessionTests(RunFixture):
         rdir = os.path.join(self.home, "receipts", rid)
         rec = self.receipt(rid)
         # Unheld: nobody may be at it before the supervisor, whose arrival the wait below reads.
-        fifo = make_pipe("--unheld", os.path.join(rdir, "stop-reason"))
+        fifo = make_pipe("--unheld", run_session.kept(rdir, "stop-reason"))
         try:
             run_session.request_stop(rdir, "stop")
             # Wait on the condition, the supervisor having the reason open to read: only then can
@@ -315,7 +317,7 @@ class RunSessionTests(RunFixture):
         self.assertTrue(live_members(rec["serve_pgid"]), "serve should outlive its supervisor")
         # Killed outright, the supervisor never began to end its groups, so the file that lets a
         # later `stop` recover them by number is still there, and `stop` does as it always did.
-        with open(os.path.join(rdir, RECOVER_BY_RECEIPT)) as f:
+        with open(run_session.kept(rdir, RECOVER_BY_RECEIPT)) as f:
             self.assertEqual(f.read(), RECOVER_BY_RECEIPT_SAYS)
         s = self.run_cli("stop", rid)
         self.assertEqual(s.returncode, 0, s.stderr)
