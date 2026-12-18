@@ -5,9 +5,10 @@
 #
 # That pass runs over every text the reader cuts into commands, so every gate that reads a command
 # pays for it, and the drafts gate pays for it on the whole of each script a command runs: about a
-# twentieth of judging bash tests/test-claude-sync.sh when it first landed. Its walk now passes a
-# plain run, an escaped character and a quoted string with no substitution in one step, asks
-# _quoting_plain only of a word that holds a _QUOTING_MAYBE match, and copies the text out only
+# twentieth of judging bash tests/test-claude-sync.sh when it first landed. Its walk now passes, in
+# one regex match, the text up to the next word it must ask about: words with no quote, comments,
+# and words it would leave as typed, quoted strings and substitutions one level deep included. It
+# asks _quoting_plain only of a word whose pieces run to its end, and copies the text out only
 # where it rewrites a word.
 #
 # What this suite holds (the pull request's "Must always be true"):
@@ -242,17 +243,20 @@ row("R1 the search for heredoc bodies finds what it found before in each of the 
     "only %d scripts read and %d bodies found" % (asked_bodies, found_bodies))
 
 # R1 on random texts made of the characters the pass reads, so every shape is met at every place.
+# Pieces of more than one character (a substitution's opener, a joined line, an empty string, a
+# list's opener) come up often enough here to sit inside one another, and a # inside a word in front
+# of a backquote is what a stretch read in one match gets wrong if it reads past where the walk does.
 alphabet = ["a", "g", "=", "-", " ", "\t", "\n", "'", '"', "\\", "$", "(", ")", "{", "}", "`", ";", "|", "&", "<", ">",
-            "#", "\u00a0", "\x1c", "\u2003"]
+            "#", "\u00a0", "\x1c", "\u2003", "x", "%", ":", "/", "$(", "${", "$'", "<<", "\\\n", "''", '""', "x=("]
 rng = random.Random(5379)
 apart, rewritten = [], 0
-for _ in range(30000):
-    text = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 24)))
+for _ in range(100000):
+    text = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 40)))
     fast, slow = sw._quoting_off_all(text), reference(text)
     rewritten += slow != text
     if fast != slow:
         apart.append("%r gives %r against %r" % (text, fast, slow))
-row("R1 the pass gives the walk's text on 30,000 random texts", "; ".join(apart[:5]))
+row("R1 the pass gives the walk's text on 100,000 random texts", "; ".join(apart[:5]))
 row("R1 control: some random texts hold a word the walk writes plain", "" if rewritten > 100 else "only %d changed" % rewritten)
 
 # R2: the walk ends a word at a character str.isspace() takes for a blank, and the one step
