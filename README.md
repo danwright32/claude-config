@@ -7601,6 +7601,89 @@ stray process); the marker line alone is run for real, in bash and in zsh, and t
 the command back from what each wrote. Its markers' start strings are in the shape of one a live
 shell recorded.
 
+### A repository's fast check when a builder hands back (#5338)
+
+Three hooks run before an agent's hand back is delivered (PreToolUse on SubagentHandback), each
+refusing at most twice for one agent and letting the third attempt through:
+`handback-claims-gate.sh` (a report that contradicts the agent's commands, below),
+`agent-leftovers-gate.sh` (a process its commands left running, above) and
+`builder-handback-check.sh`, this one.
+
+Over 30 days to 2026-12-17, 82 of 927 agents that committed handed back after their last test
+run ended red. `hooks/builder-handback-check.sh` runs the repository's own fast check at that
+moment and sends the builder back with the failing lines.
+
+- It acts on an agent of type builder and nobody else. The type is the payload's `agent_type`,
+  else the `agentType` in `agent-<id>.meta.json` beside the agent's own transcript, as
+  `builder-project-rules-gate.sh` reads it. An agent whose type cannot be told goes through, with
+  a notice that the check did not run.
+- A repository opts in by having `scripts/check.sh`. The script's contract: run from the root of
+  the tree; exit 0 green, exit 2 red with the failing lines on standard error, exit 3 could not
+  run (no install, out of time, Docker down); it holds its own limit of 4 minutes (a number the
+  contract sets, not a measurement). A tree without
+  the script is not touched and nothing is said. The script is run with every `GIT_` variable
+  removed from its environment, and the hook's own git reads are made the same way, so an
+  inherited `GIT_DIR` or `GIT_INDEX_FILE` cannot aim either at another repository.
+- The tree it judges is the one the agent's own commit commands ran in, never the agent's working
+  directory. `hooks/lib/agent-commit-folders.py` reads those commands from the agent's own
+  transcript (`git -C <folder> commit`, a commit after `cd`, a plain commit in the record's own
+  working directory; a command a hook refused is left out), and the hook takes each folder to its
+  git top level. It judges only when exactly one tree comes of that.
+  Why not the working directory: of 499 builders in one work repository that committed and handed
+  back in those 30 days, the working directory at the hand back was the builder's own tree for
+  108, the main checkout for 287 and a worktree the builder did not commit in for 62, so a check
+  there would have judged a tree the builder did not change for at least 305 of 499 (61%), and
+  could have refused a builder over another agent's work in progress. Read the new way, 491 of
+  that repository's 548 builder transcripts named exactly one tree, a worktree (the helper's own
+  answer, counted on 2026-12-17); 45 ran no commit, 7 named a folder through a variable, 4
+  committed in more than one tree and 1 committed outside a worktree.
+- Red (exit 2) refuses the hand back with the last 40 lines of what the script wrote to standard
+  error (at most 4,000 bytes, both numbers the hook sets, not measured; its standard output when
+  standard error is empty), names the tree,
+  and says to fix it or to name the failure in the report. A refusal is given only once it is
+  counted, in `~/.claude-handback-check/builder-check.<agent id>`, at most
+  `HANDBACK_CHECK_MAX_REFUSALS` times (default 2). The third hand back goes through with the
+  script run again: green passes in silence, and a red one is said to Dan and spooled for the
+  orchestrating session's end of turn review.
+- Not measured is never red. Each of these lets the hand back through with one line saying why,
+  and none is counted: exit 3 or any exit but 0 and 2; the script still running at the hook's own
+  limit of 270 seconds (a number the hook sets, not measured; `lib/run-with-limit.sh` ends the
+  script's whole process group at it), or leaving a
+  process behind; `lib/mac-hold.sh` saying anything but FREE, when the script is not run at all;
+  an agent that ran no commit, committed in more than one tree, or in a folder that cannot be
+  told (a variable, its own `--git-dir`); a transcript that cannot be read, is not this agent's
+  own (no record in it carries the agent's id), or is larger than the 256 MB the reader takes.
+  Where no tree was judged, the line is said only when a tree in question has the script (one the
+  agent committed in, or the one its working directory is in), so a repository with no script
+  hears nothing.
+- A payload it cannot read is let through, with a notice that the check did not run.
+
+What it costs: one read of the agent's own transcript at every builder hand back, a line at a
+time and never past 256 MB, holding at most 8 MB of one line. Over the 1,036 builder transcripts
+of those 30 days the read took a median of 0.03 seconds and 0.2 seconds for the largest, 105 MB
+(timed on 2026-12-17 in one process, the shell reader already loaded; the hook also starts
+python3 twice). Where the
+script runs, the hand back waits for it: up to 270 seconds, under a registered timeout of 360.
+
+What it does not see, or was not measured:
+
+- Changes left uncommitted in a tree the agent never committed in, and an agent that ends
+  without the hand back tool.
+- Claude Code ending the hook at its registered timeout refuses the hand back, and that refusal
+  is not counted. The 90 seconds between the hook's limit and the registered timeout are there
+  for it; whether a load high enough to use them up occurs was not measured.
+- That a hand back payload carries `agent_transcript_path` was not seen: no real payload was
+  logged. The hook takes it when it is there and otherwise reads
+  `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`, where a running agent's
+  transcript was found on 2026-12-17 with the agent's id on every record, and never the session's
+  own transcript, whose records carry no agent id and are refused by the reader.
+- The hook end to end was timed only inside its suite, never on a real transcript.
+- The agent type reading is written twice, here and in `builder-project-rules-gate.sh`.
+
+Tests: `hooks/test-builder-handback-check.sh` (a stand in script whose exit code a file in its
+tree chooses, and which logs where it ran, so "did not run" is read from the log) and
+`hooks/test-agent-commit-folders.sh` (the reader alone).
+
 ### A time limit that ends the whole process group (#3578)
 
 Every agent brief says a loop, a harness or a generated command runs under a time limit that ends
@@ -11583,9 +11666,10 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
-The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
-yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
-carried the yardstick (#4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
+The budget row is judged by the same rule as the others, red past its fitted line of 0.583 of its
+yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), refit on 2026-12-17 by that rule from the nine
+runs of main at its 77,731 steps, f4bf52f59 back to f2eae0bd6 (#5379; first fitted at 0.540 from the
+nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
 on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
