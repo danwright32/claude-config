@@ -55,7 +55,8 @@
 #   ~/.claude-quiz-verdicts      the merge quiz's counts, held and snoozed quizzes (hooks/pr-merge-quiz.sh)
 #   ~/.claude-allow-rule-backups copies of allow rules taken before a sweep changed them, the only
 #                                copy of the earlier rules (hooks/lib/local-allow-rules.py)
-#   ~/.claude-handback-check     the hand back claims gate's refusal counts (hooks/handback-claims-gate.sh)
+#   ~/.claude-handback-check     the hand back gates' refusal counts (hooks/handback-claims-gate.sh,
+#                                hooks/builder-handback-check.sh)
 #   ~/.claude-engine-checks      written by a check nothing in this config names now, so kept
 #   any other ~/.claude-* or ~/.claude.* entry: the sync's own folders and logs, other hooks' records
 #                                (~/.claude-verification, ~/.claude-review-cases and the like),

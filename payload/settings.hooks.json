@@ -373,6 +373,12 @@
             "command": "__CLAUDE_HOME__/hooks/agent-leftovers-gate.sh",
             "timeout": 30,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/builder-handback-check.sh",
+            "timeout": 360,
+            "onFailure": "block"
           }
         ]
       },
