@@ -1,0 +1,26 @@
+# Every dated line of the global rules (CLAUDE.md) that does not name Dan with its date, sorted
+# (claude-config#5334). dated-corrections-retest.py reads this list, and its --check fails on a
+# dated line with no row here and on a row that answers to no line and names no check.
+#
+# kind	key	signature	check	per100k	note	(a tab between each)
+#   kind       correction  a mistake a model made, which a later model may no longer make
+#              fact        something true of the machine or a tool, which no count of sessions re-tests
+#              decision    a record or a rule of Dan's, which is his to change
+#   key        words only that one line of the rules holds
+#   signature  for a correction, how dated-corrections-retest.py counts its mistake; - otherwise
+#   check      the hook or mod, as a path under ~/.claude, that refuses the mistake; - when nothing
+#              does. A row with a check may outlive its line: the line can go once the check holds.
+#   per100k    how many times in 100,000 Bash calls the mistake was made when the row was sorted,
+#              which sets how many calls a model needs before a zero means anything; - when unknown
+#   note       why it is sorted so
+correction	An unquoted `$var` is NOT word-split in zsh	zsh-words	hooks/check-zsh-words.sh	8.5	Still made with the line loaded when sorted, so the gate is what holds it.
+correction	Anything started in the background is yours to stop.	background-left	mods/job-watcher	-	The job watcher names every running job on each tool result and refuses an agent's stop while it holds one.
+correction	Never cluster `rg`'s `-r` with other short flags.	rg-replace-cluster	-	0.2	Nothing refuses it yet. Rare enough when sorted that a month with none says little.
+fact	an accessibility press can be a silent no-op	-	-	-	How macOS accessibility behaved on the day measured.
+decision	These come from a 2026-07-06 audit	-	-	-	Where the section's rules come from.
+fact	`bbedit` is NOT on PATH.	-	-	-	How BBEdit's helper behaves on these Macs.
+fact	pre-push hook rejects the ENTIRE Bash call	-	-	-	How a hook of this setup reads a chained command.
+decision	Before: `// Fixed the double send bug	-	-	-	The date is part of an example of a comment not to write.
+fact	A checkout can be shared by concurrent sessions	-	-	-	How git shares a working tree and the stash between sessions.
+fact	In a worktree, judge git and gh by the state they leave	-	-	-	How git and gh report in a worktree.
+decision	Never weaken a security control	-	-	-	A rule of Dan's, with the push that showed why.

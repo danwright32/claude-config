@@ -124,6 +124,12 @@ db-write-ask.sh|main||psql||-c 'delete from t'
 db-write-ask.sh|main||sqlite3||a.db 'drop table t'
 check-wrapped-commands.sh|main|bash /tmp/quoted-words.sh && |git|status|
 check-zsh-builtins.sh|main||log||show --last 1m
+check-zsh-words.sh|main|F='src/a.ts src/b.ts'; |wc||-c \$F
+check-zsh-words.sh|main|F='src/a.ts src/b.ts'; |echo||\$F
+check-zsh-words.sh|main|P='a.ts b.ts'; |grep||\$P notes.txt
+check-zsh-words.sh|main|P='x.ts y.ts'; |find||. -name \$P
+check-zsh-words.sh|main|F='src/a.ts src/b.ts'; |ssh||host wc -l \$F
+check-zsh-words.sh|main||export||G='git -C /x/y'; \$G status
 "
 
 # The table against the settings file: every hook before a Bash call is in one list.
