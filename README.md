@@ -1701,7 +1701,10 @@ command would have stood in. A folder only the shell can work out (`cd "$(pwd -P
 starting folder, and no write of a script file can be placed in it, so a command that runs a
 script file there, by a name that is a file from the starting folder, is read again as a call
 from the starting folder: the whole reading of script files, as the call with no `cd` gets, for
-at most eight such commands of one call. The refusal names this reading by a name of
+at most eight such commands of one call. Only a command the call itself holds counts toward the
+eight, since the read of a script file covers the commands of that file. A folder a name of the
+call places (`T=<folder>; cd "$T"`) is no such folder: it is judged as the same `cd` with the
+folder written out. The refusal names this reading by a name of
 its own (`script files at start`), which the refusal log keeps. It only adds: every place read
 before is still read. A `pushd` in front was refused already, since the reading of script files
 does not move for one. Four things stay judged where the shell runs them, each pinned in the

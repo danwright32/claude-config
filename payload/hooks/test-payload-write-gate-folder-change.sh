@@ -136,6 +136,9 @@ SH
 cat > "$N/hands-away.sh" <<SH
 bash -c "cd $FIX/par/dev && python3 $N/probe.py \\\$0" "\$1"
 SH
+# Two that run the harness with no payload path in it seven and eight times over.
+for k in 1 2 3 4 5 6 7 8; do printf 'python3 %s %s\n' "$N/plain.py" "$E/out$k"; done > "$N/driver8.sh"
+head -7 "$N/driver8.sh" > "$N/driver7.sh"
 # A shell script file larger than the shared reader takes.
 { cat "$N/probe.sh"; python3 -c 'import sys; sys.stdout.write(("# " + "x" * 97 + "\n") * 2800)'; } > "$N/big.sh"
 [ "$(wc -c < "$N/big.sh")" -gt 262144 ] || not_run "the large shell script file did not come out larger than the shared reader takes"
@@ -343,6 +346,14 @@ allowed "k9: the ninth is not read again, as the ninth script file of a call is 
 runbash "cd \"\$(pwd -P)\" && python3 $N/writes.py; F=$D/payload/LESSONS.md; echo x > \"\$F\""
 refused "k10: a write through a name the call sets, after the script file's run in such a folder"
 says "k10: by the destination it was refused for before, since what is read again is named last" "REFUSED a write to $D/payload/LESSONS.md"
+runbash "cd \"\$(pwd -P)\" && bash $N/driver7.sh && python3 tests/probe.py $E/out"
+same_refusal "k11: after a script file that runs a script file seven times, in such a folder"
+runbash "cd \"\$(pwd -P)\" && bash $N/driver8.sh && python3 tests/probe.py $E/out"
+same_refusal "k12: after a script file that runs one eight times"
+runbash "T=$FIX/wt; cd \"\$T\" && python3 tests/probe.py $E/out"
+allowed "twin: a cd to a name the call sets, and a script of a builder's worktree by its relative name"
+runbash "T=$FIX/wt; cd \"\$T\" && bash tests/probe.sh $E"
+allowed "twin: the same for a shell script file of the worktree"
 runbash "cd \"\$(pwd -P)\" && python3 tests/plain.py $E/out"
 allowed "twin: a script file with no payload path in it, in a folder only the shell can work out"
 runbash "cd \"\$(pwd -P)\" && python3 tests/nothere.py $E/out"
@@ -382,9 +393,12 @@ draft no-large-shell-file '                        start_guesses(body, False, bo
 draft file-that-moved-itself '    if any(at == x or at.startswith(x.rstrip("/") + "/") for x in own_cds):' '    if False:'
 draft string-that-moved-itself '                if went and went.group(1).strip("\"\x27").startswith(("/", "~")):' '                if False:'
 draft only-where-it-began '    if at.startswith(moved_to.rstrip("/") + "/"):' '    if False:'
-draft no-unknown-folder '            if sf and b.startswith(UNKNOWN) and not file_found(path, sf)[1]:' '            if False:'
+draft no-unknown-folder '            if is_own and sf and b.startswith(UNKNOWN) and not file_found(path, sf)[1]:' '            if False:'
+draft counts-what-a-script-file-runs '            if is_own and sf and b.startswith(UNKNOWN) and not file_found(path, sf)[1]:' '            if sf and b.startswith(UNKNOWN) and not file_found(path, sf)[1]:'
+draft adds-from-the-call-as-typed '                if read_at == OWN_READS - 1:' '                if True:'
+draft guesses-that-fail '        script_guesses(_text, _start, _bare)' '        raise ValueError("a draft")'
 draft named-where-it-is-read 'if AGAIN_FROM[0] is not None:' 'if False:'
-draft no-word-of-the-most '    if MORE_AGAIN[0]:' '    if False:'
+draft no-word-of-the-most 'if MORE_AGAIN[0]:' 'if False:'
 draft no-most-read-again '    if len(SCRIPT_READS) - OWN_READS >= FILES_MAX:' '    if False:'
 KEPT_GATE="${GATE:-}"
 GATE="$DRAFTS/never-from-start/payload-write-gate.sh"
@@ -438,6 +452,20 @@ runbash "cd \"\$(pwd -P)\" && python3 tests/probe.py $E/out"
 allowed "a draft that reads nothing again from the starting folder lets k2 through"
 runbash "cd \"\$(pwd -P)\" && bash tests/writes.sh"
 allowed "the same draft lets k4 through"
+GATE="$DRAFTS/counts-what-a-script-file-runs/payload-write-gate.sh"
+runbash "cd \"\$(pwd -P)\" && bash $N/driver7.sh && python3 tests/probe.py $E/out"
+allowed "a draft that counts what a script file runs toward the most read again lets k11 through"
+runbash "cd \"\$(pwd -P)\" && python3 tests/probe.py $E/out"
+refused "the same draft still refuses k2"
+GATE="$DRAFTS/adds-from-the-call-as-typed/payload-write-gate.sh"
+runbash "T=$FIX/wt; cd \"\$T\" && python3 tests/probe.py $E/out"
+refused "a draft that reads again from the call as typed refuses a twin: a cd to a name the call sets"
+runbash "T=$FIX/wt; cd \"\$T\" && bash tests/probe.sh $E"
+refused "the same draft refuses the twin for a shell script file"
+GATE="$DRAFTS/guesses-that-fail/payload-write-gate.sh"
+runbash "cd \"\$(pwd -P)\" && python3 $N/writes.py"
+refused "a draft whose guesses from the starting folder fail still refuses k6"
+says "the same draft: by what was read again" "REFUSED a write to $D/payload"
 GATE="$DRAFTS/named-where-it-is-read/payload-write-gate.sh"
 runbash "cd \"\$(pwd -P)\" && python3 $N/writes.py; F=$D/payload/LESSONS.md; echo x > \"\$F\""
 says "a draft that names what is read again where it is read refuses k10 for another destination" "REFUSED a write to $D/payload/hooks"

@@ -4744,8 +4744,13 @@ try:
                 if not found:
                     continue
                 head, path = found
-            if sf and b.startswith(UNKNOWN) and not file_found(path, sf)[1]:
-                start_call(text, sf)
+            # Only a command of the call itself adds a read: the read of a script file the call runs
+            # covers the commands of that file, so those would only use up the most read again. And
+            # only the last reading of the call itself adds, the one with every folder a name of the
+            # call places written out, since the call as typed has such a folder as unknown.
+            if is_own and sf and b.startswith(UNKNOWN) and not file_found(path, sf)[1]:
+                if read_at == OWN_READS - 1:
+                    start_call(text, sf)
             if by_shell and _sw.compiled_program(path, d, wrapper):
                 continue
             if by_shell and _sw.script_text(path, d, wrapper) is not None:
@@ -4936,16 +4941,17 @@ READING_NOW[0] = "script files at start"
 try:
     for _text, _bare, _start in FROM_START:
         script_guesses(_text, _start, _bare)
-    for _t in HELD_FOR_LAST:
-        if _t not in targets:
-            targets.append(_t)
-    if MORE_AGAIN[0]:
-        untold("a command that runs more than %d script files in a folder only the shell can work out" % FILES_MAX,
-               "payload-write-gate.sh could not tell what all of them do: it reads at most %d of them again "
-               "from the folder the call started in." % FILES_MAX, cwd)
 except Exception:
     untold("a command whose script files this gate could not read",
            "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
+# Outside the guesses, so a guess that fails drops nothing that was read again.
+for _t in HELD_FOR_LAST:
+    if _t not in targets:
+        targets.append(_t)
+if MORE_AGAIN[0]:
+    untold("a command that runs more than %d script files in a folder only the shell can work out" % FILES_MAX,
+           "payload-write-gate.sh could not tell what all of them do: it reads at most %d of them again "
+           "from the folder the call started in." % FILES_MAX, cwd)
 
 seen = []
 for t in targets:
