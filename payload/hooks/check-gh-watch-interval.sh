@@ -39,7 +39,7 @@ named_whole() { case "$payload" in *watch*) return 0 ;; esac; return 1; }
 # one is lib/brace-pair.sh's to say, loaded from this file's own folder.
 case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
 # shellcheck source=lib/brace-pair.sh
-{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
   *) named_whole || bp_holds_pair "$payload" || exit 0 ;;
@@ -86,18 +86,30 @@ too_fast() {   # $1 = one segment
   else return 1
   fi
   local -a w=(${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"})
-  local i n=${#w[@]} t watching=0 interval=""
+  local i n=${#w[@]} t watching=0 interval="" typed="" flag=""
   [ "$kind" = "run watch" ] && watching=1
   for ((i = 0; i < n; i++)); do
     t="${w[$i]}"
     case "$t" in
       --watch) watching=1 ;;
-      --interval=*) interval="${t#--interval=}" ;;
-      --interval|-i) interval="${w[$((i+1))]:-}"; i=$((i+1)) ;;
-      -i*) interval="${t#-i}" ;;
+      --interval=*) interval="${t#--interval=}"; flag="" ;;
+      --interval|-i) interval="${w[$((i+1))]:-}"; flag="$t"; i=$((i+1)) ;;
+      -i*) interval="${t#-i}"; flag="" ;;
     esac
   done
   [ "$watching" = 1 ] || return 1
+  # An interval written in a dollar quote reaches the words as a $ and its text (`$'30'` as
+  # $30), which reads as a variable below. The reader says what that word was typed as, asked
+  # only for a value that holds a $ in a segment that holds a dollar quote, and by the flag it
+  # stands behind, since another word of the command can be cut the same (`-R $3`). A value
+  # joined to its flag is written plain with it and is never asked. Where the reader cannot
+  # say, the value stays one nobody can read.
+  case "$flag:$interval" in
+    ?*:*'$'*)
+      case "$1" in
+        *"\$'"*) typed="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" dollar-word "$interval" "$flag" 2>/dev/null)" && [ -n "$typed" ] && interval="$typed" ;;
+      esac ;;
+  esac
   if [ -n "$interval" ]; then
     case "$interval" in *[!0-9]*) return 1 ;; esac
     [ "$interval" -ge "$MIN_INTERVAL" ] && return 1

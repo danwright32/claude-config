@@ -435,7 +435,7 @@ def _follow(place, words):
         place.move(place.stack.pop() if place.stack and not rest else None)
 
 
-def written_out(command):
+def written_out(command, quoting=True):
     """The command with each pair of braces the shared reader writes out written out, every
     command in its own place in the line (claude-config#5178).
 
@@ -445,14 +445,43 @@ def written_out(command):
     of its own, so the reader is asked until there are none. A reader without braces_written,
     which a sync can leave beside this file for a while, writes none out, and with no reader the
     command is given back as it is.
+
+    A word cut by quoting is written plain too, before the pairs and after each round of them
+    (`g\\h issue create` and `gh 'iss'ue create` run gh issue create, claude-config#5179), by
+    the reader's quoting_off, with the same allowance for a reader that has none. With quoting
+    False the words are left cut, for a caller that judges a word's quoting itself.
     """
     written = getattr(_sw, "braces_written", None) if READER_ERROR is None else None
+    plain = getattr(_sw, "quoting_off", None) if READER_ERROR is None and quoting else None
+    if not callable(plain):
+        plain = str
+    command = plain(command)
     for _ in range(MAX_DEPTH if callable(written) else 0):
         made = written(command)
         if made is None:
             break
-        command = made
+        command = plain(made)
     return command
+
+
+_GH_WORD = re.compile(r"\bgh\b")
+_QUOTING_MARKS = re.compile(r"\\\n|['\"\\]")
+
+
+def names_gh(command):
+    """Whether a command written out (written_out) can run gh: the test a gate leaves on before
+    it asks the scan, which reads a wrapper's inner command plain.
+
+    The word gh in the text is a yes. So is one a quoted string hides: the command a shell is
+    handed (`bash -c 'g\\h pr create'`, a substitution in double quotes, an eval) stands inside
+    a string, which written_out leaves as typed, so the text is asked again with every quote,
+    backslash and joined line taken out. A dollar quote can spell a letter by its number
+    (`$'g\\x68'`), which taking marks out does not decode, so a text holding one is a yes.
+    A yes costs the scan's reading and decides nothing.
+    """
+    if _GH_WORD.search(command) or "$'" in command:
+        return True
+    return _GH_WORD.search(_QUOTING_MARKS.sub("", command)) is not None
 
 
 def scan_creates(command):

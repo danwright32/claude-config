@@ -434,6 +434,10 @@ out="$(pre_payload "$REPO" "echo one \\
 two" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
 check_eq "#3739 and passes a command continued over a line that names no push" "0" "$rc"
 check_eq "#3739 saying nothing" "" "$out"
+# Quoting can cut the word too, and most commands hold a quote: with no library to say which
+# quoting cuts a word, a quote is no reason to refuse (claude-config#5179).
+out="$(pre_payload "$REPO" "grep -n 'foo' \"a b\"" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#5179 and passes a command that holds quotes and names no push, saying nothing" "0|" "$rc|$out"
 # A pair of braces can make the word, and nothing here can write the pair out, so a command
 # holding one gets the answer a push named whole gets (claude-config#5178).
 out="$(pre_payload "$REPO" "ls src/{a,b}" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?

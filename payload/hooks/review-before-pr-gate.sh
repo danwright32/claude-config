@@ -141,7 +141,7 @@ names_gh_pr() {   # $1 = text as the payload spells it
 # {X,g}h pr create`, claude-config#5178), so a payload holding one is read. Which payload holds
 # one is lib/brace-pair.sh's to say.
 # shellcheck source=lib/brace-pair.sh
-{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
   *) names_gh_pr "$payload" || bp_holds_pair "$payload" || exit 0 ;;
@@ -166,7 +166,10 @@ could_open() {
     v="${v//'\\\n'/}"   # a word written across a backslash and line break, joined as the shell joins it
     case "$v" in *'\u000'[aA]*|*'\u005'[cC]*) return 0 ;; esac
     names_gh_pr "\"$v\"" && return 0
-    if bp_holds_pair "$v"; then could_by=pair; return 0; fi
+    # v is still spelled as the payload spells it (a quote behind a backslash, a backslash
+    # twice), so it is asked as a payload: asked bare it is read as a command, where those
+    # spellings cut no word.
+    if bp_holds_pair "{\"tool_input\":{\"command\":\"$v\"}}"; then could_by=pair; return 0; fi
   done
   [ "$found" -eq 0 ] && return 1
   case "$payload" in *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) return 0 ;; esac
@@ -237,7 +240,7 @@ not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull requ
 # (gh pr view is refused here too), never of an opening.
 not_told() {
   local holds="names gh and then pr"
-  [ "$could_by" = pair ] && holds="holds a pair of braces that can make gh and pr"
+  [ "$could_by" = pair ] && holds="holds a pair of braces or a word cut by a quote or a backslash that can make gh and pr"
   led_cases="RECORD NOT READ"; refuse "Refusing this command, which $holds: RECORD NOT READ: $1 It may open a pull request, and one is not opened unjudged. $WHY"; }
 # Every function of theirs it calls is checked, since a library of another version can load
 # without one, and an unknown command answers as if the command opened nothing.

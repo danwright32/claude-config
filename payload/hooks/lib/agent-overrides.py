@@ -854,6 +854,12 @@ def environment_prints(s, depth=0, unread=None):
     piped into a command that searches or counts it is not one, and neither is a wrapper's
     whose own output goes there. A wrapper deeper than the reader follows is added to unread
     where that is a list, since what it runs is in no description."""
+    # Read as the shells run it: the words reading takes a quote and a backslash out of a word
+    # and leaves a dollar quote (`$'env'`), which the reader's quoting_off writes plain. A reader
+    # without quoting_off, which a sync can leave beside this file for a while, writes none.
+    plain = getattr(sw, "quoting_off", None)
+    if callable(plain):
+        s = plain(s)
     bodies, parts, spans = [], [], []
     try:
         cut = sw.commands(s, "", heredocs=bodies, parts=parts, spans=spans)

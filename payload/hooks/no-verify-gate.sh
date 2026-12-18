@@ -198,11 +198,14 @@ fi
 # shell may spell so no word names it), and a config include (claude-config#2140). So is any of git's
 # environment settings, and a git directory named on the command (claude-config#2160). So is a
 # command holding a pair of braces, which can make any of those words with none of them in the
-# text (`git push --no-verif{y,y}`, claude-config#5178).
+# text (`git push --no-verif{y,y}`, claude-config#5178), and one holding a word cut by a quote or
+# a backslash, which the shells take out (`git c\ommit -n`, `git push --no-verif\y`,
+# claude-config#5179): lib/brace-pair.sh says which commands hold one.
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 case "$cmd" in
   *commit*|*no-verify*|*$HOOKS_KEY_ANY_CASE*|*HUSKY*|*LEFTHOOK*|*SIMPLE_GIT_HOOKS*|*config*|*CONFIG*|*-c*|*$INCLUDE_ANY_CASE*|\
   *GIT_*|*git-dir*|*'{'*,*'}'*) ;;
-  *) exit 0 ;;
+  *) bp_holds_pair "$cmd" command || exit 0 ;;
 esac
 
 found="$(printf '%s' "$cmd" | python3 "$HOOK_DIR/lib/agent-overrides.py" skips 2>&1)"; rc=$?
