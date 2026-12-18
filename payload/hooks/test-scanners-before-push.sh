@@ -13,6 +13,9 @@
 # anything other than a scanner that actually ran and actually failed, because a gate that fails
 # closed on a machine that cannot ask the question stops work for no reason (L42 cuts the other
 # way here: this protects a build, not a person).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -454,7 +457,7 @@ grep -qiE 'no scanner|found none|nothing to scan' <<< "$o3" \
 fire_stdout(){       # $1 = repo  $2 = the command  [$3 = env assignment]  -> sets FS_OUT and FS_RC
   local payload
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"
-  bounded_run "$FIRE_DEADLINE" env ${3:+"$3"} bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$payload"
+  bounded_run "$FIRE_DEADLINE" env -- ${3:+"$3"} bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$payload"
   FS_OUT="$BOUNDED_OUT"; FS_RC="$BOUNDED_RC"
 }
 fire_stdout "$R3" "git push"

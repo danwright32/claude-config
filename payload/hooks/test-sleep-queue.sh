@@ -5,6 +5,12 @@
 # reads fixtures (and is asserted to have been called, L143), and a `gh` first on PATH fails the
 # suite if anything calls it at all (L2). The claim race is real: several claimers are started at
 # once against one issue and exactly one may own it.
+#
+# This suite must not carry the line that lets a suite's run by itself past the merge gates
+# (export GIT_ALLOW_PROTOCOL=file as its first line of code, claude-config#4989): under it git
+# refuses ssh before it starts anything, and the hung fetch rows below need git to start their
+# stand in for ssh. So a run of this file alone is refused by those gates, and it is run through
+# the runner: bash payload/hooks/run-all-tests.sh payload/hooks
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

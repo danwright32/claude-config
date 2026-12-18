@@ -17,6 +17,10 @@
 # the plant exactly as it was and call no launchctl, saying so. Then the same paths run AS that
 # home's own config and must change it, so the plant is shown to be reachable before its staying
 # untouched is taken to mean anything (L1, L98).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"

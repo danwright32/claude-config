@@ -16,6 +16,9 @@
 #
 # The functions under test are taken out of the real files rather than restated,
 # so this cannot pass against a copy that has drifted.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -976,7 +979,7 @@ else check "#1017 reading an add leaves no shell-words bytecode beside it" ok; f
 # there afterwards was written by it.
 PYC2353="$RD/pyc2353"; mkdir -p "$PYC2353/snippets"
 cp -RL "$DIR/lib" "$PYC2353/lib" && find "$PYC2353/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
-pyc2353_run() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX "$@"; }
+pyc2353_run() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX -- "$@"; }
 # Only the runner's own bytecode counts: the probe below loads ai-review-placement.py itself.
 pyc2353_left() { find "$PYC2353/lib" -name 'ai-review-run*.pyc' -print | tr '\n' ' '; }
 # The probe loads the placement with bytecode off, then turns it back on, so what is measured is

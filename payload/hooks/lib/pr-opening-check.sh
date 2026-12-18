@@ -605,9 +605,11 @@ in_own_group_exit(){   # $1 = the file its exit is written to, then the command 
   in_own_group bash -c "$EXIT_SH" pr-opening-check-job "$@"
 }
 # What a job started through in_own_group_exit exited with: what its first process wrote down, or
-# where that wrote nothing (it was killed, or never ran), what the shell's wait gives. Where neither
-# holds it, job_rc is empty, job_unread says why, and it returns 1. The caller waits on the job
-# itself, by its own name for the pid, with what wait says going to <the file>.wait:
+# where that wrote nothing (it was killed, or never ran), what the shell's wait gives, so long as
+# that is a failure. A 0 from the wait alone is not read: once the shell has handed the job's
+# number to another of its background jobs, the wait answers for that one, so it may never pass a
+# job. Where neither holds it, job_rc is empty, job_unread says why, and it returns 1. The caller
+# waits on the job itself, by its own name for the pid, with what wait says going to <the file>.wait:
 #   wait "$pid" 2> "$file.wait"; job_exit $? "$file"
 job_rc=""; job_unread=""
 job_exit(){   # $1 = the exit the caller's wait gave, $2 = the file the job's exit was written to
@@ -616,6 +618,10 @@ job_exit(){   # $1 = the exit the caller's wait gave, $2 = the file the job's ex
   { read -r job_rc < "$2"; } 2>/dev/null || true
   case "$job_rc" in ''|*[!0-9]*) job_rc="" ;; *) return 0 ;; esac
   said="$(tr '\n' ' ' < "$2.wait" 2>/dev/null | cut -c1-300)"
+  if [ -z "$said" ] && [ "$w" = 0 ]; then
+    job_unread="nothing wrote down what it exited with, and the 0 the shell's wait gave is not taken as its exit (once the shell hands the number to another of its jobs, the wait answers for that one)"
+    return 1
+  fi
   if [ -z "$said" ]; then job_rc="$w"; return 0; fi
   job_unread="nothing wrote down what it exited with, and the shell's wait could not read it either (it returned $w and said: ${said% })"
   return 1
