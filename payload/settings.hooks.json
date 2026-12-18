@@ -240,6 +240,12 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/check-zsh-words.sh",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-screenshot-window.sh",
             "timeout": 10,
             "onFailure": "block"
@@ -772,6 +778,11 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/draft-edit-review-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/dated-corrections-notice.sh",
             "timeout": 5
           },
           {
