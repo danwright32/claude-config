@@ -873,7 +873,9 @@ def main(argv=None, env=None, find=find_load_window, say=print, execv=os.execv):
     parser.add_argument("--label", help="a name for this Mac in the readings, never its host name")
     parser.add_argument("--record", metavar="CHECKOUT",
                         help="write the reading into this checkout of the repository the skill is kept in, for a pull"
-                             " request. Never the installed copy under ~/.claude")
+                             " request, or, where the sync's change watcher could write over it, into a fresh clone"
+                             " of its origin, committed on a branch of its own. Never the installed copy under"
+                             " ~/.claude")
     parser.add_argument("--workers", type=int, default=workers,
                         help="busy loops of the load window (default and least: the cores, %d)" % workers)
     parser.add_argument("--spawners", type=int, default=spawners,
