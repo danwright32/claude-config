@@ -1998,7 +1998,24 @@ def remember_readings(mod):
             got = firsts[s] = plain_first(s)
         return got
 
+    # every_command(s, cwd) too, the reader's walk of a whole text into the commands it runs, wrappers'
+    # and fed shells' included: line() asks it of each text it judges, and a library that is sourced
+    # from 31 places is judged, and was walked, 31 times judging the review suite (claude-config#5387).
+    # A list of tuples of strings and numbers, so each caller gets a list of its own. One asking for
+    # the script files a command runs is read afresh, and so is a text the reader cannot read.
+    plain_every, everys = mod.every_command, {}
+
+    def every_command(s, cwd="", scripts=None, feed=True):
+        if scripts is not None:
+            return plain_every(s, cwd, scripts, feed)
+        key = (s, cwd, feed)
+        got = everys.get(key)
+        if got is None:
+            got = everys[key] = tuple(plain_every(s, cwd, None, feed))
+        return list(got)
+
     mod.commands, mod.command_rest, mod.cd_target, mod.first_word = commands, command_rest, cd_target, first_word
+    mod.every_command = every_command
 
 
 # The kept parses of large texts (lib/judgement-cache.py's Parses), set by main() only where the
@@ -2330,6 +2347,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.cwd_spans = {}
         self.struct_memo = {}  # {(a text, the directory it is read from): sh_struct of it}, for sh_struct_of
         self.redir_memo = {}  # {a command's text: its words and redirections}, for redirections
+        self.inserts_memo = {}  # {what py_inserts reads: the folders it adds, in order}
+        self.placed_memo = {}  # {a command's words: whether sh_placed works them out}
+        self.value_memo = {}  # {(a word, the directory it is read in, the script): its value and the names asked}, for sh_value
         # The files and directories an earlier command of this call writes (claude-config#2525), by
         # real path: {file: [(kind, the path or the text, its name for a refusal)]}, kind "file",
         # "text" or "unknown" (text that cannot be worked out, claude-config#2721), and {directory:
@@ -2701,7 +2721,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         Also keeps what this command prints, for a tee or cat the next command of a pipeline feeds
         (shell "last_out"), from the commands the line reads itself, not a wrapper's."""
         args, redirs, odd = self.redirections(text)
-        vals = [self.sh_value(a, d) for a in args]
+        # A word with nothing for sh_value to work out is its own value, which most words are: asked
+        # here, the call for it is not made for every word of every command (claude-config#5387).
+        vals = [self.sh_value(a, d) if SH_VALUE_SPECIAL.search(a) else a for a in args]
         name = os.path.basename(vals[0]) if vals and vals[0] is not None else None
         while name in ("builtin", "command") and len(vals) > 1 and not (args[1].startswith("-")):
             args, vals = args[1:], vals[1:]
@@ -2758,7 +2780,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             files.append((target, self.sh_value(target, d), fd in ("", "1", "&") or kind == ">&", kind == ">>"))
         # Of several redirections of the output, the shell writes it to the last; each earlier one
         # is only opened, emptied unless appended to (lessons review at 4949370: `> decoy > run.sh`).
-        last = max((k for k, f in enumerate(files) if f[2]), default=None)
+        last = max((k for k, f in enumerate(files) if f[2]), default=None) if files else None
         for k, (target, v, takes, append) in enumerate(files):
             if k == last:
                 if v is None and self.shell.get("on_disk"):
@@ -2866,8 +2888,34 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             raw = "'" + home.replace("'", "'\\''") + "'" + raw[1:]
         if not SH_VALUE_SPECIAL.search(raw):
             return raw
-        v, splits = self.sh_word(raw, self.sh_cwd(d), self.sh_source_var, self.shell["script"], False)
-        return None if splits else v
+        cwd, script = self.sh_cwd(d), self.shell["script"]
+        if "$(" in raw:
+            # A substitution is worked out from the disk and the directory as well, so it is read afresh.
+            v, splits = self.sh_word(raw, cwd, self.sh_source_var, script, False)
+            return None if splits else v
+        # Every other word's value is sh_word's reading of its text and of the variables it asks for,
+        # in the order it asks: kept with what each name was, and used again only where each still is.
+        # A text read again (a function body at each call, a file sourced from many places) asks the
+        # same of the same words (claude-config#5387).
+        key = (raw, cwd, script)
+        kept = self.value_memo.get(key)
+        if kept is not None:
+            value, asked = kept
+            for name, was in asked:
+                if self.sh_source_var(name) != was:
+                    break
+            else:
+                return value
+        asked = []
+
+        def var(name):
+            got = self.sh_source_var(name)
+            asked.append((name, got))
+            return got
+        v, splits = self.sh_word(raw, cwd, var, script, False)
+        value = None if splits else v
+        self.value_memo[key] = (value, tuple(asked))
+        return value
 
     @staticmethod
     def text_piece(text, label):
@@ -4067,13 +4115,45 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         value py_args can work out (claude-config#2449); a relative result is relative to the command's
         directory, as Python takes it. A change the gate cannot evaluate adds nothing, and an import
         only it would place is then placed nowhere and refused."""
+        # What the text adds depends on the text, its file, and the command's directory, arguments,
+        # environment and words as written, and whether the script is on disk: worked out once for
+        # each, since a script is judged again wherever it is sourced or its function called
+        # (claude-config#5387). Each folder is then added as the reading adds it, where it is not
+        # there already.
+        cmd = self.py_cmd
+        key = (text, cur, cmd["cwd"], tuple(cmd.get("argv") or ()), tuple(sorted((cmd.get("env") or {}).items())),
+               tuple(cmd.get("argv_raw") or ()), bool(self.shell.get("on_disk")))
+        try:
+            made = self.inserts_memo.get(key)
+        except TypeError:
+            key = made = None
+        if made is None:
+            made = self.py_inserts_read(text, cur)
+            if key is not None:
+                self.inserts_memo[key] = made
+        for side, p in made:
+            if p not in inserts[side]:
+                inserts[side].append(p)
+
+    def py_inserts_read(self, text, cur):
+        """py_inserts' reading of text: each folder it adds, as (0 for in front, 1 for behind, the
+        folder), in the order the reading adds them."""
+        out = []
         try:
             # The assignments and calls of text in the order they are written, found once for a text.
             nodes = py_read(text, "path changes", lambda: tuple(sorted(
                 (n for n in py_nodes(text) if isinstance(n, (ast.Assign, ast.Call))),
                 key=lambda n: (n.lineno, n.col_offset))))
+            # Whether any of them changes sys.path at all, found once for a text: most code does not,
+            # and then nothing it assigns matters.
+            changes = py_read(text, "changes sys.path", lambda: any(
+                isinstance(n, ast.Call) and (isinstance(n.func, ast.Attribute) and Judge.dotted(n.func.value) == "sys.path"
+                                             or Judge.dotted(n.func) in ("site.addsitedir", "addsitedir"))
+                for n in nodes))
         except (SyntaxError, ValueError):
-            return
+            return ()
+        if not changes:
+            return ()
         cwd = self.py_cmd["cwd"]
         known = {}  # NAME = <path expression> assignments, as far as each has been read
         for node in nodes:
@@ -4090,23 +4170,22 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             name = self.dotted(f)
             if isinstance(f, ast.Attribute) and self.dotted(f.value) == "sys.path":
                 if f.attr == "insert" and len(args) == 2:
-                    where, exprs = inserts[0], [args[1]]
+                    where, exprs = 0, [args[1]]
                 elif f.attr == "append" and args:
-                    where, exprs = inserts[1], [args[0]]
+                    where, exprs = 1, [args[0]]
                 elif f.attr == "extend" and args and isinstance(args[0], (ast.List, ast.Tuple)):
-                    where, exprs = inserts[1], list(args[0].elts)
+                    where, exprs = 1, list(args[0].elts)
                 else:
                     continue
             elif name in ("site.addsitedir", "addsitedir") and args:
-                where, exprs = inserts[1], [args[0]]
+                where, exprs = 1, [args[0]]
             else:
                 continue
             for e in exprs:
                 p = self.py_path_expr(e, cur, cwd, known)
                 if p:
                     p = os.path.normpath(p if os.path.isabs(p) else os.path.join(cwd, p))
-                    if p not in where:
-                        where.append(p)
+                    out.append((where, p))
                 elif self.shell.get("on_disk") and isinstance(e, ast.Subscript) and self.dotted(e.value) == "sys.argv" \
                         and isinstance(e.slice, ast.Constant) and type(e.slice.value) is int and e.slice.value > 0:
                     # sys.argv[n] the command hands as words py_args cannot work out: kept as written,
@@ -4114,8 +4193,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     # (raw_module, #2854). Every other import is placed as before.
                     raws = self.py_cmd.get("argv_raw") or ()
                     raw = raws[e.slice.value] if e.slice.value < len(raws) else None
-                    if raw and ("raw", raw) not in where:
-                        where.append(("raw", raw))
+                    if raw:
+                        out.append((where, ("raw", raw)))
+        return tuple(out)
 
     @staticmethod
     def dotted(node):
@@ -4784,7 +4864,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 for n in b:
                     setv(n, None, w)
             judged = rest if words and words[0] not in SH_SPECIAL and words[0] not in funcs else head
-            for n in [n for n in env if self.sh_binds(n, judged)]:
+            for n in [n for n in env if n in judged and self.sh_binds(n, judged)]:
                 setv(n, None, w)
             return None
 
@@ -6851,9 +6931,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # Every other command with a $ in it (echo, [, a suite's own check) is most of a script, and
         # working its words out would be the larger part of reading it. Asked of the first word
         # alone, before the rest is cut into words.
-        first = rest[:self.sh_word_end(rest, 0)]
-        name = os.path.basename(first.strip("'\""))
-        if not first or first in ("source", ".") or not (SH_EXPANDS_OR_SLASH.search(first) or judged_by_name(name)):
+        # Worked out once for each command's words, as it depends on them alone: a text is judged again
+        # wherever it is sourced or its function called (claude-config#5387).
+        read = self.placed_memo.get(rest)
+        if read is None:
+            first = rest[:self.sh_word_end(rest, 0)]
+            name = os.path.basename(first.strip("'\""))
+            read = self.placed_memo[rest] = bool(first) and first not in ("source", ".") and bool(
+                SH_EXPANDS_OR_SLASH.search(first) or judged_by_name(name))
+        if not read:
             return None
         toks = self.sh_tokens(rest)
         if not toks or toks[0][0] != "word":
@@ -8780,7 +8866,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 PHASES = ("load_reader", "Judge.line", "Judge.judge_written", "Judge.sh_walk", "Judge.note_writes",
           "Judge.script", "Judge.every_file", "Judge.acts", "Judge.py_acts", "Judge.shell_acts",
           "Judge.content", "Judge.sh_known", "Judge.sh_bound_in", "Judge.made_from", "Judge.curl_defaults",
-          "sw.commands", "py_parse", "py_marker_read")
+          "sw.commands", "sw.every_command", "sw._records", "sw._quoting_off_all", "py_parse", "py_marker_read")
 
 
 class PhaseTimes:
