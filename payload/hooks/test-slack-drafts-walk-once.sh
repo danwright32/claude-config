@@ -321,8 +321,9 @@ echo "slack drafts walk once: a kept walk of a text is used again only under the
 # remember_readings keeps every_command's walk of each text. The reader writes a word cut by quoting
 # plain outside as_typed() and leaves it as typed inside, so a walk kept outside is no answer inside:
 # each must equal a fresh reader's walk asked the same way.
-typed_rows="$(python3 - "$DIR/slack_drafts_only_gate.py" "$DIR/lib/shell-words.py" <<'PY'
+IFS= read -r -d '' typed_prog <<'PY' || true
 import importlib.util, sys
+sys.dont_write_bytecode = True
 def load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
@@ -342,7 +343,7 @@ print("ok" if outside == want_outside else "outside as_typed it gave %r" % [r[1]
 print("ok" if inside == want_inside else "inside as_typed it gave %r, kept from outside, where a fresh reader gives %r"
       % ([r[1] for r in inside], [r[1] for r in want_inside]))
 PY
-)"
+typed_rows="$(python3 -B -c "$typed_prog" "$DIR/slack_drafts_only_gate.py" "$DIR/lib/shell-words.py" < /dev/null)"
 { read -r typed_control; read -r typed_out; read -r typed_in; } <<< "$typed_rows"
 check "#5387 control: a fresh reader walks a word cut by quoting differently inside as_typed()" "${typed_control:-the probe printed nothing}"
 check "#5387 the kept walk outside as_typed() is a fresh reader's" "${typed_out:-the probe printed nothing}"
