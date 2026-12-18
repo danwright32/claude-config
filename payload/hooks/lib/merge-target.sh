@@ -2741,27 +2741,55 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 #
 # The line sets the variable only where the suite is what the shell starts with, so the pass is
 # given only to a plain run of the suite (mt__suite_run_plain): `bash` and the file's path, or the
-# path by itself, with no option to bash, no name set in front of it, nothing that runs it (env,
-# exec, a function, another script, a source), and beside it only commands of the harmless set and
-# the readers. A file read in first (BASH_ENV) or a function named export leaves the line setting
-# nothing.
+# path by itself where the file's first line is `#!/usr/bin/env bash` or `#!/bin/bash`, with no
+# option to bash, no name set in front of it, nothing that runs it (env, exec, a function, another
+# script, a source), and beside it only commands of the harmless set and the readers. A file read
+# in first (BASH_ENV), a function named export, or a first line that names another program or
+# hands bash something leaves the line setting nothing.
+#
+# It is given only to a file a search and the shell read alike (mt__suite_odd_bytes): one with no
+# NUL byte, which the shell drops from a name, and no carriage return, form feed or vertical tab,
+# which is white space to a search of the file and part of a word to the shell, so that a line
+# opening with one and a `#` is a comment to the search and a command to bash.
+#
+# It is given only to a file that names nothing which has git start a program in place of its own
+# (mt__suite_names_none, and the same over each command once its quotes are read): receive-pack,
+# upload-pack, --exec, a receivepack or uploadpack setting, an ssh program (core.sshCommand,
+# GIT_SSH), an ext:: address, or settings handed to git through its environment (GIT_CONFIG_COUNT,
+# _KEY_, _VALUE_, _PARAMETERS). With the line in force git still starts the program a push to a
+# folder names for the far side (measured on git 2.51.1). A whole line comment may name them.
+# GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM and a url.<base>.insteadOf setting are not held to this:
+# they say where git reads its settings and rewrite an address, and git holds the rewritten
+# address to the line (measured).
 #
 # And it is given only to a file whose commands, as the shared reader reads them, hold nothing that
 # could put the variable aside (mt__suite_keeps_line), wherever in the file it stands, in a
-# function, behind a wrapper or inside a `bash -c` written out:
+# function, behind a wrapper or inside a `bash -c` written out. A name the shell fills in is one
+# with a `$`, a backquote, a brace or a pattern character anywhere in it, and it is held to this
+# only where it could be the variable's: what is written of it before the first such character
+# opens GIT_ALLOW_PROTOCOL (so `"${n}_X"` and `GIT_AL$x`, and not `ROW_$i`).
 #
-#   a second command that names the variable once its quotes are read (`GIT_ALLOW_PROTO""COL`);
+#   a second line of the file, or a second command once its quotes are read, that names GIT_ALLOW;
 #   an `env` with an option other than `-u` and a plain name (so -i, a lone dash, -S), or with a
-#   word the shell fills in where its options stand; a double dash, or a NAME=value written out,
-#   ends the options, and what stands behind it is not held to this;
-#   a variable set to env or exec;
+#   word the shell fills in where its options stand, or handed a NAME=value whose name the shell
+#   fills in; a double dash, or a NAME=value, ends the options, and what stands behind it is not
+#   held to this;
+#   a variable set to env or exec, by `=`, by `+=` or as its default (`${E:=env}`);
 #   an `exec` with an option other than -a, or with a word the shell fills in behind it;
 #   an `unset` of a name the shell fills in;
 #   an export, declare, typeset, local or readonly of a name the shell fills in, with a value or
-#   taken out of the environment (-n, +x), and a declare -n whose value the shell fills in;
-#   a read or a printf -v into a name the shell fills in;
-#   a trap that holds one of those commands;
-#   a NUL byte, which the shell drops from a name as it reads the file.
+#   taken out of the environment (-n, +x); a declare, typeset or local of such a name with no
+#   value, where the command is its own (an array is not exported, and a local hides the variable
+#   from its function); and a declare -n whose value the shell fills in;
+#   a read, mapfile, readarray or getopts, where the command is its own, or a printf -v, into a
+#   name the shell fills in;
+#   a trap that holds one of those commands.
+#
+# The shared reader cuts a word at each blank outside quotes, inside a substitution, a sum or a
+# list too, so `local at=$(( $1 - 2 ))` reaches this as five words. Those inside words are passed
+# over as no names of the declaration only where the command's own text holds no quote, no
+# backslash, no `${` and no `#`: there every bracket in it is one the shell reads. Anywhere else
+# each word is taken as a name.
 #
 # For such a file two things this reading cannot read are left unjudged where they were refused:
 #
@@ -2788,6 +2816,7 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 #   from pieces rather than set to env or exec in one word;
 #   a name or a NAME=value the shell builds and hands on in a variable (`env -- "$pair" git ...`);
 #   what a file the suite sources, a script it writes and runs, or a program it runs does;
+#   a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`);
 #   an alias.
 #
 # None of these opens what the runner's unread run of the same file does not already open. A suite
@@ -2815,7 +2844,8 @@ mt__suite_file() {  # $1 = a script file, by its whole path
 # yes, no for a file that is no suite of the runner, and for a suite without the pass what it
 # lacks: line (git does not keep it on this machine), net (the same, and the file names an ssh
 # program for git), run (the command is no plain run of it, MT__PUSH_SUITE_RUN), or aside (its
-# commands could put the variable aside, what was found in MT__PUSH_SUITE_HOLDS).
+# file or its commands hold something the pass is not given with, what and why in
+# MT__PUSH_SUITE_HOLDS).
 MT__PUSH_SUITE_FILE=""; MT__PUSH_SUITE_IS=""; MT__PUSH_SUITE_RUN=""; MT__PUSH_SUITE_HOLDS=""
 mt__push_in_suite() {
   [ "$MT__PUSH_SCRIPT" = 1 ] || return 1
@@ -2826,8 +2856,8 @@ mt__push_in_suite() {
   esac
   MT__PUSH_SUITE_IS=no
   mt__suite_file "$MT__PUSH_SUITE_FILE" || return 1
-  if mt__suite_holds_nul "$MT__PUSH_SUITE_FILE"; then
-    MT__PUSH_SUITE_IS=aside; MT__PUSH_SUITE_HOLDS="a NUL byte, which the shell drops as it reads the file"
+  if mt__suite_odd_bytes "$MT__PUSH_SUITE_FILE"; then
+    MT__PUSH_SUITE_IS=aside; MT__PUSH_SUITE_HOLDS="a NUL, carriage return, form feed or vertical tab byte, which the shell does not read as a search of the file does"
     return 1
   fi
   if ! mt__suite_local_only "$MT__PUSH_SUITE_FILE"; then
@@ -2836,6 +2866,7 @@ mt__push_in_suite() {
     return 1
   fi
   if [ "$MT__PUSH_SUITE_RUN" != plain ]; then MT__PUSH_SUITE_IS=run; return 1; fi
+  if ! mt__suite_names_none "$MT__PUSH_SUITE_FILE"; then MT__PUSH_SUITE_IS=aside; return 1; fi
   if ! mt__suite_keeps_line "$MT__PUSH_WHOLE"; then MT__PUSH_SUITE_IS=aside; return 1; fi
   MT__PUSH_SUITE_IS=yes
   return 0
@@ -2846,8 +2877,10 @@ mt__push_in_suite() {
 # or has the pass. Only the words of the refusal change with it.
 MT__SUITE_LINE_SAYS='This file is a suite of the repository'"'"'s runner, and its run is not refused for this where its first line of code is export GIT_ALLOW_PROTOCOL=file, before any push, at top level, and no other line of the file names that variable: git then keeps every push of the suite on this machine.'
 MT__SUITE_NET_SAYS='This file is a suite of the repository'"'"'s runner that names an ssh program for git, and under the line that lets a suite'"'"'s run through (export GIT_ALLOW_PROTOCOL=file as its first line of code) git starts none, so a suite that needs one cannot carry that line.'
-MT__SUITE_RUN_SAYS='This file is a suite of the repository'"'"'s runner whose first line of code keeps its pushes on this machine, and its run is not refused for this where the command runs it plainly: bash and the file'"'"'s path, or the path alone, with no option to bash, nothing set or run in front of it, and beside it only commands that read or print.'
+MT__SUITE_RUN_SAYS='This file is a suite of the repository'"'"'s runner whose first line of code keeps its pushes on this machine, and its run is not refused for this where the command runs it plainly: bash and the file'"'"'s path, or the path alone where the file'"'"'s first line is #!/usr/bin/env bash or #!/bin/bash, with no option to bash, nothing set or run in front of it, and beside it only commands that read or print words written out (no $? and no other script).'
 MT__SUITE_ASIDE_SAYS='This file is a suite of the repository'"'"'s runner, and the line that keeps a suite'"'"'s pushes on this machine (export GIT_ALLOW_PROTOCOL=file as its first line of code) does not let its run through while the file holds '
+MT__SUITE_ASIDE_WHY=', which could put that variable aside'
+MT__SUITE_PROGRAM_WHY=', which can name a program for git to start in place of its own'
 MT__SUITE_SAYS=""
 mt__push_suite_says() {
   MT__SUITE_SAYS=""
@@ -2857,7 +2890,7 @@ mt__push_suite_says() {
     line) MT__SUITE_SAYS="$MT__SUITE_LINE_SAYS" ;;
     net) MT__SUITE_SAYS="$MT__SUITE_NET_SAYS" ;;
     run) MT__SUITE_SAYS="$MT__SUITE_RUN_SAYS" ;;
-    aside) MT__SUITE_SAYS="$MT__SUITE_ASIDE_SAYS$MT__PUSH_SUITE_HOLDS, which could put that variable aside." ;;
+    aside) MT__SUITE_SAYS="$MT__SUITE_ASIDE_SAYS$MT__PUSH_SUITE_HOLDS." ;;
     *) return 1 ;;
   esac
 }
@@ -2873,12 +2906,37 @@ mt__suite_local_only() {  # $1 = a suite file, by its whole path
   [ "$first" = 'export GIT_ALLOW_PROTOCOL=file' ]
 }
 
-# Does the file hold a NUL byte? The shell drops one as it reads a script, so a name split by one
-# is whole to the shell and to no search of the file.
-mt__suite_holds_nul() {  # $1 = a suite file, by its whole path
+# Does the file hold a byte the shell and a search of the file read differently? The shell drops
+# a NUL as it reads a script, so a name split by one is whole to the shell and to no search. A
+# carriage return, form feed or vertical tab is white space to a search and part of a word to the
+# shell, so a line that opens with one and a `#` is a comment to the search and a command to bash.
+mt__suite_odd_bytes() {  # $1 = a suite file, by its whole path
   local n
-  n="$(LC_ALL=C tr -cd '\000' < "$1" 2>/dev/null | wc -c)"
+  n="$(LC_ALL=C tr -cd '\000\013\014\015' < "$1" 2>/dev/null | wc -c)"
   [ "${n//[!0-9]/}" != 0 ]
+}
+
+# What has git start a program in place of its own, or hands it settings no gate reads, as a
+# search without regard to case finds it.
+MT__SUITE_PROGRAM_RE='receive-?pack|upload-?pack|--exec|sshcommand|git_ssh|ext::|git_config_(count|key|value|parameters)'
+
+# Does the file name the variable's first nine letters on its first line of code alone, and
+# outside its whole line comments nothing of MT__SUITE_PROGRAM_RE? 1 with what was found, and why
+# the pass is not given with it, in MT__PUSH_SUITE_HOLDS. This is the search of the file as it is
+# written, which reaches text no command holds (the body of a here document); the same is asked of
+# each command once its quotes are read (MT__SUITE_ASIDE_AWK).
+mt__suite_names_none() {  # $1 = a suite file, by its whole path
+  local word tab=$'\t'
+  MT__PUSH_SUITE_HOLDS=""
+  if [ "$(LC_ALL=C grep -a -c 'GIT_ALLOW' "$1" 2>/dev/null)" != 1 ]; then
+    MT__PUSH_SUITE_HOLDS="a second line that names GIT_ALLOW$MT__SUITE_ASIDE_WHY"
+    return 1
+  fi
+  word="$(LC_ALL=C grep -a -v -E "^[ $tab]*#" "$1" 2>/dev/null | LC_ALL=C grep -a -i -o -E "$MT__SUITE_PROGRAM_RE" 2>/dev/null)"
+  word="${word%%$'\n'*}"
+  [ -n "$word" ] || return 0
+  MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_PROGRAM_WHY"
+  return 1
 }
 
 # Does the file name an ssh program for git (GIT_SSH, GIT_SSH_COMMAND, core.sshCommand)? Under the
@@ -2887,86 +2945,135 @@ mt__suite_names_ssh() {  # $1 = a suite file, by its whole path
   LC_ALL=C grep -a -q -E 'GIT_SSH|sshCommand' "$1" 2>/dev/null
 }
 
-# What in a script's commands could put an exported variable aside (see A SUITE'S OWN RUN), read
-# from the shared reader's records: one record a command, 0x1e behind it, the place of its own
-# name and then its words with 0x1f between. Prints ok, or the first thing found.
+# What in a script's commands the pass is not given with (see A SUITE'S OWN RUN), read from the
+# shared reader's records: one record a command, 0x1e behind it, holding the place of its own
+# name, then 1 where its own text holds no quote, backslash, `${` or `#`, then its words, with
+# 0x1f between. Prints ok, or the first thing found and why.
 MT__SUITE_ASIDE_AWK='
-BEGIN { RS = "\036"; FS = "\037"; named = 0; found = "" }
+BEGIN {
+  RS = "\036"; FS = "\037"; named = 0; found = ""; V = "GIT_ALLOW_PROTOCOL"
+  ASIDE = ", which could put that variable aside"
+  PROGRAM = ", which can name a program for git to start in place of its own"
+}
 function plain(w) { return w ~ /^[A-Za-z_][A-Za-z0-9_]*$/ }
-function built(w) { return w ~ /^[$`]/ }
-function redir(w) { return w ~ /^[0-9]*[<>]/ || w ~ /^&>/ }
+# Does the shell fill in any part of a word, and could it make an option of it?
+function fills(w) { return w ~ /[$`{}*?\[]/ }
+function built(w) { return w ~ /^[$`{*?\[]/ }
+# Could a name the shell fills in be the variable: what is written of it opens the variable?
+function mayname(n,   p) {
+  if (!fills(n)) return 0
+  p = n; sub(/[$`{}*?\[].*$/, "", p)
+  return substr(V, 1, length(p)) == p
+}
+function redir(w) { return w ~ /^[0-9]*[<>]/ || w ~ /^&>/ || w ~ /^\{[A-Za-z_][A-Za-z0-9_]*\}[<>]/ }
+# The brackets a word of a declaration opens and closes: a substitution, a sum, a list.
+function span(w,   i, c, p, list) {
+  list = match(w, /^[A-Za-z_][A-Za-z0-9_]*\+?=\(/) ? RLENGTH : 0
+  p = ""
+  for (i = 1; i <= length(w); i++) {
+    c = substr(w, i, 1)
+    if (c == "`") tick = !tick
+    else if (c == "(") { if (depth > 0 || p == "$" || p == "<" || p == ">" || i == list) depth++ }
+    else if (c == ")") { if (depth > 0) depth-- }
+    p = c
+  }
+}
 found == "" {
-  at = $1 + 2
+  at = $1 + 3; sure = ($2 == 1)
   # A reading cut crudely keeps its quotes, and the shell reads the words without them.
   gsub(/["\047\\]/, "")
-  if (index($0, "GIT_ALLOW_PROTOCOL")) named++
-  for (k = 2; k <= NF && found == ""; k++) {
+  if (index($0, "GIT_ALLOW")) named++
+  if (match(tolower($0), /receive-?pack|upload-?pack|--exec|sshcommand|git_ssh|ext::|git_config_(count|key|value|parameters)/)) found = substr($0, RSTART, RLENGTH) PROGRAM
+  for (k = 3; k <= NF && found == ""; k++) {
     w = $k; b = w; sub(/^.*\//, "", b)
-    if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=\(?([^ ]*\/)?(env|exec)($|[ )])/) found = "a variable set to env or exec"
+    if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=\(?([^ ]*\/)?(env|exec)($|[ )])/ || w ~ /\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?[-=+]\(?([^ }]*\/)?(env|exec)($|[ )}])/) found = "a variable set to env or exec" ASIDE
     else if (b == "env") {
       seen = 0
       for (j = k + 1; j <= NF; j++) {
-        v = $j
-        if (v ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { seen = 1; continue }
-        if (seen) { if (built(v) && index(v, "=")) found = "an env handed a NAME=value whose name the shell fills in"; break }
+        v = $j; eq = index(v, "=")
+        if (eq > 1 && v !~ /^-/) {
+          if (mayname(substr(v, 1, eq - 1))) { found = "an env handed a NAME=value whose name the shell fills in" ASIDE; break }
+          seen = 1; continue
+        }
+        if (seen) break
         if (v == "--") { seen = 1; continue }
         if (v == "-u" && j < NF && plain($(j + 1))) { j++; continue }
-        if (v ~ /^-/) found = "an env with an option other than -u and a plain name"
-        else if (built(v)) found = "an env with a word the shell fills in where its options stand"
+        if (v ~ /^-/) found = "an env with an option other than -u and a plain name" ASIDE
+        else if (built(v)) found = "an env with a word the shell fills in where its options stand" ASIDE
         break
       }
     } else if (b == "exec") {
       j = k + 1
       while (j < NF && $j == "-a") j += 2
-      if (j <= NF && $j ~ /^-/) found = "an exec with an option other than -a"
-      else if (j <= NF && built($j)) found = "an exec with a word the shell fills in behind it"
+      if (j <= NF && $j ~ /^-/) found = "an exec with an option other than -a" ASIDE
+      else if (j <= NF && !redir($j) && built($j)) found = "an exec with a word the shell fills in behind it" ASIDE
     } else if (b == "unset") {
       for (j = k + 1; j <= NF; j++) {
         v = $j
         if (redir(v)) break
-        if (v ~ /[$`{}*?\[]/) { found = "an unset of a name the shell fills in"; break }
+        if (mayname(v)) { found = "an unset of a name the shell fills in" ASIDE; break }
       }
     } else if (b == "export" || b == "declare" || b == "typeset" || b == "local" || b == "readonly") {
-      minus = 0; ref = 0
+      minus = 0; ref = 0; depth = 0; tick = 0
+      bare = (k == at && b != "export" && b != "readonly")
       for (j = k + 1; j <= NF; j++) {
         v = $j
+        inside = (sure && (depth > 0 || tick))
+        if (sure) span(v)
+        if (inside) continue
         if (v ~ /^-/) { if (v ~ /n/) { if (b == "export") minus = 1; else ref = 1 } continue }
         if (v ~ /^\+/) { if (v ~ /x/) minus = 1; continue }
         if (redir(v)) break
         name = v; sub(/\+?=.*$/, "", name)
-        if (built(name) && (index(v, "=") || minus)) { found = (b == "export" ? "an " : "a ") b " of a name the shell fills in"; break }
-        if (ref && v ~ /=.*[$`]/) { found = "a " b " -n to a name the shell fills in"; break }
+        if (mayname(name) && (index(v, "=") || minus || bare)) { found = (b == "export" ? "an " : "a ") b " of a name the shell fills in" ASIDE; break }
+        if (ref && v ~ /=.*[$`]/) { found = "a " b " -n to a name the shell fills in" ASIDE; break }
       }
-    } else if (b == "read" && k == at) {
+    } else if ((b == "read" || b == "mapfile" || b == "readarray") && k == at) {
       for (j = k + 1; j <= NF; j++) {
         v = $j
         if (redir(v)) break
-        if (v ~ /^-/) { if (v ~ /[dinNptu]$/) j++; continue }
-        if (built(v)) { found = "a read into a name the shell fills in"; break }
+        if (v ~ /^-/) { if (b == "read" ? v ~ /[dinNptu]$/ : v ~ /[dnOsuCc]$/) j++; continue }
+        if (mayname(v)) { found = "a " b " into a name the shell fills in" ASIDE; break }
       }
+    } else if (b == "getopts" && k == at) {
+      if (k + 2 <= NF && mayname($(k + 2))) found = "a getopts into a name the shell fills in" ASIDE
     } else if (b == "printf") {
-      if (k + 1 < NF && $(k + 1) == "-v" && built($(k + 2))) found = "a printf -v into a name the shell fills in"
+      if (k + 1 < NF && $(k + 1) == "-v" && mayname($(k + 2))) found = "a printf -v into a name the shell fills in" ASIDE
+      else if (k < NF && $(k + 1) ~ /^-v./ && mayname(substr($(k + 1), 3))) found = "a printf -v into a name the shell fills in" ASIDE
     } else if (b == "trap") {
-      if (k < NF && $(k + 1) ~ /(^|[^A-Za-z0-9_])(unset|env|exec|export|declare|typeset)([^A-Za-z0-9_]|$)/) found = "a trap that holds an unset, env, exec, export, declare or typeset"
+      if (k < NF && $(k + 1) ~ /(^|[^A-Za-z0-9_])(unset|env|exec|export|declare|typeset)([^A-Za-z0-9_]|$)/) found = "a trap that holds an unset, env, exec, export, declare or typeset" ASIDE
     }
   }
 }
 END {
-  if (found == "" && named > 1) found = "a second command that names GIT_ALLOW_PROTOCOL once its quotes are read"
+  if (found == "" && named > 1) found = "a second command that names GIT_ALLOW once its quotes are read" ASIDE
   print (found == "" ? "ok" : found)
 }'
 
-# Do a suite's commands leave the variable its first line sets in force: nothing of the list in
-# A SUITE'S OWN RUN stands anywhere in them? 1 with what was found in MT__PUSH_SUITE_HOLDS, and 1
-# where nothing could read the commands or scan them. A reading cut crudely is scanned all the same.
+# The records of the reading just made, as MT__SUITE_ASIDE_AWK reads them.
+mt__suite_records() {
+  local i end sure
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    case "${PS__R_TEXT[$i]}" in *\'*|*\"*|*\\*|*'${'*|*'#'*) sure=0 ;; *) sure=1 ;; esac
+    printf '%s\037%s\037%s\036' "${PS__R_AT[$i]}" "$sure" "${PS__R_WORDS[$i]}"
+    i=$((i + 1))
+  done
+}
+
+# Do a suite's commands hold nothing of the list in A SUITE'S OWN RUN, anywhere in them? 1 with
+# what was found and why in MT__PUSH_SUITE_HOLDS, and 1 where nothing could read the commands or
+# scan them. A reading cut crudely is scanned all the same.
 mt__suite_keeps_line() {  # $1 = the suite's text
-  local rc i end out
+  local rc out records
   MT__PUSH_SUITE_HOLDS="commands nothing here could read"
   ps__read "$1"; rc=$?
   [ "$rc" -ne 1 ] || return 1
   set --
-  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
-  out="$(while [ "$i" -lt "$end" ]; do printf '%s\037%s\036' "${PS__R_AT[$i]}" "${PS__R_WORDS[$i]}"; i=$((i + 1)); done | LC_ALL=C awk "$MT__SUITE_ASIDE_AWK" 2>/dev/null)"
+  # The here string ends the records with a newline, which the program reads as a record of no
+  # words.
+  records="$(mt__suite_records)"
+  out="$(LC_ALL=C awk "$MT__SUITE_ASIDE_AWK" <<< "$records" 2>/dev/null)"
   case "$out" in
     ok) MT__PUSH_SUITE_HOLDS=""; return 0 ;;
     '') return 1 ;;
@@ -2977,11 +3084,12 @@ mt__suite_keeps_line() {  # $1 = the suite's text
 
 # Is a command a plain run of one script file: `bash` and the file's path, or the path by itself,
 # with no option to bash, no name set in front of it, nothing that runs it (env, exec, a function),
-# and beside it only commands of the harmless set and the readers (mt__push_harmless)? A file
-# sourced, run by sh, run inside a `bash -c`, or run by another script is none, and neither is a
-# run nothing could read.
+# and beside it only commands of the harmless set and the readers (mt__push_harmless)? The path by
+# itself is one only where the file's first line is `#!/usr/bin/env bash` or `#!/bin/bash`, whole:
+# that line says what runs the file, and with what set. A file sourced, run by sh, run inside a
+# `bash -c`, or run by another script is none, and neither is a run nothing could read.
 mt__suite_run_plain() {  # $1 = the command, $2 = the script file, by its whole path
-  local rc i end j=0 n ran=0 file="$2" w0 w1 p
+  local rc i end j=0 n ran=0 file="$2" w0 w1 p bang
   local -a texts=() wraps=() assigns=() ats=() words=() dirs=()
   ps__read "$1"; rc=$?
   [ "$rc" -eq 0 ] || return 1
@@ -3008,6 +3116,9 @@ mt__suite_run_plain() {  # $1 = the command, $2 = the script file, by its whole 
           bash*)
             [ "$w0" = bash ] || return 1
             case "${words[$j]}" in *$'\x1f'*) w1="${words[$j]#*$'\x1f'}"; w1="${w1%%$'\x1f'*}" ;; *) return 1 ;; esac ;;
+          *)
+            bang=""; IFS= read -r bang < "$file" 2>/dev/null || true
+            case "$bang" in '#!/usr/bin/env bash'|'#!/bin/bash') ;; *) return 1 ;; esac ;;
         esac
         case "$w1" in ''|-*) return 1 ;; esac
         p="$w1"

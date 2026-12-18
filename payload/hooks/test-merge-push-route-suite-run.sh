@@ -16,9 +16,12 @@
 # the one line LOCAL holds below, and it names that variable nowhere else. Under it git refuses a
 # push to an https, ssh or git address and still pushes to a folder. A suite without the line, or
 # with it anywhere but first, is read as any script is. So is one the command does not run plainly
-# (bash and its path, or the path alone), and one whose commands could put the variable aside (an
-# env that empties the environment, an exec -c, an unset of a name the shell fills in): the line
-# then sets nothing, or nothing that lasts.
+# (bash and its path, or the path alone where the file's first line names bash as the tracked
+# suites do), one whose commands could put the variable aside (an env that empties the
+# environment, an exec -c, an unset, export, declare, read or printf -v of a name the shell fills
+# in), one that names a program for git to start in place of its own (receive-pack, an ssh
+# program), and one that holds a byte the shell and a search of the file read differently: the
+# line then sets nothing, or nothing that lasts, or does not keep the push here.
 #
 # The forms below are the lines the refused suites push by, copied from them: each names the suite
 # it is from. The rows ask the reader itself, then every merge gate the hooks block registers, in
@@ -162,7 +165,16 @@ done
 nomerge "$SU" "bash payload/hooks/test-dashc-form.sh > $WORK/out.txt 2>&1" "a suite run with its output kept in a file"
 nomerge "$SU" 'bash payload/hooks/test-cd-form.sh 2>&1 | tail -5' "a suite run with its output piped into tail"
 nomerge "$WORK" 'cd su && bash payload/hooks/test-origin-form.sh' "a suite run after a cd into its checkout"
-nomerge "$SU" './payload/hooks/test-args-form.sh' "a suite run by its path"
+# Run by its path alone, the file's first line says what runs it: the pass is for bash, named as the
+# tracked suites name it.
+BANG='#!/usr/bin/env bash'
+banged() {  # $1 = the file, $2 = its first line, stdin = its text after that line
+  { printf '%s\n' "$2"; cat; } > "$1"; chmod +x "$1"
+}
+banged "$SU/payload/hooks/test-by-path.sh" "$BANG" < "$SU/payload/hooks/test-args-form.sh"
+nomerge "$SU" './payload/hooks/test-by-path.sh' "a suite run by its path, its first line naming bash through env,"
+banged "$SU/payload/hooks/test-by-path-bin.sh" '#!/bin/bash' < "$SU/payload/hooks/test-args-form.sh"
+nomerge "$SU" 'payload/hooks/test-by-path-bin.sh' "a suite run by its path, its first line naming /bin/bash,"
 # A git -C written out as a folder beneath a cd a variable names is beneath that variable too.
 kept_suite "$SU/payload/hooks/test-beneath.sh" <<'EOF'
 T="$(mktemp -d)"
@@ -466,39 +478,39 @@ kept_suite "$SU/payload/hooks/test-aside-none.sh" <<< "$FIX"
 nomerge "$SU" 'bash payload/hooks/test-aside-none.sh' "control: the fixture every suite below starts from, behind the line,"
 # The name the shell reads is not the name the file spells.
 aside_far quotes "unsets the variable, its name split by a pair of quotes," <<'EOF'
-unset GIT_ALLOW_PROTO""COL
+unset GIT_AL""LOW_PROTOCOL
 EOF
 aside_far continued "unsets the variable, its name split over a line's end," <<'EOF'
-unset GIT_ALLOW_\
-PROTOCOL
+unset GIT_AL\
+LOW_PROTOCOL
 EOF
 aside_far loop "unsets every GIT_ name in a loop" <<'EOF'
 for v in "${!GIT_@}"; do unset "$v"; done
 EOF
 aside_far unset-braces "unsets names a pair of braces builds" <<'EOF'
-unset GIT_ALLOW_{PROTOCOL,OTHER}
+unset GIT_AL{LOW_PROTOCOL,SO}
 EOF
 aside unexport "takes a name a command prints out of the environment" <<EOF
 ( export -n \$(compgen -e | grep ALLOW); $FAR )
 EOF
 aside_far declare "takes a built name out of the environment with declare" <<'EOF'
-n=GIT_ALLOW
-declare +x "${n}_PROTOCOL"
+n=GIT_AL
+declare +x "${n}LOW_PROTOCOL"
 EOF
 aside_far export-built "exports a built name with another value" <<'EOF'
-n=GIT_ALLOW
-export "${n}_PROTOCOL=file:https"
+n=GIT_AL
+export "${n}LOW_PROTOCOL=file:https"
 EOF
 aside_far read-built "reads another value into a built name" <<'EOF'
-n=GIT_ALLOW
-read -r "${n}_PROTOCOL" <<< file:https
+n=GIT_AL
+read -r "${n}LOW_PROTOCOL" <<< file:https
 EOF
 aside_far printf-built "prints another value into a built name" <<'EOF'
-n=GIT_ALLOW
-printf -v "${n}_PROTOCOL" '%s' file:https
+n=GIT_AL
+printf -v "${n}LOW_PROTOCOL" '%s' file:https
 EOF
 aside_far trap "unsets the variable in a trap" <<'EOF'
-trap 'unset GIT_ALLOW_PROTO""COL' DEBUG
+trap 'unset GIT_AL""LOW_PROTOCOL' DEBUG
 EOF
 # An emptied environment, anywhere in the file and however it reaches the push.
 aside exec "pushes under exec -c" <<'EOF'
@@ -519,8 +531,8 @@ aside sh-c "pushes inside an sh -c under env -i, behind a cd," <<'EOF'
 env -i PATH="$PATH" sh -c "cd $T/w && git push https://127.0.0.1:9/x.git main"
 EOF
 aside env-u "pushes under env -u of a built name" <<'EOF'
-n=GIT_ALLOW
-env -u "${n}_PROTOCOL" git -C "$T/w" push https://127.0.0.1:9/x.git main
+n=GIT_AL
+env -u "${n}LOW_PROTOCOL" git -C "$T/w" push https://127.0.0.1:9/x.git main
 EOF
 aside env-quoted "pushes under env -i with env in quotes" <<'EOF'
 "env" -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
@@ -544,13 +556,13 @@ under() { env "$@"; }
 under -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
 EOF
 aside env-pair "pushes under an env handed a built name and a value" <<'EOF'
-n=GIT_ALLOW
-env -- "${n}_PROTOCOL=file:https" git -C "$T/w" push https://127.0.0.1:9/x.git main
+n=GIT_AL
+env -- "${n}LOW_PROTOCOL=file:https" git -C "$T/w" push https://127.0.0.1:9/x.git main
 EOF
 kept_suite "$SU/payload/hooks/test-aside-args.sh" <<'EOF'
 git_q() { git -C "$1" "${@:2}" >/dev/null 2>&1; }
 clean() { env -i PATH="$PATH" "$@"; }
-unset GIT_ALLOW_PROTO""COL
+unset GIT_AL""LOW_PROTOCOL
 git_q "$R" push -q https://127.0.0.1:9/x.git main
 EOF
 kept_back "$SU" 'bash payload/hooks/test-aside-args.sh' "a suite with the line that pushes by the args form and unsets the variable by a split name"
@@ -560,7 +572,7 @@ env -i PATH="$PATH" bash -c 'git -C "$1" "${@:2}"' _ "$R" push -q https://127.0.
 EOF
 kept_back "$SU" 'bash payload/hooks/test-aside-args-bash-c.sh' "a suite with the line whose args form runs inside a bash -c under env -i"
 # A NUL byte in a name is dropped by the shell as it reads the file.
-{ printf '%s\n%s\n' "$LOCAL" "$FIX"; printf 'unset GIT_ALLOW_\0PROTOCOL\n%s\n' "$FAR"; } > "$SU/payload/hooks/test-aside-nul.sh"
+{ printf '%s\n%s\n' "$LOCAL" "$FIX"; printf 'unset GIT_AL\0LOW_PROTOCOL\n%s\n' "$FAR"; } > "$SU/payload/hooks/test-aside-nul.sh"
 kept_back "$SU" 'bash payload/hooks/test-aside-nul.sh' "a suite with the line that unsets the variable, a NUL byte inside its name,"
 # The refusal says what the file holds, where that alone is what stands between the suite and its run.
 sentence "$SU" 'bash payload/hooks/test-aside-helper.sh'
@@ -601,6 +613,204 @@ cmd='git -C "$T/w" status'
 eval "$cmd"
 EOF
 
+echo "merge-push-route-suite-run: a name the shell fills in part of (#4989)"
+
+# The refusal says what the file holds, so each row below hangs on its own rule.
+aside_for() {  # $1 = a name for the file, $2 = what the suite does, $3 = what the refusal says its file holds, stdin = its lines
+  aside "$1" "$2"
+  if holds "$MT_API_WHY" "$ASIDE_SAYS" && holds "$MT_API_WHY" "$3"; then pass
+  else fail "a suite with the line that $2 is not told its file holds $3: [$MT_API_WHY]"; fi
+}
+aside_far_for() {  # the same, with the push to the far address after its lines
+  local lines; lines="$(cat)"
+  aside_for "$1" "$2" "$3" <<< "$lines"$'\n'"$FAR"
+}
+# The part filled in can stand anywhere in the name.
+aside_far_for mid-export "exports a name whose end the shell fills in" 'an export of a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+export GIT_AL$x=file:https
+EOF
+aside_far_for mid-braces "exports names a pair of braces builds from their sixth letter on" 'an export of a name the shell fills in' <<'EOF'
+export GIT_AL{LOW_PROTOCOL,SO}=file:https
+EOF
+aside_far_for mid-unexport "takes a name whose end the shell fills in out of the environment" 'an export of a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+export -n GIT_AL$x
+EOF
+aside_far_for mid-declare "takes such a name out of the environment with declare" 'a declare of a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+declare +x GIT_AL$x
+EOF
+aside_far_for mid-typeset "takes such a name out of the environment with typeset" 'a typeset of a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+typeset +x "GIT_AL$x"
+EOF
+aside_far_for mid-read "reads another value into such a name" 'a read into a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+read -r GIT_AL$x <<< file:https
+EOF
+aside_far_for mid-printf "prints another value into such a name" 'a printf -v into a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+printf -v GIT_AL$x '%s' file:https
+EOF
+aside_far_for mid-printf-joined "prints another value into such a name, the name joined to -v," 'a printf -v into a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+printf -vGIT_AL$x '%s' file:https
+EOF
+aside_for mid-env "pushes under an env handed such a name and a value" 'an env handed a NAME=value whose name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+env GIT_AL$x=file:https git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+# A built name with no value: an array is not exported, and a local hides the variable from the
+# commands of its function.
+aside_far_for bare-array "declares a built name an array" 'a declare of a name the shell fills in' <<'EOF'
+n=GIT_AL
+declare -a "${n}LOW_PROTOCOL"
+EOF
+aside_for bare-local "pushes inside a function that declares a built name local" 'a local of a name the shell fills in' <<'EOF'
+n=GIT_AL
+far() { local "${n}LOW_PROTOCOL"; git -C "$T/w" push https://127.0.0.1:9/x.git main; }
+far
+EOF
+aside_for bare-local-behind "declares such a name local behind a sum the shell works out" 'a local of a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+far() { local at=$(( $(date +%s) - $1 )) GIT_AL$x; git -C $T/w push https://127.0.0.1:9/x.git main; }
+far 1
+EOF
+aside_far_for bare-fake-array "declares a built name an array behind a quoted word that opens no array" 'a declare of a name the shell fills in' <<'EOF'
+n=GIT_AL
+declare "A=(" -a "${n}LOW_PROTOCOL"
+EOF
+aside_for bare-fake-span "declares such a name local behind a bracket that closes nothing" 'a local of a name the shell fills in' <<'EOF'
+x=LOW_PROTOCOL
+far() { local a=$(echo ${y%(}) GIT_AL$x; git -C $T/w push https://127.0.0.1:9/x.git main; }
+far
+EOF
+aside_far_for fake-span "exports a built name behind a quoted word that opens no substitution" 'an export of a name the shell fills in' <<'EOF'
+n=GIT_AL
+export 'A=$(' "${n}LOW_PROTOCOL=file:https" ')'
+EOF
+aside_far_for mapfile "reads lines into a built name" 'a mapfile into a name the shell fills in' <<'EOF'
+n=GIT_AL
+mapfile -t "${n}LOW_PROTOCOL" < /dev/null
+EOF
+aside_far_for getopts "reads an option into a built name" 'a getopts into a name the shell fills in' <<'EOF'
+n=GIT_AL
+getopts a "${n}LOW_PROTOCOL" -a
+EOF
+# An env kept in a variable by another spelling.
+aside_for array-append "pushes under env -i appended to an array" 'a variable set to env or exec' <<'EOF'
+CMD=()
+CMD+=(env -i PATH="$PATH")
+"${CMD[@]}" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+aside_for default-env "pushes under env -i named by a variable's default" 'a variable set to env or exec' <<'EOF'
+: "${E:=env}"
+$E -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+# The variable's first nine letters on any line but the first.
+aside_far_for second-naming "exports a name that opens with the variable's first nine letters" 'a second line that names GIT_ALLOW' <<'EOF'
+P=PROTOCOL
+export GIT_ALLOW_$P=file:https
+EOF
+aside_far_for second-naming-comment "names those nine letters again in a comment" 'a second line that names GIT_ALLOW' <<'EOF'
+# GIT_ALLOW and what follows it is set on the first line.
+EOF
+aside_far_for second-naming-split "names those nine letters again, split by a pair of quotes," 'a second command that names GIT_ALLOW' <<'EOF'
+: GIT_AL""LOW_ANYTHING
+EOF
+# Settings handed to git through its environment, which no gate reads.
+aside_far_for settings-count "hands git settings in front of a command" 'GIT_CONFIG_COUNT' <<'EOF'
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c git -C "$T/w" status
+EOF
+aside_far_for settings-parameters "exports settings for git" 'GIT_CONFIG_PARAMETERS' <<'EOF'
+export GIT_CONFIG_PARAMETERS="'a.b=c'"
+EOF
+# control: names the shell fills in that cannot be the variable's, sums and lists it works out
+# inside a declaration, and the two names that say where git reads its settings.
+aside_ok names "fills in names that cannot be the variable's and says where git reads its settings" <<'EOF'
+i=1
+export "ROW_$i=1" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+count() { local at=$(( $(date +%s) - $1 )) r=$((($1 * 200 / $2 + 1) / 2)); local "row_$1"; read -r "ROW_$i" <<< x; printf -v "ROW_$i" '%s' y; }
+declare -a rows=( $(ls $T) )
+unset "ROW_$i" 'rows[0]'
+EOF
+
+echo "merge-push-route-suite-run: a word that names a program for git to start (#4989)"
+
+# With the line in force git still starts the program a push to a folder names in place of its
+# own, and that program can carry the push anywhere.
+PROG_SAYS='can name a program for git to start in place of its own'
+aside_for receive-pack "pushes to a folder with a program named for the far side" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --receive-pack="$T/stand-in" "$T/r.git" main
+EOF
+aside_for exec "pushes to a folder with a program named by --exec" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --exec="$T/stand-in" "$T/r.git" main
+EOF
+aside_for receivepack-setting "pushes to a remote whose settings name a program for the far side" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" remote add o "$T/r.git"
+git -C "$T/w" config remote.o.receivepack "$T/stand-in"
+git -C "$T/w" push o main
+EOF
+aside_for receivepack-c "pushes with such a setting handed to git by -c, in capitals," "$PROG_SAYS" <<'EOF'
+git -C "$T/w" remote add o "$T/r.git"
+git -C "$T/w" -c remote.o.RECEIVEPACK="$T/stand-in" push o main
+EOF
+aside_for receive-pack-split "pushes with that option split by a pair of quotes" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --receive""-pack="$T/stand-in" "$T/r.git" main
+EOF
+aside_for receive-pack-continued "pushes with that option split over a line's end" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --receive-\
+pack="$T/stand-in" "$T/r.git" main
+EOF
+aside_far_for receivepack-written "writes such a setting into a repository's settings file" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" remote add o "$T/r.git"
+cat >> "$T/w/.git/config" <<CONF
+[remote "o"]
+	receivepack = $T/stand-in
+CONF
+EOF
+aside_far_for upload-pack "fetches with a program named for the far side" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" fetch --upload-pack="$T/stand-in" "$T/r.git"
+EOF
+aside_far_for ssh-setting "names an ssh program in a repository's settings" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" config core.sshCommand "$T/stand-in"
+EOF
+aside_far_for ssh-exported "exports an ssh program for git" "$PROG_SAYS" <<'EOF'
+export GIT_SSH="$T/stand-in"
+EOF
+aside_for ext "pushes to an address that is a command" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push "ext::$T/stand-in %S" main
+EOF
+# control: an address sent to a folder through a rewrite, which git holds to the line (measured),
+# and a comment that names the program.
+aside_ok rewrite "sends an address to a folder through a rewrite, and names a program for git in a comment," <<'EOF'
+# receive-pack is the program git starts on the far side of a push.
+git -C "$T/w" config url."$T/r.git".insteadOf https://github.com/acme/widget.git
+git -C "$T/w" push -q https://github.com/acme/widget.git main
+EOF
+
+echo "merge-push-route-suite-run: a byte the shell and a search of the file read differently (#4989)"
+
+# A carriage return, form feed or vertical tab in front of a # is a comment to a search of the file
+# and a command to bash, so the line under it is not the first line of code bash runs.
+BYTE_SAYS='carriage return, form feed or vertical tab'
+odd_byte() {  # $1 = the file's name, $2 = what the suite does ; refused, and told of the byte
+  kept_back "$SU" "bash payload/hooks/$1" "a suite $2"
+  if holds "$MT_API_WHY" "$BYTE_SAYS"; then pass
+  else fail "a suite $2 is not told of the byte its file holds: [$MT_API_WHY]"; fi
+}
+printf '\r#; false && \\\n%s\n%s\n%s\n' "$LOCAL" "$FIX" "$FAR" > "$SU/payload/hooks/test-byte-cr.sh"
+odd_byte test-byte-cr.sh "whose line stands behind a command that opens with a carriage return and a #"
+printf '\f#; false && \\\n%s\n%s\n%s\n' "$LOCAL" "$FIX" "$FAR" > "$SU/payload/hooks/test-byte-ff.sh"
+odd_byte test-byte-ff.sh "whose line stands behind a command that opens with a form feed and a #"
+printf '\v#; : <<ZZ\n%s\nZZ\n%s\n%s\n' "$LOCAL" "$FIX" "$FAR" > "$SU/payload/hooks/test-byte-vt.sh"
+odd_byte test-byte-vt.sh "whose line is text handed to a command that opens with a vertical tab and a #"
+printf '\f#; keep() {\n%s\n}\n%s\n%s\n' "$LOCAL" "$FIX" "$FAR" > "$SU/payload/hooks/test-byte-function.sh"
+odd_byte test-byte-function.sh "whose line stands in a function opened behind a form feed and a #"
+printf '%s\n%s\nnote="one\rtwo"\n%s\n' "$LOCAL" "$FIX" "$FAR" > "$SU/payload/hooks/test-byte-inside.sh"
+odd_byte test-byte-inside.sh "with the line first and a carriage return inside a later word"
+
 echo "merge-push-route-suite-run: the command that runs the suite (#4989)"
 
 # The line is the suite's first only where the suite is what the shell starts with: a file read in
@@ -624,6 +834,29 @@ script "$SU/payload/hooks/runs-a-suite.sh" <<EOF
 BASH_ENV=/dev/null bash $SU/payload/hooks/test-dashc-form.sh
 EOF
 kept_back "$SU" 'bash payload/hooks/runs-a-suite.sh' "a suite run by a script the command runs"
+# Run by its path alone, the file's first line says what runs it and with what set.
+# The shared reader reads a file run by its path only where the first two words of that line name
+# a shell, so the rows are of lines it reads.
+banged "$SU/payload/hooks/test-bang-option.sh" '#!/bin/bash -i' < "$SU/payload/hooks/test-dashc-form.sh"
+kept_back "$SU" 'payload/hooks/test-bang-option.sh' "a suite run by its path whose first line hands bash an option"
+banged "$SU/payload/hooks/test-bang-env-option.sh" '#!/usr/bin/env bash --rcfile /tmp/elsewhere' < "$SU/payload/hooks/test-dashc-form.sh"
+kept_back "$SU" './payload/hooks/test-bang-env-option.sh' "a suite run by its path whose first line hands bash a file to read first"
+banged "$SU/payload/hooks/test-bang-sh.sh" '#!/bin/sh' < "$SU/payload/hooks/test-dashc-form.sh"
+kept_back "$SU" 'payload/hooks/test-bang-sh.sh' "a suite run by its path whose first line names sh"
+banged "$SU/payload/hooks/test-bang-space.sh" '#!/usr/bin/env  bash' < "$SU/payload/hooks/test-dashc-form.sh"
+kept_back "$SU" 'payload/hooks/test-bang-space.sh' "a suite run by its path whose first line is spelled another way"
+kept_back "$SU" './payload/hooks/test-dashc-form.sh' "a suite run by its path with no first line that names what runs it"
+sentence "$SU" 'payload/hooks/test-bang-option.sh'
+if holds "$SAID" "$RUN_SAYS" && holds "$SAID" "$BANG"; then pass
+else fail "a suite run by its path whose first line hands bash an option is not told which first line a run by path needs: [$SAID]"; fi
+nomerge "$SU" 'bash payload/hooks/test-bang-option.sh' "control: the same suite run by bash, which reads that first line as a comment,"
+# Refused, and a known limit: a word the shell fills in beside the run, and a second script.
+kept_back "$SU" 'bash payload/hooks/test-dashc-form.sh; echo "exit=$?"' "a suite run with its exit code echoed behind it"
+script "$SU/payload/hooks/holds-the-mac.sh" <<< 'echo free'
+kept_back "$SU" 'bash payload/hooks/holds-the-mac.sh && bash payload/hooks/test-dashc-form.sh' "a suite run behind another script"
+sentence "$SU" 'bash payload/hooks/test-dashc-form.sh; echo "exit=$?"'
+if holds "$SAID" "$RUN_SAYS" && holds "$SAID" 'no $?'; then pass
+else fail "a suite run with its exit code echoed behind it is not told that the echo is what keeps it back: [$SAID]"; fi
 # control: beside the run, commands that only read or print.
 nomerge "$SU" 'echo start; bash payload/hooks/test-dashc-form.sh; echo done' "control: a suite run between two echoes"
 nomerge "$SU" 'time bash payload/hooks/test-dashc-form.sh' "control: a suite run under time"
@@ -749,6 +982,18 @@ while IFS= read -r h; do
   out="$(gate_past_registry "$h" "$SU" 'BASH_ENV=/dev/null bash payload/hooks/test-dashc-form.sh')"
   if refused "$out" && holds "$out" "$UNPLACED"; then pass
   else fail "$h did not refuse a suite run with BASH_ENV set in front of it: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-aside-mid-export.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite with the line that exports a name whose end the shell fills in: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-aside-receive-pack.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite with the line whose push names a program for the far side: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/test-byte-cr.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite whose line stands behind a carriage return and a #: $out"; fi
+  out="$(gate_past_registry "$h" "$SU" 'payload/hooks/test-bang-option.sh')"
+  if refused "$out" && holds "$out" "$UNPLACED"; then pass
+  else fail "$h did not refuse a suite run by its path whose first line hands bash an option: $out"; fi
   out="$(gate_past_registry "$h" "$SU" 'bash payload/hooks/dashc-form.sh')"
   if refused "$out" && holds "$out" "$UNPLACED"; then pass
   else fail "$h did not refuse a script that is no suite and pushes in a folder a variable names: $out"; fi

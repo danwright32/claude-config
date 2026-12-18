@@ -4463,21 +4463,45 @@ same). The same is asked of the whole file, since the push need not be the comma
 the line (a function that runs its arguments under `env -i`, an `env -i bash -c '...'`, an
 `exec -c`, a loop that unsets every `GIT_` name). The file's commands are read by the shared
 reader, quotes removed, wherever they stand (a function, a wrapper, a `bash -c` written out), and
-the suite has no pass where they hold: a second command that names the variable once its quotes
-are read (`unset GIT_ALLOW_PROTO""COL`); an `env` with an option other than `-u` and a plain name
+the suite has no pass where they hold: a second line of the file, or a second command once its
+quotes are read, that names `GIT_ALLOW` (`unset GIT_AL""LOW_PROTOCOL`, `export GIT_ALLOW_$P=x`);
+an `env` with an option other than `-u` and a plain name
 (`-i`, a lone dash, `-S`, `-u "$name"`), or with a word the shell fills in where its options stand
-(`env "$@" A=1 cmd`; a double dash or a `NAME=value` written out ends the options, so
-`env -- "$@" A=1 cmd` is read); a variable set to `env` or `exec`; an `exec` with an option other
-than `-a`, or with a word the shell fills in behind it; an `unset` of a name the shell fills in;
-an `export`, `declare`, `typeset`, `local` or `readonly` of such a name, with a value or under
-`-n` or `+x`; a `read` or a `printf -v` into such a name; a trap that holds one of those commands;
-or a NUL byte, which the shell drops from a name as it reads the file. The line also sets the
-variable only where the suite is what the shell starts with (measured: `BASH_ENV=<file> bash
-<suite>` and a function named `export` in front of a sourced suite leave it setting nothing), so
-the pass is given only to a plain run: `bash` and the file's path, or the path alone, with no
+(`env "$@" A=1 cmd`; a double dash or a `NAME=value` ends the options, so
+`env -- "$@" A=1 cmd` is read), or handed a `NAME=value` whose name the shell fills in; a variable
+set to `env` or `exec`, by `=`, by `+=` or as its default (`${E:=env}`); an `exec` with an option
+other than `-a`, or with a word the shell fills in behind it; an `unset` of a name the shell fills
+in; an `export`, `declare`, `typeset`, `local` or `readonly` of such a name, with a value or under
+`-n` or `+x`; a `declare`, `typeset` or `local` of such a name with no value, where the command is
+its own (an array is not exported, and a local hides the variable from its function); a `read`,
+`mapfile`, `readarray` or `getopts`, where the command is its own, or a `printf -v`, into such a
+name; or a trap that holds one of those commands. A name the shell fills in has a `$`, a
+backquote, a brace or a pattern character anywhere in it, and it is held to this only where it
+could be the variable's: what is written of it before the first such character opens
+`GIT_ALLOW_PROTOCOL` (`"${n}_X"` and `GIT_AL$x` are held to it, `ROW_$i` is not). The shared reader
+cuts a word at each blank inside a substitution, a sum or a list too, and those words are passed
+over as no names of a declaration only where the command's text holds no quote, backslash, `${`
+or `#`, so `local a=( "$x" )` and `local d=$(dirname "$1")` are refused with the pass, and
+`local at=$(( $1 - 2 ))` is not. Three more things take the pass from the file whole. A NUL byte,
+which the shell drops from a name, and a carriage return, form feed or vertical tab, which is
+white space to a search of the file and part of a word to the shell (a line that opens with one
+and a `#` is a comment to the search and a command to bash). A word, outside a whole line comment,
+that names a program for git to start in place of its own: `receive-pack`, `upload-pack`,
+`--exec`, a `receivepack` or `uploadpack` setting, `core.sshCommand`, `GIT_SSH`, an `ext::`
+address, or settings handed to git through its environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
+`GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`); measured, git with the line in force still starts
+the program a push to a folder names for the far side. `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`
+and a `url.<base>.insteadOf` setting are not held to this (measured: git holds the rewritten
+address to the line), and six and four of the suites that carry the line use them. The line also
+sets the variable only where the suite is what the shell starts with (measured:
+`BASH_ENV=<file> bash <suite>` and a function named `export` in front of a sourced suite leave it
+setting nothing), so the pass is given only to a plain run: `bash` and the file's path, or the
+path alone where the file's first line is exactly `#!/usr/bin/env bash` or `#!/bin/bash`, with no
 option to bash, no name set in front, nothing that runs it (`env`, `sh`, a `source`, a `bash -c`,
 another script), and beside it only commands of the harmless set and the readers (`cd`, `echo`, a
-pipe into `tail`). A suite without the line, with the line anywhere but first (after a command, in a function
+pipe into `tail`), each word of them written out. So `bash <suite>; echo "exit=$?"` and
+`bash <other script> && bash <suite>` are refused: run the suite as a command of its own, which
+reports its exit code. A suite without the line, with the line anywhere but first (after a command, in a function
 or a condition), with the variable spelled another way (`GIT_ALLOW_PROTOCOL=file:https`, quoted,
 assigned and exported apart, indented, with a comment behind it) or named a second time (set
 again, unset, or in a comment) is read as any script is. So is a suite with the line whose push
@@ -4487,7 +4511,9 @@ Counted on 2026-12-17 over the 600 tracked suites, each
 handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
 (141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
 folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
-the line as its first line of code, and 602 of the 603 suites tracked now pass the gate. Five of
+the line as its first line of code, and 605 of the 606 suites tracked on 2026-12-18 pass the
+gate. All 39 open with `#!/usr/bin/env bash`, and none holds one of the four bytes, a second
+naming of `GIT_ALLOW`, or a program word outside a comment. Five of
 the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
 and now write a double dash in front of them, so their options can be read. The one left
 out is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
@@ -4507,9 +4533,13 @@ Not read: the list of what puts the variable aside is of commands written out, a
 Text the shell builds as it runs is not read, so these can still put the variable aside and push
 anywhere: an `eval` whose text the shell builds (suites that use `eval` keep the pass, Dan's
 decision of 2026-12-17 on claude-config#4989; an `eval` whose text is written out is read as any
-command is); a command whose own name the shell fills in from pieces (`"$@"`, `"$tool" -i`); a
+command is); a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`); a command whose own
+name the shell fills in from pieces (`"$@"`, `"$tool" -i`); a
 name or a `NAME=value` the shell builds and hands on in a variable; what a file the suite
-sources, a script it writes and runs, or a program it runs does; an alias. None of these opens
+sources, a script it writes and runs, or a program it runs does; an alias. A file run by its path
+whose first line names no shell in its first two words (`#!/usr/bin/env -S NAME=value bash`) is
+read by no gate at all, suite or not, as before: that is the shared reader's, and no tracked
+suite opens so. None of these opens
 what the runner's unread run of the same file does not already open. A suite with the line in
 force that pushes behind a folder one of its own variables names, or through
 a function handed the word push, can reach a repository on this machine, a real checkout
