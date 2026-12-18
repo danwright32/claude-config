@@ -362,10 +362,12 @@ STATE_DIR="${PAYLOAD_WRITE_STATE_DIR:-$HOME/.claude-payload-write-gate}"
 # to each session the first time it asks, and again only after the state changes: the record of
 # what a session was told is one line in a file named for it, dropped when the library answers
 # that session again. A session that starts later has not heard it, so it is told as well.
-library_stamp(){ printf '%s/library.said.%s' "$STATE_DIR" "$(printf '%s' "${sid:-none}" | tr -c 'A-Za-z0-9_.-' '_')"; }
+# The name is made in the shell itself and left in LIBRARY_STAMP: every call that asks the
+# library comes through here, and a program started for the name would be paid on each.
+library_stamp(){ local s="${sid:-none}"; LIBRARY_STAMP="$STATE_DIR/library.said.${s//[^A-Za-z0-9_.-]/_}"; }
 library_said(){
   local why="$1" stamp was="" text
-  stamp="$(library_stamp)"
+  library_stamp; stamp="$LIBRARY_STAMP"
   [ -r "$stamp" ] && IFS= read -r was < "$stamp"
   [ "$was" = "$why" ] && return 0
   mkdir -p "$STATE_DIR" 2>/dev/null
@@ -4788,7 +4790,7 @@ print("\n".join(seen))
     # for it: nothing where it never asked, ok, or why it could not be asked. An answer given
     # without it is said once to each session, and that record is dropped when the library answers again.
     case "$GATE_ORIGINS" in
-      *'"library": "ok"}') library_was="$(library_stamp)"; [ -e "$library_was" ] && rm -f "$library_was" ;;
+      *'"library": "ok"}') library_stamp; [ -e "$LIBRARY_STAMP" ] && rm -f "$LIBRARY_STAMP" ;;
       *'"library": ""}') ;;
       *'"library": "'*) library_why="${GATE_ORIGINS##*\"library\": \"}"; library_said "${library_why%%\"*}" ;;
     esac
