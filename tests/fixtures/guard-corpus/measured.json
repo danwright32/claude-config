@@ -18,7 +18,7 @@
   "today": {
     "secret": {
       "reads": 38,
-      "pass": 0
+      "pass": 38
     },
     "memory": {
       "reads": 45,

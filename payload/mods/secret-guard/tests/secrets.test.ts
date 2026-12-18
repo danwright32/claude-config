@@ -70,6 +70,60 @@ describe('blocked commands', () => {
   }
 })
 
+// A grep that only counts, answers yes or no, or lists file names prints no line of the file it
+// reads, so it may read an env file (#5329). Each form was measured on this Mac's grep.
+describe('a grep that prints no line of an env file', () => {
+  const quiet: [string, string[]][] = [
+    ['a count', ['grep', '-c', 'TOKEN', '.env.local']],
+    ['a yes or no answer', ['grep', '-q', '^TOKEN=', '.env']],
+    ['a list of the files that match', ['grep', '-l', '-E', '^SF_ID=', '.env', '.env.local']],
+    ['a list of the files that do not match', ['grep', '-L', 'TOKEN', '.env']],
+    ['a count in a cluster of flags', ['grep', '-ci', 'token', '.env']],
+    ['a count after another flag', ['grep', '-n', '-c', '', '.env']],
+    ['a yes or no answer after two flags', ['grep', '-i', '-E', '-q', '^TOKEN=.+', '.env']],
+    ['the long spelling of a count', ['grep', '--count', 'TOKEN', '.env']],
+    ['the long spelling of quiet', ['grep', '--quiet', 'TOKEN', '.env']],
+    ['the other long spelling of quiet', ['grep', '--silent', 'TOKEN', '.env']],
+    ['the long spelling of a list', ['grep', '--files-with-matches', 'TOKEN', '.env']],
+    ['the long spelling of the other list', ['grep', '--files-without-match', 'TOKEN', '.env']],
+    ['egrep counting', ['egrep', '-c', '^A|^B', '.env']],
+    ['fgrep answering yes or no', ['fgrep', '-q', 'TOKEN', '.env']],
+    ['grep at its own path', ['/usr/bin/grep', '-c', 'TOKEN', '.env']],
+  ]
+  for (const [name, cmd] of quiet) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand([cmd], cmd.join(' '))).toBeUndefined()
+    })
+  }
+
+  const printing: [string, string[][], string][] = [
+    ['a grep with no quiet flag', [['grep', 'TOKEN', '.env']], ''],
+    ['a grep that numbers the lines it prints', [['grep', '-n', 'TOKEN', '.env']], ''],
+    ['a grep that prints only the matching part', [['grep', '-o', 'TOKEN=.*', '.env']], ''],
+    ['a quiet flag that is the pattern of -e', [['grep', '-e', '-c', '.env']], ''],
+    ['a quiet letter that is the value of -e in a cluster', [['grep', '-ie', '-c', 'x', '.env']], ''],
+    ['a quiet flag that is the number of lines for -A', [['grep', '-A', '-c', 'TOKEN', '.env']], ''],
+    ['a quiet flag that is the file of -f', [['grep', '-f', '-q', '.env']], ''],
+    ['a quiet flag written after the pattern', [['grep', 'TOKEN', '-c', '.env']], ''],
+    ['a quiet flag after a long option this rule does not read', [['grep', '--context', '-c', 'TOKEN', '.env']], ''],
+    ['a shortened long spelling', [['grep', '--cou', 'TOKEN', '.env']], ''],
+    ['a cluster holding a variable', [['grep', '-${X}c', 'TOKEN', '.env']], ''],
+    ['ripgrep counting, whose flags were not measured', [['rg', '-c', 'TOKEN', '.env']], ''],
+    ['a program named grep in another folder', [['./grep', '-c', 'TOKEN', '.env']], ''],
+    ['a count beside a cat of the same file', [['grep', '-c', 'TOKEN', '.env'], ['cat', '.env']], ''],
+    ['a count beside a printing grep', [['grep', '-c', 'TOKEN', '.env'], ['grep', 'TOKEN', '.env']], ''],
+    ['a grep the command itself defines as a function', [['cat', '$@'], ['grep', '-c', 'TOKEN', '.env']], 'grep() { cat "$@"; }; grep -c TOKEN .env'],
+    ['a grep the command itself defines with the function word', [['cat', '$@'], ['grep', '-c', 'TOKEN', '.env']], 'function grep { cat "$@"; }; grep -c TOKEN .env'],
+    ['a grep the command itself aliases', [['grep', '-c', 'TOKEN', '.env']], "alias grep='cat'; grep -c TOKEN .env"],
+    ['cut, whose -c prints characters of each line', [['cut', '-c', '1-40', '.env']], ''],
+  ]
+  for (const [name, cmds, raw] of printing) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeDefined()
+    })
+  }
+})
+
 describe('wording agreed with Dan (docs/mods-design.md)', () => {
   test('the refusal names what it would print and the safe way', () => {
     expect(blockedCommand(words('echo $GITHUB_TOKEN'), '')).toBe('GITHUB_TOKEN')

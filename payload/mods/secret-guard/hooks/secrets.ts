@@ -145,6 +145,32 @@ const fileArgs = (head: string, args: string[]): string[] => {
   return PROGRAM_FIRST.has(head) && !args.some(a => PROGRAM_FLAGS.has(a)) ? plain.slice(1) : plain
 }
 
+// A grep that only counts, answers with its exit code or lists file names prints no line of the
+// file it reads, so it may read an env file (#5329). It is read the narrow way wherever a reading
+// could be wrong, and a grep this does not recognize is refused as before:
+//   - only grep, egrep and fgrep by their bare names or at /usr/bin, never ripgrep or a program of
+//     that name somewhere else, and never a grep the command itself defines or aliases;
+//   - only a flag among the options before the pattern, and the reading stops at the first option
+//     that takes a value, whose value could be the very letters looked for (`-e -c`, `-ec`);
+//   - only the whole long spelling, and only a cluster of plain letters and digits.
+const QUIET_GREP = new Set(['grep', 'egrep', 'fgrep', '/usr/bin/grep', '/usr/bin/egrep', '/usr/bin/fgrep'])
+const QUIET_LONG = new Set(['--count', '--quiet', '--silent', '--files-with-matches', '--files-without-match'])
+const QUIET_LETTERS = 'cqlL'
+const GREP_VALUE_LETTERS = 'ABCDdefm'
+const GREP_REDEFINED = /(?:^|[\s;&|(){}])(?:function\s+[ef]?grep\b|[ef]?grep\s*\(\s*\)|alias\s+(?:-\S+\s+)*["']?[ef]?grep=)/
+const printsNoLine = (first: string, args: string[], raw: string): boolean => {
+  if (!QUIET_GREP.has(first) || GREP_REDEFINED.test(raw)) return false
+  for (const arg of args) {
+    if (QUIET_LONG.has(arg)) return true
+    if (!/^-[A-Za-z0-9]+$/.test(arg)) return false
+    for (const letter of arg.slice(1)) {
+      if (QUIET_LETTERS.includes(letter)) return true
+      if (GREP_VALUE_LETTERS.includes(letter)) return false
+    }
+  }
+  return false
+}
+
 const secretVarIn = (word: string): string | undefined => {
   for (const m of word.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g)) {
     const name = m[1] ?? ''
@@ -163,7 +189,7 @@ export const blockedCommand = (cmds: string[][], raw: string): string | undefine
     const [first, ...args] = words
     if (first === undefined) continue
     const head = first.split('/').pop() ?? first
-    if (READERS.has(head)) {
+    if (READERS.has(head) && !printsNoLine(first, args, raw)) {
       const file = fileArgs(head, args).find(isEnvFile)
       if (file) return `the secrets in ${file}`
     }
