@@ -1982,7 +1982,10 @@ class ScreenshotsSectionTests(unittest.TestCase):
     def test_the_section_is_written_from_the_runs_own_records_and_no_receipt_beside_a_run_is_read(self):
         def read(*args, **kwargs):
             raise AssertionError("the receipt beside a run was read to write the section")
-        with mock.patch.object(v, "load_receipt", side_effect=read):
+        # Neither loader of verification.py: the runner hands over the records it read itself, having
+        # compared each receipt with its record while it held the record to write.
+        with mock.patch.object(v, "load_receipt", side_effect=read), \
+                mock.patch.object(v, "load_record", side_effect=read):
             code, out, err = self.run_it()
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(json.loads(out)["head_sha"], self.ts.HEAD)
