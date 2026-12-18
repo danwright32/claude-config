@@ -265,9 +265,13 @@ class BothEnds(Base):
         self.areas("%s %s ok" % (sys.executable, self.stub))
         with open(os.path.join(rdir, "areas.json")) as f:
             areas = v.parse_areas(f.read())
-        with open(os.path.join(rdir, "receipt.json"), "w") as f:
-            json.dump({"schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(),
-                       "head_sha": "1" * 40, "areas": ["invoices"]}, f)
+        import egress
+        # The run's own record and the copy its runner leaves beside it: shoot goes by the first.
+        os.makedirs(egress.kept_folder(rdir))
+        for folder in (egress.kept_folder(rdir), rdir):
+            with open(os.path.join(folder, "receipt.json"), "w") as f:
+                json.dump({"schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(),
+                           "head_sha": "1" * 40, "areas": ["invoices"]}, f)
         env = dict(self.env, VERIFICATION_RECEIPT_DIR=rdir, VERIFICATION_WORKTREE=self.wt)
 
         class Exit:
