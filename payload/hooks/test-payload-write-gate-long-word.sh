@@ -215,7 +215,7 @@ done < "$FIX/growth.tsv"
 echo "payload write gate: lib/call-reading.py splits an end word with the reader the gate hands it"
 WIRED="$FIX/wired-hooks"
 mkdir -p "$WIRED"
-cp "$HOOK" "$WIRED/" && cp -R "$DIR/lib" "$WIRED/lib" && cat >> "$WIRED/lib/call-reading.py" <<'PY'
+cp "$HOOK" "$WIRED/" && cp -RL "$DIR/lib" "$WIRED/lib" && cat >> "$WIRED/lib/call-reading.py" <<'PY'
 
 
 _recorded_unquoted = unquoted
