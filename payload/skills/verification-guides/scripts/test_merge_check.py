@@ -154,6 +154,7 @@ class Fixture:
         rec.update(over)
         rdir = os.path.join(self.home, "receipts", rid)
         write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
+        os.makedirs(os.path.join(self.home, "kept", rid), exist_ok=True)  # the run's own folder, as start makes it
         if drives is not None:
             write(os.path.join(rdir, "drives.jsonl"), "".join(json.dumps(d) + "\n" for d in drives))
         return rdir

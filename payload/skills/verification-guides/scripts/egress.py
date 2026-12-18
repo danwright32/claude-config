@@ -742,23 +742,52 @@ def receipt_folder(rdir):
         raise OSError(e.errno, "the receipt folder is not a folder (%s)" % e.strerror, rdir)
 
 
-def in_shown(rdir, name, flags, mode=0o600):
+def a_file(fd, name):
+    """The descriptor `fd`, when what it opened is a file. Closes it and raises OSError when not."""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "what is under this name is not a file", name)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def alone(rdir, name, flags, mode=0o600):
     """Open the file of that name in the receipt folder and return the descriptor. Serve can leave
     a symlink or a pipe under the name, so it is opened as neither and never waited on: raises
     OSError for anything there but a file."""
-    shown(rdir, name)
     folder = receipt_folder(rdir)
     try:
         fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, mode, dir_fd=folder)
     finally:
         os.close(folder)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(errno.EINVAL, "what is under this name in the receipt folder is not a file", name)
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
+    return a_file(fd, name)
+
+
+def in_shown(rdir, name, flags, mode=0o600):
+    """Open something the harness leaves in the receipt folder, as a file alone (alone), and return
+    the descriptor."""
+    shown(rdir, name)
+    return alone(rdir, name, flags, mode)
+
+
+def read_left(rdir, name):
+    """All of a file a drive call left in the receipt folder under a name of its own, such as a
+    picture. To be passed on and for nothing else: the served app wrote it. Opened as a file
+    alone (alone): raises OSError when no file of that name is there, and ValueError for a name
+    that is a path, which would be followed through whatever folders it names."""
+    if os.path.basename(name) != name or name in ("", ".", ".."):
+        raise ValueError("%r is a path, not the name of a file in a receipt folder" % (name,))
+    with os.fdopen(alone(rdir, name, os.O_RDONLY), "rb") as f:
+        return f.read()
+
+
+def in_kept(rdir, name, flags, mode=0o600):
+    """Open the file of that name in what the run keeps for itself and return the descriptor: as a
+    file alone, never through a symlink and never waited on. Raises OSError for anything else
+    under the name, and FileNotFoundError when the run keeps no folder or no such file."""
+    return a_file(os.open(os.path.join(kept_folder(rdir), name), flags | os.O_NOFOLLOW | os.O_NONBLOCK, mode), name)
 
 
 def open_shown(rdir, name):

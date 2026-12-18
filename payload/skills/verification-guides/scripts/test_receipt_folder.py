@@ -25,6 +25,7 @@ sys.path.insert(0, HERE)
 
 import egress  # noqa: E402
 import run_session  # noqa: E402
+import screenshots as shots  # noqa: E402
 import test_run_session as runs  # noqa: E402
 import verification as v  # noqa: E402
 
@@ -312,6 +313,28 @@ class ReceiptFolderTests(runs.RunFixture):
         self.assertFalse(os.path.exists(os.path.join(ledger, "forged")))
         with open(os.path.join(ledger, rid + ".jsonl")) as f:
             self.assertNotIn("forged", f.read())
+
+    @runs.MEASURED
+    def test_a_stop_whose_project_stop_command_was_not_run_says_so_and_does_not_pass(self):
+        rid, made = self.begun(stop=': > "$FAKE_DIR/stop-ran"')
+        rdir = os.path.join(self.home, "receipts", rid)
+        # The record of a run whose monitor never said what the run runs under, the copy beside
+        # the run with it: no profile can be made for the project's stop command.
+        rec = self.receipt_kept(rdir)
+        del rec["egress_sandbox"]
+        egress.write_kept(run_session.kept(rdir, "receipt.json"), json.dumps(rec))
+        with open(os.path.join(rdir, "receipt.json"), "w") as f:
+            json.dump(rec, f)
+        s = self.run_cli("stop", rid)
+        self.assertEqual(s.returncode, 8, s.stderr)
+        self.assertIn("verification: stop-command-not-run:", s.stderr)
+        self.assertIn("never said what the run runs under", s.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "stop-ran")), "the stop command was run under no profile")
+        rec = self.receipt_kept(rdir)
+        self.assertEqual((rec["stopped_by"], rec["stop_command_exit"], rec["worktree_removed"]), ("stop", "not-run", True), rec)
+        self.assertEqual(runs.wait_group_empty(rec["serve_pgid"]), [], "the serve this run started was left running")
+        again = self.run_cli("stop", rid)
+        self.assertEqual(again.returncode, 8, "a second stop passed a stop command that never ran: %s" % again.stderr)
 
     @runs.MEASURED
     def test_a_run_whose_monitor_cannot_start_serves_nothing_and_says_why(self):
@@ -737,6 +760,126 @@ class LeftUnderANameTests(unittest.TestCase):
             self.assertEqual([json.loads(line) for line in f], [{"event": "a-stand-in"}])
 
 
+class FingerprintTests(unittest.TestCase):
+    """The merge check passes a Screenshots block by the fingerprints the runner kept of the blocks
+    it wrote (claude-config#5352). They are the run's own: kept where no served app can write, and
+    nothing under their name in the receipt folder is opened, to add to or to read."""
+
+    A, B = "20261217T000000Z-0123456-aaaaaa", "20261217T000000Z-0123456-bbbbbb"
+    NAME = "rendered-screenshots.jsonl"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = os.path.join(os.path.realpath(tmp.name), "home")
+        for rid in (self.A, self.B):
+            os.makedirs(os.path.join(self.home, "receipts", rid))
+            os.makedirs(os.path.join(self.home, "kept", rid))
+        self.beside = os.path.join(self.home, "receipts", self.A, self.NAME)
+        self.own = os.path.join(self.home, "kept", self.A, self.NAME)
+        self.others = os.path.join(self.home, "kept", self.B, "drives.jsonl")
+        with open(self.others, "w") as f:
+            f.write('{"drive": 1}\n')
+
+    def assert_the_other_run_is_as_it_was(self):
+        with open(self.others) as f:
+            self.assertEqual(f.read(), '{"drive": 1}\n', "another run's drive log was written")
+
+    def unwaited(self, pipe, call):
+        """What `call` returns, or the VerificationError it raises. Fails when it waited on `pipe`:
+        the wait is ended here by opening the pipe's other side."""
+        said = []
+
+        def run():
+            try:
+                said.append(call())
+            except v.VerificationError as e:
+                said.append(e)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(5)
+        if t.is_alive():
+            for flags in (os.O_WRONLY | os.O_NONBLOCK, os.O_RDONLY | os.O_NONBLOCK):
+                try:
+                    os.close(os.open(pipe, flags))
+                except OSError:
+                    pass  # it waits on the other side
+            t.join(5)
+            self.fail("a pipe left under the fingerprints' name was waited on")
+        return said[0]
+
+    def forged(self):
+        return json.dumps({"schema": shots.DIGEST_SCHEMA, "digest": shots.block_digest("a block written by hand"),
+                           "at": "2026-12-17T00:00:00Z"}) + "\n"
+
+    def test_a_fingerprint_is_kept_in_the_runs_own_folder(self):
+        shots.remember_block(self.A, "block text", self.home)
+        with open(self.own) as f:
+            self.assertEqual(json.loads(f.read())["digest"], shots.block_digest("block text"))
+        self.assertFalse(os.path.lexists(self.beside), "a fingerprint was left where the served app can write")
+        self.assertEqual(shots.load_block_digests(self.A, self.home), {shots.block_digest("block text")})
+
+    def test_no_fingerprint_is_written_through_a_symlink_left_beside_the_receipt(self):
+        os.symlink(self.others, self.beside)
+        shots.remember_block(self.A, "block text", self.home)
+        self.assert_the_other_run_is_as_it_was()
+        self.assertEqual(shots.load_block_digests(self.A, self.home), {shots.block_digest("block text")})
+
+    def test_a_fingerprint_the_served_app_wrote_beside_the_receipt_passes_no_block(self):
+        with open(self.beside, "w") as f:
+            f.write(self.forged())
+        self.assertEqual(shots.load_block_digests(self.A, self.home), set())
+
+    def test_a_pipe_left_beside_the_receipt_is_never_opened(self):
+        os.mkfifo(self.beside)  # nobody opens its other side: whatever opened it to wait would never return
+        self.assertIsNone(self.unwaited(self.beside, lambda: shots.remember_block(self.A, "block text", self.home)))
+        self.assertEqual(self.unwaited(self.beside, lambda: shots.load_block_digests(self.A, self.home)),
+                         {shots.block_digest("block text")})
+
+    def test_what_is_left_under_the_name_in_the_runs_own_folder_is_refused_and_never_waited_on(self):
+        def a_symlink():
+            os.symlink(self.others, self.own)
+
+        def a_pipe():
+            os.mkfifo(self.own)  # nobody opens its other side: whatever opened it to wait would never return
+        for left in (a_symlink, a_pipe):
+            with self.subTest(left=left.__name__):
+                left()
+                try:
+                    wrote = self.unwaited(self.own, lambda: shots.remember_block(self.A, "block text", self.home))
+                    self.assertIsInstance(wrote, v.VerificationError, "a fingerprint was written through it")
+                    self.assertEqual(wrote.problems[0][0], "render-not-remembered")
+                    self.assertIn(self.own, wrote.problems[0][1])
+                    read = self.unwaited(self.own, lambda: shots.load_block_digests(self.A, self.home))
+                    self.assertIsInstance(read, v.VerificationError, "what it led to was read as the fingerprints")
+                    self.assertEqual(read.problems[0][0], "rendered-unreadable")
+                    self.assert_the_other_run_is_as_it_was()
+                finally:
+                    os.unlink(self.own)
+
+    def test_a_run_that_keeps_no_folder_of_its_own_has_no_fingerprint_written(self):
+        os.rmdir(os.path.join(self.home, "kept", self.A))
+        with self.assertRaises(v.VerificationError) as refused:
+            shots.remember_block(self.A, "block text", self.home)
+        self.assertEqual(refused.exception.problems[0][0], "run-not-kept")
+        self.assertIn(self.A, refused.exception.problems[0][1])
+        self.assertFalse(os.path.exists(os.path.join(self.home, "kept", self.A)), "a folder was made for a run that kept none")
+        self.assertFalse(os.path.lexists(self.beside))
+
+    def test_a_picture_is_read_as_a_file_alone_and_never_waited_on(self):
+        rdir = os.path.join(self.home, "receipts", self.A)
+        with open(os.path.join(rdir, "list.png"), "wb") as f:
+            f.write(b"a picture")
+        self.assertEqual(shots.picture(self.A, "list.png", self.home), b"a picture")
+        self.assertIsNone(shots.picture(self.A, "none.png", self.home))
+        os.symlink(self.others, os.path.join(rdir, "linked.png"))
+        self.assertIsNone(shots.picture(self.A, "linked.png", self.home), "what a symlink led to was read as a picture")
+        self.assertIsNone(shots.picture(self.A, "../%s/list.png" % self.A, self.home), "a path was taken for a picture's name")
+        self.picture = os.path.join(rdir, "pipe.png")
+        os.mkfifo(self.picture)  # nobody opens its other side: whatever opened it to wait would never return
+        self.assertIsNone(self.unwaited(self.picture, lambda: shots.picture(self.A, "pipe.png", self.home)))
+
+
 # What a program under a profile tries on a file a run keeps for itself, by ways that change
 # nothing in it: read it, take a lock through a descriptor opened to read, list its folder. Then,
 # as the control, it writes beside the receipt (argv[2]). It says what the kernel did with each.
@@ -908,7 +1051,8 @@ class KeptClosedWhateverTheHomeIsCalledTests(KeptClosedTests):
 
 # -- the guard: nothing in the receipt folder is read back -----------------------------------------
 #
-# One scan of the two files that hold the harness, gone over again until it learns no new name. It
+# One scan of the files that hold the harness, and of the file that publishes a run's pictures for
+# it, gone over again until it learns no new name. It
 # knows the receipt folder by the names the harness gives it: `rdir`, an attribute `.rdir`, a call
 # of `receipt_dir`, and each parameter of a function of the harness that is handed one of those,
 # under whatever name the parameter has. It knows the run's worktree, which is in that folder and
@@ -920,25 +1064,35 @@ class KeptClosedWhateverTheHomeIsCalledTests(KeptClosedTests):
 # what such a path would be built from: the roots of every receipt folder (ONLY_IN) and the names
 # the folder goes by as a text (SPELLED, and the name of the folder of receipt folders).
 
-SCANNED = ("run_session.py", "egress.py")
+SCANNED = ("run_session.py", "egress.py", "screenshots.py")
 # What the harness leaves in the receipt folder whose end may be quoted in a message. Nothing is
 # decided by what such a quote holds.
 TAILS = ("serve.log", "supervisor.log", "egress-beat.err")
 # The functions through which something in the receipt folder is opened or read, each with the
-# only functions that may call it. Whatever the harness opens there is opened by `in_shown`, or
+# only functions that may call it. Whatever the harness opens there is opened by `alone`, or
 # through the descriptor `receipt_folder` returns, in a function named here.
 CALLERS = {
-    "receipt_folder": ("in_shown", "write_shown", "remove_shown", "leave_guides"),
+    "receipt_folder": ("alone", "write_shown", "remove_shown", "leave_guides"),
+    "alone": ("in_shown", "read_left"),
     "in_shown": ("open_shown", "read_shown"),
     # Reads. `beside` reads the receipt beside the run to compare it with the run's own record, or
     # to quote it for a run that keeps none.
     "read_shown": ("beside", "shown_end"),
+    "beside": ("differs", "not_kept"),
     "shown_end": ("shown_tail", "tail"),  # each quotes the end of a log in a message
-    "load_receipt": ("status",),  # prints the receipt for a reader
+    "tail": ("wait_for_supervisor", "start"),  # each in the words of a refusal
+    # A picture a drive call left is the served app's to draw. It is looked for and passed on to
+    # the pull request, and nothing is decided by what it holds.
+    "read_left": ("picture",),
+    "picture": ("shoot", "publish"),
+    # `status` prints the receipt for a reader. The others are screenshots.py's own commands, which
+    # still go by the receipt beside the run where no caller hands them its record
+    # (claude-config#5370).
+    "load_receipt": ("status", "shoot", "render_into_body", "_receipt"),
 }
 # The calls that reach a file through the folder's descriptor, by the function that makes them.
 BY_FOLDER = {
-    ("in_shown", "os.open"): "opens a file of the folder as a file alone, to add to or to read as its caller may",
+    ("alone", "os.open"): "opens a file of the folder as a file alone, to add to or to read as its caller may",
     ("write_shown", "os.unlink"): "clears what an earlier write left unfinished",
     ("write_shown", "os.open"): "makes the file anew, to write",
     ("write_shown", "os.replace"): "puts the file made anew in place",
@@ -994,18 +1148,20 @@ LOCKS = ("kept", "repo_lock", "older_lock")
 # The skill's other files, as the harness imports them, and what of theirs the harness may call
 # that reads a file, each with what it reads. Anything else of theirs that is not listed under
 # NO_FILE or ONLY_IN fails here until it is put in a list.
-SIBLINGS = ("v", "shots", "kernel_readings")
+SIBLINGS = {"run_session.py": ("v", "shots", "kernel_readings"), "egress.py": ("v", "kernel_readings"),
+            "screenshots.py": ("v",)}
 ELSEWHERE = {
     "v.load_areas": "the project's areas.json: in the worktree as start makes it, before anything is served, or"
                     " the file the screenshots command is handed",
     "v.load_guide": "a guide in the worktree as start makes it, before anything is served",
-    "v.load_receipt": "the receipt beside the run, printed by status for a reader",
+    "v.load_receipt": "the receipt beside the run: printed by status for a reader, and what screenshots.py's own"
+                      " commands go by where no caller hands them the run's record",
     "shots.write_section": "the pictures a run's drive calls left, for the pull request's Screenshots section, with"
                            " each run's own record handed over in place of the receipt beside it",
     "kernel_readings.kernel_reading": "this Mac's own measurements of its kernel's connection log",
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
-           "v.parse_areas", "v.serves")
+           "v.parse_areas", "v.serves", "v.bucket")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
 # one of these reaches a receipt folder by none of the names the scan follows.
 ONLY_IN = {
@@ -1168,7 +1324,7 @@ def scan(sources):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and not isinstance(parent.get(node), ast.Expr):
                 if node.value in SPELLED or (" " not in node.value and "receipts" in node.value.split("/")):
                     find(name, node, "spells out the receipt folder's name as a text")
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in SIBLINGS:
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in SIBLINGS[name]:
                 if said(node) in ONLY_IN:
                     if function not in ONLY_IN[said(node)]:
                         find(name, node, "asks where every receipt folder is, which only %s may"
@@ -1178,7 +1334,7 @@ def scan(sources):
             if isinstance(node, ast.Call):
                 callee = said(node.func)
                 if last(node) in CALLERS and function not in CALLERS[last(node)] and (
-                        harness(callee, name) or callee.split(".")[0] in SIBLINGS):
+                        harness(callee, name) or callee.split(".")[0] in SIBLINGS[name]):
                     find(name, node, "calls %s, which only %s may" % (last(node), ", ".join(CALLERS[last(node)])))
                 if last(node) in ("tail", "shown_tail") and harness(callee, name) and not (
                         len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and node.args[1].value in TAILS):
@@ -1189,7 +1345,7 @@ def scan(sources):
                     else:
                         used.add((function, callee))
                         flags = said(node.args[1]) if callee == "os.open" and len(node.args) > 1 else None
-                        if flags and function != "in_shown" and not ("O_NOFOLLOW" in flags and (
+                        if flags and function != "alone" and not ("O_NOFOLLOW" in flags and (
                                 "O_DIRECTORY" in flags or ("O_WRONLY" in flags and "O_EXCL" in flags))):
                             find(name, node, "opens a file of the folder to read, or through what is left under its name")
                 if last(node) in ("flock", "lockf"):
@@ -1220,10 +1376,10 @@ def scan(sources):
             return found, used
 
 
-def read_back(added=""):
-    """What the scan finds in the harness as it is, with `added` at the end of run_session.py."""
+def read_back(added="", to="run_session.py"):
+    """What the scan finds in the harness as it is, with `added` at the end of the file `to`."""
     sources = harness_sources()
-    sources["run_session.py"] += "\n\n" + added
+    sources[to] += "\n\n" + added
     return scan(sources)[0]
 
 
@@ -1278,6 +1434,10 @@ class NothingReadBackTests(unittest.TestCase):
             "def peek(rid):\n    return v.load_drives(rid)\n",
         "a log read for more than a quote":
             "def peek(rdir):\n    return tail(rdir, RECEIPT)\n",
+        "the end of a log that something is decided by":
+            "def peek(rdir):\n    return 'clean' in tail(rdir, 'serve.log')\n",
+        "the receipt beside the run that something is decided by":
+            "def peek(rdir):\n    return json.loads(beside(rdir))['egress']\n",
         "a log opened to add to by its name alone":
             "def peek(rdir):\n    return open(egress.shown(rdir, 'serve.log'), 'ab')\n",
         "the folder listed":
@@ -1325,6 +1485,31 @@ class NothingReadBackTests(unittest.TestCase):
             with self.subTest(added=what):
                 self.assertTrue([line for line in found if " in peek%d," % i in line or " in peek%d_in," % i in line],
                                 "the scan passed %s:\n%s" % (what, added))
+
+    ADDED_TO_SCREENSHOTS = {
+        "the fingerprints read from beside the receipt":
+            "def peek(rid, home):\n"
+            "    return open(os.path.join(v.receipt_dir(rid, home), 'rendered-screenshots.jsonl')).read()\n",
+        "a fingerprint added beside the receipt":
+            "def peek(rid, home):\n"
+            "    with open(os.path.join(v.receipt_dir(rid, home), DIGESTS), 'a') as f:\n        f.write('x')\n",
+        "a picture read by its path":
+            "def peek(rid, name):\n    return open(os.path.join(v.receipt_dir(rid), name), 'rb').read()\n",
+        "a picture that something is decided by":
+            "def peek(rid):\n    return picture(rid, 'list.png') == b'pass'\n",
+        "a file of the receipt folder read as a picture is, for another use":
+            "def peek(rid):\n    return json.loads(egress.read_left(v.receipt_dir(rid), 'receipt.json'))\n",
+        "the receipt folders listed":
+            "def peek(home):\n    return os.listdir(os.path.join(home, 'receipts'))\n",
+    }
+
+    def test_each_kind_of_read_added_to_the_file_that_publishes_pictures_is_found(self):
+        found = read_back("\n\n".join(added.replace("peek", "peek%d" % i)
+                                      for i, added in enumerate(self.ADDED_TO_SCREENSHOTS.values())), to="screenshots.py")
+        self.assertEqual([line for line in found if " in peek" not in line], [])
+        for i, (what, added) in enumerate(self.ADDED_TO_SCREENSHOTS.items()):
+            with self.subTest(added=what):
+                self.assertTrue([line for line in found if " in peek%d," % i in line], "the scan passed %s:\n%s" % (what, added))
 
     def test_a_call_is_a_function_of_the_harness_by_what_it_is_and_never_by_its_last_name(self):
         # `run`, `walk` and `close` are names of functions the harness defines too.

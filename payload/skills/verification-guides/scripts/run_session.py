@@ -2119,6 +2119,13 @@ def stop(rid):
         " why: %s. Look at what is at that path before removing anything by hand: where it is a symlink, remove the"
         " symlink and never what it leads to, then run git -C %s worktree prune"
         % (rec.get("stopped_by"), rec.get("worktree"), rec.get("stop_detail"), rec.get("repo")))]
+    # A project stop command that was never run has ended nothing of the project's.
+    if rec.get("stop_command_exit") == "not-run":
+        left.append((
+            "stop-command-not-run", "the run is recorded as ended (%s), and the project's own stop command was not"
+            " run, so whatever it ends may still be running. stop_detail says why: %s. Run the project's stop command"
+            " (commands.stop in its areas.json) by hand, once you have read what it does"
+            % (rec.get("stopped_by"), rec.get("stop_detail"))))
     if rec.get("serve_survivors"):
         raise v.VerificationError([("serve-survived", "serve processes %s outlived the stop" % rec["serve_survivors"])]
                                   + left + rewritten)

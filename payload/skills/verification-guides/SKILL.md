@@ -327,10 +327,15 @@ the commit under test and run files the served app can edit, so each is run unde
 sandbox with the rules about files every profile carries: no write to the ledger's folder, no
 read or write under `kept`, no swap of a receipt folder. Their connections are neither refused
 nor reported. On a machine that has the reporting sandbox, a command that has no profile to run
-under is not run: the ready command then never succeeds and `start` says why, and a stop command
-that was not run is in `stop_detail`. `screenshots` compares both runs' receipts with their
+under is not run: the ready command then never succeeds and `start` says why, and a `stop` whose
+stop command was not run exits 8 with `stop-command-not-run` and the reason, since whatever that
+command ends may still be running. `screenshots` compares both runs' receipts with their
 records before anything goes to GitHub, exits 4 with `receipt-disagrees` when either differs, and
-writes the section from the records.
+writes the section from the records. The fingerprint of each block it writes is kept in the run's
+own folder, `kept/<id>/rendered-screenshots.jsonl`, and the merge check reads it there and nowhere
+else: a block whose fingerprint is only beside its receipt is refused as `screenshots-edited`, and
+is written again from a new run. A picture is read from the receipt folder as a file alone, so a
+symlink or a pipe left under a picture's name is a missing picture.
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
@@ -676,7 +681,7 @@ What the write holds to:
   kept character for character. The description is read from GitHub right before the edit, so a
   change somebody made while the pictures uploaded is kept. Nobody edits the description by hand
   for the pictures, and a block edited by hand is refused: its fingerprint is kept in
-  `rendered-screenshots.jsonl` beside the head receipt.
+  `rendered-screenshots.jsonl` in the head run's own folder, where the served app cannot write.
 - **The section shows the head the run checked.** Its manifest names the head receipt's commit. A
   section already in the description for the pull request's present head is never replaced by
   pictures of another commit (`screenshots-older-than-body`). A run whose head the pull request
