@@ -78,6 +78,15 @@
 # --git-dir, or GIT_WORK_TREE and GIT_DIR written before git on the command. A named folder that
 # cannot be read is refused in words of its own, on the terms anything this gate cannot tell is.
 #
+# A write the words of the command that makes it do not show is read too (claude-config#5331),
+# each judged as the same write typed out is: the folders a find deletes or runs a writing command
+# in, a write through a name the call sets once to a plain value, the files named by a diff the
+# call itself hands to patch or git apply, and, in a script file the command runs, a redirection
+# through a name the script sets from its own path and a file a Python script opens to write.
+# lib/call-reading.py reads the call for the first three. It is read only by a call that may hold
+# one, and where it is missing or holds another reading than this gate asks for, the gate answers
+# as it did before it read these writes and says so once to each session (library_said).
+#
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
 #
@@ -346,6 +355,27 @@ EOF
 # (claude-config#647). One set of files per call, removed by the read, so what it keeps cannot grow
 # with the number of calls (claude-config#603).
 STATE_DIR="${PAYLOAD_WRITE_STATE_DIR:-$HOME/.claude-payload-write-gate}"
+
+# SAID ONCE: the reading of a find, a typed diff, a name set in the call and a script file needs
+# lib/call-reading.py (claude-config#5331). Where that file is missing or holds another reading
+# than this gate asks for, the gate answers as it did before it read those writes. That is said
+# to each session the first time it asks, and again only after the state changes: the record of
+# what a session was told is one line in a file named for it, dropped when the library answers
+# that session again. A session that starts later has not heard it, so it is told as well.
+# The name is made in the shell itself and left in LIBRARY_STAMP: every call that asks the
+# library comes through here, and a program started for the name would be paid on each.
+library_stamp(){ local s="${sid:-none}"; LIBRARY_STAMP="$STATE_DIR/library.said.${s//[^A-Za-z0-9_.-]/_}"; }
+library_said(){
+  local why="$1" stamp was="" text
+  library_stamp; stamp="$LIBRARY_STAMP"
+  [ -r "$stamp" ] && IFS= read -r was < "$stamp"
+  [ "$was" = "$why" ] && return 0
+  mkdir -p "$STATE_DIR" 2>/dev/null
+  printf '%s\n' "$why" > "$stamp" 2>/dev/null || true
+  text="claude-sync: the library of the payload write gate, hooks/lib/call-reading.py, is $why, so the gate is answering as it did before it read these writes (claude-config#5331): a find that deletes or runs a command, a diff typed beside patch or git apply, a write through a name set in the same call and a shell script file that writes under its own checkout are not refused before they run. The check after each call still reports what changed under payload. The installed hooks folder is only partly up to date: bring it up to date with ~/claude-config-sync/claude-sync pull. This is said once to each session, until the library changes."
+  printf '%s\n' "$text" >&2
+  printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "%s"}}\n' "$text"
+}
 state_key="$(printf '%s' "$use_id" | tr -c 'A-Za-z0-9_.-' '_')"
 
 # A call can end three ways besides succeeding, and each left its note behind until the day old sweep
@@ -606,6 +636,47 @@ except Exception:
             if "git" in names and w in GIT_WRITERS:  # gh-reader: the crude reading, when there is no other
                 return (w, [], words[k + 1:])
         return None
+# The writes a call does not show in the words of the command that makes them are read by
+# lib/call-reading.py (claude-config#5331): what a find deletes or hands a command, the files a
+# diff names, a write through a name the call sets.
+#
+# It is read the first time a reading asks it for something, never before: python reads its
+# source afresh for every call that asks, and most calls hold no find, no name set and no typed
+# diff. A file that is missing, or that holds another reading of these writes than
+# the one this gate was written against (a sync can leave a newer gate beside an older lib
+# folder), is not asked: the gate then answers as it did before it read these writes, and says so
+# (LIBRARY, said once by the shell below). Refusing instead would refuse every read that sets a
+# name before it, which is no answer about the write.
+WRITES_READING = 1
+LIBRARY = [""]
+class LibraryUnfit(Exception):
+    pass
+class _Library(object):
+    loaded = None
+    def __getattr__(self, name):
+        kind = type(self)
+        if kind.loaded is None:
+            try:
+                spec = importlib.util.spec_from_file_location("call_reading", os.environ["PW_CALL_READING"])
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+            except Exception:
+                kind.loaded = False
+                LIBRARY[0] = "unreadable" if os.path.exists(os.environ.get("PW_CALL_READING", "")) else "missing"
+            else:
+                if getattr(module, "WRITES_READING", None) == WRITES_READING:
+                    kind.loaded, LIBRARY[0] = module, "ok"
+                    # The library reads a git command by the reading loaded above, never by one
+                    # of its own, and is spared loading that file a second time.
+                    module.GIT_COMMAND = [git_command]
+                elif getattr(module, "WRITES_READING", 0) > WRITES_READING:
+                    kind.loaded, LIBRARY[0] = False, "newer than the gate"
+                else:
+                    kind.loaded, LIBRARY[0] = False, "older than the gate"
+        if kind.loaded is False:
+            raise LibraryUnfit(LIBRARY[0])
+        return getattr(kind.loaded, name)
+_cr = _Library()
 
 def command_settings(words):
     """The settings a command gives git, for the folders they name, asked of the reading that finds
@@ -717,6 +788,9 @@ def unfolded(tok, base):
     return raw if raw.startswith("/") else os.path.join(base, raw)
 
 def add(tok, base):
+    if isinstance(tok, Held):
+        HELD.append((str(tok), base))
+        return
     p = resolve(tok, base)
     if p:
         targets.append(p)
@@ -1117,7 +1191,108 @@ def plain_writes(head, args):
         return [w[3:] for w in args if w.startswith("of=")]
     if head in WRITERS:
         return [w for w in args if not w.startswith("-")]
+    if head == "find":
+        return find_writes(args)
     return []
+
+# WHAT A FIND WRITES (claude-config#5331). A find that deletes, or runs a command that writes what
+# it finds, writes under the folders it searches, and none of its words is a redirection or a
+# program this gate takes for a writer. So those folders are given as the words it writes, each
+# judged as the same folder handed to rm is: refused in a payload folder at risk, let through
+# anywhere else. The command a find runs is asked of the table every reading shares
+# (lib/call-reading.py): one proven only to read or print (grep, wc, bash -n) writes nothing, and
+# one that writes a word of its own (cp {} there) writes that word. One the table does not know
+# is judged as this gate judges it typed out (find_hands): it writes what it is handed where a
+# word it writes, or a redirection, holds the file. A find that searches a folder ABOVE a payload
+# folder is judged by the folder it names, as rm of that folder is, so it is let through.
+#
+# A folder written under a value ($S/work) is held back (Held) for the reading of the whole call
+# further down, which judges it where a value the call sets puts it. Where that reading does not
+# tell of it, it is judged as typed, as the same word handed to rm is.
+FIND_ACTS = ("-delete", "-exec", "-execdir", "-ok", "-okdir")
+class Held(str):
+    """A folder a find searches, written under a value."""
+HELD = []
+# Python code that may write a file it is given: an open to write, a call that writes, removes,
+# moves or copies a file, or a command it starts.
+PYTHON_MAY_WRITE = (
+    r"open\s*\([^)]*,\s*[\"\x27][^\"\x27]*[wax+]|\.write_(?:text|bytes)\(|O_(?:WRONLY|RDWR|APPEND|CREAT|TRUNC)"
+    r"|\b(?:os|shutil)\.(?:remove|unlink|rmdir|removedirs|rename|renames|replace|rmtree|move|copy\w*|truncate|makedirs|mkdir|symlink|link|system|popen|exec\w*|spawn\w*)\b"
+    r"|\.(?:unlink|rename|replace|touch|mkdir|rmdir|symlink_to|hardlink_to|link_to)\("
+    r"|\bsubprocess\b|\bfileinput\b|\bcompileall\b|\bpy_compile\b")
+def python_typed_writes(code):
+    """Whether Python code writes a file by the readings this gate gives an inline script typed
+    out (WRITE_CALLS, opens_to_write), which stand further down. Asked before they are defined
+    (a find that xargs runs, in the first reading), the code is taken to write."""
+    try:
+        return any(re.search(p, code) for p in WRITE_CALLS) or opens_to_write(code)
+    except NameError:
+        return True
+def find_hands(text, one):
+    """Whether a command a find runs writes the file it is handed, read as this gate reads a
+    command typed out. The file is FOUND in its text, or a value where a shell string names it.
+    one: the text is one command, so a separator in it stands inside a quoted word."""
+    # A word may be the file handed over where it holds FOUND, or starts with a value: one that
+    # starts with a folder written out (/tmp/out/$(basename "$1").txt) lands under that folder,
+    # and is judged there by the reading of the string it stands in.
+    given = lambda w: _cr.FOUND in w or w.lstrip("\"\x27")[:1] in ("$", "`")
+    for seg in ([text] if one else re.split(SEP, text)):
+        if re.search(r"(?<![<0-9&])[0-9]?>>?\s*(?:[\"\x27]?[$`]|\S*" + _cr.FOUND + ")", seg):
+            return True
+        words = seg.split()
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        if not words:
+            continue
+        head, args = past_launchers(words)
+        head = head.rsplit("/", 1)[-1]
+        if head in ("bash", "sh", "zsh", "dash", "eval", "source", "."):
+            return True
+        if head in ("python", "python3", "perl", "ruby", "node"):
+            # Code typed into the command is judged as it is typed outside a find: python by the
+            # calls that write (the pattern above and every reading of an inline script typed
+            # out), perl and ruby by -i below, and a module or node code by nothing. A script file is taken to write what it is handed, since
+            # what it does with a word it is given cannot be read from the command.
+            flags = [w for w in args if w.startswith("-")]
+            if head.startswith("python"):
+                if "-c" in args:
+                    if re.search(PYTHON_MAY_WRITE, seg) or python_typed_writes(seg):
+                        return True
+                elif "-m" not in args:
+                    return True
+            elif not any(re.match(r"^-[A-Za-z0-9]*[enpE]", w) or w in ("--eval", "--print") for w in flags):
+                return True
+        ran_git = git_command([head] + args)
+        if ran_git and ran_git[0] in GIT_WRITERS and any(given(w) for w in args):
+            return True
+        named = plain_writes(head, args)
+        if head in ("cp", "install", "rsync") and named:
+            # Only the last word is written, as the table of the shared reading has it for the
+            # same copy with its words written out.
+            at = [i for i, w in enumerate(args) if w in ("-t", "--target-directory")]
+            named = args[at[0] + 1:at[0] + 2] if at else named[-1:]
+        if any(given(w) for w in named):
+            return True
+    return False
+def find_writes(args):
+    try:
+        return [Held(w) if ("$" in w or "`" in w) else w for w in _cr.find_words("find " + " ".join(args), find_hands)]
+    except LibraryUnfit:
+        # Answered as before this gate read a find: it names no write.
+        return []
+    except Exception:
+        # With no reading of what the find runs, any word that deletes or runs writes where it searches.
+        words = [w.strip("\"\x27").rstrip(")") for w in args]
+        if not any(w in FIND_ACTS for w in words):
+            return []
+        while words and words[0] in ("-L", "-H", "-P", "-E", "-X", "-s", "-x", "-d"):
+            words = words[1:]
+        roots = []
+        for w in words:
+            if w[:1] in ("-", "(", "!", "\\", ""):
+                break
+            roots.append(w)
+        return roots or ["."]
 
 # A SYMBOLIC LINK READS ITS TARGET FROM ITS OWN FOLDER (claude-config#3855). The system resolves a
 # relative target from the folder the link is in, never from where the command ran, and every word
@@ -3776,9 +3951,11 @@ def script_links(text, base, bare):
 CUT_BY_THE_SCRIPT = re.compile(r"\s*\.\s*split\b")
 NAMED_DESCRIPTOR = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}(?=[<>])")
 
-def redirection_told(r):
+def redirection_told(r, values=None):
     """The files one redirection writes, as it is written: none for one that only reads, or copies
-    or closes a descriptor. None where its words cannot say."""
+    or closes a descriptor. None where its words cannot say. values: what each name a script file
+    sets stands for, where that needs no run to work out (script_values); a target holding only
+    such names is told with each written out."""
     named_one = NAMED_DESCRIPTOR.match(r)
     m = _sw.REDIRECT_WORD.match(r[named_one.end():] if named_one else r)
     if not m or "(" in r or "`" in r:
@@ -3796,7 +3973,174 @@ def redirection_told(r):
             named = []
         if len(named) == 1:
             return named
+    elif target and values:
+        try:
+            out = _cr.expand(target, values)
+        except Exception:
+            out = None
+        if out:
+            return [out]
     return None
+
+# A NAME A SHELL SCRIPT FILE SETS FROM ITS OWN PATH (claude-config#5331). An output redirection of
+# a script file was placed only where its target held no value, so a script that takes its own
+# folder first and writes under it (here="$(cd "$(dirname "$0")/.." && pwd)", then a redirection
+# to "$here/payload/x") wrote into the checkout it stands in unseen. The file is on disk before
+# it runs, so it is read: a name the script sets ONCE, as a command of its own, to a value that
+# needs no run to work out, is written out in the targets of its output redirections, and the
+# target is then judged where it lands. Such a value is made of plain text, of names already
+# worked out, of the path of the script file ($0, BASH_SOURCE), of the folder it runs in ($PWD) and of
+# these substitutions over them: dirname, pwd, cd there and pwd, realpath, and git rev-parse
+# --show-toplevel, the top of the checkout it runs in.
+#
+# ANY OTHER VALUE IS LEFT AS IT WAS: a temporary folder (mktemp), an argument ($1), a name set
+# twice or by read or a loop, anything a command prints. The suites of this repository write
+# under such names by the hundred ("$FIX/dev/payload/x" in a folder mktemp made), so a target
+# holding one is not judged here, as #3689 chose for a link, and is still named after the call.
+SCRIPT_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+SETS_A_NAME = re.compile(r"(?:^|[\s;&|({])(?:for|select)\s+(" + SCRIPT_NAME + r")\b|(?:^|[\s;&|({\"\x27])(" + SCRIPT_NAME + r")\+?=")
+NAMES_ITS_WORDS = re.compile(r"(?:^|[\s;&|({])(?:read|getopts|mapfile|readarray|unset|printf\s+-v|local|declare|typeset|export|readonly)\s([^;&|]*)")
+
+def tree_top(folder):
+    """The top of the checkout a folder is in, by the .git it holds, or None."""
+    d = folder
+    while d and d != "/":
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        d = os.path.dirname(d)
+    return None
+
+def script_value(raw, known, own, base, depth=0):
+    """What one word of a script file stands for, with no run: its text, or None. known: the names
+    worked out so far. own: the full path of the script, None where $0 is not the file (a file
+    read by source). base: the folder the script runs in."""
+    out, i, n = [], 0, len(raw)
+    if depth > 8:
+        return None
+    while i < n:
+        c = raw[i]
+        if c == "\x27":
+            j = raw.find("\x27", i + 1)
+            if j < 0:
+                return None
+            out.append(raw[i + 1:j])
+            i = j + 1
+        elif c == "\"":
+            i += 1
+        elif c == "\\":
+            if i + 1 >= n:
+                return None
+            out.append(raw[i + 1])
+            i += 2
+        elif c == "$" and raw[i + 1:i + 2] == "(" and raw[i + 2:i + 3] != "(":
+            j, deep = i + 2, 1
+            while j < n and deep:
+                deep += {"(": 1, ")": -1}.get(raw[j], 0)
+                j += 1
+            if deep:
+                return None
+            v = script_ran(raw[i + 2:j - 1], known, own, base, depth + 1)
+            if v is None:
+                return None
+            out.append(v)
+            i = j
+        elif c == "$":
+            m = re.match(r"\$(?:\{(BASH_SOURCE(?:\[0\])?(?::-\$0)?|0|" + SCRIPT_NAME + r")(%/\*)?\}|(0|" + SCRIPT_NAME + r"))(?![\[:])", raw[i:])
+            if not m:
+                return None
+            name = (m.group(1) or m.group(3)).split("[")[0].split(":")[0]
+            v = known.get(name)
+            if name == "BASH_SOURCE" or (name == "0" and own):
+                v = own if name == "0" else known.get("\x00file")
+            elif name == "PWD":
+                v = None if base.startswith(UNKNOWN) else base
+            elif name == "HOME":
+                v = HOME or None
+            if v is None:
+                return None
+            out.append(os.path.dirname(v) if m.group(2) else v)
+            i += m.end()
+        elif c in "`*?[{~<>|&;()":
+            return None
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+def script_ran(text, known, own, base, depth):
+    """What a substitution of a script file prints, for the few whose answer needs no run."""
+    # Each command of the substitution as its words, read by the reading every gate shares. One
+    # that sets a name, sends its output anywhere but the null device, or is no plain command
+    # has no answer here.
+    try:
+        ran = []
+        for andor, _ in _cr.read_call(text).items:
+            if any(op != "&&" for op in andor.ops):
+                return None
+            for p in andor.items:
+                node = p.items[0]
+                if len(p.items) != 1 or node.kind != "simple" or node.assigns:
+                    return None
+                for r in node.redirs:
+                    if r.target is None or not (r.target.literal == "/dev/null" or (r.op == ">&" and r.target.raw.isdigit())):
+                        return None
+                ran.append([w.raw for w in node.words if w.raw not in ("--", "-P", "-L")])
+    except Exception:
+        return None
+    def value(w):
+        return script_value(w, known, own, base, depth)
+    def there(w):
+        v = value(w)
+        if v is None or base.startswith(UNKNOWN) and not v.startswith("/"):
+            return None
+        return os.path.normpath(os.path.join(base, v))
+    if len(ran) == 2 and len(ran[0]) == 2 and ran[0][0] == "cd" and ran[1] == ["pwd"]:
+        return there(ran[0][1])
+    if len(ran) != 1:
+        return None
+    words = ran[0]
+    if len(words) == 2 and words[0] == "dirname":
+        v = value(words[1])
+        return None if v is None else (os.path.dirname(v.rstrip("/")) or ("/" if v.startswith("/") else "."))
+    if len(words) == 2 and words[0] == "realpath":
+        return there(words[1])
+    if words == ["pwd"]:
+        return None if base.startswith(UNKNOWN) else base
+    if words == ["git", "rev-parse", "--show-toplevel"]:
+        return None if base.startswith(UNKNOWN) else tree_top(base)
+    return None
+
+def script_values(commands, path, wrapper, base):
+    """{name: what it stands for} for the names a shell script file sets once, as a command of its
+    own, to a value script_value can work out. commands: the text of each command of the file."""
+    full, known = place(path, base)
+    own = full if known and full else None
+    values = {"\x00file": own} if own else {}
+    count, sets = {}, []
+    for text in commands:
+        for m in SETS_A_NAME.finditer(text):
+            name = m.group(1) or m.group(2)
+            count[name] = count.get(name, 0) + 1
+        for m in NAMES_ITS_WORDS.finditer(text):
+            for name in re.findall(SCRIPT_NAME, m.group(1)):
+                count[name] = count.get(name, 0) + 1
+        m = re.match(r"\s*(" + SCRIPT_NAME + r")=(\S.*)?\Z", text, re.S)
+        if m:
+            sets.append((m.group(1), (m.group(2) or "").strip()))
+    zero = None if (wrapper or "").rsplit("/", 1)[-1] in ("source", ".") else own
+    if zero:
+        # Kept for a cd of the file, which is worked out as a value is (the script files reading).
+        values["\x00zero"] = zero
+    for name, raw in sets:
+        if count.get(name) != 1 or name in ("PWD", "HOME", "BASH_SOURCE"):
+            continue
+        try:
+            v = script_value(raw, values, zero, base)
+        except Exception:
+            v = None
+        if v is not None and not re.search(r"[\s*?\[]", v):
+            values[name] = v
+    return values
 
 def redirection_writes(r, crude):
     """The words to place for one redirection of a link command, as it is written."""
@@ -3924,11 +4268,12 @@ def closes_later(at, depth):
             return True
     return False
 
-def shell_redirections(text, base, bash_reads=False, depth=0, at=None):
+def shell_redirections(text, base, bash_reads=False, depth=0, at=None, values=None):
     """What the output redirections of one command of a shell script file write, each placed where
     its words say it. One whose words cannot say is left, as the name of a link that is a value is.
     depth is how many wrappers the command is inside: a test one file leaves open is no test of
-    the file that ran it. at is where the command stands in every."""
+    the file that ran it. at is where the command stands in every. values is what the names its
+    script file sets stand for (script_values), written out in a target that holds only those."""
     still_open, open_past_quotes[0] = open_past_quotes[0] == depth + 1, 0
     if inside_test[0] != depth + 1:
         inside_test[0] = 0
@@ -3964,7 +4309,7 @@ def shell_redirections(text, base, bash_reads=False, depth=0, at=None):
                "the reading of its redirections failed.", base)
         return
     for r in taken:
-        for w in redirection_told(r) or ():
+        for w in redirection_told(r, values) or ():
             add_placed(w, base)
 
 def heredoc_written():
@@ -3983,120 +4328,410 @@ def heredoc_written():
         pass
     return out
 
+# A PYTHON SCRIPT FILE THAT WRITES UNDER ITS OWN FOLDER (claude-config#5331). Only a link was read
+# from a Python script file, so one that takes the top of its checkout from __file__ and writes
+# below it wrote into that checkout unseen. The file is on disk before it runs, so Python is
+# asked what it says (ast), and ONLY a call that writes is read: open( in a mode that writes, a
+# path object written, made or removed, and the calls of os and shutil that write, remove, move
+# or copy to a place. The place is judged only where the file itself says all of it with no run:
+# plain words, __file__, the folder it runs in, a name set once to those, joined by join(, by /
+# on a path object, by + or in an f string, through dirname, parent and the calls that only tidy
+# a path (abspath, resolve).
+#
+# ANY OTHER PLACE IS LEFT AS IT WAS: one under a temporary folder, an argument, the environment
+# or anything a call returns, and every word the file only reads or prints. A tool that reads
+# payload files and writes its answer somewhere else names payload paths all through its text,
+# and a quoted payload path is no write here as it is in an inline script, whose text the
+# person sending the command wrote for that one call. What is not read is named after the call.
+PY_TIDIES = ("abspath", "realpath", "normpath", "expanduser", "fspath", "fsdecode", "str", "Path", "PurePath", "PosixPath")
+PY_TIDIES_ITSELF = ("resolve", "absolute", "as_posix", "expanduser")
+PY_WRITES_ITSELF = ("write_text", "write_bytes", "touch", "mkdir", "unlink", "rmdir")
+PY_WRITES_FIRST = {"os": ("remove", "unlink", "rmdir", "mkdir", "makedirs", "truncate"), "shutil": ("rmtree",)}
+PY_WRITES_SECOND = {"os": ("rename", "replace", "link", "symlink"),
+                    "shutil": ("copy", "copy2", "copyfile", "copytree", "move")}
+PY_OPENERS = ("io", "os", "codecs", "gzip", "bz2", "lzma", "tokenize", "builtins")
+
+def python_file_writes(body, path, base):
+    """The places a Python script file at the full path PATH writes, run in BASE, where its own
+    text says the whole place with no run. None of them where Python cannot parse it."""
+    try:
+        nodes = list(ast.walk(ast.parse(body)))
+    except Exception:
+        return []
+    stores, assigns = {}, {}
+    for n in nodes:
+        if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            stores[n.id] = stores.get(n.id, 0) + 1
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            assigns.setdefault(n.targets[0].id, []).append(n.value)
+        # A name that is also an argument, a function, a class or an import stands for no one value.
+        for field in ("name", "arg", "asname"):
+            if isinstance(getattr(n, field, None), str):
+                stores[getattr(n, field)] = stores.get(getattr(n, field), 0) + 2
+    moves = "chdir" in body
+    def joined(parts):
+        out = ""
+        for p in parts:
+            if p is None:
+                return None
+            out = p if not out or p.startswith("/") else out.rstrip("/") + "/" + p
+        return out or None
+    def above(v):
+        return None if v is None else (os.path.dirname(v.rstrip("/")) or ("/" if v.startswith("/") else "."))
+    def val(n, depth=0):
+        if depth > 24:
+            return None
+        if isinstance(n, ast.Constant):
+            return n.value if isinstance(n.value, str) else None
+        if isinstance(n, ast.Name):
+            if n.id == "__file__":
+                return path if stores.get("__file__", 0) == 0 else None
+            values = assigns.get(n.id, [])
+            return val(values[0], depth + 1) if len(values) == 1 and stores.get(n.id, 0) == 1 else None
+        if isinstance(n, ast.JoinedStr):
+            parts = [val(v.value if isinstance(v, ast.FormattedValue) else v, depth + 1) for v in n.values]
+            return None if None in parts else "".join(parts)
+        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Div)):
+            left, right = val(n.left, depth + 1), val(n.right, depth + 1)
+            if left is None or right is None:
+                return None
+            return left + right if isinstance(n.op, ast.Add) else joined([left, right])
+        if isinstance(n, ast.Attribute) and n.attr == "parent":
+            return above(val(n.value, depth + 1))
+        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute) and n.value.attr == "parents":
+            v, k = val(n.value.value, depth + 1), getattr(n.slice, "value", None)
+            if not isinstance(k, int) or isinstance(k, bool) or not 0 <= k <= 24:
+                return None
+            for _ in range(k + 1):
+                v = above(v)
+            return v
+        if isinstance(n, ast.Call) and not n.keywords and not any(isinstance(a, ast.Starred) for a in n.args):
+            f = n.func
+            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+            given = [val(a, depth + 1) for a in n.args]
+            if name == "join" and isinstance(f, ast.Attribute) and not isinstance(f.value, ast.Constant):
+                return joined(given)
+            if name == "joinpath" and isinstance(f, ast.Attribute):
+                return joined([val(f.value, depth + 1)] + given)
+            if name == "dirname" and len(given) == 1:
+                return above(given[0])
+            if name in ("getcwd", "cwd") and not given:
+                return None if moves or base.startswith(UNKNOWN) else base
+            if name in PY_TIDIES_ITSELF and isinstance(f, ast.Attribute) and not given:
+                return val(f.value, depth + 1)
+            if name in PY_TIDIES and given:
+                return joined(given)
+        return None
+    out = []
+    def note(n):
+        v = val(n)
+        if v is None or re.search(r"[\x00-\x1f]", v) or (not v.startswith("/") and (moves or base.startswith(UNKNOWN))):
+            return
+        if v not in out:
+            out.append(v)
+    for n in nodes:
+        if not isinstance(n, ast.Call):
+            continue
+        f, args = n.func, n.args
+        name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+        root = f.value.id if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) else ""
+        if name == "open" and root != "os":
+            # A path object takes the mode first, the function and a module second.
+            method = isinstance(f, ast.Attribute) and root not in PY_OPENERS
+            mode = next((k.value for k in n.keywords if k.arg == "mode"), None)
+            if mode is None and len(args) > (0 if method else 1):
+                mode = args[0 if method else 1]
+            writes = isinstance(mode, ast.Constant) and isinstance(mode.value, str) and re.search(r"[wax+]", mode.value)
+            if writes and (method or args):
+                note(f.value if method else args[0])
+        elif isinstance(f, ast.Attribute) and name in PY_WRITES_ITSELF and root not in ("os", "shutil"):
+            note(f.value)
+        elif name in PY_WRITES_FIRST.get(root, ()) and args:
+            note(args[0])
+        elif name in PY_WRITES_SECOND.get(root, ()) and len(args) > 1:
+            note(args[1])
+            if name in ("rename", "replace", "move"):
+                note(args[0])
+    return out
+
 RUNS_A_FILE = re.compile(r"(?:^|[\s;&|(){}\"\x27`])(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun)(?:\s|$)|[^\s\"\x27=]*/[^\s\"\x27]*")
+# The writes the words of a call do not show (claude-config#5331) are asked of lib/call-reading.py here,
+# once, and only for a call that may hold one: a name set, or a diff typed beside a patch or a
+# git apply. The reading of script files below uses the names it worked out, and the reading
+# after that judges the writes it gives.
+MAY_SET_A_NAME = re.compile(r"(?:^|[\s;&|(){}])[A-Za-z_][A-Za-z0-9_]*\+?=")
+MORE, MORE_FAILED = None, False
+if MAY_SET_A_NAME.search(cmd) or ("<<" in cmd and ("patch" in cmd or "apply" in cmd)):
+    try:
+        MORE = _cr.added_writes(cmd, find_hands)
+    except LibraryUnfit:
+        MORE = None
+    except Exception:
+        MORE_FAILED = True
+# A cd to a name the call sets once is written out for the reading of script files, which works
+# out the folder a script file is run in from the words of the cd. The call is read as typed
+# first and with the cd written out after, so what the first reading names (a script file it
+# cannot place, refused beside a payload path) is still named: the second only adds.
+SCRIPT_CMD = cmd
+if MORE and MORE.get("values") and "$" in cmd:
+    def cd_written_out(m):
+        v = MORE["values"].get(m.group(3) or m.group(4))
+        if v is None or not re.match(r"[A-Za-z0-9_./@%+,:-]+\Z", v):
+            return m.group(0)
+        return m.group(1) + m.group(2) + v
+    SCRIPT_CMD = re.sub(r"((?:^|[\s;&|(])cd\s+(?:--\s+)?)(\"?)\$(?:\{(" + SCRIPT_NAME + r")\}|(" + SCRIPT_NAME + r"))(?![A-Za-z0-9_\[:])",
+                        cd_written_out, cmd)
+def checks_only(text):
+    """Whether a command that names a shell and a script file only checks the file (bash -n):
+    none of its commands run."""
+    try:
+        head, args = past_launchers(text.split())
+    except Exception:
+        return False
+    if head.rsplit("/", 1)[-1] not in ("bash", "sh", "zsh", "dash", "ksh"):
+        return False
+    for k, w in enumerate(args):
+        if k > 0 and args[k - 1] in ("-o", "+o", "-O", "+O"):
+            # The name of an option set by word, which is no file and no flag.
+            if args[k - 1] == "-o" and w == "noexec":
+                return True
+            continue
+        if not w.startswith(("-", "+")):
+            return False
+        if re.match(r"-[A-Za-z]*n[A-Za-z]*\Z", w):
+            return True
+    return False
+
 READING_NOW[0] = "script files"
 try:
-    own = every = []
-    read_by_reader = []
-    if RUNS_A_FILE.search(cmd):
-        cwd_abs = cwd if os.path.isabs(cwd) else ""
-        own = _sw.every_command(cmd, cwd_abs)
-        every = own
-        if any(w and _sw.script_file(why) for _, _, w, why, _ in own):
-            every = _sw.every_command(cmd, cwd_abs, read_by_reader)
-            FILES_OPENED.extend(x[0] for x in read_by_reader if isinstance(x, tuple) and x)
-    left = {}
-    for d, text, _, _, depth in own:
-        left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
-    files_read, unread, own_scripts = 0, [], []
-    readings = set()
-    # The shell named to run the script file whose commands stand one wrapper deeper, "" for any
-    # other wrapper: the commands of a file follow its record, so the last record at the depth
-    # above is the one that runs them.
-    runner = {}
-    for at, (d, text, wrapper, why, depth) in enumerate(every):
-        b = move(d, cwd) if d else cwd
-        is_own = left.get((d, text, depth), 0) > 0
-        if is_own:
-            left[(d, text, depth)] -= 1
-        else:
-            # A command of a script file: a link it makes, and what its output redirections write.
-            shell_links(text, b)
-            shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth, at)
-            script_links(text, b, bool(TICK_LANGUAGE.search(text)))
-        if wrapper or is_own:
-            # A test left open by one file covers no command of another.
-            open_past_quotes[0] = inside_test[0] = 0
-        if wrapper:
-            runner[depth + 1] = wrapper.rsplit("/", 1)[-1] if _sw.script_file(why) else ""
-        path = _sw.script_file(why) if wrapper else None
-        head = ""
-        if path is None:
-            found = interpreter_file(text)
-            if not found:
+    for script_cmd in ([cmd] if SCRIPT_CMD == cmd else [cmd, SCRIPT_CMD]):
+        own = every = []
+        read_by_reader = []
+        if RUNS_A_FILE.search(script_cmd):
+            cwd_abs = cwd if os.path.isabs(cwd) else ""
+            own = _sw.every_command(script_cmd, cwd_abs)
+            every = own
+            if any(w and _sw.script_file(why) for _, _, w, why, _ in own):
+                every = _sw.every_command(script_cmd, cwd_abs, read_by_reader)
+                FILES_OPENED.extend(x[0] for x in read_by_reader
+                                    if isinstance(x, tuple) and x and x[0] not in FILES_OPENED)
+        left = {}
+        for d, text, _, _, depth in own:
+            left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
+        files_read, unread, own_scripts = 0, [], []
+        readings = set()
+        # The shell named to run the script file whose commands stand one wrapper deeper, "" for any
+        # other wrapper: the commands of a file follow its record, so the last record at the depth
+        # above is the one that runs them.
+        runner = {}
+        # What the names of the script file whose commands stand one wrapper deeper are worth
+        # (script_values), kept as runner is.
+        set_by = {}
+        # Where a script file whose commands stand at a depth moved itself by a cd this reading can
+        # work out from the place of the file: [the folder as the reader has it before the cd, the
+        # folder worked out, the folder as the reader has it after]. The reader keeps the words of
+        # such a cd as typed, so a plain name written after it is placed here as well as where
+        # the reader has it: the place the reader gives is still judged, so this only adds.
+        cd_by = {}
+        for at, (d, text, wrapper, why, depth) in enumerate(every):
+            b = move(d, cwd) if d else cwd
+            as_read = b
+            is_own = left.get((d, text, depth), 0) > 0
+            if is_own:
+                left[(d, text, depth)] -= 1
+            if not is_own:
+                moved = cd_by.get(depth)
+                went = re.match(r"\s*cd\s+(?:--\s+)?(\S.*?)\s*\Z", text, re.S)
+                if went and set_by.get(depth):
+                    try:
+                        to = script_value(went.group(1), set_by[depth], set_by[depth].get("\x00zero"), moved[1] if moved else b)
+                    except Exception:
+                        to = None
+                    if to and not re.search(r"[\s*?\[]", to):
+                        cd_by[depth] = [d, os.path.normpath(os.path.join(moved[1] if moved else b, to)), None]
+                    else:
+                        cd_by.pop(depth, None)
+                elif moved and d != moved[0]:
+                    if moved[2] is None:
+                        moved[2] = d
+                    if d == moved[2] or d.startswith(moved[2].rstrip("/") + "/"):
+                        b = os.path.normpath(moved[1] + "/" + d[len(moved[2]):])
+                # A command of a script file: a link it makes, and what its output redirections write.
+                if as_read != b:
+                    # Both readings of one command start from the same open test.
+                    kept = (open_past_quotes[0], inside_test[0])
+                    shell_links(text, as_read)
+                    shell_redirections(text, as_read, runner.get(depth) in ("bash", "zsh"), depth, at, set_by.get(depth))
+                    script_links(text, as_read, bool(TICK_LANGUAGE.search(text)))
+                    open_past_quotes[0], inside_test[0] = kept
+                shell_links(text, b)
+                shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth, at, set_by.get(depth))
+                script_links(text, b, bool(TICK_LANGUAGE.search(text)))
+            if wrapper or is_own:
+                # A test left open by one file covers no command of another.
+                open_past_quotes[0] = inside_test[0] = 0
+            if wrapper:
+                runner[depth + 1] = wrapper.rsplit("/", 1)[-1] if _sw.script_file(why) else ""
+                set_by[depth + 1] = None
+                cd_by.pop(depth + 1, None)
+                # A file a shell only checks (bash -n) runs none of its commands, so the names it
+                # sets place no write: it is read as it was before this gate worked those out.
+                if _sw.script_file(why) and not checks_only(text):
+                    inside = []
+                    for _, later, _, _, deeper in every[at + 1:]:
+                        if deeper <= depth:
+                            break
+                        if deeper == depth + 1:
+                            inside.append(later)
+                    try:
+                        set_by[depth + 1] = script_values(inside, _sw.script_file(why), wrapper, b)
+                    except Exception:
+                        set_by[depth + 1] = None
+            path = _sw.script_file(why) if wrapper else None
+            head = ""
+            if path is None:
+                found = interpreter_file(text)
+                if not found:
+                    continue
+                head, path = found
+            elif _sw.compiled_program(path, d, wrapper):
                 continue
-            head, path = found
-        elif _sw.compiled_program(path, d, wrapper):
-            continue
-        elif _sw.script_text(path, d, wrapper) is not None:
+            elif _sw.script_text(path, d, wrapper) is not None:
+                if is_own:
+                    own_scripts.append(path)
+                continue
             if is_own:
                 own_scripts.append(path)
-            continue
-        if is_own:
-            own_scripts.append(path)
-        full, why_not = file_found(path, b)
-        body = None
-        if not why_not:
-            # Read once for each directory it is run in, and counted only now that it is there to
-            # open (claude-config#3775).
-            if (full, b) in readings:
-                continue
-            files_read += 1
-            if files_read > FILES_MAX:
-                untold("a command that runs more than %d script files" % FILES_MAX,
-                       "payload-write-gate.sh could not tell what all of them do: it reads at most %d script files "
-                       "of a command for the links they make." % FILES_MAX, b)
+            # A file a script file runs after a cd of its own is looked for where the reader has
+            # the folder, as before, and where the cd worked out puts it.
+            too_many = False
+            for b in ([as_read, b] if as_read != b else [b]):
+                full, why_not = file_found(path, b)
+                body = None
+                if not why_not:
+                    # Read once for each directory it is run in, and counted only now that it is there to
+                    # open (claude-config#3775).
+                    if (full, b) in readings:
+                        continue
+                    files_read += 1
+                    if files_read > FILES_MAX:
+                        untold("a command that runs more than %d script files" % FILES_MAX,
+                               "payload-write-gate.sh could not tell what all of them do: it reads at most %d script files "
+                               "of a command for the links they make." % FILES_MAX, b)
+                        too_many = True
+                        break
+                    readings.add((full, b))
+                    body, why_not = file_text(full)
+                if body is None:
+                    if is_own:
+                        unread.append((path, full, why_not, b))
+                    continue
+                first = body.split("\n", 1)[0]
+                if head or (first.startswith("#!") and not re.search(r"(?:^|[/\s])(?:ba|z|da|k)?sh(?:\s|$)", first[2:])):
+                    script_links(body, b, bool(re.search(r"perl|ruby|php", head or first)))
+                    if re.search(r"python", head or first):
+                        for w in python_file_writes(body, full, b):
+                            add_placed(w, b)
+                else:
+                    # A shell script larger than the shared reader takes: its link commands, as text. A
+                    # redirection that holds an & (2>&1, >&, &>) is read to its end, never cut at the &,
+                    # so it is taken out whole with the others (place_link, claude-config#3775).
+                    for m in re.finditer(r"(?:^|[\n;&|({])[ \t]*(ln|link)[ \t]+((?:[<>]&|&>|[^\n;&|])+)", body):
+                        place_link(m.group(1) + " " + m.group(2), b, True)
+                    script_links(body, b, False)
+            if too_many:
                 break
-            readings.add((full, b))
-            body, why_not = file_text(full)
-        if body is None:
-            if is_own:
-                unread.append((path, full, why_not, b))
-            continue
-        first = body.split("\n", 1)[0]
-        if head or (first.startswith("#!") and not re.search(r"(?:^|[/\s])(?:ba|z|da|k)?sh(?:\s|$)", first[2:])):
-            script_links(body, b, bool(re.search(r"perl|ruby|php", head or first)))
-        else:
-            # A shell script larger than the shared reader takes: its link commands, as text. A
-            # redirection that holds an & (2>&1, >&, &>) is read to its end, never cut at the &,
-            # so it is taken out whole with the others (place_link, claude-config#3775).
-            for m in re.finditer(r"(?:^|[\n;&|({])[ \t]*(ln|link)[ \t]+((?:[<>]&|&>|[^\n;&|])+)", body):
-                place_link(m.group(1) + " " + m.group(2), b, True)
-            script_links(body, b, False)
-    if unread:
-        # ONLY THE WORD WHERE A SCRIPT IS RUN IS TAKEN OUT (claude-config#3775, found in review
-        # 2026-11-27). Every occurrence of every script path the command runs was taken out as plain
-        # text before a payload path was looked for, so a script named a took each letter a out of
-        # payload/, and a script run by its payload path took out the same path given as a word to
-        # the script that could not be read: both let through, against the answer recorded in the
-        # pull request of #3689 ("3.103.1 Keep refusing it"). Now a path is taken out only where it
-        # stands as a whole word, and once for each time the command runs it. Which of several
-        # equal words goes makes no difference to what is left to search.
-        rest_of_it = cmd
-        for p in own_scripts:
-            if p:
-                rest_of_it = re.sub(r"(?:^|(?<=[\s\"\x27`;&|()<>]))" + re.escape(p) + r"(?=[\s\"\x27`;&|()<>]|$)",
-                                    " ", rest_of_it, count=1)
-        # THE SEARCH AS IT WAS IS GONE (claude-config#3855). Taking every occurrence out could also
-        # MAKE the word payload/ appear, where a script name sat against it inside a longer word:
-        # a script named x beside xpayload/hooks, or one named s beside /payloads. Those two
-        # refusals were for a path that is no payload path, and the gate on main lets both
-        # through. The pull request of #3775 asked the old search as well until Dan chose, and on
-        # 2026-11-27 he chose "Keep now, drop in #3855". Only the search above is asked now.
-        written = heredoc_written()
-        for path, full, why_not, b in unread:
-            if full in written:
-                continue
-            if re.search(NAMES_PAYLOAD, rest_of_it) or re.search(IN_PAYLOAD, b.lstrip(UNKNOWN)):
-                t = UNTOLD + re.sub(r"\s+", " ", "a command that runs the script file %s, which this gate could not read" % full) \
-                    + "\t" + re.sub(r"\s+", " ", "payload-write-gate.sh could not read the script file %s (%s), so a link or "
-                    "a write it makes cannot be read from it, and the command names a payload/ path besides it or "
-                    "runs inside a payload folder." % (full, why_not)) + "\t"
-                if t not in targets:
-                    targets.append(t)
+        if unread:
+            # ONLY THE WORD WHERE A SCRIPT IS RUN IS TAKEN OUT (claude-config#3775, found in review
+            # 2026-11-27). Every occurrence of every script path the command runs was taken out as plain
+            # text before a payload path was looked for, so a script named a took each letter a out of
+            # payload/, and a script run by its payload path took out the same path given as a word to
+            # the script that could not be read: both let through, against the answer recorded in the
+            # pull request of #3689 ("3.103.1 Keep refusing it"). Now a path is taken out only where it
+            # stands as a whole word, and once for each time the command runs it. Which of several
+            # equal words goes makes no difference to what is left to search.
+            rest_of_it = cmd
+            for p in own_scripts:
+                if p:
+                    rest_of_it = re.sub(r"(?:^|(?<=[\s\"\x27`;&|()<>]))" + re.escape(p) + r"(?=[\s\"\x27`;&|()<>]|$)",
+                                        " ", rest_of_it, count=1)
+            # THE SEARCH AS IT WAS IS GONE (claude-config#3855). Taking every occurrence out could also
+            # MAKE the word payload/ appear, where a script name sat against it inside a longer word:
+            # a script named x beside xpayload/hooks, or one named s beside /payloads. Those two
+            # refusals were for a path that is no payload path, and the gate on main lets both
+            # through. The pull request of #3775 asked the old search as well until Dan chose, and on
+            # 2026-11-27 he chose "Keep now, drop in #3855". Only the search above is asked now.
+            written = heredoc_written()
+            for path, full, why_not, b in unread:
+                if full in written:
+                    continue
+                if re.search(NAMES_PAYLOAD, rest_of_it) or re.search(IN_PAYLOAD, b.lstrip(UNKNOWN)):
+                    t = UNTOLD + re.sub(r"\s+", " ", "a command that runs the script file %s, which this gate could not read" % full) \
+                        + "\t" + re.sub(r"\s+", " ", "payload-write-gate.sh could not read the script file %s (%s), so a link or "
+                        "a write it makes cannot be read from it, and the command names a payload/ path besides it or "
+                        "runs inside a payload folder." % (full, why_not)) + "\t"
+                    if t not in targets:
+                        targets.append(t)
 except Exception:
     untold("a command whose script files this gate could not read",
            "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
+
+# THE WRITES A CALL DOES NOT SHOW IN THE WORDS OF THE COMMAND THAT MAKES THEM (claude-config#5331).
+#
+# Read by lib/call-reading.py (added_writes), which reads the whole call once: its commands, the
+# heredoc each is handed, and the names the call sets. Each write it gives is judged here as the
+# same word typed out is, in the folder the shell moved to before it, so this reading only adds:
+#   a write through a name the call sets once, at the top, to a plain value, judged with the
+#   value written out. Only a word this gate reads as written when it is typed (a redirection,
+#   a word of a program in WRITERS, of an in place sed, of dd, the folders of a find that
+#   writes), so a chmod or a read through such a name is judged as it is typed out;
+#   a file named by the diff a patch or a git apply is handed in the call (a heredoc, a here
+#   string, a file the same call copies from a heredoc). git applies a diff from the top of its
+#   work tree when it runs below it, so those are judged from both.
+# A diff whose text is not in the call (a file already on disk, a pipe) is not judged here: the
+# check after the call names what it changed (claude-config#3855). A call that reading cannot
+# read (a case, a function) adds nothing here and keeps the verdict it had. With the library
+# missing, or holding another reading than this gate asks for, nothing is added and the gate
+# says so (LIBRARY). Where the library is in place and its reading fails on a call, a call that
+# may hold one of these writes is refused as untold, on the terms a script file that cannot be
+# read is: only where the command names a payload/ path or runs inside a payload folder.
+READING_NOW[0] = "more writes"
+MORE_PROGRAMS = WRITERS + ("sed", "dd", "find")
+def moved_through(cds):
+    b = cwd
+    for c in cds:
+        b = move(c, b)
+    return b
+def held_as_typed(told=()):
+    for tok, b in HELD:
+        if tok.strip("\"\x27") not in told:
+            add(tok, b)
+try:
+    if MORE_FAILED:
+        raise ValueError("the reading of the whole call failed")
+    more = MORE or {"writes": []}
+    held_as_typed(set((w.get("typed") or "").strip("\"\x27") for w in more["writes"]) - set([""]))
+    for w in more["writes"]:
+        b = moved_through(w["cds"])
+        bases = [b]
+        if w.get("tree") and not b.startswith(UNKNOWN):
+            top = tree_top(b)
+            if top and top != b:
+                bases.append(top)
+        if w["form"] == "set":
+            # loose: a word the library names by the plain rule for a command its table could
+            # not read (a pattern or braces beside the name, an edit in place, a git mv).
+            if w.get("redirect") or w.get("program") in MORE_PROGRAMS or w.get("loose"):
+                add(w["word"], b)
+        elif w["form"] == "patch":
+            for x in bases:
+                add(w["word"], x)
+except Exception:
+    held_as_typed()
+    if re.search(r"(?:^|[\s;&|(])(?:patch\s|git\s[^;&|\n]*\bapply\b|[A-Za-z_][A-Za-z0-9_]*=)", cmd):
+        untold("a command whose patch, git apply and variable writes this gate could not read",
+               "payload-write-gate.sh could not read the writes this command makes outside the words of the "
+               "command that makes them: lib/call-reading.py is missing, or its reading failed.", cwd)
 
 # Last, once every reading above has asked for its whole commands: each text none could be read
 # from (WHOLE_UNREAD) has every payload path it holds taken for a write, in every folder a cd of
@@ -4145,16 +4780,24 @@ def rows_for(reading):
 try:
     import json as _json
     sys.stdout.write(_json.dumps({"by": targets.by, "files": FILES_OPENED,
-                                  "rows": {r: rows_for(r) for r in READINGS}}) + "\n")
+                                  "rows": {r: rows_for(r) for r in READINGS}, "library": LIBRARY[0]}) + "\n")
 except Exception:
     sys.stdout.write("{}\n")
 print("\n".join(seen))
 '
-    read_out="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c 'exec(compile(open(3, "rb").read(), "the reading of where a shell command writes", "exec"))' 3<<<"$WRITE_READING_PY" 2>/dev/null)" || { REFUSAL_READING="failed reading"; refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."; }
+    read_out="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" PW_CALL_READING="$HOOK_DIR/lib/call-reading.py" python3 -B -c 'exec(compile(open(3, "rb").read(), "the reading of where a shell command writes", "exec"))' 3<<<"$WRITE_READING_PY" 2>/dev/null)" || { REFUSAL_READING="failed reading"; refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."; }
     # Its first line is where each destination came from, for the refusal log alone; the
     # destinations are every line after it.
     GATE_ORIGINS="${read_out%%$'\n'*}"
     case "$read_out" in *$'\n'*) targets="${read_out#*$'\n'}" ;; *) targets="" ;; esac
+    # The last thing that line says is how the reading found lib/call-reading.py when it asked
+    # for it: nothing where it never asked, ok, or why it could not be asked. An answer given
+    # without it is said once to each session, and that record is dropped when the library answers again.
+    case "$GATE_ORIGINS" in
+      *'"library": "ok"}') library_stamp; [ -e "$LIBRARY_STAMP" ] && rm -f "$LIBRARY_STAMP" ;;
+      *'"library": ""}') ;;
+      *'"library": "'*) library_why="${GATE_ORIGINS##*\"library\": \"}"; library_said "${library_why%%\"*}" ;;
+    esac
     ;;
   *) exit 0 ;;
 esac
