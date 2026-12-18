@@ -319,7 +319,7 @@ class ConnectionsToThisMachine(unittest.TestCase):
             self.m._read()
 
     def reports(self):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [e for e in map(json.loads, f) if e.get("event") == "report"]
 
     def test_only_a_connection_to_this_machine_seen_is_kept_apart_and_is_not_clean(self):
@@ -477,7 +477,7 @@ class Refusals(unittest.TestCase):
             self.m._read()
 
     def events(self, kind):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [e for e in map(json.loads, f) if e.get("event") == kind]
 
     def test_a_refused_probe_is_recorded_and_counted_and_the_run_is_clean(self):
@@ -581,7 +581,7 @@ class Refusals(unittest.TestCase):
                                  "a refusal is never counted as a connection that left")
                 self.assertIn("reporting rule", out["why"])
                 self.assertIn("%s port %d (1 report)" % (process, port), out["why"])
-                with open(m.events_path) as f:
+                with open(egress.shown(m.rdir, "egress.jsonl")) as f:
                     written = [json.loads(line) for line in f]
                 self.assertEqual([(e["event"], e["pid"], e.get("mismatch")) for e in written], [("refused", 741, True)])
 
@@ -609,7 +609,7 @@ class Refusals(unittest.TestCase):
                 with mock.patch.object(m, "_name", return_value=(["192.0.2.1"], None, [])):
                     m._read()
                 out = m.judge()
-                with open(m.events_path) as f:
+                with open(egress.shown(m.rdir, "egress.jsonl")) as f:
                     written = [json.loads(line) for line in f]
                 self.assertEqual([(e["event"], e.get("mismatch")) for e in written], [(event, mismatch)])
                 self.assertEqual(out["verdict"], verdict, out)
@@ -679,15 +679,21 @@ class Refusals(unittest.TestCase):
         real = os.path.join(os.path.realpath(self.tmp.name), "ledger")
         os.mkdir(real)
         os.symlink(real, os.path.join(self.tmp.name, "by-a-link"))
-        with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "by-a-link")):
+        kept = os.path.join(os.path.realpath(self.tmp.name), "home", "kept")
+        with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "by-a-link"),
+                             VERIFICATION_HOME=os.path.join(self.tmp.name, "home")):
             for text in (egress.profile_text, egress.drive_profile_text, egress.canary_profile_text):
                 lines = text("T").splitlines()
                 self.assertEqual(lines[:3], ["(version 1)", "(allow default)", self.ledger_rule(real)], text.__name__)
-                self.assertEqual([line for line in lines if "subpath" in line], [self.ledger_rule(real)])
+                # The ledger's folder, and where runs keep what is their own, closed to reads too (claude-config#5352).
+                self.assertEqual([line for line in lines if "subpath" in line],
+                                 [self.ledger_rule(real), self.ledger_rule(kept), '(deny file-read* (subpath "%s"))' % kept])
+                closed = [line for line in lines if line.startswith("(deny file-")]
+                self.assertEqual(len(closed), len(set(closed)), "a name on the way to both folders was refused twice")
                 # Before every rule about connections, whose order decides what a profile reports.
                 about = ["network" in line for line in lines[2:]]
                 self.assertEqual(about, sorted(about), text.__name__)
-                self.assertTrue(all("file-write" in line for line, network in zip(lines[2:], about) if not network))
+                self.assertTrue(all(line.startswith("(deny file-") for line, network in zip(lines[2:], about) if not network))
 
     def kept_in_place(self, text):
         """The names a profile lets nothing rename, remove or replace."""
@@ -700,11 +706,15 @@ class Refusals(unittest.TestCase):
         top = os.path.realpath(self.tmp.name)
         folder = os.path.join(top, "home", "kept", "ledger")
         os.makedirs(folder)
-        kept = self.kept_in_place(egress.profile_text("T", folder))
+        # Where runs keep what is their own is on the same way here, so it adds no name of its own.
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=os.path.join(top, "home")):
+            kept = self.kept_in_place(egress.profile_text("T", folder))
         above = [os.path.join(top, "home", "kept"), os.path.join(top, "home"), top]
         while above[-1] != os.path.dirname(above[-1]):
             above.append(os.path.dirname(above[-1]))
-        self.assertEqual(sorted(kept), sorted(above[:-1]), "every folder above it, and never the root")
+        # The folder of receipt folders is kept in place too, as a name beside those (receipts_rule).
+        self.assertEqual(sorted(kept), sorted(above[:-1] + [os.path.join(top, "home", "receipts")]),
+                         "every folder above it, and never the root")
         self.assertNotIn(folder, kept, "the folder itself is refused with everything under it")
 
     def test_a_symlink_on_the_way_to_the_ledgers_folder_is_kept_in_place_with_the_way_to_what_it_names(self):
@@ -1014,7 +1024,7 @@ class WithheldReports(unittest.TestCase):
         recorded_when_run, stand_in = [], canary_runs()
 
         def run(cmd, **kw):
-            with open(self.m.events_path) as f:
+            with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
                 recorded_when_run.append([e["canary"] for e in map(json.loads, f) if e["event"] == "canary-fired"])
             return stand_in(cmd, **kw)
 
@@ -1144,7 +1154,7 @@ class BeatProgram(unittest.TestCase):
         self.m._beat()
         self.assertEqual([(b["beat"], b["port"], b["seen"]) for b in self.m.beats],
                          [(1, egress.BEAT_PORT + 1, False), (2, egress.BEAT_PORT + 2, False)])
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             events = [json.loads(line) for line in f]
         self.assertEqual([(e["event"], e["beat"]) for e in events], [("beat-fired", 1), ("beat-fired", 2)])
 
@@ -1167,7 +1177,7 @@ class BeatProgram(unittest.TestCase):
     # reported, so before the status was read every one of these runs read clean.
 
     def events(self):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [json.loads(line) for line in f]
 
     def stopped_and_judged(self):
@@ -1556,7 +1566,7 @@ class StreamEnding(unittest.TestCase):
         return killpg
 
     def ended_events(self):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [json.loads(line) for line in f if '"stream-ended"' in line]
 
     def test_a_stream_it_stops_is_read_as_it_ends(self):
@@ -1637,7 +1647,7 @@ class TheMacsLedger(unittest.TestCase):
         env = mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "ledger"))
         env.start()
         self.addCleanup(env.stop)
-        self.rdir = os.path.join(self.tmp.name, "receipt")
+        self.rdir = os.path.join(self.tmp.name, "receipts", "receipt")
         os.makedirs(self.rdir)
         self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
         self.clock = Clock()
@@ -1744,8 +1754,9 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual([e["k"] for e in self.ledger_lines()], ["drive-77-1-before"])
 
     def logged(self, calls):
-        """The harness's own log of the drive calls that ended, one line each, beside the receipt."""
-        with open(os.path.join(self.rdir, egress.DRIVES), "w") as f:
+        """The harness's own log of the drive calls that ended, one line each, in the run's own folder."""
+        os.makedirs(egress.kept_folder(self.rdir), exist_ok=True)
+        with open(self.m.drives, "w") as f:
             f.write('{"area": "invoices", "exit": 0}\n' * calls)
 
     def test_drive_calls_whose_test_connections_were_all_reported_read_clean(self):
@@ -2097,7 +2108,7 @@ class TheRunsOwnFolder(unittest.TestCase):
         killpg = mock.patch.object(egress.os, "killpg")
         killpg.start()
         self.addCleanup(killpg.stop)
-        self.rdir = os.path.join(self.tmp.name, "receipt")
+        self.rdir = os.path.join(self.tmp.name, "receipts", "receipt")
         os.makedirs(self.rdir)
         self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
         self.addCleanup(self.m.stop_stream)
@@ -2202,10 +2213,12 @@ class TheRunsOwnFolder(unittest.TestCase):
         with open(os.path.join(self.rdir, "receipt.json"), "w") as f:
             json.dump({"sandbox": ["/usr/bin/env", "-f", "/serve/wrote/this.sb"], "ledger": "/serve/wrote/this"}, f)
         os.symlink(word, os.path.join(self.rdir, "receipt.json.tmp"))
-        rec = run_session.update_receipt(self.rdir, ready_at="2026-10-23T23:00:05Z")
+        os.makedirs(egress.kept_folder(self.rdir))
+        rec = run_session.update_receipt(self.rdir, first=True, ready_at="2026-10-23T23:00:05Z")
         self.assertEqual(egress.drive_wrap(RID), said)
         self.assertFalse(os.path.islink(os.path.join(self.rdir, "receipt.json")), "the receipt is the symlink serve left")
-        self.assertEqual(run_session.read_receipt(self.rdir), rec, "the receipt was not written")
+        with open(os.path.join(self.rdir, "receipt.json")) as f:
+            self.assertEqual(json.load(f), rec, "the receipt was not written")
         self.assertEqual(rec["ready_at"], "2026-10-23T23:00:05Z")
 
     def test_what_a_drive_call_runs_under_can_be_written_by_nothing_once_it_is_said(self):
@@ -2732,7 +2745,7 @@ class KernelTies(KernelFixture):
         self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["unreported"]), ("clean", [], []), out)
 
     def written(self):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [(e["pid"], e["whose"]) for e in map(json.loads, f) if e.get("event") == "kernel"]
 
     def test_a_drive_calls_test_connection_read_before_it_said_its_pid_is_recorded_as_nobodys_yet_never_the_runs(self):
@@ -3468,7 +3481,7 @@ class KernelRule(KernelFixture):
         self.spawn(210, SERVE)
         self.names[(210, 443)] = ["203.0.113.7"]
         self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0")])
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             events = [json.loads(line) for line in f]
         got = [e for e in events if e["event"] == "kernel"]
         self.assertEqual([(e["whose"], e["process"], e["pid"], e["port"], e["protocol"], e["addresses"]) for e in got],

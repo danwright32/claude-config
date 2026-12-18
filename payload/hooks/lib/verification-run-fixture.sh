@@ -195,6 +195,7 @@ if spec.get("block"):
          "screens": [{"area": "invoices", "screen": "list", "path": "/invoices", "seed": "demo", "synthetic": True}],
          "shots": [dict(r, sha256="0" * 64, url=s.image_url("acme/widget", COMMIT, folder, r["name"])) for r in req]}
     view = json.load(open(os.path.join(fake, "view.json"), encoding="utf-8", errors="replace"))
+    os.makedirs(os.path.join(home, "kept", rid), exist_ok=True)  # the head run's own folder, as start makes it
     view["body"] = s.render_into_body(m, view["body"], home=home)
     w(os.path.join(fake, "view.json"), json.dumps(view))
     w(os.path.join(fake, "listing.json"), json.dumps([{"name": r["name"], "type": "file"} for r in req]))
