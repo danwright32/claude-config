@@ -169,7 +169,7 @@ export const lastingFiles = async (
     // (#830: an issue body written to `$(mktemp)` named a memory path). Nor does one through a
     // variable the command fixed for certain, which lands where its path says (#1241, certainPath),
     // nor one through the variable of a for loop whose words the command fixes (certainLoopPath).
-    else if (unread(f) && !(f.path && certainPath(f.word, command, home) === f.path) && !(f.path && (await certainLoopPath(f.word, f.path, command, home, isSet, abs => lastingMemory(abs, home, inCheckout)))) && (await throughSettable(f.word, command, isSet)))
+    else if (unread(f) && !(f.path && certainPath(f.word, command, home) === f.path) && !(f.path && (await certainLoopPath(f.word, f.path, command, home, isSet, abs => lastingMemory(abs, home, inCheckout), f.run))) && (await throughSettable(f.word, command, isSet)))
       for (const m of (mentions ??= await mentioned(read.text ?? command, home, inCheckout, isSet))) add(m)
   }
   if (read.guessed) for (const m of out) if (!named.includes(m) && !read.guessed.includes(m)) read.guessed.push(m)
@@ -335,15 +335,29 @@ const MAX_LOOP_READINGS = 4096
  * escape before it hides it from that count (`read -an`, `declare -n r=\n`); and every word of the
  * loop is plain text as typed, the list ended by a `;` or a new line before `do`. Anywhere else, a
  * name straight after a dash, a dot, a slash or a backslash is the end of a flag, a file name or an
- * escape (`-n`, `\n`) and names no variable.
+ * escape (`-n`, `\n`) and names no variable. One straight after a brace does, unless the brace is
+ * that of `${n}`: the shell expands `read {n,x}` to a read into each name.
  */
 const loopWords = (name: string, command: string): string[] | undefined => {
-  const bare = command.match(new RegExp(`(?<![\\w$./\\\\{-])${name}(?!\\w)`, 'g')) ?? []
+  const bare = command.match(new RegExp(`(?<![\\w$./\\\\-]|\\$\\{)${name}(?!\\w)`, 'g')) ?? []
   if (bare.length !== 1 || command.split(`\${${name}`).length !== command.split(`\${${name}}`).length) return undefined
   if (new RegExp(`${SETTER}[-\\\\]\\w*${name}(?!\\w)`).test(command)) return undefined
   const loop = new RegExp(`(?:^|[\\n;&|({]|\\bdo|\\bthen|\\belse)[ \\t]*for[ \\t]+${name}[ \\t]+in((?:[ \\t]+[^\\s;&|<>()"'\\x60\\\\$]+)+)[ \\t]*(?:;|\\n)[ \\t\\n]*do(?=[ \\t\\n])`).exec(command)
   const words = loop?.[1]?.trim().split(/[ \t]+/)
   return words?.length && words.every(steady) ? words : undefined
+}
+
+// Each place the command writes `word` as a word of its own, bare or in double quotes, as whether
+// it is there the target of a redirect that writes: the redirect's sign, then at most spaces and
+// the quote.
+const placesOf = (word: string, command: string): boolean[] => {
+  const places: boolean[] = []
+  for (let at = command.indexOf(word); at >= 0; at = command.indexOf(word, at + 1)) {
+    const before = command.slice(0, at)
+    if (!/(?:^|[\s">|])$/.test(before) || !/^(?:$|[\s";&|)])/.test(command.slice(at + word.length))) continue
+    places.push(/>\|?[ \t]*"?$/.test(before))
+  }
+  return places
 }
 
 /**
@@ -359,10 +373,17 @@ const loopWords = (name: string, command: string): string[] | undefined => {
  * runs no text as shell code, names no IFS, and sets no variable through a name it works out
  * (SPLITS_OR_SETS); `path` is where the word lands with one of the loop's words in each variable's
  * place; and with any of them empty, as it is wherever its loop did not run in the shell that reads
- * the word, the word lands on nothing `lasting` calls lasting memory. False whenever any of that
- * does not hold, and the word is then judged as before.
+ * the word, the word lands on nothing `lasting` calls lasting memory. A word that is nothing but
+ * its variables is then no word at all, and a program's later words move up, so one that writes
+ * its last word writes the word before (`cp a b $n`, measured in zsh). So a word not `handed` to a
+ * script, each of whose words is judged alone, is certain only where the command writes it as a
+ * word of its own (placesOf): one the reader built, as it builds the file a copy makes inside the
+ * folder its last word names, stands nowhere the guard can read; and one that is nothing but its
+ * variables must at every such place be a redirect's target, which the shell still reads as the
+ * redirect's word and refuses when it is empty. False whenever any of that does not hold, and the
+ * word is then judged as before.
  */
-export const certainLoopPath = async (word: string, path: string, command: string, home: string, isSet: IsSet, lasting: (abs: string) => Promise<boolean>): Promise<boolean> => {
+export const certainLoopPath = async (word: string, path: string, command: string, home: string, isSet: IsSet, lasting: (abs: string) => Promise<boolean>, handed = false): Promise<boolean> => {
   const uses = [...word.matchAll(USES)]
   const names = [...new Set(uses.map(m => (m[1] ?? m[2]) as string))]
   if (!names.length || uses.some(m => word[(m.index ?? 0) + m[0].length] === ':') || RUNS_TEXT.test(command) || SPLITS_OR_SETS.test(command)) return false
@@ -378,6 +399,10 @@ export const certainLoopPath = async (word: string, path: string, command: strin
   }
   const lands = readings.find(r => r.whole && steady(r.text) && (r.text.startsWith('/') ? resolvePath(r.text, '/', home) === path : path.endsWith(`/${r.text}`)))
   if (!lands) return false
+  if (!handed) {
+    const places = placesOf(word, command)
+    if (!places.length || (readings.some(r => r.text === '') && !places.every(Boolean))) return false
+  }
   // The folder a relative word is read in, which the reader knew and the path shows.
   const folder = lands.text.startsWith('/') ? undefined : path.slice(0, path.length - lands.text.length)
   for (const r of readings) {

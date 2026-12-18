@@ -368,6 +368,13 @@ const stillAsked: [string, string][] = [
   ['a print into the variable named after a flag', `for n in 1 2; do gh pr view $n; print -rvn x; done; ${READS_MEMORY}`],
   ['a value given through a name the shell works out, zsh', `for n in 1 2; do gh pr view $n; : \${(P)V::=x}; done; ${READS_MEMORY}`],
   ['a value given through a name the shell works out, bash', `for n in 1 2; do gh pr view $n; : \${!V:=x}; done; ${READS_MEMORY}`],
+  // Where the loop never ran, a word that is the variable alone is no word, and a program's later words move up.
+  ['a copy whose last word is the variable, after a memory file', `false && for n in out; do :; done; cp notes.md ${HOME}/.claude/projects/p/memory/topic.md $n`],
+  ['a copy in the loop whose last word is the variable, beside a read of a memory file', `for n in a b; do cp notes.md $n; done; ${READS_MEMORY}`],
+  ['an output option whose value is the variable, before a memory file', `false && for n in out.txt; do :; done; sort -o $n ${LESSONS}`],
+  // A builtin handed the variable's name inside braces, which the shell expands to that name.
+  ['a read into the variable named inside braces', `for n in /tmp/a; do read {n,x} <<< ${LESSONS}; echo hi >> $n; done`],
+  ['a typeset of the variable named inside braces', `for n in 1 2; do gh pr view $n; typeset {n,x}=${HOME}/.claude/CLAUDE.md; done; ${READS_MEMORY}`],
 ]
 for (const [name, command] of stillAsked)
   test(`a word through a loop variable is still asked about: ${name}`, async () => {
@@ -385,7 +392,41 @@ test('a word through a loop variable that is empty where it is read is judged wh
 
 // certainLoopPath itself, on readings a reader may or may not give: what it calls certain.
 const NEVER_LASTING = async () => false
-const certain = (word: string, path: string, command: string, lasting: (abs: string) => Promise<boolean> = NEVER_LASTING) => certainLoopPath(word, path, command, HOME, NOT_SET, lasting)
+const certain = (word: string, path: string, command: string, lasting: (abs: string) => Promise<boolean> = NEVER_LASTING, handed = false) => certainLoopPath(word, path, command, HOME, NOT_SET, lasting, handed)
+// The same, of a command that goes on to write the word as a redirect's target, where the test is of another condition.
+const certainWritten = (word: string, path: string, command: string, lasting: (abs: string) => Promise<boolean> = NEVER_LASTING) => certain(word, path, `${command}; echo hi >> ${word}`, lasting)
+test('a word the command writes nowhere as a word of its own is not certain, since the reader built it', async () => {
+  // The file a copy makes inside the folder its last word names: with the variable empty the copy lands on the word before.
+  expect(await certain('$n/notes.md', `${LOOP_DIR}/ok/notes.md`, 'for n in ok; do cp notes.md $n; done')).toBe(false)
+  expect(await certain('out/$n.md', `${LOOP_DIR}/out/ok.md`, 'for n in ok; do echo hi >> "out"/$n.md; done')).toBe(false)
+  expect(await certain('out/$n.md', `${LOOP_DIR}/out/ok.md`, 'for n in ok; do echo hi >> xout/$n.md; echo hi >> out/$n.mdx; done')).toBe(false)
+  expect(await certain('out/$n.md', `${LOOP_DIR}/out/ok.md`, 'for n in ok; do echo hi >> out/$n.md; done')).toBe(true)
+  expect(await certain('out/$n.md', `${LOOP_DIR}/out/ok.md`, 'for n in ok; do (cp a out/$n.md); done')).toBe(true)
+  // A word handed to a script is one of words each judged alone, wherever it stands.
+  expect(await certain('$n/notes.md', `${LOOP_DIR}/ok/notes.md`, 'for n in ok; do gh pr view $n; done', NEVER_LASTING, true)).toBe(true)
+})
+test('a word that is its loop variables alone is certain only where the shell reads a word there with them empty', async () => {
+  // A redirect's target is still the redirect's, and a word handed to a script is one of words each judged alone.
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do echo hi >> $n; done')).toBe(true)
+  expect(await certain('${n}', `${LOOP_DIR}/ok`, 'for n in ok; do echo hi > "${n}"; done')).toBe(true)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do echo hi >| $n; done')).toBe(true)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do echo hi >>$n; done')).toBe(true)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do echo hi >|$n; done')).toBe(true)
+  // In single quotes the shell expands nothing, so that is no place the variable's word stands.
+  expect(await certain('$n', `${LOOP_DIR}/ok`, "for n in ok; do echo hi > '$n'; done")).toBe(false)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do gh pr view $n; done', NEVER_LASTING, true)).toBe(true)
+  // Any other word gone moves the program's later words up: a write of the last lands on the one before.
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do cp a b $n; done')).toBe(false)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do cp a $n; echo hi > $n; done')).toBe(false)
+  expect(await certain('$a$b', `${LOOP_DIR}/xy`, 'for a in x; do for b in y; do cp s $a$b; done; done')).toBe(false)
+  // A > inside a quoted word before it is no redirect, and neither is one the word only follows at a distance.
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do cp a "b >" $n; done')).toBe(false)
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do echo hi > out $n; done')).toBe(false)
+  // The word written nowhere in the command as a word of its own is no redirect's target either.
+  expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok; do echo hi > x$n; done')).toBe(false)
+  // A word that keeps text with the variable empty is still a word.
+  expect(await certain('out-$n', `${LOOP_DIR}/out-ok`, 'for n in ok; do cp a b out-$n; done')).toBe(true)
+})
 test('a loop word that is not plain text leaves every word of its loop unread', async () => {
   expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok other; do echo hi >> $n; done')).toBe(true)
   expect(await certain('$n', `${LOOP_DIR}/ok`, 'for n in ok *.md; do echo hi >> $n; done')).toBe(false)
@@ -396,46 +437,46 @@ test('a loop word that is not plain text leaves every word of its loop unread', 
 })
 test('a word that is not plain text around its loop variable is unread, though a reader places it', async () => {
   const command = 'for n in ok; do echo hi >> out; done'
-  expect(await certain('$n.txt', `${LOOP_DIR}/ok.txt`, command)).toBe(true)
-  expect(await certain('$n*', `${LOOP_DIR}/ok*`, command)).toBe(false)
-  expect(await certain('$n[1]', `${LOOP_DIR}/ok[1]`, command)).toBe(false)
-  expect(await certain('sub//$n', `${LOOP_DIR}/sub//ok`, command)).toBe(false)
+  expect(await certainWritten('$n.txt', `${LOOP_DIR}/ok.txt`, command)).toBe(true)
+  expect(await certainWritten('$n*', `${LOOP_DIR}/ok*`, command)).toBe(false)
+  expect(await certainWritten('$n[1]', `${LOOP_DIR}/ok[1]`, command)).toBe(false)
+  expect(await certainWritten('sub//$n', `${LOOP_DIR}/sub//ok`, command)).toBe(false)
 })
 test('a word of more readings than the guard will follow is unread', async () => {
   const eight = '1 2 3 4 5 6 7 8'
   const three = `for a in ${eight}; do for b in ${eight}; do for c in ${eight}; do :; done; done; done`
   const four = `for a in ${eight}; do for b in ${eight}; do for c in ${eight}; do for d in ${eight}; do :; done; done; done; done`
-  expect(await certain('x$a$b$c', `${LOOP_DIR}/x111`, three)).toBe(true)
-  expect(await certain('x$a$b$c$d', `${LOOP_DIR}/x1111`, four)).toBe(false)
+  expect(await certainWritten('x$a$b$c', `${LOOP_DIR}/x111`, three)).toBe(true)
+  expect(await certainWritten('x$a$b$c$d', `${LOOP_DIR}/x1111`, four)).toBe(false)
 })
 test('a colon straight after a loop variable leaves the word unread, braced or not', async () => {
   const command = 'for f in a.bak; do cp $f out; done'
-  expect(await certain('$f.txt', `${LOOP_DIR}/a.bak.txt`, command)).toBe(true)
-  expect(await certain('x-${f}-y', `${LOOP_DIR}/x-a.bak-y`, command)).toBe(true)
-  expect(await certain('$f:r', `${LOOP_DIR}/a.bak:r`, command)).toBe(false)
-  expect(await certain('${f}:r', `${LOOP_DIR}/a.bak:r`, command)).toBe(false)
-  expect(await certain('pre:$f', `${LOOP_DIR}/pre:a.bak`, command)).toBe(true)
+  expect(await certainWritten('$f.txt', `${LOOP_DIR}/a.bak.txt`, command)).toBe(true)
+  expect(await certainWritten('x-${f}-y', `${LOOP_DIR}/x-a.bak-y`, command)).toBe(true)
+  expect(await certainWritten('$f:r', `${LOOP_DIR}/a.bak:r`, command)).toBe(false)
+  expect(await certainWritten('${f}:r', `${LOOP_DIR}/a.bak:r`, command)).toBe(false)
+  expect(await certainWritten('pre:$f', `${LOOP_DIR}/pre:a.bak`, command)).toBe(true)
 })
 test('a word that lands on lasting memory with a loop variable empty is not certain', async () => {
   const command = 'for n in x; do :; done'
   const lessons = async (abs: string) => abs === LESSONS
-  expect(await certain(`${LESSONS}$n`, `${LESSONS}x`, command, lessons)).toBe(false)
-  expect(await certain(`${HOME}/.claude/$n/LESSONS.md`, `${HOME}/.claude/x/LESSONS.md`, command, lessons)).toBe(false)
-  expect(await certain(`${HOME}/.claude/NOTES.md$n`, `${HOME}/.claude/NOTES.mdx`, command, lessons)).toBe(true)
+  expect(await certainWritten(`${LESSONS}$n`, `${LESSONS}x`, command, lessons)).toBe(false)
+  expect(await certainWritten(`${HOME}/.claude/$n/LESSONS.md`, `${HOME}/.claude/x/LESSONS.md`, command, lessons)).toBe(false)
+  expect(await certainWritten(`${HOME}/.claude/NOTES.md$n`, `${HOME}/.claude/NOTES.mdx`, command, lessons)).toBe(true)
   // A relative word is placed in the folder the reader placed the whole word in.
   const here = async (abs: string) => abs === `${LOOP_DIR}/CLAUDE.md`
-  expect(await certain('CLAUDE.md$n', `${LOOP_DIR}/CLAUDE.mdx`, command, here)).toBe(false)
-  expect(await certain('sub/$n/CLAUDE.md', `${LOOP_DIR}/sub/x/CLAUDE.md`, command, async abs => abs === `${LOOP_DIR}/sub/CLAUDE.md`)).toBe(false)
-  expect(await certain('notes$n.md', `${LOOP_DIR}/notesx.md`, command, here)).toBe(true)
+  expect(await certainWritten('CLAUDE.md$n', `${LOOP_DIR}/CLAUDE.mdx`, command, here)).toBe(false)
+  expect(await certainWritten('sub/$n/CLAUDE.md', `${LOOP_DIR}/sub/x/CLAUDE.md`, command, async abs => abs === `${LOOP_DIR}/sub/CLAUDE.md`)).toBe(false)
+  expect(await certainWritten('notes$n.md', `${LOOP_DIR}/notesx.md`, command, here)).toBe(true)
   // Two variables: either one empty is read, and both.
   const two = 'for a in x; do for b in y; do :; done; done'
-  expect(await certain(`${LESSONS}$a$b`, `${LESSONS}xy`, two, lessons)).toBe(false)
-  expect(await certain(`${HOME}/.claude/$a/LESSONS.md$b`, `${HOME}/.claude/x/LESSONS.mdy`, two, async abs => abs === `${HOME}/.claude/x/LESSONS.md`)).toBe(false)
+  expect(await certainWritten(`${LESSONS}$a$b`, `${LESSONS}xy`, two, lessons)).toBe(false)
+  expect(await certainWritten(`${HOME}/.claude/$a/LESSONS.md$b`, `${HOME}/.claude/x/LESSONS.mdy`, two, async abs => abs === `${HOME}/.claude/x/LESSONS.md`)).toBe(false)
   // With the variable empty the word climbs, or starts at the root where the reader placed it elsewhere.
-  expect(await certain('$n../x', `${LOOP_DIR}/x../x`, command)).toBe(false)
-  expect(await certain('$n/CLAUDE.md', `${LOOP_DIR}/x/CLAUDE.md`, command, async abs => abs === '/CLAUDE.md')).toBe(false)
+  expect(await certainWritten('$n../x', `${LOOP_DIR}/x../x`, command)).toBe(false)
+  expect(await certainWritten('$n/CLAUDE.md', `${LOOP_DIR}/x/CLAUDE.md`, command, async abs => abs === '/CLAUDE.md')).toBe(false)
   // One variable holds the root of the word: without it the word is placed where no reading says.
-  expect(await certain('$d$n', '/a/b', 'for d in /a/; do for n in b; do :; done; done')).toBe(false)
+  expect(await certainWritten('$d$n', '/a/b', 'for d in /a/; do for n in b; do :; done; done')).toBe(false)
 })
 
 // The route a target the words cannot name takes asks the disk about a temporary path it mentions,

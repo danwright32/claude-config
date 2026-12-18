@@ -4996,8 +4996,17 @@ and the band question is removed rather than kept beside it (L29). Three defects
     is wherever its loop did not run in the shell that reads the word (a loop behind `false &&`,
     in the background, in a function never called, or a `bash -c` that does not hold it), the
     word lands on nothing that is lasting memory, does not climb, and is still a path from the
-    root where the whole word was one. A word that lands
-    on lasting memory is asked about by that path, as before. The gap left is the one above.
+    root where the whole word was one. A second review added three: a name straight after a brace
+    counts as the variable standing bare, unless the brace is that of `${n}` (`read {n,x}` reads
+    into both names); a word that is nothing but its variables is no word at all once they are
+    empty, and a program's later words then move up, so `cp a b $n` writes `b` (measured in zsh,
+    where a redirect to the same empty word is refused by the shell and writes nothing), which
+    leaves such a word certain only as a redirect's target at every place the command writes it,
+    or as a word handed to a script, whose words are each judged alone; and a word the command
+    writes nowhere as a word of its own is one the reader built, as it builds `$n/notes.md` for
+    `cp notes.md $n`, so where the variable's word stands cannot be read and it is not certain.
+    A word that lands on lasting memory is asked about by that path, as before. The gap left is
+    the one above.
   - **Chosen: when the command mentions no lasting memory anywhere, the write goes through.** Asking
     is the harmless side for one save, but this question would name no file, since there is none to
     name, and would come on Claude's routine writes (`>> "$LOG"`, `> "$tmp"`, `tee "$out"`) many

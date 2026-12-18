@@ -42,3 +42,43 @@
 // Controls: a loop over plain words beside a read of a memory file still passes.
 {"id": "r-m50", "guard": "memory", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "for n in 4172 4179; do gh pr view $n --repo org1/repo1; done; cat /Users/dev/.claude/LESSONS.md | head -3"}
 {"id": "r-m51", "guard": "memory", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "for n in 1689 1690; do gh issue view $n --repo org1/repo1 > /private/tmp/replay/i$n.json; done; cat /Users/dev/.claude/LESSONS.md"}
+// A pipe the rule cannot match to its grep by the grep's words, and a block ended by a word of zsh.
+{"id": "r-s23", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "for g in grep; do $g -l KEY .env | xargs cat; done"}
+{"id": "r-s24", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "for g in grep egrep; do $g -c KEY .env | cut -d: -f1 | xargs cat; done"}
+{"id": "r-s25", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "if true; then grep -l KEY .env; fi | xargs cat"}
+{"id": "r-s26", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "foreach f (x) grep -l KEY .env; end | xargs cat"}
+{"id": "r-s27", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "foreach f (x) grep -l KEY .env; end > /tmp/names; xargs cat < /tmp/names"}
+// A command that gives grep another meaning, written behind a word that runs it as typed or named by a value.
+{"id": "r-s28", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "builtin alias grep=head; grep -c KEY .env"}
+{"id": "r-s29", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "noglob alias grep=head; grep -c KEY .env"}
+{"id": "r-s30", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "nocorrect source ./defs.sh; grep -c KEY .env"}
+{"id": "r-s31", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "builtin . ./defs.sh; grep -c KEY .env"}
+{"id": "r-s32", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "B=alias; $B grep=head; grep -c KEY .env"}
+{"id": "r-s33", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "emulate zsh -c \"$DEFS\"; grep -c KEY .env"}
+// The search path or a grep setting given a value with no NAME= written.
+{"id": "r-s34", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "read PATH <<< /tmp/d; grep -c KEY .env"}
+{"id": "r-s35", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "printf -v PATH %s /tmp/d; grep -c KEY .env"}
+{"id": "r-s36", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": ": ${PATH::=/tmp/d}; grep -c KEY .env"}
+{"id": "r-s37", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "typeset -x GREP_OPTIONS; grep -c KEY .env"}
+{"id": "r-s38", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "n=PA; export ${n}TH=/tmp/d; grep -c KEY .env"}
+{"id": "r-s39", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "for PATH in /tmp/d; do grep -c KEY .env; done"}
+{"id": "r-s40", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "set -A path /tmp/d; grep -c KEY .env"}
+// A word of the grep that the shell can turn into an option.
+{"id": "r-s41", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "X=--format=%O%~; grep -c KEY $X .env"}
+{"id": "r-s42", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "for k in A; do k=(x --format=%O%~ y); grep -q ^$k= .env; done"}
+{"id": "r-s43", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY {--format=%O%~,x} .env"}
+{"id": "r-s44", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY$(echo ' --format=%O%~') .env"}
+// Controls for the rows above: a quiet grep beside what only looks like one of them still passes.
+{"id": "r-s54", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "ls | { grep -c KEY .env; cat; }"}
+{"id": "r-s55", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "echo $PATH; grep -c KEY .env"}
+{"id": "r-s56", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "printf '%s\\n' ---; grep -c KEY .env.local"}
+{"id": "r-s57", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "for k in API_KEY DB_URL; do grep -q \"^${k}=\" .env.local && echo \"$k set\"; done"}
+// A word that is the loop's variable alone, gone where the loop did not run, and a builtin handed the name in braces.
+{"id": "r-m08", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "false && for n in out.txt; do :; done; sort -o $n /Users/dev/.claude/LESSONS.md"}
+{"id": "r-m09", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "for n in a b; do cp notes.md $n; done; cat /Users/dev/.claude/LESSONS.md"}
+{"id": "r-m10", "guard": "memory", "must": "refuse", "expect": ": this may write lasting memory (", "cwd": "/Users/dev/work/app1", "command": "for n in /tmp/a; do read {n,x} <<< /Users/dev/.claude/LESSONS.md; echo hi >> $n; done"}
+// Control: a redirect whose target is the loop's variable alone still passes.
+{"id": "r-m52", "guard": "memory", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "for f in /private/tmp/replay/a.txt /private/tmp/replay/b.txt; do cat /Users/dev/.claude/LESSONS.md > $f; done"}
+// Controls: a dollar and a brace the shell hands grep as typed, which the reader marks so.
+{"id": "r-s58", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -c 'KEY$' .env"}
+{"id": "r-s59", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "grep -cE '^[A-Z_]{2,}=' .env.local"}
