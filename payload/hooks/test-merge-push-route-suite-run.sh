@@ -19,8 +19,9 @@
 # (bash and its path, or the path alone where the file's first line names bash as the tracked
 # suites do), one whose commands could put the variable aside (an env that empties the
 # environment, an exec -c, an unset, export, declare, read or printf -v of a name the shell fills
-# in), one that names a program for git to start in place of its own (receive-pack, an ssh
-# program), one that rewrites an address (insteadOf) or says where git reads its settings in any
+# in, a sum that sets one), one that names a program for git to start in place of its own
+# (receive-pack, whole or shortened, an ssh program), one that rewrites an address (insteadOf),
+# hands git an include or says where git reads its settings in any
 # words but GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1, one whose first line opens with
 # #! and is spelled any other way than the tracked suites spell it, however the file is run, and
 # one that holds a byte the shell and a search of the file read differently: the line then sets
@@ -868,6 +869,230 @@ aside_ok program-comment "names a program for git and a rewrite in comments" <<'
 # receive-pack is the program git starts on the far side of a push.
 # A url.<base>.insteadOf setting would send an address to another.
 git -C "$T/w" status
+EOF
+# A word that stands only in the body of a here document is in no command, so only the search of
+# the file as it is written finds it.
+aside_far_for rewrite-heredoc "writes a rewrite into a settings file through a here document, and nowhere else," "$REWRITE_SAYS" <<'EOF'
+cat > "$T/w/.git/config" <<CFG
+[url "$T/r.git"]
+	pushInsteadOf = https://github.com/acme/widget.git
+CFG
+EOF
+aside_far_for settings-heredoc "writes the name of a settings file through a here document, and nowhere else," "$SET_SAYS" <<'EOF'
+cat > "$T/envfile" <<CFG
+GIT_CONFIG_GLOBAL=$T/gitconfig
+CFG
+EOF
+
+echo "merge-push-route-suite-run: a program option git takes shortened (#4989)"
+
+# git takes any start of a long option that fits one option alone, so --rece is --receive-pack to
+# push, --exe is --exec, --upload-pa is --upload-pack to fetch, and clone has -u for it.
+aside_for short-receive "pushes with --receive-pack shortened to --rece" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --rece="$T/stand-in" "$T/r.git" main
+EOF
+aside_for short-receive-word "pushes with --receive-pack shortened to --receive" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --receive="$T/stand-in" "$T/r.git" main
+EOF
+aside_for short-receive-apart "pushes with --rece and the program as a word of its own" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --rece "$T/stand-in" "$T/r.git" main
+EOF
+aside_for short-receive-three "sends a pack with --receive-pack shortened to --rec" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" send-pack --rec="$T/stand-in" "$T/r.git" main
+EOF
+aside_for short-receive-split "pushes with --rece split by a pair of quotes" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --re""ce="$T/stand-in" "$T/r.git" main
+EOF
+aside_for short-exec "pushes with --exec shortened to --exe" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --exe="$T/stand-in" "$T/r.git" main
+EOF
+aside_for short-exec-one "pushes with --exec shortened to --e" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" push --e="$T/stand-in" "$T/r.git" main
+EOF
+aside_far_for short-upload "fetches with --upload-pack shortened to --upload-pa" "$PROG_SAYS" <<'EOF'
+git -C "$T/w" fetch --upload-pa="$T/stand-in" "$T/r.git"
+EOF
+aside_far_for short-upload-one "clones with --upload-pack shortened to --u" "$PROG_SAYS" <<'EOF'
+git clone --u="$T/stand-in" "$T/r.git" "$T/c"
+EOF
+aside_far_for short-upload-inside "clones so inside a bash -c written out" "$PROG_SAYS" <<'EOF'
+bash -c 'git clone --upl=/tmp/stand-in /tmp/r.git /tmp/c'
+EOF
+# Held only in a here document's body, where only the search of the file as it is written looks.
+aside_far_for short-heredoc "writes a script that pushes with --rece through a here document, and nowhere else," "$PROG_SAYS" <<'EOF'
+cat > "$T/go.sh" <<GO
+git -C $T/w push --rece=$T/stand-in $T/r.git main
+GO
+EOF
+aside_far_for clone-u "clones with a program named by -u" "$PROG_SAYS" <<'EOF'
+git clone -u "$T/stand-in" "$T/r.git" "$T/c"
+EOF
+aside_far_for clone-u-joined "clones with -u joined to another option and to the program" "$PROG_SAYS" <<'EOF'
+git clone -qu"$T/stand-in" "$T/r.git" "$T/c"
+EOF
+aside_far_for clone-u-function "clones with -u through a function that hands git its words" "$PROG_SAYS" <<'EOF'
+GG() { git -C "$1" "${@:2}"; }
+GG "$T" clone -u "$T/stand-in" "$T/r.git" c
+EOF
+# control: options that open with the same letters and are another option whole, and -u where it
+# names no program.
+aside_ok short-options "gives git options that open as the program options do and are others" <<'EOF'
+git clone -q --recurse-submodules "$T/r.git" "$T/c"
+git -C "$T/c" fetch -q --update-shallow --unshallow "$T/r.git" 2>/dev/null
+git -C "$T/c" fetch -u "$T/r.git" 2>/dev/null
+git -C "$T/w" push -u "$T/r.git" main
+git -C "$T/w" log --extended-regexp --exclude=x --expire=now -1
+git -C "$T/w" ls-remote --exit-code "$T/r.git" main
+sort -u "$T/list"
+EOF
+
+echo "merge-push-route-suite-run: a settings file handed to git by an include (#4989)"
+
+# An include, and a setting whose value git takes from the environment, reach a file or a value
+# no gate reads, as a GIT_CONFIG word does.
+INC_SAYS='which can hand git a setting or a settings file nothing here reads'
+aside_far_for include-c "pushes with an include handed to git by -c" "$INC_SAYS" <<'EOF'
+git -C "$T/w" -c include.path="$T/inc" push "$T/r.git" main
+EOF
+aside_far_for include-config "sets an include in a repository's settings" "$INC_SAYS" <<'EOF'
+git -C "$T/w" config include.path "$T/inc"
+EOF
+aside_far_for include-capitals "sets an include, its name in capitals," "$INC_SAYS" <<'EOF'
+git -C "$T/w" config --add INCLUDE.PATH "$T/inc"
+EOF
+aside_far_for include-split "sets an include, its name split by a pair of quotes," "$INC_SAYS" <<'EOF'
+git -C "$T/w" config inc""lude.path "$T/inc"
+EOF
+aside_far_for include-if "sets an include that hangs on a condition" "$INC_SAYS" <<'EOF'
+git -C "$T/w" config includeIf.gitdir:"$T/".path "$T/inc"
+EOF
+aside_far_for include-heredoc "writes an include into a settings file through a here document" "$INC_SAYS" <<'EOF'
+cat >> "$T/w/.git/config" <<CFG
+[include]
+	path = $T/inc
+CFG
+EOF
+aside_far_for include-printf "writes an include into a settings file with printf" "$INC_SAYS" <<'EOF'
+printf '[include]\n\tpath = %s\n' "$T/inc" >> "$T/w/.git/config"
+EOF
+aside_far_for config-env "pushes with a setting git takes from the environment" "$INC_SAYS" <<'EOF'
+git --config-env=include.path=INC -C "$T/w" push "$T/r.git" main
+EOF
+aside_far_for config-env-apart "pushes with --config-env and its value as a word of its own" "$INC_SAYS" <<'EOF'
+git --config-env core.hooksPath=HOOKS -C "$T/w" push "$T/r.git" main
+EOF
+# control: a home folder of the suite's own, which the tracked suites set and which is not refused
+# (claude-config#5391 follows it up), a setting read, and a comment that names an include.
+aside_ok include-not "sets a home folder of its own and reads a setting" <<'EOF'
+export HOME="$T/home" XDG_CONFIG_HOME="$T/xdg"
+HOME="$T/home" git -C "$T/w" config --get user.name
+git -C "$T/w" config user.name t
+# -c include.path=<file> would hand git a settings file nothing reads.
+EOF
+
+echo "merge-push-route-suite-run: a sum that sets a name the shell fills in (#4989)"
+
+# A sum that writes to a subscript of the variable makes an array of it, and bash exports no
+# array, so the commands behind it run without the variable (measured on bash 3.2.57).
+SUM_SAYS='a sum that sets a name the shell fills in'
+aside_far_for sum "sets a subscript of a built name in a sum" "$SUM_SAYS" <<'EOF'
+n=GIT_AL
+(( ${n}LOW_PROTOCOL[1] = 1 ))
+EOF
+aside_far_for sum-let "sets a subscript of a built name with let" "$SUM_SAYS" <<'EOF'
+n=GIT_AL
+let "${n}LOW_PROTOCOL[1]=1"
+EOF
+aside_far_for sum-substitution "sets a subscript of a built name in a sum the shell hands on" "$SUM_SAYS" <<'EOF'
+n=GIT_AL
+: $(( ${n}LOW_PROTOCOL[1] = 1 ))
+EOF
+aside_far_for sum-joined "sets a subscript of a built name in a sum with no blank in it" "$SUM_SAYS" <<'EOF'
+n=GIT_AL
+x=$((${n}LOW_PROTOCOL[1]=1))
+EOF
+aside_far_for sum-whole "sets a built name itself in a sum" "$SUM_SAYS" <<'EOF'
+x=LOW_PROTOCOL
+(( GIT_AL$x += 1 ))
+EOF
+aside_far_for sum-step "steps a built name in a sum" "$SUM_SAYS" <<'EOF'
+n=GIT_AL
+(( ++${n}LOW_PROTOCOL ))
+EOF
+aside_far_for sum-old "sets a subscript of a built name in a sum written with a bracket" "$SUM_SAYS" <<'EOF'
+n=GIT_AL
+: $[ ${n}LOW_PROTOCOL[1] = 1 ]
+EOF
+aside_far_for sum-for "sets a subscript of a built name in the head of a for" "$SUM_SAYS" <<'EOF'
+n=GIT_AL
+for (( ${n}LOW_PROTOCOL[1] = 1; 0; )); do :; done
+EOF
+aside_far_for integer "declares a name an integer, so that a value set later is worked out as a sum" 'under which a value set later is worked out as a sum' <<'EOF'
+n=GIT_AL
+declare -i z; z="${n}LOW_PROTOCOL[1]=1"
+EOF
+aside_far_for integer-local "declares a name an integer inside a function" 'under which a value set later is worked out as a sum' <<'EOF'
+n=GIT_AL
+far() { local -i z; z="${n}LOW_PROTOCOL[1]=1"; }
+far
+EOF
+# control: sums that read a name the shell fills in, set a plain name or one that cannot be the
+# variable's, and a comparison beside a sum.
+aside_ok sums "works out sums that read filled names and set plain ones" <<'EOF'
+i=1; j=2
+(( i = $j + 1 ))
+(( i += ${#j} )); (( i++ ))
+(( rows[$i] = $j ))
+(( ROW_$i = 1 ))
+(( $i == 1 )) && (( $j >= $i )) && (( $j != $i ))
+for (( k = 0; k < $j; k++ )); do :; done
+let "i=$j+1" i++
+count() { local at=$(( $(date +%s) - $1 )) r=$((($1 * 200 / $2 + 1) / 2)); }
+[ "$i" = "$(( j - 1 ))" ]
+x="$i=$j"
+declare -a rows=(1 2); local_rows() { local -a r=(1); local -r done=1; }
+EOF
+
+echo "merge-push-route-suite-run: other ways to put the variable aside (#4989)"
+
+# After hash -p the word git is whatever program the line names, env included.
+aside_for hash "has the shell remember env as the program for the word git" 'a hash -p' <<'EOF'
+hash -p /usr/bin/env git
+git -i PATH="$PATH" /usr/bin/git -C "$T/w" push https://127.0.0.1:9/x.git main
+EOF
+# A pattern of extglob is filled in by the shell as a star is.
+aside_far_for extglob "unsets a name an extglob pattern fills in" 'an unset of a name the shell fills in' <<'EOF'
+shopt -s extglob
+unset GIT_AL@(LOW_PROTOCOL)
+EOF
+# A program git starts from a setting, written out with an env that empties the environment.
+ENVW_SAYS='a word that holds an env emptying the environment'
+aside_for alias-c "pushes through a git alias, handed by -c, that empties the environment" "$ENVW_SAYS" <<'EOF'
+git -C "$T/w" -c alias.far='!env -i PATH=/usr/bin git push https://127.0.0.1:9/x.git main' far
+EOF
+aside_for alias-config "pushes through a git alias, set in the settings, that empties the environment" "$ENVW_SAYS" <<'EOF'
+git -C "$T/w" config alias.far '!/usr/bin/env - git push https://127.0.0.1:9/x.git main'
+git -C "$T/w" far
+EOF
+aside_for pager "pushes through a pager that empties the environment" "$ENVW_SAYS" <<'EOF'
+git -C "$T/w" -c core.pager='env --ignore-environment git push https://127.0.0.1:9/x.git main' log
+EOF
+# A name made a reference with no value can be pointed at any name by a later line.
+aside_far_for nameref-two-steps "makes a name a reference and points it at a built name afterwards" 'a declare -n with no name to point at' <<'EOF'
+a=GIT_AL; b=LOW_PROTOCOL
+declare -n ref; ref=$a$b; ref=file:https
+EOF
+# control: hash with no program named, a git alias and a pager that empty nothing, an env named in
+# a sentence, an env that empties the environment in text handed to a helper that is not git's, a
+# group behind a not, and a list added to.
+aside_ok other "remembers no program, and names env only where it empties nothing" <<'EOF'
+hash -r; hash git 2>/dev/null
+git -C "$T/w" -c alias.st='!git status' st
+git -C "$T/w" -c core.pager='env LESS=F less' log -1
+echo "the suite runs under env HOME=$T/home"
+row() { :; }; row "env -S 'rm x'" "$T/w"
+if ! (cd "$T/w"); then :; fi
+rows=(); rows+=(a b)
 EOF
 
 echo "merge-push-route-suite-run: a byte the shell and a search of the file read differently (#4989)"

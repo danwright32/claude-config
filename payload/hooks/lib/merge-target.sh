@@ -2795,6 +2795,10 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 # GIT_SSH), an ext:: address, or settings handed to git through its environment (GIT_CONFIG_COUNT,
 # _KEY_, _VALUE_, _PARAMETERS). With the line in force git still starts the program a push to a
 # folder names for the far side (measured on git 2.51.1). A whole line comment may name them.
+# git takes those three options shortened to any start that fits one option of the command alone
+# (--rece, --exe, --upload-pa, each measured on git 2.51.1), so a word that is any start of one of
+# them, from --rec, --u and --e on, is refused the same (MT__SUITE_SHORT_RE), and so is a clone
+# with -u, which names the program too. The clone is found in a command's words only.
 #
 # The same two searches refuse the pass for a rewrite of an address (`insteadOf`, which is in
 # `pushInsteadOf` too), in a setting, a `-c` or a file the suite writes, and for any word that
@@ -2802,12 +2806,16 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 # system's: `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, each a word of its own with
 # no quote in it. A settings file of the suite's own is read by no gate, and can hold a rewrite or
 # name a program. No form of a rewrite is let through, one between two folders of the suite's own
-# included.
+# included. An include reaches such a file with no GIT_CONFIG word, so the pass is refused for
+# one by any route (`include.path`, `includeIf`, an `[include]` section written into a file) and
+# for `--config-env`, which hands git a setting whose value no command shows
+# (MT__SUITE_INCLUDE_RE).
 #
 # And it is given only to a file whose commands, as the shared reader reads them, hold nothing that
 # could put the variable aside (mt__suite_keeps_line), wherever in the file it stands, in a
 # function, behind a wrapper or inside a `bash -c` written out. A name the shell fills in is one
-# with a `$`, a backquote, a brace or a pattern character anywhere in it, and it is held to this
+# with a `$`, a backquote, a brace or a pattern character anywhere in it (a pattern of extglob,
+# `@(`, `+(` or `!(`, included), and it is held to this
 # only where it could be the variable's, or a name that says where git reads its settings: what
 # is written of it before the first such character opens GIT_ALLOW_PROTOCOL or GIT_CONFIG (so
 # `"${n}_X"`, `GIT_AL$x` and `GIT_CON$x`, and not `ROW_$i`).
@@ -2826,7 +2834,18 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 #   from its function); and a declare -n whose value the shell fills in;
 #   a read, mapfile, readarray or getopts, where the command is its own, or a printf -v, into a
 #   name the shell fills in;
-#   a trap that holds one of those commands.
+#   a trap that holds one of those commands;
+#   a sum, in `(( ))`, `$(( ))`, `$[ ]` or a let, that sets a name the shell fills in: one with a
+#   subscript or an assignment behind it, or stepped by ++ or --. Writing to a subscript makes an
+#   array of the variable, and bash exports no array (measured on bash 3.2.57). A filled name a
+#   sum only reads is none;
+#   a declare, typeset or local with -i among its own options, since every value set to such a
+#   name later is worked out as a sum, and one with -n and a name given no value, which a later
+#   line can point at any name;
+#   a hash -p, after which a command's word is whatever program the line names, env included;
+#   in a command that runs git or names an alias or a pager, a word that is a command line of its
+#   own, as the value of a git alias or a pager is, and holds an env with an option that empties
+#   the environment.
 #
 # The shared reader cuts a word at each blank outside quotes, inside a substitution, a sum or a
 # list too, so `local at=$(( $1 - 2 ))` reaches this as five words. Those inside words are passed
@@ -2860,7 +2879,16 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 #   a name or a NAME=value the shell builds and hands on in a variable (`env -- "$pair" git ...`);
 #   what a file the suite sources, a script it writes and runs, or a program it runs does;
 #   a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`);
-#   an alias.
+#   a shell alias, and a program git starts from a setting the suite writes (a git alias, a pager,
+#   a hooks folder) by any words but an env that empties the environment;
+#   a sum that stands outside `(( ))`, `$(( ))`, `$[ ]` and let: a subscript, the offset of a
+#   `${name:offset}`, a comparison by -eq inside `[[ ]]`;
+#   a settings file already on disk under a folder the suite names as HOME or XDG_CONFIG_HOME:
+#   git reads it, and it can name a program or hold a rewrite as any settings file can. The
+#   tracked suites set HOME to folders of their own, so neither name is refused
+#   (claude-config#5391). A file the suite itself writes there is searched as the rest of it is;
+#   what the session's own environment already holds when the suite starts (a BASH_ENV, an
+#   exported function named export), which can leave the line setting nothing.
 #
 # None of these opens what the runner's unread run of the same file does not already open. A suite
 # that carries the line and pushes behind a folder one of its own variables names, or through a
@@ -2931,6 +2959,7 @@ MT__SUITE_ASIDE_WHY=', which could put that variable aside'
 MT__SUITE_PROGRAM_WHY=', which can name a program for git to start in place of its own'
 MT__SUITE_REWRITE_WHY=', which can send an address git is given to another'
 MT__SUITE_SETTINGS_WHY=' in words other than GIT_CONFIG_GLOBAL=/dev/null or GIT_CONFIG_NOSYSTEM=1, which can hand git settings nothing here reads'
+MT__SUITE_INCLUDE_WHY=', which can hand git a setting or a settings file nothing here reads'
 MT__SUITE_SAYS=""
 mt__push_suite_says() {
   MT__SUITE_SAYS=""
@@ -2982,9 +3011,18 @@ mt__suite_odd_bytes() {  # $1 = a suite file, by its whole path
 # What has git start a program in place of its own, or hands it settings no gate reads, as a
 # search without regard to case finds it.
 MT__SUITE_PROGRAM_RE='receive-?pack|upload-?pack|--exec|sshcommand|git_ssh|ext::|git_config_(count|key|value|parameters)'
+# The three program options shortened. git takes any start of a long option that fits one option
+# of the command alone, and which starts those are differs from one git command to the next, so
+# every start from --rec, --u and --e on is searched for, as a word of its own. Both this and
+# MT__SUITE_INCLUDE_RE are written with no backslash: awk is handed them as values.
+MT__SUITE_SHORT_RE='(^|[^a-z0-9_-])--(rec(e(i(v(e(-(p(a(c)?)?)?)?)?)?)?)?|u(p(l(o(a(d(-(p(a(c)?)?)?)?)?)?)?)?)?|e(x(e)?)?)([^a-z0-9_-]|$)'
+# What hands git a settings file, or one setting, that no gate reads: an include, by any route
+# (include.path, includeIf, an [include] section written into a file), and --config-env.
+MT__SUITE_INCLUDE_RE='include[.]path|includeif[.]|[[]include|--config-env'
 
 # Does the file name the variable's first nine letters on its first line of code alone, and
-# outside its whole line comments nothing of MT__SUITE_PROGRAM_RE, no rewrite of an address, and
+# outside its whole line comments nothing of MT__SUITE_PROGRAM_RE or MT__SUITE_SHORT_RE, no
+# rewrite of an address, nothing of MT__SUITE_INCLUDE_RE, and
 # GIT_CONFIG only in the two words that say git reads no settings file? 1 with what was found, and
 # why the pass is not given with it, in MT__PUSH_SUITE_HOLDS, and 1 where the file could not be
 # searched. This is the search of the file as it is written, which reaches text no command holds
@@ -3001,9 +3039,19 @@ mt__suite_names_none() {  # $1 = a suite file, by its whole path
   word="$(LC_ALL=C grep -a -i -o -E "$MT__SUITE_PROGRAM_RE" <<< "$code" 2>/dev/null)"
   word="${word%%$'\n'*}"
   if [ -n "$word" ]; then MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_PROGRAM_WHY"; return 1; fi
+  word="$(LC_ALL=C grep -a -i -o -E "$MT__SUITE_SHORT_RE" <<< "$code" 2>/dev/null)"
+  word="${word%%$'\n'*}"
+  # What was found stands between the characters that mark where a word begins and ends.
+  if [ -n "$word" ]; then
+    word="--${word#*--}"; word="${word%%[!A-Za-z-]*}"
+    MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_PROGRAM_WHY"; return 1
+  fi
   word="$(LC_ALL=C grep -a -i -o -E 'insteadof' <<< "$code" 2>/dev/null)"
   word="${word%%$'\n'*}"
   if [ -n "$word" ]; then MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_REWRITE_WHY"; return 1; fi
+  word="$(LC_ALL=C grep -a -i -o -E "$MT__SUITE_INCLUDE_RE" <<< "$code" 2>/dev/null)"
+  word="${word%%$'\n'*}"
+  if [ -n "$word" ]; then MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_INCLUDE_WHY"; return 1; fi
   # Each word between blanks and the marks that end a command, as it is written: one that names
   # GIT_CONFIG is one of the two let through, whole, or the pass is not given.
   word="$(LC_ALL=C awk '
@@ -3037,15 +3085,46 @@ BEGIN {
   S = "GIT_CONFIG"
 }
 function plain(w) { return w ~ /^[A-Za-z_][A-Za-z0-9_]*$/ }
-# Does the shell fill in any part of a word, and could it make an option of it?
-function fills(w) { return w ~ /[$`{}*?\[]/ }
-function built(w) { return w ~ /^[$`{*?\[]/ }
+# Does the shell fill in any part of a word, and could it make an option of it? A pattern of
+# extglob, @( +( !(, is filled in as a star is.
+function fills(w) { return w ~ /[$`{}*?\[]|[@+!]\(/ }
+function built(w) { return w ~ /^([$`{*?\[]|[@+!]\()/ }
 # Could a name the shell fills in be the variable, or one that opens GIT_CONFIG: what is written
 # of it opens either?
 function mayname(n,   p) {
   if (!fills(n)) return 0
-  p = n; sub(/[$`{}*?\[].*$/, "", p)
+  p = n; sub(/([$`{}*?\[]|[@+!]\().*$/, "", p)
   return substr(V, 1, length(p)) == p || substr(S, 1, length(p)) == p
+}
+# Does the text of a sum set a name the shell fills in, which could be the variable: one with a
+# subscript or an assignment behind it, or stepped by ++ or --? A filled name only read is none.
+function sum_sets(t,   nm, rest, before, at, len) {
+  before = ""
+  while (match(t, /[A-Za-z0-9_]*(\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[A-Za-z0-9_@*#?!]+)([A-Za-z0-9_]|\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[A-Za-z0-9_@*#?!]+)*/)) {
+    at = RSTART; len = RLENGTH
+    nm = substr(t, at, len); before = before substr(t, 1, at - 1); rest = substr(t, at + len)
+    sub(/^[ \t\n]+/, "", rest)
+    if (mayname(nm) && (rest ~ /^(\[|=([^=]|$)|[-+*\/%&|^]=|<<=|>>=|\+\+|--)/ || before ~ /(\+\+|--)[ \t\n]*$/)) return 1
+    before = before nm; t = substr(t, at + len)
+  }
+  return 0
+}
+# The same of each sum in a command: what stands between (( and its )), or between $[ and its ].
+function sums_set(s,   i, j, n, c, d) {
+  n = length(s)
+  for (i = 1; i < n; i++) {
+    c = substr(s, i, 2)
+    if (c != "((" && c != "$[") continue
+    d = 0
+    for (j = (c == "((" ? i : i + 1); j <= n; j++) {
+      c = substr(s, j, 1)
+      if (c == "(" || c == "[") d++
+      else if (c == ")" || c == "]") { if (--d <= 0) break }
+    }
+    if (sum_sets(substr(s, i + 2, j - i - 2))) return 1
+    i = j
+  }
+  return 0
 }
 function redir(w) { return w ~ /^[0-9]*[<>]/ || w ~ /^&>/ || w ~ /^\{[A-Za-z_][A-Za-z0-9_]*\}[<>]/ }
 # The brackets a word of a declaration opens and closes: a substitution, a sum, a list.
@@ -3066,7 +3145,12 @@ found == "" {
   gsub(/["\047\\]/, "")
   if (index($0, "GIT_ALLOW")) named++
   if (match(tolower($0), /receive-?pack|upload-?pack|--exec|sshcommand|git_ssh|ext::|git_config_(count|key|value|parameters)/)) found = substr($0, RSTART, RLENGTH) PROGRAM
+  else if (match(tolower($0), SHORT)) {
+    # What was found stands between the characters that mark where a word begins and ends.
+    found = substr($0, RSTART, RLENGTH); sub(/^[^-]+/, "", found); sub(/[^A-Za-z-]+$/, "", found); found = found PROGRAM
+  }
   else if (match(tolower($0), /insteadof/)) found = substr($0, RSTART, RLENGTH) REWRITE
+  else if (match(tolower($0), INC)) found = substr($0, RSTART, RLENGTH) INCLUDE
   else {
     # A word that names GIT_CONFIG is one of the two let through, whole, or the pass is not given.
     nt = split($0, tk, /[\037 \t\n;()&|`]+/)
@@ -3075,9 +3159,34 @@ found == "" {
       match(tolower(tk[ti]), /git_config[a-z0-9_]*/); found = substr(tk[ti], RSTART, RLENGTH) SETTINGS
     }
   }
+  if (found == "") {
+    all = ""
+    for (k = 3; k <= NF; k++) all = all " " $k
+    if (sums_set(all)) found = "a sum that sets a name the shell fills in" ASIDE
+  }
+  # A command that runs git, or one that names an alias or a pager: the only place a word that is
+  # a command line is one git may start. Elsewhere such a word is text a suite hands to its rows.
+  ofgit = 0
+  for (k = 3; k <= NF; k++) {
+    b = $k; sub(/^.*\//, "", b)
+    if (b == "git" || tolower($k) ~ /alias[.]|pager/) ofgit = 1
+  }
   for (k = 3; k <= NF && found == ""; k++) {
     w = $k; b = w; sub(/^.*\//, "", b)
     if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=\(?([^ ]*\/)?(env|exec)($|[ )])/ || w ~ /\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?[-=+]\(?([^ }]*\/)?(env|exec)($|[ )}])/) found = "a variable set to env or exec" ASIDE
+    # A word that is a command line of its own (the value of a git alias or a pager, written out):
+    # an env in it with an option that empties the environment, behind no more than -u and a name.
+    else if (ofgit && w ~ / / && w ~ /(^|[ =!\/;&|(])env +(-u +[A-Za-z_][A-Za-z0-9_]* +)*(-[A-Za-z]*[iS][A-Za-z]*|-|--ignore-environment)( |$)/) found = "a word that holds an env emptying the environment" ASIDE
+    else if (b == "let") {
+      rest = ""
+      for (j = k + 1; j <= NF; j++) rest = rest " " $j
+      if (sum_sets(rest)) found = "a sum that sets a name the shell fills in" ASIDE
+    } else if (b == "hash") {
+      # After hash -p a command word is whatever program the line names for it, env included.
+      for (j = k + 1; j <= NF && $j ~ /^-/; j++) if ($j ~ /^-[A-Za-z]*p/) { found = "a hash -p" ASIDE; break }
+    } else if (b == "clone") {
+      for (j = k + 1; j <= NF; j++) if ($j ~ /^-[A-Za-z]*u/) { found = "a clone with -u" PROGRAM; break }
+    }
     else if (b == "env") {
       seen = 0
       for (j = k + 1; j <= NF; j++) {
@@ -3107,17 +3216,31 @@ found == "" {
     } else if (b == "export" || b == "declare" || b == "typeset" || b == "local" || b == "readonly") {
       minus = 0; ref = 0; depth = 0; tick = 0
       bare = (k == at && b != "export" && b != "readonly")
+      # lead: no name of the declaration has been read yet, so an option here is its own, and not
+      # one of a command inside a value (grep -n, head -i). own: a -n read so.
+      lead = 1; own = 0
       for (j = k + 1; j <= NF; j++) {
         v = $j
         inside = (sure && (depth > 0 || tick))
         if (sure) span(v)
         if (inside) continue
-        if (v ~ /^-/) { if (v ~ /n/) { if (b == "export") minus = 1; else ref = 1 } continue }
+        if (v ~ /^-/) {
+          if (lead && b != "export" && b != "readonly") {
+            # A name declared an integer has every value set to it later worked out as a sum.
+            if (v ~ /^-[A-Za-z]*i/) { found = "a " b " -i, under which a value set later is worked out as a sum" ASIDE; break }
+            if (v ~ /^-[A-Za-z]*n/) own = 1
+          }
+          if (v ~ /n/) { if (b == "export") minus = 1; else ref = 1 }
+          continue
+        }
         if (v ~ /^\+/) { if (v ~ /x/) minus = 1; continue }
         if (redir(v)) break
+        lead = 0
         name = v; sub(/\+?=.*$/, "", name)
         if (mayname(name) && (index(v, "=") || minus || bare)) { found = (b == "export" ? "an " : "a ") b " of a name the shell fills in" ASIDE; break }
         if (ref && v ~ /=.*[$`]/) { found = "a " b " -n to a name the shell fills in" ASIDE; break }
+        # A reference given no name can be pointed at any name by a later line.
+        if (own && !index(v, "=")) { found = "a " b " -n with no name to point at" ASIDE; break }
       }
     } else if ((b == "read" || b == "mapfile" || b == "readarray") && k == at) {
       for (j = k + 1; j <= NF; j++) {
@@ -3164,7 +3287,7 @@ mt__suite_keeps_line() {  # $1 = the suite's text
   # The here string ends the records with a newline, which the program reads as a record of no
   # words.
   records="$(mt__suite_records)"
-  out="$(LC_ALL=C awk "$MT__SUITE_ASIDE_AWK" <<< "$records" 2>/dev/null)"
+  out="$(LC_ALL=C awk -v SHORT="$MT__SUITE_SHORT_RE" -v INC="$MT__SUITE_INCLUDE_RE" -v INCLUDE="$MT__SUITE_INCLUDE_WHY" "$MT__SUITE_ASIDE_AWK" <<< "$records" 2>/dev/null)"
   case "$out" in
     ok) MT__PUSH_SUITE_HOLDS=""; return 0 ;;
     '') return 1 ;;

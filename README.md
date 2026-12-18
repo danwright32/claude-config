@@ -4539,8 +4539,20 @@ in; an `export`, `declare`, `typeset`, `local` or `readonly` of such a name, wit
 `-n` or `+x`; a `declare`, `typeset` or `local` of such a name with no value, where the command is
 its own (an array is not exported, and a local hides the variable from its function); a `read`,
 `mapfile`, `readarray` or `getopts`, where the command is its own, or a `printf -v`, into such a
-name; or a trap that holds one of those commands. A name the shell fills in has a `$`, a
-backquote, a brace or a pattern character anywhere in it, and it is held to this only where it
+name; a trap that holds one of those commands; a sum, in `(( ))`, `$(( ))`, `$[ ]` or a `let`,
+that sets such a name, with a subscript or an assignment behind it or stepped by `++` or `--`
+(measured on 2026-12-18 on bash 3.2.57: `(( ${n}LOW_PROTOCOL[1] = 1 ))` makes an array of the
+variable, bash exports no array, and git then tried https), while a sum that only reads a filled
+name is let be; a `declare`, `typeset` or `local` with `-i` among its own options, under which
+every value set to the name later is worked out as a sum, or with `-n` and a name given no value,
+which a later line can point at any name; a `hash -p`, after which a command's word is whatever
+program the line names, `env` included; or, in a command that runs git or names an alias or a
+pager, a word that is a command line of its own, as the value of a git alias or a pager is, and
+holds an `env` that empties the environment (`-c alias.far='!env -i git push ...'`). In any other
+command such a word is let be, as text a suite hands its own rows
+(`payload/hooks/test-payload-write-gate.sh` holds one). A name the shell fills in has a `$`, a
+backquote, a brace or a pattern character anywhere in it (a pattern of extglob, `@(`, `+(` or
+`!(`, included), and it is held to this only where it
 could be the variable's: what is written of it before the first such character opens
 `GIT_ALLOW_PROTOCOL` (`"${n}_X"` and `GIT_AL$x` are held to it, `ROW_$i` is not). The shared reader
 cuts a word at each blank inside a substitution, a sum or a list too, and those words are passed
@@ -4554,13 +4566,21 @@ that names a program for git to start in place of its own: `receive-pack`, `uplo
 `--exec`, a `receivepack` or `uploadpack` setting, `core.sshCommand`, `GIT_SSH`, an `ext::`
 address, or settings handed to git through its environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
 `GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`); measured, git with the line in force still starts
-the program a push to a folder names for the far side. A rewrite of an address, outside a whole
+the program a push to a folder names for the far side. git takes those three options shortened to
+any start that fits one option of the command alone (measured on 2026-12-18 on git 2.51.1:
+`push --rece=`, `push --receive=`, `push --exe=`, `fetch --upload-pa=` and `clone -u` each
+started the program named), so a word that is any start of one of them, from `--rec`, `--u` and
+`--e` on, takes the pass too, and so does a `clone` with `-u` among its words. A rewrite of an address, outside a whole
 line comment: `insteadOf` or `pushInsteadOf`, in any capitals, in a settings file the suite
 writes, behind a `-c` or handed to `git config`, since it can send an address git is given to
 another. A word that names `GIT_CONFIG`, outside a whole line comment, other than
 `GIT_CONFIG_GLOBAL=/dev/null` or `GIT_CONFIG_NOSYSTEM=1`, each written whole and with no quote:
 any other can hand git a settings file nothing here reads, and those two say only that git reads
-none. And a first line that opens with `#!` and is neither `#!/usr/bin/env bash` nor
+none. An include, which reaches such a file with no `GIT_CONFIG` word, by any route
+(`-c include.path=`, `git config include.path`, `includeIf`, an `[include]` section written into
+a file), and `--config-env`, which hands git a setting whose value no command shows (Dan's
+decision of 2026-12-18 on claude-config#4989; none of the 34 suites that keep the pass uses
+either). And a first line that opens with `#!` and is neither `#!/usr/bin/env bash` nor
 `#!/bin/bash`, however the file is run: such a line can run the file with something set that the
 file does not show (`#!/usr/bin/env -S BASH_ENV=<file> bash`). The shared reader hands back
 nothing of a file run by its path whose first line names no shell in its first two words, so a
@@ -4615,7 +4635,17 @@ decision of 2026-12-17 on claude-config#4989; an `eval` whose text is written ou
 command is); a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`); a command whose own
 name the shell fills in from pieces (`"$@"`, `"$tool" -i`); a
 name or a `NAME=value` the shell builds and hands on in a variable; what a file the suite
-sources, a script it writes and runs, or a program it runs does; an alias. A file not named
+sources, a script it writes and runs, or a program it runs does; a shell alias, and a program
+git starts from a setting the suite writes (a git alias, a pager, a hooks folder) by any words
+but an `env` that empties the environment; a sum outside `(( ))`, `$(( ))`, `$[ ]` and `let` (a
+subscript, the offset of a `${name:offset}`, an `-eq` inside `[[ ]]`); a settings file already on
+disk under a folder the suite names as `HOME` or `XDG_CONFIG_HOME`, which git reads and which can
+name a program or hold a rewrite (measured on 2026-12-18: with the line in force, `HOME` set to a
+folder whose `.gitconfig` names a `receivepack` made a push start that program). Neither name is
+refused, Dan's decision of 2026-12-18, since 14 of the 34 suites that keep the pass set `HOME` to
+a folder of their own, and claude-config#5391 follows it up; and what the session's own
+environment already holds when the suite starts (a `BASH_ENV`, an exported function named
+`export`). A file not named
 `test-*.sh`, run by its path, whose first line names no shell in its first two words
 (`#!/usr/bin/env -S NAME=value bash`) is read by no gate at all, as before: that is the shared
 reader's. None of these opens
