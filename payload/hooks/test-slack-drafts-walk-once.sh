@@ -321,7 +321,7 @@ echo "slack drafts walk once: a kept walk of a text is used again only under the
 # remember_readings keeps every_command's walk of each text. The reader writes a word cut by quoting
 # plain outside as_typed() and leaves it as typed inside, so a walk kept outside is no answer inside:
 # each must equal a fresh reader's walk asked the same way.
-IFS= read -r -d '' typed_prog <<'PY' || true
+cat > "$T/typed.py" <<'PY'
 import importlib.util, sys
 sys.dont_write_bytecode = True
 def load(path, name):
@@ -343,7 +343,7 @@ print("ok" if outside == want_outside else "outside as_typed it gave %r" % [r[1]
 print("ok" if inside == want_inside else "inside as_typed it gave %r, kept from outside, where a fresh reader gives %r"
       % ([r[1] for r in inside], [r[1] for r in want_inside]))
 PY
-typed_rows="$(python3 -B -c "$typed_prog" "$DIR/slack_drafts_only_gate.py" "$DIR/lib/shell-words.py" < /dev/null)"
+typed_rows="$(python3 -B "$T/typed.py" "$DIR/slack_drafts_only_gate.py" "$DIR/lib/shell-words.py" < /dev/null)"
 { read -r typed_control; read -r typed_out; read -r typed_in; } <<< "$typed_rows"
 check "#5387 control: a fresh reader walks a word cut by quoting differently inside as_typed()" "${typed_control:-the probe printed nothing}"
 check "#5387 the kept walk outside as_typed() is a fresh reader's" "${typed_out:-the probe printed nothing}"
@@ -358,7 +358,7 @@ echo "slack drafts walk once: each reading the gate keeps within a judgement is 
 # second text after a first, and compares it with a fresh one; the skips in front of sh_value and
 # sh_binds are compared with asking without them. One row per line: its label, a tab, then ok or
 # what went wrong.
-IFS= read -r -d '' memo_prog <<'PY' || true
+cat > "$T/memo.py" <<'PY'
 import importlib.util, random, re, sys
 sys.dont_write_bytecode = True
 GATE = sys.argv[1]
@@ -595,7 +595,7 @@ row("py_names: a second, different text gets its own bindings, and the same text
 row("unknown programs: a second, different command gets its own reading of the words after", after_reading)
 row("zsh forms: a second, different text gets its own form bodies, and the same text the same", forms)
 PY
-memo_rows="$(python3 -B -c "$memo_prog" "$DIR/slack_drafts_only_gate.py" < /dev/null 2>&1)"
+memo_rows="$(python3 -B "$T/memo.py" "$DIR/slack_drafts_only_gate.py" < /dev/null 2>&1)"
 memo_seen=0
 while IFS=$'\t' read -r memo_label memo_result; do
   [ -n "$memo_label" ] || continue
