@@ -308,14 +308,22 @@ def make(judged_by_name, sh_redirect):
                 # could start one is a start of that reading's own, so they are read there.
                 return None
             rest = self.rest_of(text)[0]
-            words = self.words_of(rest)
-            # White space is asked of the word here, before its option name is cut off and
-            # holds_command is called: this line runs for every word of every command a script
-            # holds, most words hold none, and cutting `--name=` off adds none.
-            if len(words) < 2 or not any(
-                    self.starts_command(w) or (WHITE.search(w) and self.holds_command(OPTION.sub("", w, 1), d, depth))
-                    for w in words[1:]):
+            # Whether a word after the first can start a command, and the words before the first
+            # that can which hold white space, read once for each command's words: this runs for
+            # every command, and a text is judged again wherever it is sourced or its function
+            # called (claude-config#5387). Those words are then asked holds_command in their order,
+            # as reading the words one by one asks it. White space is asked of the word before its
+            # option name is cut off: most words hold none, and cutting `--name=` off adds none.
+            memo = self.__dict__.setdefault("after_memo", {})  # {a command's words: that reading}
+            got = memo.get(rest)
+            if got is None:
+                after = self.words_of(rest)[1:]
+                hit = next((k for k, w in enumerate(after) if self.starts_command(w)), len(after))
+                got = memo[rest] = (hit < len(after), tuple(w for w in after[:hit] if WHITE.search(w)))
+            started, white = got
+            if not any(self.holds_command(OPTION.sub("", w, 1), d, depth) for w in white) and not started:
                 return None
+            words = self.words_of(rest)
             name = os.path.basename(words[0])
             runs = None if judged_by_name(name) else self.may_run_its_words(words, d, depth)
             if not runs:

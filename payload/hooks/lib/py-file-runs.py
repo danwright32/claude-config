@@ -556,7 +556,14 @@ def make(py_nodes, unknown_dir):
             may name a file, each folder the code moves to, each command line its strings spell,
             each (call, module) run by name, each file run by a path that cannot be worked out, as
             the call is written)."""
-            binds, pairs = self.py_bindings(nodes)
+            # The same code is read again wherever its script is judged again (claude-config#5387), and
+            # what it binds depends on its nodes alone, which py_nodes keeps once for each text.
+            # {id of a text's nodes: (those nodes, kept so that the id is never another's, their bindings)}
+            memo = self.__dict__.setdefault("bindings_memo", {})
+            kept = memo.get(id(nodes))
+            if kept is None or kept[0] is not nodes:
+                kept = memo[id(nodes)] = (nodes, self.py_bindings(nodes))
+            binds, pairs = kept[1]
             known = self.py_set_once(binds, here)
             from_words = self.py_from_words(nodes, pairs)
             value = lambda n: self.py_text_value(n, here, known)  # noqa: E731

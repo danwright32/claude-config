@@ -168,6 +168,13 @@ allowed "a grep pattern" 'grep -n "log show" notes.md'
 allowed "a commit message" 'git commit -m "Refuse a bare log show"'
 allowed "a quoted heredoc body" $'cat <<\'EOF\'\nlog show\nEOF'
 allowed "an unquoted heredoc body is text too" $'cat <<EOF\nlog show\nEOF'
+# The judge reads a command plainly, then again with the reading that stops where the reader is
+# unsure (lib/unsure-reading.py). The second reading must reach the reader itself, not what the
+# first one made of the same text (#5387): this heredoc's end marker follows a line ending in a
+# backslash, so the reader cannot find its end.
+judge $'$(cat <<EOF\nx\\\nEOF\n'
+check_eq "#5387 a heredoc the reader cannot find the end of, read a second time, is still blocked as unchecked" "2" "$rc"
+check "#5387 and the block names the heredoc it could not read" "opens a heredoc the shared reader cannot find the end of" "$out"
 allowed "a word that only starts with log" "logger hello"
 allowed "a word that only ends with log" "blog show"
 allowed "an ordinary command" "ls -la"

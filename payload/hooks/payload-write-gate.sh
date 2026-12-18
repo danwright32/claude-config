@@ -104,6 +104,39 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
 
+# cut_at <text> <character>: CUT_HEAD, the text before the first such character, and CUT_TAIL, the
+# text after it, or the whole text when it holds none. ${text%%C*} and ${text#*C} read the same, but
+# in bash 3.2 they take time growing with the square of the text's length, and a command holding
+# one long word went past this hook's time limit (claude-config#5301). These take linear time.
+cut_at(){
+  CUT_HEAD="${1/"$2"*/}"
+  if [ "${#CUT_HEAD}" -lt "${#1}" ]; then CUT_TAIL="${1:$(( ${#CUT_HEAD} + 1 ))}"; else CUT_TAIL="$1"; fi
+}
+
+# nearest_dir <folder>: NEAREST, the folder that walking up from <folder> with dirname stops at: the
+# first one that exists, or / or . at the top. The walk runs dirname once per folder of the path,
+# each time on the whole path, which a path of thousands of folders makes take minutes where
+# dirname takes a path of any length (GNU's does). This walks down from the top instead, with no
+# process, and reaches the same folder: a folder exists only where every folder above it does. A
+# path longer than 4096 characters is longer than Linux or macOS takes, so nothing past that is
+# looked at. An empty <folder>, what macOS's dirname gives for a path too long for it, is ., as
+# dirname gives for it.
+nearest_dir(){
+  local s="$1" n pos=0 end
+  if [ -d "$s" ] || [ "$s" = / ] || [ "$s" = . ]; then NEAREST="$s"; return 0; fi
+  case "$s" in /*) NEAREST=/ ;; *) NEAREST=. ;; esac
+  [ "${#s}" -gt 4096 ] && s="${s:0:4097}"
+  n="${#s}"
+  while :; do
+    while [ "$pos" -lt "$n" ] && [ "${s:$pos:1}" = / ]; do pos=$((pos + 1)); done
+    [ "$pos" -lt "$n" ] || return 0
+    cut_at "${s:$pos}" /
+    end=$((pos + ${#CUT_HEAD}))
+    [ -d "${s:0:$end}" ] || return 0
+    NEAREST="${s:0:$end}"; pos="$end"
+  done
+}
+
 # A LIBRARY THIS GATE CANNOT LOAD IS NOT NOTHING TO CHECK (claude-config#1900, L10, L1033).
 #
 # Both libraries below answer every question this gate asks: whether a watcher could revert the
@@ -588,7 +621,7 @@ for v in seen:
     ;;
   Bash)
     cmd="$(ps_parse_payload "$payload" raw 2>/dev/null)" || refuse_unread "$UNREAD"
-    cmd="${cmd%%$'\x1f'*}"
+    cut_at "$cmd" $'\x1f'; cmd="$CUT_HEAD"
     [ -n "$cmd" ] || exit 0
     # The documented override, honoured before anything else, so the person who has read the
     # message can get past it for one command.
@@ -627,9 +660,11 @@ try:
     _spec.loader.exec_module(_sw)
     git_command, GIT_VALUED = _sw.git_command, _sw.GIT_VALUED
     read_settings = _sw.command_settings
+    shlex_split = getattr(_sw, "shlex_split", None)
 except Exception:
     GIT_VALUED = {"-C"}
     read_settings = None
+    shlex_split = None
     def git_command(words):
         names = [w.lstrip("({").split("/")[-1] for w in words]
         for k, w in enumerate(words):
@@ -669,6 +704,9 @@ class _Library(object):
                     # The library reads a git command by the reading loaded above, never by one
                     # of its own, and is spared loading that file a second time.
                     module.GIT_COMMAND = [git_command]
+                    # And splits a word by the reading that takes a long word in linear time.
+                    if shlex_split is not None:
+                        module.SHLEX_SPLIT = [shlex_split]
                 elif getattr(module, "WRITES_READING", 0) > WRITES_READING:
                     kind.loaded, LIBRARY[0] = False, "newer than the gate"
                 else:
@@ -4454,7 +4492,10 @@ def python_file_writes(body, path, base):
                 note(args[0])
     return out
 
-RUNS_A_FILE = re.compile(r"(?:^|[\s;&|(){}\"\x27`])(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun)(?:\s|$)|[^\s\"\x27=]*/[^\s\"\x27]*")
+# Its last branch is a slash anywhere: written as the run of characters around a slash, which may be
+# empty on both sides, it matched the same texts, and a search of it took time growing with the
+# square of the length of a long word (claude-config#5301).
+RUNS_A_FILE = re.compile(r"(?:^|[\s;&|(){}\"\x27`])(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun)(?:\s|$)|/")
 # The writes the words of a call do not show (claude-config#5331) are asked of lib/call-reading.py here,
 # once, and only for a call that may hold one: a name set, or a diff typed beside a patch or a
 # git apply. The reading of script files below uses the names it worked out, and the reading
@@ -4788,8 +4829,8 @@ print("\n".join(seen))
     read_out="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" PW_CALL_READING="$HOOK_DIR/lib/call-reading.py" python3 -B -c 'exec(compile(open(3, "rb").read(), "the reading of where a shell command writes", "exec"))' 3<<<"$WRITE_READING_PY" 2>/dev/null)" || { REFUSAL_READING="failed reading"; refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."; }
     # Its first line is where each destination came from, for the refusal log alone; the
     # destinations are every line after it.
-    GATE_ORIGINS="${read_out%%$'\n'*}"
-    case "$read_out" in *$'\n'*) targets="${read_out#*$'\n'}" ;; *) targets="" ;; esac
+    cut_at "$read_out" $'\n'; GATE_ORIGINS="$CUT_HEAD"
+    case "$read_out" in *$'\n'*) targets="$CUT_TAIL" ;; *) targets="" ;; esac
     # The last thing that line says is how the reading found lib/call-reading.py when it asked
     # for it: nothing where it never asked, ok, or why it could not be asked. An answer given
     # without it is said once to each session, and that record is dropped when the library answers again.
@@ -5105,14 +5146,17 @@ while IFS= read -r t; do
   # Judged from the nearest directory that exists: one a command is about to make (mkdir -p, a copy
   # into a new folder) cannot be entered, and was skipped unjudged when this read only the target's
   # own directory (claude-config#2128).
-  d="$(dirname "$t")"
-  while [ ! -d "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do d="$(dirname "$d")"; done
+  nearest_dir "$(dirname "$t")"; d="$NEAREST"
   root="$(sc_clone_root_of "$d")" || continue
   [ -n "$root" ] || continue
   # Only payload/ is mirrored. An edit to claude-sync itself, or to tests/, is this checkout's own
   # work and the daemon never touches it. The part of the path below that directory is kept, so a
   # target that IS payload/, or a folder in it not made yet, is still read as under payload/.
-  case "$(cd "$d" 2>/dev/null && pwd -P)${t#"$d"}/" in "$root/payload/"*) ;; *) continue ;; esac
+  # ${t#"$d"} reads the same, but where d does not start t it takes time growing with the square of
+  # the length of t (cut_at), and dirname gives up on a path longer than the system takes, leaving d
+  # as the folder the gate runs in.
+  below="$t"; [ "${t:0:${#d}}" = "$d" ] && below="${t:${#d}}"
+  case "$(cd "$d" 2>/dev/null && pwd -P)$below/" in "$root/payload/"*) ;; *) continue ;; esac
   # The reading that refuses is the LAST one made: the loop leaves on the first refusal, so what
   # the refusal below says of the watcher is this target's (claude-config#3547).
   sc_watcher_possible || continue                  # settled that no watcher is live: nothing can revert anything
@@ -5213,8 +5257,7 @@ note_worktrees_before(){
 
 if [ -n "$refuse_real" ]; then
   real_body="${refuse_real#?}"
-  real_dest="${real_body%%$'\t'*}"
-  real_detail="${real_body#*$'\t'}"
+  cut_at "$real_body" $'\t'; real_dest="$CUT_HEAD"; real_detail="$CUT_TAIL"
   case "$refuse_real" in
     $'\x01'*)
       real_what="a write to $real_dest: this gate could not read where it really is"
@@ -5241,14 +5284,12 @@ MSG
 fi
 
 if [ -n "$refuse_untold" ]; then
-  untold_what="${refuse_untold%%$'\t'*}"
-  untold_about="${refuse_untold#*$'\t'}"
-  untold_way="${untold_about#*$'\t'}"
-  untold_about="${untold_about%%$'\t'*}"
+  cut_at "$refuse_untold" $'\t'; untold_what="$CUT_HEAD"
+  cut_at "$CUT_TAIL" $'\t'; untold_about="$CUT_HEAD"; untold_way="$CUT_TAIL"
   # A fourth field is what to do instead, written by the reading that could not tell
   # (claude-config#3947); with three, the last is a folder or empty and the way is the usual one.
   case "$untold_way" in
-    *$'\t'*) untold_way="${untold_way%%$'\t'*}" ;;
+    *$'\t'*) cut_at "$untold_way" $'\t'; untold_way="$CUT_HEAD" ;;
     *) untold_way="Run the command directly, where this gate can read it: the copy, move, redirect, remove or link itself as a shell command, with its paths written out in full." ;;
   esac
   watcher_seen || refuse_watcher_unread "$untold_what" "$untold_about What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689). $untold_way"

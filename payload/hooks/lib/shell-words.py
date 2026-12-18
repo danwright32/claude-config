@@ -183,7 +183,7 @@ def shlex_quoted_split(text):
     while at < n:
         m = match(text, at)
         if m is None:
-            return shlex.split(text, posix=True)
+            return shlex_split(text)
         at = m.end()
         plain, single, double, escaped, space = m.groups()
         if space is not None:
@@ -2750,12 +2750,72 @@ def _rtk(rest):
     return ("rtk " + sub, " ".join(args), "")
 
 
+class _TokenPieces:
+    """The token a _LongWordLexer is reading, kept as its pieces. shlex adds one character at a
+    time to a string it holds, which copies the whole token each time, so the time to read one word
+    grows with the square of its length (claude-config#5301)."""
+    __slots__ = ("pieces",)
+
+    def __init__(self, pieces):
+        self.pieces = pieces
+
+    def __iadd__(self, more):
+        self.pieces.append(more)
+        return self
+
+    def __bool__(self):
+        return any(self.pieces)
+
+    def __eq__(self, other):
+        return "".join(self.pieces) == other
+
+    __hash__ = None
+
+
+class _LongWordLexer(shlex.shlex):
+    """shlex.shlex reading each token in time linear in its length, and otherwise exactly as shlex
+    does: its own read_token runs unchanged, on a token that grows by adding a piece rather than by
+    copying the string. Whether every token, error and position agree is
+    test-shell-words-long-word.sh's."""
+
+    @property
+    def token(self):
+        return self._token
+
+    @token.setter
+    def token(self, value):
+        self._token = value if value.__class__ is _TokenPieces else _TokenPieces([value] if value else [])
+
+    def read_token(self):
+        tok = shlex.shlex.read_token(self)
+        return tok if tok is None else "".join(tok.pieces)
+
+
+# Past this length a text is read by _LongWordLexer. Below it shlex's own copying costs less than
+# the pieces do, so a command of ordinary length is read by shlex itself.
+LONG_TEXT = 4096
+
+
+def shlex_lexer(text, punctuation_chars=False):
+    """shlex.shlex(text, posix=True, punctuation_chars=...), reading a long text in linear time."""
+    return (_LongWordLexer if len(text) > LONG_TEXT else shlex.shlex)(
+        text, posix=True, punctuation_chars=punctuation_chars)
+
+
+def shlex_split(text):
+    """shlex.split(text, posix=True), reading a long text in linear time."""
+    lex = shlex_lexer(text)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    return list(lex)
+
+
 def first_word(s):
     """(the first word of s with its quotes removed, the text after it as written), or (None, s)."""
     s = join_continuations(s).lstrip()
     if not s:
         return None, s
-    lex = shlex.shlex(s, posix=True)
+    lex = shlex_lexer(s)
     lex.whitespace_split = True
     lex.commenters = ""
     try:
@@ -3203,7 +3263,7 @@ def shell_tokens(text, commenters="", partial=False):
     commenters and partial are lib/merge-selector.py's, which read its tokens with a lexer of its own
     until #3322: a # starts a comment for it, and its walk stops at the first token the lexer cannot
     read and keeps the ones before it, where every other caller is given the ValueError."""
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer = shlex_lexer(text, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = commenters
     out, glue, at, bare_before = [], False, 0, False
@@ -4915,6 +4975,28 @@ def quoting_off(s, cwd=""):
         return s
     if _AS_TYPED and "$'" not in s:
         return s
+    key = (s, cwd, bool(_AS_TYPED), commands if "<<" in s else None)
+    made = _QUOTING_MADE.get(key)
+    if made is None:
+        if len(_QUOTING_MADE) >= _QUOTING_MADE_MOST:
+            _QUOTING_MADE.clear()
+        made = _QUOTING_MADE[key] = _quoting_off_read(s, cwd)
+    return made
+
+
+# What quoting_off gave each text it read in this process, by (text, cwd, whether as_typed is open,
+# and for a text with a heredoc the commands() in force): a gate reads the same script many times
+# over, as each place that sources or runs it is judged, and the walk of a long one is most of what
+# reading it costs (claude-config#5387). A text with a heredoc is cut into commands to find its
+# bodies, and a gate that reads a line again with a commands() of its own that stops where the reader
+# is unsure (lib/unsure-reading.py, for one) must have that one asked, not handed what
+# the plain one made. A text that cannot be read raises every time it is asked for, and is never kept.
+_QUOTING_MADE = {}
+_QUOTING_MADE_MOST = 1024
+
+
+def _quoting_off_read(s, cwd):
+    """quoting_off of a text that may hold a word cut by quoting, read afresh."""
     if "<<" not in s:
         return _quoting_off_all(s)
     found = []
@@ -5077,6 +5159,85 @@ def _quoting_stretch_gaps(s, start, end):
     return gaps
 
 
+# What leaves _past's stack as it is, for each kind of piece open on top of it, read in one step: a
+# backslash and the character it escapes, and every character the piece does not open or close in.
+# A ( ) or { } is read a character at a time, as _past reads it.
+_QUOTING_PAST_FLAT = re.compile(r"""(?:[^'"`$(){}\\]|\$(?!['{])|\\[\s\S])+""")
+_QUOTING_PAST_RUNS = {
+    '"': re.compile(r"""(?:[^"`$\\]|\$(?![({])|\\[\s\S])+"""),
+    "$'": re.compile(r"""(?:[^'\\]|\\[\s\S])+"""),
+    "`": _QUOTING_PAST_FLAT, "(": _QUOTING_PAST_FLAT, "{": _QUOTING_PAST_FLAT,
+}
+
+
+def _quoting_past(s, i):
+    """_past(s, i), what it gives always, with each run of characters that changes nothing open
+    passed in one step: a word the walk cannot pass by _QUOTING_SKIP_TEXT can hold a long string, and
+    one read from a quote that opens nothing (a closing quote taken for an opening one) runs to the
+    end of the text (claude-config#5387)."""
+    n, stack = len(s), []
+    while i < n:
+        top = stack[-1] if stack else ""
+        if top and top != "'":
+            run = _QUOTING_PAST_RUNS[top].match(s, i)
+            if run is not None:
+                i = run.end()
+                if i >= n:
+                    break
+        c = s[i]
+        if top == "'":
+            j = s.find("'", i)
+            if j < 0:
+                return n
+            stack.pop()
+            i = j + 1
+        elif top == "$'":
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                stack.pop()
+            i += 1
+        elif c == "\\":
+            i += 2
+            continue
+        elif top == '"':
+            if c == '"':
+                stack.pop()
+            elif c == "`":
+                stack.append("`")
+            elif c == "$" and s[i + 1:i + 2] in ("(", "{"):
+                stack.append(s[i + 1])
+                i += 1
+            i += 1
+        else:
+            if c == "'":
+                stack.append("'")
+            elif c == '"':
+                stack.append('"')
+            elif c == "`":
+                if top == "`":
+                    stack.pop()
+                else:
+                    stack.append("`")
+            elif c == "$" and s[i + 1:i + 2] == "'":
+                stack.append("$'")
+                i += 1
+            elif c == "$" and s[i + 1:i + 2] == "{":
+                stack.append("{")
+                i += 1
+            elif c == "(":
+                stack.append("(")
+            elif c == ")" and top == "(":
+                stack.pop()
+            elif c == "}" and top == "{":
+                stack.pop()
+            i += 1
+        if not stack:
+            return i
+    return n
+
+
 def _quoting_word_end(s, j, n, probe):
     """Where the word of s that starts at j ends, as _quoting_off_all's walk reads it: at a blank,
     one of ;|&()<> or the end. probe is s with a line break after it, or None to make it here."""
@@ -5092,7 +5253,7 @@ def _quoting_word_end(s, j, n, probe):
         elif ch in "'\"`" or (ch == "$" and s[j + 1:j + 2] in ("'", "{")):
             if probe is None:
                 probe = s + "\n"
-            k = _past(probe, j)
+            k = _quoting_past(probe, j)
             j = k if j < k <= n else j + 1
         else:
             j += 1
