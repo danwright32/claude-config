@@ -4584,7 +4584,8 @@ mt_repo_dir() {  # $1 = command, $2 = session cwd
   mt__place "$rec" "$d" "$command"
   if [ -z "$MT_PLACE_UNREAD" ]; then printf '%s' "$MT_PLACE_DIR"; return 0; fi
   if [ "$MT_PLACE_UNREAD" = cd ] && [ -n "$(mt_repo_flag "${rec#*$'\x1f'}" </dev/null)" ]; then
-    mt_checkout_dir "$d"; return 0
+    if [ -n "$MT_PLACE_NAMED_DIR" ]; then printf '%s' "$MT_PLACE_NAMED_DIR"; else mt_checkout_dir "$d"; fi
+    return 0
   fi
   return 2
 }
@@ -4668,7 +4669,7 @@ mt__typed_cd() {  # $1 = command, $2 = one record of it
 mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the command the record is of
   local rec="$1" d="$2" text rc
   text="${rec#*$'\x1f'}"
-  MT_PLACE_DIR=""; MT_PLACE_UNREAD=""; MT_PLACE_FORM=""
+  MT_PLACE_DIR=""; MT_PLACE_UNREAD=""; MT_PLACE_FORM=""; MT_PLACE_NAMED_DIR=""
   case "$text" in
     *push*)
       # A program still in a variable in front of the word push is taken for git, as the push
@@ -4685,13 +4686,21 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the comma
       fi ;;
   esac
   mt__moves "${3:-}"
-  if [ -n "$MT_MOVE_SHELL" ]; then MT_PLACE_UNREAD=cd; MT_PLACE_FORM="$MT_MOVE_SHELL"; return 0; fi
-  case "$MT_MOVE_OWN" in
-    *$'\x1e'"$rec"$'\x1f'*)
-      MT_PLACE_FORM="${MT_MOVE_OWN#*$'\x1e'"$rec"$'\x1f'}"; MT_PLACE_FORM="${MT_PLACE_FORM%%$'\x1e'*}"
-      MT_PLACE_UNREAD=cd
-      return 0 ;;
-  esac
+  if [ -n "$MT_MOVE_SHELL" ]; then MT_PLACE_FORM="$MT_MOVE_SHELL"
+  else
+    case "$MT_MOVE_OWN" in
+      *$'\x1e'"$rec"$'\x1f'*)
+        MT_PLACE_FORM="${MT_MOVE_OWN#*$'\x1e'"$rec"$'\x1f'}"; MT_PLACE_FORM="${MT_PLACE_FORM%%$'\x1e'*}" ;;
+    esac
+  fi
+  if [ -n "$MT_PLACE_FORM" ]; then
+    # Where the cd in force would have placed it, kept for a merge that names its repository: a
+    # gate reads that pull request by its name, and reads the files beside it from the folder
+    # it always did, so a form sends no named merge to another checkout.
+    MT_PLACE_NAMED_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || MT_PLACE_NAMED_DIR=""
+    MT_PLACE_UNREAD=cd
+    return 0
+  fi
   MT_PLACE_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || { MT_PLACE_DIR=""; MT_PLACE_UNREAD=cd; }
   return 0
 }
@@ -4875,7 +4884,7 @@ MTEOF
 # A command typed with a pair of braces and the command the shells make of it are one merge, listed
 # twice, and it is counted once, as the command made (ps__fold_built in lib/push-scope.sh).
 mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fourth field
-  local cmd="$1" d="${2:-}" recs rec rc where unread form flag pr top key slug id seen=$'\n'
+  local cmd="$1" d="${2:-}" recs rec rc where unread form named flag pr top key slug id seen=$'\n'
   local -a hits=()
   [ -n "$d" ] && [ -d "$d" ] || d=$PWD
   # Read here first, so the subshell below and every question asked of each merge find the reading
@@ -4890,7 +4899,7 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
   [ "${#hits[@]}" -gt 1 ] || return 1
   for rec in "${hits[@]}"; do
     mt__place "$rec" "$d" "$cmd"
-    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; form="$MT_PLACE_FORM"; id=""
+    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; form="$MT_PLACE_FORM"; named="$MT_PLACE_NAMED_DIR"; id=""
     if [ "$unread" = push ]; then
       flag=""; pr=""; slug=""; key="$MT_UNPLACED_PUSH"
     else
@@ -4899,8 +4908,8 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
       if [ -n "$flag" ]; then
         key="$flag"; slug="$flag"
         # Named, so read by that name wherever it runs: from the session's checkout when its own
-        # cd cannot be read.
-        [ -z "$unread" ] || where="$(mt_checkout_dir "$d")"
+        # cd cannot be read, and from where its cd places it beside a form no gate follows.
+        [ -z "$unread" ] || where="${named:-$(mt_checkout_dir "$d")}"
       elif [ "$unread" = cd ] && [ -n "$form" ]; then
         # Named by the form no gate follows, and told apart by the cd in force as well: the
         # form places neither, so nothing shows two such merges run in one folder.

@@ -704,6 +704,15 @@ eq "$(move_of 'env -i ls; echo pushd')" "|" "control: a runner with no folder an
 # A merge that names its repository is that repository's wherever it runs, and a command with none
 # of the forms is placed as it always was.
 placed "pushd \"\$X\" && $MERGE 7 --repo acme/widget" "$root/plain" "$root/plain" "control: a merge naming its repository behind a pushd"
+# A merge that names its repository is read from the folder it always was: a gate that reads a
+# file of the checkout beside the pull request must not be sent to another checkout by a form.
+placed "log() { echo x; }; cd $root/deep && $MERGE 7 --repo acme/widget" "$root/plain" "$root/deep" \
+  "#5300 a merge naming its repository beside a function and a cd is read from the folder its cd names, as before"
+placed "pushd \"\$X\"; cd $root/deep && $MERGE 7 --repo acme/widget" "$root/plain" "$root/deep" \
+  "#5300 a merge naming its repository behind a pushd and a cd is read from the folder its cd names, as before"
+eq "$(mt_merge_each "pushd \"\$X\"; cd $root/deep && $MERGE 7 --repo acme/widget; $MERGE 8 --repo acme/widget" "$root/plain")" \
+  "$root/deep"$'\t'"acme/widget"$'\t'"7"$'\n'"$root/deep"$'\t'"acme/widget"$'\t'"8" \
+  "#5300 mt_merge_each hands each merge naming its repository the folder it always did, beside a pushd"
 placed "env -C \"\$X\" $MERGE https://github.com/acme/widget/pull/7" "$root/plain" "$root/plain" "control: a merge naming its pull request by a link, started by env -C"
 placed "builtin cd $root/plain && $MERGE 7" "$root/parent" "$root/plain" "control: a cd behind builtin is followed"
 placed "{ cd $root/plain && $MERGE 7; }" "$root/parent" "$root/plain" "control: a cd in a brace group is followed"
