@@ -6274,6 +6274,18 @@ nothing new and behaves as it did. Two things sleep mode holds a typed admin mer
 of the helper's: that it is a squash, and that the base branch requires at least one check. The
 merge method is judged against the ruleset, and the checks by `block-red-merge.sh`, as above.
 
+The helper also asks sleep mode's stop after a failed overnight deploy (#4920, "Sleep mode" below
+and `deploy_stop` in the helper), as the last thing before each merge it sends, the plain one and
+the bypass one. Sleep mode's own check asks it of the command before the run starts, and a run can
+wait long enough after that for an earlier deploy in the repository to fail. Only a sleep record
+that names the repository on a `mergeOnly` entry saying `deployingMerge` starts anything: then
+`hooks/lib/sleep-deploys.mjs`, under node, hands the record and the night's folder of deploys to
+the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
+it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
+the same command may be sent again; so do a node that is missing or cannot run the mod's files and
+an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
+entry does not say `deployingMerge`, the helper runs nothing new.
+
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
 in `hooks/lib/merge-approval-dropped.sh`, and the looks at the first head seen after it read the
@@ -18698,7 +18710,21 @@ is judged as above with no `adminMerge` needed beside it. Every other way of mer
 refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
 `hooks/mergedeploy.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
 as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
-true`, makes the whole file unreadable. Dan's list, confirmed on
+true`, makes the whole file unreadable. Each merge sleep mode lets through under `deployingMerge` is
+first written to the night's record, one folder for the whole Mac named by the sleep record's
+generation (`state/sleep/deploys/<generation>/`, one file a pull request, made by an operation of
+its own that never replaces a file), so a merge there has to name its pull request by number.
+Before the next merge in that repository, how each earlier one's deploy ended is read from GitHub
+(`deployOutcome` and `judgeDeployStop` in `hooks/deploynight.ts`): live when the pull request is
+merged and every check run and status on its merge commit has finished, none failed and at least
+one reported; failed when one failed; unconfirmed while any is running, when none has reported, or
+when GitHub could not be asked. An unconfirmed deploy refuses the merge in words that say the same
+command may be sent again. A failed one refuses every later merge there for the rest of the night,
+kept in the record so a later green reading does not lift it, except a pull request whose
+description carries, alone on a line, `Reverts owner/name#N` (as GitHub's Revert button writes it)
+or `Fixes the overnight deploy of #N`. The tool hook asks this last, once nothing else refuses the
+call, and the merge helper asks it again before each merge it sends. A record that cannot be read
+or written refuses the merge and says why; `docs/mods-design.md` has the whole rule. Dan's list, confirmed on
 2026-10-07, is in that file and summarised under "Sleep mode" below, without naming the
 repositories (#2112). One label may be set on a PR overnight (#3439, judged in
 `hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
@@ -21116,6 +21142,20 @@ an open pull request, with every check the base branch requires passing on that 
 else failing or still running. A merge sent any other way is refused and told those two forms, and
 a deploy typed by hand is still refused. The setting is only for an entry that says `"mergeDeploys":
 true`; anywhere else, or with any other value, it makes the whole file unreadable.
+
+**One failed deploy stops the night's merges there** (#4920). In a repository opted in with
+`deployingMerge`, sleep mode writes down each merge it lets through and, before the next one,
+reads from GitHub how the earlier deploy ended: the checks on the merge commit. While they are
+still running, or GitHub cannot say, the next merge is refused and told to try the same command
+again later. Once one has failed, nothing more merges in that repository for the rest of the
+night, even if GitHub shows green later, with two exceptions: a pull request that reverts the one
+whose deploy failed (GitHub's Revert button writes `Reverts owner/name#N` in its description), and
+one that carries the line `Fixes the overnight deploy of #N`. Either still has to pass its checks
+at a pinned head like any other merge. So a bad deploy can still be fixed overnight by a session,
+and nothing else piles on top of it. Sleep mode does not revert anything by itself. If the record
+of the night's deploys cannot be read or written, merges there are refused and the refusal says
+why. The morning report starts with **Overnight deploys**: each merge that deployed, whether its
+deploy is live, failed or unconfirmed (read from GitHub at wake), and what was held after a failure.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's
