@@ -12,7 +12,7 @@ judged apart. It runs to its end before serve is started, under serve's profile 
 its own (SETUP), so the kernel's report says of each connection that setup made it, and those are
 judged against setup's own hosts (egress.setup_allow, with this machine) and never against the
 app's. Neither list adds to the other: a package registry on setup's list is a host the served
-app still may not reach. Three things keep setup's hosts for setup alone:
+app still may not reach. Four things keep setup's hosts for setup alone:
   * the tag is the profile's, and the supervisor starts serve and every drive call under
     profiles of their own, so what they and their children do is reported under serve's tag;
   * a report under setup's tag that the kernel wrote after setup was over, by a process setup
@@ -20,7 +20,11 @@ app still may not reach. Three things keep setup's hosts for setup alone:
     supervisor found setup's command gone, and one with no stamp to read is judged as the app's
     too and keeps the run from reading clean (Monitor._placed, setup_gap);
   * the reader of the kernel's connection log ties a line to setup by setup's own process and
-    judges it by the same moment (Kernel.setup).
+    judges it by the same moment (Kernel.setup);
+  * setup's hosts excuse only a connection that log shows closed by that moment. One setup
+    opened and still held then could carry the served app's data, so it is judged as the
+    app's, and so is a report of setup's the log has no line for (Kernel._setup_placed,
+    setup_shown).
 A project that sets up reads `clean` only where setup was started, ended and exited 0. The
 supervisor starts no serve after any other setup, and that run is `unmeasured`, or `not-clean`
 where setup was seen to reach a host outside its own.
@@ -1528,9 +1532,9 @@ class Kernel:
     parents leads to a process from before the run (another run's supervisor is one) is another
     program's; serve, anything in its group and their descendants are the run's, and so is
     whatever a drive call's harness started. The project's setup command, anything in its group
-    and their descendants are setup's (claude-config#5343): a line of theirs is judged against
-    setup's own hosts when the kernel wrote it no later than setup was over, and as the run's
-    after that. A monitor's own short programs (a canary, the test
+    and their descendants are setup's (claude-config#5343): a connection of theirs is judged
+    against setup's own hosts where the log shows it closed no later than setup was over, and as
+    the run's otherwise. A monitor's own short programs (a canary, the test
     connection beside a drive call) say their pid, in the ledger for every run on the Mac to
     read, and are known by it. A line whose process was gone before it was ever seen and that
     said no pid, or that started during the run with launchd as its parent or below a process
@@ -1760,6 +1764,9 @@ class Kernel:
                 entry = self.by_socket.get(got["socket"])
                 if entry is not None and entry["pid"] == got["pid"]:
                     entry["bytes_out"], entry["packets_out"] = got["bytes_out"], got["packets_out"]
+                    # When the connection closed: only one shown closed before setup was over is
+                    # judged against setup's hosts (_sorted).
+                    entry["closed"] = self._when(stamp)
             else:
                 self._connect(got, stamp)
         except Exception as e:
@@ -1809,7 +1816,8 @@ class Kernel:
             self.over += 1
             return
         entry = {key: got[key] for key in ("process", "pid", "port", "local_port", "protocol", "family", "interface")}
-        entry.update(rec=rec, when=when, addresses=[], name_error=None, here=[], bytes_out=None, packets_out=None)
+        entry.update(rec=rec, when=when, closed=None, addresses=[], name_error=None, here=[], bytes_out=None,
+                     packets_out=None)
         self.kept.append(entry)
         self.by_socket[got["socket"]] = entry
         if kind != "own":
@@ -1872,13 +1880,19 @@ class Kernel:
             return "own", None
         return self._kind(rec, 0)
 
+    def _in_setups_time(self, rec):
+        """Whether a process that carries setup's number was there before setup was over. Setup's
+        command is collected and its group ended by then, and the system hands a freed number to
+        a new process, so one first seen later is another process with the same number."""
+        return self.setup_over is None or rec["seen"] <= self.setup_over
+
     def _kind(self, rec, hops):
         if rec is None:
             return None, "its process was gone before it was ever seen"
         pid = rec["pid"]
         if not rec["pre"] and pid == self.serve_pid:
             return "run", None
-        if not rec["pre"] and pid == self.setup_pid:
+        if not rec["pre"] and pid == self.setup_pid and self._in_setups_time(rec):
             return "setup", None
         if pid == self.me or (not rec["pre"] and self._said(pid, rec["seen"], rec["gone"])):
             return "own", None
@@ -1886,7 +1900,7 @@ class Kernel:
             return "other", None
         if self.serve_pid is not None and rec["group"] == self.serve_pid:
             return "run", None
-        if self.setup_pid is not None and rec["group"] == self.setup_pid:
+        if self.setup_pid is not None and rec["group"] == self.setup_pid and self._in_setups_time(rec):
             return "setup", None
         if self._by_launchd(rec):
             return None, ("it started during the run with launchd as its parent, as a process serve left behind or"
@@ -1956,9 +1970,8 @@ class Kernel:
         a line may be that test connection or the drive helper's own connect to the same port. One
         read going to any address but the test connection's is the helper's and is judged.
 
-        A line by setup or by what it started is among the run's connections, marked `setup`:
-        `during` when the kernel wrote it no later than setup was over, or setup never was, and
-        `after` for one written later, by a process setup left running."""
+        A line by setup or by what it started is among the run's connections, marked `setup`
+        (_setup_placed)."""
         self._roots()
         self._others_said()
         runs, untied, unjudged, here = {}, [], [], 0
@@ -1969,8 +1982,7 @@ class Kernel:
                 untied.append({"process": e["process"], "pid": e["pid"], "port": e["port"], "protocol": e["protocol"],
                                "why": why})
             elif kind in ("run", "setup"):
-                e["setup"] = (None if kind == "run" else
-                              "during" if self.setup_over is None or e["when"] <= self.setup_over else "after")
+                e["setup"] = None if kind == "run" else self._setup_placed(e)
                 if e["here"] and not e["addresses"] and not e["name_error"]:
                     here += 1  # the one socket with its local port went to this Mac's own address
                 elif (kind == "run" and unsaid and self._like_a_drive_beat(e)
@@ -1982,6 +1994,34 @@ class Kernel:
                     runs.setdefault((e["pid"], e["port"]), []).append(e)
         self.here_named = here
         return runs, untied, unjudged
+
+    def _setup_placed(self, e):
+        """Which hosts a connection by setup is judged against. `during`, setup's own: the log
+        shows it opened and closed no later than setup was over, or setup never was over (that
+        run reads unmeasured). `open`, the app's: opened while setup ran, with no line of its
+        close by the time setup was over, whether it closed later, never, or its line was lost.
+        A connection held open past setup's end can carry the served app's data, so setup's hosts
+        excuse none of it. `after`, the app's: opened once setup was over."""
+        if self.setup_over is None:
+            return "during"
+        if e["when"] > self.setup_over:
+            return "after"
+        return "during" if e["closed"] is not None and e["closed"] <= self.setup_over else "open"
+
+    def setup_shown(self):
+        """What the log shows of the connections setup made while it ran, for placing a sandbox
+        report, which names a process and a port and no connection: (pid, port) -> whether every
+        connection by that process to that port was closed by the time setup was over. A pair
+        with no line is not in it. Where lines were dropped nothing is shown closed, since a
+        dropped line may be of a connection that was not."""
+        shown = {}
+        if self.procs is None:
+            return shown
+        for key, lines in self._sorted()[0].items():
+            for e in lines:
+                if e["setup"] in ("during", "open"):
+                    shown[key] = shown.get(key, True) and e["setup"] == "during" and not self.over
+        return shown
 
     def unjudged(self):
         """Why a connection in the log that may be the drive helper's was judged by nobody, or None.
@@ -2135,17 +2175,18 @@ class Kernel:
         one is also written for what the kernel never logs (a datagram sent with no connect, a
         connect the kernel turned down), so the report beside a line may be for something else.
 
-        A line by setup written while setup ran is judged against `setup_ips`, setup's own hosts,
-        and says so (`by`, `when`); one written after setup was over is judged against the app's.
-        `when` says of a report what the monitor made of it: None for the app's, `during` for
-        setup's, and `after` or `unknown` for one judged as the app's. A report covers a line
-        only where both were judged against the same hosts, so a report of a connection made
-        while setup ran covers no line the same process wrote after setup was over."""
+        A connection by setup that the log shows closed before setup was over is judged against
+        `setup_ips`, setup's own hosts, and says so (`by`, `when`); one still open then, or made
+        after, is judged against the app's (_setup_placed). `when` says of a report what the
+        monitor made of it: None for the app's, `during` for setup's, and anything else for one
+        judged as the app's. A report covers a line only where both were placed alike, so a
+        report of a connection made while setup ran covers no line the same process wrote after
+        setup was over."""
         if self.procs is None:
             return []
         named = {}
         for r in reports:
-            judged_as = "during" if when(r) == "during" else "after" if when(r) else None
+            judged_as = when(r) if when(r) in (None, "during", "open") else "after"
             named.setdefault((r["pid"], r["port"], judged_as), set()).update(r.get("addresses") or ())
         found = []
         for key, lines in sorted(self._sorted()[0].items()):
@@ -2938,18 +2979,27 @@ class Monitor:
                     return "a test connection made after setup was not reported within %ss" % SETUP_SETTLE_S
                 self.cond.wait(left)
 
-    def _placed(self, report):
+    def _placed(self, report, shown):
         """Which hosts a report is judged against. None: the app's, for a report under serve's
         profile or the profile of drive calls. `during`: setup's own, for one under setup's profile
-        that the kernel wrote no later than setup was over, or in a run whose setup never was.
-        `after`: the app's, for one written once setup was over, by a process setup left running.
-        `unknown`: the app's too, and the run is never clean beside it (setup_gap): the line
-        carried no time, or the run started no setup, so nothing says setup's hosts apply."""
+        that the kernel wrote no later than setup was over, where the kernel's connection log
+        shows every connection that process made to that port closed by then (`shown`,
+        Kernel.setup_shown), or in a run whose setup never was over. Every other one is judged
+        against the app's. `open`: the log shows one of those connections with no close by the
+        time setup was over, and a connection held open past setup's end can carry the served
+        app's data. `unmatched`: the log has no line for it, so nothing shows it closed. `after`:
+        written once setup was over, by a process setup left running. `unknown`: the line carried
+        no time, or the run started no setup, and the run is never clean beside it (setup_gap)."""
         if report.get("by") != "setup":
             return None
         if self.setup is None or report.get("t") is None:
             return "unknown"
-        return "during" if self.setup["ended"] is None or report["t"] <= self.setup["ended"] else "after"
+        if self.setup["ended"] is None:
+            return "during"
+        if report["t"] > self.setup["ended"]:
+            return "after"
+        closed = shown.get((report["pid"], report["port"]))
+        return "unmatched" if closed is None else "during" if closed else "open"
 
     def setup_gap(self):
         """Why what setup did keeps the run from reading clean, or None. A project that sets up
@@ -2958,7 +3008,7 @@ class Monitor:
         report under setup's profile that cannot be placed before setup's end is told from one
         made after it by nothing, in any run."""
         with self.cond:
-            unplaced = sum(r["count"] for r in self.reports if self._placed(r) == "unknown")
+            unplaced = sum(r["count"] for r in self.reports if self._placed(r, {}) == "unknown")
         said = []
         s = self.setup
         if self.setup_allow is not None:
@@ -3508,6 +3558,8 @@ class Monitor:
                                 for e in ruled))
         with self.cond:
             reports = list(self.reports)
+        # Read once: what the kernel's connection log shows closed of setup's connections.
+        shown = self.kernel.setup_shown()
         for r in reports:
             if r.get("mismatch"):
                 # Counted here AND below as the connection it is, so its address is in the receipt.
@@ -3517,7 +3569,7 @@ class Monitor:
             # A report under setup's profile says so in the record, with when it was made: while
             # setup ran it is judged against setup's hosts, and at any other time, or at none
             # that could be read, against the app's (_placed).
-            when = self._placed(r)
+            when = self._placed(r, shown)
             mark = {"by": "setup", "when": when} if when else {}
             ips = setup_ips if when == "during" else allowed_ips
             if r.get("addresses"):
@@ -3550,19 +3602,21 @@ class Monitor:
         dests = sorted(dests.values(), key=lambda d: (d["address"], d["port"], d.get("when") or ""))
         unnamed = sorted(unnamed.values(), key=lambda u: (u["process"], u["port"], u["name_error"] or "",
                                                           u["this_machine"], u.get("when") or ""))
-        # Whose each entry is: the app's (serve or a drive call), setup's while it ran, or a
-        # process setup left running, which is judged as the app is.
-        apps, setups, lefts = (lambda e: "by" not in e, lambda e: e.get("when") == "during",
-                               lambda e: e.get("when") in ("after", "unknown"))
+        # Whose each entry is: the app's (serve or a drive call), setup's while it ran, a
+        # connection of setup's not shown closed before setup ended, or one a process setup left
+        # running made later. The last two are judged as the app is.
+        apps, setups, helds, lefts = (lambda e: "by" not in e, lambda e: e.get("when") == "during",
+                                      lambda e: e.get("when") in ("open", "unmatched"),
+                                      lambda e: e.get("when") in ("after", "unknown"))
         outside = [d for d in dests if not d["allowed"]]
         let_through = [let_through[k] for k in sorted(let_through)]
         # What the kernel's own connection log shows of the run beyond the addresses the sandbox's
         # reports named. It is judged like a report, whatever else the log could or could not
         # show: an address outside the allowed hosts, or one never read, is not clean.
-        logged = self.kernel.judged(reports, allowed_ips, setup_ips, self._placed)
+        logged = self.kernel.judged(reports, allowed_ips, setup_ips, lambda r: self._placed(r, shown))
         logged_outside = {part: sorted({"%s port %d (%s)" % (addr, k["port"], k["process"])
                                         for k in logged if whose(k) for addr in k["outside"]})
-                          for part, whose in (("app", apps), ("setup", setups), ("left", lefts))}
+                          for part, whose in (("app", apps), ("setup", setups), ("held", helds), ("left", lefts))}
         logged_unread = sorted({"%s port %d (%s%s): %s" % (
             k["process"], k["port"], k["protocol"].upper(), ", by setup" if "by" in k else "",
             "lsof could not read it: " + k["name_error"] if k["name_error"] else "closed before it could be read")
@@ -3570,7 +3624,8 @@ class Monitor:
         logged_allowed = sorted({"%s port %d (%s%s)" % (addr, k["port"], ips[addr], said)
                                  for k in logged
                                  for ips, said in [(setup_ips, ", by setup") if setups(k) else
-                                                   (allowed_ips, LEFT_BY_SETUP if lefts(k) else "")]
+                                                   (allowed_ips, HELD_BY_SETUP if helds(k) else
+                                                    LEFT_BY_SETUP if lefts(k) else "")]
                                  for addr in k["addresses"] if addr in ips})
         if outside or unnamed or strays or unruled or let_through or any(logged_outside.values()) or logged_unread:
             parts = []
@@ -3597,6 +3652,10 @@ class Monitor:
                                          for e in strays))
             for whose, said in ((apps, "serve or the drive helper reached hosts outside egress.allow: "),
                                 (setups, "setup reached hosts outside egress.setup_allow: "),
+                                (helds, "setup reached hosts outside egress.allow over connections not shown closed"
+                                        " before setup ended, and a connection that is not is judged as the served"
+                                        " app's, since the app could send through it and setup's own hosts are"
+                                        " for setup alone: "),
                                 (lefts, "a process that setup started reached hosts outside egress.allow after setup had"
                                         " ended, or at a time that could not be read, and it is judged as the served"
                                         " app is, since setup's own hosts are for setup alone: ")):
@@ -3624,6 +3683,7 @@ class Monitor:
                     for u in beside))
             for part, said in (("app", "by serve or the drive helper to hosts outside egress.allow"),
                                ("setup", "by setup to hosts outside egress.setup_allow"),
+                               ("held", "by setup, not shown closed before setup ended, to hosts outside egress.allow"),
                                ("left", "by a process that setup started, after setup had ended, to hosts outside"
                                         " egress.allow")):
                 if logged_outside[part]:
@@ -3639,7 +3699,8 @@ class Monitor:
         if dests:
             why = "every connection outside this machine went to an allowed host: " + "; ".join(
                 "%s port %d (%s%s)" % (d["address"], d["port"], d["allowed_as"],
-                                       ", by setup" if setups(d) else LEFT_BY_SETUP if lefts(d) else "")
+                                       ", by setup" if setups(d) else HELD_BY_SETUP if helds(d) else
+                                       LEFT_BY_SETUP if lefts(d) else "")
                 for d in dests)
         else:
             why = ("the sandbox reported no connection from serve or the drive helper to any host other than %s"
@@ -3654,6 +3715,8 @@ class Monitor:
 
 # Said of a connection to an allowed host by a process setup left running, in a reason.
 LEFT_BY_SETUP = ", by a process setup left running"
+# And of one to an allowed host that setup made and the kernel's log does not show closed in time.
+HELD_BY_SETUP = ", by setup and not shown closed before setup ended"
 
 
 def plural(n):

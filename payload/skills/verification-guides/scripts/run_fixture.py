@@ -154,6 +154,20 @@ if sys.argv[1:2] == ["linger"]:
     if os.path.exists(os.path.join(d, "serve.pid")):
         reach(host)
     sys.exit(0)
+if sys.argv[1:2] == ["keep"]:
+    # Opens its connection while setup runs, says so, and holds it until the run is being stopped.
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setblocking(False)
+    try:
+        s.connect((host, 9))
+    except BlockingIOError:
+        pass
+    named(host)
+    open(os.path.join(d, "setup-kept"), "w").close()
+    deadline = time.monotonic() + SERVE_LIMIT_S
+    while not os.path.exists(os.path.join(d, "stop-ran")) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    sys.exit(0)
 if sys.argv[1:2] == ["leave"]:
     signal.pause()
 
@@ -173,6 +187,13 @@ if "leave" in how:
 if "linger" in how:
     subprocess.Popen([sys.executable, __file__, "linger"], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if "keep" in how:
+    # A helper in a session of its own, which the end of setup's process group does not reach.
+    subprocess.Popen([sys.executable, __file__, "keep"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + REACH_LIMIT_S + 10
+    while not os.path.exists(os.path.join(d, "setup-kept")) and time.monotonic() < deadline:
+        time.sleep(0.05)
 if "held" in how:
     said = os.path.join(d, "setup.pid")
     with open(said + ".tmp", "w") as f:

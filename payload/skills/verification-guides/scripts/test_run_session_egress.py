@@ -1425,6 +1425,23 @@ class SetupTests(RunFixture):
         self.assertIn("after setup had ended", egress["why"])
 
     @MEASURED
+    def test_a_connection_setup_opened_and_kept_open_into_serves_window_is_not_excused_by_setups_hosts(self):
+        # A helper setup started in a session of its own connects to setup's host while setup runs
+        # and holds the connection until the run is stopped: the served app could send through it.
+        rid, sha, rec = self.run_to_receipt("local", commands=self.setting_up("keep", setup_allow=[REGISTRY]))
+        self.assertTrue(os.path.exists(os.path.join(self.fake, "setup-kept")), "the fixture's helper never connected")
+        egress = rec["egress"]
+        self.assertNotEqual(egress["verdict"], "clean", egress)
+        if egress["verdict"] == "unmeasured":
+            sys.stderr.write("[the kept connection's run read unmeasured, so its record was not read] ")
+            return
+        self.assertEqual([(a, ok) for a, ok, when in self.by_setup(egress)], [(REGISTRY, False)], egress)
+        whens = {when for a, ok, when in self.by_setup(egress)}
+        sys.stderr.write("[the kept connection was recorded as %s] " % sorted(whens))
+        self.assertLessEqual(whens, {"open", "unmatched"}, egress)
+        self.assertIn("not shown closed before setup ended", egress["why"])
+
+    @MEASURED
     def test_the_reports_of_a_burst_setup_made_right_before_it_ended_are_all_placed_before_its_end(self):
         # The kernel folds repeats into one line that it writes later than the connections, and a
         # line stamped after setup's end would be judged as the app's. Five bursts, the last of
@@ -1442,7 +1459,9 @@ class SetupTests(RunFixture):
                             "%.6f" % (ended[0]["t"] - max(e["t"] for e in reports)) if reports else "no"))
         # By the monitor's own log, whatever the verdict made of the run, and then by the verdict.
         self.assertEqual([e for e in reports if e["t"] > ended[0]["t"]], [], "stamped after setup's end: %s" % ended)
-        self.assertLessEqual(set(whens), {"during"}, egress)
+        # None placed after setup's end. One the kernel's own log did not show closed in time, or
+        # had no line for, is a matter of that log and not of when the report was stamped.
+        self.assertLessEqual(set(whens), {"during", "open", "unmatched"}, egress)
         self.assertNotIn("after setup had ended", egress["why"])
         if not reports:
             # Not one of the bursts was reported, so this run shows nothing of where a report lands,

@@ -188,13 +188,21 @@ could reach it for the whole run and still read `clean`. What a run does with se
   is judged against `127.0.0.1`, `localhost`, `::1` and `setup_allow`, and against nothing on
   `egress.allow`. Serve and every drive call are judged against `egress.allow` as before, and
   nothing on `setup_allow` is allowed to them. A host both need goes on both lists.
+- Setup's hosts excuse only a connection the kernel's connection log shows CLOSED before setup
+  ended (`when: "during"`). A connection setup opened and still held then could carry the served
+  app's data later, so it is judged against `egress.allow`, as the app is, whether it closed
+  afterwards, never, or the line of its close was lost (`when: "open"`). So is a report of
+  setup's that no line of that log can be matched to (`when: "unmatched"`). A sandbox report
+  names a process and a port and no connection, so one connection left open by a process on a
+  port takes setup's hosts from every report for that process and port.
 - A setup that reaches a host outside its list makes the run `not-clean`, and `why` says it was
   setup. In the receipt each of setup's entries under `destinations` and `unnamed` carries
   `by: "setup"` and `when`, and `egress.setup` holds `state`, `why`, setup's `allowed_hosts`, and
   when it started and ended. A project with no setup command has none of these, and its record
   reads as it always did.
 - When setup's command ends, whatever is still running in its process group is killed before
-  serve is started; `setup_left` in the receipt says whether anything was. A process that got out
+  serve is started; `setup_left` in the receipt says whether anything was, and a group that
+  outlives the kill makes setup one that did not run to its end. A process that got out
   of that group keeps setup's profile, so its connections are still known as setup's. One it
   makes after setup ended (`when: "after"`) is judged against `egress.allow`, as the served app
   is. One whose time could not be read (`when: "unknown"`) is judged the same way, and the run

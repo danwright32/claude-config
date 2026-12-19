@@ -1187,6 +1187,19 @@ class CutOffTests(RunFixture):
         rec, raised = self.stop_from_another_process(rdir)
         self.assert_says_serve_unconfirmed(raised, serve.pid)
 
+    def test_a_setup_whose_process_group_outlives_the_kill_is_not_read_as_one_that_ended_well(self):
+        rdir = self.a_run_on_disk()
+        doc = {"commands": {"setup": "true"}, "timeouts": {"setup_s": 30}}
+        # As the system answers for a group whose members are not this user's to signal: nothing
+        # was sent, and a member is still there.
+        with mock.patch.object(run_session, "signal_group", return_value=False), \
+                mock.patch.object(run_session, "live_members", return_value=[4242]), \
+                mock.patch.object(run_session, "COLLECT_S", 0.2):
+            why = run_session.run_setup(rdir, run_session.read_receipt(rdir), doc, None, lambda: False)
+        self.assertIn("had not gone", str(why))
+        rec = run_session.read_receipt(rdir)
+        self.assertEqual((rec["setup_exit"], rec["setup_left"], rec["setup_pgid"]), (0, True, None), rec)
+
     def test_the_file_is_there_and_whole_before_the_supervisor_starts_its_first_child(self):
         # The order everything above rests on: a child that was started before the file existed and
         # then lost its supervisor could never be ended by a later `stop`. Seen at the two places a

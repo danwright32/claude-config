@@ -287,6 +287,14 @@ def reporting_mac(m):
     return m
 
 
+class AllClosed(dict):
+    """What the kernel's connection log shows of setup's connections where each one had closed
+    before setup ended, whichever process and port is asked about."""
+
+    def get(self, key, default=None):
+        return True
+
+
 def lsof_answers(by_pid):
     """A subprocess.run for lsof: each pid's open sockets as `lsof -F n` prints them, written here by
     hand, or exit 1 saying nothing for a pid that holds none (its connection had closed)."""
@@ -489,14 +497,41 @@ class SetupStep(unittest.TestCase):
         with mock.patch.object(m, "_name", side_effect=lambda pid, port: (names.get(pid, []), None, [])):
             m._read()
 
-    def set_up(self, lines=(), names=None, failure=None, m=None):
-        """Setup runs from 1000 to 1010, and the stream's lines are read once it has ended."""
+    def set_up(self, lines=(), names=None, failure=None, m=None, shown=None):
+        """Setup runs from 1000 to 1010, and the stream's lines are read once it has ended.
+
+        `shown` stands in for what the kernel's connection log shows of setup's connections,
+        (pid, port) -> whether each was closed before setup ended: all of them, unless given.
+        KernelSetup reads the same from the log's own lines."""
         m = m or self.m
         m.setup_started(300)
         self.now[0] = 1010.0
         m.setup_ended(failure)
+        m.kernel.setup_shown = (lambda: shown) if shown is not None else AllClosed
         self.read(list(lines), names or {}, m)
         return m
+
+    def test_a_connection_setup_made_that_is_not_shown_closed_before_setup_ended_is_judged_as_the_apps(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]},
+                          shown={(300, 443): False}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(d["address"], d["allowed"], d["by"], d["when"]) for d in out["destinations"]],
+                         [(REGISTRY, False, "setup", "open")])
+        self.assertIn("not shown closed before setup ended", out["why"])
+        self.assertNotIn("setup reached hosts outside egress.setup_allow", out["why"])
+
+    def test_a_setup_report_that_no_line_of_the_kernels_log_can_be_matched_to_is_judged_as_the_apps(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]}, shown={}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(d["address"], d["allowed"], d["when"]) for d in out["destinations"]],
+                         [(REGISTRY, False, "unmatched")])
+        self.assertIn("not shown closed before setup ended", out["why"])
+
+    def test_a_connection_open_at_setups_end_to_a_host_the_app_may_reach_is_clean_and_the_record_says_open(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [API]},
+                          shown={(300, 443): False}).judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertEqual([(d["address"], d["allowed"], d["when"]) for d in out["destinations"]], [(API, True, "open")])
 
     def test_what_setup_reached_on_its_own_list_is_clean_and_the_record_says_it_was_setup(self):
         out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
@@ -3802,9 +3837,78 @@ class KernelSetup(KernelFixture):
         self.spawn(210, SERVE)
         self.assertEqual([self.tie(SERVE), self.tie(210)], ["run", "run"])
 
+    def connects(self, pid, port):
+        return kernel_connect(pid, port, protocol="tcp", interface="en0")
+
+    def closes(self, pid, port):
+        """The kernel's line for that connection closing, written when it is read."""
+        return kernel_summary(pid, port, 0, 0, protocol="tcp")
+
+    def setup_reaches(self, *more, names=(REGISTRY,)):
+        """Setup's child reports a connection and the kernel logs it, then `more` lines."""
+        self.names[(181, 443)] = list(names)
+        self.read(self.withheld() + [report(181, 443, self.m.setup_tag, at=self.now[0]), self.connects(181, 443)]
+                  + list(more))
+
+    def placed(self, out):
+        return [(d["address"], d["allowed"], d["when"]) for d in out["destinations"]]
+
+    def test_a_setup_connection_the_log_shows_closed_before_setup_ended_is_judged_against_setups_list(self):
+        self.setup_reaches(self.closes(181, 443))
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
+
+    def test_a_setup_connection_with_no_close_line_before_setups_end_is_judged_as_the_apps(self):
+        # Still open, or closed with its line lost: the log shows neither, and excuses neither.
+        self.setup_reaches()
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "open")]), out)
+        self.assertIn("not shown closed before setup ended", out["why"])
+
+    def test_a_setup_connection_that_closed_only_after_setup_ended_is_judged_as_the_apps(self):
+        self.setup_reaches()
+        self.end_setup(left=(181,))
+        self.read([self.closes(181, 443)])
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "open")]), out)
+
+    def test_one_connection_left_open_keeps_setups_hosts_from_every_report_for_that_process_and_port(self):
+        # A report names a process and a port and no connection, so two connections there with one
+        # of them open at setup's end are told apart by nothing.
+        self.setup_reaches(self.closes(181, 443),
+                           kernel_connect(181, 443, protocol="tcp", interface="en0", local=50001))
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "open")]), out)
+
+    def test_a_connection_open_at_setups_end_that_only_the_kernel_logged_is_judged_as_the_apps(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld() + [self.connects(181, 443)])
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(k["outside"], k["by"], k["when"]) for k in out["kernel"]["unreported"]],
+                         [([REGISTRY], "setup", "open")])
+        self.assertIn("not shown closed before setup ended", out["why"])
+
+    def test_a_later_process_given_the_number_setup_had_is_not_setups(self):
+        self.end_setup()
+        self.now[0] += 100.0
+        self.spawn(SETUP, ME, name="python3")  # as one of the monitor's own short programs would be
+        self.spawn(191, SETUP, group=SETUP)
+        self.tick()
+        self.assertEqual([self.tie(SETUP), self.tie(191)], ["own", "own"])
+
     def test_a_connection_setup_made_that_only_the_kernel_logged_is_judged_against_setups_list(self):
         self.names[(181, 443)] = [REGISTRY]
-        self.read(self.withheld() + [kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        self.read(self.withheld() + [self.connects(181, 443), self.closes(181, 443)])
         self.end_setup()
         self.k.close()
         out = self.m.judge()
@@ -3816,7 +3920,7 @@ class KernelSetup(KernelFixture):
 
     def test_a_connection_setup_made_outside_its_list_that_only_the_kernel_logged_is_not_clean(self):
         self.names[(181, 443)] = [API]
-        self.read(self.withheld() + [kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        self.read(self.withheld() + [self.connects(181, 443), self.closes(181, 443)])
         self.end_setup()
         self.k.close()
         out = self.m.judge()
@@ -3845,17 +3949,14 @@ class KernelSetup(KernelFixture):
         # One process, one port, the registry both times: the report is of the connection made
         # while setup ran, and the line the kernel wrote after setup ended is a connection no
         # report was read for.
-        self.names[(181, 443)] = [REGISTRY]
-        self.read(self.withheld() + [report(181, 443, self.m.setup_tag, at=self.now[0])])
+        self.setup_reaches(self.closes(181, 443))
         self.end_setup(left=(181,))
         out = self.judged([kernel_connect(181, 443, protocol="tcp", interface="en0", local=51001)])
         self.assertEqual(out["verdict"], "not-clean", out)
         self.assertEqual([(k["outside"], k["when"]) for k in out["kernel"]["unreported"]], [([REGISTRY], "after")])
 
     def test_a_setup_connection_the_sandbox_reported_is_judged_once_by_its_report(self):
-        self.names[(181, 443)] = [REGISTRY]
-        self.read(self.withheld() + [report(181, 443, self.m.setup_tag, at=self.now[0]),
-                                     kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        self.setup_reaches(self.closes(181, 443))
         self.end_setup()
         self.k.close()
         out = self.m.judge()

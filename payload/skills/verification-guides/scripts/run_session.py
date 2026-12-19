@@ -1590,13 +1590,20 @@ def run_setup(rdir, rec, doc, monitor, asked):
     left_running = bool(signaled) and gone  # its command had exited, and something was still in its group
     if not gone and not exited(child, KILLED_WAIT_S):
         why += "; it was killed and had not gone %ss later" % KILLED_WAIT_S
-    if signaled:
+    if signaled is None:
+        left = ("nothing pinned the number of its process group (%s), so what was left of it was neither ended"
+                " nor read" % child.pid)
+        why = left if why is None else why + "; " + left
+    else:
+        # Read whether or not a signal was sent: a group whose members are not this user's to
+        # signal takes none, and its members are still there.
         try:
             emptied = wait_gone(child.pid, COLLECT_S)
             unread = None
         except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
             emptied, unread = False, "%s%s" % ("" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e)
         if not emptied:
+            left_running = left_running or gone
             left = ("what was left of its process group (%s) %s" % (child.pid, "could not be read once it was killed: %s"
                     % unread if unread else "had not gone %ss after it was killed" % COLLECT_S))
             why = left if why is None else why + "; " + left
