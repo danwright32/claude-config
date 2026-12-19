@@ -4107,13 +4107,20 @@ folder's pull request, when its command holds any other change of folder: `pushd
 `chdir`, a `cd` the reading does not follow (`command cd`), an `eval` or a word in braces that
 holds a `cd`, a shell function the command defines beside any change of folder at all, or the
 merge's own runner starting it elsewhere (`env -C`, `env --chdir`, `sudo -D`, `sudo --chdir`).
-So is a merge beside what runs a text the reading does not hold, which can change folder with
-nothing in the command saying so: a sourced file (`source`, `.`), an alias the command defines, a
-`trap` that sets a command, an `eval` of a variable or a substitution, and a command whose name
-is a variable or a substitution (`$P "$X"`), unless a `/` is written in that name, which makes it
-a path to a program. A `cd` handed to a runner that is a program (`sudo cd`, `env cd`) moves no
-shell and is no form. A function's header is read where the shell reads one: the same words in a
-quoted string, a heredoc's body or a comment define nothing.
+So is a merge that `find -execdir` runs in the folder of each file it finds, and a merge beside
+what runs a text the reading does not hold, which can change folder with nothing in the command
+saying so: a sourced file (`source`, `.`), an alias the command defines (`alias go=...`, `alias
+"$A"`), a `trap` that sets a command (`trap '...' EXIT`, `trap "$@"`), an `eval` of a variable or
+a substitution, and a command whose name is a variable or a substitution (`$P "$X"`), unless a
+`/` is written in that name, which makes it a path to a program. For these the refusal names the
+step as the command writes it (`$ok`, `source .env`) and offers no `cd`, since nothing says a
+change of folder was meant: name the repository, or run the step in a command of its own before
+the merge. What a runner that is a program is handed (`sudo cd`, `env cd`, `timeout 60 "$TOOL"`)
+is a program, moves no shell and is no form. A function's header is read where the shell reads
+one: the same words in a quoted string, a heredoc's body or a comment define nothing. A one line
+command's comment runs to the end of the line for this rule, so no form is named behind a `; `
+in it, though the reader goes on reading commands there, as it does for a text whose line breaks
+were written as `; `.
 The refusal names the form and says to write `cd <path> && gh pr merge <number>` or to name the
 repository with `--repo`. Where the form stands in the command is not read: a loop or a function
 runs a later line before an earlier one, so a `pushd` written after the merge is refused too,
@@ -4122,8 +4129,13 @@ agree on three of them (measured 2026-12-18, bash 3.2.57, zsh 5.9, sh and dash, 
 `-c`): `command cd a` moves bash, sh and dash and leaves zsh where it was, `chdir a` moves zsh
 and dash and is no command to bash or sh, and `pushd a` moves bash, sh and zsh and is no command
 to dash. A merge that names its repository is judged by that name behind any of them. Not read:
-a function or an alias the shell's own startup files define, a merge handed to a function as its
-arguments, and a runner the reader does not know, any of which may change folder unseen; and a
+a function or an alias the shell's own startup files define, or one set through the shell's own
+table (`BASH_ALIASES[go]=`, `functions[go]=`), a function whose name holds a character the
+reader takes for none (`m+`), an `eval` whose first word is written out and whose later words
+are a variable (`eval "go $ARGS"`), zsh's `emulate sh -c`, a nested shell's startup file
+(`BASH_ENV=`, `--rcfile`), a folder written as a command under zsh's autocd, GNU env's short
+`--ch=`, a merge handed to a function as its arguments, and a runner the reader does not know,
+any of which may change folder unseen and is placed as it was before this rule; and a
 push that lands on the default branch behind one of these forms other than `pushd`, which is
 still judged in the session's repository.
 

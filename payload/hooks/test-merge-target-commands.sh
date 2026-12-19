@@ -698,20 +698,53 @@ unread_move "cd $root/deep; bash -c 'f() ( $MERGE 7 ); f'" "$root/plain" \
 # What can change folder with nothing in the command saying where to: a command named by a
 # variable, an alias the command defines, an eval of a variable, a sourced file and a trap.
 MAY_MOVE='which can change folder'
-unread_move "\$P \"\$X\" && $MERGE 7" "$root/plain" "a command named by a variable, $MAY_MOVE" "#5300 a merge behind a command named by a variable"
-unread_move "p=pushd; \$p \"\$X\"; $MERGE 7" "$root/plain" "a command named by a variable, $MAY_MOVE" \
+# The refusal names the step as the command writes it, in front of what it is.
+unread_move "\$P \"\$X\" && $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" "#5300 a merge behind a command named by a variable"
+unread_move "p=pushd; \$p \"\$X\"; $MERGE 7" "$root/plain" "\$p, a command named by a variable, $MAY_MOVE" \
   "#5300 a merge behind a command named by a variable the command sets"
-unread_move "\$(echo pushd) \"\$X\"; $MERGE 7" "$root/plain" "a command named by a variable, $MAY_MOVE" \
+unread_move "\$(echo pushd) \"\$X\"; $MERGE 7" "$root/plain" "\$(echo pushd), a command named by a variable, $MAY_MOVE" \
   "#5300 a merge behind a command named by a substitution"
-unread_move "alias go='cd /tmp'"$'\n'"go"$'\n'"$MERGE 7" "$root/plain" "an alias defined here, $MAY_MOVE" "#5300 a merge behind an alias the command defines"
-unread_move "eval \"\$GO\"; $MERGE 7" "$root/plain" "eval of a variable, $MAY_MOVE" "#5300 a merge behind an eval of a variable"
-unread_move "eval \"\$(echo cd \$X)\"; $MERGE 7" "$root/plain" "eval of a variable, $MAY_MOVE" "#5300 a merge behind an eval of a substitution"
-unread_move "source ./go.sh; $MERGE 7" "$root/plain" "a sourced file, $MAY_MOVE" "#5300 a merge behind a sourced file"
-unread_move ". ./go.sh; $MERGE 7" "$root/plain" "a sourced file, $MAY_MOVE" "#5300 a merge behind a file sourced with a dot"
-unread_move "trap 'cd /tmp' EXIT; $MERGE 7" "$root/plain" "trap, $MAY_MOVE" "#5300 a merge beside a trap"
-# A cd handed to a runner that is a program is a program of its own, and moves no shell.
+unread_move "alias go='cd /tmp'"$'\n'"go"$'\n'"$MERGE 7" "$root/plain" "alias go='cd /tmp', an alias defined here, $MAY_MOVE" \
+  "#5300 a merge behind an alias the command defines"
+unread_move "alias \"\$A\"; go; $MERGE 7" "$root/plain" "alias \"\$A\", an alias defined here, $MAY_MOVE" \
+  "#5300 a merge behind an alias whose definition is a variable"
+unread_move "eval \"\$GO\"; $MERGE 7" "$root/plain" "eval \"\$GO\", an eval of a variable, $MAY_MOVE" "#5300 a merge behind an eval of a variable"
+unread_move "eval \"\$(echo cd \$X)\"; $MERGE 7" "$root/plain" "eval \"\$(echo cd \$X)\", an eval of a variable, $MAY_MOVE" \
+  "#5300 a merge behind an eval of a substitution"
+unread_move "source ./go.sh; $MERGE 7" "$root/plain" "source ./go.sh, a sourced file, $MAY_MOVE" "#5300 a merge behind a sourced file"
+unread_move ". ./go.sh; $MERGE 7" "$root/plain" ". ./go.sh, a sourced file, $MAY_MOVE" "#5300 a merge behind a file sourced with a dot"
+unread_move "trap 'cd /tmp' EXIT; $MERGE 7" "$root/plain" "trap 'cd /tmp' EXIT, a trap, $MAY_MOVE" "#5300 a merge beside a trap"
+unread_move "trap \"\$@\"; $MERGE 7" "$root/plain" "trap \"\$@\", a trap, $MAY_MOVE" "#5300 a merge beside a trap whose words are a variable"
+unread_move "find $root/deep -maxdepth 0 -execdir $MERGE 7 \\;" "$root/plain" "find -execdir" \
+  "#5300 a merge find runs in the folder of each file it finds"
+# Refused by design, though a substitution is a subshell and such a variable most often holds
+# true: where a step stands in the command is not read.
+unread_move "N=\$(\$GH pr view 7 --json number -q .number); $MERGE \"\$N\"" "$root/plain" "\$GH, a command named by a variable, $MAY_MOVE" \
+  "#5300 a merge behind a command named by a variable inside a substitution"
+unread_move "if \$ok; then $MERGE 7; fi" "$root/plain" "\$ok, a command named by a variable, $MAY_MOVE" \
+  "#5300 a merge behind a condition that is a variable"
+unread_move "builtin source ./go.sh; $MERGE 7" "$root/plain" "source ./go.sh, a sourced file, $MAY_MOVE" "control: a file sourced behind builtin"
+unread_move "command eval \"\$GO\"; $MERGE 7" "$root/plain" "eval \"\$GO\", an eval of a variable, $MAY_MOVE" "control: an eval of a variable behind command"
+# A step that can change folder is no sign one was meant, so the ways on are to name the
+# repository or to run the step apart, never to write a cd.
+mt_runs_merge "cd $root/deep && source .env && $MERGE 7" "$root/plain" </dev/null; mt_api_merge_untold "cd $root/deep && source .env && $MERGE 7" || :
+if [[ "$MT_API_WHY" == *'(source .env, a sourced file, '* && "$MT_API_WHY" == *'--repo <owner>/<name>'* \
+  && "$MT_API_WHY" == *'in a command of its own'* && "$MT_API_WHY" != *'cd <path>'* ]]; then pass
+else fail "#5300 the refusal for a step that can change folder says to name the repository or run the step apart (said [$MT_API_WHY])"; fi
+# A cd handed to a runner that is a program is a program of its own, and moves no shell. So is
+# anything else a program is handed, a command named by a variable among them.
 placed "sudo cd $root/deep; $MERGE 7" "$root/plain" "$root/plain" "#5300 a cd handed to sudo moves no shell"
 placed "env cd $root/deep; $MERGE 7" "$root/plain" "$root/plain" "#5300 a cd handed to env moves no shell"
+placed "timeout 60 \"\$TOOL\" x; $MERGE 7" "$root/plain" "$root/plain" "#5300 a command named by a variable that a program is handed moves no shell"
+# A one line command's comment runs to the end of the line, whatever stands behind a ; in it.
+placed "cd $root/deep && $MERGE 7 --squash # merged; source of truth" "$root/plain" "$root/deep" \
+  "#5300 the word source behind a ; in a comment is no sourced file"
+placed "cd $root/deep && $MERGE 7 --squash # squash; trap 'x' EXIT; \$P x" "$root/plain" "$root/deep" \
+  "#5300 a trap and a variable behind a ; in a comment are no step"
+placed "cd $root/deep && $MERGE 7 --squash # note; f() ( x ); g() { y; }" "$root/plain" "$root/deep" \
+  "#5300 a function's header behind a ; in a comment defines no function"
+unread_move "cd $root/deep && $MERGE 7 --squash"$'\n'"source ./go.sh # note" "$root/plain" "source ./go.sh, a sourced file, $MAY_MOVE" \
+  "control: a sourced file on the line after a comment free merge is a step"
 placed "\"\$HOME/bin/tool\" x && $MERGE 7" "$root/plain" "$root/plain" "control: a program run by a path that holds a variable moves no shell"
 placed "alias; trap - EXIT; trap; $MERGE 7" "$root/plain" "$root/plain" "control: an alias listing and a trap put back set nothing"
 placed "echo \"\$P\" source trap alias; $MERGE 7" "$root/plain" "$root/plain" "control: a variable and the words in an echo's arguments name no command"
@@ -743,7 +776,12 @@ eq "$(move_of 'f() { ls; }; f')" "F:f||" "#5300 the reader names a function the 
 eq "$(move_of 'f() { cd /x; }')" "F:f|" "#5300 the cd that opens a function's body is the function's, never a form of its own"
 eq "$(move_of 'env -C /x ls')" "R:env -C" "#5300 the reader names a runner that starts its command in another folder"
 eq "$(move_of 'env -i ls; echo pushd')" "|" "control: a runner with no folder and a word in an echo are no folder change"
-eq "$(move_of '$P /x; ls')" "V:a command named by a variable, $MAY_MOVE|" "#5300 the reader names a command whose name is a variable"
+eq "$(move_of '$P /x; ls')" "V:\$P, a command named by a variable, $MAY_MOVE|" "#5300 the reader names a command whose name is a variable"
+eq "$(move_of 'source ./a.sh; trap "$T"')" "M:source ./a.sh, a sourced file, $MAY_MOVE|M:trap \"\$T\", a trap, $MAY_MOVE" \
+  "#5300 the reader names a step that can change folder by its own mark"
+eq "$(move_of 'timeout 5 $P x; sudo pushd /y; env source ./a.sh')" "||" "#5300 the reader names nothing a program is handed"
+eq "$(move_of 'find /x -execdir ls \;')" "R:find -execdir|" "#5300 the reader names a find that runs its command in each file's folder"
+eq "$(move_of 'ls # note; source x; $P y')" "||" "#5300 the reader names nothing behind a ; in a one line command's comment"
 eq "$(move_of 'sudo cd /x; nice cd /y; command cd /z')" "||S:command cd" "#5300 the reader names no cd handed to a program, and the cd behind command"
 eq "$(move_of 'echo "see f() (x)"; ls')" "|" "#5300 the reader names no function for a header in a quoted string"
 # A merge that names its repository is that repository's wherever it runs, and a command with none

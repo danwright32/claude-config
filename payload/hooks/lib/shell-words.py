@@ -5611,7 +5611,17 @@ def read(s):
     # first one: what a caller asks is whether the command defines a function at all. A text that
     # could only be cut crudely had no reading to meet the header, so it is looked for in the text
     # as written, where one in a quoted string is found too.
-    bodied = function_named(headers[0]) if headers else None
+    tail = []
+
+    def commented(text):
+        """Whether a command's text stands only in the comment a one line text ends on. Asked
+        only of a command there is something to name on, so most commands are read once."""
+        if not tail:
+            tail.append(_comment_tail(s))
+        text = text.strip()
+        return tail[0] is not None and bool(text) and s.find(text) >= tail[0]
+
+    bodied = next((function_named(h) for h in headers if not commented(h)), None)
     if bodied is None and crude:
         written = FUNC_SUB_BODY.search(s)
         bodied = _function_name(written.group(1)) if written else None
@@ -5626,6 +5636,8 @@ def read(s):
         # The last field is written only for a command that has one, so a record of any other
         # command is the record it always was for a copy of lib/push-scope.sh that reads ten.
         moves = folder_moves(t, words, rest, wrap, place)
+        if moves and commented(t):
+            moves = ""
         if bodied and not out:
             moves = "\x1d".join(m for m in (moves, "F:" + bodied) if m)
         out.append("\x1c".join(fields + ((moves,) if moves else ())) + "\x1e")
@@ -5658,6 +5670,22 @@ RUNNER_FOLDER = {"env": ("C", "--chdir"), "sudo": ("D", "--chdir")}
 # It is looked for in the text as written, so a header inside a quoted string is found too: of
 # such a command a caller reads one more function than it defines, never one fewer.
 FUNC_SUB_BODY = re.compile(r"(?:^|[\s;&|({])(" + FUNC_HEAD.pattern + r")\((?!\(|\s*\))")
+
+
+def _comment_tail(s):
+    """Where the first comment of a one line text starts, or None for a text with a line break or
+    with no comment. The reading ends such a comment at a `; `, which is how a flattened text
+    writes a line break, and reads what follows as commands. A shell handed the line reads none of
+    it, so read() names no folder change there: a merge behind such a `; ` is still read as a
+    merge, and is placed as it was."""
+    if "\n" in s or "#" not in s:
+        return None
+    found = []
+    try:
+        commands(s, comments=found)
+    except Unreadable:
+        return None
+    return min(start for start, _ in found) if found else None
 
 
 def _function_name(header):
@@ -5704,11 +5732,18 @@ def _runner_folder(front):
     return None
 
 
+def _as_written(text):
+    """A step of a command as it is written, for a sentence a person reads: each run of blanks and
+    control characters one space, and no more than 60 characters."""
+    said = " ".join("".join(c if c >= " " else " " for c in text).split())
+    return said if len(said) <= 60 else said[:57] + "..."
+
+
 def _name_made_as_run(rest):
-    """Whether the name a command opens on is made as the line runs: a variable or a substitution
-    outside single quotes, in a word with no / written in it. Such a name can be pushd, a function
-    or an alias. With a / written in the word it is a path, and what a path runs is a program,
-    which moves no shell."""
+    """The name a command opens on, as written, where it is made as the line runs: a variable or a
+    substitution outside single quotes, in a word with no / written in it. Such a name can be
+    pushd, a function or an alias. None for any other name: with a / written in the word it is a
+    path, and what a path runs is a program, which moves no shell."""
     s = rest.lstrip()
     i, n, quoted, made, path = 0, len(s), False, False, False
     while i < n:
@@ -5736,38 +5771,50 @@ def _name_made_as_run(rest):
         else:
             path = path or c == "/"
             i += 1
-    return made and not path
+    return s[:i] if made and not path else None
+
+
+def _made_as_run(word):
+    """Whether a word, its quotes off, holds a variable or a substitution: what it is made of is
+    known only as the line runs."""
+    return "$" in word or "`" in word
 
 
 def _trap_sets(args):
     """Whether a trap's arguments set a command to run: an action, neither `-` nor empty, in front
-    of what it is set for. A trap that lists, or puts a signal back, sets none."""
+    of what it is set for, or one word made as the line runs, which can be both. A trap that
+    lists, or puts a signal back, sets none."""
     while args[:1] == ["--"]:
         args = args[1:]
-    return len(args) > 1 and args[0] not in ("-", "") and not re.fullmatch(r"-[lp]+", args[0])
+    if not args or args[0] in ("-", "") or re.fullmatch(r"-[lp]+", args[0]):
+        return False
+    return len(args) > 1 or _made_as_run(args[0])
 
 
 def folder_moves(text, words, rest, wrap, place):
     """What one command does to the folder commands run in that commands() does not follow, as
     marks with 0x1d between them, or "" for a command that does nothing of the kind:
 
-      S:<form>  it may move the shell around it: pushd, popd, chdir, a cd that cd_target does not
-                read (`command cd`), an eval or a braced word that holds a cd, and what runs a
-                text no reading holds, MAY_MOVE after its name: a sourced file, an alias the
-                command defines, a trap, an eval of a variable
-      V:<form>  its own name is a variable or a substitution, MAY_MOVE after the form: it may
-                move the shell around it as an S form does. A mark of its own, because the
-                command a caller asks about can be this very one (`$GH pr merge 7`), which is
-                no change of folder in front of itself
-      R:<form>  a runner starts it in another folder: `env -C`, `env --chdir`, `sudo -D`
+      S:<form>  it moves the shell around it: pushd, popd, chdir, a cd that cd_target does not
+                read (`command cd`), an eval or a braced word that holds a cd
+      M:<form>  it runs a text no reading holds, which may move the shell around it: a sourced
+                file, an alias the command defines, a trap, an eval of a variable. The form is
+                the command as written, what it is, and MAY_MOVE
+      V:<form>  its own name is a variable or a substitution, which may move the shell as an M
+                form does. The form is that name as written, what it is, and MAY_MOVE. A mark of
+                its own, because the command a caller asks about can be this very one (`$GH pr
+                merge 7`), which is no change of folder in front of itself
+      R:<form>  a runner starts it in another folder: `env -C`, `env --chdir`, `sudo -D`, and a
+                find that runs it in the folder of each file found (`find -execdir`)
       F:<name>  it opens the definition of a function, whose commands run in whatever folder each
                 call is made from, which no reading here follows
 
     A cd the reading follows has no mark, and neither has the cd that opens a function's body,
-    which the function's own mark covers: a caller finds either by the command's name. A cd handed
-    to a runner that is a program (`sudo cd`) has none either. words, rest, wrap and place are the
-    record's own: command_words of the text, the command from its name on, its wrapper field and name_place. With no place the words in front of the name
-    cannot be told, so no runner is read from them and a cd is named alone."""
+    which the function's own mark covers: a caller finds either by the command's name. What a
+    runner that is a program is handed (`sudo cd`, `timeout 60 "$TOOL"`) is a program too, and has
+    no S, M or V mark. words, rest, wrap and place are the record's own: command_words of the
+    text, the command from its name on, its wrapper field and name_place. With no place the words
+    in front of the name cannot be told, so no runner is read from them and a cd is named alone."""
     found = []
     name = function_named(text)
     if name is not None:
@@ -5775,25 +5822,30 @@ def folder_moves(text, words, rest, wrap, place):
     own = _cut_words(rest)
     head = own[0] if own else ""
     front = words[:int(place)] if place else []
-    if head in SHELL_MOVES:
+    before = [w for w in front if w not in RESERVED and not ASSIGNMENT.match(w)]
+    variable = _name_made_as_run(rest)
+    if any(w.split("/")[-1] in RUNS_PROGRAM for w in before):
+        pass
+    elif head in SHELL_MOVES:
         found.append("S:" + head)
-    elif head == "cd" and name is None and cd_target(text) is None:
-        before = [w for w in front if w not in RESERVED and not ASSIGNMENT.match(w)]
-        if not any(w.split("/")[-1] in RUNS_PROGRAM for w in before):
+    elif head == "cd":
+        if name is None and cd_target(text) is None:
             found.append("S:" + " ".join(before + ["cd"]) if before else "S:a cd written a way no gate reads")
     elif head in ("source", "."):
-        found.append("S:a sourced file" + MAY_MOVE)
-    elif head == "alias" and any("=" in w for w in own[1:]):
-        found.append("S:an alias defined here" + MAY_MOVE)
+        found.append("M:%s, a sourced file%s" % (_as_written(rest), MAY_MOVE))
+    elif head == "alias" and any("=" in w or _made_as_run(w) for w in own[1:]):
+        found.append("M:%s, an alias defined here%s" % (_as_written(rest), MAY_MOVE))
     elif head == "trap" and _trap_sets(own[1:]):
-        found.append("S:trap" + MAY_MOVE)
-    elif _name_made_as_run(rest):
-        found.append("V:a command named by a variable" + MAY_MOVE)
+        found.append("M:%s, a trap%s" % (_as_written(rest), MAY_MOVE))
+    elif variable is not None:
+        found.append("V:%s, a command named by a variable%s" % (_as_written(variable), MAY_MOVE))
     wrapper, _, why = wrap.partition("\x1d")
     if why == WHY_EVAL_CD:
         found.append("S:%s holding a cd" % (wrapper if wrapper != BRACE else "a word in braces"))
     elif wrapper == "eval" and why == WHY_VARIABLE:
-        found.append("S:eval of a variable" + MAY_MOVE)
+        found.append("M:%s, an eval of a variable%s" % (_as_written(rest), MAY_MOVE))
+    elif why == WHY_EXECDIR:
+        found.append("R:" + wrapper)
     runner = _runner_folder(front)
     if runner:
         found.append("R:" + runner)
