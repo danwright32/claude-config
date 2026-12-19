@@ -568,7 +568,7 @@ class HandOffTests(unittest.TestCase):
                 mock.patch.object(pinned.os, "execv", side_effect=lambda exe, args: ran.append(args[1])), \
                 mock.patch.object(pinned.sys, "stdin", fake_stdin):
             pinned.hand_off(entry, argv, commands, render=render)
-            left = pinned.sys.stdin.buffer.read()
+            left = pinned.stdin_bytes()
         return (ran[0] if ran else None), left
 
     def make_copy(self):

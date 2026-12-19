@@ -16,7 +16,6 @@ imported still stops nothing a run already going does.
 """
 
 import errno
-import io
 import json
 import os
 import re
@@ -26,6 +25,19 @@ import sys
 
 RECEIPT_ID_RE = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{7}-[0-9a-f]{6}\Z")
 KEPT, COPY = "kept", "skill"
+
+# Standard input that hand_off read whole and did not hand on, kept as bytes for stdin_bytes.
+_read_back = None
+
+
+def stdin_bytes():
+    """Standard input as bytes, read whole: what hand_off already read, where it read it, so the
+    script that goes on reads the same draft it would have read with no hand off."""
+    global _read_back
+    if _read_back is not None:
+        data, _read_back = _read_back, None
+        return data
+    return sys.stdin.buffer.read()
 
 
 def home():
@@ -116,8 +128,9 @@ def hand_off(entry, argv, commands, render=False):
     that names no run, a run that keeps no copy, and the copy itself, which then goes on as it is.
 
     With `render`, `record render` is handed off too. Its run is named by the draft on standard
-    input, which is read whole to find it, then handed on to the copy, or put back for `entry` to
-    read when nothing is handed off."""
+    input, which is read whole to find it, then handed on to the copy, or kept for `entry` to read
+    through stdin_bytes when nothing is handed off."""
+    global _read_back
     argv = list(argv)
     named = [c for c in commands if tuple(argv[:len(c)]) == tuple(c)]
     if render and argv[:2] == ["record", "render"]:
@@ -129,8 +142,7 @@ def hand_off(entry, argv, commands, render=False):
         return
     copy = own_copy(entry, receipt_id)
     if copy is None:
-        if data is not None:
-            sys.stdin = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="strict")
+        _read_back = data
         return
     if data is None:
         os.execv(sys.executable, [sys.executable, copy] + argv)

@@ -1925,7 +1925,7 @@ def _read_stdin():
     # Refused by name rather than replaced (claude-config#1923): what arrives here is a PR body, a
     # comment or a draft that a merge is judged on, so a byte that is not UTF-8 means the text is not
     # what GitHub holds, and judging a stand in for it would decide the merge on text nobody wrote.
-    raw = sys.stdin.buffer.read()
+    raw = pinned.stdin_bytes()
     try:
         return raw.decode("utf-8", "strict")
     except UnicodeDecodeError as e:
