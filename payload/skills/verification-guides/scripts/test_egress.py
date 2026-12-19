@@ -660,6 +660,22 @@ class SetupStep(unittest.TestCase):
         m.setup_ended()
         self.assertEqual(said, ["setup-ended", "listing taken", "setup-open-connections"])
 
+    def test_a_listing_whose_line_could_not_be_written_to_the_log_excuses_nothing_of_setup(self):
+        # The listing itself was taken and held nothing, and only its own line fails to be written.
+        m = self.m
+        written = m._event
+
+        def event(obj):
+            if obj["event"] == "setup-open-connections":
+                raise OSError("disk full")
+            return written(obj)
+        m._event = event
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "setup", "unchecked")]), out)
+        self.assertEqual(out["setup"]["open_connections"]["state"], "failed", out)
+        self.assertIn("could not be written to egress.jsonl: OSError: disk full", out["why"])
+        self.assertEqual((out["setup"]["state"], out["setup"]["why"]), ("ended", None), out)
+
     def test_the_log_says_what_the_listing_held_and_names_no_address_that_is_not_setups_alone(self):
         m = self.set_up(still_open=[held(REGISTRY, pid=900), held("198.51.100.7", pid=901), held(API, pid=902)])
         with open(egress.shown(m.rdir, "egress.jsonl")) as f:

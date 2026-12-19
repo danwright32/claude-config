@@ -21,13 +21,15 @@ app still may not reach. Four things keep setup's hosts for setup alone:
     too and keeps the run from reading clean (Monitor._placed, setup_gap);
   * the reader of the kernel's connection log ties a line to setup by setup's own process and
     judges it by the same moment (Kernel.setup);
-  * setup's hosts excuse no host that a connection is still open to once setup is over. A
-    connection held then could carry the served app's data, so right after that moment, and
-    before serve is started, the monitor lists every open internet socket lsof can read,
+  * setup's hosts excuse no host that a process is seen holding a connection to once setup is
+    over. A connection held then could carry the served app's data, so right after that moment,
+    and before serve is started, the monitor lists every open internet socket lsof can read,
     whoever holds it (open_sockets), and a host on setup's list alone with a socket in that
     listing is judged as the app's, with the process holding it named. With no listing,
     nothing shows which hosts should judge what setup reached, so only a host on both lists
-    excuses it (Monitor._open_connections, _judge_reports).
+    excuses it (Monitor._open_connections, _judge_reports). The listing holds a socket only
+    while a process of this user has it open, so it catches a connection left open by accident
+    and not one hidden on purpose (a socket in transit between processes is in no listing).
 A project that sets up reads `clean` only where setup was started, ended and exited 0. The
 supervisor starts no serve after any other setup, and that run is `unmeasured`, or `not-clean`
 where setup was seen to reach a host outside its own.
@@ -1600,9 +1602,11 @@ class Kernel:
     parents leads to a process from before the run (another run's supervisor is one) is another
     program's; serve, anything in its group and their descendants are the run's, and so is
     whatever a drive call's harness started. The project's setup command, anything in its group
-    and their descendants are setup's (claude-config#5343): a connection of theirs is judged
-    against setup's own hosts where the log shows it closed no later than setup was over, and as
-    the run's otherwise. A monitor's own short programs (a canary, the test
+    and their descendants are setup's (claude-config#5343): a connection of theirs made after
+    setup was over is judged as the run's, and one made no later than that as the monitor judges
+    a report of one, against setup's own hosts unless the listing of open connections taken at
+    setup's end withdraws them for its address (judged, Monitor._judge_reports). The log's close
+    lines decide nothing here. A monitor's own short programs (a canary, the test
     connection beside a drive call) say their pid, in the ledger for every run on the Mac to
     read, and are known by it. A line whose process was gone before it was ever seen and that
     said no pid, or that started during the run with launchd as its parent or below a process
@@ -3014,7 +3018,7 @@ class Monitor:
         except Exception as e:
             self.setup_unresolved = sorted(set(self.setup_unresolved) | {"(%s: %s)" % (type(e).__name__, e)})
         # Listed after the moment above and never before it. Every report placed before the moment
-        # is of a connection opened by then, so any of them still open is in a listing taken now,
+        # is of a connection opened by then, so any of them a process still holds is in a listing taken now,
         # while a connection opened between an earlier listing and the moment would be placed
         # before the moment and be in no listing. One opened after the moment is judged as the
         # app's whatever this holds. The caller starts serve after this returns.

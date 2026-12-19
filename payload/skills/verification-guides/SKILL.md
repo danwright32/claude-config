@@ -188,12 +188,23 @@ could reach it for the whole run and still read `clean`. What a run does with se
   is judged against `127.0.0.1`, `localhost`, `::1` and `setup_allow`, and against nothing on
   `egress.allow`. Serve and every drive call are judged against `egress.allow` as before, and
   nothing on `setup_allow` is allowed to them. A host both need goes on both lists.
-- Setup's hosts excuse no host that a connection is still OPEN to when setup has ended. Such a
-  connection could carry the served app's data later. So once setup's process group is gone and
-  the moment of its end is taken, and before serve is started, the monitor takes one listing of
-  every open internet socket `lsof` can read (every program this user runs, whoever started it:
-  a helper that left setup's process group and session is among them). A TCP socket counts in
-  any state but LISTEN, and a UDP socket where it has a remote address.
+- Setup's hosts excuse no host that a process is SEEN holding a connection to when setup has
+  ended. Such a connection could carry the served app's data later. So once setup's process
+  group is gone and the moment of its end is taken, and before serve is started, the monitor
+  takes one listing of every open internet socket `lsof` can read (every program this user
+  runs, whoever started it: a helper that left setup's process group and session is among
+  them). A TCP socket counts in any state but LISTEN, and a UDP socket where it has a remote
+  address.
+- This catches an install that leaves a connection open by accident. It does not catch a setup
+  command built to get around it, and setup is trusted not to hide a connection from the
+  monitor on purpose. The listing shows a socket only while a process has it open, so a socket
+  in transit between two processes (sent over a local socket and closed by its sender), or
+  parked by any other means, is in no listing: its host keeps setup's excuse, and the socket
+  can be taken back and used once serve is running. Read what a project's setup command runs
+  before giving it a list of hosts. Two smaller limits. A process that got out of setup's group
+  and connects during the wait of up to two seconds at setup's end, before the moment is taken,
+  is judged against setup's list, since serve does not exist yet. And the listing holds no
+  socket held by another user's process (root's).
 - A host on `setup_allow` that is not on `egress.allow`, with a socket to it in that listing: every
   report of setup's to that host is judged against `egress.allow`, where it is on no list, and
   the run is `not-clean`. The entry carries `when: "open"` and `held_by` (the process, its pid, the
