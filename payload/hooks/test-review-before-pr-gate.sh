@@ -505,8 +505,8 @@ fire "$DATA_WT" "$CREATE"
 check_eq "#5410 once that review finished with nothing found, the opening goes through" "0|" "$rc|$err"
 
 # A start killed outright (a restart of the Mac) leaves its marker and no process. The next opening
-# holds the pull request and starts the setup again, as a start that died and left nothing did
-# before; it never opens on an abandoned record, which the gate does not hold.
+# holds the pull request and starts the setup again, as it would a start that died and left
+# nothing; it never opens on an abandoned record, which the gate does not hold.
 dead_pid(){ local p; true & p=$!; wait "$p"; printf '%s' "$p"; }
 dead_start(){ # <started> [pid] [its start time]: a marker of a start of DATA_HEAD, by default one whose process is gone
   mkdir -p "$AI_REVIEW_STATE_DIR"
@@ -574,7 +574,7 @@ wait_final "$DATA_HEAD" || bad "#5410 the start begun after the stopped one fini
 check_eq "#5410 only the start begun again reached a reviewer" "1" "$(calls)"
 check "#5410 and its review finished as a review" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
 
-# Two orders forced with stand ins that only wait, then run the real program, each on the PATH of
+# Orders forced with stand ins that only wait, then run the real program, each on the PATH of
 # the one process whose order is forced. ORDER_ARMED names which one acts, once.
 ORDERBIN="$WORKDIR/orderbin"; TOUCHBIN="$WORKDIR/touchbin"; mkdir -p "$ORDERBIN" "$TOUCHBIN"
 export ORDER_ARMED="$WORKDIR/order-armed" ORDER_START="$WORKDIR/order-start" ORDER_TOUCH_HOLD="$WORKDIR/order-touch-hold" ORDER_TOUCH_LOG="$WORKDIR/order-touch.log"
@@ -628,8 +628,8 @@ EOS
 chmod +x "$TOUCHBIN/touch" "$ORDERBIN/ps" "$ORDERBIN/awk"
 
 # A stop decided while the start was about to hand over to its reviewer: the start is never stopped
-# between writing the reviewer's marker and launching the reviewer, which left a marker no reviewer
-# owned, later recorded abandoned, a record this gate does not hold.
+# between writing the reviewer's marker and launching the reviewer, which would leave a marker no
+# reviewer owns, to be recorded abandoned, a record this gate does not hold.
 reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG" "$ORDER_TOUCH_LOG" "$ORDER_TOUCH_HOLD"; : > "$PRR_TEST_HOLD"
 PATH="$TOUCHBIN:$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
 hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
@@ -823,7 +823,7 @@ esac
 exec /usr/bin/perl "$@"
 EOS
 chmod +x "$PERLBIN/perl"
-# The lock not taken in 10 s (the guard's own wait, not measured): the start leaves its head
+# The lock not taken within the guard's own wait (ar__handover_guarded): the start leaves its head
 # starting, and the next check begins it again.
 reset_state; new_tx; printf 'put' > "$ORDER_PERL_FAIL"
 PATH="$PERLBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
@@ -933,7 +933,7 @@ check_eq "#5410 the nudge leaves a live start's marker standing" "yes" "$([ -e "
 check_eq "#5410 and never signals it" "yes" "$(alive "$other")"
 kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 rm -f "$DATA_PENDING"
-# The files a start and a skipped push leave are swept with the rest after 14 days.
+# The files a start and a skipped push leave are swept with the rest, at the nudge's sweep age.
 reset_state; mkdir -p "$AI_REVIEW_STATE_DIR"
 for s in startsaid startsaid.part startlog startfail startfail.tmp skipped skipped.tmp pending.claim.1 pending.handover pending.handover.1 pending.handover.break pending.handover.guard pending.w.1; do : > "$DATA_FINAL.$s"; touch -t 202001010000 "$DATA_FINAL.$s"; done
 # A record of another repository, so the nudge takes its full path, where the sweep is.

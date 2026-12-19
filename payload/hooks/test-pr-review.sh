@@ -522,7 +522,7 @@ check "and says it found nothing" "0 findings" "$out"
 
 # 3c. no review for this head: one is started, and the merge is refused while it runs. A check waits
 # for the start it hands off, and a reviewer that answers at once can finish inside that wait, so the
-# reviewer is held until both checks have answered.
+# reviewer is held until the checks below have answered.
 reset_state
 HOLD="$WORKDIR/hold-3c"; rm -f "$HOLD"
 out="$(FAKE_CLAUDE_HOLD="$HOLD" prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
@@ -1436,7 +1436,7 @@ reset_state
 printf '{"number":7,"headRefOid":"%s","baseRefName":"main","headRefName":"feat/pr-head-name"}\n' "$HEAD_SHA" > "$FAKE_LOG/pr-view.json"
 # The reviewer is held until the gate has answered, so the review is still running when it is asked
 # on any machine: the merge gate waits for the start, and a reviewer that answers at once can finish
-# inside that wait, which is a finished review (the row after these).
+# inside that wait, which is a finished review (the #5410 row with the start's wait forced).
 HOLD="$WORKDIR/hold-852"; rm -f "$HOLD"
 out="$(FAKE_CLAUDE_HOLD="$HOLD" FAKE_CLAUDE_OUT='No issues found.' fire_gate "gh pr merge 7 --squash")"; rc=$?
 check_eq "#852 the gate still refuses while the review it started runs" "2" "$rc"
@@ -3434,7 +3434,7 @@ check_eq "#5410 one reviewer ran" "1" "$(calls)"
 out="$(held_check --within 0)"; rc=$?
 check_eq "#5410 and the next check reads that review's verdict" "0" "$rc"
 
-# The case reported: the gate's stop kills the check mid start, as lib/gate-budget.sh stops a run (its
+# A gate's stop kills the check mid start, as lib/gate-budget.sh stops a run (its
 # leader killed, its process group hung up). The start goes on, so the next try finds it.
 reset_state; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
 PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=$DCAP FAKE_CLAUDE_OUT='No issues found.' \

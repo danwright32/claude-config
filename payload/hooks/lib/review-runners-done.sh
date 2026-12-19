@@ -12,7 +12,8 @@
 # and bounded rather than slept (L290). test-pr-review-push.sh wiped without it until
 # claude-config#1122, which moved this here so the two suites cannot drift apart.
 #
-# runners_done: 0 once no runner input is left in $AI_REVIEW_STATE_DIR, 1 if one is still there
+# runners_done: 0 once no runner input is left in $AI_REVIEW_STATE_DIR and no start a check handed
+# off is still under way, 1 if one is still there
 # after RUNNERS_DONE_BOUND seconds, by default the hang ceiling every suite's wait shares
 # (lib/hang-wait.sh, claude-config#1620). It was 40, which a loaded Mac can reach with nothing broken.
 . "${BASH_SOURCE[0]%/*}/hang-wait.sh"

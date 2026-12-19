@@ -397,13 +397,15 @@ IFS=$' \t\n'
 [ "$held" -gt 0 ] && printf '%s more finished review(s) are not shown, to stay under the hook output cap; they will be shown on the next prompt.\n' "$held"
 
 # Housekeeping. Another session's record is swept by its age; this session's own never is, since it
-# was read above and is appended to below. The last four names are a run's own scratch (#1430): a
-# review is written to <review>.txt.tmp and renamed in the same breath, and <name>.diff, .marks and
-# .code are inputs the run removes when it ends. Nothing reads any of them by name afterwards and no
-# run lives longer than its deadline (minutes), so one older than 14 days is what a review killed
-# mid write (a crash, a power loss) left behind, never a live run's file. The names after those are a
-# pull request review's start and skip mark (lib/pr-review.sh, #5410), which nothing reads once its
-# head is done.
+# was read above and is appended to below. A run's own scratch is in the list too (#1430): a review
+# is written to <review>.txt.tmp and renamed in the same breath, and <name>.diff (with the
+# .diff.reviewer beside it naming its reviewer), .marks and .code are inputs the run removes when it
+# ends. Nothing reads any of them by name
+# afterwards and no run lives longer than its deadline, so one older than the sweep's age is what a
+# review killed mid write (a crash, a power loss) left behind, never a live run's file. So are a pull
+# request review's start and skip mark (lib/pr-review.sh): the .startsaid, .startlog, .startfail and
+# .skipped files and the pending marker's claim, hand over and write files, which nothing reads once
+# its head is done.
 find "$AR_STATE_DIR" -maxdepth 1 \( -name '*.txt' -o -name '*.txt.delivered' -o -name '*.txt.readkey*' -o -name '*.txt.acknowledged' -o -name '*.txt.push-acknowledged' -o -name '*.txt.leftout' -o -name '*.txt.embedded' -o -name '*.diff.embedded' -o -name '*.txt.prread' -o -name '*.txt.round' -o -name '*.txt.tmp' -o -name '*.diff' -o -name '*.diff.reviewer' -o -name '*.marks' -o -name '*.code' -o -name '*.txt.startsaid' -o -name '*.txt.startsaid.part' -o -name '*.txt.startlog' -o -name '*.txt.startfail' -o -name '*.txt.startfail.tmp' -o -name '*.txt.skipped' -o -name '*.txt.skipped.tmp' -o -name '*.txt.pending.claim.*' -o -name '*.txt.pending.handover*' -o -name '*.txt.pending.w.*' \) -type f -mtime +14 -exec rm -f {} + 2>/dev/null || true
 sweep_session_records
 

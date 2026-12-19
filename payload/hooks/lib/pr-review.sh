@@ -37,16 +37,17 @@
 #   the same point on every try. check then waits for the
 #   start only for --within seconds (0 does not wait), by default for as long as a review is given
 #   (PR_REVIEW_DEADLINE_SECONDS), and ends its wait at once if the start's process is gone. A start
-#   that answered inside the wait is answered as before, its refusals (too large, could not run, an
+#   that answered inside the wait is answered by the same check, its refusals (too large, could not run, an
 #   empty diff) included; one that has not is refused as not finished (exit 3), and the next check
 #   finds it starting. A start whose process is gone, or that outran its deadline (stopped first), is
-#   taken down by the next check, which starts it again, as a start that died and left nothing always
-#   was, and says so, naming the file that keeps the dead start's words and error output. It is never
+#   taken down by the next check, which starts it again, as it would a start that died and left
+#   nothing, and says so, naming the file that keeps the dead start's words and error output. It is never
 #   recorded as abandoned, which the pull request gate does not hold. A start whose marker no longer
 #   names it starts no reviewer and writes no marker or record. The hand over to the reviewer and a
 #   check's takedown hold one file between them (ar_handover_take), so a start is never stopped
 #   between writing the reviewer's marker and launching it, and a handed over marker is never taken
-#   down as the start's. That file is taken back from a holder held up past 120 s, and a holder it was
+#   down as the start's. That file is taken back from a holder held up past AR_HANDOVER_HOLD_SECONDS
+#   (lib/ai-review-common.sh), and a holder it was
 #   taken from writes nothing to the marker and signals nothing.
 # --branch: the label the messages and the review file carry, which is the PULL REQUEST's head
 #   branch when the caller knows it (the merge gate reads headRefName). Without it, the checkout's
@@ -1263,7 +1264,7 @@ stop_start() {   # $1 = the starter judged; signaled only while this check still
 }
 
 # A start whose process is gone, or that has outrun its deadline (stopped first), is taken down, so
-# this check starts it again, as a start that died and left nothing always was. It is never recorded
+# this check starts it again, as it would a start that died and left nothing. It is never recorded
 # as abandoned: an abandoned record is one the pull request gate does not hold. Both are decided
 # again with the hand over held: a start handing over to its reviewer is left to finish, and a marker
 # that is no longer the start judged (handed over, or begun again by another check) is left alone.
@@ -1325,7 +1326,7 @@ write_marker() {   # stdin = the marker; exit 1 when not written, or the guard's
 # After write_marker failed. 0 when this start still owns the review's input (its caller removes
 # it), 1 when it is lost: its hand over was taken back, so the input now belongs to the start begun
 # after it. A guard that failed never ends in a record the pull request gate lets through: a lock
-# not taken in 10 s (the guard's own wait, not measured) leaves the head starting, for the next
+# not taken within the guard's own wait (ar__handover_guarded) leaves the head starting, for the next
 # check to take down and start again, and no perl ends as a start failure the gate holds, naming
 # perl.
 marker_unwritten() {   # $1 = write_marker's exit
@@ -1405,7 +1406,7 @@ do_start_handed() {
     prr_starting=1
     do_start
     ar_handover_give "$pending"   # held through a launch (handover_begin)
-    # A start that ended in a finished record, or in nothing at all as a start could before, takes
+    # A start that ended in a finished record, or in nothing at all, takes
     # its marker down, holding the hand over so no check is taking it down and beginning again at the
     # same moment; one that started a reviewer has written the reviewer's marker over it. A marker
     # naming another start (this one was taken down and begun again) is that start's, and so are its
