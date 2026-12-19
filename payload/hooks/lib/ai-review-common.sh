@@ -903,7 +903,7 @@ AR_HANDOVER_HOLD="${AR_HANDOVER_HOLD_SECONDS:-120}"
 case "$AR_HANDOVER_HOLD" in ''|*[!0-9]*) AR_HANDOVER_HOLD=120 ;; esac
 AR_HANDOVER_HELD=""   # the hand over file this process holds, as written, or nothing
 ar__text_field() {   # $1 = a file's text, $2 = field
-  printf '%s\n' "$1" | awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }'
+  awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }' <<< "$1"
 }
 ar__handover_stale() {   # $1 = a hand over file's text, $2 = now, $3 = seconds it may be held
   [ -n "$1" ] || return 1
@@ -915,7 +915,7 @@ ar__handover_stale() {   # $1 = a hand over file's text, $2 = now, $3 = seconds 
 # perl, because a shell has no lock the kernel takes back from a dead holder (lib/detached-start.sh
 # takes one the same way). The hand over file is compared without its trailing newlines, as $( )
 # reads it. Exit 0 when it acted, 1 when the file was not the one named, 2 when the guard could not
-# be taken in 10 s, and 127 when there is no perl.
+# be taken in 10 s (a wait this code sets, not measured), and 127 when there is no perl.
 ar__handover_guarded() {   # $1 = take|give|put|drop|signal, $2 = marker, then: take mine judged; give held; put held from to; drop held file; signal held pid...
   perl -e '
     use Fcntl qw(:flock O_RDWR O_CREAT);

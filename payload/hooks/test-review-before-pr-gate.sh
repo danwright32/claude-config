@@ -451,7 +451,8 @@ check "and the gate says the pull request was not held for it, and why" "did not
 # only as long as the gate allows. A head whose push skipped the review is refused by name at once.
 # A stand in for git holds the start at the first data file it may leave out, for as long as a hold
 # file is there: one of the per file diffs a branch of 2000 data files makes 2000 of, which took 35
-# to 124 s on this Mac, so a held start is the branch whose start outlasts the gate's 45 s stop.
+# to 124 s on this Mac on 2026-12-18, so a held start is the branch whose start outlasts the gate's
+# 45 s stop.
 REAL_GIT="$(command -v git)"; export REAL_GIT
 HOLDBIN="$WORKDIR/holdbin"; mkdir -p "$HOLDBIN"
 cat > "$HOLDBIN/git" <<'EOS'
@@ -585,7 +586,7 @@ case "$*" in *.updated*)
   if [ -e "$ORDER_TOUCH_HOLD" ]; then
     printf 'held %s\n' "$$" >> "$ORDER_TOUCH_LOG"
     t0=$SECONDS
-    while [ -e "$ORDER_TOUCH_HOLD" ] && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done
+    while [ -e "$ORDER_TOUCH_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.05; done
   fi ;;
 esac
 exec /usr/bin/touch "$@"
@@ -598,7 +599,7 @@ if [ -e "$ORDER_ARMED" ] && [ "$(cat "$ORDER_ARMED")" = ps ]; then
   case " $* " in *" -A "*)
     rm -f "$ORDER_ARMED"; : > "$ORDER_TOUCH_HOLD"; rm -f "$PRR_TEST_HOLD"
     p="$(cat "$ORDER_START")"; t0=$SECONDS
-    while [ ! -s "$ORDER_TOUCH_LOG" ] && kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done ;;
+    while [ ! -s "$ORDER_TOUCH_LOG" ] && kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.05; done ;;
   esac
 fi
 # The check's read of a start's start time, after its look at the pid found it running: the start is
@@ -607,7 +608,7 @@ if [ -e "$ORDER_ARMED" ] && [ "$(cat "$ORDER_ARMED")" = lstart ]; then
   p="$(cat "$ORDER_START")"
   case " $* " in *lstart*" -p $p "*)
     rm -f "$ORDER_ARMED" "$PRR_TEST_HOLD"; t0=$SECONDS
-    while kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done ;;
+    while kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.05; done ;;
   esac
 fi
 exec /bin/ps "$@"
@@ -620,7 +621,7 @@ if [ -e "$ORDER_ARMED" ] && [ "$(cat "$ORDER_ARMED")" = awk ]; then
   case " $* " in *"k=starter_start="*)
     rm -f "$ORDER_ARMED" "$PRR_TEST_HOLD"
     p="$(cat "$ORDER_START")"; t0=$SECONDS
-    while kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done ;;
+    while kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.05; done ;;
   esac
 fi
 exec /usr/bin/awk "$@"
@@ -752,7 +753,7 @@ if [ -e "$ORDER_DATE_HOLD" ] && [ "$*" = "+%s" ]; then
     if [ -f "$h" ] && [ "$(sed -n 's/^pid=//p' "$h")" = "$(cat "$ORDER_START" 2>/dev/null)" ]; then
       printf 'held\n' >> "$ORDER_DATE_LOG"
       t0=$SECONDS
-      while [ -e "$ORDER_DATE_HOLD" ] && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done
+      while [ -e "$ORDER_DATE_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.05; done
     fi
   done
 fi
@@ -822,7 +823,8 @@ esac
 exec /usr/bin/perl "$@"
 EOS
 chmod +x "$PERLBIN/perl"
-# The lock not taken in 10 s: the start leaves its head starting, and the next check begins it again.
+# The lock not taken in 10 s (the guard's own wait, not measured): the start leaves its head
+# starting, and the next check begins it again.
 reset_state; new_tx; printf 'put' > "$ORDER_PERL_FAIL"
 PATH="$PERLBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
 check_eq "#5410 a start whose guard is not taken holds the pull request" "2" "$rc"

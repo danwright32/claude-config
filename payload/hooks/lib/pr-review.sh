@@ -307,9 +307,6 @@ elapsed_text() {   # seconds -> "1m 42s" or "42s"
 meta_of() {   # $1 = file, $2 = field
   awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }' "$1" 2>/dev/null
 }
-text_field() {   # $1 = a marker's text, read once, $2 = field
-  printf '%s\n' "$1" | awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }'
-}
 
 # A review that could not begin still becomes a finished file, in its own words.
 record() {   # $1 = status, $2 = body, $3 = base or empty, $4 = how many groups, for a review in groups
@@ -1328,8 +1325,9 @@ write_marker() {   # stdin = the marker; exit 1 when not written, or the guard's
 # After write_marker failed. 0 when this start still owns the review's input (its caller removes
 # it), 1 when it is lost: its hand over was taken back, so the input now belongs to the start begun
 # after it. A guard that failed never ends in a record the pull request gate lets through: a lock
-# not taken in 10 s leaves the head starting, for the next check to take down and start again, and
-# no perl ends as a start failure the gate holds, naming perl.
+# not taken in 10 s (the guard's own wait, not measured) leaves the head starting, for the next
+# check to take down and start again, and no perl ends as a start failure the gate holds, naming
+# perl.
 marker_unwritten() {   # $1 = write_marker's exit
   if [ "${prr_handing:-0}" = 1 ]; then
     case "$1" in
@@ -2109,7 +2107,7 @@ do_check() {
     # One read of the marker decides, so a start writing the reviewer's marker in between never lends
     # one field to the other's.
     mk="$(cat "$pending" 2>/dev/null)"
-    st="$(text_field "$mk" started)"; dl="$(text_field "$mk" deadline)"; gn="$(text_field "$mk" groups)"; ph="$(text_field "$mk" phase)"
+    st="$(ar__text_field "$mk" started)"; dl="$(ar__text_field "$mk" deadline)"; gn="$(ar__text_field "$mk" groups)"; ph="$(ar__text_field "$mk" phase)"
     case "$st" in ''|*[!0-9]*) st="$now" ;; esac
     case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
     case "$gn" in ''|*[!0-9]*) gn="" ;; esac

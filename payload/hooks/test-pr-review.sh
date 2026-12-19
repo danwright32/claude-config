@@ -3370,7 +3370,8 @@ runners_done || bad "#2236 a runner was still going at the end"
 # it, before anything was written, so every try began again and was killed at the same point.
 # A stand in for git holds the start at the first file it may leave out, for as long as a hold file
 # is there: one of the per file diffs a branch of 2000 data files makes 2000 of, which took 35 to
-# 124 s on this Mac. A held start is one longer than any gate's limit, with no clock involved.
+# 124 s on this Mac on 2026-12-18. A held start is one longer than any gate's limit, with no clock
+# involved.
 REAL_GIT="$(command -v git)"; export REAL_GIT
 HOLDBIN="$WORKDIR/holdbin"; mkdir -p "$HOLDBIN"
 cat > "$HOLDBIN/git" <<'EOS'

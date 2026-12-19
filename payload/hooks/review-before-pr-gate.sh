@@ -529,8 +529,8 @@ esac
 args=(--dir "$top" --sha "$head")
 # A review the check finds missing is started in a process of its own and not waited for here
 # (--within 0), so this step answers at once whatever the branch (claude-config#5410): a start
-# done inside this gate was stopped with it at 45 s on a branch of 2000 data files, every try. A
-# start that would have answered at once (too large, carried) is read on the next try.
+# done inside this gate was stopped with it at 45 s on a branch of 2000 data files, every try, on
+# 2026-12-18. A start that would have answered at once (too large, carried) is read on the next try.
 check_args=(check --gate push "${args[@]}" --branch "$branch" --within 0)
 [ -n "$base_flag" ] && check_args+=(--base-ref "origin/$base_flag")
 # Whether the push of this head skipped the review, read before the check starts one, for the words
