@@ -160,8 +160,9 @@ POLL="$(num_or "${PR_OPENING_CHECK_POLL_SECONDS:-}" 2)"
 # through on this Mac, and so the cost of suites a run takes on: SUITES_AT_ONCE times its deadline.
 # MEASURED 2026-12-19 on the 18 core Mac, the runner at 4 suites at once: the 69 suites the gate
 # lists at PR 5453's head, recorded at 1200s one after another, took 315s (3.8 to 1) at a load
-# average of 16 to 36. Taken at 3 so a busy Mac still fits; the premise to measure again when the
-# runner's budget here changes (L316).
+# average of 16 to 36, and those with the 105 more that read its changes, recorded at 12212s, took
+# 3376s (3.6 to 1) at 16 to 150, another full run starting partway. Taken at 3 so a busy Mac still
+# fits; the premise to measure again when the runner's budget here changes (L316).
 SUITES_AT_ONCE=3
 SUITE_CEILING="$(num_or "${PR_OPENING_CHECK_SUITE_SECONDS:-}" $(( DEADLINE * SUITES_AT_ONCE )))"
 RECORD_KEEP_DAYS=14
@@ -909,7 +910,7 @@ head_deal(){
   runner_deal_from "$work/chosen" "$work/deal"
 }
 # THE CEILING. A branch changing a library many suites read picks a good share of the tree: on PR
-# 5453's change, 174 suites against the 69 the gate lists. Stopped at the deadline, a run that was
+# 5453's change, measured 2026-12-19, 174 suites against the 69 the gate lists. Stopped at the deadline, a run that was
 # never going to fit throws away every minute it ran and counts nothing. So the suites chosen are
 # costed before any starts, by the seconds the runner's own deal records each took when last
 # measured on this Mac, one after another, and a cost past SUITE_CEILING is refused at once, naming

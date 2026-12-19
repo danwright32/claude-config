@@ -7442,7 +7442,8 @@ the background, does this, in order:
    left the base it now holds, by the rule the merge helper reads (`lib/touched-suites.sh`), so a
    suite main added rows to after the branch was cut, or one that runs a suite the branch changed,
    fails here rather than in CI (#5422; PR 5453 and PR 5417 each failed so). Those can be a good
-   share of the tree: PR 5453's change chose 174 suites against the 69 listed. So the suites are
+   share of the tree: measured on 2026-12-19, PR 5453's change chose 174 suites against the 69
+   listed, and they took 56 minutes on this Mac against 5 for the 69. So the suites are
    costed first by the seconds the runner's deal records each took on this Mac, one after another,
    and a cost past three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once
    with the cost, the files that chose most of them, and the

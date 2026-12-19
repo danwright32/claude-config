@@ -507,7 +507,7 @@ check_not "main passes it with main's library, so main is not called red" "MAIN 
 check_not "a suite that reads nothing the branch changes is still not run" "test-unlisted.sh" "$OUT"
 
 echo "suites that cost more than a run takes on are refused at once by name, never cut down to what fits (claude-config#5422)"
-# The stand in's deal records each suite as taking 1s, so the three chosen above cost 3s.
+# The stand in's deal sets every suite's cost to 1s, not measured, so the three chosen above cost 3s.
 OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check_eq "the check exits 1" "1" "$RC"
 check "it names the cost, what chose the suites and the ceiling" "FAILED: the suites chosen: the 3 suites chosen (2 the push gate lists, 1 more reading what this branch changes, most of them for payload/hooks/lib/widget.sh (1)) took 3s one after another when last measured on this Mac, past the 2s" "$OUT"
