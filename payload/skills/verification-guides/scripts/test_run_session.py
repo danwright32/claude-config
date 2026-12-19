@@ -595,6 +595,30 @@ class HandOffTests(unittest.TestCase):
         self.assertEqual(self.hand_off(["record", "render", "--pr-body", "b"], (), render=True, stdin=draft),
                          (None, draft))
 
+    def render_through_a_copy_that(self, does):
+        """Run an installed entry whose render is handed to a run's copy doing `does`, and return the
+        entry's own exit status as subprocess reports it."""
+        import subprocess
+        scripts = os.path.dirname(os.path.abspath(__file__))
+        entry = os.path.join(self.home, "installed", "render_entry.py")
+        os.makedirs(os.path.dirname(entry))
+        with open(entry, "w") as f:
+            f.write("import sys\nsys.path.insert(0, %r)\nimport pinned\n"
+                    "pinned.hand_off(__file__, sys.argv[1:], (), render=True)\n" % scripts)
+        copy = os.path.join(self.home, "kept", self.RID, "skill", "scripts", "render_entry.py")
+        os.makedirs(os.path.dirname(copy))
+        with open(copy, "w") as f:
+            f.write("import os, signal, sys\nsys.stdin.buffer.read()\n" + does + "\n")
+        draft = json.dumps({"receipt_id": self.RID}).encode()
+        return subprocess.run([sys.executable, entry, "record", "render"], input=draft,
+                              env=dict(os.environ, VERIFICATION_HOME=self.home), timeout=60).returncode
+
+    def test_a_handed_off_render_killed_by_a_signal_ends_by_that_signal(self):
+        self.assertEqual(self.render_through_a_copy_that("os.kill(os.getpid(), signal.SIGTERM)"), -signal.SIGTERM)
+
+    def test_a_handed_off_render_passes_on_its_exit_code(self):
+        self.assertEqual(self.render_through_a_copy_that("sys.exit(3)"), 3)
+
     def test_a_copy_that_fails_partway_leaves_no_copy(self):
         import pinned
         source = os.path.join(self.home, "source")
