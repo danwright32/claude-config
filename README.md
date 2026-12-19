@@ -4900,8 +4900,25 @@ the 331 and 13 of the 207 that python3 lets through: pushes to main
 python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
 `{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
 HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
-`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). No suite has its pass
-there, since nothing says how the file is run.
+`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). A suite run with no
+python3 gets no pass for the pushes of its own fixtures, since nothing then says how the file is
+run.
+A merge or a push handed to a program no gate reads is refused by name (claude-config#5432). The
+reader knows a fixed set of runners, and a list of them always misses the next one, so the rule
+reads the other way. Where the words of a merge (from a `gh`, `curl`, `wget` or `npm` on), of a
+push (from a `git` on) or of a script run (from a shell, another interpreter, `eval` or `source`
+on) stand behind a program the reader has no reading for (`op run --`, `arch -arm64`, `uv run
+--directory`, `pnpm -C <dir> exec`, `ssh host`, a function the command defines), those words are
+read as a command of their own, and one that merges, or that pushes at all, is refused in a
+sentence that names the program. The same holds for the string `su -c` runs, for `run merge`
+behind a package runner's own options, and, in a command as typed, for the word push handed to a
+function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). No
+program is known to only print its words, so `echo gh pr merge 7` written bare is refused with
+the rest, while one quoted word (`echo "gh pr merge 7"`) holds no word that is gh. In a script
+file the words handed to a function the script itself defines are left unread, as they were:
+this repository's suites hand such words to their own helpers and are run by path. A function's
+name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body.
+`test-merge-handed.sh` holds the cases and a row for every merge gate.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until

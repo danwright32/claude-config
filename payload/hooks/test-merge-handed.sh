@@ -1,0 +1,358 @@
+#!/usr/bin/env bash
+# Tests for a merge or a push handed to a program no gate reads (claude-config#5432): the words
+# of a merge or of a push standing behind a program the reader does not know (`arch -arm64`, `op
+# run --`, `pnpm -C <dir> exec`, a function the command defines), the string su is told to run,
+# a package runner's `run merge` behind its own options, the word push handed to a function
+# whose body gives its words to git, and a function whose name holds a character outside
+# letters, digits and underscore. In a script file the words handed to a function of the
+# script's own are left unread, which the rows under that heading hold until it is decided.
+#
+# Run: bash ~/.claude/hooks/test-merge-handed.sh
+#
+# The reader is asked in the throwaway repositories of lib/merge-push-route-harness.sh, with
+# python3 present, and every merge gate the hooks block registers is then handed one command of
+# each kind as a hook payload. Nothing is merged or pushed.
+
+# Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HOOK_DIR/lib/merge-push-route-harness.sh" || {
+  echo "FAIL: $(basename "$0"): lib/merge-push-route-harness.sh is missing, so there are no throwaway repositories and no reader to ask. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+mpr_make_feat
+mpr_gates
+DEEP="$WORK/deep"; fresh deep
+
+# Assembled, never written out, so this file is not itself read as a merge on its way in.
+MERGE="gh pr me""rge"
+
+# Refused: a merge to both questions, untold, in a sentence that holds the words given.
+saying() {  # $1 = command, $2 = words the sentence must hold, $3 = what
+  if ! mt_is_pr_merge "$1" "$FEAT"; then fail "$3: mt_is_pr_merge read it as no merge: $1"; return; fi
+  if ! mt_runs_merge "$1" "$FEAT"; then fail "$3: mt_runs_merge read it as no merge: $1"; return; fi
+  if ! mt_api_merge_untold "$1"; then fail "$3: mt_api_merge_untold let it through as a merge it can name: $1"; return; fi
+  if [ "$MT_API_ROUTE" != untold ]; then fail "$3: the route was [$MT_API_ROUTE], not untold: $1"; return; fi
+  if holds "$MT_API_WHY" "$2"; then pass; else fail "$3: the sentence does not say [$2]: $MT_API_WHY"; fi
+}
+# Refused by name: the sentence says which program or function the words were handed to.
+named() {  # $1 = command, $2 = the program or function, $3 = what
+  saying "$1" "handed to $2, " "$3"
+}
+# The same for a command written to a script file and run by its path. Each row has a file of its
+# own: an answer is kept for a command's text, and two rows with one file name would share it.
+SCRIPTS=0
+saying_script() {  # $1 = the script's text, $2 = words the sentence must hold, $3 = what
+  SCRIPTS=$((SCRIPTS + 1))
+  printf '%s\n' "$1" > "$FEAT/handed-$SCRIPTS.sh"
+  saying "bash handed-$SCRIPTS.sh" "$2" "$3, in a script file"
+  if holds "$MT_API_WHY" "handed-$SCRIPTS.sh"; then pass; else fail "$3, in a script file: the sentence does not name the file: $MT_API_WHY"; fi
+  rm -f "$FEAT/handed-$SCRIPTS.sh"
+}
+named_script() {  # $1 = the script's text, $2 = the program or function, $3 = what
+  saying_script "$1" "handed to $2, " "$3"
+}
+# Read as a merge the gates can name, as the same merge typed bare is.
+judged() {  # $1 = command, $2 = what
+  if ! mt_is_pr_merge "$1" "$FEAT"; then fail "$2: mt_is_pr_merge read it as no merge: $1"; return; fi
+  if mt_runs_merge "$1" "$FEAT"; then pass; else fail "$2: mt_runs_merge read it as no merge: $1"; fi
+}
+still() {  # $1 = command, $2 = what ; no merge at all
+  nomerge "$FEAT" "$1" "control: $2"
+}
+still_script() {  # $1 = the script's text, $2 = what
+  SCRIPTS=$((SCRIPTS + 1))
+  printf '%s\n' "$1" > "$FEAT/handed-$SCRIPTS.sh"
+  nomerge "$FEAT" "bash handed-$SCRIPTS.sh" "control: $2, in a script file"
+  rm -f "$FEAT/handed-$SCRIPTS.sh"
+}
+
+echo "merge-handed: a merge behind a program the reader does not know (#5432)"
+
+named "op run -- $MERGE 7" "op" "a merge behind op run"
+named "arch -arm64 $MERGE 7" "arch" "a merge behind arch"
+named "uv run --directory $DEEP $MERGE 7" "uv" "a merge behind uv run --directory"
+named "mise -C $DEEP exec -- $MERGE 7" "mise" "a merge behind mise -C"
+named "poetry -C $DEEP run $MERGE 7" "poetry" "a merge behind poetry -C"
+named "pnpm -C $DEEP exec $MERGE 7" "pnpm" "a merge behind pnpm -C exec"
+named "yarn --cwd $DEEP exec $MERGE 7" "yarn" "a merge behind yarn --cwd exec"
+named "npm --prefix $DEEP exec -- $MERGE 7" "npm" "a merge behind npm --prefix exec"
+named "direnv exec $DEEP $MERGE 7" "direnv" "a merge behind direnv exec"
+named "ssh host $MERGE 7" "ssh" "a merge behind ssh"
+named "arch -arm64 /opt/homebrew/bin/gh pr merge 7" "arch" "a merge behind arch, gh by its path"
+named "arch -arm64 gh -R acme/widget pr merge 7" "arch" "a merge behind arch, gh with a flag of its own"
+named "op run -- env GH_TOKEN=x $MERGE 7" "op" "a merge behind op run and env"
+named "if arch -arm64 $MERGE 7; then echo ok; fi" "arch" "a merge behind arch, in an if"
+named "sudo arch -arm64 $MERGE 7" "arch" "a merge behind sudo and arch"
+named "arch -arm64 gh api -X PUT repos/acme/widget/pulls/7/merge" "arch" "a merge by the API behind arch"
+named "arch -arm64 bash -c '$MERGE 7'" "arch" "a shell told to merge, behind arch"
+named_script "op run -- $MERGE 7" "op" "a merge behind op run"
+named_script "arch -arm64 $MERGE 7" "arch" "a merge behind arch"
+named_script "pnpm -C $DEEP exec $MERGE 7" "pnpm" "a merge behind pnpm -C exec"
+
+echo "merge-handed: handed words are read as the same words typed are (#5432)"
+
+named "ACT=merge; op run -- gh pr \$ACT 7" "op" "a merge whose action is a variable the command sets, behind op run"
+named "arch -arm64 gh pr \"\$ACT\" 7 && echo merged" "arch" "a gh pr command whose action is a variable nothing sets, behind arch"
+named "op run -- $MERGE \"\$N\"" "op" "a merge whose number is a variable, behind op run"
+named "arch -arm64 curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge" "arch" "a merge by curl behind arch"
+named "g() { \"\$@\"; }; g curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge" "g" "a merge by curl handed to a function"
+named "g() { \"\$@\"; }; g eval \"$MERGE 7\"" "g" "an eval of a merge handed to a function"
+
+echo "merge-handed: a script file run behind a program the reader does not know (#5432)"
+
+printf '%s\n' '#!/usr/bin/env bash' "$MERGE 7 --squash" > "$FEAT/ship.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'git push origin HEAD:main' > "$FEAT/send.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'echo kept' > "$FEAT/kept.sh"
+named "arch -arm64 bash ship.sh" "arch" "a script that merges, run by bash behind arch"
+if holds "$MT_API_WHY" "ship.sh"; then pass; else fail "a script that merges, run by bash behind arch: the sentence does not name the file: $MT_API_WHY"; fi
+named "op run -- bash send.sh" "op" "a script that pushes to the default branch, run by bash behind op run"
+named "g() { \"\$@\"; }; g bash ship.sh" "g" "a script that merges, handed to a function behind bash"
+named "su -c 'bash ship.sh'" "su" "a script that merges, in the string su -c runs"
+named "g() { \"\$@\"; }; g source ./ship.sh" "g" "a script that merges, handed to a function behind source"
+still "arch -arm64 bash kept.sh" "a script that merges nothing, run by bash behind arch"
+still "g() { \"\$@\"; }; g bash kept.sh" "a script that merges nothing, handed to a function"
+still "shellcheck -s bash kept.sh" "a check of a script that merges nothing, the shell named as an option's value"
+still "cat ship.sh" "a look at a script that merges"
+still "grep -n squash ship.sh" "a search of a script that merges"
+rm -f "$FEAT/ship.sh" "$FEAT/send.sh" "$FEAT/kept.sh"
+
+echo "merge-handed: the reading ends on a long text (#5432)"
+
+# Taking the quotes out of a whole script, a character at a time, is what bash 3.2 does to a
+# pattern substitution: the suite's own clock is what fails a reading that does.
+long="$(i=0; while [ "$i" -lt 3000 ]; do printf 'echo "line %s of a long script"\n' "$i"; i=$((i + 1)); done)"
+still_script "$long"$'\n'"MSG=\"nothing to push\""$'\n'"echo \"\$MSG\"" "a long script that names push only in a message"
+# Every word that can start a command starts one reading and no more, however many there are.
+many="$(i=0; while [ "$i" -lt 24 ]; do printf ' sh'; i=$((i + 1)); done)"
+still "echo$many merge" "a run of words that could each start a command, and no merge"
+
+echo "merge-handed: the string su is told to run (#5432)"
+
+named "su - me -c \"$MERGE 7\"" "su" "a merge in the string su -c runs, as another user"
+named "su -c \"$MERGE 7\"" "su" "a merge in the string su -c runs"
+named "su me -c '$MERGE 7 --squash'" "su" "a merge in the string su -c runs, in single quotes"
+named "sudo su -c \"$MERGE 7\"" "su" "a merge in the string su -c runs, behind sudo"
+named "su - me -c \"git push origin HEAD:main\"" "su" "a push in the string su -c runs"
+named_script "su - me -c \"$MERGE 7\"" "su" "a merge in the string su -c runs"
+
+echo "merge-handed: a package runner's run merge behind its own options (#5432)"
+
+named "npm --prefix $DEEP run merge -- 7" "npm" "npm run merge behind --prefix"
+named "pnpm -C $DEEP run merge -- 7" "pnpm" "pnpm run merge behind -C"
+named "pnpm run merge -- 7" "pnpm" "pnpm run merge"
+named "yarn --cwd $DEEP run merge 7" "yarn" "yarn run merge behind --cwd"
+named_script "npm --prefix $DEEP run merge -- 7" "npm" "npm run merge behind --prefix"
+# The form the merge tool's own reading knows keeps that reading, which the gates judge.
+if mt_runs_merge "npm run merge -- 7" "$FEAT" && ! mt_api_merge_untold "npm run merge -- 7"; then pass
+else fail "control: npm run merge, the form the tool reading knows, was refused as a merge nothing can name ($MT_API_WHY)"; fi
+
+echo "merge-handed: a merge handed to a function as its arguments (#5432)"
+
+named "g() { \"\$@\"; }; g $MERGE 7 --squash" "g" "a merge handed to a function that runs its arguments"
+named "g() { cd $DEEP && \"\$@\"; }; g $MERGE 7" "g" "the same behind a cd in the function"
+named "g() { pushd $DEEP; \"\$@\"; }; g $MERGE 7" "g" "the same behind a pushd in the function"
+named "retry() { \"\$@\" || \"\$@\"; }; retry $MERGE 7 --squash" "retry" "a merge handed to a function that runs its arguments twice"
+named "cd $DEEP && retry() { \"\$@\" || \"\$@\"; }; retry $MERGE 7 --squash" "retry" "the same behind a cd"
+named "g() { \$*; }; g $MERGE 7" "g" "a merge handed to a function that runs \$*"
+named "g() { \"\$1\" \"\$2\" \"\$3\" 7; }; g gh pr merge" "g" "a merge handed to a function word by word"
+named "function g { \"\$@\"; }; g $MERGE 7" "g" "a merge handed to a function written with the keyword"
+named "g() ( \"\$@\" ); g $MERGE 7" "g" "a merge handed to a function whose body is a subshell"
+named "g() { \"\${@}\"; }; g $MERGE 7" "g" "a merge handed to a function that runs \${@}"
+named "g() { eval \"\$@\"; }; g $MERGE 7" "g" "a merge handed to a function that evals its arguments"
+named "g() { command \"\$@\"; }; g $MERGE 7" "g" "a merge handed to a function that runs its arguments behind command"
+named "g() { local a=\"\$1\"; shift; \"\$a\" \"\$@\"; }; g $MERGE 7" "g" "a merge handed to a function that shifts its arguments"
+named "g() { h \"\$@\"; }; h() { \"\$@\"; }; g $MERGE 7" "g" "a merge handed to a function that hands it to a second"
+named ". ./lib.sh; g $MERGE 7" "g" "a merge handed to a function defined in a file the command sources"
+named "g() { \"\$@\"; }; g git push origin HEAD:main" "g" "a push handed to a function that runs its arguments"
+named "g() { ( \"\$@\" ); }; g $MERGE 7" "g" "a merge handed to a function whose braces open on a subshell"
+# In a script file a function no file of the command defines is a program like any other.
+named_script "g $MERGE 7 --squash" "g" "a merge handed to a function the script does not define"
+named_script ". ./lib.sh"$'\n'"g git push origin HEAD:main" "g" "a push handed to a function of a file the script sources"
+
+echo "merge-handed: the word push handed to a function that gives its words to git (#5432)"
+
+named "g() { git -C \"\$1\" \"\$@\"; }; g . push origin HEAD:main" "g" "push handed to git \"\$@\" in a function"
+named "g() { git -C \"\$1\" \$*; }; g . push origin HEAD:main" "g" "push handed to git \$* in a function"
+named "g() { git -C \"\$1\" \"\$2\" origin HEAD:main; }; g . push" "g" "push handed as git's subcommand, \"\$2\""
+named "g() { SUB=\"\$2\"; git -C \"\$1\" \$SUB origin HEAD:main; }; g . push" "g" "push handed as git's subcommand, by way of \$SUB"
+named "g() { \"\${GIT:-git}\" -C \"\$1\" \"\${@:2}\"; }; g . push origin HEAD:main" "g" "push handed to a program named by \${GIT:-git}"
+named "G=git; g() { \$G -C \"\$1\" \"\${@:2}\"; }; g . push origin HEAD:main" "g" "push handed to a program named by \$G"
+named "g() { a=(git -C \"\$1\"); \"\${a[@]}\" \"\${@:2}\"; }; g . push origin HEAD:main" "g" "push handed to a program run from an array"
+named "g() { git -C \$(dirname \$0) \"\${@:1}\"; }; g push origin HEAD:main" "g" "push handed to git behind a substitution"
+named "g() { git -C \"\$1\" \"\$@\"; }; g . \"pu\"\"sh\" origin HEAD:main" "g" "push written in two quoted pieces, handed to a function"
+named "g() { git \"\$@\"; }; g push origin HEAD:main" "g" "push handed to git \"\$@\" with no folder"
+named "g () { git \"\$@\"; }; g push origin HEAD:main" "g" "the same, a blank before the parentheses"
+named "function g () { git \"\$@\"; }; g push origin HEAD:main" "g" "the same, written with the keyword"
+named "g() ( git \"\$@\" ); g push origin HEAD:main" "g" "the same, the body a subshell"
+named "g() { h \"\$@\"; }; h() { git \"\$@\"; }; g push origin HEAD:main" "g" "push handed to a function that hands it to a second"
+# No word handed at all: the subcommand is a variable the command sets to push on a line of its own.
+saying "g() { git -C \"\$1\" \$SUB origin HEAD:main; }; SUB=push; g ." "the variable SUB" "push as git's subcommand, in a variable set outside the function"
+saying_script "g() { git -C \"\$1\" \$SUB origin HEAD:main; }"$'\n'"SUB=push"$'\n'"g ." "the variable SUB" "push as git's subcommand, in a variable set outside the function"
+saying_script "g() { git -C \"\$1\" \"\$SUB\" origin HEAD:main; }"$'\n'"export SUB=\"push\""$'\n'"g ." "the variable SUB" "the same, the variable exported and quoted"
+saying_script "g() { git -C \"\$1\" \$SUB origin HEAD:main; }"$'\n'"SUB=push g ." "the variable SUB" "the same, the variable set in front of the call"
+
+echo "merge-handed: a push behind a program the reader does not know (#5432)"
+
+named "op run -- git push origin HEAD:main" "op" "a push behind op run"
+named "arch -arm64 git push origin HEAD:main" "arch" "a push behind arch"
+named "uv run --directory $DEEP git push origin HEAD:main" "uv" "a push behind uv run --directory"
+named "mise -C $DEEP exec -- git push origin HEAD:main" "mise" "a push behind mise -C"
+named "poetry -C $DEEP run git push origin HEAD:main" "poetry" "a push behind poetry -C"
+named "pnpm -C $DEEP exec git push origin HEAD:main" "pnpm" "a push behind pnpm -C exec"
+named "yarn --cwd $DEEP exec git push origin HEAD:main" "yarn" "a push behind yarn --cwd exec"
+named "npm --prefix $DEEP exec -- git push origin HEAD:main" "npm" "a push behind npm --prefix exec"
+named "arch -arm64 git -C $DEEP push origin HEAD:main" "arch" "a push behind arch, git with a folder"
+named "arch -arm64 git push" "arch" "a push that names no branch, behind arch"
+named_script "arch -arm64 git push origin HEAD:main" "arch" "a push behind arch"
+# Refused by name whatever it pushes: the folder such a push runs in is not known, so the push of
+# a branch of its own is not judged either.
+named "op run -- git push origin feature" "op" "a push of the branch itself behind op run"
+named "g() { git \"\$@\"; }; g push origin feature" "g" "a push of the branch itself handed to a function"
+
+echo "merge-handed: a merge's words that are only printed, bare, are refused with the rest (#5432)"
+
+# Nothing says a program does not run the words it is handed, so none is listed as one that
+# only prints them. One quoted word holds no word that is gh (the controls below).
+named "echo $MERGE 7" "echo" "a merge's words handed to echo, bare"
+named "say() { printf '%s\\n' \"\$*\"; }; say $MERGE 7" "say" "a merge's words handed to a function that prints them, bare"
+
+echo "merge-handed: words handed to a script's own function are left unread (#5432)"
+
+# The part of claude-config#5432 not built: in a script file, the words handed to a function the
+# script itself defines read as they did before, because this repository's suites hand such
+# words to their own helpers and run by path. Each row is flipped when that is decided.
+still_script "g() { \"\$@\"; }"$'\n'"g $MERGE 7 --squash" "left unread: a merge handed to a script's own function"
+still_script "g() { ( cd \"\$1\" && shift && \"\$@\" ); }"$'\n'"g . $MERGE 7" "left unread: the same, the braces opening on a subshell"
+still_script "g() { git -C \"\$1\" \"\$@\"; }"$'\n'"g . push origin HEAD:main" "left unread: push handed to a script's own function"
+still_script "G() { git -C \"\$R\" \"\$@\"; }"$'\n'"G push -q origin main" "left unread: a suite's helper that pushes between its own repositories"
+still_script "eq() { [ \"\$1\" = \"\$2\" ]; }"$'\n'"eq $MERGE 7 \"\$out\"" "left unread: a suite's own eq handed a merge's words to compare"
+
+echo "merge-handed: a function named as the shell names one (#5432)"
+
+# Each is read as the same function with a plain name is: a merge the gates can name.
+judged "m() ( $MERGE 7 ); m" "control: a function with a plain name and a subshell body"
+judged "m+() ( $MERGE 7 ); m+" "a function named m+ with a subshell body"
+judged "m+() { $MERGE 7; }; m+" "a function named m+ with a brace body"
+judged "m@x() ( $MERGE 7 ); m@x" "a function named m@x with a subshell body"
+judged "m,() ( $MERGE 7 ); m," "a function named m, with a subshell body"
+judged "m%() ( $MERGE 7 ); m%" "a function named m% with a subshell body"
+judged "9m() ( $MERGE 7 ); 9m" "a function whose name opens on a digit, with a subshell body"
+judged "m+ () ( $MERGE 7 ); m+" "a function named m+, a blank before the parentheses"
+judged "m+() ( $MERGE 7 )" "a function named m+ that is only defined, read as the plain name is"
+saying "m+() ( git push origin HEAD:main ); m+" "the default branch" "a push in a function named m+ with a subshell body"
+# Beside a cd the merge is one no gate can place, refused in the sentence that names the function.
+saying "m+() ( $MERGE 7 ); cd $DEEP; m+" "the shell function m+" "a merge in a function named m+, beside a cd"
+saying "m() ( $MERGE 7 ); cd $DEEP; m" "the shell function m" "control: the same with a plain name"
+saying "m() { ( $MERGE 7 ); }; cd $DEEP; m" "the shell function m" "a merge in a function whose braces open on a subshell, beside a cd"
+saying_script "m+() ( $MERGE 7 )"$'\n'"m+" "it runs gh pr merge" "a merge in a function named m+ with a subshell body"
+
+echo "merge-handed: what is still no merge (#5432)"
+
+still "echo \"$MERGE 7\"" "a merge's words in a quoted string"
+still "grep -n \"$MERGE\" notes.txt" "a search for a merge's words"
+still "grep -c \"$MERGE\" notes.txt" "a count of a merge's words"
+still "git commit -m \"arch -arm64 $MERGE 7 is now refused\"" "a commit message that holds the refused command"
+still "gh issue comment 5432 --body \"op run -- $MERGE 7 is read as no merge\"" "a comment that holds the refused command"
+still "gh pr view 7" "a look at a pull request"
+still "for x in $MERGE 7; do echo \"\$x\"; done" "a list of words a for loop walks"
+still "n=\$(grep -c merge notes.txt); echo \"\$n\"" "a name set from a substitution"
+still "eq \"\$(flag_of '$MERGE 7')\" acme/widget" "a merge's words in a single quoted string inside a substitution"
+still "op run -- npm test" "op run in front of a test run"
+still "op run -- gh pr view 7" "op run in front of a look at a pull request"
+still "op run -- git fetch origin" "op run in front of a fetch"
+still "arch -arm64 brew install gh" "arch in front of an install of gh"
+still "arch -arm64 git status" "arch in front of git status"
+still "uv run --directory $DEEP pytest -k merge" "uv run in front of a test named merge"
+still "uv run python tools/lesson-merge.py --check" "uv run in front of a tool with merge in its name"
+still "pnpm -C $DEEP exec tsc" "pnpm exec in front of a compiler"
+still "pnpm -C $DEEP run build" "pnpm run build"
+still "npm --prefix $DEEP run build" "npm run build behind --prefix"
+still "npm --prefix $DEEP test" "npm test behind --prefix"
+still "npm run merge-ready" "npm run merge-ready, which only reports"
+still "yarn --cwd $DEEP test" "yarn test behind --cwd"
+still "su -c \"ls\"" "su told to list"
+still "su - me -c \"git status\"" "su told to run git status"
+still "docker push acme/widget:latest" "a push that is not git's"
+still "rg -n merge payload/hooks/lib/merge-target.sh" "a search for the word merge"
+still "git -C $DEEP log --oneline -3 --merges" "a log of merges"
+still "retry() { \"\$@\" || \"\$@\"; }; retry npm test" "a function that runs its arguments, handed a test run"
+still "run() { echo \"+ \$*\"; \"\$@\"; }; run git status" "a function that runs its arguments, handed git status"
+still "g() { git \"\$@\"; }; g status" "a function that gives its words to git, handed status"
+still "g() { git \"\$@\"; }; g log --oneline -3" "a function that gives its words to git, handed log"
+still "g() { git -C \"\$1\" status; }; g ." "a function that runs git status in a folder it is handed"
+still "g() { git -C \"\$1\" log --oneline -3; }; g $DEEP" "a function that runs git log in a folder it is handed"
+still "log() { echo \"\$@\"; }; log merged pr 7" "a function that prints its arguments"
+still "die() { echo \"\$*\" >&2; exit 1; }; [ -f x ] || die \"no merge base\"" "a function that prints a message"
+still "say() { printf '%s\\n' \"\$*\"; }; say \"$MERGE 7 is refused\"" "a function handed a merge's words in one quoted word"
+still "count() { grep -c \"\$1\" \"\$2\"; }; count push notes.txt" "a function that searches for the word push"
+still "each() { for x in \"\$@\"; do echo \"\$x\"; done; }; each merge push" "a function that prints the words merge and push"
+still "check() { grep -q \"\$1\" notes.txt && echo ok; }; check merge" "a function that searches for the word merge"
+still "f() { gh pr \"\$@\"; }; f view 7" "a function that gives its words to gh pr, handed view"
+still "m+() ( echo plus ); m+" "a function named m+ that merges nothing"
+still "m+() ( gh pr view 7 ); m+" "a function named m+ that looks at a pull request"
+still_script "retry() { \"\$@\" || \"\$@\"; }"$'\n'"retry npm test" "a function that runs its arguments, handed a test run"
+still_script "run() { echo \"+ \$*\"; \"\$@\"; }"$'\n'"run git status" "a function that runs its arguments, handed git status"
+still_script "g() { git \"\$@\"; }"$'\n'"g status" "a function that gives its words to git, handed status"
+still_script "fail() { echo \"FAIL: \$1\"; failed=\$((failed + 1)); }"$'\n'"fail \"a merge was not read\"" "a suite's own fail, handed a sentence"
+still_script "eq() { if [ \"\$1\" = \"\$2\" ]; then echo ok; else echo \"\$3: push\"; fi; }"$'\n'"eq a a \"the merge\"" "a suite's own eq"
+still_script "ask() { \"\$2\" \"\$1\"; }"$'\n'"is_push() { case \"\$1\" in *x*) return 0 ;; esac; return 1; }"$'\n'"sub() { is_push \"\$1\" push; }"$'\n'"ask a sub" "a library whose function is handed the word push beside one that runs a function it is handed"
+still_script "arch -arm64 npm ci" "arch in front of an install"
+still_script "op run -- npm test" "op run in front of a test run"
+still_script "echo \"$MERGE 7\"" "a merge's words in a quoted string"
+still_script "m+() ( echo plus )"$'\n'"m+" "a function named m+ that merges nothing"
+
+echo "merge-handed: refused by every merge gate (#5432)"
+
+# The issue's rule: a command that may run a merge or a push through a function's arguments or
+# a runner the reader does not know is refused by every gate, never read as no merge.
+count=0
+while IFS= read -r h; do
+  [ -n "$h" ] || continue
+  count=$((count + 1))
+  while IFS= read -r x; do
+    [ -n "$x" ] || continue
+    x="${x//@M@/$MERGE}"; x="${x//@D@/$DEEP}"
+    out="$(gate "$h" "$FEAT" "$x")"
+    if refused "$out"; then pass; else fail "$h let through [$x]: $out"; fi
+  done <<'ROWS'
+arch -arm64 @M@ 7
+op run -- @M@ 7
+uv run --directory @D@ @M@ 7
+mise -C @D@ exec -- @M@ 7
+poetry -C @D@ run @M@ 7
+pnpm -C @D@ exec @M@ 7
+yarn --cwd @D@ exec @M@ 7
+su - me -c "@M@ 7"
+npm --prefix @D@ run merge -- 7
+g() { "$@"; }; g @M@ 7 --squash
+g() { cd @D@ && "$@"; }; g @M@ 7
+g() { git -C "$1" "$@"; }; g . push origin HEAD:main
+g() { git -C "$1" $*; }; g . push origin HEAD:main
+g() { git -C "$1" "$2" origin HEAD:main; }; g . push
+g() { "${GIT:-git}" -C "$1" "${@:2}"; }; g . push origin HEAD:main
+G=git; g() { $G -C "$1" "${@:2}"; }; g . push origin HEAD:main
+g() { a=(git -C "$1"); "${a[@]}" "${@:2}"; }; g . push origin HEAD:main
+g() { git -C $(dirname $0) "${@:1}"; }; g push origin HEAD:main
+g() { git -C "$1" "$@"; }; g . "pu""sh" origin HEAD:main
+g() { git -C "$1" $SUB origin HEAD:main; }; SUB=push; g .
+arch -arm64 git push origin HEAD:main
+m+() ( git push origin HEAD:main ); m+
+m+() ( @M@ 7 ); cd @D@; m+
+ROWS
+  # A command that holds none of it is left alone by the same gate.
+  for x in "op run -- npm test" "g() { git \"\$@\"; }; g status" "arch -arm64 git status"; do
+    out="$(gate "$h" "$FEAT" "$x")"
+    if refused "$out"; then fail "control: $h refused [$x]: $out"; else pass; fi
+  done
+done <<< "$merge_gates"
+if [ "$count" -gt 0 ]; then pass; else fail "no merge gate was listed, so the rows above were asked of none"; fi
+
+mpr_harness_result

@@ -1423,14 +1423,314 @@ mt__crude_set() {  # $1 = one piece of the command
   mt__hvar_set "${s%%=*}=$value"
 }
 
+# ---- a merge or a push handed to a program no gate reads (claude-config#5432) ----
+# The reader names a command by its first word, past the runners it knows (lib/shell-words.py
+# RUNNERS). Behind any other program the words of a merge are that program's own words, so `arch
+# -arm64 gh pr merge 7`, `op run -- gh pr merge 7`, `pnpm -C <dir> exec gh pr merge 7` and a
+# function handed a merge (`g() { "$@"; }; g gh pr merge 7`) were no merge to any gate. Which
+# programs run their words, in which folder and as whom, is a list with no end, so none is
+# listed: a command the reader gives no reading of its own (no git, gh or rtk, no wrapper it
+# follows) is refused where its words, read from one of them on as a command of their own, are
+# a merge or a push. The words read so are the ones that can start such a command: gh, curl or
+# wget, git, npm, and a shell, another interpreter, eval or source. The command is refused by
+# name, never judged: where the program runs those words, if it does, is not known. The words
+# are read as the same words typed are, so what is refused typed is refused handed (a gh command
+# whose action is a variable, a script file that merges: mt__handed_script_route).
+#
+# Two forms hold no such run of words and are read for what they are. su runs the string it is
+# handed through a shell, so each word of su's that holds a blank is read as a command line.
+# And a package runner told to `run merge` starts the script a repository's merge tool is run
+# by: only `npm run merge` with nothing between is read as that tool
+# (mt_segment_runs_wrapper), so the same two words behind an option of the runner's, or behind
+# any other program, are refused.
+#
+# This reads a program's words wherever they stand, so a command that only prints them, bare
+# (`echo gh pr merge 7`), is refused with the rest: one quoted word (`echo "gh pr merge 7"`,
+# `grep -c "gh pr merge" notes.txt`) holds no word that is gh. A merge tool's file named as a
+# word is not read: `cat <the tool>` reads the same.
+MT__HANDED=(); MT__HANDED_NAME=""; MT__HANDED_Q=""; MT__HANDED_BY=""; MT__HANDED_IN=0
+
+# One word written so that a shell reads it back as that word. A word that holds a $ or a
+# backquote keeps it live inside double quotes, so the readings that fill a variable in still
+# find it.
+mt__handed_quote() {  # $1 = a word
+  local w="$1"
+  case "$w" in
+    '') MT__HANDED_Q="''" ;;
+    *'$'*|*'`'*) w="${w//\\/\\\\}"; w="${w//\"/\\\"}"; MT__HANDED_Q="\"$w\"" ;;
+    *"'"*) printf -v MT__HANDED_Q '%q' "$w" ;;
+    *[!A-Za-z0-9_./:=@%+,-]*) MT__HANDED_Q="'$w'" ;;
+    *) MT__HANDED_Q="$w" ;;
+  esac
+}
+
+# What the program at one record is handed that may be a command of its own, into MT__HANDED,
+# each as <kind> 0x1f <text>: merge, push or script with the words from one of them on, written
+# as a command; line with a string su runs; run where a package script named merge is run. The
+# program's name into MT__HANDED_NAME. Fails where the record has a reading of its own or is
+# handed none. $2 is what the caller asks about: merge (the words from a gh, curl, wget or npm
+# on), push (from a git on), script, or any for both, and each also gets the words from a shell,
+# another interpreter, eval or source on, which is all that script gets.
+#
+# Three things are no program handed words. A record that only sets names (`out=$(run "$x")`)
+# runs nothing of its own, and what stands in its substitution has records of its own. The same
+# holds for the words of a substitution inside a command, which are passed over to where it
+# closes. And for, select, case, [[ and (( are the shell's own words for a list, a choice and a
+# test: the shell runs none of the words they are written with.
+mt__handed_at() {  # $1 = a record of the reading held, $2 = merge | push | script | any
+  local at n k j w base text su=0 inside=""
+  MT__HANDED=(); MT__HANDED_NAME=""
+  [ -z "${PS__R_TOOL[$1]}" ] && [ -z "${PS__R_WRAP[$1]}" ] && [ -n "${PS__R_CMD[$1]}" ] || return 1
+  case "${PS__R_WORDS[$1]}" in *$'\x1f'*) ;; *) return 1 ;; esac
+  ps__words_at "$1"
+  at="${PS__R_AT[$1]:-0}"; n=${#PS__W[@]}
+  [ "$((at + 1))" -lt "$n" ] || return 1
+  MT__HANDED_NAME="${PS__W[$at]}"
+  case "$MT__HANDED_NAME" in for|select|case|'[['|'((') return 1 ;; esac
+  [ "${MT__HANDED_NAME##*/}" != su ] || su=1
+  k=$((at + 1))
+  while [ "$k" -lt "$n" ]; do
+    w="${PS__W[$k]}"; base="${w##*/}"
+    # Inside a substitution: its words are a command of their own, read where the reader cut it.
+    if [ -n "$inside" ]; then
+      case "$w" in *"$inside"*) inside="" ;; esac
+      k=$((k + 1)); continue
+    fi
+    case "$w" in
+      *'$('*')'*) ;;
+      *'$('*) inside=")"; k=$((k + 1)); continue ;;
+      *'`'*'`'*) ;;
+      *'`'*) inside='`'; k=$((k + 1)); continue ;;
+    esac
+    case "$w" in
+      *[[:space:]]*)
+        [ "$su" = 0 ] || MT__HANDED[${#MT__HANDED[@]}]="line"$'\x1f'"$w"
+        k=$((k + 1)); continue ;;
+    esac
+    case "$base" in
+      run|run-script)
+        case "$2" in
+          merge|any) [ "${PS__W[$((k + 1))]-}" != merge ] || MT__HANDED[${#MT__HANDED[@]}]="run"$'\x1f' ;;
+        esac
+        k=$((k + 1)); continue ;;
+      gh|curl|wget|npm) case "$2" in merge|any) ;; *) k=$((k + 1)); continue ;; esac ;;
+      git) case "$2" in push|any) ;; *) k=$((k + 1)); continue ;; esac ;;
+      *) case " $MT_INTERPRETERS eval source " in *" $base "*) ;; *) k=$((k + 1)); continue ;; esac ;;
+    esac
+    text=""; j="$k"
+    while [ "$j" -lt "$n" ]; do
+      mt__handed_quote "${PS__W[$j]}"; text+="${text:+ }$MT__HANDED_Q"
+      j=$((j + 1))
+    done
+    MT__HANDED[${#MT__HANDED[@]}]="$2"$'\x1f'"$text"
+    k=$((k + 1))
+  done
+  [ "${#MT__HANDED[@]}" -gt 0 ]
+}
+
+# The functions the reading held defines, into MT__FN_DEFS, and those of them that run the words
+# they are called with, into MT__FN_HANDS, each a list with a blank either side of every name.
+# What makes a function one that does is read from its commands, never from how its arguments
+# are spelled: a command whose own name is a variable (`"$@"`, `$G`, `"${a[@]}"`, an eval of
+# one), a git command whose subcommand the shell fills in, its own arguments handed on behind a
+# program with git, gh, a client or a shell among them, or handed to a function that does any
+# of these.
+#
+# A command is a function's from its header to the brace that closes its body, counted by the
+# braces that open in front of a command and the ones a command opens on. The header of a
+# function whose body is a subshell is named on the reading's first command, so every command
+# counts for it, which refuses more, and a header that opens no brace is given the commands up
+# to the next header.
+MT__FN_DEFS=" "; MT__FN_HANDS=" "
+mt__fn_scan() {
+  local i first end mv mark near firsts="" hand sub e k n w depth=0 opens edges="" fname text loose=""
+  local -a own=() from=() fm=()
+  MT__FN_DEFS=" "; MT__FN_HANDS=" "
+  first="${PS__M_FIRST[$PS__HIT]}"; end=$((first + PS__M_COUNT[PS__HIT])); i="$first"
+  while [ "$i" -lt "$end" ]; do
+    mv="${PS__R_MOVE[$i]-}"; hand=0; fname=""; opens=0; fm=()
+    text="${PS__R_TEXT[$i]}"
+    case "${text#"${text%%[![:space:]]*}"}" in
+      '}'*) [ "$depth" -eq 0 ] || depth=$((depth - 1)) ;;
+    esac
+    # Each brace that opens in front of the command opens a body, the function's own or a group
+    # inside the one around it. What stands in front is the record's text less its command.
+    case "$text" in
+      *'{'*)
+        [ -z "${PS__R_CMD[$i]}" ] || text="${text%"${PS__R_CMD[$i]}"*}"
+        read -r -a from <<< "$text"
+        for w in ${from[@]+"${from[@]}"}; do
+          case "$w" in *'{') opens=$((opens + 1)) ;; esac
+        done ;;
+    esac
+    case "$mv" in
+      *F:*)
+        while [ -n "$mv" ]; do
+          mark="${mv%%$'\x1d'*}"
+          case "$mark" in
+            F:?*) fm[${#fm[@]}]="${mark#F:}"; MT__FN_DEFS+="${mark#F:} " ;;
+            V:*) hand=1 ;;
+          esac
+          case "$mv" in *$'\x1d'*) mv="${mv#*$'\x1d'}" ;; *) mv="" ;; esac
+        done ;;
+      V:*|*$'\x1d'V:*) hand=1 ;;
+    esac
+    # The record's own header is named first, and on the reading's first record the headers of
+    # the functions whose body is a subshell after it. A header there that opens no brace is
+    # one of those.
+    if [ "${#fm[@]}" -gt 0 ]; then
+      k=0
+      if [ "$i" != "$first" ] || [ "$opens" -gt 0 ]; then fname="${fm[0]}"; k=1; fi
+      if [ "$i" = "$first" ]; then
+        while [ "$k" -lt "${#fm[@]}" ]; do firsts+="${fm[$k]} "; k=$((k + 1)); done
+      fi
+    fi
+    k=0
+    while [ "$k" -lt "$opens" ]; do
+      depth=$((depth + 1)); own[$depth]="${fname:-${own[$((depth - 1))]-}}"
+      k=$((k + 1))
+    done
+    # A header that opens no brace has a body the braces do not bound (`f() if ...; fi`), so
+    # the commands up to the next header count for it.
+    if [ -n "$fname" ]; then
+      loose=""
+      [ "$depth" -gt 0 ] && [ "${own[$depth]-}" = "$fname" ] || loose="$fname"
+    fi
+    near="$fname"
+    [ -n "$near" ] || { [ "$depth" -eq 0 ] || near="${own[$depth]-}"; }
+    [ -n "$near" ] || near="$loose"
+    case "${PS__R_TOOL[$i]}" in
+      git$'\x1d'*)
+        sub="${PS__R_TOOL[$i]#git$'\x1d'}"
+        case "${sub%%$'\x1d'*}" in *'$'*|*'`'*) hand=1 ;; esac ;;
+      '')
+        if [ -z "${PS__R_WRAP[$i]}" ]; then
+          case "${PS__R_WORDS[$i]}" in
+            *'$@'*|*'$*'*|*'${@'*|*'${*'*|*'$'[0-9]*|*'${'[0-9]*)
+              if mt__handed_at "$i" any; then hand=1
+              elif [ -n "$near$firsts" ]; then
+                ps__words_at "$i"
+                edges+="$near $firsts"$'\x1f'"${PS__W[${PS__R_AT[$i]:-0}]-}"$'\n'
+              fi ;;
+          esac
+        fi ;;
+    esac
+    [ "$hand" = 0 ] || MT__FN_HANDS+="${near:+$near }$firsts"
+    i=$((i + 1))
+  done
+  # A function that calls one that runs its words, with its own arguments, does so too.
+  k=0
+  while [ "$k" -lt 8 ] && [ -n "$edges" ]; do
+    n=0
+    while IFS= read -r e; do
+      [ -n "$e" ] || continue
+      case "$MT__FN_HANDS" in *" ${e#*$'\x1f'} "*) ;; *) continue ;; esac
+      read -r -a from <<MTFROM
+${e%%$'\x1f'*}
+MTFROM
+      for w in ${from[@]+"${from[@]}"}; do
+        case "$MT__FN_HANDS" in *" $w "*) ;; *) MT__FN_HANDS+="$w "; n=1 ;; esac
+      done
+    done <<MTEOF
+$edges
+MTEOF
+    [ "$n" = 1 ] || break
+    k=$((k + 1))
+  done
+}
+
+# In a script file, is a program a function that the file, or another file the command runs,
+# defines? Words handed to such a function are left unread there, as they were before
+# claude-config#5432: this repository's own suites hand the words of a merge or of a push to
+# functions of theirs, to compare them (`eq gh pr merge 7 "$out"`) or to run them against a
+# stand in for gh or a throwaway repository, and which of those runs a gate may refuse is not
+# decided (claude-config#5432, #4563). A program that is no such function is read in a script
+# as it is in a command. Asked only while a script file's commands are read (MT__FN_FILE, the
+# files the command runs, set by mt__script_walk); each is read whole, once, and only where a
+# program is handed such words. A file that cannot be read names no function, which refuses.
+MT__FN_FILE=""; MT__FN_OF=""; MT__FN_FILE_DEFS=" "
+mt__fn_quiet() {  # $1 = a program's name
+  local text f i end mv mark
+  [ -n "$MT__FN_FILE" ] || return 1
+  if [ "$MT__FN_OF" != "$MT__FN_FILE" ]; then
+    MT__FN_OF="$MT__FN_FILE"; MT__FN_FILE_DEFS=" "
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      text="$(cat "$f" 2>/dev/null)" || continue
+      [ -n "$text" ] || continue
+      ps__read "$text"
+      [ "$?" -ne 1 ] || continue
+      i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+      while [ "$i" -lt "$end" ]; do
+        mv="${PS__R_MOVE[$i]-}"
+        case "$mv" in
+          *F:*)
+            while [ -n "$mv" ]; do
+              mark="${mv%%$'\x1d'*}"
+              case "$mark" in F:?*) MT__FN_FILE_DEFS+="${mark#F:} " ;; esac
+              case "$mv" in *$'\x1d'*) mv="${mv#*$'\x1d'}" ;; *) mv="" ;; esac
+            done ;;
+        esac
+        i=$((i + 1))
+      done
+    done <<< "$MT__FN_FILE"
+  fi
+  case "$MT__FN_FILE_DEFS" in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+mt__route_handed() {  # $1 = the program, $2 = merge | run
+  MT_ROUTE_KIND=handed; MT__HANDED_BY="$1"
+  case "$2" in
+    run) MT_ROUTE_WHY="this command merges a pull request with the package script named merge handed to $1, in a form no gate reads: run merge is how a repository's own merge tool is started, and only npm run merge, with nothing between those words, is read as that tool. Behind an option of the runner's, or behind another program, where it runs and which pull request it merges cannot be read. Run it as npm run merge -- <number> from the repository's own folder, or merge with gh pr merge <number> --repo <owner>/<name>." ;;
+    *) MT_ROUTE_WHY="this command merges a pull request with the merge handed to $1, a program or function no gate reads: the merge's words stand behind it as its own words, so whether it runs them, in which folder and as whom cannot be read, and no gate can judge the pull request or hold the merge to the commit it judged. Write the merge itself as the command: gh pr merge <number> --repo <owner>/<name>." ;;
+  esac
+}
+
+# A script file run behind a program no reading names (`arch -arm64 bash ./ship.sh`, `g() { "$@";
+# }; g bash ./ship.sh`, `su -c 'bash ./ship.sh'`) holds none of a merge's words, and the reader
+# finds a script only where the program that runs it is the command's own. The words handed on
+# from a shell, another interpreter, eval or source are read here as a command of their own by
+# the script route, and the command is refused where the file they run merges or pushes to the
+# default branch. Only for the command itself: a script's own commands are not read this way.
+mt__handed_script_route() {  # $1 = command
+  local rc i end seg k=0
+  local -a texts=() names=()
+  [ -n "$MT_SESSION_DIR" ] || return 1
+  case "$1" in *sh*|*python*|*eval*|*source*) ;; *) return 1 ;; esac
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || return 1
+  set --
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    if mt__handed_at "$i" script; then
+      for seg in "${MT__HANDED[@]}"; do
+        texts[${#texts[@]}]="${seg#*$'\x1f'}"; names[${#names[@]}]="$MT__HANDED_NAME"
+      done
+    fi
+    i=$((i + 1))
+  done
+  # Each is read only now: reading one inside the loop could drop the reading the loop stands on.
+  while [ "$k" -lt "${#texts[@]}" ]; do
+    if mt__script_route "${texts[$k]}"; then
+      MT_ROUTE_KIND=handed; MT__HANDED_BY="${names[$k]}"
+      MT_ROUTE_WHY="this command runs a script file with its run handed to ${names[$k]}, a program or function no gate reads, so in which folder and as whom the file runs cannot be read. Read as a command of its own: $MT_ROUTE_WHY"
+      return 0
+    fi
+    k=$((k + 1))
+  done
+  MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
+  return 1
+}
+
 # Does the command merge by a route no gate can judge? Returns 0 with MT_ROUTE_KIND (variable, http,
-# script, push, rest) and MT_ROUTE_WHY, the sentence a gate refuses with; 1 when it does not. The answer
-# is kept for the command and the session directory it was asked with.
+# script, push, handed, rest) and MT_ROUTE_WHY, the sentence a gate refuses with; 1 when it does
+# not. The answer is kept for the command and the session directory it was asked with.
 mt__unread_route() {  # $1 = command
   local key="$MT_SESSION_DIR"$'\x1f'"$1"
   if [ "$MT__ROUTE_CMD" = "$key" ] && [ -n "$1" ]; then return "$MT__ROUTE_RC"; fi
   MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
-  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1"
+  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__handed_script_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1"
   MT__ROUTE_RC=$?
   MT__ROUTE_CMD="$key"
   return "$MT__ROUTE_RC"
@@ -1472,6 +1772,7 @@ mt__endpoint_numbered() {  # $1 = one command as written, on one line
 # could not fill in).
 mt__unread_route_walk() {  # $1 = command
   local rc i start end cmd first rest k name sub act word seg client c2 val cut next plain
+  local -a hc=() hn=()
   MT__VARS=(); MT__CANDS=(); MT__CAND_NAMES=(); MT__CAND_KIND=()
   MT__HV_NAMES=(); MT__HV_VALS=(); MT__HV_AT=(); MT__HV_HOT=""
   ps__read "$1"; rc=$?
@@ -1586,6 +1887,15 @@ MTEOF
       esac
       i=$((i + 1)); continue
     fi
+    # A program no reading names, handed words that may be a merge of their own.
+    if mt__handed_at "$i" merge && ! mt_segment_runs_wrapper "$cmd"; then
+      for seg in "${MT__HANDED[@]}"; do
+        case "${seg%%$'\x1f'*}" in
+          run) mt__cand "" "$MT__HANDED_NAME" handedrun ;;
+          *) mt__cand "${seg#*$'\x1f'}" "$MT__HANDED_NAME" handed ;;
+        esac
+      done
+    fi
     case "${PS__R_TOOL[$i]}" in
       gh$'\x1d'*)
         if ! ps_runs_at gh "$i" pr merge; then
@@ -1628,6 +1938,24 @@ MTEOF
   k=0
   while [ "$k" -lt "${#MT__CANDS[@]}" ]; do
     c2="${MT__CANDS[$k]}"
+    case "${MT__CAND_KIND[$k]}" in
+      handed|handedrun)
+        # In a script file, the words handed to a function of the script's own are left unread.
+        if mt__fn_quiet "${MT__CAND_NAMES[$k]}"; then k=$((k + 1)); continue; fi
+        if [ "${MT__CAND_KIND[$k]}" = handedrun ]; then mt__route_handed "${MT__CAND_NAMES[$k]}" run; return 0; fi ;;
+    esac
+    if [ "${MT__CAND_KIND[$k]}" = handed ]; then
+      # Words handed to a program: a merge as they stand, or with a name the command sets filled
+      # in. The program is what the refusal names, since nothing says it runs them.
+      next=1
+      if mt__cand_merges "$c2"; then next=0
+      else
+        case "$c2" in *'$'*) next=0; mt__cand_filled "$c2" || next=$? ;; esac
+      fi
+      if [ "$next" -ne 1 ]; then mt__route_handed "${MT__CAND_NAMES[$k]}" merge; return 0; fi
+      hc[${#hc[@]}]="$c2"; hn[${#hn[@]}]="${MT__CAND_NAMES[$k]}"
+      k=$((k + 1)); continue
+    fi
     if [ "${MT__CAND_KIND[$k]}" != unfilled ] && mt__cand_merges "$c2" "${MT__CAND_KIND[$k]}"; then
       if [ "${MT__CAND_KIND[$k]}" = numbered ]; then
         mt__route_variable "${MT__CAND_NAMES[$k]}" "the number of the pull request its merge endpoint names"
@@ -1649,6 +1977,18 @@ MTEOF
           esac ;;
       esac
     fi
+    k=$((k + 1))
+  done
+  # The words handed to a program are then walked as a command of their own, so what is refused
+  # typed (`gh pr $ACT 7`, a merge behind a second program) is refused handed. Last, and from
+  # lists of this call's own: the walk of one starts the lists above again. One walk deep: the
+  # words are handed on from every word that can start a command, so a walk beneath this one
+  # would read nothing this one is not handed, once for every way of cutting the words.
+  [ "$MT__HANDED_IN" = 0 ] || return 1
+  local MT__HANDED_IN=1
+  k=0
+  while [ "$k" -lt "${#hc[@]}" ]; do
+    if mt__unread_route_walk "${hc[$k]}"; then mt__route_handed "${hn[$k]}" merge; return 0; fi
     k=$((k + 1))
   done
   return 1
@@ -2391,9 +2731,10 @@ def walk(text, d, depth, me):
             order.append(found[0])
 def pushing(key):
     # The whole script, where a command of it names a push: a push is judged by the commands before
-    # it and the folder each runs in, which a cut to single lines would lose.
+    # it and the folder each runs in, which a cut to single lines would lose. A name given the
+    # value push counts as naming one: it can be the subcommand of git on another line.
     text, fields, _ = texts[key]
-    return text if any("push" in rest for _, rest, _, _ in fields) else ""
+    return text if any("push" in rest or "=push" in re.sub("[\"\x27]", "", t) for t, rest, _, _ in fields) else ""
 walk(cmd, cwd, 0, "")
 out = [(p, reduced(p), pushing(p)) for p in order]
 clean = lambda s: s.replace("\x00", " ").replace("\x1d", " ").replace("\x1e", " ").replace("\x1f", " ")
@@ -2575,6 +2916,9 @@ mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts,
   # A script's gh api calls are read as written: no document file is read for one (see
   # mt__gh_may_send_document).
   local MT__DOC_OFF=1
+  # The files whose commands are read, for the functions they define (mt__fn_quiet).
+  local MT__FN_FILE=""
+  for text in ${paths[@]+"${paths[@]}"}; do MT__FN_FILE+="$text"$'\n'; done
   while [ "$k" -lt "${#paths[@]}" ]; do
     text="${texts[$k]}"; how=""
     if mt__might_merge "$1" || mt__might_merge "$text" || mt__may_send_document "$text"; then
@@ -2584,6 +2928,7 @@ mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts,
       elif mt__unread_route_walk "$text"; then
         case "$MT_ROUTE_KIND" in
           http) how="it asks the GitHub API to merge with curl or wget" ;;
+          handed) how="its merge is handed to $MT__HANDED_BY, a program or function no gate reads" ;;
           *) how="its merge is built in a variable" ;;
         esac
       fi
@@ -2737,6 +3082,9 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
   local MT_SESSION_DIR="$base" MT__PUSH_SCRIPT=1
   # The file whose commands are read, and whether it is a suite, asked once (mt__push_in_suite).
   local MT__PUSH_SUITE_FILE="$1" MT__PUSH_SUITE_IS=""
+  # Where no walk named the files the command runs, this file is the one whose functions count
+  # as the script's own (mt__fn_quiet).
+  [ -n "$MT__FN_FILE" ] || local MT__FN_FILE="$1"$'\n'
   MT__PUSH_STRICT=0
   while :; do
     dir="${rest%%$'\x1d'*}"
@@ -4401,6 +4749,113 @@ mt__push_hidden() {  # $1 = command
   return 1
 }
 
+# Does the command hand a push to something no gate reads (claude-config#5432)? Each form is
+# refused by name and never judged, since which folder such a push runs in is not known:
+#
+#   git's own words behind a program no reading names (`arch -arm64 git push origin HEAD:main`,
+#   `g() { "$@"; }; g git push origin HEAD:main`, `su - me -c "git push origin HEAD:main"`), read
+#   as mt__handed_at reads a merge's. In a script file, the words handed to a function of the
+#   script's own are left unread (mt__fn_quiet);
+#   the word push among the words a function is called with, where the function runs the words
+#   it is called with (mt__fn_scan: `g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). In
+#   a command as typed only: in a script file this is words handed to a function of the
+#   script's own, left unread for the same reason;
+#   a subcommand of git that is a variable, where the command or the script gives that name the
+#   plain value push (`SUB=push` beside `git -C "$1" $SUB origin HEAD:main`). A typed command's
+#   names are filled in by mt__push_route, and a script's are not (mt__script_pushes), so this
+#   is what reads the script.
+#
+# Does a text hold the word push as its letters, with or without quotes and backslashes between
+# them (`"pu""sh"`)? Asked by a pattern, never by taking those characters out of the text, which
+# bash 3.2 does a character at a time over a whole script.
+mt__push_lettered() {  # $1 = a text
+  local re='p["'"'"'\\]*u["'"'"'\\]*s["'"'"'\\]*h'
+  case "$1" in *push*) return 0 ;; esac
+  [[ "$1" =~ $re ]]
+}
+
+mt__push_handed() {  # $1 = command
+  local rc i end name pushed=" " sub e k w at n seg
+  local -a calls=() texts=() names=() subs=()
+  MT__PUSH_FRONT=""
+  mt__push_lettered "$1" || return 1
+  ps__read "$1"; rc=$?
+  # The text is let go here: bash 3.2 copies a function's arguments for every function it calls,
+  # and the walks below call several for each command of a long script.
+  set --
+  [ "$rc" -ne 1 ] || return 1
+  mt__fn_scan
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    # A name given the plain value push, by itself or behind export, local and the like.
+    case "${PS__R_ASSIGNS[$i]}${PS__R_WORDS[$i]}" in
+      *=push*|*'="push'*|*"='push"*)
+        mt__flat "${PS__R_ASSIGNS[$i]}" $'\x1f'
+        e="$MT__FLAT"$'\x1f'"${PS__R_WORDS[$i]}"$'\x1f'
+        while IFS= read -r -d $'\x1f' w; do
+          w="${w//[\"\']/}"
+          case "$w" in [A-Za-z_]*=push) pushed+="${w%%=*} " ;; esac
+        done <<< "$e" ;;
+    esac
+    case "${PS__R_TOOL[$i]}" in
+      git$'\x1d'*)
+        sub="${PS__R_TOOL[$i]#git$'\x1d'}"; sub="${sub%%$'\x1d'*}"
+        case "$sub" in *'$'*|*'`'*) subs[${#subs[@]}]="$sub" ;; esac ;;
+      '')
+        if [ -z "${PS__R_WRAP[$i]}" ]; then
+          case $'\x1f'"${PS__R_WORDS[$i]}"$'\x1f' in
+            *$'\x1f'push$'\x1f'*) [ "$MT__PUSH_SCRIPT" = 1 ] || calls[${#calls[@]}]="$i" ;;
+          esac
+          case "${PS__R_WORDS[$i]}" in
+            *push*)
+              if mt__handed_at "$i" push; then
+                for seg in "${MT__HANDED[@]}"; do
+                  texts[${#texts[@]}]="${seg#*$'\x1f'}"; names[${#names[@]}]="$MT__HANDED_NAME"
+                done
+              fi ;;
+          esac
+        fi ;;
+    esac
+    i=$((i + 1))
+  done
+  for i in ${calls[@]+"${calls[@]}"}; do
+    ps__words_at "$i"
+    at="${PS__R_AT[$i]:-0}"; name="${PS__W[$at]-}"
+    [ -n "$name" ] || continue
+    case "$MT__FN_HANDS" in *" $name "*) ;; *) continue ;; esac
+    k=$((at + 1)); n=0
+    while [ "$k" -lt "${#PS__W[@]}" ]; do
+      [ "${PS__W[$k]}" != push ] || n=1
+      k=$((k + 1))
+    done
+    [ "$n" = 1 ] || continue
+    MT__PUSH_FRONT="the word push handed to $name, a function that gives its words to git or to a program a variable names"
+    return 0
+  done
+  # A typed command that defines no function has its names filled in by mt__push_route, whose
+  # own sentence says what to run in the push's place.
+  [ "$MT__PUSH_SCRIPT" = 1 ] || [ "$MT__FN_DEFS" != " " ] || subs=()
+  for sub in ${subs[@]+"${subs[@]}"}; do
+    sub="${sub//[\"\$\{\}]/}"
+    case "$pushed" in
+      *" $sub "*)
+        MT__PUSH_FRONT="a subcommand of git named by the variable $sub, which is set to push apart from the command that runs git"
+        return 0 ;;
+    esac
+  done
+  k=0
+  while [ "$k" -lt "${#texts[@]}" ]; do
+    # In a script file, the words handed to a function of the script's own are left unread.
+    if mt__fn_quiet "${names[$k]}"; then k=$((k + 1)); continue; fi
+    if ps_is_git_push "${texts[$k]}"; then
+      MT__PUSH_FRONT="git's own words handed to ${names[$k]}, a program or function no gate reads"
+      return 0
+    fi
+    k=$((k + 1))
+  done
+  return 1
+}
+
 # Does the command name the repository its git commands run in by a way no gate follows: git's
 # --git-dir or --work-tree on a push, GIT_DIR or GIT_WORK_TREE set anywhere in it, or a pushd? The
 # reading of a cd and of git -C (ps_repo_dir) knows none of them, so the push would be judged
@@ -4504,7 +4959,9 @@ MT__PUSH_SCRIPT=0
 mt__push_route() {  # $1 = command
   local rc i end seg cut next all
   [ -n "$MT_SESSION_DIR" ] || return 1
-  case "$1" in *push*) ;; *) ps_is_git_push "$1" || return 1 ;; esac
+  # The word may stand in quotes where it is handed to a function (`g . "pu""sh" origin`), which is
+  # no push to ps_is_git_push: the text is asked for the word's letters (mt__push_lettered).
+  mt__push_lettered "$1" || ps_is_git_push "$1" || return 1
   # Held by name from here, never as an argument, which bash 3.2 copies for every function called:
   # one is called below for each command of a long script.
   all="$1"; set --
@@ -4573,6 +5030,10 @@ mt__push_route_read() {  # $1 = command
   fi
   if mt__push_hidden "$MT__PUSH_WHOLE"; then
     mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>.$MT__PUSH_HIDDEN_SAYS"
+    return 0
+  fi
+  if mt__push_handed "$MT__PUSH_WHOLE"; then
+    mt__route_push_unread "" "$MT__PUSH_FRONT" "Write the push itself as the command, as git push origin <branch>."
     return 0
   fi
   ps_is_git_push "$MT__PUSH_WHOLE" || return 1
