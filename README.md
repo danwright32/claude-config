@@ -4685,35 +4685,31 @@ holding `B=main` and `git push origin HEAD:$B` passes where the same lines typed
 stands in front of the script's run is read: `git checkout feature && ./pushmain.sh` is refused
 as the same checkout in front of the typed push is. With no python3 the script is the file the command's
 first words name, its pushes are read in the session's folder, and a push written only in a
-comment or a quoted string counts, which refuses more scripts than push. There the fallback reads
-git's own words itself (`ps__crude_git_sub` in `lib/push-scope.sh`, since claude-config#5347): the
-subcommand is the first word behind git that is no option of git's own, no value of one and no
-redirection, lines ending in a backslash are joined first, and a git whose subcommand holds a brace
-(`git -C "$1" "${@:2}"` in a function) is refused, typed or in a script, where until then only a
-brace written straight behind `git` was. A word in front of the subcommand that it cannot read whole
-(a quote or a brace that does not close inside the word, a substitution, a backslash, a redirection
-cut from its file, a word longer than 256 characters) loses the walk, and the command is then
-refused when a brace or the word push stands anywhere behind it in the text. Also refused there: a
-push whose refspec holds a pair of braces, the word git made by a pair of braces
-(`{git,push,origin,HEAD:main}`), and a script that never writes the word push but holds a brace
-behind git. A command that holds a quote, a backslash, a backtick or a parenthesis is read a second
-time with those taken out, so `git pu"s"h origin HEAD:main`, `"git" push origin HEAD:main` and a
-push inside `eval "..."` or `$(...)` are refused. Over the 171 commands measured on 2026-12-18,
-none that the reading with python3 refuses passes with no python3, and the sentence can differ.
-Not a promise beyond those: a spelling not measured can still differ, and two things are read by
-neither reading, a program name the shell works out as it runs (a variable, an alias) and a
-subcommand made by a range of braces (`pus{h..h}`). The fallback refuses 22 of
-the 171 that python3 lets through. Nine are pushes to main the reading with python3 does not see
-(a function that runs git from an array or behind `-C $(dirname $0)`, and its like). Thirteen are
-harmless: `cp /usr/bin/git "${DIR}/git"`, a mention of git in a comment or a quoted string with a
-brace in the next word, `>|` or `$[` in front of the subcommand, and
-`git -c user.name="A B" commit -m x && git push origin feature` among them. The push hooks' own questions
-(`ps_is_git_push`, `ps_is_git_commit`, `ps_is_git_add`) use the same walk: a simple pair in the
-subcommand's place is written out in order, so `git {push,fetch} origin` is a push and
-`git {fetch,push} origin` is not, as with python3, and in a command whose text holds the word
-asked about, a pair it cannot write out (a range) is taken for that word. No suite has its pass
-there, since nothing says how the
-file is run, so the function form is refused in a suite with the line too.
+comment or a quoted string counts, which refuses more scripts than push. The crude cut reads a
+command, or a script's text, only where every character of it is plain (claude-config#5347): a
+letter, a digit, a space, a line break, one of `_ . / : = , @ + % ^ ~ -`, or one of the separators
+`;`, `|`, `&&` and `||`. Any other character is one the shell reads and the cut does not (a quote, a
+backslash, a redirection, a brace, a `$`, a backtick, a lone `&`, a bracket, a `#`, a tab, a word
+that opens with `=`), and which spelling of those hides a push from the cut is a list with no end,
+so none of it is read. Where such a command can run git (its text holds the word git, cut by quotes
+or not, or a `$`, a backtick or a brace, any of which can make the word) and it reaches the push
+reading, every merge gate refuses it in a sentence that says what is missing (`python3 is not on
+PATH`, `lib/shell-words.py` is missing, or the reader failed on it) and how to put that right,
+and the push hooks' questions (`ps_is_git_push`, `ps_is_git_commit`, `ps_is_git_add`) all three
+answer yes for it, so each hook goes on to its own checks (`ps__crude_unread` in
+`lib/push-scope.sh`). A command reaches the push reading as it does with python3: its text holds
+the word push, a pair of braces or a word cut by quoting. One that holds none of the three
+(`echo "$HOME"`, `git log --format="%h"`) passes as before, and so does one with an odd character
+that names no git and holds no `$`, backtick or brace (`cat .gitignore | grep "push"`). A command
+that is all comment gives the reader nothing to print with python3 present, and is read by the
+crude cut as it was. Over 331 commands measured on 2026-12-19, none that the reading with python3
+refuses passes with no python3, where 204 did before the change, and python3's own answers are the
+same text as before it for all 331. The fallback refuses 70 of them that python3 lets through: pushes to main
+python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
+`{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
+HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
+`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). No suite has its pass
+there, since nothing says how the file is run.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
@@ -5273,7 +5269,7 @@ repositories. Of the 484 commands of the
 seven day sample that hold such a pair (366 of them were not read before), `block-red-merge.sh`
 and `pr-review-gate.sh` refuse the same one with the tests changed as without, asked in a
 throwaway repository on 2026-12-15. With no reader installed nothing writes a pair out, and a
-command that names no merge leaves the gates as before.
+command that holds one is refused as one nothing could read (claude-config#5347).
 
 The questions the push hooks ask of a command, in `lib/push-scope.sh`, left on the same kind of
 test: a text that does not hold the word was no push, commit or add, so `git pu{sh,sh} origin x`,
@@ -5293,11 +5289,10 @@ and whether a commit stages with `-a`), and that pattern is now asked of the rea
 well (`ps__built_text`). `test-push-scope.sh` asks each question of a braced command and of the
 plain one both shells make of it, and holds the two answers equal; `test-check-add-scope.sh` and
 `test-require-tests-before-push.sh` hold the two gates to the same. A command with no such pair
-starts no reader, as before (`test-push-scope.sh` counts the starts). With no python3 the
-fallback writes out a simple pair in git's subcommand place itself (claude-config#5347,
-`ps__crude_git_sub`), so `git pu{sh,sh} origin x` is a push and `git a{dd,dd} -A` an add there
-as well; a pair anywhere else makes none, and `ps_add_scope_unreadable` does not report a path
-in braces as an add nothing could read.
+starts no reader, as before (`test-push-scope.sh` counts the starts). With no python3 nothing
+writes a pair out, and a command that holds one is answered yes for the push, the commit and the
+add alike (claude-config#5347, `ps__crude_unread`); `ps_add_scope_unreadable` still does not
+report a path in braces as an add nothing could read.
 
 A word cut by quoting is read the same way (claude-config#5179). bash and zsh take a quote and a
 backslash out of a word before they run it, so `g\it push --force origin main`, `"g"it push

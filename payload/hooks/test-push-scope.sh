@@ -1659,11 +1659,11 @@ for c in "ls -la" "awk '{print \$1, \$2}' notes.txt" "git stash show stash@{0}" 
   [ "$n" -eq 0 ] && check "#5178 control: no reader starts for a command with no pair and no push: $c" ok \
     || check "#5178 control: no reader starts for a command with no pair and no push: $c" "$n starts"
 done
-# With no reader nothing writes a pair out for every question, so the fallback reads git's own
-# words itself: a pair in the subcommand's place written out where it is a simple one, the words it
-# makes taken in order as the shell hands them to git, and a word written in pieces put together
-# (claude-config#5347). Each row: the answer with no reader, the answer with one (- where the two
-# are known to differ and the row says why), the question, the command.
+# With no reader the crude cut reads a command where every character of it is plain, and answers
+# yes for any other that can run git: one that holds the word git, cut by quotes or not, or a $, a
+# backtick or a brace (claude-config#5347). Each row: the answer with no reader, the answer with
+# one, the question, the command. A command that holds neither the subcommand nor a pair never
+# reaches a reader, and is answered no either way.
 noreader() {  # noreader <predicate> <command> ; y or n, asked with no reader to load
   ( PS_SHELL_WORDS=/nonexistent/shell-words.py; "$1" "$2" && printf y || printf n )
 }
@@ -1672,56 +1672,39 @@ while IFS='|' read -r want with pred c; do
   got="$(noreader "$pred" "$c")"
   [ "$got" = "$want" ] && check "#5347 with no reader $pred answers $want: $c" ok \
     || check "#5347 with no reader $pred answers $want: $c" "answered [$got]"
-  [ "$with" != - ] || continue
   got="$("$pred" "$c" && printf y || printf n)"
-  [ "$got" = "$want" ] && check "#5347 control: with a reader $pred answers the same: $c" ok \
-    || check "#5347 control: with a reader $pred answers the same: $c" "answered [$got]"
+  [ "$got" = "$with" ] && check "#5347 control: with a reader $pred answers $with: $c" ok \
+    || check "#5347 control: with a reader $pred answers $with: $c" "answered [$got]"
 done <<'ROWS'
 y|y|ps_is_git_push|git push origin x
+y|y|ps_is_git_push|cd w && git -C . push origin x
+n|n|ps_is_git_push|git status; ls push
+n|n|ps_is_git_push|git fetch origin
 y|y|ps_is_git_push|git pu{sh,sh} origin x
-y|y|ps_is_git_push|git {push,fetch} origin
-y|y|ps_is_git_push|git -C w {push,fetch} origin
-y|y|ps_is_git_push|git --no-pager -c a.b=c {push,-q} origin x
-y|y|ps_is_git_push|git {-C,w,push} origin x
-y|y|ps_is_git_push|git 2>/dev/null pu{sh,sh} origin x
-y|y|ps_is_git_commit|git {commit,-m,x}
-y|y|ps_is_git_add|git a{dd,dd} -A
 y|y|ps_is_git_push|git pu"s"h origin x
-y|y|ps_is_git_push|gi"t" pu"s"h origin x
+y|y|ps_is_git_push|g"i"t push origin x
 y|y|ps_is_git_push|git pu\sh origin x
-y|y|ps_is_git_push|git -C "$(cd x && pwd)" push origin x
-y|y|ps_is_git_push|{git,push,origin,x}
-y|y|ps_is_git_push|{git,-C,.} push origin x
-y|y|ps_is_git_push|$'git' push origin x
-y|y|ps_is_git_push|"git" push origin x
-y|y|ps_is_git_push|git "push" origin x
-n|n|ps_is_git_push|{git,status}
-n|n|ps_is_git_push|git commit -m "push later"
-n|n|ps_is_git_add|git commit -m "add tests"
-n|n|ps_is_git_push|git {fetch,push} origin
-n|n|ps_is_git_push|git {status,-s}
-n|n|ps_is_git_push|git {a..c} origin
-n|n|ps_is_git_push|ls src/{a,b}
-n|n|ps_is_git_push|git stash show stash@{0}
-n|n|ps_is_git_push|git -C "$1" "${@:2}"
-n|n|ps_is_git_push|git commit -m '{pu,pu}sh'
-n|n|ps_is_git_push|git -C "$(cd x && pwd)" status
-n|n|ps_is_git_commit|git log --grep={comm,comm}it
-n|n|ps_is_git_add|git commit -m x src/{a,a}dd.txt
+y|y|ps_is_git_push|git push>/dev/null origin x
+y|y|ps_is_git_push|git>/dev/null push origin x
+y|y|ps_is_git_push|git -c x="a|b" push origin x
+y|y|ps_is_git_push|git -c {a.b=c,push} origin x
+y|y|ps_is_git_push|(git push origin x)
+y|y|ps_is_git_push|git push origin x &
+y|y|ps_is_git_commit|git commit -m "x"
+y|y|ps_is_git_commit|git comm"i"t -m x
+y|y|ps_is_git_add|git a"d"d .
+y|y|ps_is_git_add|git add . > /dev/null
+y|n|ps_is_git_push|git commit -m "say push"
+y|n|ps_is_git_push|echo $HOME push
+y|n|ps_is_git_push|git {status,-s}
+y|n|ps_is_git_commit|echo `date` commit
+y|n|ps_is_git_add|ls src/{a,b}
+n|n|ps_is_git_push|echo "we push"
+n|n|ps_is_git_push|cat .gitignore > x.txt; echo push
+n|n|ps_is_git_push|curl -s "https://github.com/o/r" | grep push
+n|n|ps_is_git_push|echo $HOME
+n|n|ps_is_git_commit|git log --format="%h"
 ROWS
-# Where the two readings are known to differ, the fallback sees more: any command that names git
-# is taken for git, and in a command whose text holds the word asked about, a pair it cannot write
-# out (a range) is taken for that word.
-for c in 'echo git pu{sh,sh} origin x' 'git {push..push} origin x' 'git {a..c} push origin x'; do
-  got="$(noreader ps_is_git_push "$c")"
-  [ "$got" = y ] && check "#5347 with no reader a pair nothing here can place is taken for a push: $c" ok \
-    || check "#5347 with no reader a pair nothing here can place is taken for a push: $c" "answered [$got]"
-done
-# The list of git's options that take a value is the shared reader's (lib/shell-words.py GIT_VALUED).
-got="$(printf '%s\n' $PS__CRUDE_GIT_VALUED | sort | tr '\n' ' ')"
-want="$(grep -E '^GIT_VALUED = ' "$DIR/lib/shell-words.py" | sed -e 's/^GIT_VALUED = //' | tr -d '{}",' | tr ' ' '\n' | grep . | sort | tr '\n' ' ')"
-[ -n "$want" ] && [ "$got" = "$want" ] && check "#5347 the fallback's list of git's valued options is the shared reader's" ok \
-  || check "#5347 the fallback's list of git's valued options is the shared reader's" "the fallback holds [$got], lib/shell-words.py [$want]"
 # The other questions that look for a word in a command's text before they read it, each asked of
 # a command in which a pair of braces makes that word and of the plain command the shells make of
 # it: the two answers must be the same one, and the plain one's must be a yes, so the row cannot

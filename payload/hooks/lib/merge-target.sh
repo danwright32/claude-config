@@ -3491,11 +3491,11 @@ MTCRUDE
         return 0
       fi
       # Its pushes are read in the session's folder: this cut follows no cd in front of the script.
-      # A script that writes the word push nowhere may still make it, from a pair of braces or a
-      # word written in pieces (ps__may_build), and is read the same.
-      pushes=0
-      case "$text" in *push*) pushes=1 ;; *) ! ps__may_build "$text" || pushes=1 ;; esac
-      if [ "$pushes" -eq 1 ]; then
+      # A text that holds no push is read where it may still make one, as a command's is
+      # (mt__push_route).
+      pushes=1
+      case "$text" in *push*) ;; *) ps_is_git_push "$text" || pushes=0 ;; esac
+      if [ "$pushes" = 1 ]; then
         mt__push_script_beside "$1" 1
         # No reading says how the script is run, so no suite has its pass here (mt__push_in_suite).
         MT__PUSH_SUITE_RUN=""
@@ -3540,9 +3540,10 @@ MTEOF
 # that sends other branches (ps_unread_push_source says the same), and a repository whose remote has
 # no default branch this reading can name.
 #
-# Asked only with the session's directory, as the script route is. With no python3 the push is
-# found by the crude cut at every separator, and its words and the commands in front of it are
-# read as they are with one.
+# Asked only with the session's directory, as the script route is. With no python3 a command of
+# plain text has its push found by the crude cut at every separator, and its words and the commands
+# in front of it are read as they are with one. Any other command that can run git is refused as
+# one nothing could read (ps__crude_unread, mt__route_git_unread).
 #
 # MT__PUSH_DEF is the remote's default branch as a remote tracking ref and MT__PUSH_CUR the branch
 # checked out. MT__PUSH_FETCHED is 1 after a fetch in front of the push, the one command of the
@@ -3573,6 +3574,15 @@ mt__route_push_unread() {  # $1 = the default branch, or nothing, $2 = what coul
 # the reading of the whole command and the reading of each merge in it refuse with one sentence.
 mt__route_push_unplaced() {
   mt__route_push_unread "" "its repository named by a cd or a git -C that cannot be read before the command runs (a folder that is a variable or a substitution, is not there yet, or is no repository), or with pushes in more than one repository" "Run the push as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command."
+}
+
+# The refusal for a command no reader answered for and the crude cut cannot read
+# (ps__crude_unread). It names what is missing, which is what to put right: the command's own
+# wording may be sound.
+mt__route_git_unread() {
+  ps__no_read_why
+  MT_ROUTE_KIND=push
+  MT_ROUTE_WHY="this command could not be read: $PS__NO_READ_WHY, and without that reader a command is read only where it is plain text. This one holds a quote, a backslash, a redirection, a brace, a \$ or another character the shell reads as more than text, and it names git or can make the name, so whether it pushes another branch onto the default branch is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
 }
 
 # ---- what may stand in front of a push that can reach the default branch (claude-config#3772) ----
@@ -3920,13 +3930,6 @@ mt__push_reaches() {  # $1 = the default branch's short name
       case "$a" in *'$'*|*'`'*) MT__PUSH_REACH=unread; return 0 ;; esac
     done
   fi
-  # With nothing to read the command by, ps__push_words cuts a word at its } as the crude cut's
-  # own, so a pair of braces in a refspec no longer closes there. Each word is asked as written.
-  if [ "$MT__PUSH_EXACT" = 0 ]; then
-    for a in ${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"}; do
-      case "$a" in -*) ;; *'{'*) if [[ "$a" =~ $re ]]; then MT__PUSH_REACH=unread; return 0; fi ;; esac
-    done
-  fi
   if [ "${#PS__PW_SPECS[@]}" -eq 0 ]; then
     if [ "$PS__PW_WIDE" = --tags ] && [ "$PS__PW_SURE" = 1 ]; then MT__PUSH_QUIET=1; return 1; fi
     MT__PUSH_REACH=none; return 0
@@ -4092,18 +4095,13 @@ mt__push_set() {  # $1 = the push as written
 # later, or behind a subcommand of git written with a brace? What was found into MT__PUSH_FRONT,
 # and into MT__PUSH_HIDDEN_SAYS, where the brace is one a suite's pass covers and the file is a
 # suite without the pass, the sentence that says what it lacks (mt__push_suite_says).
-#
-# With nothing to read the command by there is a third: a git whose words in front of its
-# subcommand the crude cut parted or could not read, with the word push somewhere behind them.
-# The push may be that git's own, and no piece of the cut holds both.
 MT__PUSH_HIDDEN_SAYS=""
 mt__push_hidden() {  # $1 = command
-  local rc i end seg wide=0 re='(^|[[:space:];&|(])trap[[:space:]]'
+  local rc i end seg re='(^|[[:space:];&|(])trap[[:space:]]'
   MT__PUSH_FRONT=""; MT__PUSH_HIDDEN_SAYS=""
-  case "$1" in *trap*push*|*git*'{'*) wide=1 ;; *git*push*) ;; *) return 1 ;; esac
+  case "$1" in *trap*push*|*git*'{'*) ;; *) return 1 ;; esac
   ps__read "$1"; rc=$?
   if [ "$rc" -ne 1 ]; then
-    [ "$wide" -eq 1 ] || return 1
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
       case "${PS__R_CMD[$i]}" in
@@ -4129,22 +4127,9 @@ mt__push_hidden() {  # $1 = command
     done
     return 1
   fi
-  if [ "$wide" -eq 1 ]; then
-    if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="the push written inside a trap, which the shell runs later, after whatever else the command does"; return 0; fi
-    re='(^|[[:space:];&|(])git[[:space:]]+\{'
-    if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
-  fi
-  # The same behind git's own options, by the crude reading's own walk of git's words
-  # (lib/push-scope.sh ps__crude_git_sub), which also says where it could not read them. No reading
-  # says which file is a suite run plainly, so no brace has a suite's pass here.
-  if ps__crude_git_sub "$1" push hidden; then
-    case "$PS__CRUDE_HOW" in
-      braced) MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs" ;;
-      built) MT__PUSH_FRONT="the word git made by a pair of braces, which the shell fills in as it runs" ;;
-      *) MT__PUSH_FRONT="a git command whose words in front of its subcommand nothing here could read (a quote or a brace that does not close inside a word, a substitution, a backslash, a redirection cut from its file or a word too long, with python3 or lib/shell-words.py missing or failed)" ;;
-    esac
-    return 0
-  fi
+  if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="the push written inside a trap, which the shell runs later, after whatever else the command does"; return 0; fi
+  re='(^|[[:space:];&|(])git[[:space:]]+\{'
+  if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
   return 1
 }
 
@@ -4306,24 +4291,18 @@ mt__push_as_git() {  # $1 = a command, the names it sets already filled in
 }
 
 mt__push_route_read() {  # $1 = command
-  local rc
-  mt__push_route_read_one "$1" && return 0
-  # With nothing to read the command by, a looser text is asked as well (ps__crude_second): its
-  # continued lines put together, its quotes and backslashes off, and what opens or closes a
-  # substitution parted from the word it stands against. A word the crude cut leaves a quote on
-  # is no word it matches, so `git push origin "HEAD:main"` was no push to main there.
-  ps__read "$1"; rc=$?
-  [ "$rc" -eq 1 ] || return 1
-  ps__crude_second "$1" loose || return 1
-  mt__push_route_read_one "$PS__CRUDE_SECOND"
-}
-
-mt__push_route_read_one() {  # $1 = command
   local dir rd rc i end seg loop_input short says front="" kind=""
   # The command is held by name from here and no longer as an argument: bash 3.2 copies a
   # function's arguments for every function it calls, and the walk below calls several for each
   # command of a long script. mt__push_fronted reads it by this name.
   local MT__PUSH_WHOLE="$1"; set --
+  # With no reader every reading below is the crude cut's, which reads plain text only: a
+  # command it cannot read is refused as that, whatever it would have found in it. The text is
+  # asked first, so a command the cut can read starts no reader here.
+  if ps__crude_unread "$MT__PUSH_WHOLE"; then
+    ps__read "$MT__PUSH_WHOLE"; rc=$?
+    if [ "$rc" -eq 1 ] && ps__unread "$MT__PUSH_WHOLE"; then mt__route_git_unread; return 0; fi
+  fi
   if mt__push_hidden "$MT__PUSH_WHOLE"; then
     mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>.$MT__PUSH_HIDDEN_SAYS"
     return 0

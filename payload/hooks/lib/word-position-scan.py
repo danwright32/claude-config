@@ -18,8 +18,7 @@ written copy is how the next disagreement starts (L613), so this scan refuses on
 
 What counts as a hand written reading, in a hook's code (comments are skipped):
   - a word compared with the name gh or git: `[ "${w[0]##*/}" = "gh" ]`, `tok == "git"`,
-    `.endswith("/gh")`, `split("/")[-1] != "git"`, a case pattern `gh)` or `*/git)`, or a call of
-    the crude reading's own comparison, `ps__crude_names "$w" git`;
+    `.endswith("/gh")`, `split("/")[-1] != "git"`, a case pattern `gh)` or `*/git)`;
   - a pattern naming gh or git then whitespace then a word: `gh[[:space:]]+pr`, `git\\s+push`;
   - a list of subcommand words matched against a slice: `["issue", "create"]`, `w[1] in ("pr", "api")`.
 
@@ -37,8 +36,6 @@ RULES = [
     (re.compile(r"""(?:==|!=|=)\s*["']?""" + PROGRAM + r"""["']?\s*(?:\]|\)|$|:|and\b|or\b|;)"""),
      "compares a word with the program's name"),
     (re.compile(r"""endswith\(\s*["']/""" + PROGRAM + r"""["']"""), "compares a word with the program's name"),
-    # The crude reading's own comparison, called by its name (lib/push-scope.sh ps__crude_names).
-    (re.compile(r"""\bps__crude_names\s+[^\s(]"""), "compares a word with the program's name"),
     (re.compile(r"""(?:^|[\s|(])(?:\*/)?""" + PROGRAM + r"""\)"""), "matches the program's name as a case pattern"),
     (re.compile(PROGRAM + r"""(?:\[\[:space:\]\]|\\s|\[ \\t\]| )[+*]\s*\(?[a-z]"""),
      "matches the program then a subcommand in a pattern"),
