@@ -4829,7 +4829,13 @@ LOOP_INPUT
 # a merge behind `cd "$X"` would be judged as the pull request of a folder it does
 # not run in. Every gate refuses such a merge (mt_api_merge_untold). Only a merge that
 # names its repository itself is still answered, with the session's checkout: its
-# pull request is read by that name, wherever the merge runs.
+# pull request is read by that name, wherever the merge runs. A merge of a command
+# that changes folder some way the reading of a cd does not follow (pushd, `command
+# cd`, env -C, a function: mt__moves, claude-config#5300) is placed nowhere the same
+# way. One of those that names its repository is answered with the folder the cd in
+# force for it names, the session's checkout when there is none or it cannot be read
+# (MT_PLACE_NAMED_DIR): the form places no merge, so a named one is read from the
+# folder it would be read from without the form.
 #
 # This answers WHERE the merge runs. WHICH repository it is about can still be
 # named with --repo, which gh honours first: that is mt_repo_flag's question.
@@ -4845,11 +4851,17 @@ mt_repo_dir() {  # $1 = command, $2 = session cwd
   # (claude-config#1017), placed as every merge of the command is (mt__place).
   ps__read "$command" || :
   rec="$(ps__action_record "$command" mt_runs_merge)" || rec=""
-  if [ -z "$rec" ]; then mt_checkout_dir "$d"; return 0; fi
-  mt__place "$rec" "$d"
+  if [ -z "$rec" ]; then
+    # With nothing to read the command there is no record, and a merge beside a form found by its
+    # words is placed nowhere, as a record's would be.
+    if mt__crude_unplaced "$command"; then return 2; fi
+    mt_checkout_dir "$d"; return 0
+  fi
+  mt__place "$rec" "$d" "$command"
   if [ -z "$MT_PLACE_UNREAD" ]; then printf '%s' "$MT_PLACE_DIR"; return 0; fi
   if [ "$MT_PLACE_UNREAD" = cd ] && [ -n "$(mt_repo_flag "${rec#*$'\x1f'}" </dev/null)" ]; then
-    mt_checkout_dir "$d"; return 0
+    if [ -n "$MT_PLACE_NAMED_DIR" ]; then printf '%s' "$MT_PLACE_NAMED_DIR"; else mt_checkout_dir "$d"; fi
+    return 0
   fi
   return 2
 }
@@ -4925,13 +4937,22 @@ mt__typed_cd() {  # $1 = command, $2 = one record of it
 #         ps__record_dir, as a push's folder is read for the push route, and asked first because
 #         git -C places a push whatever cd is in force.
 #   cd    any other merge behind a cd that names no directory. gh has no option that names a
-#         folder, so the cd in force is all there is to read.
+#         folder, so the cd in force is all there is to read. And any other merge of a command
+#         that changes folder some way the reading of a cd does not follow (mt__moves,
+#         claude-config#5300): MT_PLACE_FORM then names the form, and is empty for a cd, and
+#         MT_PLACE_MAY is 1 where the form only can change folder (a sourced file, a command
+#         named by a variable), so that nothing says a change was meant.
 # Kept as one function so the folder a merge is judged in, the count of a command's merges and the
 # refusal of an unplaced one cannot disagree.
-mt__place() {  # $1 = one record, $2 = session cwd (a directory)
+#
+# The command is needed: a folder change is looked for in it, not in the record. A merge asked
+# about with no command is placed nowhere, with MT_PLACE_FORM the words of MT_PLACE_NO_COMMAND,
+# since a merge nothing looked beside is not a merge beside no folder change.
+MT_PLACE_NO_COMMAND='a merge whose command was not handed to the check'
+mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the command the record is of
   local rec="$1" d="$2" text rc
   text="${rec#*$'\x1f'}"
-  MT_PLACE_DIR=""; MT_PLACE_UNREAD=""
+  MT_PLACE_DIR=""; MT_PLACE_UNREAD=""; MT_PLACE_FORM=""; MT_PLACE_MAY=""; MT_PLACE_NAMED_DIR=""
   case "$text" in
     *push*)
       # A program still in a variable in front of the word push is taken for git, as the push
@@ -4947,8 +4968,237 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory)
         return 0
       fi ;;
   esac
+  if [ -z "${3:-}" ]; then
+    MT_PLACE_FORM="$MT_PLACE_NO_COMMAND"
+    MT_PLACE_NAMED_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || MT_PLACE_NAMED_DIR=""
+    MT_PLACE_UNREAD=cd
+    return 0
+  fi
+  mt__moves "$3"
+  if [ -n "$MT_MOVE_SHELL" ]; then MT_PLACE_FORM="$MT_MOVE_SHELL"; MT_PLACE_MAY="$MT_MOVE_SHELL_MAY"
+  elif [ -n "$MT_MOVE_NAMED" ] && [ "$MT_MOVE_NAMED" != $'\x1e'"$rec"$'\x1e' ]; then MT_PLACE_FORM="$MT_MOVE_NAMED_FORM"; MT_PLACE_MAY=1
+  else
+    case "$MT_MOVE_OWN" in
+      *$'\x1e'"$rec"$'\x1f'*)
+        MT_PLACE_FORM="${MT_MOVE_OWN#*$'\x1e'"$rec"$'\x1f'}"; MT_PLACE_FORM="${MT_PLACE_FORM%%$'\x1e'*}" ;;
+    esac
+  fi
+  if [ -n "$MT_PLACE_FORM" ]; then
+    # Where the cd in force would have placed it, kept for a merge that names its repository: a
+    # gate reads that pull request by its name, and reads the files beside it from the folder
+    # it always did, so a form sends no named merge to another checkout.
+    MT_PLACE_NAMED_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || MT_PLACE_NAMED_DIR=""
+    MT_PLACE_UNREAD=cd
+    return 0
+  fi
   MT_PLACE_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || { MT_PLACE_DIR=""; MT_PLACE_UNREAD=cd; }
   return 0
+}
+
+# The folder changes of a command that the reading of a cd does not follow (claude-config#5300),
+# from what the reader names for each of its commands (PS__R_MOVE, lib/shell-words.py
+# folder_moves). The reading follows a cd the shell itself runs and nothing else, so the cd in
+# force says nothing of where a command that changes folder any other way runs its merge: placed
+# by it, such a merge is judged as the pull request of a folder it may not run in.
+#   MT_MOVE_SHELL  the first form found that may move a shell of the command: pushd, popd, chdir,
+#                  a cd the reading does not follow (`command cd`), an eval holding a cd. With
+#                  none, the first step that runs a text no reading holds and so can change
+#                  folder (a sourced file, an alias the command defines, a trap, an eval of a
+#                  variable), as the command writes it, and MT_MOVE_SHELL_MAY is then 1: nothing
+#                  says a change of folder was meant, so the refusal offers no cd. With
+#                  none, a function the command defines beside any change of folder at all, a
+#                  plain cd included: a function's commands run in the folder each call is made
+#                  from, which no reading here follows. One of these ANYWHERE in the command
+#                  places none of its merges. Where the form stands is not read, because a loop
+#                  or a function runs a later line before an earlier one, and neither is whether
+#                  a later cd undoes it: a merge refused for a form that could not have reached
+#                  it is told how to be written, and one placed wrongly lands unjudged.
+#   MT_MOVE_OWN    each command a runner starts in another folder (`env -C`, `sudo -D`), as its
+#                  record, 0x1f and the runner with its option, 0x1e before and after each. It
+#                  moves that one command and no other.
+#   MT_MOVE_NAMED  each command whose own name is a variable or a substitution, as its record,
+#                  0x1e before and after each, a record once, and MT_MOVE_NAMED_FORM, what the
+#                  first is called. One may move the shell as a form above does, for every merge
+#                  of the command but itself: the merge asked about can be that very command
+#                  (`$GH pr merge 7`), which is no change of folder in front of itself.
+# Kept for the command it was read from, so the questions asked of one command walk its reading
+# once. To be called where the command's reading is held or can be made: it reads the command.
+#
+# With nothing to read the command (no python3, no reader's file, a reader that failed), the forms
+# are found by their words (mt__moves_crude) and MT_MOVE_CRUDE is 1: there are no records then, so
+# MT_MOVE_OWN and MT_MOVE_NAMED stay empty and mt__crude_unplaced answers in mt__place's stead.
+MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_SHELL_MAY=""; MT_MOVE_OWN=""; MT_MOVE_NAMED=""; MT_MOVE_NAMED_FORM=""; MT_MOVE_CRUDE=""
+mt__moves() {  # $1 = command
+  local key="$PATH"$'\x1f'"${PS_SHELL_WORDS-}"$'\x1f'"$1" cmd="$1" rc i end marks mark shell="" fn="" changes=0 own may=""
+  [ "$key" != "$MT_MOVE_KEY" ] || return 0
+  MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_SHELL_MAY=""; MT_MOVE_OWN=""; MT_MOVE_NAMED=""; MT_MOVE_NAMED_FORM=""; MT_MOVE_CRUDE=""
+  [ -n "$cmd" ] || return 0
+  set --
+  ps__read "$cmd"; rc=$?
+  if [ "$rc" -eq 1 ]; then mt__moves_crude "$cmd"; MT_MOVE_CRUDE=1; MT_MOVE_KEY="$key"; return 0; fi
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    case "${PS__R_CMD[$i]}" in cd|cd[[:space:]]*) changes=1 ;; esac
+    marks="${PS__R_MOVE[$i]-}"
+    while [ -n "$marks" ]; do
+      mark="${marks%%$'\x1d'*}"
+      case "$marks" in *$'\x1d'*) marks="${marks#*$'\x1d'}" ;; *) marks="" ;; esac
+      case "$mark" in
+        S:*) changes=1; [ -n "$shell" ] || shell="${mark#S:}" ;;
+        M:*) changes=1; [ -n "$may" ] || may="${mark#M:}" ;;
+        F:*) [ -n "$fn" ] || fn="${mark#F:}" ;;
+        V:*)
+          own=$'\x1e'"${PS__R_DIR[$i]}"$'\x1f'"${PS__R_TEXT[$i]}"$'\x1e'
+          case "$MT_MOVE_NAMED" in
+            *"$own"*) ;;
+            *) MT_MOVE_NAMED="$MT_MOVE_NAMED$own"; [ -n "$MT_MOVE_NAMED_FORM" ] || MT_MOVE_NAMED_FORM="${mark#V:}" ;;
+          esac ;;
+        R:*)
+          # A runner that starts a shell or an eval elsewhere moves every command of the string
+          # it hands over, and those are records of their own that carry no mark: it is read as
+          # a form that moves a shell, since which records are that string's is not kept.
+          if [ -n "${PS__R_WRAP[$i]-}" ]; then changes=1; [ -n "$shell" ] || shell="${mark#R:}"
+          else MT_MOVE_OWN="$MT_MOVE_OWN"$'\x1e'"${PS__R_DIR[$i]}"$'\x1f'"${PS__R_TEXT[$i]}"$'\x1f'"${mark#R:}"$'\x1e'; fi ;;
+      esac
+    done
+    i=$((i + 1))
+  done
+  if [ -n "$shell" ]; then MT_MOVE_SHELL="$shell"
+  elif [ -n "$may" ]; then MT_MOVE_SHELL="$may"; MT_MOVE_SHELL_MAY=1
+  elif [ -n "$fn" ] && [ "$changes" = 1 ]; then MT_MOVE_SHELL="the shell function $fn, in a command that changes folder"; fi
+  MT_MOVE_KEY="$key"
+}
+
+# The forms of mt__moves for a command nothing could read, found by their words in each piece of
+# the crude cut (ps__crude_cut): MT_MOVE_SHELL and MT_MOVE_SHELL_MAY, as mt__moves sets them. It
+# fails closed. A form's word counts anywhere in a piece, inside a quoted string too, and so does
+# a cd behind any other word of its piece, so this names every form the reading names that it can
+# see and more besides: `echo pushd` and `sudo cd` are named here and not there. A command named
+# by a variable is looked for at the front of each piece, past the assignments in front of it, and
+# again at the front of what stands behind each `$(`, backquote, `&` and `)` of a piece, where a
+# substitution, a job left running or a case's arm runs it. An assignment whose value opens a
+# quote it does not close cannot be read to its end here, and neither can what command, builtin,
+# exec or coproc is handed, so any later word of such a piece that opens on a variable is taken
+# for the command. One is named unless its piece holds the words pr and merge: such a merge is
+# refused as a merge through a variable before this is asked.
+mt__moves_crude() {  # $1 = command
+  local seg word plain w n runner said named loose quotes cut inner nl=$'\n' dq='"' sq="'"
+  local shell="" may="" fn="" changes=0
+  local -a words=() raw=()
+  cut="$(ps__crude_cut "$1")"
+  inner=${cut//\$\(/$nl}; inner=${inner//\`/$nl}; inner=${inner//&/$nl}; inner=${inner//)/$nl}
+  [ "$inner" = "$cut" ] || cut="$cut$nl$inner"
+  while IFS= read -r seg; do
+    # Past blanks, what opens a group, the words that only open or continue a compound command,
+    # a function's header, and the assignments in front of a command.
+    loose=""
+    while :; do
+      seg="${seg#"${seg%%[![:space:]]*}"}"
+      word="${seg%%[[:space:]]*}"
+      case "$word" in
+        '('*|'{'*|'!'*) seg="${seg#?}" ;;
+        if|then|else|elif|do|while|until|time) seg="${seg#"$word"}" ;;
+        function) fn=1; seg="${seg#function}"; seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg#"${seg%%[[:space:]]*}"}" ;;
+        [A-Za-z_]*'()'*) fn=1; seg="${seg#*'()'}" ;;
+        [A-Za-z_]*=*)
+          [[ "$word" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break
+          quotes="${word//[^$dq$sq]/}"
+          [ $(( ${#quotes} % 2 )) -eq 0 ] || loose=1
+          seg="${seg#"$word"}" ;;
+        *) break ;;
+      esac
+    done
+    [ -n "$seg" ] || continue
+    said="${seg:0:60}"; said="${said%"${said##*[![:space:]]}"}"
+    plain="$(printf '%s' "$seg" | tr -d '\\' | tr -c 'A-Za-z0-9_./$-' ' ')"
+    read -r -a words <<< "$plain"
+    [ "${#words[@]}" -gt 0 ] || continue
+    runner=""; n=0
+    for w in "${words[@]}"; do
+      n=$((n + 1))
+      case "$w" in
+        cd)
+          changes=1
+          if [ "$n" -gt 1 ] || [ "$word" != cd ]; then [ -n "$shell" ] || shell="a cd written a way no gate reads"; fi ;;
+        pushd|popd|chdir) changes=1; [ -n "$shell" ] || shell="$w" ;;
+        -execdir|-okdir) changes=1; [ -n "$shell" ] || shell="find -execdir" ;;
+        env|sudo) runner="$w" ;;
+        --chdir) [ -z "$runner" ] || { changes=1; [ -n "$shell" ] || shell="$runner --chdir"; } ;;
+        --*) ;;
+        -*C*) [ "$runner" != env ] || { changes=1; [ -n "$shell" ] || shell="env -C"; } ;;
+        -*D*) [ "$runner" != sudo ] || { changes=1; [ -n "$shell" ] || shell="sudo -D"; } ;;
+        eval) changes=1; [ -n "$may" ] || may="$said, an eval, which can change folder" ;;
+        source|.) changes=1; [ -n "$may" ] || may="$said, a sourced file, which can change folder" ;;
+        alias) changes=1; [ -n "$may" ] || may="$said, an alias defined here, which can change folder" ;;
+        trap) changes=1; [ -n "$may" ] || may="$said, a trap, which can change folder" ;;
+      esac
+    done
+    named=""
+    case "$word" in
+      */*) ;;
+      '$'*|'"$'*|'`'*|'"`'*) named="$word" ;;
+      command|builtin|exec|coproc) loose=1 ;;
+    esac
+    if [ -z "$named" ] && [ -n "$loose" ]; then
+      read -r -a raw <<< "$seg"
+      for w in ${raw[@]+"${raw[@]}"}; do
+        case "$w" in */*) ;; '$'*|'"$'*) named="$w"; break ;; esac
+      done
+    fi
+    if [ -n "$named" ]; then
+      case " $plain " in
+        *" pr merge "*|*" pr "*" merge "*) ;;
+        *) changes=1; [ -n "$may" ] || may="$named, a command named by a variable, which can change folder" ;;
+      esac
+    fi
+  done <<EOF
+$cut
+EOF
+  case "$1" in *'()'*|*'( )'*) fn=1 ;; esac
+  if [ -n "$shell" ]; then MT_MOVE_SHELL="$shell"
+  elif [ -n "$may" ]; then MT_MOVE_SHELL="$may"; MT_MOVE_SHELL_MAY=1
+  elif [ -n "$fn" ] && [ "$changes" = 1 ]; then MT_MOVE_SHELL="a shell function, in a command that changes folder"; fi
+}
+
+# Whether a command nothing could read merges beside a form mt__moves_crude finds, in a merge that
+# names no repository: 0 with MT_PLACE_FORM and MT_PLACE_MAY set, as mt__place sets them for a
+# merge it places nowhere, and 1 otherwise, a command that was read among them. With no reading
+# there are no records to place, so the merges are the pieces of the crude cut that read as one,
+# or the command whole where no piece does.
+mt__crude_unplaced() {  # $1 = command
+  local seg form may any=0
+  mt__moves "$1"
+  [ -n "$MT_MOVE_CRUDE" ] && [ -n "$MT_MOVE_SHELL" ] || return 1
+  form="$MT_MOVE_SHELL"; may="$MT_MOVE_SHELL_MAY"
+  while IFS= read -r seg; do
+    mt_runs_merge "$seg" </dev/null || continue
+    any=1
+    [ -z "$(mt_repo_flag "$seg" </dev/null)" ] || continue
+    MT_PLACE_FORM="$form"; MT_PLACE_MAY="$may"
+    return 0
+  done <<EOF
+$(ps__crude_cut "$1")
+EOF
+  [ "$any" = 0 ] && mt_runs_merge "$1" </dev/null && [ -z "$(mt_repo_flag "$1" </dev/null)" ] || return 1
+  MT_PLACE_FORM="$form"; MT_PLACE_MAY="$may"
+  return 0
+}
+
+# The sentence for a merge placed nowhere beside the form MT_PLACE_FORM names, printed. A step
+# that only can change folder (MT_PLACE_MAY) is no sign that a change was meant, so its ways on
+# are to name the repository or to run the step apart, never to write a cd. A merge placed
+# nowhere because no command was handed over (MT_PLACE_NO_COMMAND) is a fault of the caller, and
+# is said as one: no folder change was found, and no way of writing the command mends it.
+mt__form_why() {
+  if [ "$MT_PLACE_FORM" = "$MT_PLACE_NO_COMMAND" ]; then
+    printf 'this merge could not be checked for a change of folder, because the check was not handed the command the merge stands in, so which folder it runs in, and so which repository and which pull request it merges, cannot be read here. That is a fault in the merge gates and not in the command, so say so to Dan. A merge that names its repository is read by that name: gh pr merge <number> --repo <owner>/<name>.'
+    return 0
+  fi
+  if [ -n "$MT_PLACE_MAY" ]; then
+    printf 'this command merges beside a folder change no gate follows (%s), and the merge names no repository, so which folder the merge runs in, and so which repository and which pull request it merges, cannot be read here. The gates follow a plain cd and nothing else that changes folder, wherever in the command it stands. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Name the repository in the merge itself, which works whatever that step does: gh pr merge <number> --repo <owner>/<name>. Or run that step in a command of its own before the one that merges, where the merge needs nothing the step sets.' "$(mt__said_cd "$MT_PLACE_FORM")"
+    return 0
+  fi
+  printf 'this command merges beside a folder change no gate follows (%s), and the merge names no repository, so which folder the merge runs in, and so which repository and which pull request it merges, cannot be read here. The gates follow a plain cd and nothing else that changes folder, wherever in the command it stands. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Change folder with cd <path> && gh pr merge <number> in a command that holds no other change of folder, or name the repository in the merge itself: gh pr merge <number> --repo <owner>/<name>.' "$(mt__said_cd "$MT_PLACE_FORM")"
 }
 
 # The sentence for the first merge of the command that nothing can place and that names no
@@ -4964,19 +5214,26 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
   [ -n "$d" ] && [ -d "$d" ] || d=$PWD
   set --
   ps__read "$cmd"; rc=$?
-  [ "$rc" -ne 1 ] || return 1
-  # Only a command with a cd in force for one of its commands, or with a push, can hold one, and
-  # that is read from the reading already held, before any merge is asked about.
+  if [ "$rc" -eq 1 ]; then
+    # Nothing could read the command, so there is no record to place: a form found by its words
+    # refuses the merge all the same (mt__crude_unplaced).
+    mt__crude_unplaced "$cmd" || return 1
+    mt__form_why
+    return 0
+  fi
+  # Only a command with a cd in force for one of its commands, with a folder change the reading
+  # does not follow, or with a push, can hold one, and that is read from the reading already held,
+  # before any merge is asked about.
   i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
   while [ "$i" -lt "$end" ]; do
-    if [ -n "${PS__R_DIR[$i]}" ]; then any=1; break; fi
+    if [ -n "${PS__R_DIR[$i]}" ] || [ -n "${PS__R_MOVE[$i]-}" ]; then any=1; break; fi
     case "${PS__R_TEXT[$i]}" in *push*) any=1; break ;; esac
     i=$((i + 1))
   done
   [ "$any" = 1 ] || return 1
   recs="$(ps__action_records "$cmd" mt_runs_merge)" || return 1
   while IFS= read -r -d $'\x1e' rec; do
-    mt__place "$rec" "$d"
+    mt__place "$rec" "$d" "$cmd"
     case "$MT_PLACE_UNREAD" in
       push)
         mt__route_push_unplaced
@@ -4984,6 +5241,7 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
         return 0 ;;
       cd)
         [ -z "$(mt_repo_flag "${rec#*$'\x1f'}" </dev/null)" ] || continue
+        if [ -n "$MT_PLACE_FORM" ]; then mt__form_why; return 0; fi
         printf 'this command merges behind a cd that cannot be read before the command runs (cd %s: a folder that is a variable or a substitution, or is not there yet), and the merge names no repository, so which repository it merges in, and so which pull request, cannot be read here. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Write the folder out, as cd <path> && gh pr merge <number>, or name the repository in the merge itself: gh pr merge <number> --repo <owner>/<name>.' "$(mt__typed_cd "$cmd" "$rec")"
         return 0 ;;
     esac
@@ -5067,12 +5325,15 @@ MTEOF
 # command with several would be refused as merging several pull requests. Counted as one they are
 # refused as what they are, by mt_api_merge_untold, which asks mt__unplaced_why of the same
 # reading. Any other merge behind a cd that cannot be read is a target of its own, named by the cd
-# as written, unless it names its repository, which places it in the session's checkout.
+# as written, unless it names its repository, which places it in the session's checkout. A merge
+# beside a folder change no gate follows (claude-config#5300) is a target of its own the same way,
+# named by the form, unless it names its repository, which places it in the folder the cd in force
+# for it names, and in the session's checkout when there is none or it cannot be read.
 #
 # A command typed with a pair of braces and the command the shells make of it are one merge, listed
 # twice, and it is counted once, as the command made (ps__fold_built in lib/push-scope.sh).
 mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fourth field
-  local cmd="$1" d="${2:-}" recs rec rc where unread flag pr top key slug id seen=$'\n'
+  local cmd="$1" d="${2:-}" recs rec rc where unread form named flag pr top key slug id seen=$'\n'
   local -a hits=()
   [ -n "$d" ] && [ -d "$d" ] || d=$PWD
   # Read here first, so the subshell below and every question asked of each merge find the reading
@@ -5086,8 +5347,8 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
   ps__fold_built
   [ "${#hits[@]}" -gt 1 ] || return 1
   for rec in "${hits[@]}"; do
-    mt__place "$rec" "$d"
-    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; id=""
+    mt__place "$rec" "$d" "$cmd"
+    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; form="$MT_PLACE_FORM"; named="$MT_PLACE_NAMED_DIR"; id=""
     if [ "$unread" = push ]; then
       flag=""; pr=""; slug=""; key="$MT_UNPLACED_PUSH"
     else
@@ -5096,8 +5357,13 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
       if [ -n "$flag" ]; then
         key="$flag"; slug="$flag"
         # Named, so read by that name wherever it runs: from the session's checkout when its own
-        # cd cannot be read.
-        [ -z "$unread" ] || where="$(mt_checkout_dir "$d")"
+        # cd cannot be read, and from where its cd places it beside a form no gate follows.
+        [ -z "$unread" ] || where="${named:-$(mt_checkout_dir "$d")}"
+      elif [ "$unread" = cd ] && [ -n "$form" ]; then
+        # Named by the form no gate follows, and told apart by the cd in force as well: the
+        # form places neither, so nothing shows two such merges run in one folder.
+        slug=""; key="$MT_UNPLACED_DIR ($(mt__said_cd "$form"))"
+        id="$MT_UNPLACED_DIR"$'\x1f'"$form"$'\x1f'"${rec%%$'\x1f'*}"
       elif [ "$unread" = cd ]; then
         # Named by the cd as typed, and told apart by the folder the reading joined: two cds
         # typed alike after different cds before them are two folders.
@@ -5126,7 +5392,9 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
 
 # EVERY merge in the command, for a hook that acts after a merge rather than gating one
 # (pr-merge-quiz.sh, sync-main-to-dev.sh, claude-config#1082). One line per distinct target, as
-# "<directory it runs in>" TAB "<the --repo it names, or empty>" TAB "<pr number, or empty>": the
+# "<directory it runs in, or empty for a merge nothing could place: one behind a cd that cannot be
+# read or a folder change no gate follows, naming no repository>" TAB "<the --repo it names, or
+# empty>" TAB "<pr number, or empty>": the
 # same three things those hooks read for a single merge with mt_repo_dir, mt_repo_flag and
 # mt_pr_number, which is exactly what they still print for a command running one merge.
 #

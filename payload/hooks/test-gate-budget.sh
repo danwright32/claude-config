@@ -90,6 +90,7 @@ run() {
       hold
       exit 2 ;;
     numbers) gb_left; echo "budget=$GB_BUDGET left=$GB_LEFT when=$GB_STOP_WHEN"; exit 0 ;;
+    first-step) : > "$W/ran"; echo "the run's first step was taken" >&2; exit 0 ;;
   esac
   exit 7
 }
@@ -148,6 +149,23 @@ else bad "what the run started under nohup goes on past the stop (pid '${kept:-n
 rm -f "$W/hold" "$W/keep"
 if [ -n "$kept" ]; then hang_wait 'gone "$kept"' || bad "the nohup stand in ended once its file was removed"; fi
 check_eq "and the folder its output went through is removed" "0" "$(left_behind)"
+
+# 2a. A stop whose file is already there when the gate starts (claude-config#5441): the run is
+#     never started, so its outcome does not hang on how soon the timer starts and signals. The
+#     run's first step writes a file, and before this the run always started ahead of its timer.
+fresh 3a
+: > "$W/stop-now"
+out="$(HOOK_TESTS_RUNNING=1 STAND_IN_STOP_WHEN="$W/stop-now" D_MODE=first-step bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check_eq "#5441 a gate whose stop file is already there refuses" "2" "$rc"
+[ ! -e "$W/ran" ] && ok || bad "#5441 without taking its run's first step"
+check "#5441 in the gate's words, as a stop" "AT STOP: stand-in-gate.sh stopped itself" "$out"
+check "#5441 naming where it was" "while it was starting its run" "$out"
+check_not "#5441 and with nothing the run would have printed" "first step was taken" "$out"
+check_eq "#5441 and the folder its output would have gone through is removed" "0" "$(left_behind)"
+fresh 3b
+out="$(STAND_IN_STOP_WHEN="$W/hold" D_MODE=first-step bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check_eq "#5441 control: without the test marker the same file stops nothing, and the run answers" "0" "$rc"
+[ -e "$W/ran" ] && ok || bad "#5441 control: and its first step is taken"
 
 # 3. The stop by the clock. First two real seconds in, which runs the timer's own wait to the
 #    moment it was given. Then with the shell's clock already at the stop when the run starts:
