@@ -511,6 +511,56 @@ check "#4772 and a test canceled at the turn is said the same way" "#7's ahead t
 check_eq "#4772 a canceled test is never asked whether the update stood on it" "" "$(args_of after-update)"
 check_eq "#4772 the timing record names the outside move, as its own tally" "canceled:outside-move|0" "$(line_of)|$rc"
 
+# THE HOLDER STOPPED WITHOUT MERGING (claude-config#5018): main never moved, so the cancel at the turn
+# says that, and is tallied by its own name, never as an outside move.
+ahead_world
+printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" > "$ST/ls-tick"
+printf '%s\n' "canceled holder-not-merged sha=5555555555555555555555555555555555555555 calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#5018 a test canceled because the pull request ahead stopped without merging is said as that" "#7's ahead test was canceled: the pull request it was built on stopped without merging, so main is still at 5555555." "$out"
+check_not "#5018 and never as a merge outside the line" "a merge outside the line" "$out"
+check_eq "#5018 the timing record names it, as its own tally" "canceled:holder-not-merged|0" "$(line_of)|$rc"
+
+# TWO HELPERS STARTED AT ONCE (claude-config#5018): the orchestrate skill starts each ready pull
+# request's helper as soon as it is ready and leaves the order to the turn. #9's helper is a real run,
+# started first and held asleep at a pipe while its checks run, so it holds the turn; #7's, started
+# beside it, waits behind #9 without touching its pull request, and asks the line to test it on top
+# of #9. With the switch off the two queue the same way and the line is asked nothing.
+hold_sleep(){ (
+  set +e +u
+  : > "$ST/asleep-$HOLD_ME"
+  read -r -t "$HANG_S" _ <> "$ST/hold-$HOLD_ME" || exit 0
+  [ ! -e "$ST/stop-$HOLD_ME" ] || kill -TERM "$$"
+  exit 0
+) }
+export -f hold_sleep
+export HANG_S
+two_run(){   # two_run <on|off>: #9 holding the turn in a real run, then #7 started beside it
+  fresh "$OLD" 0 "$PENDING"; [ "$1" != on ] || switch_on
+  fifo_gate_make "$ST/hold-9" || bad "#5018 ($1) #9's pipe could not be made"
+  printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" > "$ST/ls-tick"
+  ( cd "$REPO" && HOLD_ME=9 MWR_SLEEP=hold_sleep MWR_LINE_SCRIPT="$AL" mwr_helper 9 --squash > "$ST/run-9.out" 2>&1 ) &
+  two_pid=$!
+  hang_wait "[ -e '$ST/asleep-9' ]" 0.01 || bad "#5018 ($1) #9's run never reached its wait on checks"
+  out="$(MWR_LINE_SCRIPT="$AL" MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+  : > "$ST/stop-9"; fifo_gate_say "$ST/hold-9" "let #9 go" go || true
+  fifo_gate_reap "$two_pid" "#9's run" >/dev/null
+  out9="$(cat "$ST/run-9.out" 2>/dev/null)"
+}
+two_run on
+check "#5018 the first helper takes the turn" "Took the turn to merge in acme/widget" "$out9"
+check "#5018 the second, started beside it, waits behind it" "waiting for its turn to merge in acme/widget, which #9 holds (1 ahead of it in line)." "$out"
+check_eq "#5018 and is still waiting when its looks run out" "3" "$rc"
+check_eq "#5018 the line is asked to test it on top of the run holding the turn" \
+  "tick --repo acme/widget --pr 7 --holder-pr 9 --ticket 2 --pid" "$(args_of tick | sed -n -E '1{s/ --pid .*/ --pid/;p;}')"
+check "#5018 and the ahead test is started and said" "Testing #7 ahead of its turn, on top of #9 on top of main: built merge-line/0123456789abcdef on GitHub and started its checks there." "$out"
+check_eq "#5018 nothing was updated or merged under the run holding the turn" "0 0" "$(count gh-calls 'pr update-branch') $(count gh-calls 'pr merge')"
+check_eq "#5018 each run gave its place up as it stopped" "" "$(ls "$MWR_TURN_DIR/acme/widget" 2>/dev/null | grep -E '^[0-9]+$')"
+two_run off
+check "#5018 with the switch off the second still waits behind the first" "which #9 holds (1 ahead of it in line)." "$out"
+check_eq "#5018 and still touches nothing" "3 0 0" "$rc $(count gh-calls 'pr update-branch') $(count gh-calls 'pr merge')"
+check_eq "#5018 but the line is asked to test nothing ahead" "" "$(args_of tick)"
+
 # A passed test lets the update skip the settle wait only for the main it was measured on: main
 # moving again later in the same run is waited out as usual.
 ahead_world

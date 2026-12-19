@@ -6567,7 +6567,9 @@ pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Lin
 its defaults are set by the code, not measured: `tolerance` 0, `window_days` 7, `min_merges` 10,
 `expiry_hours` 24), or `"brake": "off"`, which turns the brake off for that repository (below). A
 depth above 2 is refused,
-since no more is built. While one run holds the turn and runs its own checks, the run next behind it
+since no more is built. Only a run already waiting behind the holder is tested ahead, so the
+orchestrate skill starts each ready pull request's helper at once and leaves the order to the turn
+(claude-config#5018). While one run holds the turn and runs its own checks, the run next behind it
 asks `merge-ahead.sh tick`, at each look at GitHub and at once when the holder says it has brought its
 head up to date (a hint beside its ticket in the turn's folder). Only that run starts an ahead test,
 only for the merging account's own pull request, only once the holder's head holds main's tip, and
@@ -6581,7 +6583,9 @@ the two pull requests and heads in order and the workflows, so a retry, a restar
 arrives at the same tree. No ref outside `merge-line/` is ever written and no run is ever started on
 a pull request's head. Main moving by a merge outside the line, a new head on either pull request or
 a new holder cancels the run by its recorded id and builds again from the new main, at most twice in
-one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
+one wait, which is said. At the turn, a test whose holder stopped without merging (main still at the tip the
+tree was built on) is canceled as `holder-not-merged`, said and tallied by that name, never as an
+outside move (claude-config#5018). A red ahead run is said in the helper's status line with its failed job and
 that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
 the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
 test has it updated as soon as the reuse record of the tree the update will make (an artifact named
