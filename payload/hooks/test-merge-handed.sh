@@ -122,6 +122,36 @@ still "g() { \"\$@\"; }; g bash kept.sh" "a script that merges nothing, handed t
 still "shellcheck -s bash kept.sh" "a check of a script that merges nothing, the shell named as an option's value"
 still "cat ship.sh" "a look at a script that merges"
 still "grep -n squash ship.sh" "a search of a script that merges"
+
+echo "merge-handed: a shell named as a word is a script run only where it is handed something to run (#5432)"
+
+# A shell's name is a word of many commands that run no shell: one behind a program no reading
+# names is read as a run only where a word that could be its script or its -c text stands behind
+# it, or its input is written on the command.
+for cmd in "which bash" "which zsh" "which sh" "type bash" "man bash" "brew install bash" \
+  "pgrep -fl bash" "apt-get install -y zsh" "file /bin/bash" "stat /bin/zsh" "codesign -dv /bin/sh" \
+  "chsh -s /bin/zsh" "docker exec -it box sh" "docker run -it --rm img bash" \
+  "kubectl exec -it pod -- sh" "tmux new -s work zsh" "arch -arm64 zsh" "ssh host bash" \
+  "brew install python3 node bash" "which bash sh zsh" "mkdir sh" "touch scripts/bash" \
+  "chmod +x scripts/sh" "docker exec -it box sh -l" "which bash > /dev/null 2>&1" \
+  "which zsh >/dev/null" "which eval" "man source"; do
+  still "$cmd" "a shell named as a word and handed nothing to run: $cmd"
+done
+judged "which bash; $MERGE 7 --squash" "a merge typed bare behind a command that names a shell"
+if mt_api_merge_untold "which bash; $MERGE 7 --squash"; then fail "a merge typed bare behind a command that names a shell was refused as one nothing can name: $MT_API_WHY"; else pass; fi
+named "foo bash -c '$MERGE 7'" "foo" "a shell told to merge, behind a program no reading names"
+named "kubectl exec -it pod -- sh -c '$MERGE 7'" "kubectl" "a shell told to merge, behind kubectl exec"
+named "foo sh ./ship.sh" "foo" "a script that merges, run by sh behind a program no reading names"
+named "foo bash -x ship.sh" "foo" "a script that merges, behind a shell with an option of its own"
+named "foo bash -o pipefail ship.sh" "foo" "a script that merges, behind a shell with an option that takes a value"
+named "docker exec -it box sh ship.sh" "docker" "a script that merges, run by sh behind docker exec"
+named "ssh host bash < ./ship.sh" "ssh" "a script that merges, written as the input of a shell behind ssh"
+named "foo bash -s < ./ship.sh" "foo" "a script that merges, written as the input of a shell told to read it"
+still "foo bash kept.sh > out.txt" "a script that merges nothing, run by bash behind a program, its output kept"
+still "foo bash -c 'echo hi'" "a shell told to print, behind a program no reading names"
+# Refused more than it need be, and named in the pull request: a shell's name as an option's
+# value, with a file that merges as the next word, reads as that shell running the file.
+named "shellcheck -s bash ship.sh" "shellcheck" "a check of a script that merges, the shell named as an option's value"
 rm -f "$FEAT/ship.sh" "$FEAT/send.sh" "$FEAT/kept.sh"
 
 echo "merge-handed: the reading ends on a long text (#5432)"
@@ -219,8 +249,8 @@ named "g() { git \"\$@\"; }; g push origin feature" "g" "a push of the branch it
 
 echo "merge-handed: the programs known to run none of their words (#5432)"
 
-# MT_RUNS_NO_WORD: their words are what they were before the rule, no command.
-for prog in echo printf true : test '[' ls cat head tail grep wc; do
+# MT_RUNS_NO_WORD: their words are no command.
+for prog in echo printf print true : test '[' ls cat head tail grep wc; do
   still "$prog $MERGE 7" "a merge's bare words handed to $prog"
 done
 still "echo git push origin HEAD:main" "a push's bare words handed to echo"
@@ -236,7 +266,49 @@ named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside 
 named "X=echo; X=arch; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set twice"
 named "say $MERGE 7" "say" "a merge's bare words handed to a program not on the list"
 named "say() { printf '%s\\n' \"\$*\"; }; say $MERGE 7" "say" "a merge's words handed to a function that prints them, bare"
-named "print -r -- $MERGE 7" "print" "a merge's bare words handed to print, which is not on the list"
+still "print -r -- $MERGE 7" "a merge's bare words handed to print behind its options"
+named "print() { \"\$@\"; }; print $MERGE 7" "print" "a merge handed to a function named print"
+# A name added to, or given an element, is set a second time.
+named "X=echo; X+=x; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set and then added to"
+named "X=echo; X[0]=arch; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set and then given an element"
+# The shell's own words for a choice and a test run none of the words they are written with.
+still "select x in $MERGE 7; do echo \"\$x\"; done" "a merge's bare words as the list of a select"
+still "select x in git push origin HEAD:main; do echo \"\$x\"; done" "a push's bare words as the list of a select"
+still "[[ gh == pr || merge == 7 ]]" "a merge's words in a test"
+still "[[ -n gh && pr != merge ]] && echo 7" "a merge's words in a test, in front of a command"
+
+echo "merge-handed: a program named by a path (#5432)"
+
+# A path names whatever file is there, so its words are read as any unknown program's are.
+named "./tool $MERGE 7" "./tool" "a merge handed to a program in this folder"
+named "scripts/tool $MERGE 7" "scripts/tool" "a merge handed to a program in a folder below"
+named "~/bin/tool $MERGE 7" "~/bin/tool" "a merge handed to a program in the home folder"
+named "\$HOME/bin/tool $MERGE 7" "\$HOME/bin/tool" "a merge handed to a program under a folder a variable names"
+named "./node_modules/.bin/dotenv -- $MERGE 7" "./node_modules/.bin/dotenv" "a merge handed to a package's program by its path"
+named "../tool git push origin HEAD:main" "../tool" "a push handed to a program in the folder above"
+named "./tool git push origin feature" "./tool" "a push of the branch itself handed to a program in this folder"
+named "./wrap.sh $MERGE 7" "./wrap.sh" "a merge handed to a script file that is not there"
+named "./tool bash -c '$MERGE 7'" "./tool" "a shell told to merge, behind a program in this folder"
+saying "./tool run merge" "handed to ./tool, in a form no gate reads" "the package script named merge behind a program in this folder"
+named "/usr/local/bin/tool $MERGE 7" "/usr/local/bin/tool" "a merge handed to a program in a system folder"
+# A file in this folder named as a listed program is whatever file is there.
+named "./echo $MERGE 7" "./echo" "a merge handed to a file named echo in this folder"
+printf '%s\n' '#!/usr/bin/env bash' 'echo kept' > "$FEAT/kept.sh"
+printf '%s\n' '#!/usr/bin/env bash' "$MERGE 7 --squash" > "$FEAT/ship.sh"
+named "./kept.sh $MERGE 7" "./kept.sh" "a merge handed to a script file that merges nothing itself"
+named "./tool bash ship.sh" "./tool" "a script that merges, run by bash behind a program in this folder"
+saying "./ship.sh" "ship.sh" "a script that merges, run by its path"
+still "./kept.sh" "a script that merges nothing, run by its path"
+still "./kept.sh --flag value" "a script that merges nothing, run by its path with words of its own"
+rm -f "$FEAT/kept.sh" "$FEAT/ship.sh"
+# A listed program by its path in a system folder is that program, unless the command gives the
+# name a function or an alias.
+still "/bin/echo $MERGE 7" "a merge's bare words handed to echo by its path"
+still "/usr/bin/printf '%s\\n' $MERGE 7" "a merge's bare words handed to printf by its path"
+named "echo() { \"\$@\"; }; /bin/echo $MERGE 7" "/bin/echo" "a merge handed to echo by its path beside a function of that name"
+still "./tool --flag value" "a program in this folder handed no command's words"
+still "./tool git status" "a program in this folder handed a git command that pushes nothing"
+still "./tool gh pr view 7" "a program in this folder handed a gh command that merges nothing"
 
 echo "merge-handed: a runner's count whose end cannot be told (#5432)"
 

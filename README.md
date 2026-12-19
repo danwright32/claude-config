@@ -4908,16 +4908,22 @@ reader knows a fixed set of runners, and a list of them always misses the next o
 reads the other way. Where the words of a merge (from a `gh`, `curl`, `wget` or `npm` on), of a
 push (from a `git` on) or of a script run (from a shell, another interpreter, `eval` or `source`
 on) stand behind a program the reader has no reading for (`op run --`, `arch -arm64`, `uv run
---directory`, `pnpm -C <dir> exec`, `ssh host`, a function the command defines), those words are
-read as a command of their own, and one that merges, or that pushes at all, is refused in a
-sentence that names the program. The same holds for the string `su -c` runs, for `run merge`
+--directory`, `pnpm -C <dir> exec`, `ssh host`, a function the command defines, a program named
+by a path such as `./tool` or `~/bin/tool`), those words are read as a command of their own, and
+one that merges, or that pushes at all, is refused in a sentence that names the program. A
+shell's name is a word of many commands that run no shell (`which bash`, `brew install bash`,
+`docker exec -it box sh`), so a shell counts as a script run only where it is handed something
+to run: a word behind it that is no option (its script file, the text of `-c`), or its input
+written on the command. The same holds for the string `su -c` runs, for `run merge`
 behind a package runner's own options, and, in a command as typed, for the word push handed to a
 function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
 short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
-`printf`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose words stay
-what they were before, no command: `echo gh pr merge 7` is no merge. It is a list of what runs
-nothing, so a program missing from it is refused, never let through, and a function or an alias
-of the same name in the command takes the name off it. A merge behind a runner whose count the
+`printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
+words are no command: `echo gh pr merge 7` is no merge, and neither is `/bin/echo gh pr merge 7`,
+the same program by its path in a folder the system or Homebrew installs programs in. It is a
+list of what runs nothing, so a program missing from it is refused, never let through, a file of
+that name anywhere else (`./echo`) is read as any other program, and a function or an alias of
+the same name in the command takes the name off it. A merge behind a runner whose count the
 reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
 file the words handed to a function the script itself defines are left unread, as they were:
 this repository's suites hand such words to their own helpers and are run by path. A function's

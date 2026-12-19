@@ -413,13 +413,8 @@ echo noglob ./ship.sh
 noglob echo { gh pr merge 7 }
 if true; then echo { gh pr merge 7 }; fi
 echo x | grep { gh pr merge 7 }
+print -r -- { gh pr merge 7
 ZSH_ARGUMENTS
-# print is zsh's own, and in bash whatever program of that name is on the path. It is not one of
-# the programs known to run none of their words, so a merge's bare words behind it are refused
-# by name (claude-config#5432).
-if mt_is_pr_merge 'print -r -- { gh pr merge 7' "$FEAT" && mt_api_merge_untold 'print -r -- { gh pr merge 7' \
-  && holds "$MT_API_WHY" "handed to print"; then pass
-else fail "a merge's bare words behind print, a program not known to run none of its words, were not refused by name: $MT_API_WHY"; fi
 # The same brace where a command can start still opens a group, so the merge inside it is read.
 while IFS= read -r c; do
   [ -n "$c" ] || continue
