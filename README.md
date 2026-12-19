@@ -1688,6 +1688,36 @@ pipeline and changes folder is followed one way, where bash and zsh differ. Goin
 anything follows the link's name: in `ln -s payload/hooks ../l5 2>/dev/null` the redirect is taken
 for the name.
 
+A folder change in front of a command does not move what the text of a script file names (#5388).
+A quoted path in a script file that makes a link is a guess: the text does not say what the script
+joins the word to, so the gate places it in the folder the file is run in. A `cd` in front of the
+same command moved that folder and nothing else, and a run refused where the session stood was
+let through behind it. Where a call changes folder before it runs a script file, and the name it
+runs is the same file from the folder the call starts in (a full path, most often), those guesses
+are now placed in the starting folder too, for a file an interpreter is given, a file run by its
+own name and each command of a shell script file. That goes down: to a string the file hands a
+shell, and to a script file it runs in turn by a name that is the same file from the folder that
+command would have stood in. A folder only the shell can work out (`cd "$(pwd -P)"`) may be the
+starting folder, and no write of a script file can be placed in it, so a command that runs a
+script file there, by a name that is a file from the starting folder, is read again as a call
+from the starting folder: the whole reading of script files, as the call with no `cd` gets, for
+at most eight such commands of one call. Only a command the call itself holds counts toward the
+eight, since the read of a script file covers the commands of that file. A folder a name of the
+call places (`T=<folder>; cd "$T"`) is no such folder: it is judged as the same `cd` with the
+folder written out. The refusal names this reading by a name of
+its own (`script files at start`), which the refusal log keeps. It only adds: every place read
+before is still read. A `pushd` in front was refused already, since the reading of script files
+does not move for one. Four things stay judged where the shell runs them, each pinned in the
+suite as let through: a write typed in the call after the `cd`; a write whose whole place the
+text of the script says, which lands in the folder moved to when that folder is known; a script
+file that moved itself to a folder written out in full, which is there either way; and a script
+file named by a relative path, where the `cd` decides which file is run. That is how a suite runs from
+a builder's worktree (`cd <worktree> && bash payload/hooks/test-x.sh`), and it is also the same
+file and text as a run by its full path, so a refusal can still be stepped around by moving to
+the script's folder and naming it relatively: a gate that reads one call cannot tell the two
+calls are one. `hooks/test-payload-write-gate-folder-change.sh` holds the cases, on stand in
+files.
+
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
 folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
 payload`, typed outside every checkout, was judged where the session was and went through with no
@@ -13230,9 +13260,18 @@ nothing more, prints nothing and refuses nothing: a notice read that fails there
 report above and the merge goes on. Only that one read failing for good can stop a merge there.
 
 A skill's Python tests (`test_*.py` or `*_test.py`, unittest classes or plain `test_*` functions)
-need no wrapper: `payload/hooks/test-skill-python-tests.sh` runs every one under `payload/skills`
-through `hooks/lib/skill-python-tests.py`, found from disk. To run one skill's alone:
-`python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`. Beside it,
+need no wrapper of their own. They run in pieces, the suites
+`payload/hooks/test-skill-python-tests-<piece>.sh`, through `hooks/lib/skill-python-tests.py` and
+`hooks/lib/skill-python-tests-harness.sh`, and
+`hooks/lib/skill-python-tests-pieces.tsv` deals each test file to one piece by its measured cost
+(#5435). Run as one suite they cost more than half the wall limit at a load near 100, which the cost
+ceiling refuses. `payload/hooks/test-skill-python-tests.sh` proves the runner can fail and fails when
+a test file on disk is in no piece or in two, when a piece has no suite, when a piece's suite is
+not sent for a skill whose folder one of its test files names, and when one piece's
+recorded seconds add up past a third of the cost ceiling, naming the file to move and the piece to
+take it. So a new test file is refused until its line is added, with the seconds it took. To run
+one skill's alone: `python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`, or one
+file by its path. Beside it,
 `test-skill-integrity.sh` fails on a relative link in a skill's markdown that reaches no file and on
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
 can report success when it failed (claude-config#676, #677). That includes a long running process
