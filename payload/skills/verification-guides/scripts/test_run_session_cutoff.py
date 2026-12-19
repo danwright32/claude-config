@@ -109,6 +109,17 @@ class MonitorThatSawStarted(MonitorThatSaysClean):
         return [({"pid": p.pid, "name": "a stand in", "seen": self.seen}, "run") for p in self.started]
 
 
+class MonitorThatSeesOneMoreLater(MonitorThatSawStarted):
+    """Lists only the first of `started` when first asked and all of them from then on: the rest
+    started while the stop was ending the first."""
+
+    listed = 0
+
+    def still_running(self):
+        self.listed += 1
+        return super().still_running()[:1 if self.listed == 1 else None]
+
+
 class MonitorHoldingAStream(run_session.egress.Monitor):
     """The real egress monitor, holding as its report stream a process the test started. Asked for
     its verdict, it would call the run clean."""
@@ -409,11 +420,22 @@ class CutOffTests(RunFixture):
         longest = (100  # the project's stop command
                    + 100 + run_session.KILLED_WAIT_S  # serve, asked to end and then killed
                    + 100 + 100  # serve's group, asked and then killed
-                   + 100 + run_session.COLLECT_S  # what the run started outside its groups, asked and then killed
+                   # what the run started outside its groups: asked, then each list of it killed
+                   + 100 + run_session.COLLECT_S * run_session.LIST_TURNS
                    + run_session.COLLECT_S  # serve, collected last
                    + run_session.egress.finish_budget_s(30))  # the monitor settling
         self.assertGreaterEqual(run_session.stop_longest_s(timeouts), longest)
         self.assertGreater(run_session.stop_longest_s(timeouts), run_session.stop_wait_s(timeouts))
+
+    def test_a_stop_waits_for_a_supervisor_as_long_as_a_stop_that_has_to_kill_a_helper_can_take(self):
+        # A helper that ignores being asked takes stop_s more of a stop that is working. `stop` says
+        # supervisor-hung once its wait is over, so the wait covers that stop.
+        timeouts = {"stop_s": 100, "egress_s": 30}
+        working = (100  # the project's stop command
+                   + 100  # serve and its group, which end when asked
+                   + 100 + run_session.COLLECT_S * run_session.LIST_TURNS  # the helper: asked, then killed
+                   + run_session.egress.finish_budget_s(30))  # the monitor settling
+        self.assertGreaterEqual(run_session.stop_wait_s(timeouts), working)
 
     def test_a_supervisor_whose_stop_finishes_in_time_is_not_cut_off(self):
         rdir = self.a_run_on_disk()
@@ -1779,6 +1801,48 @@ class CutOffTests(RunFixture):
                                 " anything, so what serve started last could be tied to nothing")
         self.assertEqual((monitor.asked, rec["egress"]["verdict"]), (1, "clean"), rec["egress"])
         self.assertIsNone(self.stop_from_another_process(rdir)[1])
+
+    def test_a_process_started_while_the_stop_was_ending_the_others_is_ended_and_named_too(self):
+        first, later = self.child(), self.child()
+        rdir = self.a_run_on_disk()
+        monitor = MonitorThatSeesOneMoreLater(first, later)
+        rec = run_session.do_stop(rdir, "stop", monitor=monitor)
+        self.assertEqual((first.poll(), later.poll()), (-signal.SIGKILL, -signal.SIGKILL),
+                         "a process first listed after the stop's first list outlived the stop")
+        self.assertEqual([e["pid"] for e in rec["also_ended"]], [first.pid, later.pid], rec)
+        self.assertEqual((rec["left_running"], rec["left_running_unread"]), ([], None), rec)
+        # The last thing the stop did was a list with nothing new in it.
+        self.assertEqual(monitor.listed, 3)
+        self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"])
+
+    def test_a_run_that_starts_a_new_process_at_every_list_ends_the_stop_unlisted_and_never_clean(self):
+        started = []
+
+        class MonitorThatAlwaysSeesANewOne(MonitorThatSawStarted):
+            def still_running(inner):
+                started.append(self.child())
+                inner.started, inner.seen = tuple(started), time.time()
+                return super().still_running()
+
+        rdir = self.a_run_on_disk()
+        rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatAlwaysSeesANewOne())
+        # One list for each turn of ending, and the one after them that still found a new process.
+        self.assertEqual(len(started), run_session.LIST_TURNS + 1)
+        self.assertEqual([p.wait(timeout=IN_PROCESS_LIMIT_S) for p in started], [-signal.SIGKILL] * len(started))
+        self.assertIsNone(rec["left_running"], "a list that never came to an end was recorded as a whole one")
+        self.assertIn("a stand in (process %d)" % started[-1].pid, rec["left_running_unread"])
+        self.assertEqual([e["pid"] for e in rec["also_ended"]], [p.pid for p in started[:-1]], rec)
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+        self.assertIn("a stand in (process %d)" % started[-1].pid, rec["egress"]["why"])
+
+    def test_a_cut_off_ends_what_was_started_while_it_was_killing_the_others_too(self):
+        first, later = self.child(), self.child()
+        rdir = self.a_run_on_disk()
+        rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished",
+                                  monitor=MonitorThatSeesOneMoreLater(first, later))
+        self.assertEqual((first.poll(), later.poll()), (-signal.SIGKILL, -signal.SIGKILL))
+        self.assertEqual([e["pid"] for e in rec["also_ended"]], [first.pid, later.pid], rec)
+        self.assertEqual((rec["left_running"], rec["left_running_unread"]), ([], None), rec)
 
     def test_a_process_the_run_started_that_could_not_be_ended_is_named_and_the_run_never_reads_clean(self):
         left = self.child()

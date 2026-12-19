@@ -69,8 +69,9 @@ serve, setup or a drive call starts in a session of its own, as a build daemon i
 a supervisor leads, so ending the groups does not reach it. The monitor's reader of the process
 table sees each process as it appears and ties it to the run by the parent it had then
 (egress.Kernel.still_running). A stop, once serve's group is dealt with, asks each one still there
-to end, kills what has not gone stop_s later, and records what it ended (`also_ended`) and what
-was still there after the kill (`left_running`, each with why). A cut off kills them without
+to end, kills what has not gone stop_s later, lists again and kills what is new in the list until
+a list holds nothing new (LIST_TURNS times at most), and records what it ended (`also_ended`) and
+what was still there after the kill (`left_running`, each with why). A cut off kills them without
 asking. A run that left one running, or whose list could not be made (`left_running` null, and
 `left_running_unread` saying why), never records the monitor's "clean", and `stop` exits 8 as
 `left-running` for the first. Such a process is nobody's child here, so no handle pins its number:
@@ -195,8 +196,6 @@ Exit codes are verification.py's: 0 ok, 2 usage, 3 not found, 4 refused, 5 busy,
 
 import argparse
 import contextlib
-import ctypes
-import ctypes.util
 import errno
 import fcntl
 import hashlib
@@ -208,7 +207,6 @@ import select
 import shutil
 import signal
 import stat
-import struct
 import subprocess
 import sys
 import threading
@@ -304,6 +302,10 @@ NOT_WATCHED = ("this stop had no monitor to ask: the list of what a run started 
 # receipt folder, so that a cut off which follows a stop records what the stop ended with its own.
 ALSO_ENDED = {}
 LEFT_NAMED = 20  # how many processes left running a reason or a refusal names
+# How many times a stop lists what the run started and ends what is new in the list. A process
+# started while the stop was ending the others is in no earlier list, so the stop lists again, and
+# a run that starts one at every list cannot keep the stop for ever.
+LIST_TURNS = 3
 
 
 class StopRequested(BaseException):
@@ -596,22 +598,23 @@ def wait_for_supervisor(rdir, timeout_s):
 
 def stop_wait_s(timeouts):
     """How long `stop` and `start` wait for a supervisor's stop: the project's stop command and
-    serve's group, each up to stop_s, plus settling egress (the end canary and the report stream),
-    with room besides. It is not the longest a working stop can take: one that has to kill serve
-    and then its group takes longer (see stop_longest_s). `stop` then says supervisor-hung while
-    the supervisor goes on and finishes, a gap older than the cut off and not closed by it."""
-    return (timeouts["stop_s"] * 2 + 30
+    serve's group, each up to stop_s, what the run started outside its groups, asked (stop_s) and
+    then each list of it killed (COLLECT_S a turn, see end_started), plus settling egress (the end
+    canary and the report stream), with room besides. It is not the longest a working stop can
+    take: one that has to kill serve and then its group takes longer (see stop_longest_s). `stop`
+    then says supervisor-hung while the supervisor goes on and finishes, a gap older than the cut
+    off and not closed by it."""
+    return (timeouts["stop_s"] * 3 + COLLECT_S * LIST_TURNS + 30
             + egress.finish_budget_s(timeouts.get("egress_s", v.TIMEOUT_DEFAULTS["egress_s"])))
 
 
 def stop_longest_s(timeouts):
     """The longest a stop that is still getting somewhere can take, every wait in it at its limit:
     stop_wait_s, and the things that leaves out, a serve that has to be killed and then waited
-    for (KILLED_WAIT_S), its group, asked and then killed (stop_s each), what the run started
-    outside its groups, asked (stop_s) and then killed (COLLECT_S), and collecting serve at the end
-    (COLLECT_S). A stop still going after this is hung, not slow, which is what cutting a run off
-    is for."""
-    return stop_wait_s(timeouts) + timeouts["stop_s"] * 3 + KILLED_WAIT_S + COLLECT_S * 2
+    for (KILLED_WAIT_S), its group, asked and then killed (stop_s each), and collecting serve at
+    the end (COLLECT_S). A stop still going after this is hung, not slow, which is what cutting a
+    run off is for."""
+    return stop_wait_s(timeouts) + timeouts["stop_s"] * 2 + KILLED_WAIT_S + COLLECT_S
 
 
 def record_stop_reason(rdir, reason):
@@ -860,20 +863,9 @@ def signal_group(pgid, sig):
 def process_started(pid):
     """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
     process has that pid. A pid with its start time names one process for good: the system hands
-    a freed number to a new process with a later start time. Raises OSError when it cannot be read."""
-    if sys.platform != "darwin":
-        raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS")
-    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-    mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
-    info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
-    size = ctypes.c_size_t(len(info))
-    if libc.sysctl(mib, 4, info, ctypes.byref(size), None, 0) != 0:
-        e = ctypes.get_errno()
-        raise OSError(e, os.strerror(e))
-    if size.value == 0:
-        return None
-    sec, usec = struct.unpack_from("qi", info.raw, 0)  # kp_proc.p_starttime, a struct timeval, is first
-    return "%d.%06d" % (sec, usec)
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read.
+    The monitor's reader of the process table knows serve by the same reading (egress.py)."""
+    return egress.process_started(pid)
 
 
 # A NUMBER IS SIGNALLED ONLY WHILE SOMETHING THIS PROCESS HOLDS PINS IT TO ITS OWN CHILD (the second
@@ -1133,41 +1125,63 @@ def end_started(rdir, monitor, grace_s, kill_only=False):
     """End every process the run started outside its process groups that is still running.
 
     Each is asked to end (SIGTERM) and given grace_s, then killed and given COLLECT_S; with
-    kill_only it is killed at once. Returns (ended, left, unread): `ended`, an entry for each
-    process a stop of this run signalled and saw gone, this one's and any earlier one's in this
-    process; `left`, an entry with its reason for each still running at the end, or None when
-    what the run started could not be listed or could not be read once it was signalled; and
-    `unread`, the reason for a None. Never raises."""
+    kill_only it is killed at once. A process started while that went on is in no list made
+    before it, so the list is made again after each kill, and what is new in it is killed at once,
+    until a list holds nothing new. That is done LIST_TURNS times and no more: a run still
+    starting processes at the list after the last turn has the new ones killed without waiting
+    for them, and the answer is that no whole list could be made.
+
+    Returns (ended, left, unread): `ended`, an entry for each process a stop of this run
+    signalled and saw gone, this one's and any earlier one's in this process; `left`, an entry
+    with its reason for each still running at the end, or None when what the run started could
+    not be listed, could not be read once it was signalled, or was still growing; and `unread`,
+    the reason for a None, which names what was known to be still running. Never raises."""
     if rdir not in ALSO_ENDED:
         ALSO_ENDED[rdir] = []
-    ended = ALSO_ENDED[rdir]
-    pinned, entries, left, unread = pin_started(monitor)
-    if pinned is None:
-        return ended, None, unread
-    if not pinned:
-        return ended, left, None
-    sent, killed = set(), set()
-    try:
-        there = still_there(pinned)
-        if not kill_only:
-            sent.update(pid for pid in there if signal_started(pid, pinned[pid], signal.SIGTERM))
-            there = wait_ended(pinned, there, grace_s)
-        killed.update(pid for pid in there if signal_started(pid, pinned[pid], signal.SIGKILL))
-        there = wait_ended(pinned, there, COLLECT_S)
-    except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
-        for pid, started in pinned.items():
-            signal_started(pid, started, signal.SIGKILL)
-        return ended, None, ("which of the processes the run started (%s) were still running could not be read, so"
-                             " each was killed unread: %s%s"
-                             % (named(list(entries.values())),
-                                "" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e))
-    for pid, entry in entries.items():
-        if pid in there:
-            left.append(dict(entry, why="it was killed and had not gone %ss later" % COLLECT_S if pid in killed else
-                             "the kill could not be sent to it, and it had not gone %ss later" % COLLECT_S))
-        elif pid in sent | killed and entry not in ended:
-            ended.append(entry)
-    return ended, left, None
+    ended, left, dealt = ALSO_ENDED[rdir], [], set()
+
+    def unlisted(why):
+        return ended, None, why + ("; still running by then: %s" % named(left) if left else "")
+
+    for turn in range(LIST_TURNS + 1):
+        pinned, entries, unread, why = pin_started(monitor)
+        if pinned is None:
+            return unlisted(why if turn == 0 else "what the run started could not be listed again once the stop had"
+                            " ended what it first listed: %s" % why)
+        left.extend(e for e in unread if e["pid"] not in [known["pid"] for known in left])
+        new = {pid: started for pid, started in pinned.items() if (pid, started) not in dealt}
+        dealt.update(new.items())
+        sent, killed = set(), set()
+        try:
+            there = still_there(new) if new else []
+            if not there:
+                return ended, left, None
+            if turn == LIST_TURNS:
+                for pid in there:
+                    signal_started(pid, new[pid], signal.SIGKILL)
+                return unlisted("the run was still starting processes while the stop ended them: after %d lists,"
+                                " each followed by a kill, the next still held new ones (%s), which were killed and"
+                                " not waited for, and nothing was listed after that"
+                                % (LIST_TURNS, named([entries[pid] for pid in there])))
+            if turn == 0 and not kill_only:
+                sent.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGTERM))
+                there = wait_ended(new, there, grace_s)
+            killed.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGKILL))
+            there = wait_ended(new, there, COLLECT_S)
+        except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
+            for pid, started in new.items():
+                signal_started(pid, started, signal.SIGKILL)
+            return unlisted("which of the processes the run started (%s) were still running could not be read, so"
+                            " each was killed unread: %s%s"
+                            % (named([entries[pid] for pid in new]),
+                               "" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e))
+        for pid in new:
+            if pid in there:
+                left.append(dict(entries[pid], why="it was killed and had not gone %ss later" % COLLECT_S
+                                 if pid in killed else
+                                 "the kill could not be sent to it, and it had not gone %ss later" % COLLECT_S))
+            elif pid in sent | killed and entries[pid] not in ended:
+                ended.append(entries[pid])
 
 
 def named(entries):

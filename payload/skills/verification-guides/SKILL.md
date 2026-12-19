@@ -144,7 +144,9 @@ said clean: nothing has checked that the app is gone or its port free, so look b
 A program that serve, setup or a drive call starts in a session of its own (a build daemon, a
 watcher) is in none of those process groups. The monitor ties each process to the run by the
 parent it had when it first appeared, and when the run ends the supervisor ends each one still
-running: asked to end, then killed `timeouts.stop_s` later (a cut off kills at once). The receipt
+running: asked to end, then killed `timeouts.stop_s` later (a cut off kills at once). It lists
+again after each kill and kills what is new, since a process can start another while it is
+being ended; a run still starting processes after three such turns gets no whole list. The receipt
 names each one ended that way in `also_ended` (`pid`, `process`, and `whose`: `run` or `setup`) and
 each one still running after the kill in `left_running`, with `why`. `stop` exits 8 with
 `left-running` when that list is not empty: look at each process by its number before ending

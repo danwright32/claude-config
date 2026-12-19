@@ -283,6 +283,7 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -1453,6 +1454,25 @@ def own_address(ip):
         return False
 
 
+def process_started(pid):
+    """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
+    process has that pid. A pid with its start time names one process for good: the system hands
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read."""
+    if sys.platform != "darwin":
+        raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS")
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
+    info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
+    size = ctypes.c_size_t(len(info))
+    if libc.sysctl(mib, 4, info, ctypes.byref(size), None, 0) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
+    if size.value == 0:
+        return None
+    sec, usec = struct.unpack_from("qi", info.raw, 0)  # kp_proc.p_starttime, a struct timeval, is first
+    return "%d.%06d" % (sec, usec)
+
+
 class ProcessTable:
     """This Mac's process table, read through libproc, which answers for every user's processes
     without root, and whether a process is under a sandbox."""
@@ -1491,6 +1511,10 @@ class ProcessTable:
             return None
         return short.parent, short.group, short.name.decode(errors="replace")
 
+    def started(self, pid):
+        """When the process `pid` started (process_started), or None when no process has it."""
+        return process_started(pid)
+
     def unboxed(self, pid):
         """True only for a process that is alive and under no sandbox. Measured: 0 for a process under
         none, 1 for one under any of the monitor's profiles, a child left behind in a session of
@@ -1513,6 +1537,10 @@ class Processes:
         # list would be recorded last and mark what started in between as gone.
         self.looking = threading.Lock()
         self.recs = {}  # pid -> the records of the processes seen under it, newest last
+        # The pids whose records each say when their process started (look, with `pin`). One
+        # process can be recorded twice, and a number comes round to another process: the start
+        # time says which record is of which.
+        self.pinned = set()
         self.live = set()
         self.count = 0
         self.failure = None
@@ -1554,23 +1582,40 @@ class Processes:
         if self.count >= PROCESSES_KEPT:
             raise OSError("more than %d processes started during the run" % PROCESSES_KEPT)
         rec = {"pid": pid, "parent": info[0], "group": info[1], "name": info[2], "seen": at, "gone": None, "pre": pre}
+        if pid in self.pinned:
+            rec["started"] = self.table.started(pid)
         self.recs.setdefault(pid, []).append(rec)
         self.live.add(pid)
         self.count += 1
         return rec
 
-    def look(self, pid):
+    def look(self, pid, pin=False):
         """Look at one pid now, between two looks at the whole table: a process not seen yet is
-        recorded, and one that has gone is marked gone."""
+        recorded, and one that has gone is marked gone. With `pin`, the record of the process
+        there now and every later record under this pid says when its process started, and that
+        time for the process there now is returned: None when no process is there."""
         try:
             with self.lock:
+                if pin:
+                    self.pinned.add(pid)
                 alive = self.table.info(pid) is not None
                 if alive and pid not in self.live:
                     self._note(pid, self.clock())
                 elif not alive and pid in self.live:
                     self._gone(pid, self.clock())
+                if pin and pid in self.live:
+                    rec = self.recs[pid][-1]
+                    if "started" not in rec:
+                        rec["started"] = self.table.started(pid)
+                    return rec["started"]
         except Exception as e:
             self._failed(e)
+        return None
+
+    def of(self, pid, started):
+        """Every record under `pid` of the process that started at `started`."""
+        with self.lock:
+            return [rec for rec in self.recs.get(pid, ()) if rec.get("started") == started]
 
     def at(self, pid, when):
         """The record of the process that held `pid` at `when`, or None when no process seen under
@@ -1655,8 +1700,8 @@ class Kernel:
         self.lock = threading.Lock()  # the ledger is read, and `said` written, by the reader and by the monitor
         self.harness = set()  # the pids of drive calls' harnesses, read from the ledger (see _roots)
         # What says which process a number named, for a tie something is ended by (_kind, `sure`):
-        # when each harness wrote its pid, and the record of serve taken when serve was told.
-        self.harness_at, self.serve_rec = {}, None
+        # when each harness wrote its pid, and when serve started, read when the reader was told of it.
+        self.harness_at, self.serve_began = {}, None
         # The pids of the monitor's own short programs, each with when it said so: a canary, and a
         # drive call's test connection. Such a program is often gone before the process table is
         # looked at, so its line is known by the pid it wrote down and by when.
@@ -1781,8 +1826,7 @@ class Kernel:
     def serve(self, pid):
         self.serve_pid = pid
         if self.procs is not None:
-            self.procs.look(pid)
-            self.serve_rec = self.procs.at(pid, self.clock())
+            self.serve_began = self.procs.look(pid, pin=True)
 
     def setup(self, pid):
         """Setup's own process. The supervisor starts it as it starts a canary, so until it is told
@@ -2016,22 +2060,26 @@ class Kernel:
 
     def _is_serve(self, rec, sure):
         """Whether a record is serve's own. By its number, which is serve's for as long as the
-        supervisor has not collected serve; `sure` takes only the record serve had when the
-        reader was told of it, since after that the number can be another process's."""
+        supervisor has not collected serve; `sure` takes only a record of the process that
+        started when serve did, since once serve is collected the number can be another
+        process's. Serve is not known by the one record it had when the reader was told of it:
+        a look at the whole table that crossed that moment marks serve gone, and the next look
+        records it again."""
         if rec["pre"] or rec["pid"] != self.serve_pid:
             return False
-        return rec is self.serve_rec if sure else True
+        return not sure or (self.serve_began is not None and rec.get("started") == self.serve_began)
 
     def _in_serves_group(self, rec, sure):
         """Whether a record's process group is serve's. `sure` takes it only for a process first
-        seen while serve's own record was still there: a group seen later under the same number
-        can be one another process leads."""
+        seen while a record of serve itself was still there: a group seen later under the same
+        number can be one another process leads."""
         if self.serve_pid is None or rec["group"] != self.serve_pid:
             return False
         if not sure:
             return True
-        leader = self.serve_rec
-        return leader is not None and (leader["gone"] is None or rec["seen"] <= leader["gone"] + TIE_EARLY_S)
+        serves = self.procs.of(self.serve_pid, self.serve_began) if self.serve_began is not None else []
+        return bool(serves) and (any(leader["gone"] is None for leader in serves)
+                                 or rec["seen"] <= max(leader["gone"] for leader in serves) + TIE_EARLY_S)
 
     def _is_harness(self, rec, sure):
         """Whether a record is a drive call's harness. By its number, which the harness wrote into
