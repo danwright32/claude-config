@@ -775,6 +775,89 @@ wait_final "$DATA_HEAD" || bad "#5410 the start that was handing over finished i
 check_eq "#5410 its one reviewer ran" "1" "$(calls)"
 check "#5410 and the head's review finished as a review" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
 
+# A start held up inside its hand over past the bound, which cannot be proved and so is not signaled,
+# has its hand over taken back by a check, which starts it again. Let go, its rename of the
+# reviewer's marker is refused: it launches no second reviewer, leaves the new start's marker as it
+# is, and leaves the review's input that the new start's reviewer reads.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG" "$ORDER_DATE_LOG"; : > "$PRR_TEST_HOLD"; : > "$ORDER_DATE_HOLD"; : > "$FAKE_CLAUDE_HOLD"
+PATH="$DATEBIN:$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
+first="$(sed -n 's/^starter=//p' "$DATA_PENDING")"; printf '%s' "$first" > "$ORDER_START"
+rm -f "$PRR_TEST_HOLD"
+hang_wait '[ -s "$ORDER_DATE_LOG" ]'
+sed -e "s/^started=.*/started=$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))/" -e 's/^starter_start=.*/starter_start=/' "$DATA_PENDING" > "$DATA_PENDING.t" && mv -f "$DATA_PENDING.t" "$DATA_PENDING"
+/bin/sleep 1.2
+AR_HANDOVER_HOLD_SECONDS=0 PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a hand over taken back from a start held up inside it holds the pull request" "2" "$rc"
+check "#5410 and the start is begun again" "START FAILED" "$err"
+hang_wait '[ "$(calls)" -ge 1 ] && [ -e "$DATA_PENDING" ] && ! grep -q "^phase=starting" "$DATA_PENDING" 2>/dev/null'
+second_marker="$(cat "$DATA_PENDING" 2>/dev/null)"
+rm -f "$ORDER_DATE_HOLD"
+hang_wait '[ "$(alive "$first")" = no ]'
+check_eq "#5410 the order was forced: the first start was let go and ended" "no" "$(alive "$first")"
+check_eq "#5410 the start whose hand over was taken back launches no second reviewer" "1" "$(calls)"
+check_eq "#5410 and leaves the new start's reviewer's marker as it was" "$second_marker" "$(cat "$DATA_PENDING" 2>/dev/null)"
+check_eq "#5410 and the review's input that reviewer reads" "yes" "$([ -e "${DATA_FINAL%.txt}.diff" ] && echo yes || echo no)"
+rm -f "$FAKE_CLAUDE_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the review begun again after a hand over was taken back finished"
+runners_done || bad "#5410 a runner was still going after the hand over was taken back"
+check_eq "#5410 one reviewer in all" "1" "$(calls)"
+check "#5410 and the head's review finished as a review, after the take back" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+
+# The guard's perl failing at the start's write of the reviewer's marker never ends in a record the
+# pull request gate lets through (the decision of 2026-12-18: fail closed). The stand in answers only
+# the guard's own perl and runs the real one for every other.
+PERLBIN="$WORKDIR/perlbin"; mkdir -p "$PERLBIN"
+export ORDER_PERL_FAIL="$WORKDIR/order-perl-fail"
+cat > "$PERLBIN/perl" <<'EOS'
+#!/usr/bin/env bash
+case "$*" in *handover.guard*)
+  if [ -e "$ORDER_PERL_FAIL" ]; then
+    case "$(cat "$ORDER_PERL_FAIL")" in
+      all) exit 127 ;;
+      put) [ "${3:-}" = put ] && exit 2 ;;
+    esac
+  fi ;;
+esac
+exec /usr/bin/perl "$@"
+EOS
+chmod +x "$PERLBIN/perl"
+# The lock not taken in 10 s: the start leaves its head starting, and the next check begins it again.
+reset_state; new_tx; printf 'put' > "$ORDER_PERL_FAIL"
+PATH="$PERLBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a start whose guard is not taken holds the pull request" "2" "$rc"
+hang_wait 'grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
+first="$(sed -n 's/^starter=//p' "$DATA_PENDING" 2>/dev/null)"
+hang_wait '[ "$(alive "$first")" = no ]'
+check_eq "#5410 and writes no record" "no" "$([ -e "$DATA_FINAL" ] && echo yes || echo no)"
+check "#5410 leaving its head starting" "phase=starting" "$(cat "$DATA_PENDING" 2>/dev/null)"
+check_eq "#5410 with no reviewer" "0" "$(calls)"
+rm -f "$ORDER_PERL_FAIL"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 the next opening still holds it" "2" "$rc"
+check "#5410 and begins it again" "START FAILED" "$err"
+wait_final "$DATA_HEAD" || bad "#5410 the start begun after a guard not taken finished its review"
+check_eq "#5410 one reviewer, after the guard not taken" "1" "$(calls)"
+check "#5410 and a review, after the guard not taken" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+# No perl: a start failure the gate holds, naming perl, and the same on every try until perl is found.
+reset_state; new_tx; printf 'all' > "$ORDER_PERL_FAIL"
+PATH="$PERLBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 a start with no perl holds the pull request" "2" "$rc"
+hang_wait '[ -s "$DATA_FINAL.startfail" ] && [ ! -e "$DATA_PENDING" ] && [ ! -e "$DATA_PENDING.handover" ]'
+check "#5410 and fails naming perl" "perl, which guards that hand over, was not found" "$(cat "$DATA_FINAL.startfail" 2>/dev/null)"
+check_eq "#5410 writing no record" "no" "$([ -e "$DATA_FINAL" ] && echo yes || echo no)"
+check_eq "#5410 and leaving no hand over file" "no" "$([ -e "$DATA_PENDING.handover" ] && echo yes || echo no)"
+PATH="$PERLBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 the next opening with no perl still holds it" "2" "$rc"
+check "#5410 saying START FAILED with perl as the reason" "START FAILED: the lessons review of" "$err"
+check "#5410 naming perl" "perl, which guards that hand over" "$err"
+hang_wait '[ ! -e "$DATA_PENDING" ]'
+check_eq "#5410 with no reviewer, with no perl" "0" "$(calls)"
+rm -f "$ORDER_PERL_FAIL"
+PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+wait_final "$DATA_HEAD" || bad "#5410 the start begun once perl was there again finished its review"
+check "#5410 once perl is found, a review" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
+
 # A dead start's marker left beside the head's record (the start wrote the record, then could not
 # take its marker down) is removed, by a check and by the nudge, never left for ever.
 reset_state; new_tx

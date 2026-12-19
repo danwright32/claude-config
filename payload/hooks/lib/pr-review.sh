@@ -1066,7 +1066,7 @@ narrow_start() {
   started="$(date +%s)"
   printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\nsince=%s\ndir=%s\n' \
     "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$since" "$top" | write_marker \
-    || { rm -f "$diff_file"; marker_unwritten; return 0; }
+    || { marker_unwritten "$?" && rm -f "$diff_file"; return 0; }
   touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
   # Started by a subshell that ends at once, so the reviewer is never this hook's child, and one that
   # fails fast cannot interrupt the line below (L1035, #1989).
@@ -1181,7 +1181,7 @@ do_start() {
       started="$(date +%s)"
       printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\ndir=%s\ngroups=%s\nrun=%s\n' \
         "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" "$groups_n" "$run_id" | write_marker \
-        || { rm -rf "$parts"; marker_unwritten; return 0; }
+        || { marker_unwritten "$?"; rm -rf "$parts"; return 0; }
       touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
       # Detached, as one reviewer is: the process that runs every group at once, waits for them,
       # and writes the branch's review from their answers. Never this hook's child (#1989).
@@ -1213,7 +1213,7 @@ do_start() {
   started="$(date +%s)"
   printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\ndir=%s\n' \
     "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" | write_marker \
-    || { rm -f "$diff_file"; marker_unwritten; return 0; }
+    || { marker_unwritten "$?" && rm -f "$diff_file"; return 0; }
   touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
   # Detached: no standard streams held, not waited for, and started by a subshell that ends at once,
   # so never this hook's child (L1035, #1989).
@@ -1257,14 +1257,12 @@ starter_gone() { ar_start_gone "$pending"; }
 stop_start() {   # $1 = the starter judged; signaled only while this check still holds the hand over
   local pid="$1"
   [ -n "$pid" ] && [ "$(meta_of "$pending" starter)" = "$pid" ] && ar_start_is_live "$pending" || return 1
-  ar_handover_held "$pending" || return 1
   # shellcheck disable=SC2046
-  kill -TERM $(ps -A -o pid=,ppid= 2>/dev/null | awk -v r="$pid" '
+  ar_handover_signal "$pending" $(ps -A -o pid=,ppid= 2>/dev/null | awk -v r="$pid" '
     { par[$1] = $2; ids[NR] = $1 }
     END { want[r] = 1; ch = 1
           while (ch) { ch = 0; for (i in ids) { x = ids[i]; if (!(x in want) && (par[x] in want)) { want[x] = 1; ch = 1 } } }
-          for (x in want) if (x != r) print x }') "$pid" 2>/dev/null
-  return 0
+          for (x in want) if (x != r) print x }') "$pid"
 }
 
 # A start whose process is gone, or that has outrun its deadline (stopped first), is taken down, so
@@ -1316,19 +1314,45 @@ take_down_dead_start() {   # $1 = now
 # start's marker or the reviewer's, never part of either. A start renames it only while it still holds
 # the hand over (ar_handover_put), so one whose hand over was taken back, or a part of it left running
 # after it was stopped, never writes it.
-write_marker() {   # stdin = the marker
+write_marker() {   # stdin = the marker; exit 1 when not written, or the guard's own exit (2, 127)
+  local rc=1
   cat > "$pending.w.$$" 2>/dev/null || { rm -f "$pending.w.$$" 2>/dev/null; return 1; }
   if [ "${prr_handing:-0}" = 1 ]; then
-    ar_handover_put "$pending" "$pending.w.$$" && return 0
+    ar_handover_put "$pending" "$pending.w.$$"; rc=$?
+    [ "$rc" = 0 ] && return 0
   else
     mv -f "$pending.w.$$" "$pending" 2>/dev/null && return 0
   fi
-  rm -f "$pending.w.$$" 2>/dev/null; return 1
+  rm -f "$pending.w.$$" 2>/dev/null; return "$rc"
 }
-# After write_marker failed: a start whose hand over was taken back is lost, and writes nothing.
-marker_unwritten() {
-  if [ "${prr_handing:-0}" = 1 ] && ! ar_handover_held "$pending"; then prr_lost=1; return 0; fi
+# After write_marker failed. 0 when this start still owns the review's input (its caller removes
+# it), 1 when it is lost: its hand over was taken back, so the input now belongs to the start begun
+# after it. A guard that failed never ends in a record the pull request gate lets through: a lock
+# not taken in 10 s leaves the head starting, for the next check to take down and start again, and
+# no perl ends as a start failure the gate holds, naming perl.
+marker_unwritten() {   # $1 = write_marker's exit
+  if [ "${prr_handing:-0}" = 1 ]; then
+    case "$1" in
+      127) start_needs_perl; return 0 ;;
+      2)
+        prr_lost=1
+        echo "The lessons review's start could not take the lock that guards its hand over to the reviewer within 10 s, so it started no reviewer and left this head starting; the next check starts it again."
+        return 0 ;;
+    esac
+    ar_handover_held "$pending" || { prr_lost=1; return 1; }
+  fi
   record could-not-run "Could not write $pending."; echo "The lessons review could not run: could not write its state."
+  return 0
+}
+# No perl: nothing can guard the hand over, so the start ends as a failed start, which every check
+# and the pull request gate hold and name. With no perl no process can take its hand over back, so
+# its own marker is removed by a plain removal.
+start_needs_perl() {
+  printf '%s\n' "The last start of this review could not hand its head to the reviewer: perl, which guards that hand over, was not found on its PATH, so nothing was reviewed. Every start fails the same way until perl can be found." > "$final.startfail.tmp" 2>/dev/null \
+    && mv -f "$final.startfail.tmp" "$final.startfail" 2>/dev/null
+  ar_handover_held "$pending" && rm -f "$pending" 2>/dev/null
+  touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
+  prr_lost=1
 }
 
 # Claims the start and hands it off, then waits for it for --within seconds. Sets start_said to

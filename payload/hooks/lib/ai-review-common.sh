@@ -915,8 +915,8 @@ ar__handover_stale() {   # $1 = a hand over file's text, $2 = now, $3 = seconds 
 # perl, because a shell has no lock the kernel takes back from a dead holder (lib/detached-start.sh
 # takes one the same way). The hand over file is compared without its trailing newlines, as $( )
 # reads it. Exit 0 when it acted, 1 when the file was not the one named, 2 when the guard could not
-# be taken in 10 s.
-ar__handover_guarded() {   # $1 = take|give|put|drop, $2 = marker, then: take mine judged; give held; put held from to; drop held file
+# be taken in 10 s, and 127 when there is no perl.
+ar__handover_guarded() {   # $1 = take|give|put|drop|signal, $2 = marker, then: take mine judged; give held; put held from to; drop held file; signal held pid...
   perl -e '
     use Fcntl qw(:flock O_RDWR O_CREAT);
     my ($op, $m, @a) = @ARGV;
@@ -938,6 +938,7 @@ ar__handover_guarded() {   # $1 = take|give|put|drop, $2 = marker, then: take mi
     exit(unlink($lock) ? 0 : 1) if $op eq "give";
     exit(rename($a[1], $a[2]) ? 0 : 1) if $op eq "put";
     exit((unlink($a[1]) || !-e $a[1]) ? 0 : 1) if $op eq "drop";
+    if ($op eq "signal") { shift @a; kill("TERM", grep { /^[0-9]+$/ } @a); exit 0; }
     exit 2;
   ' "$@" 2>/dev/null
 }
@@ -953,8 +954,13 @@ ar_handover_take() {   # $1 = pending marker -> 0 when this process now holds it
   fi
   rm -f "$mine" 2>/dev/null; return 1
 }
+# With no perl at all no process can take a hand over back (a take back needs it too), so a holder
+# then gives back, or takes its marker down, by a look and a removal (the 127 arms below).
 ar_handover_give() {   # $1 = pending marker; gives back only the hand over this process holds
-  [ -n "$AR_HANDOVER_HELD" ] && ar__handover_guarded give "$1" "$AR_HANDOVER_HELD"
+  if [ -n "$AR_HANDOVER_HELD" ]; then
+    ar__handover_guarded give "$1" "$AR_HANDOVER_HELD"
+    [ $? = 127 ] && ar_handover_held "$1" && rm -f "$1.handover" 2>/dev/null
+  fi
   AR_HANDOVER_HELD=""
   return 0
 }
@@ -962,7 +968,18 @@ ar_handover_put() {   # $1 = pending marker, $2 = a file renamed onto it only wh
   [ -n "$AR_HANDOVER_HELD" ] && ar__handover_guarded put "$1" "$AR_HANDOVER_HELD" "$2" "$1"
 }
 ar_handover_drop() {   # $1 = pending marker, removed only while the hand over is held
-  [ -n "$AR_HANDOVER_HELD" ] && ar__handover_guarded drop "$1" "$AR_HANDOVER_HELD" "$1"
+  [ -n "$AR_HANDOVER_HELD" ] || return 1
+  ar__handover_guarded drop "$1" "$AR_HANDOVER_HELD" "$1"
+  case $? in
+    0) return 0 ;;
+    127) ar_handover_held "$1" && rm -f "$1" 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+# Signals the processes named, in the same step as the look that this process still holds the hand
+# over, so no take back can come between the look and the signal. 1 when it no longer holds it.
+ar_handover_signal() {   # $1 = pending marker, then the process ids
+  [ -n "$AR_HANDOVER_HELD" ] && ar__handover_guarded signal "$1" "$AR_HANDOVER_HELD" "${@:2}"
 }
 ar_handover_held() {   # $1 = pending marker: 0 while this process still holds its hand over
   [ -n "$AR_HANDOVER_HELD" ] && [ "$(cat "$1.handover" 2>/dev/null)" = "$AR_HANDOVER_HELD" ]
@@ -1005,15 +1022,18 @@ ar_start_is_live() {   # $1 = pending marker
 # check and the pull request gate name, and which stays until a start ends as a start should.
 ar_take_down_start() {   # $1 = pending marker, $2 = why, as a sentence
   local final="${1%.pending}"
+  # Only while the hand over is still this process's: one taken back from it meanwhile belongs to
+  # whoever took it, and so do the marker and the start's files. The dead start's files are gathered
+  # and cleared before its marker goes, so a check that finds no marker never has a new start's files
+  # cleared under it.
+  ar_handover_held "$1" || return 1
   {
     printf '%s\n' "$2"
     if [ -s "$final.startsaid.part" ]; then printf '\nWhat it said:\n'; cat "$final.startsaid.part"; fi
     if [ -s "$final.startlog" ]; then printf '\nIts error output:\n'; tail -n 40 "$final.startlog"; fi
   } > "$final.startfail.tmp" 2>/dev/null
-  # Only while the hand over is still this process's: one taken back from it meanwhile belongs to
-  # whoever took it, and so does the marker.
-  if ! ar_handover_drop "$1"; then rm -f "$final.startfail.tmp" 2>/dev/null; return 1; fi
   mv -f "$final.startfail.tmp" "$final.startfail" 2>/dev/null
   rm -f "$final.startsaid.part" "$final.startlog" "$final.startfail.tmp" 2>/dev/null
+  ar_handover_drop "$1" || return 1
   touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
 }
