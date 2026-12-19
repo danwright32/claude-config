@@ -608,8 +608,8 @@ NAMES
 # THE SIZE OF EACH CANDIDATE a review over its cap may leave out (claude-config#5410): exactly what
 # one `git diff -- :(literal)<path>` of that file alone prints, at no context for a generated file
 # and twenty lines otherwise, which is what decides the files put back. Measured from one git diff
-# per context plus one `--raw` listing, never one git per file: a branch of 2000 data files spent
-# most of its 35 s start on 2000 git processes. Each pass is cut back into files at the header git
+# per context plus one `--raw` listing, never one git per file, which is the cost on a branch of many
+# data files. Each pass is cut back into files at the header git
 # starts every file with, in the order --raw lists them; a file whose type changes (a file made a
 # symlink) is printed as a delete and an add, two headers. Where that cut cannot be trusted, every
 # size is measured one file at a time instead: a git that failed; a path the pass printed that is

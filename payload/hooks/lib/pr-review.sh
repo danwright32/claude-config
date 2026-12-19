@@ -366,8 +366,8 @@ file_list() {   # $1 = marks file
 }
 
 # "<bytes><TAB><path><TAB><kind><TAB><why>" rows -> the file list's mark for each, saying it is
-# not shown. One awk for every row, never one per row: a branch of 2000 data files marks them all
-# up to three times (#5410). Sizes are said as ar_size_text says them.
+# not shown. One awk for every row, never one per row: a start marks every file left out up to
+# three times, and a branch of many data files leaves out thousands. Sizes are said as ar_size_text says them.
 left_out_marks() {   # $1 = rows
   awk -F '\t' "$AR_AWK_SIZE"'
     $2 == "" { next }
