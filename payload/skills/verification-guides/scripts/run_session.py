@@ -1607,7 +1607,8 @@ def run_setup(rdir, rec, doc, monitor, asked):
             left = ("what was left of its process group (%s) %s" % (child.pid, "could not be read once it was killed: %s"
                     % unread if unread else "had not gone %ss after it was killed" % COLLECT_S))
             why = left if why is None else why + "; " + left
-    code = collect(child, COLLECT_S)
+    collect(child, COLLECT_S)
+    code = child.returncode  # collect sets it once the exit is known, and leaves it None when it is not
     if why is None and code != 0:
         why = "it exited with %s" % code if code is not None else "how it ended could not be read"
     update_receipt(rdir, setup_exit=code, setup_left=left_running)
