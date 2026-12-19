@@ -7447,8 +7447,8 @@ the background, does this, in order:
    suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
    PR 5417's head adds the 2 drafts suites that run its changed suite through
    `test-slack-drafts-*.sh`, `test-slack-drafts-comment-start.sh` among them, where CI failed. Every
-   suite reading what the branch changes, the rule first built, chose 174 suites for PR 5453 and
-   took 56 minutes against 5 for the 69 listed. As a guard, the suites are costed first by the
+   suite reading what the branch changes, the rule first built, chose 174 suites for PR 5453 and,
+   measured the same day, took 56 minutes against 5 for the 69 listed. As a guard, the suites are costed first by the
    seconds the runner's deal records each took on this Mac, one after another, and a cost past
    three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once with the cost,
    the files that chose most of them, and the `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit,

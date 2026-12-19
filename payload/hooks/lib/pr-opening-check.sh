@@ -28,10 +28,10 @@
 #        every suite the head's own push gate selects (payload/hooks/scanners-before-push.sh asked
 #          for its listing), the ones it runs only when a push changes a suite included, since
 #          nothing here has that gate's minute to fit in, and the ones it lists AT-OPENING, too
-#          slow for every push and run here alone (claude-config#5161), and with them what the
-#          merge of main adds (WHAT THE MERGE OF MAIN BRINGS, claude-config#5422). The head's own runner (payload/hooks/run-all-tests.sh) is dealt
-#          those suites and judges each as CI does. Suites whose measured cost is past what one
-#          run takes on are refused at once by name, with the deadline that would fit (THE CEILING);
+#          slow for every push and run here alone (claude-config#5161), and the suites the merge of
+#          main adds (WHAT THE MERGE OF MAIN BRINGS). The head's own runner
+#          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does, unless
+#          their cost is past what a run takes on (THE CEILING);
 #        the floor (.claude/scanners-floor.txt) against that listing, by the head's gate's own
 #          comparison, asked for in the same call: a floor that differs, or that the gate could
 #          not judge, fails with each line named, unless the base's own gate says the same of
@@ -155,13 +155,9 @@ num_or(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; e
 DEADLINE="$(num_or "${PR_OPENING_CHECK_DEADLINE_SECONDS:-}" 1800)"
 BEAT="$(num_or "${PR_OPENING_CHECK_BEAT_SECONDS:-}" 30)"
 POLL="$(num_or "${PR_OPENING_CHECK_POLL_SECONDS:-}" 2)"
-# How many seconds of suites, as the runner measured each one alone, one second of a run gets
-# through on this Mac, and so the cost of suites a run takes on: SUITES_AT_ONCE times its deadline.
-# MEASURED 2026-12-19 on the 18 core Mac, the runner at 4 suites at once: the 69 suites the gate
-# lists at PR 5453's head, recorded at 1200s one after another, took 315s (3.8 to 1) at a load
-# average of 16 to 36, and those with the 105 more that read its changes, recorded at 12212s, took
-# 3376s (3.6 to 1) at 16 to 150, another full run starting partway. Taken at 3 so a busy Mac still
-# fits; the premise to measure again when the runner's budget here changes (L316).
+# The seconds of suites, as the runner records each one's time, that one second of a run gets
+# through here, taken below what was measured so a busy Mac still fits. A run takes on suites
+# costing SUITES_AT_ONCE times its deadline. Measure it again when the runner's budget changes.
 SUITES_AT_ONCE=3
 SUITE_CEILING="$(num_or "${PR_OPENING_CHECK_SUITE_SECONDS:-}" $(( DEADLINE * SUITES_AT_ONCE )))"
 RECORD_KEEP_DAYS=14
@@ -887,22 +883,19 @@ runner_deal_from(){   # $1 = a file of suite paths, $2 = where the deal goes, be
     END { if (got != want) exit 3 }' "$1" "$2.all" > "$2"
 }
 # WHAT THE MERGE OF MAIN BRINGS (claude-config#5422). The push gate lists the suites that scan the
-# whole tree; the suites that read what the branch changes are its builder's to run before handing
-# back. What neither runs is what bringing main in adds: PR 5453's library change met rows main had
-# added to test-merge-target-commands.sh after the branch was cut, and failed only in CI. So two
-# picks are added to the suites the gate lists, each by lib/touched-suites.sh's rule (a suite names
-# a file), the rule the merge helper and claude-sync's receive read:
+# whole tree, and the suites that read what the branch changes are its builder's to run. What
+# neither runs is what bringing main in adds, so two picks join the listed suites, each by
+# lib/touched-suites.sh's rule (a suite names a file):
 #   - every suite MAIN changed between the base the branch held before its newest merge of main and
 #     the base it holds now, that names a file the branch changes. Where main was never merged in,
 #     the branch was cut from the base it holds and main brought nothing.
-#   - every suite that names a SUITE the branch changes, a suite being what the head's runner deals,
-#     as test-slack-drafts-comment-start.sh runs each drafts suite by name (PR 5417).
+#   - every suite that names a SUITE the branch changes, a suite being what the head's runner deals.
 # What the branch changes is read from where it left the base it now holds, so a file the merge
 # brought in from main is not the branch's.
 # Adds to $work/chosen and sets touched_n to how many it added; returns 1 with touched_why saying
 # what could not be read.
 touched_n=0; touched_why=""; k_listed=0
-# The head's deal: the suites the gate lists and those that read what the branch changes. A pick
+# The head's deal: the suites the gate lists and those the merge of main adds. A pick
 # that could not be read fails the check by name and leaves the listed suites to run, so every
 # failure comes back in one round. Returns 1 only when the runner could not deal.
 head_deal(){
@@ -913,13 +906,10 @@ head_deal(){
   k="$(grep -c . "$work/chosen" || true)"; k="${k:-0}"
   runner_deal_from "$work/chosen" "$work/deal"
 }
-# THE CEILING, a guard on the picks above: measured 2026-12-19, they add 9 suites recorded at 1778s
-# to PR 5453's head and 2 to PR 5417's, while every suite reading what PR 5453 changed came to 174
-# and 56 minutes. Should a pick grow that large, stopped at the deadline a run that was never going
-# to fit throws away every minute it ran and counts nothing. So the suites chosen are
-# costed before any starts, by the seconds the runner's own deal records each took when last
-# measured on this Mac, one after another, and a cost past SUITE_CEILING is refused at once, naming
-# it and the deadline that would fit, never cut down to what fits.
+# THE CEILING. A run stopped at its deadline counts nothing, so suites that cannot fit are refused
+# before any starts rather than run until stopped. Their cost is the sum of the seconds the
+# runner's own deal records for each, and a cost past SUITE_CEILING is refused naming it and the
+# deadline that would fit, never cut down to what fits.
 ceiling_said=""
 over_ceiling(){
   local cost need top
@@ -1006,10 +996,10 @@ touched_add(){   # $1 = the clone, $2 = the runner's listing
     && cp "$d/suites" "$d/runs/paths" 2>/dev/null || { touched_why="the suites the branch changes could not be read"; return 1; }
   : > "$d/runs/deleted"
   pick_in "$1" "$d/runs" || return 1
-  # And those that reach a changed suite through a pattern of suite names, as the drafts suite's
-  # `for suite in "$DIR"/test-slack-drafts-*.sh` does, which no path names. A pattern must name
-  # something past `test-`: a bare test-*.sh is a suite reading every suite, which the push gate
-  # runs whenever a suite changes, and is written in many a fixture besides.
+  # And those that reach a changed suite through a pattern of suite names, such as test-foo-*.sh,
+  # which names no path. A pattern must name something past `test-`: a bare test-*.sh is a suite
+  # reading every suite, which the push gate runs whenever a suite changes, and is written in many
+  # a fixture besides.
   : > "$d/runs/pattern"
   if [ -s "$d/runs/changed" ]; then
     awk -F/ '{ print $NF }' "$d/runs/changed" > "$d/runs/names" \
