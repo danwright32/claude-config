@@ -4792,14 +4792,24 @@ mt__moves() {  # $1 = command
 # fails closed. A form's word counts anywhere in a piece, inside a quoted string too, and so does
 # a cd behind any other word of its piece, so this names every form the reading names that it can
 # see and more besides: `echo pushd` and `sudo cd` are named here and not there. A command named
-# by a variable is named unless its piece holds the word merge: such a merge is refused as a merge
-# through a variable before this is asked.
+# by a variable is looked for at the front of each piece, past the assignments in front of it, and
+# again at the front of what stands behind each `$(`, backquote, `&` and `)` of a piece, where a
+# substitution, a job left running or a case's arm runs it. An assignment whose value opens a
+# quote it does not close cannot be read to its end here, and neither can what command, builtin,
+# exec or coproc is handed, so any later word of such a piece that opens on a variable is taken
+# for the command. One is named unless its piece holds the words pr and merge: such a merge is
+# refused as a merge through a variable before this is asked.
 mt__moves_crude() {  # $1 = command
-  local seg word plain w n runner said shell="" may="" fn="" changes=0
-  local -a words=()
+  local seg word plain w n runner said named loose quotes cut inner nl=$'\n' dq='"' sq="'"
+  local shell="" may="" fn="" changes=0
+  local -a words=() raw=()
+  cut="$(ps__crude_cut "$1")"
+  inner=${cut//\$\(/$nl}; inner=${inner//\`/$nl}; inner=${inner//&/$nl}; inner=${inner//)/$nl}
+  [ "$inner" = "$cut" ] || cut="$cut$nl$inner"
   while IFS= read -r seg; do
     # Past blanks, what opens a group, the words that only open or continue a compound command,
-    # and a function's header.
+    # a function's header, and the assignments in front of a command.
+    loose=""
     while :; do
       seg="${seg#"${seg%%[![:space:]]*}"}"
       word="${seg%%[[:space:]]*}"
@@ -4808,6 +4818,11 @@ mt__moves_crude() {  # $1 = command
         if|then|else|elif|do|while|until|time) seg="${seg#"$word"}" ;;
         function) fn=1; seg="${seg#function}"; seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg#"${seg%%[[:space:]]*}"}" ;;
         [A-Za-z_]*'()'*) fn=1; seg="${seg#*'()'}" ;;
+        [A-Za-z_]*=*)
+          [[ "$word" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break
+          quotes="${word//[^$dq$sq]/}"
+          [ $(( ${#quotes} % 2 )) -eq 0 ] || loose=1
+          seg="${seg#"$word"}" ;;
         *) break ;;
       esac
     done
@@ -4836,16 +4851,26 @@ mt__moves_crude() {  # $1 = command
         trap) changes=1; [ -n "$may" ] || may="$said, a trap, which can change folder" ;;
       esac
     done
+    named=""
     case "$word" in
       */*) ;;
-      '$'*|'"$'*|'`'*|'"`'*)
-        case " $plain " in
-          *" merge "*) ;;
-          *) changes=1; [ -n "$may" ] || may="$word, a command named by a variable, which can change folder" ;;
-        esac ;;
+      '$'*|'"$'*|'`'*|'"`'*) named="$word" ;;
+      command|builtin|exec|coproc) loose=1 ;;
     esac
+    if [ -z "$named" ] && [ -n "$loose" ]; then
+      read -r -a raw <<< "$seg"
+      for w in ${raw[@]+"${raw[@]}"}; do
+        case "$w" in */*) ;; '$'*|'"$'*) named="$w"; break ;; esac
+      done
+    fi
+    if [ -n "$named" ]; then
+      case " $plain " in
+        *" pr merge "*|*" pr "*" merge "*) ;;
+        *) changes=1; [ -n "$may" ] || may="$named, a command named by a variable, which can change folder" ;;
+      esac
+    fi
   done <<EOF
-$(ps__crude_cut "$1")
+$cut
 EOF
   case "$1" in *'()'*|*'( )'*) fn=1 ;; esac
   if [ -n "$shell" ]; then MT_MOVE_SHELL="$shell"

@@ -4124,7 +4124,9 @@ were written as `; `. With nothing to read the command (no python3, or no reader
 forms are found by their words and the merge is refused all the same. That reading fails closed:
 a form's word counts anywhere in a piece of the command, in a quoted string too, and so does a
 `cd` behind any other word, so `echo pushd` and `sudo cd` beside a merge are refused there and
-not with the reader.
+not with the reader. A command named by a variable is looked for at the front of each piece,
+past its assignments, and behind each `$(`, backquote, `&` and `)`. A plain `cd` in front of a
+merge is placed there as it was before this rule.
 The refusal names the form and says to write `cd <path> && gh pr merge <number>` or to name the
 repository with `--repo`. Where the form stands in the command is not read: a loop or a function
 runs a later line before an earlier one, so a `pushd` written after the merge is refused too,

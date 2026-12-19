@@ -700,6 +700,14 @@ unread_move "cd $root/deep; bash -c 'f() ( $MERGE 7 ); f'" "$root/plain" \
 MAY_MOVE='which can change folder'
 # The refusal names the step as the command writes it, in front of what it is.
 unread_move "\$P \"\$X\" && $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" "#5300 a merge behind a command named by a variable"
+unread_move "\$P merge x; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "control: a merge behind a command named by a variable whose words hold merge"
+unread_move "\$P & $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "control: a merge behind a command named by a variable left running"
+unread_move "case x in a) \$P ;; esac; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "control: a merge behind a command named by a variable in a case's arm"
+unread_move "command \$P x; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "control: a merge behind a command named by a variable behind command"
 unread_move "p=pushd; \$p \"\$X\"; $MERGE 7" "$root/plain" "\$p, a command named by a variable, $MAY_MOVE" \
   "#5300 a merge behind a command named by a variable the command sets"
 unread_move "\$(echo pushd) \"\$X\"; $MERGE 7" "$root/plain" "\$(echo pushd), a command named by a variable, $MAY_MOVE" \
@@ -762,6 +770,33 @@ unread_move "find $root/deep -maxdepth 0 -execdir $MERGE 7 \\;" "$root/plain" "f
 unread_move "source ./go.sh; $MERGE 7" "$root/plain" "source ./go.sh, a sourced file, $MAY_MOVE" "#5300 with no reader, a merge behind a sourced file"
 unread_move "\$P \"\$X\" && $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
   "#5300 with no reader, a merge behind a command named by a variable"
+unread_move "A=1 \$P \"\$X\"; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "#5300 with no reader, a merge behind a command named by a variable behind an assignment"
+unread_move "A=\"x y\" \$P z; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "#5300 with no reader, a merge behind a command named by a variable behind an assignment of two words"
+unread_move "N=\$(\$GH pr view 7 --json number); $MERGE \"\$N\"" "$root/plain" "\$GH, a command named by a variable, $MAY_MOVE" \
+  "#5300 with no reader, a merge behind a command named by a variable inside a substitution"
+unread_move "\$P merge x; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "#5300 with no reader, a merge behind a command named by a variable whose words hold merge"
+# The rule on a merge through a variable speaks first for this one with no reader, so the row asks
+# only that it is refused and placed nowhere.
+left_running="\$P & $MERGE 7"
+if mt_api_merge_untold "$left_running"; then pass
+else fail "#5300 with no reader, a merge behind a command named by a variable left running: not refused"; fi
+dir="$(mt_repo_dir "$left_running" "$root/plain")"; rc=$?
+if [ -z "$dir" ] && [ "$rc" -eq 2 ]; then pass
+else fail "#5300 with no reader, a merge behind a command named by a variable left running: mt_repo_dir placed it (rc=$rc, said [$dir])"; fi
+unread_move "case x in a) \$P ;; esac; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "#5300 with no reader, a merge behind a command named by a variable in a case's arm"
+unread_move "command \$P x; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "#5300 with no reader, a merge behind a command named by a variable behind command"
+unread_move "\`tool\` x; $MERGE 7" "$root/plain" "\`tool\`, a command named by a variable, $MAY_MOVE" \
+  "control: with no reader, a merge behind a command named by a backquoted substitution"
+told "PR_REVIEW_READ=abc123 $MERGE \"\$N\" --squash" "control: with no reader, a merge behind its own assignment, its number a variable"
+told "GH_TOKEN=\"\$(gh auth token -u x)\" $MERGE \"\$N\" --squash" "control: with no reader, a merge behind an assignment of a quoted substitution"
+told "n=\$(gh pr view --json number -q .number); $MERGE \"\$n\"" "control: with no reader, a merge whose number a substitution of a written command gave"
+told "gh pr checks 7 2>&1 | tail -3; $MERGE 7 --squash 2>&1" "control: with no reader, a merge beside a redirection that holds an &"
+told "[ \"\$(gh pr view 7 --json state -q .state)\" = OPEN ] && $MERGE 7" "control: with no reader, a merge behind a test of a substitution"
 told "$MERGE 7 --squash" "control: with no reader, a merge alone"
 told "pushd \"\$X\" && $MERGE 7 --repo acme/widget" "control: with no reader, a merge naming its repository behind a pushd"
 told "log() { echo x; }; log; $MERGE 7" "control: with no reader, a function in a command that changes no folder"
