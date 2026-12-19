@@ -730,21 +730,24 @@ echo "a job is judged by the exit it gave, even where the shell no longer holds 
 # Here wait is a function, read from the file BASH_ENV names, that does the same to the job
 # LOSE_EXIT_OF names, direct (a workflow's script) or runner, every time: it collects the job first,
 # so the wait the check makes finds nothing. With LOSE_EXIT_TOO it also removes the exit the job
-# wrote down for itself, so nothing anywhere says what the job exited with. Each job it did this to
-# is written to LOSE_EXIT_LOG.
+# wrote down for itself, so nothing anywhere says what the job exited with. With LOSE_EXIT_TOO=zero
+# it removes that record and returns 0 saying nothing, as a wait on the number does once the shell
+# has handed it to another of its background jobs that exited 0. Each job it did this to is written
+# to LOSE_EXIT_LOG.
 cat > "$W/lose-wait.sh" <<'EOS'
 wait(){
   if [ -n "${1:-}" ] && { { [ "${LOSE_EXIT_OF:-}" = direct ] && [ "$1" = "${d_pid:-}" ]; } || { [ "${LOSE_EXIT_OF:-}" = runner ] && [ "$1" = "${runner_pid:-}" ]; }; }; then
     builtin wait "$1" >/dev/null 2>&1
     [ -z "${LOSE_EXIT_TOO:-}" ] || rm -f "${work:-/nonexistent}"/*.exit
     printf '%s\n' "$1" >> "$LOSE_EXIT_LOG"
+    [ "${LOSE_EXIT_TOO:-}" != zero ] || return 0
     echo "pr-opening-check.sh: line 1: wait: pid $1 is not a child of this shell" >&2
     return 127
   fi
   builtin wait "$@"
 }
 EOS
-lose_run(){   # $1 = direct or runner, $2 = too or nothing -> OUT, RC
+lose_run(){   # $1 = direct or runner, $2 = too, zero or nothing -> OUT, RC
   : > "$W/lose-exit.log"
   OUT="$(BASH_ENV="$W/lose-wait.sh" LOSE_EXIT_OF="$1" LOSE_EXIT_TOO="${2:-}" LOSE_EXIT_LOG="$W/lose-exit.log" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
   if [ -s "$W/lose-exit.log" ]; then ok; else bad "the stand in for wait never took the $1 job's exit, so the rows after it measured an ordinary run: ${OUT:0:600}"; fi
@@ -788,6 +791,17 @@ lose_run runner too
 check_eq "a runner whose exit nothing holds fails the run" "1" "$RC"
 check "and is said as not read" "NOT READ: the suite runner: " "$OUT"
 check_not "never as failed" "FAILED: the suite runner" "$OUT"
+printf 'x\n' > "$REPO/direct-fails"; G add -A; G commit -q -m "the script fails, and the wait on its number gives 0"
+lose_run direct zero
+check_eq "a workflow's script that exited 1 and left no record of its exit fails the run, though the wait gave 0" "1" "$RC"
+check "and is said as not read, the 0 not taken as its exit" "NOT READ: tools/ci-direct.sh: " "$OUT"
+check_not "and the run is not said to have passed" "PASSED: " "$OUT"
+verdict
+check_eq "and no pass is recorded for it" "1" "$VRC"
+G rm -q direct-fails; G commit -q -m "the script passes again, and the wait on its number gives 0"
+lose_run direct zero
+check_eq "a 0 from the wait alone passes no script, even one that passed" "1" "$RC"
+check "and that one too is said as not read, needing only a rerun" "Run this again: a check whose exit could not be read needs no change, only another run." "$OUT"
 
 # ---------------------------------------------------------------------------
 echo "a push gate that lists nothing is a failure, never a pass over nothing"

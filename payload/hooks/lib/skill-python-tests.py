@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run every Python test file under the folders given, found from disk (claude-config#676).
 
-    python3 skill-python-tests.py <folder> [<folder> ...]
+    python3 skill-python-tests.py <folder or test file> [<folder or test file> ...]
 
-A test file is any `test_*.py` or `*_test.py`. Each one runs in a process of its own, with its own
+A test file is any `test_*.py` or `*_test.py`. One named by its path runs alone, which is how each
+piece of the real skills' tests runs its share (claude-config#5435); a file named that is not shaped
+like a test is refused. Each one runs in a process of its own, with its own
 folder first on the import path and as the working directory, so two skills that each ship a
 `helper.py` never import each other's, and a test that exits or crashes cannot take the others with
 it. Inside a file it runs both shapes the skills use: unittest `TestCase` classes, and plain
@@ -20,7 +22,8 @@ person and `PY-TESTS-RESULT passed=<n> failed=<n>` for the suite that reads it. 
 methods (and plain test functions), never subTests: a method with three failing subTests is one
 failure (claude-config#1855).
 
-Exit: 0 every test passed, 1 a test failed or nothing could be run, 2 a folder named is missing.
+Exit: 0 every test passed, 1 a test failed or nothing could be run, 2 a folder or file named is
+missing, or a file named is not a test file.
 Env: SKILL_PY_TESTS_TIMEOUT  seconds one file may take before it is ended and failed (default 300).
 """
 
@@ -138,12 +141,17 @@ def main(argv: list) -> int:
     if len(argv) >= 2 and argv[0] == "--one":
         return run_one(os.path.abspath(argv[1]))
     if not argv:
-        print("usage: skill-python-tests.py <folder> [<folder> ...]", file=sys.stderr)
+        print("usage: skill-python-tests.py <folder or test file> [<folder or test file> ...]", file=sys.stderr)
         return 2
-    missing = [f for f in argv if not os.path.isdir(f)]
+    missing = [f for f in argv if not os.path.isdir(f) and not os.path.isfile(f)]
     if missing:
-        print(f"skill-python-tests: no such folder: {', '.join(missing)}. Refusing to treat it as a "
-              f"folder with no tests.", file=sys.stderr)
+        print(f"skill-python-tests: no such folder or file: {', '.join(missing)}. Refusing to treat "
+              f"it as a folder with no tests.", file=sys.stderr)
+        return 2
+    not_tests = [f for f in argv if os.path.isfile(f) and not is_test_file(os.path.basename(f))]
+    if not_tests:
+        print(f"skill-python-tests: not a test file (test_*.py or *_test.py): {', '.join(not_tests)}. "
+              f"Refusing to run it as one.", file=sys.stderr)
         return 2
 
     raw_timeout = os.environ.get("SKILL_PY_TESTS_TIMEOUT", "300")
@@ -155,7 +163,12 @@ def main(argv: list) -> int:
         print(f"skill-python-tests: SKILL_PY_TESTS_TIMEOUT must be a number of seconds above 0, "
               f"not {raw_timeout!r}.", file=sys.stderr)
         return 2
-    files = [p for f in argv for p in find_test_files(os.path.abspath(f))]
+    files = []
+    for f in argv:
+        if os.path.isfile(f):
+            files.append(os.path.abspath(f))
+        else:
+            files.extend(find_test_files(os.path.abspath(f)))
     total_pass = total_fail = 0
     if not files:
         print(f"FAIL: found no test files (test_*.py or *_test.py) under {', '.join(argv)}. "
