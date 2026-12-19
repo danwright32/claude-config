@@ -474,11 +474,15 @@ def record_target(checkout, home=None, env=None, library=None, run=subprocess.ru
 
 
 def unsaid(text, origin):
-    """`text` with the origin address, and any name or password it carries, taken out: an address can
-    hold a token."""
+    """`text` with the origin address taken out, and with it the password and user name it carries
+    where either can be a token: a password always, a user name where a password goes with it or the
+    address is http or https, whose user name field is where a token goes. The user name of an ssh
+    address with no password (`git` in git@host) is a common word and no secret, so it is left."""
     try:
         parts = urllib.parse.urlsplit(origin)
-        secrets = [origin, parts.username, parts.password]
+        secrets = [origin, parts.password]
+        if parts.password or parts.scheme.lower() in ("http", "https"):
+            secrets.append(parts.username)
     except ValueError:
         secrets = [origin]
     for secret in sorted((s for s in secrets if s), key=len, reverse=True):
