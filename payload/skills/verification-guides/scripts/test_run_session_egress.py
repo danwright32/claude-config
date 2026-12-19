@@ -1268,10 +1268,16 @@ class SetupTests(RunFixture):
     def wait_until_nothing_holds(self, address, within=60):
         """Wait on the condition, up to a limit: no program this user runs holding a connection to
         `address`. A helper the test before left running holds one for a moment after its run is
-        stopped, and the next run's listing at setup's end would find it."""
+        stopped, and the next run's listing at setup's end would find it. Where no listing can be
+        read here (no lsof, as on a Linux runner), that listing cannot be read either, so a held
+        connection cannot reach the next run and there is nothing to wait for."""
         deadline = time.monotonic() + within
         while True:
-            holding = [(o["process"], o["pid"]) for o in egress.open_sockets() if o["address"] == address]
+            try:
+                sockets = egress.open_sockets()
+            except egress.Unavailable:
+                return
+            holding = [(o["process"], o["pid"]) for o in sockets if o["address"] == address]
             if not holding:
                 return
             if time.monotonic() >= deadline:
