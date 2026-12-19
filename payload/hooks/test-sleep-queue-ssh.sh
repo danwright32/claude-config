@@ -46,7 +46,8 @@ git clone -q --bare "$WORK/seed" "$WORK/demo.git"
 git clone -q "$WORK/demo.git" "$WORK/hangrepo"
 git -C "$WORK/hangrepo" config remote.origin.url git@sleep-queue.invalid:danwright32/demo.git
 
-# The ssh stand-in: records its arguments, when it started, then its pid, then waits 30s and ends.
+# The ssh stand-in: records its arguments, when it started, then its pid, then waits 30s (a setting,
+# not measured) and ends.
 printf '#!/bin/sh\necho "$*" > "%s.args"\ndate +%%s > "%s.started"\necho $$ > "%s.pid"\nexec sleep 30\n' \
   "$WORK/hang" "$WORK/hang" "$WORK/hang" > "$WORK/bin/hang-ssh"
 chmod +x "$WORK/bin/hang-ssh"

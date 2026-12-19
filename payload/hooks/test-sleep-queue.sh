@@ -611,8 +611,9 @@ check_eq "a separate git folder puts the worktree beside the checkout" "$WORK/se
 # as a far side that stops answering does, and nothing leaves this machine. The writer is the
 # FIFO's other end: its open returns only once the far side opens HEAD, when it records that it
 # started (the deadline counts from then, #950), then it feeds a byte every 0.2s, at most 150, which
-# never ends the read (git reads up to 255 bytes of a HEAD), until a write finds no reader, which
-# says the far side is gone. It ends by itself within 40s whatever happens.
+# never ends the read (git 2.51.1 stopped reading a FIFO HEAD at 255 bytes and not at 254, measured
+# 2026-12-19), until a write finds no reader, which says the far side is gone. It ends by itself
+# within 40s whatever happens (its pace, count and limit are settings, not measurements).
 git clone -q --bare "$DEMO" "$WORK/hangsrc.git"
 git clone -q "$WORK/hangsrc.git" "$WORK/hangrepo"
 rm "$WORK/hangsrc.git/HEAD"; mkfifo "$WORK/hangsrc.git/HEAD"
