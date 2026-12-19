@@ -813,20 +813,37 @@ ps__crude_cut() {   # $1 = command
 # digit, _ . or - in front of it and no letter, digit or _ behind it, so .gitignore and
 # github.com name none.
 #
+# One comment is plain by its place: a first line that opens with #! and holds, behind those two
+# characters, only letters, digits, spaces and _ . / -. With no separator in it the crude cut keeps
+# it as one piece that opens with #, which every crude reading passes over or takes for a command
+# of its own, so it is set aside and the lines under it are judged alone. Every other comment
+# stays a character the cut cannot read, as its end is a matter of quotes and backslashes.
+#
 # Asked only where the reader was asked and could not answer (ps__unread). A command that never
 # reaches the reader (ps__runs_git_sub leaves first on a text that holds neither the subcommand
 # nor a pair) is not asked this either, as it is not read where there is one.
 PS__CRUDE_ODD=$'*[!A-Za-z0-9_./:=,@+%^~;|& \n-]*'
 PS__CRUDE_ODD_RE=$'(^|[^&])&([^&]|$)|(^|[ \n;|&])='
 PS__CRUDE_NAME_RE=$'(^|[^A-Za-z0-9_.-])g["\'\\\\\n]*i["\'\\\\\n]*t([^A-Za-z0-9_]|$)'
+PS__CRUDE_FIRST_ODD='*[!A-Za-z0-9_./ -]*'
 ps__crude_unread() {   # $1 = a command, or a script's text
-  # shellcheck disable=SC2254  # the pattern is meant to be one
-  case "$1" in
-    $PS__CRUDE_ODD) ;;
-    *) [[ "$1" =~ $PS__CRUDE_ODD_RE ]] || return 1 ;;
+  local text="$1" first
+  case "$text" in
+    '#!'*)
+      first="${text%%$'\n'*}"; first="${first#??}"
+      # shellcheck disable=SC2254  # the pattern is meant to be one
+      case "$first" in
+        $PS__CRUDE_FIRST_ODD) ;;
+        *) case "$text" in *$'\n'*) text="${text#*$'\n'}" ;; *) text="" ;; esac ;;
+      esac ;;
   esac
-  case "$1" in *'$'*|*'`'*|*'{'*) return 0 ;; esac
-  [[ "$1" =~ $PS__CRUDE_NAME_RE ]]
+  # shellcheck disable=SC2254  # the pattern is meant to be one
+  case "$text" in
+    $PS__CRUDE_ODD) ;;
+    *) [[ "$text" =~ $PS__CRUDE_ODD_RE ]] || return 1 ;;
+  esac
+  case "$text" in *'$'*|*'`'*|*'{'*) return 0 ;; esac
+  [[ "$text" =~ $PS__CRUDE_NAME_RE ]]
 }
 
 # ---- the one reading of a command (claude-config#1017, #1040) ----

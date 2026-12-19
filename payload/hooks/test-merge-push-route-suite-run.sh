@@ -1439,6 +1439,52 @@ EOF
 nopy_unread_file pieces "a script whose push to main writes the word push with a quote inside it" <<'EOF'
 git pu"s"h origin HEAD:main
 EOF
+# A first line that opens with #! is a comment by its place, so a script that is plain text under
+# one is read for what it does. Any other comment is not plain text.
+nopy_file() {  # $1 = a name for the file, $2 = refused | passed | more, $3 = what, stdin = the file
+  local out
+  cat > "$SU/payload/hooks/plain-$1.sh"; chmod +x "$SU/payload/hooks/plain-$1.sh"
+  sentence "$SU" "bash payload/hooks/plain-$1.sh"
+  out="$(nopy_answer "$SU" "bash payload/hooks/plain-$1.sh")"
+  case "$2" in
+    refused)
+      if [ -n "$SAID" ] && ! holds "$SAID" 'could not be read'; then pass; else fail "control: with python3, $3 is not refused for what it does: [$SAID]"; fi
+      case "$out" in
+        "untold "*'could not be read'*) fail "with no python3, $3 was refused as unread, though it is plain text under its first line: $out" ;;
+        "untold this command runs the script file "*"plain-$1.sh"*) pass ;;
+        *) fail "with no python3, $3 was let through, or refused in words that do not name the file: $out" ;;
+      esac ;;
+    passed)
+      if [ -z "$SAID" ]; then pass; else fail "control: with python3, $3 is refused: [$SAID]"; fi
+      if [ "$out" = passed ]; then pass; else fail "with no python3, $3 was refused where the reading with python3 lets it through: $out"; fi ;;
+    *)
+      if [ -z "$SAID" ]; then pass; else fail "control: with python3, $3 is refused: [$SAID]"; fi
+      case "$out" in
+        "untold this command runs the script file "*"plain-$1.sh, which $UNREAD"*) pass ;;
+        *) fail "with no python3, $3 was read, where no character of the kind it holds can be: $out" ;;
+      esac ;;
+  esac
+}
+nopy_file own passed "a script in plain words under a #! line that pushes a branch to its own name" <<'EOF'
+#!/usr/bin/env bash
+git push origin feature
+EOF
+nopy_file main refused "a script in plain words under a #! line that pushes to main" <<'EOF'
+#!/bin/sh
+git push origin HEAD:main
+EOF
+nopy_file later more "a script in plain words with a comment on a later line" <<'EOF'
+git push origin feature
+# and nothing else
+EOF
+nopy_file quoted more "a script in plain words under a #! line that holds a quote" <<'EOF'
+#!/bin/sh "-e"
+git push origin feature
+EOF
+nopy_unread_file carried "a script whose #! line ends in a backslash in front of a push to main" <<'EOF'
+#!/bin/sh \
+git push origin HEAD:main
+EOF
 # Refused by the fallback alone, which reads nothing it is not sure of: each of these runs no
 # push, and the reading with python3 says so.
 nopy_more "a commit whose quoted message holds the word push" <<'EOF'

@@ -4691,7 +4691,10 @@ letter, a digit, a space, a line break, one of `_ . / : = , @ + % ^ ~ -`, or one
 `;`, `|`, `&&` and `||`. Any other character is one the shell reads and the cut does not (a quote, a
 backslash, a redirection, a brace, a `$`, a backtick, a lone `&`, a bracket, a `#`, a tab, a word
 that opens with `=`), and which spelling of those hides a push from the cut is a list with no end,
-so none of it is read. Where such a command can run git (its text holds the word git, cut by quotes
+so none of it is read. One comment is plain by its place: a first line that opens with `#!` and
+holds behind it only letters, digits, spaces and `_ . / -` is set aside, and the lines under it are
+judged alone, so a script in plain words under `#!/usr/bin/env bash` is still read for what it
+pushes. Where such a command can run git (its text holds the word git, cut by quotes
 or not, or a `$`, a backtick or a brace, any of which can make the word) and it reaches the push
 reading, every merge gate refuses it in a sentence that says what is missing (`python3 is not on
 PATH`, `lib/shell-words.py` is missing, or the reader failed on it) and how to put that right,
