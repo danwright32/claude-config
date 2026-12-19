@@ -508,6 +508,14 @@ turn_world; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_B\"}
 out="$(at_turn)"
 check "#4772 main moved by something other than the holder's squash cancels" "at-turn: canceled outside-move sha=$MSQ" "$out"
 check "#4772 by the recorded run id" "api -X POST repos/$R/actions/runs/501/cancel" "$(cat "$FX/gh-calls")"
+# The holder stopped without merging: main is still the tip the tree was built on, so nothing moved
+# it, and the cancel names that rather than a merge outside the line (claude-config#5018).
+turn_world; main_at "$T"; put GET "repos/$R/git/commits/$T" "{\"tree\":{\"sha\":\"$TREE_B\"}}"
+out="$(at_turn)"
+check "#5018 a holder that stopped without merging cancels, said as that" "at-turn: canceled holder-not-merged sha=$T" "$out"
+check_not "#5018 and never as an outside move" "outside-move" "$out"
+check_eq "#5018 the entry records why" "holder-not-merged:$T" "$(entry "$H" | jq -r .why)"
+check "#5018 by the recorded run id" "api -X POST repos/$R/actions/runs/501/cancel" "$(cat "$FX/gh-calls")"
 turn_world; put GET "repos/$R/pulls/2" "$(pull 2 "$H2B")"
 check "#4772 a new head on this pull request at its turn cancels" "at-turn: canceled new-head-2 sha=$H2B" "$(at_turn)"
 turn_world; run_is 501 completed failure "$M"; put GET "repos/$R/actions/runs/501/jobs?per_page=100" '{"jobs":[{"name":"suite","conclusion":"failure"}]}'
