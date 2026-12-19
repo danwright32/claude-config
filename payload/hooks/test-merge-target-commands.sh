@@ -745,6 +745,27 @@ placed "cd $root/deep && $MERGE 7 --squash # note; f() ( x ); g() { y; }" "$root
   "#5300 a function's header behind a ; in a comment defines no function"
 unread_move "cd $root/deep && $MERGE 7 --squash"$'\n'"source ./go.sh # note" "$root/plain" "source ./go.sh, a sourced file, $MAY_MOVE" \
   "control: a sourced file on the line after a comment free merge is a step"
+# With nothing to read the command (no python3, or no reader's file), the forms are found by their
+# words in the crude cut, and the merge is refused all the same: the two readings must not part
+# on whether a merge is judged as this folder's.
+told() {  # $1 = command, $2 = what: no gate is told the merge cannot be placed
+  if mt_api_merge_untold "$1"; then fail "$2: refused (said [$MT_API_WHY])"; else pass; fi
+}
+saved_sw="$MT_SHELL_WORDS"; saved_ps="$PS_SHELL_WORDS"; MT_SHELL_WORDS="$root/no-reader.py"; PS_SHELL_WORDS="$root/no-reader.py"
+unread_move "pushd \"\$X\" && $MERGE 7 --squash" "$root/plain" "pushd" "#5300 with no reader, a merge behind a pushd"
+unread_move "command cd \"\$X\" && $MERGE 7 --squash" "$root/plain" "a cd written a way no gate reads" \
+  "#5300 with no reader, a merge behind a cd run through command"
+unread_move "env -C \"\$X\" $MERGE 7 --squash" "$root/plain" "env -C" "#5300 with no reader, a merge started in another folder by env -C"
+unread_move "f() { cd \"\$1\" && $MERGE 7 --squash; }; f $root/deep" "$root/plain" \
+  "a shell function, in a command that changes folder" "#5300 with no reader, a merge inside a shell function that changes folder"
+unread_move "find $root/deep -maxdepth 0 -execdir $MERGE 7 \\;" "$root/plain" "find -execdir" "#5300 with no reader, a merge find runs in each file's folder"
+unread_move "source ./go.sh; $MERGE 7" "$root/plain" "source ./go.sh, a sourced file, $MAY_MOVE" "#5300 with no reader, a merge behind a sourced file"
+unread_move "\$P \"\$X\" && $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
+  "#5300 with no reader, a merge behind a command named by a variable"
+told "$MERGE 7 --squash" "control: with no reader, a merge alone"
+told "pushd \"\$X\" && $MERGE 7 --repo acme/widget" "control: with no reader, a merge naming its repository behind a pushd"
+told "log() { echo x; }; log; $MERGE 7" "control: with no reader, a function in a command that changes no folder"
+MT_SHELL_WORDS="$saved_sw"; PS_SHELL_WORDS="$saved_ps"
 placed "\"\$HOME/bin/tool\" x && $MERGE 7" "$root/plain" "$root/plain" "control: a program run by a path that holds a variable moves no shell"
 placed "alias; trap - EXIT; trap; $MERGE 7" "$root/plain" "$root/plain" "control: an alias listing and a trap put back set nothing"
 placed "echo \"\$P\" source trap alias; $MERGE 7" "$root/plain" "$root/plain" "control: a variable and the words in an echo's arguments name no command"

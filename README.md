@@ -4120,7 +4120,11 @@ is a program, moves no shell and is no form. A function's header is read where t
 one: the same words in a quoted string, a heredoc's body or a comment define nothing. A one line
 command's comment runs to the end of the line for this rule, so no form is named behind a `; `
 in it, though the reader goes on reading commands there, as it does for a text whose line breaks
-were written as `; `.
+were written as `; `. With nothing to read the command (no python3, or no reader's file) the same
+forms are found by their words and the merge is refused all the same. That reading fails closed:
+a form's word counts anywhere in a piece of the command, in a quoted string too, and so does a
+`cd` behind any other word, so `echo pushd` and `sudo cd` beside a merge are refused there and
+not with the reader.
 The refusal names the form and says to write `cd <path> && gh pr merge <number>` or to name the
 repository with `--repo`. Where the form stands in the command is not read: a loop or a function
 runs a later line before an earlier one, so a `pushd` written after the merge is refused too,
