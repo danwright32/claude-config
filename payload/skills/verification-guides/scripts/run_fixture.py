@@ -100,6 +100,8 @@ while True:
 #   leave   a child in setup's own process group that never ends
 #   linger  a process in a session of its own that outlives setup, waits for serve to start, and
 #           only then reaches the host
+#   keep    a process in a session of its own that connects to the host while setup runs, says
+#           which process, group and session it is, and holds the connection until the run stops
 #   held    waits for the lock the test holds (RunFixture.hold), having said which process it is
 #   hang    never ends
 #   fail    exits 3
@@ -163,7 +165,9 @@ if sys.argv[1:2] == ["keep"]:
     except BlockingIOError:
         pass
     named(host)
-    open(os.path.join(d, "setup-kept"), "w").close()
+    with open(os.path.join(d, "setup-kept.tmp"), "w") as f:
+        f.write("%d %d %d" % (os.getpid(), os.getpgid(0), os.getsid(0)))
+    os.rename(os.path.join(d, "setup-kept.tmp"), os.path.join(d, "setup-kept"))
     deadline = time.monotonic() + SERVE_LIMIT_S
     while not os.path.exists(os.path.join(d, "stop-ran")) and time.monotonic() < deadline:
         time.sleep(0.05)

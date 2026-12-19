@@ -188,35 +188,32 @@ could reach it for the whole run and still read `clean`. What a run does with se
   is judged against `127.0.0.1`, `localhost`, `::1` and `setup_allow`, and against nothing on
   `egress.allow`. Serve and every drive call are judged against `egress.allow` as before, and
   nothing on `setup_allow` is allowed to them. A host both need goes on both lists.
-- Setup's hosts excuse only a connection the kernel's connection log shows CLOSED before setup
-  ended (`when: "during"`). A connection setup opened and still held then could carry the served
-  app's data later, so it is judged against `egress.allow`, as the app is, whether it closed
-  afterwards, never, or the line of its close was lost (`when: "open"`). So is a report of
-  setup's that no line of that log can be matched to (`when: "unmatched"`). A sandbox report
-  names a process and a port and no connection, so one connection left open by a process on a
-  port takes setup's hosts from every report for that process and port.
-- That log shows a connection closed only in a run it was WHOLE for, by the same test that lets
-  it stand in for a lost sandbox report: no line the kernel skipped, none this reader could not
-  read or tie to the run, every test connection in it, and nothing else under `egress.kernel.why`.
-  A line the log lacks may be of a connection still held, by the process and to the port of one
-  it shows closed. So in a run whose log was not whole, no report of setup's is placed
-  `"during"`: each is `"open"` or `"unmatched"`, and since nothing shows whether it closed in
-  time (where `setup_allow` judges it) or was still held (where `egress.allow` does), only a host
-  on BOTH lists excuses it. `why` says so with the log's reason, and `egress.setup` carries that
-  reason as `not_shown_closed` (null where the log could show them). A Mac whose log is never
-  whole, one with a route for IPv6 beyond its own network for instance, reads `not-clean` for
-  every setup that reaches a host on `setup_allow` alone: say so to the person, and never add
-  the host to `egress.allow` to get past it.
-- One thing a whole log still cannot show: on a macOS version whose reading says a request made
-  through NSURLSession leaves no line in it, or was never measured for one, such a request held
-  open past setup's end has no line to show it open. Beside a connection the log shows closed,
-  by the same process to the same port, it is excused with that one, and `why` says so on every
-  run whose setup had a connection excused.
+- Setup's hosts excuse no host that a connection is still OPEN to when setup has ended. Such a
+  connection could carry the served app's data later. So once setup's process group is gone and
+  the moment of its end is taken, and before serve is started, the monitor takes one listing of
+  every open internet socket `lsof` can read (every program this user runs, whoever started it:
+  a helper that left setup's process group and session is among them). A TCP socket counts in
+  any state but LISTEN, and a UDP socket where it has a remote address.
+- A host on `setup_allow` that is not on `egress.allow`, with a socket to it in that listing: every
+  report of setup's to that host is judged against `egress.allow`, where it is on no list, and
+  the run is `not-clean`. The entry carries `when: "open"` and `held_by` (the process, its pid, the
+  port and protocol), and `why` names the holder. Every other report of setup's keeps its excuse
+  (`when: "during"`). A socket to a host on both lists, or on neither, withdraws nothing.
+- The holder need be nothing setup started. Another program that happens to hold a connection to
+  the same host when setup ends (a second run's setup still installing, an editor's own install)
+  makes the run `not-clean` too, and the record names it: run it again once that program is done.
+  Never add the host to `egress.allow` to get past it.
+- A listing that failed, timed out or could not be read excuses nothing alone: nothing shows
+  whether a host was still held, so only a host on BOTH lists excuses what setup reached
+  (`when: "unchecked"`), and `why` says why there was no listing.
+- `egress.setup.open_connections` holds the listing's `state` (`taken`, `failed`, `not-taken`),
+  `why`, how many `sockets` it held and `held`, the sockets to hosts on setup's list alone. No
+  other program's address is recorded. `egress.jsonl` has the same as `setup-open-connections`.
 - A setup that reaches a host outside its list makes the run `not-clean`, and `why` says it was
   setup. In the receipt each of setup's entries under `destinations` and `unnamed` carries
   `by: "setup"` and `when`, and `egress.setup` holds `state`, `why`, setup's `allowed_hosts`,
-  `not_shown_closed`, and when it started and ended. A project with no setup command has none of these, and its record
-  reads as it always did.
+  `open_connections`, and when it started and ended. A project with no setup command has none
+  of these, and its record reads as it always did.
 - When setup's command ends, whatever is still running in its process group is killed before
   serve is started; `setup_left` in the receipt says whether anything was, and a group that
   outlives the kill makes setup one that did not run to its end. A process that got out

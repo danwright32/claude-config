@@ -1242,7 +1242,10 @@ class EgressTests(RunFixture):
             self.assertEqual(live_members(rec["egress_monitor_pgid"]), [])
 
 
-REGISTRY = "192.0.2.9"  # what the fake setup reaches: TEST-NET-1, as serve's outside host is
+# What the fake setup reaches: an address of TEST-NET-3, which no host answers, and one that is
+# this process's own. The listing a run takes at setup's end is of every program this user runs,
+# so the same suite run at once from another checkout must not be holding this run's address.
+REGISTRY = "203.0.113.%d" % (1 + os.getpid() % 254)
 
 
 class SetupTests(RunFixture):
@@ -1258,9 +1261,26 @@ class SetupTests(RunFixture):
     merge_verdict = EgressTests.merge_verdict
     events = EgressTests.events
 
+    def setUp(self):
+        super().setUp()
+        self.wait_until_nothing_holds(REGISTRY)
+
+    def wait_until_nothing_holds(self, address, within=60):
+        """Wait on the condition, up to a limit: no program this user runs holding a connection to
+        `address`. A helper the test before left running holds one for a moment after its run is
+        stopped, and the next run's listing at setup's end would find it."""
+        deadline = time.monotonic() + within
+        while True:
+            holding = [(o["process"], o["pid"]) for o in egress.open_sockets() if o["address"] == address]
+            if not holding:
+                return
+            if time.monotonic() >= deadline:
+                self.fail("a connection to %s was still held %ss into this test, by %s" % (address, within, holding))
+            time.sleep(0.1)
+
     def setting_up(self, how="", allow=(), setup_allow=None, **timeouts):
         """A project whose setup does `how` (FAKE_SETUP), with these two lists and timeouts."""
-        self.extra_env = dict(self.extra_env, FAKE_SETUP=how)
+        self.extra_env = dict(self.extra_env, FAKE_SETUP=how, FAKE_SETUP_HOST=REGISTRY)
         lists = {"allow": list(allow)}
         if setup_allow is not None:
             lists["setup_allow"] = list(setup_allow)
@@ -1279,31 +1299,12 @@ class SetupTests(RunFixture):
     def by_the_app(self, egress):
         return [(d["address"], d["allowed"]) for d in egress["destinations"] if "by" not in d]
 
-    def log_not_whole(self, egress):
-        """Why the kernel's connection log showed none of setup's connections closed in this run, or
-        None. On a Mac whose log is never whole (one with a route for IPv6 beyond its own network,
-        for one) no run measures what a whole log reads, so the run says which it was."""
-        why = egress["setup"]["not_shown_closed"]
-        if why:
-            sys.stderr.write("[the kernel's connection log was not whole for this run, so no connection of setup's"
-                             " was shown closed: %s] " % why[:160])
-        return why
-
-    def assert_setups_hosts_alone_excused_nothing(self, rid, sha, egress, host=REGISTRY):
-        """What a run whose setup reached `host`, which is not on both lists, reads where the
-        kernel's connection log was not whole: never clean, and where the reach was seen, not
-        clean for a connection not shown closed, with the log's reason beside it."""
-        self.assertLessEqual(set(self.by_setup(egress)), {(host, False, "open"), (host, False, "unmatched")}, egress)
-        self.assertNotEqual(egress["verdict"], "clean", egress)
-        if not self.by_setup(egress):
-            return self.assertTrue(self.withheld(egress), egress)
-        self.assertEqual(egress["verdict"], "not-clean", egress)
-        self.assertIn("setup reached hosts that are not on both egress.setup_allow and egress.allow", egress["why"])
-        self.assertIn("The kernel's connection log was not whole for this run", egress["why"])
-        self.assertIn(egress["setup"]["not_shown_closed"], egress["why"])
-        out = self.merge_verdict(rid, sha)
-        self.assertEqual(out["decision"], "refuse")
-        self.assertIn("egress-not-clean", {p["kind"] for p in out["problems"]})
+    def listing(self, egress):
+        """What the receipt says of the listing of open connections taken at setup's end, which
+        must have been taken in every run whose setup ended."""
+        taken = egress["setup"]["open_connections"]
+        self.assertEqual((taken["state"], taken["why"]), ("taken", None), egress)
+        return taken
 
     def wait_for_the_app_to_be_named(self, rid, address):
         """Wait on the condition, the monitor naming the address for a connection that is not
@@ -1384,13 +1385,14 @@ class SetupTests(RunFixture):
         self.assertEqual(egress["allowed_hosts"], ["127.0.0.1", "localhost", "::1"], "setup's host joined the app's list")
         self.assertEqual(egress["setup"]["allowed_hosts"], ["127.0.0.1", "localhost", "::1", REGISTRY])
         self.assertEqual(self.by_the_app(egress), [], egress)
-        if self.log_not_whole(egress):
-            return self.assert_setups_hosts_alone_excused_nothing(rid, sha, egress)
         if self.withheld(egress):
             self.assertLessEqual(set(self.by_setup(egress)), {(REGISTRY, True, "during")}, egress)
+            self.assertEqual(self.listing(egress)["held"], [], egress)
             return self.assertIn(egress["verdict"], ("clean", "unmeasured"), egress)
+        sys.stderr.write("[setup's reach was measured, with the kernel's connection log %s] " % egress["kernel"]["state"])
         self.assertEqual(self.by_setup(egress), [(REGISTRY, True, "during")], egress)
         self.assertEqual(egress["verdict"], "clean", egress)
+        self.assertEqual(self.listing(egress)["held"], [], egress)
         self.assertIn("%s port 9 (%s, by setup)" % (REGISTRY, REGISTRY), egress["why"])
         out = self.merge_verdict(rid, sha)
         self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
@@ -1416,15 +1418,10 @@ class SetupTests(RunFixture):
             return self.assertNotEqual(egress["verdict"], "clean", egress)
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn("serve or the drive helper reached hosts outside egress.allow: %s port 9" % REGISTRY, egress["why"])
-        if self.log_not_whole(egress):
-            # Setup's own reach is then excused by neither list alone, and is said beside the app's.
-            self.assertLessEqual(set(self.by_setup(egress)),
-                                 {(REGISTRY, False, "open"), (REGISTRY, False, "unmatched")}, egress)
-        else:
-            self.assertNotIn("setup reached hosts", egress["why"])
-            self.assertLessEqual(set(self.by_setup(egress)), {(REGISTRY, True, "during")}, egress)
-            if not self.withheld(egress):
-                self.assertEqual(self.by_setup(egress), [(REGISTRY, True, "during")], egress)
+        self.assertNotIn("setup reached hosts", egress["why"])
+        self.assertLessEqual(set(self.by_setup(egress)), {(REGISTRY, True, "during")}, egress)
+        if not self.withheld(egress):
+            self.assertEqual(self.by_setup(egress), [(REGISTRY, True, "during")], egress)
         out = self.merge_verdict(rid, sha)
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
@@ -1438,9 +1435,6 @@ class SetupTests(RunFixture):
         if not self.by_setup(egress):
             self.assertTrue(self.withheld(egress), egress)
             return self.assertNotEqual(egress["verdict"], "clean", egress)
-        if self.log_not_whole(egress):
-            # The app's list holds the host and setup's does not, and only a host on both is excused.
-            return self.assert_setups_hosts_alone_excused_nothing(rid, sha, egress)
         self.assertEqual(self.by_setup(egress), [(REGISTRY, False, "during")], egress)
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn("setup reached hosts outside egress.setup_allow: %s port 9" % REGISTRY, egress["why"])
@@ -1466,16 +1460,29 @@ class SetupTests(RunFixture):
         # and holds the connection until the run is stopped: the served app could send through it.
         rid, sha, rec = self.run_to_receipt("local", commands=self.setting_up("keep", setup_allow=[REGISTRY]))
         self.assertTrue(os.path.exists(os.path.join(self.fake, "setup-kept")), "the fixture's helper never connected")
+        with open(os.path.join(self.fake, "setup-kept")) as f:
+            helper, group, session = map(int, f.read().split())
+        # The helper is no member of setup's process group, which the supervisor ended, nor of its
+        # session: only looking at who holds a connection finds it.
+        self.assertNotIn(rec["setup_pid"], (group, session), "the fixture's helper stayed in setup's group")
         egress = rec["egress"]
         self.assertNotEqual(egress["verdict"], "clean", egress)
-        if egress["verdict"] == "unmeasured":
-            sys.stderr.write("[the kept connection's run read unmeasured, so its record was not read] ")
+        # Whatever reports this Mac withheld: the listing does not rest on them.
+        self.assertEqual([(h["address"], h["pid"], h["port"], h["protocol"]) for h in self.listing(egress)["held"]],
+                         [(REGISTRY, helper, 9, "tcp")], egress)
+        if not self.by_setup(egress):
+            self.assertTrue(self.withheld(egress), egress)
+            sys.stderr.write("[the kept connection's report was withheld, so only the listing named its holder] ")
             return
-        self.assertEqual([(a, ok) for a, ok, when in self.by_setup(egress)], [(REGISTRY, False)], egress)
-        whens = {when for a, ok, when in self.by_setup(egress)}
-        sys.stderr.write("[the kept connection was recorded as %s] " % sorted(whens))
-        self.assertLessEqual(whens, {"open", "unmatched"}, egress)
-        self.assertIn("not shown closed before setup ended", egress["why"])
+        sys.stderr.write("[the kept connection was reported, and recorded as %s] "
+                         % sorted({when for a, ok, when in self.by_setup(egress)}))
+        self.assertEqual(self.by_setup(egress), [(REGISTRY, False, "open")], egress)
+        self.assertEqual([[h["pid"] for h in d["held_by"]] for d in egress["destinations"] if d.get("by") == "setup"],
+                         [[helper]], egress)
+        self.assertIn("still open when setup had ended", egress["why"])
+        self.assertIn("(pid %d)" % helper, egress["why"])
+        out = self.merge_verdict(rid, sha)
+        self.assertEqual(out["decision"], "refuse")
 
     @MEASURED
     def test_the_reports_of_a_burst_setup_made_right_before_it_ended_are_all_placed_before_its_end(self):
@@ -1495,9 +1502,8 @@ class SetupTests(RunFixture):
                             "%.6f" % (ended[0]["t"] - max(e["t"] for e in reports)) if reports else "no"))
         # By the monitor's own log, whatever the verdict made of the run, and then by the verdict.
         self.assertEqual([e for e in reports if e["t"] > ended[0]["t"]], [], "stamped after setup's end: %s" % ended)
-        # None placed after setup's end. One the kernel's own log did not show closed in time, or
-        # had no line for, is a matter of that log and not of when the report was stamped.
-        self.assertLessEqual(set(whens), {"during", "open", "unmatched"}, egress)
+        # None placed after setup's end, and none left open: each burst's sockets are closed.
+        self.assertLessEqual(set(whens), {"during"}, egress)
         self.assertNotIn("after setup had ended", egress["why"])
         if not reports:
             # Not one of the bursts was reported, so this run shows nothing of where a report lands,
