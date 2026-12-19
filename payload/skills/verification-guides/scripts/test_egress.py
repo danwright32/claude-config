@@ -507,7 +507,7 @@ class SetupStep(unittest.TestCase):
         m.setup_started(300)
         self.now[0] = 1010.0
         m.setup_ended(failure)
-        m.kernel.setup_shown = (lambda: shown) if shown is not None else AllClosed
+        m.kernel.setup_shown = lambda: (AllClosed() if shown is None else shown, None)
         self.read(list(lines), names or {}, m)
         return m
 
@@ -3886,6 +3886,147 @@ class KernelSetup(KernelFixture):
         self.k.close()
         out = self.m.judge()
         self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "open")]), out)
+
+    # A log that is not whole for the run shows no connection of setup's closed: the line it lacks
+    # may be of a connection still open, made by the process and to the port of one it shows closed.
+
+    def two_reported_and_one_logged_closed(self, *more, to=REGISTRY):
+        """Every test connection is reported, so no sandbox report was lost and nothing asks the
+        kernel's log to stand in. Setup's child reports two connections to the registry (or `to`)
+        on one port, and the log has a line for one of them, closed. Then `more` lines."""
+        self.names[(181, 443)] = [to]
+        at = self.now[0]
+        self.read(self.withheld(reported=range(1, 11)) + [
+            report(181, 443, self.m.setup_tag, at=at), self.connects(181, 443), self.closes(181, 443),
+            report(181, 443, self.m.setup_tag, at=at)] + list(more))
+
+    def judged_unshown(self, why):
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "open")]), out)
+        self.assertIn("The kernel's connection log was not whole for this run", out["why"])
+        self.assertIn(why, out["why"])
+        self.assertIn(why, out["setup"]["not_shown_closed"])
+        # The report is judged as the app's and names the line's address, so the line is no
+        # connection that no report named.
+        self.assertEqual(out["kernel"]["unreported"], [], out)
+        return out
+
+    def test_a_log_the_kernel_skipped_a_line_of_shows_no_setup_connection_closed(self):
+        # The second connection's line is the one the kernel skipped: its count of skipped lines
+        # rises by one on the next line it writes.
+        self.two_reported_and_one_logged_closed(self.skipped_a_line())
+        self.judged_unshown("the kernel skipped 1 line")
+
+    def test_a_log_with_more_lines_than_the_reader_keeps_shows_no_setup_connection_closed(self):
+        with mock.patch.object(egress, "KERNEL_KEPT", 1):
+            self.two_reported_and_one_logged_closed(
+                kernel_connect(181, 443, protocol="tcp", interface="en0", local=50001))
+            self.judged_unshown("more than 1 lines")
+
+    def test_a_log_with_a_line_this_reader_could_not_read_shows_no_setup_connection_closed(self):
+        self.two_reported_and_one_logged_closed(kernel_connect(999, 443).replace("<IPv4-redacted>", "192.0.2.1"))
+        self.judged_unshown("in a shape this reader was never measured on")
+
+    def test_whatever_keeps_the_log_from_standing_in_keeps_it_from_showing_a_setup_connection_closed(self):
+        self.two_reported_and_one_logged_closed()
+        with mock.patch.object(self.k, "gap", return_value="a reason only the log's own account of itself gives"):
+            self.judged_unshown("a reason only the log's own account of itself gives")
+
+    # Nothing then shows whether a connection had closed by setup's end, where setup's hosts judge
+    # it, or was still held, where the app's do: only a host on both lists is excused.
+
+    SKIPPED_ONE = (BEATS, 20011)
+
+    def skipped_a_line(self):
+        return kernel_connect(*self.SKIPPED_ONE, process="egress-beat", skipped=1060)
+
+    def test_setup_reaching_a_host_the_app_may_reach_and_it_may_not_is_not_clean_in_a_log_that_is_not_whole(self):
+        self.two_reported_and_one_logged_closed(self.skipped_a_line(), to=API)
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(API, False, "open")]), out)
+        self.assertIn("setup reached hosts that are not on both egress.setup_allow and egress.allow", out["why"])
+        self.assertIn("the kernel skipped 1 line", out["why"])
+
+    def test_setup_reaching_a_host_on_both_lists_is_clean_in_a_log_that_is_not_whole_and_the_record_says_why(self):
+        self.m.setup_allow.append(API)
+        self.two_reported_and_one_logged_closed(self.skipped_a_line(), to=API)
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(API, True, "open")]), out)
+        self.assertIn("by setup and not shown closed before setup ended", out["why"])
+        self.assertIn("The kernel's connection log was not whole for this run", out["why"])
+        self.assertIn("the kernel skipped 1 line", out["setup"]["not_shown_closed"])
+
+    def test_a_line_with_no_close_in_a_log_that_is_not_whole_is_excused_only_by_a_host_on_both_lists(self):
+        # Its close may be the line the kernel skipped, and no report names it.
+        self.names[(181, 443)] = [API]
+        self.read(self.withheld(reported=range(1, 11)) + [self.connects(181, 443), self.skipped_a_line()])
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(k["outside"], k["by"], k["when"]) for k in out["kernel"]["unreported"]],
+                         [([API], "setup", "open")])
+        self.assertIn("to hosts that are not on both egress.setup_allow and egress.allow", out["why"])
+
+    def test_a_connection_the_log_shows_open_in_a_whole_log_is_still_judged_by_the_apps_hosts_alone(self):
+        self.names[(181, 443)] = [API]
+        self.read(self.withheld(reported=range(1, 11)) + [
+            report(181, 443, self.m.setup_tag, at=self.now[0]), self.connects(181, 443)])
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(API, True, "open")]), out)
+        self.assertEqual((out["kernel"]["state"], out["setup"]["not_shown_closed"]), ("measured", None), out)
+
+    def test_a_whole_log_with_every_report_in_shows_setups_closed_connection_closed(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld(reported=range(1, 11)) + [
+            report(181, 443, self.m.setup_tag, at=self.now[0]), self.connects(181, 443), self.closes(181, 443)])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
+        self.assertEqual((out["kernel"]["state"], out["setup"]["not_shown_closed"]), ("measured", None), out)
+        self.assertNotIn("NSURLSession", out["why"])
+
+    def excused_on_a_mac_read_as(self, request):
+        """A whole log excuses setup's closed connection on a macOS version whose reading says
+        `request` of a request made through NSURLSession."""
+        self.k.measured = dict(MEASURED_READING, nsurlsession=request)
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld(reported=range(1, 11)) + [
+            report(181, 443, self.m.setup_tag, at=self.now[0]), self.connects(181, 443), self.closes(181, 443)])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
+        return out["why"]
+
+    def test_where_the_log_shows_no_nsurlsession_request_the_record_says_one_held_open_would_be_excused_unseen(self):
+        why = self.excused_on_a_mac_read_as("no-line")
+        self.assertIn("a request made through NSURLSession to a host off this machine leaves no line in that log", why)
+        self.assertIn("would have been excused with it", why)
+
+    def test_where_the_log_was_never_measured_for_nsurlsession_the_record_says_one_may_have_been_excused(self):
+        why = self.excused_on_a_mac_read_as("unmeasured")
+        self.assertIn("Whether that log shows a request made through NSURLSession was never measured", why)
+        self.assertIn("may have been excused with it", why)
+
+    def test_a_setup_report_with_no_line_in_a_whole_log_is_judged_as_the_apps(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld(reported=range(1, 11)) + [report(181, 443, self.m.setup_tag, at=self.now[0])])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["kernel"]["state"], "measured", out)
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "unmatched")]), out)
+        self.assertIn("not shown closed before setup ended", out["why"])
 
     def test_a_connection_open_at_setups_end_that_only_the_kernel_logged_is_judged_as_the_apps(self):
         self.names[(181, 443)] = [REGISTRY]

@@ -1279,6 +1279,32 @@ class SetupTests(RunFixture):
     def by_the_app(self, egress):
         return [(d["address"], d["allowed"]) for d in egress["destinations"] if "by" not in d]
 
+    def log_not_whole(self, egress):
+        """Why the kernel's connection log showed none of setup's connections closed in this run, or
+        None. On a Mac whose log is never whole (one with a route for IPv6 beyond its own network,
+        for one) no run measures what a whole log reads, so the run says which it was."""
+        why = egress["setup"]["not_shown_closed"]
+        if why:
+            sys.stderr.write("[the kernel's connection log was not whole for this run, so no connection of setup's"
+                             " was shown closed: %s] " % why[:160])
+        return why
+
+    def assert_setups_hosts_alone_excused_nothing(self, rid, sha, egress, host=REGISTRY):
+        """What a run whose setup reached `host`, which is not on both lists, reads where the
+        kernel's connection log was not whole: never clean, and where the reach was seen, not
+        clean for a connection not shown closed, with the log's reason beside it."""
+        self.assertLessEqual(set(self.by_setup(egress)), {(host, False, "open"), (host, False, "unmatched")}, egress)
+        self.assertNotEqual(egress["verdict"], "clean", egress)
+        if not self.by_setup(egress):
+            return self.assertTrue(self.withheld(egress), egress)
+        self.assertEqual(egress["verdict"], "not-clean", egress)
+        self.assertIn("setup reached hosts that are not on both egress.setup_allow and egress.allow", egress["why"])
+        self.assertIn("The kernel's connection log was not whole for this run", egress["why"])
+        self.assertIn(egress["setup"]["not_shown_closed"], egress["why"])
+        out = self.merge_verdict(rid, sha)
+        self.assertEqual(out["decision"], "refuse")
+        self.assertIn("egress-not-clean", {p["kind"] for p in out["problems"]})
+
     def wait_for_the_app_to_be_named(self, rid, address):
         """Wait on the condition, the monitor naming the address for a connection that is not
         setup's (a report with no `by`, or a line of the kernel's log tied to the run), never a
@@ -1358,6 +1384,8 @@ class SetupTests(RunFixture):
         self.assertEqual(egress["allowed_hosts"], ["127.0.0.1", "localhost", "::1"], "setup's host joined the app's list")
         self.assertEqual(egress["setup"]["allowed_hosts"], ["127.0.0.1", "localhost", "::1", REGISTRY])
         self.assertEqual(self.by_the_app(egress), [], egress)
+        if self.log_not_whole(egress):
+            return self.assert_setups_hosts_alone_excused_nothing(rid, sha, egress)
         if self.withheld(egress):
             self.assertLessEqual(set(self.by_setup(egress)), {(REGISTRY, True, "during")}, egress)
             return self.assertIn(egress["verdict"], ("clean", "unmeasured"), egress)
@@ -1388,10 +1416,15 @@ class SetupTests(RunFixture):
             return self.assertNotEqual(egress["verdict"], "clean", egress)
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn("serve or the drive helper reached hosts outside egress.allow: %s port 9" % REGISTRY, egress["why"])
-        self.assertNotIn("setup reached hosts outside", egress["why"])
-        self.assertLessEqual(set(self.by_setup(egress)), {(REGISTRY, True, "during")}, egress)
-        if not self.withheld(egress):
-            self.assertEqual(self.by_setup(egress), [(REGISTRY, True, "during")], egress)
+        if self.log_not_whole(egress):
+            # Setup's own reach is then excused by neither list alone, and is said beside the app's.
+            self.assertLessEqual(set(self.by_setup(egress)),
+                                 {(REGISTRY, False, "open"), (REGISTRY, False, "unmatched")}, egress)
+        else:
+            self.assertNotIn("setup reached hosts", egress["why"])
+            self.assertLessEqual(set(self.by_setup(egress)), {(REGISTRY, True, "during")}, egress)
+            if not self.withheld(egress):
+                self.assertEqual(self.by_setup(egress), [(REGISTRY, True, "during")], egress)
         out = self.merge_verdict(rid, sha)
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
@@ -1405,6 +1438,9 @@ class SetupTests(RunFixture):
         if not self.by_setup(egress):
             self.assertTrue(self.withheld(egress), egress)
             return self.assertNotEqual(egress["verdict"], "clean", egress)
+        if self.log_not_whole(egress):
+            # The app's list holds the host and setup's does not, and only a host on both is excused.
+            return self.assert_setups_hosts_alone_excused_nothing(rid, sha, egress)
         self.assertEqual(self.by_setup(egress), [(REGISTRY, False, "during")], egress)
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn("setup reached hosts outside egress.setup_allow: %s port 9" % REGISTRY, egress["why"])

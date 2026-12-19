@@ -195,10 +195,27 @@ could reach it for the whole run and still read `clean`. What a run does with se
   setup's that no line of that log can be matched to (`when: "unmatched"`). A sandbox report
   names a process and a port and no connection, so one connection left open by a process on a
   port takes setup's hosts from every report for that process and port.
+- That log shows a connection closed only in a run it was WHOLE for, by the same test that lets
+  it stand in for a lost sandbox report: no line the kernel skipped, none this reader could not
+  read or tie to the run, every test connection in it, and nothing else under `egress.kernel.why`.
+  A line the log lacks may be of a connection still held, by the process and to the port of one
+  it shows closed. So in a run whose log was not whole, no report of setup's is placed
+  `"during"`: each is `"open"` or `"unmatched"`, and since nothing shows whether it closed in
+  time (where `setup_allow` judges it) or was still held (where `egress.allow` does), only a host
+  on BOTH lists excuses it. `why` says so with the log's reason, and `egress.setup` carries that
+  reason as `not_shown_closed` (null where the log could show them). A Mac whose log is never
+  whole, one with a route for IPv6 beyond its own network for instance, reads `not-clean` for
+  every setup that reaches a host on `setup_allow` alone: say so to the person, and never add
+  the host to `egress.allow` to get past it.
+- One thing a whole log still cannot show: on a macOS version whose reading says a request made
+  through NSURLSession leaves no line in it, or was never measured for one, such a request held
+  open past setup's end has no line to show it open. Beside a connection the log shows closed,
+  by the same process to the same port, it is excused with that one, and `why` says so on every
+  run whose setup had a connection excused.
 - A setup that reaches a host outside its list makes the run `not-clean`, and `why` says it was
   setup. In the receipt each of setup's entries under `destinations` and `unnamed` carries
-  `by: "setup"` and `when`, and `egress.setup` holds `state`, `why`, setup's `allowed_hosts`, and
-  when it started and ended. A project with no setup command has none of these, and its record
+  `by: "setup"` and `when`, and `egress.setup` holds `state`, `why`, setup's `allowed_hosts`,
+  `not_shown_closed`, and when it started and ended. A project with no setup command has none of these, and its record
   reads as it always did.
 - When setup's command ends, whatever is still running in its process group is killed before
   serve is started; `setup_left` in the receipt says whether anything was, and a group that

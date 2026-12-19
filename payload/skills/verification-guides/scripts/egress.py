@@ -24,7 +24,10 @@ app still may not reach. Four things keep setup's hosts for setup alone:
   * setup's hosts excuse only a connection that log shows closed by that moment. One setup
     opened and still held then could carry the served app's data, so it is judged as the
     app's, and so is a report of setup's the log has no line for (Kernel._setup_placed,
-    setup_shown).
+    setup_shown). A log that was not whole for the run shows none closed, by the one test
+    that lets it stand in for a lost report (Kernel.gap): a line it lacks may be of a
+    connection still held, beside one it shows closed. Nothing then shows which of the two a
+    connection was, so only a host on both lists excuses it.
 A project that sets up reads `clean` only where setup was started, ended and exited 0. The
 supervisor starts no serve after any other setup, and that run is `unmeasured`, or `not-clean`
 where setup was seen to reach a host outside its own.
@@ -2012,16 +2015,21 @@ class Kernel:
         """What the log shows of the connections setup made while it ran, for placing a sandbox
         report, which names a process and a port and no connection: (pid, port) -> whether every
         connection by that process to that port was closed by the time setup was over. A pair
-        with no line is not in it. Where lines were dropped nothing is shown closed, since a
-        dropped line may be of a connection that was not."""
+        with no line is not in it.
+
+        And why the log shows none of them closed, or None. A log that is not whole for the run
+        shows none: a line it lacks may be of a connection still open, by the process and to the
+        port of one it shows closed. Whole is what lets the log stand in for a lost report, and
+        nothing else (gap), so the two never part."""
+        why = self.gap()
         shown = {}
         if self.procs is None:
-            return shown
+            return shown, why
         for key, lines in self._sorted()[0].items():
             for e in lines:
                 if e["setup"] in ("during", "open"):
-                    shown[key] = shown.get(key, True) and e["setup"] == "during" and not self.over
-        return shown
+                    shown[key] = shown.get(key, True) and e["setup"] == "during" and why is None
+        return shown, why
 
     def unjudged(self):
         """Why a connection in the log that may be the drive helper's was judged by nobody, or None.
@@ -2166,7 +2174,7 @@ class Kernel:
                         % (len(unsaid), "" if one else "s", "it" if one else "them", "it" if one else "them"))
         return "; and ".join(said) or None
 
-    def judged(self, reports, allowed_ips, setup_ips=None, when=lambda report: None):
+    def judged(self, reports, allowed_ips, setup_ips=None, when=lambda report: None, held_ips=None):
         """The run's connections off this machine that are in the kernel's log and that no sandbox
         report has already judged, each with the addresses outside the allowed hosts. A line is
         left out only where lsof named where it went and a report for its process and port named
@@ -2177,23 +2185,30 @@ class Kernel:
 
         A connection by setup that the log shows closed before setup was over is judged against
         `setup_ips`, setup's own hosts, and says so (`by`, `when`); one still open then, or made
-        after, is judged against the app's (_setup_placed). `when` says of a report what the
+        after, is judged against the app's (_setup_placed), but for a line with no close in a log
+        that was not whole, whose close may be a line the log lacks: `held_ips` judges that one,
+        the hosts on both lists. `when` says of a report what the
         monitor made of it: None for the app's, `during` for setup's, and anything else for one
         judged as the app's. A report covers a line only where both were placed alike, so a
         report of a connection made while setup ran covers no line the same process wrote after
-        setup was over."""
+        setup was over. One more report covers a line: a report placed `open`, which is judged
+        against the app's hosts, covers a line placed `during` too, since the line's addresses are
+        then judged where the report is, by the hosts that excuse less."""
         if self.procs is None:
             return []
         named = {}
         for r in reports:
-            judged_as = when(r) if when(r) in (None, "during", "open") else "after"
-            named.setdefault((r["pid"], r["port"], judged_as), set()).update(r.get("addresses") or ())
+            placed = when(r)
+            for judged_as in ((placed,) if placed in (None, "during") else
+                              ("open", "during") if placed == "open" else ("after",)):
+                named.setdefault((r["pid"], r["port"], judged_as), set()).update(r.get("addresses") or ())
         found = []
         for key, lines in sorted(self._sorted()[0].items()):
             for e in lines:
                 if e["addresses"] and named.get(key + (e["setup"],), set()).issuperset(e["addresses"]):
                     continue
-                ips = (setup_ips or {}) if e["setup"] == "during" else allowed_ips
+                ips = ((setup_ips or {}) if e["setup"] == "during" else
+                       held_ips if e["setup"] == "open" and held_ips is not None else allowed_ips)
                 one = {"process": e["process"], "pid": e["pid"], "port": e["port"], "protocol": e["protocol"],
                        "family": e["family"], "interface": e["interface"], "addresses": list(e["addresses"]),
                        "outside": [a for a in e["addresses"] if a not in ips],
@@ -2250,6 +2265,25 @@ class Kernel:
                     " lost was seen by nobody" % (measured.get("macos"), ", ".join(measured.get("readings") or ())))
         return (". Whether that log shows a request made through NSURLSession was never measured on this macOS"
                 " version, so one whose sandbox report was lost may have been seen by nobody")
+
+    def setup_left_out(self):
+        """What to say, where the log showed a connection of setup's closed, of a request made
+        through NSURLSession, as left_out says it where the log stood in: such a request held
+        open past setup's end has no line to show it open."""
+        measured = self.measured if isinstance(self.measured, dict) else {}
+        request = measured.get("nsurlsession")
+        if request == kernel_readings.NS_LINE:
+            return ""
+        said = (". Setup's hosts excused what the kernel's connection log shows closed before setup ended, by process"
+                " and port. ")
+        held = ("one that setup still held open then, by the process and to the port of a connection the log shows"
+                " closed, ")
+        if request == kernel_readings.NS_NO_LINE:
+            return (said + "By the reading of macOS %s (%s) a request made through NSURLSession to a host off this"
+                    " machine leaves no line in that log, so %swould have been excused with it"
+                    % (measured.get("macos"), ", ".join(measured.get("readings") or ()), held))
+        return (said + "Whether that log shows a request made through NSURLSession was never measured on this macOS"
+                " version, so %smay have been excused with it" % held)
 
 
 class Monitor:
@@ -2315,6 +2349,9 @@ class Monitor:
         self.setup_profile = os.path.join(self.run_dir, "egress-setup.sb")
         self.setup = None  # once setup was started: its pid, when it started and ended, and why it failed
         self.setup_allowed_ips, self.setup_unresolved = {}, []
+        # Why the kernel's connection log showed no connection of setup's closed, from the judging
+        # of the reports (None where it could show them).
+        self.setup_unshown = "the reports under setup's profile were not judged in this run"
         self.canary_want = []  # the last round of canaries: (what the stream must show, in words; its message)
         self.reader_error = None
         # The run's own log of drive calls, which the harness keeps where no drive call can write.
@@ -2987,7 +3024,10 @@ class Monitor:
         Kernel.setup_shown), or in a run whose setup never was over. Every other one is judged
         against the app's. `open`: the log shows one of those connections with no close by the
         time setup was over, and a connection held open past setup's end can carry the served
-        app's data. `unmatched`: the log has no line for it, so nothing shows it closed. `after`:
+        app's data. `unmatched`: the log has no line for it, so nothing shows it closed. Either
+        of those two in a run whose log was not whole (`shown` then holds nothing closed) may
+        have closed in time all the same, so it is excused only by a host on both lists
+        (_judge_reports). `after`:
         written once setup was over, by a process setup left running. `unknown`: the line carried
         no time, or the run started no setup, and the run is never clean beside it (setup_gap)."""
         if report.get("by") != "setup":
@@ -3030,13 +3070,15 @@ class Monitor:
         return "; and ".join(said) or None
 
     def setup_field(self):
-        """What the receipt records of setup: whether it ran to its end, and the hosts it was
-        judged against."""
+        """What the receipt records of setup: whether it ran to its end, the hosts it was judged
+        against, and `not_shown_closed`: why the kernel's connection log showed no connection of
+        setup's closed (Kernel.setup_shown), or None where it could show them."""
         s = self.setup
         state = ("not-run" if s is None else "running" if s["ended"] is None else
                  "failed" if s["failure"] else "ended")
         return {"state": state, "why": s and s["failure"], "allowed_hosts": self.setup_allow,
-                "allowed_unresolved": self.setup_unresolved, "pid": s and s["pid"],
+                "allowed_unresolved": self.setup_unresolved, "not_shown_closed": self.setup_unshown,
+                "pid": s and s["pid"],
                 "started_at": s and s["started_at"], "ended_at": s and s["ended_at"]}
 
     def beat_now(self):
@@ -3558,8 +3600,14 @@ class Monitor:
                                 for e in ruled))
         with self.cond:
             reports = list(self.reports)
-        # Read once: what the kernel's connection log shows closed of setup's connections.
-        shown = self.kernel.setup_shown()
+        # Read once: what the kernel's connection log shows closed of setup's connections, and why
+        # it shows none closed where it was not whole for the run.
+        shown, self.setup_unshown = self.kernel.setup_shown()
+        # The hosts for a connection of setup's not shown closed. Where the log shows it open, the
+        # app's. Where the log was not whole, nothing shows whether it had closed by setup's end,
+        # and setup's hosts judge it, or was still held, and the app's do: so a host on both.
+        held_ips = allowed_ips if self.setup_unshown is None else {
+            addr: name for addr, name in allowed_ips.items() if addr in setup_ips}
         for r in reports:
             if r.get("mismatch"):
                 # Counted here AND below as the connection it is, so its address is in the receipt.
@@ -3571,7 +3619,7 @@ class Monitor:
             # that could be read, against the app's (_placed).
             when = self._placed(r, shown)
             mark = {"by": "setup", "when": when} if when else {}
-            ips = setup_ips if when == "during" else allowed_ips
+            ips = setup_ips if when == "during" else held_ips if when in ("open", "unmatched") else allowed_ips
             if r.get("addresses"):
                 for addr in r["addresses"]:
                     d = dests.setdefault((addr, r["port"], when), dict(
@@ -3613,7 +3661,7 @@ class Monitor:
         # What the kernel's own connection log shows of the run beyond the addresses the sandbox's
         # reports named. It is judged like a report, whatever else the log could or could not
         # show: an address outside the allowed hosts, or one never read, is not clean.
-        logged = self.kernel.judged(reports, allowed_ips, setup_ips, lambda r: self._placed(r, shown))
+        logged = self.kernel.judged(reports, allowed_ips, setup_ips, lambda r: self._placed(r, shown), held_ips)
         logged_outside = {part: sorted({"%s port %d (%s)" % (addr, k["port"], k["process"])
                                         for k in logged if whose(k) for addr in k["outside"]})
                           for part, whose in (("app", apps), ("setup", setups), ("held", helds), ("left", lefts))}
@@ -3624,9 +3672,17 @@ class Monitor:
         logged_allowed = sorted({"%s port %d (%s%s)" % (addr, k["port"], ips[addr], said)
                                  for k in logged
                                  for ips, said in [(setup_ips, ", by setup") if setups(k) else
-                                                   (allowed_ips, HELD_BY_SETUP if helds(k) else
-                                                    LEFT_BY_SETUP if lefts(k) else "")]
+                                                   (held_ips, HELD_BY_SETUP) if helds(k) else
+                                                   (allowed_ips, LEFT_BY_SETUP if lefts(k) else "")]
                                  for addr in k["addresses"] if addr in ips})
+        # Said beside anything of setup's judged as the app's for want of a close in the log, where
+        # the log could show none: the reason is then the log's, and not that connection's.
+        setup_said = ""
+        if self.setup_unshown and any(helds(e) for e in dests + unnamed + logged):
+            setup_said = SETUP_UNSHOWN % self.setup_unshown
+        # And beside a report of setup's that the log's close lines excused, what that log cannot show.
+        if any(setups(e) for e in dests + unnamed):
+            setup_said += self.kernel.setup_left_out()
         if outside or unnamed or strays or unruled or let_through or any(logged_outside.values()) or logged_unread:
             parts = []
             if let_through:
@@ -3652,10 +3708,7 @@ class Monitor:
                                          for e in strays))
             for whose, said in ((apps, "serve or the drive helper reached hosts outside egress.allow: "),
                                 (setups, "setup reached hosts outside egress.setup_allow: "),
-                                (helds, "setup reached hosts outside egress.allow over connections not shown closed"
-                                        " before setup ended, and a connection that is not is judged as the served"
-                                        " app's, since the app could send through it and setup's own hosts are"
-                                        " for setup alone: "),
+                                (helds, HELD_OUTSIDE if self.setup_unshown is None else HELD_OUTSIDE_EITHER),
                                 (lefts, "a process that setup started reached hosts outside egress.allow after setup had"
                                         " ended, or at a time that could not be read, and it is judged as the served"
                                         " app is, since setup's own hosts are for setup alone: ")):
@@ -3683,7 +3736,8 @@ class Monitor:
                     for u in beside))
             for part, said in (("app", "by serve or the drive helper to hosts outside egress.allow"),
                                ("setup", "by setup to hosts outside egress.setup_allow"),
-                               ("held", "by setup, not shown closed before setup ended, to hosts outside egress.allow"),
+                               ("held", "by setup, not shown closed before setup ended, to hosts %s"
+                                        % ("outside egress.allow" if self.setup_unshown is None else NOT_ON_BOTH)),
                                ("left", "by a process that setup started, after setup had ended, to hosts outside"
                                         " egress.allow")):
                 if logged_outside[part]:
@@ -3695,7 +3749,7 @@ class Monitor:
                 parts.append("the kernel's connection log shows connections by serve or the drive helper%s whose"
                              " address was never read: %s" % (", or by setup," if any("by" in k for k in logged) else "",
                                                               "; ".join(logged_unread)))
-            return self.field("not-clean", ". ".join(parts) + refused_said, dests, unnamed, refused)
+            return self.field("not-clean", ". ".join(parts) + setup_said + refused_said, dests, unnamed, refused)
         if dests:
             why = "every connection outside this machine went to an allowed host: " + "; ".join(
                 "%s port %d (%s%s)" % (d["address"], d["port"], d["allowed_as"],
@@ -3710,9 +3764,21 @@ class Monitor:
         if logged_allowed:
             why += (". The kernel's connection log shows connections that no sandbox report named, each to an"
                     " allowed host: " + "; ".join(logged_allowed))
-        return self.field("clean", why + refused_said, dests, unnamed, refused)
+        return self.field("clean", why + setup_said + refused_said, dests, unnamed, refused)
 
 
+# Said of a host setup reached over a connection the kernel's log shows open at setup's end.
+HELD_OUTSIDE = ("setup reached hosts outside egress.allow over connections not shown closed before setup ended, and a"
+                " connection that is not is judged as the served app's, since the app could send through it and"
+                " setup's own hosts are for setup alone: ")
+# And of one reached in a run whose log was not whole, where a host must be on both lists.
+NOT_ON_BOTH = "that are not on both egress.setup_allow and egress.allow"
+HELD_OUTSIDE_EITHER = ("setup reached hosts " + NOT_ON_BOTH + " over connections not shown closed before setup ended,"
+                       " and nothing shows whether each had closed by then, where setup's hosts judge it, or was"
+                       " still held, where the app's do, since the app could send through it: ")
+# Said where the kernel's log could show no connection of setup's closed, with the log's own reason.
+SETUP_UNSHOWN = (". The kernel's connection log was not whole for this run, so it shows none of the connections setup"
+                 " reported closed before setup ended, and egress.setup_allow alone excused none of them: %s")
 # Said of a connection to an allowed host by a process setup left running, in a reason.
 LEFT_BY_SETUP = ", by a process setup left running"
 # And of one to an allowed host that setup made and the kernel's log does not show closed in time.
