@@ -4686,7 +4686,8 @@ substitution, which is how a script usually pushes (`git push origin "$branch"`)
 holding `B=main` and `git push origin HEAD:$B` passes where the same lines typed are refused. What
 stands in front of the script's run is read: `git checkout feature && ./pushmain.sh` is refused
 as the same checkout in front of the typed push is. With no python3 the script is the file the command's
-first words name, its pushes are read in the session's folder, and a push written only in a
+first words name, or a file found by the letters of its name as set out below, its pushes are
+read in the session's folder, and a push written only in a
 comment or a quoted string counts, which refuses more scripts than push. The crude cut reads a
 command, or a script's text, only where every character of it is plain (claude-config#5347): a
 letter, a digit, a space, a line break, one of `_ . / : = , @ + % ^ ~ -`, or one of the separators
@@ -4696,9 +4697,9 @@ that opens with `=`), and which spelling of those hides a push from the cut is a
 so none of it is read. One comment is plain by its place: a first line that opens with `#!` and
 holds behind it only letters, digits, spaces and `_ . / -` is set aside, and the lines under it are
 judged alone, so a script in plain words under `#!/usr/bin/env bash` is still read for what it
-pushes. Where such a command can run git (its text holds the word git, cut by quotes
-or not, or a `$`, a backtick or a brace, any of which can make the word) and it reaches the push
-reading, every merge gate refuses it in a sentence that says what is missing (`python3 is not on
+pushes. The rule looks for git in the text itself: the word, cut by quotes or not, or a `$`, a
+backtick or a brace, any of which can make the word. Where a text that is not plain holds one of
+those and the command reaches the push reading, every merge gate refuses it in a sentence that says what is missing (`python3 is not on
 PATH`, `lib/shell-words.py` is missing, or the reader failed on it) and how to put that right,
 and the push hooks' questions (`ps_is_git_push`, `ps_is_git_commit`, `ps_is_git_add`) all three
 answer yes for it, so each hook goes on to its own checks (`ps__crude_unread` in
@@ -4707,9 +4708,40 @@ the word push, a pair of braces or a word cut by quoting. One that holds none of
 (`echo "$HOME"`, `git log --format="%h"`) passes as before, and so does one with an odd character
 that names no git and holds no `$`, backtick or brace (`cat .gitignore | grep "push"`). A command
 that is all comment gives the reader nothing to print with python3 present, and is read by the
-crude cut as it was. Over 331 commands measured on 2026-12-19, none that the reading with python3
-refuses passes with no python3, where 204 did before the change, and python3's own answers are the
-same text as before it for all 331. The fallback refuses 70 of them that python3 lets through: pushes to main
+crude cut as it was.
+A command also runs git through a file it runs, whose text is not the command's, and the crude
+cut places a script only where a piece's first words name it. What else runs a file is a list
+with no end (`nice` in front, a keyword, a pipe into a shell, a quote inside the name), so with
+no reader the command, and each script it reaches, is also read by its letters
+(`mt__crude_names` in `lib/merge-target.sh`): quotes and backslashes are dropped, and every word
+that names a file is read as a file the command runs, where the file is executable or the text
+holds a shell's name (`bash`, `sh`, `zsh`, `dash`, `ksh`), `source`, `eval` or a dot where a
+command starts. Such a file is judged as the cut judges one, its own text is read the same way
+four files deep, and its refusal ends by saying the file was found by its name. So with a
+`scripts/send.sh` that pushes to main, `nice bash scripts/send.sh`, `if true; then bash
+scripts/send.sh; fi` and `cat scripts/send.sh | bash` are refused, and so are `cat
+scripts/send.sh` and `chmod +x scripts/send.sh` where the file is executable, which the reading
+with python3 passes. Where the letters cannot show the file the command is refused as one
+nothing could read: its text holds a `$`, a backtick, a brace or a word that opens with `~name`,
+any of which can make a file's name, or it changes folder (`cd`, `pushd`, `popd`) and holds a
+shell's name or a relative path with a slash, which the new folder decides (`cd scripts && bash
+send.sh`). The pass is asked of the commands the script route reads with python3: those whose
+text holds a slash, the letters `sh`, `source`, `eval` or a dot in front of a space.
+A merge is held the same way (`mt__gh_unread`): a text that is not plain and holds the letters
+of a merge once its quotes and backslashes are dropped (`gh pr mer"g"e 7`, `g"h" pr merge 7`,
+`cu"r"l -X PUT` at a merge endpoint), or names gh beside a `$`, a backtick or a brace, is
+refused as one nothing could read, in a script's text as in the command. That takes in a merge
+the crude reading of gh recognizes and hands to the gates when it is plain: `gh pr merge 7
+--squash 2>&1 | tail -3` is refused with no python3, and `gh pr merge 7 --squash` is judged as
+before. The pass over a text's words is one awk process, and where it gives nothing the command
+is refused as unread. Both rules hold where the reader fails as where there is none, and where
+the reader read the command and python3 then failed on the scripts it runs. With a reader on
+hand the merge rule holds only for a command the reader failed on (`PS__READ_FAILED`), so a
+command python3 reads pays for no process there.
+Over 331 commands and the 207 of a later review, measured on 2026-12-19, none that the reading
+with python3 refuses passes with no python3, where 204 and 55 did before the change, and
+python3's own answers are the same text as before it for every one. The fallback refuses 79 of
+the 331 and 13 of the 207 that python3 lets through: pushes to main
 python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
 `{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
 HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
