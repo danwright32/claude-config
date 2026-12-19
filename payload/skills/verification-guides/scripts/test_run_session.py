@@ -382,6 +382,220 @@ class RunSessionTests(RunFixture):
         self.assertIn("areas-missing", r.stderr)
 
 
+# The line of each entry script that hands a command naming a run to that run's own copy. The
+# stand in for a later install below goes in right after it, so whatever runs past it is the new
+# install, and a script with no such line is the new install from its first line.
+HAND_OFF = "pinned.hand_off("
+# What every script of the later install does once it runs: says so, and refuses.
+INSTALLED_RAN = ("import os as _o, sys as _s; open(_o.path.join(_o.environ['FAKE_DIR'], 'installed-ran'), 'a')"
+                 ".write(' '.join(_s.argv) + '\\n'); _s.exit('a script installed after the run started ran: '"
+                 " + ' '.join(_s.argv))")
+
+
+def skill_without_tests(source, dest):
+    """Copy the skill folder at `source` to `dest` as an install lays it out, its tests left out."""
+    import shutil
+    shutil.copytree(source, dest, ignore=shutil.ignore_patterns("test*", "__pycache__"))
+
+
+def install_a_later_version(skill):
+    """Rewrite every script of the installed skill at `skill` as a config pull would install a later
+    version: each one refuses as soon as anything past its hand off runs. The hand off itself
+    (pinned.py) is kept, as every later version keeps it."""
+    scripts = os.path.join(skill, "scripts")
+    for name in sorted(os.listdir(scripts)):
+        path = os.path.join(scripts, name)
+        if not name.endswith(".py") or name == "pinned.py":
+            continue
+        with open(path) as f:
+            lines = f.read().split("\n")
+        at = [i for i, line in enumerate(lines) if HAND_OFF in line]
+        if len(at) > 1:
+            raise AssertionError("%s hands off in %d places" % (name, len(at)))
+        if at:
+            indent = lines[at[0]][:len(lines[at[0]]) - len(lines[at[0]].lstrip())]
+            lines.insert(at[0] + 1, indent + INSTALLED_RAN)
+        else:
+            lines.insert(0, INSTALLED_RAN)
+        with open(path + ".new", "w") as f:
+            f.write("\n".join(lines))
+        os.replace(path + ".new", path)
+    with open(os.path.join(skill, "kernel-log-readings.json"), "w") as f:
+        f.write("{ not what any version wrote")
+
+
+class RunKeepsItsOwnScriptsTests(RunFixture):
+    """A config pull that installs new scripts while a run is going changes nothing for that run
+    (claude-config#5419): `start` copies the skill into the run's own folder, and every later step
+    that names the run is run by that copy."""
+
+    def setUp(self):
+        super().setUp()
+        self.skill = os.path.join(os.path.dirname(self.home), "installed", "verification-guides")
+        skill_without_tests(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), self.skill)
+        self.installed = os.path.join(self.skill, "scripts")
+
+    def cli(self, *args):
+        return [sys.executable, os.path.join(self.installed, "run_session.py")] + list(args)
+
+    def installed_cli(self, script, *args, data=None):
+        return subprocess.run([sys.executable, os.path.join(self.installed, script)] + list(args),
+                              input=data, capture_output=True, text=True, errors="replace", env=self.env(),
+                              pass_fds=self.tie[:1] if self.tie else ())
+
+    def runner_transcript(self, nonce):
+        root = os.path.join(os.path.dirname(self.home), "transcripts")
+        path = os.path.join(root, "proj", "s1", "subagents", "agent-runner01.jsonl")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            f.write(json.dumps({"parentUuid": None, "isSidechain": True, "agentId": "runner01", "type": "user",
+                                "message": {"role": "user", "content": "Run brief. Nonce " + nonce},
+                                "uuid": "u1"}) + "\n")
+        return root
+
+    def test_a_pull_mid_run_changes_nothing_for_the_run_already_going(self):
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        install_a_later_version(self.skill)
+
+        steps = [
+            ("drive", self.installed_cli("run_session.py", "drive", rid, "--area", "invoices", "--", "open", "/")),
+            ("status", self.installed_cli("run_session.py", "status", rid)),
+            ("shoot", self.installed_cli("screenshots.py", "shoot", rid, "--side", "head", "--areas-file",
+                                         os.path.join(self.repo, v.AREAS_PATH))),
+            ("stop", self.installed_cli("run_session.py", "stop", rid)),
+            ("receipt show", self.installed_cli("verification.py", "receipt", "show", rid)),
+        ]
+        for step, done in steps:
+            self.assertEqual(done.returncode, 0, "%s: %s" % (step, done.stderr))
+        self.assert_fully_stopped(self.receipt(rid), "stop")
+
+        nonce = v.new_nonce()
+        self.extra_env = dict(self.extra_env, VERIFICATION_TRANSCRIPTS=self.runner_transcript(nonce))
+        body = os.path.join(self.fake, "body.md")
+        with open(body, "w") as f:
+            f.write("No done when list.\n")
+        draft = {"receipt_id": rid, "nonce": nonce, "areas": [{
+            "area": "invoices", "checks": [{"id": c, "result": "pass", "note": "seen"} for c in ("C1", "C2", "C3")],
+            "done_when": [], "screenshots": [], "guide_edits": []}]}
+        rendered = self.installed_cli("verification.py", "record", "render", "--pr-body", body, data=json.dumps(draft))
+        self.assertEqual(rendered.returncode, 0, "render: %s" % rendered.stderr)
+        self.assertIn("Receipt `%s`" % rid, rendered.stdout)
+        for check in ("C1", "C2", "C3"):
+            self.assertIn(check, rendered.stdout)
+
+        ran = os.path.join(self.fake, "installed-ran")
+        self.assertFalse(os.path.exists(ran), "the later install ran for the run: %s"
+                         % (open(ran).read() if os.path.exists(ran) else ""))
+
+    def test_the_supervisor_runs_from_the_runs_own_copy(self):
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(self.receipt(rid)["supervisor_pid"])],
+                             capture_output=True, text=True, errors="replace")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        own = os.path.join(self.home, "kept", rid, "skill", "scripts", "run_session.py")
+        self.assertIn(own + " _supervise", out.stdout)
+
+
+class HandOffTests(unittest.TestCase):
+    """pinned.py's copy of the skill and its hand off, without a run (claude-config#5419)."""
+
+    RID = "20261219T010203Z-abcdef0-123456"
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.realpath(self.tmp.name)
+        self.skill = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def test_the_copy_holds_the_whole_skill_but_its_tests_and_is_read_only(self):
+        import pinned
+        dest = os.path.join(self.home, "copy")
+        scripts = pinned.keep(dest, source=self.skill)
+        self.assertEqual(scripts, os.path.join(dest, "scripts"))
+        want, got = set(), set()
+        for root, folder, base in ((self.skill, want, True), (dest, got, False)):
+            for at, dirs, files in os.walk(root):
+                dirs[:] = [d for d in dirs if d != "__pycache__"]
+                for name in files:
+                    rel = os.path.relpath(os.path.join(at, name), root)
+                    if base and any(part.startswith(("test", ".")) for part in rel.split(os.sep)):
+                        continue
+                    folder.add(rel)
+        self.assertEqual(got, want)
+        for rel in ("scripts/run_session.py", "scripts/pinned.py", "kernel-log-readings.json"):
+            self.assertIn(rel, got)
+        self.assertFalse([r for r in got if os.path.basename(r).startswith("test")], got)
+        self.assertEqual(os.stat(os.path.join(scripts, "run_session.py")).st_mode & 0o777, 0o400)
+        with self.assertRaises(FileExistsError):
+            pinned.keep(dest, source=self.skill)
+
+    def test_the_copy_is_in_the_runs_own_folder(self):
+        import egress
+        import pinned
+        self.assertEqual(pinned.copy_folder(self.RID, self.home),
+                         os.path.join(egress.kept_folder(v.receipt_dir(self.RID, self.home)), "skill"))
+        self.assertIs(v.RECEIPT_ID_RE, pinned.RECEIPT_ID_RE)
+
+    def test_the_run_a_command_names(self):
+        import pinned
+        rid = self.RID
+        for words, want in (
+                ([rid, "--area", "a", "--", "open", "/"], rid),
+                ([rid, "--areas-file", "f", "--repo", "o/r", "--pr", "1", "--base-receipt", "b"], rid),
+                (["--base-receipt", "b", "--pr", "1", rid], rid),
+                (["--areas-file=f", rid], rid),
+                (["--", rid], None),
+                ([], None)):
+            self.assertEqual(pinned.run_named(words), want, words)
+
+    def hand_off(self, argv, commands, render=False, stdin=b""):
+        """Call the hand off of an installed script beside no copy and return the program it ran,
+        or None when it went on itself."""
+        from unittest import mock
+        import io
+        import pinned
+        entry = os.path.join(self.home, "installed", "run_session.py")
+        os.makedirs(os.path.dirname(entry), exist_ok=True)
+        open(entry, "w").close()
+        ran = []
+        fake_stdin = io.TextIOWrapper(io.BytesIO(stdin))
+        with mock.patch.dict(os.environ, {"VERIFICATION_HOME": self.home}), \
+                mock.patch.object(pinned.os, "execv", side_effect=lambda exe, args: ran.append(args[1])), \
+                mock.patch.object(pinned.sys, "stdin", fake_stdin):
+            pinned.hand_off(entry, argv, commands, render=render)
+            left = pinned.sys.stdin.buffer.read()
+        return (ran[0] if ran else None), left
+
+    def make_copy(self):
+        copy = os.path.join(self.home, "kept", self.RID, "skill", "scripts", "run_session.py")
+        os.makedirs(os.path.dirname(copy))
+        open(copy, "w").close()
+        return copy
+
+    def test_a_command_naming_a_run_with_a_copy_is_run_by_the_copy(self):
+        copy = self.make_copy()
+        commands = (("stop",), ("screenshots",), ("receipt", "show"))
+        for argv in (["stop", self.RID], ["screenshots", self.RID, "--areas-file", "f", "--base-receipt", "b"],
+                     ["receipt", "show", self.RID]):
+            self.assertEqual(self.hand_off(argv, commands)[0], copy, argv)
+
+    def test_a_run_that_keeps_no_copy_and_other_commands_go_on_as_installed(self):
+        self.assertEqual(self.hand_off(["stop", self.RID], (("stop",),)), (None, b""))
+        self.make_copy()
+        self.assertEqual(self.hand_off(["start", "--repo", "r"], (("stop",),)), (None, b""))
+        self.assertEqual(self.hand_off(["stop", "not-a-receipt"], (("stop",),)), (None, b""))
+
+    def test_a_render_with_no_copy_reads_the_draft_it_was_given(self):
+        draft = json.dumps({"receipt_id": self.RID, "areas": []}).encode()
+        self.assertEqual(self.hand_off(["record", "render", "--pr-body", "b"], (), render=True, stdin=draft),
+                         (None, draft))
+
+
 def pipe_pending(fd):
     """How many bytes sit unread in the pipe whose read end is `fd`."""
     import struct

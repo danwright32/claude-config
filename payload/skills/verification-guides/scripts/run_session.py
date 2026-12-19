@@ -12,7 +12,9 @@
 project's serve command under a supervisor, waits for the project's ready command, and prints the
 receipt id. `drive` runs the project's drive helper (never the Playwright tools, which a subagent
 may not use) and logs every call against the area it was for. `stop` ends the run. A record of the
-run can only be rendered once the receipt shows serve stopped.
+run can only be rendered once the receipt shows serve stopped. `start` also copies this skill into the
+run's own folder and starts the supervisor from the copy, and every later command naming the run is
+run by that copy (pinned.py), so an install of new scripts mid run changes nothing for it.
 
 `screenshots` publishes the pictures the head run and a run of the base took (screenshots.py shoot)
 and writes their `## Screenshots` block into the pull request's description on GitHub, adding it or
@@ -191,6 +193,12 @@ import traceback
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pinned  # noqa: E402
+
+# Before anything else beside this file is imported: a command naming a run is run by the copy of
+# this file that run keeps, so a later install changes nothing for a run already going (pinned.py).
+if __name__ == "__main__":
+    pinned.hand_off(__file__, sys.argv[1:], (("drive",), ("stop",), ("status",), ("screenshots",)))
 import egress  # noqa: E402
 import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
@@ -1848,6 +1856,8 @@ def start(repo, sha, areas_csv):
         os.makedirs(rdir)
         # The run's own folder, before anything of the project exists to write in it.
         os.makedirs(egress.kept_folder(rdir), mode=0o700)
+        # The run's own copy of these scripts, which its supervisor and every later step run.
+        scripts = pinned.keep(pinned.copy_folder(rid, home))
         os.ftruncate(lock_fd, 0)
         os.lseek(lock_fd, 0, os.SEEK_SET)
         os.write(lock_fd, rid.encode("utf-8", "replace"))
@@ -1881,8 +1891,8 @@ def start(repo, sha, areas_csv):
         # neither hold it nor see the variable naming it.
         tie = [] if lifeline is None else [lifeline]
         sup_env = {k: val for k, val in os.environ.items() if k != "VERIFICATION_LIFELINE_FD"}
-        sup = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_supervise", rdir, str(lock_fd),
-                                str(w_fd)] + [str(fd) for fd in tie], pass_fds=(lock_fd, w_fd, *tie),
+        sup = subprocess.Popen([sys.executable, os.path.join(scripts, "run_session.py"), "_supervise", rdir,
+                                str(lock_fd), str(w_fd)] + [str(fd) for fd in tie], pass_fds=(lock_fd, w_fd, *tie),
                                start_new_session=True, env=sup_env,
                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=rdir)
     except BaseException as e:

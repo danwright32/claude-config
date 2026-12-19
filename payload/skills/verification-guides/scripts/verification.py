@@ -70,6 +70,11 @@ import sys
 import time
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
+import pinned  # noqa: E402
+
+if __name__ == "__main__":
+    # Before anything else beside this file is imported: the run a command names runs it (pinned.py).
+    pinned.hand_off(__file__, sys.argv[1:], (("receipt", "show"),), render=True)
 
 AREAS_SCHEMA = "verification-areas/1"
 RUN_SCHEMA = "verification-run/1"
@@ -89,7 +94,7 @@ NOTE_MAX = 300
 
 AREA_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}\Z")
 SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
-RECEIPT_ID_RE = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{7}-[0-9a-f]{6}\Z")
+RECEIPT_ID_RE = pinned.RECEIPT_ID_RE
 AGENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}\Z")
 CHECK_ID_RE = re.compile(r"^C[1-9][0-9]?\Z")
 DONE_ID_RE = re.compile(r"^D[1-9][0-9]?\Z")
@@ -163,7 +168,7 @@ def first_line(s):
 
 
 def verification_home():
-    return os.environ.get("VERIFICATION_HOME") or os.path.expanduser("~/.claude-verification")
+    return pinned.home()
 
 
 def receipts_root(home=None):

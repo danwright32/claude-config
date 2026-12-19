@@ -354,6 +354,14 @@ when its run keeps a record and as `run-not-kept` when it keeps none, and in `mo
 receipt alone no longer counts as a run attempted: the run must keep its record, and the receipt
 beside it must still be that record (the warn mode rule below).
 
+A run is run by the scripts it started with (#5419). `start` copies this skill, its tests left out,
+into `kept/<id>/skill/` and starts the run's supervisor from that copy. `run_session.py` drive,
+stop, status and screenshots, `screenshots.py shoot`, and `verification.py` record render and
+receipt show hand themselves to that copy before anything else of theirs loads, so a config pull
+that installs new scripts while a run is going changes nothing for it, and the commands above are
+typed as they are. A run with no copy, started before this, is run by whatever is installed. The
+merge check is not a step of a run, and always runs as installed ([scripts/pinned.py](scripts/pinned.py)).
+
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
 whoever signed the program, but not for a request made through NSURLSession, which left no line
