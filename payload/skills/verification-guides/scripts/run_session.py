@@ -1655,8 +1655,9 @@ def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, 
     `out` is the removal, at most two log lines and the flush in `leave`, each given DISK_WAIT_S,
     and signals, which touch no file. So at most four such waits follow the limit, and a disk that
     hangs delays the end by seconds and cannot prevent it. One more wait of DISK_WAIT_S follows
-    them, on no file: the kill of what the run started outside its process groups (kill_started),
-    which asks the monitor for its list and reads the process table. Up to six more come BEFORE the limit is
+    them: the kill of what the run started outside its process groups (kill_started), which asks
+    the monitor for its list, which reads the ledger of test connections from disk, and reads the
+    process table. Up to six more come BEFORE the limit is
     set, on the lifeline's thread: three before the stop is even asked for (a log line, the write
     of the reason, and a second line when that write failed), two before the cut off (the read of
     the reason and a line when it cannot be read), and the read of stop_s here; one more line each

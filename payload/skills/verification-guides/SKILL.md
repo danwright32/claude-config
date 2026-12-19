@@ -154,7 +154,7 @@ anything by hand. `left_running_unread` is `null` when the list was a whole one,
 says why it was not: no list could be made (always so for a `recovered` run, whose monitor went
 with its supervisor, and for a run on a machine where the monitor could not start), a later list
 could not be made or what was new in it could not be read, or the run was still starting
-processes at the third list. `left_running` then still names every process known to be running,
+processes at the last list it makes (`LIST_TURNS` in run_session.py sets how many). `left_running` then still names every process known to be running,
 and is `null` only where none is known. A run with a process left running, or with a list that was
 not whole, never records `egress` as `clean`. Three things are not ended, because nothing ties them
 to the run: a process whose parent had gone before the process table was next read (a helper
