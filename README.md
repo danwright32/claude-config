@@ -1718,6 +1718,47 @@ the script's folder and naming it relatively: a gate that reads one call cannot 
 calls are one. `hooks/test-payload-write-gate-folder-change.sh` holds the cases, on stand in
 files.
 
+A script file that writes to a path it is handed as an argument is refused when the path is a
+payload path (#5400). A script whose one line is `echo x > "$1"` names no place: the place is a
+word of the command that runs it, and the gate read the file and the command apart, so that
+script run with a payload file as its argument went through with no words. Where a shell script
+file the gate reads writes to an argument, that argument as the command hands it is now judged
+as a write, in the folder the command runs in. That holds for a file on disk and for one the
+call writes from a heredoc and then runs. A script writes to an argument where a command of it
+sends its output to a target that starts with one (`"$1"`, `"$@"`, `"${2:-x}"`, `"$1/x"`,
+`"./$1"`), or hands such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git
+command that writes). A name the script sets from an argument counts as one wherever it is used
+(`f=$1`, a loop over `"$@"`, the `OPTARG` of `getopts`), and a script file that hands its
+argument on to a script file the gate reads is judged by what that file does with it. A word
+that only holds the argument further in lands somewhere else and is left: `"$work/seen-$1.txt"`
+and `/tmp/out/$1` are files under a folder of the script, as a target of a script that starts
+with a value is left when the rest of it is written out. A redirection that only reads (`<`, a
+here string) writes none of its words. Only the argument the write names is judged:
+`sed s/a/b/ "$1" > "$2"` handed a payload file to read and a file elsewhere to write is let
+through, and refused the other way round. Every argument is judged where the write names them
+all (`"$@"`, a loop over them) or the script moves them first (`shift`, `set --`), since which
+one a number then names is not worked out. A word of the command is counted as one argument
+only where it is plain letters, a string in single quotes, or a string in double quotes whose
+values are each `$NAME`, `${NAME}` or `$(cmd)`. Any other word is taken for one that may be no
+word or several when the command runs: `$OUT` or `$(cmd)` outside quotes, a pattern, `"$@"`, and
+also `"${OUT:-x}"`, `"${TMPDIR%/}/o.txt"` and `"o[1].txt"`, which the shell does make one word.
+Such a word moves each word behind it, so a write to an argument at or behind it judges every
+word from it on, and a word in front of it is still the argument its place says. A reading of
+the arguments that fails is refused in the words of what could not be read, never taken for one
+that found no write. It asks the words a script file hands the script file it runs for a payload
+path as it asks the call, with each name those script files set written out, and a failure
+anywhere else in the reading of script files asks the commands of those files the same way. A
+script that only reads what it is handed (`cat "$1"`, `grep`, `wc`, `diff`) is judged as before,
+and so is a script file that cannot be read, which was refused already when the command names a payload path beside it. Not read, and let
+through as before: an argument handed to `eval`, to a shell string, to a sourced file, to a
+program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how a wrapper script
+runs what it is given, and the same word handed to the same thing in the call itself is let
+through too; an argument under a folder only the run can work out (`"$root/$1"`); what a
+function does with the words it is called with (its `$1` is its own); a
+script that changes folder to its argument and writes there by a relative name; a program the
+gate takes for no writer; and an argument of a Python script file (`sys.argv`).
+`hooks/test-payload-write-gate-script-arguments.sh` holds the cases, on stand in files.
+
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
 folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
 payload`, typed outside every checkout, was judged where the session was and went through with no
