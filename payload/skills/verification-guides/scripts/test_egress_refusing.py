@@ -580,8 +580,8 @@ class Refusing(unittest.TestCase):
 
 
 class NothingSelectsIt(unittest.TestCase):
-    """Phase 2 adds the method and nothing that chooses it (claude-config#3576: the setting that
-    does is phase 3, which Dan signs off). This class goes when that setting ships."""
+    """No script of the skill but egress.py names the refusing method, so no run can use it until
+    a setting chooses it. Delete this class when that setting ships (claude-config#3576, phase 3)."""
 
     def test_no_other_script_of_the_skill_names_the_method(self):
         named = []

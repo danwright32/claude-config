@@ -262,8 +262,8 @@ so it cannot enforce an allow list itself; and packet capture needs root (/dev/b
 A second method is in this file and nothing selects it (claude-config#3576 phase 2, #5393):
 RefusingMonitor, which measures nothing and has the sandbox refuse every connection off this
 machine, proved by a canary at each end of the run. Everything above is the method that
-measures, the one every run uses, and none of it is changed by the second. The setting that
-would choose between them is phase 3 of the plan on #3576 and waits for Dan's sign off.
+measures, and none of it is changed by the second. Which method a run uses is chosen by nothing
+here: no setting names RefusingMonitor (claude-config#3576, phase 3).
 
 Env, for tests: VERIFICATION_EGRESS_SANDBOX (default /usr/bin/sandbox-exec) and
 VERIFICATION_EGRESS_LOG (default /usr/bin/log), the two tools a monitor cannot start without, and
@@ -3907,9 +3907,9 @@ def refused_entries(refusals, by_the_rule):
 
 # -- the second method: refuse, and measure nothing (claude-config#3576 phase 2, #5393) ------------
 #
-# NOTHING SELECTS THIS YET. run_session.py makes a Monitor for every run, and the setting that
-# would choose RefusingMonitor is phase 3 of the plan on claude-config#3576, which waits for
-# Dan's sign off: under it a connection that reads `not-clean` today is refused and reads `clean`.
+# No setting selects this method (claude-config#3576, phase 3), and NothingSelectsIt in
+# test_egress_refusing.py fails when another script names it. Under it a connection off this
+# machine is refused rather than measured, so it never reaches the outside to be named not-clean.
 #
 # Why a second method. macOS does not write the first 8 sandbox reports a minute from programs
 # Apple did not sign (claude-config#5393), a refusal's line included, so on such a Mac a run that
