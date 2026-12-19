@@ -3850,7 +3850,7 @@ mt__route_push_unplaced() {
 mt__route_git_unread() {
   ps__no_read_why
   MT_ROUTE_KIND=push
-  MT_ROUTE_WHY="$MT__UNREAD_OPEN: $PS__NO_READ_WHY, and without that reader a command is read only where it is plain text. This one holds a quote, a backslash, a redirection, a brace, a\$ or another character the shell reads as more than text, and it names git or can make the name, so whether it pushes another branch onto the default branch is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
+  MT_ROUTE_WHY="$MT__UNREAD_OPEN: $PS__NO_READ_WHY, and without that reader a command is read only where it is plain text. This one holds a quote, a backslash, a redirection, a brace, a \$ or another character the shell reads as more than text, and it names git or can make the name, so whether it pushes another branch onto the default branch is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
 }
 
 # ---- what may stand in front of a push that can reach the default branch (claude-config#3772) ----
