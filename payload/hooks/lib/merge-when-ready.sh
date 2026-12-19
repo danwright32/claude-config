@@ -234,10 +234,9 @@
 # MWR_NO_CHECKS_GRACE_SECONDS (600: how long a fresh head with no checks reported and no workflow
 # run created yet is waited on, from the first look at it, before the checks gate is asked whether
 # the repository runs any; sized from GitHub's measured delay creating a run, claude-config#3254, see
-# no_checks_wait; also how long a head whose workflow skipped every job is waited on for a run that
-# runs them, see skipped_wait), MWR_CHECKS_LIST_SECONDS (300: how long a head whose run has finished, with no
-# checks listed on the pull request, is waited on before the gates are asked; a setting, not a
-# measurement),
+# no_checks_wait and skipped_wait), MWR_CHECKS_LIST_SECONDS (300: how long a head whose run has
+# finished, with no checks listed on the pull request, is waited on before the gates are asked; a
+# setting, not a measurement),
 # MWR_HEARTBEAT_SECONDS (120: how often a wait that has not changed is said again, with how long it
 # has lasted, see wait_a_look), MWR_HEAD_LAG_SECONDS (120: how long GitHub's head for the pull request
 # may lag its branch's tip before the base is set again to resync it, and how long after that before
@@ -1662,43 +1661,26 @@ expected_runs(){
   fi
   return 0
 }
-# A WORKFLOW THAT SKIPPED EVERY JOB (claude-config#5018). Its jobs are finished and none is open,
-# so the head would go to the gates, where block-red-merge.sh refuses it (mt_skipped_said in
-# lib/merge-read.sh holds why, and the words for the workflow, which are the gate's too). A run of
-# the workflow that runs its jobs supersedes the skipped one check by check, so the head is waited
-# on for that run. No run of the workflow is unfinished here and nothing shows one coming, which is
-# the doubt no_checks_wait has about a head with no checks, so it gets the same time, GRACE from
-# the first look that found the workflow so on this head, and then a stop that names the workflow:
-# a run GitHub has created is waited on above, by runs_pending, for as long as it takes. A draft is
-# stopped at once instead: GitHub merges no draft, and where the jobs were skipped for being a
-# draft's, no run comes until it is marked ready. A head with a check that did not pass is left to
-# the gates, which stop on it at once. A skipped job the rule cannot place in a workflow, or a read
-# that fails, stops, since not knowing whether anything tested the head is not knowing it is
-# green. Sets waiting, or leaves it empty for the gates.
+# A WORKFLOW THAT SKIPPED EVERY JOB (claude-config#5018); lib/merge-read.sh's mt_skipped_said has
+# why. Nothing shows a run coming, as in no_checks_wait, so it gets GRACE from the first look that
+# found it so, then a stop. A draft gets no run until marked ready, so it stops at once.
 skip_for=""; skip_since=0
 skipped_wait(){
-  local verdicts said rc noun
-  verdicts="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" \
-    || stop 1 "Stopped: could not read from #$pr's checks whether a workflow skipped every job on its head ${head:0:7}, so whether anything tested it is not known. Nothing was merged."
-  [ "$(printf '%s' "$verdicts" | jq -r 'all(.[]; .result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))' 2>/dev/null)" = true ] || return 0
-  said="$(printf '%s' "$verdicts" | mt_skipped_said 2>/dev/null)"; rc=$?
-  if [ "$rc" -eq 3 ]; then
-    case "$said" in *", "*) noun="checks $said on its head ${head:0:7}, so which workflow skipped them" ;; *) noun="check $said on its head ${head:0:7}, so which workflow skipped it" ;; esac
-    stop 1 "Stopped: GitHub's answer names no workflow for #$pr's skipped $noun, and whether it ran any job, could not be read, and a head nothing is known to have tested is not green. Read its checks on GitHub, then run this again. Nothing was merged."
-  fi
-  [ "$rc" -eq 0 ] \
-    || stop 1 "Stopped: could not read from #$pr's checks whether a workflow skipped every job on its head ${head:0:7}, so whether anything tested it is not known. Nothing was merged."
+  local v said rc h="${head:0:7}" e="Nothing was merged." unread
+  unread="Stopped: could not read from #$pr's checks whether a workflow skipped every job on its head $h. $e"
+  v="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" || stop 1 "$unread"
+  [ "$(printf '%s' "$v" | jq -r 'all(.[]; .result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))' 2>/dev/null)" = true ] || return 0
+  said="$(printf '%s' "$v" | mt_skipped_said 2>/dev/null)"; rc=$?
+  [ "$rc" -ne 3 ] || stop 1 "Stopped: on #$pr's head $h, GitHub's answer names no workflow for the skipped $said, so whether that workflow ran any job could not be read. $e"
+  [ "$rc" -eq 0 ] || stop 1 "$unread"
   [ -n "$said" ] || return 0
-  if [ "$(printf '%s' "$view" | jq -r '.isDraft == true' 2>/dev/null)" = true ]; then
-    stop 1 "Stopped: #$pr is a draft, and $said on its head ${head:0:7}, so none of that workflow has tested it. GitHub merges no draft, and a workflow that skips a draft's jobs runs them once the pull request is marked ready, where it is written to start on that: gh pr ready $pr --repo $slug , then run this again. Nothing was merged."
-  fi
+  [ "$(printf '%s' "$view" | jq -r .isDraft 2>/dev/null)" != true ] \
+    || stop 1 "Stopped: #$pr is a draft, and $said on its head $h, so none of it has tested this head. A workflow that skips a draft's jobs runs them once it is marked ready: gh pr ready $pr --repo $slug , then run this again. $e"
   [ "$skip_for" = "$head" ] || { skip_for="$head"; now_get; skip_since="$now_r"; }
   now_get
-  if [ $(( now_r - skip_since )) -lt "$GRACE" ]; then
-    waiting="a workflow that ran nothing: $said (waiting up to $(mins "$GRACE") for a run of it that runs its jobs)"
-    return 0
-  fi
-  stop 1 "Stopped: $said on #$pr's head ${head:0:7}, and no run of that workflow that runs its jobs came in $(mins "$GRACE"), so none of it has tested this head and the checks gate refuses it. Read on the pull request's checks why its jobs were skipped, get a run of it that runs them, then run this again. Nothing was merged."
+  [ $(( now_r - skip_since )) -lt "$GRACE" ] \
+    || stop 1 "Stopped: $said on #$pr's head $h, and no run of that workflow that runs its jobs came in $(mins "$GRACE"), so none of it has tested this head. Get a run that runs them, then run this again. $e"
+  waiting="a workflow that ran nothing: $said (waiting up to $(mins "$GRACE") for a run of it that runs its jobs)"
 }
 # A JOB THAT WAITED FOR A RUNNER (claude-config#2714). GitHub runs at most a fixed number of jobs at
 # once on its hosted runners for an account's plan (20 on the Free plan, "Total concurrent jobs" on
