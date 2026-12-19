@@ -595,6 +595,77 @@ class HandOffTests(unittest.TestCase):
         self.assertEqual(self.hand_off(["record", "render", "--pr-body", "b"], (), render=True, stdin=draft),
                          (None, draft))
 
+    def test_a_copy_that_fails_partway_leaves_no_copy(self):
+        import pinned
+        source = os.path.join(self.home, "source")
+        os.makedirs(os.path.join(source, "scripts"))
+        for name in ("a.py", "b.py", "c.py"):
+            with open(os.path.join(source, "scripts", name), "w") as f:
+                f.write("# %s\n" % name)
+        os.chmod(os.path.join(source, "scripts", "b.py"), 0)
+        self.addCleanup(os.chmod, os.path.join(source, "scripts", "b.py"), 0o600)
+        dest = pinned.copy_folder(self.RID, self.home)
+        os.makedirs(os.path.dirname(dest))
+        with self.assertRaises(PermissionError):
+            pinned.keep(dest, source=source)
+        self.assertEqual(os.listdir(os.path.dirname(dest)), [], "a partial copy was left in the run's folder")
+
+    def test_a_copy_without_the_script_asked_for_refuses_by_name(self):
+        import io
+        from contextlib import redirect_stderr
+        os.makedirs(os.path.join(self.home, "kept", self.RID, "skill", "scripts"))
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            self.hand_off(["stop", self.RID], (("stop",),))
+        self.assertEqual(ctx.exception.code, 8)
+        self.assertIn("run-copy-incomplete", err.getvalue())
+        self.assertIn(self.RID, err.getvalue())
+        self.assertIn("run_session.py", err.getvalue())
+
+
+# A stand in for a run's copy of an entry script: it says which script ran and with what, and exits 0.
+COPY_SAYS = "import os, sys\nopen(os.environ['COPY_RAN'], 'a').write(os.path.basename(__file__) + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+
+
+class EveryStepHandsOffTests(unittest.TestCase):
+    """Each command of each entry script that names a run is handed to that run's copy: the script
+    beside this test is run as installed, and the run's copy is a stand in that says it ran."""
+
+    RID = HandOffTests.RID
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.realpath(self.tmp.name)
+        copy = os.path.join(self.home, "kept", self.RID, "skill", "scripts")
+        os.makedirs(copy)
+        for name in ("run_session.py", "screenshots.py", "verification.py"):
+            with open(os.path.join(copy, name), "w") as f:
+                f.write(COPY_SAYS)
+        self.said = os.path.join(self.home, "copy-ran")
+
+    def test_each_command_naming_a_run_runs_the_runs_copy(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        rid, draft = self.RID, json.dumps({"receipt_id": self.RID})
+        for script, argv, data in (
+                ("run_session.py", ["drive", rid, "--area", "a", "--", "open", "/"], None),
+                ("run_session.py", ["stop", rid], None),
+                ("run_session.py", ["status", rid], None),
+                ("run_session.py", ["screenshots", rid, "--areas-file", "f", "--repo", "o/r", "--pr", "1",
+                                    "--base-receipt", rid], None),
+                ("screenshots.py", ["shoot", rid, "--side", "head", "--areas-file", "f"], None),
+                ("verification.py", ["receipt", "show", rid], None),
+                ("verification.py", ["record", "render", "--pr-body", "b"], draft)):
+            if os.path.exists(self.said):
+                os.unlink(self.said)
+            r = subprocess.run([sys.executable, os.path.join(here, script)] + argv, input=data, text=True,
+                               capture_output=True, errors="replace",
+                               env=dict(os.environ, VERIFICATION_HOME=self.home, COPY_RAN=self.said))
+            self.assertEqual(r.returncode, 0, "%s %s: %s" % (script, argv[0], r.stderr))
+            with open(self.said) as f:
+                self.assertEqual(f.read(), "%s %s\n" % (script, " ".join(argv)), (script, argv))
+
 
 def pipe_pending(fd):
     """How many bytes sit unread in the pipe whose read end is `fd`."""

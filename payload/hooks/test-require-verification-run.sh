@@ -418,6 +418,12 @@ expect_deny "no python3" "$out" "python3 is not on PATH"
 setup '{}'
 out="$(VR_SCRIPTS="$WORK/no-such-scripts" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "the judge itself missing" "$out" "$WORK/no-such-scripts/merge_check.py"
+# verification.py imports pinned.py beside it (claude-config#5419), so a judge without it is missing.
+mkdir -p "$WORK/no-pinned"
+cp "$SCRIPTS/merge_check.py" "$SCRIPTS/verification.py" "$WORK/no-pinned/"
+setup '{}'
+out="$(VR_SCRIPTS="$WORK/no-pinned" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "the judge missing pinned.py" "$out" "$WORK/no-pinned/pinned.py is missing"
 
 echo "require-verification-run: a redirection in front of gh is the shell's, never the command's name (claude-config#2235)"
 # `2>/dev/null gh pr merge 7` merges. The reader took the redirection for the command's name, so the

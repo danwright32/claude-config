@@ -14,7 +14,7 @@ receipt id. `drive` runs the project's drive helper (never the Playwright tools,
 may not use) and logs every call against the area it was for. `stop` ends the run. A record of the
 run can only be rendered once the receipt shows serve stopped. `start` also copies this skill into the
 run's own folder and starts the supervisor from the copy, and every later command naming the run is
-run by that copy (pinned.py), so an install of new scripts mid run changes nothing for it.
+run by that copy (pinned.py), so an install of new scripts mid run does not reach those steps.
 
 `screenshots` publishes the pictures the head run and a run of the base took (screenshots.py shoot)
 and writes their `## Screenshots` block into the pull request's description on GitHub, adding it or
@@ -196,7 +196,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pinned  # noqa: E402
 
 # Before anything else beside this file is imported: a command naming a run is run by the copy of
-# this file that run keeps, so a later install changes nothing for a run already going (pinned.py).
+# this file that run keeps, so a later install does not reach a run already going (pinned.py).
 if __name__ == "__main__":
     pinned.hand_off(__file__, sys.argv[1:], (("drive",), ("stop",), ("status",), ("screenshots",)))
 import egress  # noqa: E402

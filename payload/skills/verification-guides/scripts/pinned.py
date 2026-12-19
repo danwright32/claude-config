@@ -5,9 +5,9 @@
 starts the run's supervisor from that copy. Every later command that names the run hands itself to
 the copy before it imports anything else beside it: `run_session.py` drive, stop, status and
 screenshots, `screenshots.py shoot`, and `verification.py` record render and receipt show. So a
-config pull that installs new scripts while a run is going changes nothing for that run, whichever
-path a session types. A run that keeps no copy, one started by a harness from before this file, is
-gone by with whatever is installed, as before.
+config pull that installs new scripts while a run is going does not reach those steps, whichever
+path a session types; SKILL.md names what it can still reach. A run that keeps no copy, one started
+by a harness from before this file, is gone by with whatever is installed, as before.
 
 What callers can rely on: the copy's place is a contract between the version installed now and
 every version that started a run still going, so it never moves. This file imports nothing beside
@@ -15,10 +15,12 @@ it, since it runs before the rest are loaded, so a later install of them that ca
 imported still stops nothing a run already going does.
 """
 
+import errno
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -48,27 +50,37 @@ def left_out(name):
 def keep(dest, source=None):
     """Copy the skill at `source` (this file's own) to `dest`, which must not exist yet, and return
     the copy's scripts folder. Each file is made anew and never written through a symlink, and only
-    regular files are copied. Raises OSError, the copy then partial, for `start` to abandon the run.
+    regular files are copied. Raises OSError for `start` to abandon the run.
 
-    The copy is made with plain reads and writes, not shutil, so a test that fails the copy of a
-    guide fails that copy alone."""
+    The copy is made in a folder beside `dest` and renamed into place once whole, so `dest` is the
+    whole copy or is not there: a run's copy found without a script it should hold is refused
+    (own_copy), never run in part. The copy is made with plain reads and writes, not shutil, so a
+    test that fails the copy of a guide fails that copy alone."""
     source = source or skill_root()
-    os.mkdir(dest, 0o700)
-    for folder, dirs, files in os.walk(source):
-        dirs[:] = sorted(d for d in dirs if not left_out(d) and not os.path.islink(os.path.join(folder, d)))
-        rel = os.path.relpath(folder, source)
-        into = dest if rel == "." else os.path.join(dest, rel)
-        if rel != ".":
-            os.mkdir(into, 0o700)
-        for name in sorted(files):
-            path = os.path.join(folder, name)
-            if left_out(name) or os.path.islink(path) or not os.path.isfile(path):
-                continue
-            with open(path, "rb") as f:
-                data = f.read()
-            fd = os.open(os.path.join(into, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
-            with os.fdopen(fd, "wb") as out:
-                out.write(data)
+    if os.path.lexists(dest):
+        raise FileExistsError(errno.EEXIST, "the run already keeps a copy of its scripts", dest)
+    part = dest + ".partial"
+    os.mkdir(part, 0o700)
+    try:
+        for folder, dirs, files in os.walk(source):
+            dirs[:] = sorted(d for d in dirs if not left_out(d) and not os.path.islink(os.path.join(folder, d)))
+            rel = os.path.relpath(folder, source)
+            into = part if rel == "." else os.path.join(part, rel)
+            if rel != ".":
+                os.mkdir(into, 0o700)
+            for name in sorted(files):
+                path = os.path.join(folder, name)
+                if left_out(name) or os.path.islink(path) or not os.path.isfile(path):
+                    continue
+                with open(path, "rb") as f:
+                    data = f.read()
+                fd = os.open(os.path.join(into, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+                with os.fdopen(fd, "wb") as out:
+                    out.write(data)
+        os.rename(part, dest)
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)
+        raise
     return os.path.join(dest, "scripts")
 
 
@@ -128,13 +140,21 @@ def hand_off(entry, argv, commands, render=False):
 
 
 def own_copy(entry, receipt_id):
-    """The path of the run's copy of the script `entry`, or None where there is none to hand to."""
+    """The path of the run's copy of the script `entry`, or None where the run keeps no copy or
+    `entry` is that copy. A copy without `entry` in it is refused by name, exit 8, and nothing is
+    run: a run is run by the scripts it started with or not at all."""
     if not isinstance(receipt_id, str) or not RECEIPT_ID_RE.match(receipt_id):
         return None
-    copy = os.path.join(copy_folder(receipt_id), "scripts", os.path.basename(entry))
+    folder = copy_folder(receipt_id)
+    copy = os.path.join(folder, "scripts", os.path.basename(entry))
     try:
         if os.path.samefile(copy, entry):
             return None
     except FileNotFoundError:
-        return None
+        if not os.path.lexists(folder):
+            return None
+        print("verification: run-copy-incomplete: run %s keeps its own copy of the scripts at %s, but %s is not"
+              " in it, so nothing was run for it: a run is run only by the scripts it started with. Start a"
+              " new run" % (receipt_id, folder, os.path.join("scripts", os.path.basename(entry))), file=sys.stderr)
+        sys.exit(8)
     return copy

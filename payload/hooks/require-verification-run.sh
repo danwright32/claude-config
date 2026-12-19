@@ -292,7 +292,7 @@ esac
 # The judge needs python3, asked only now that the rule is known to apply, so a machine without it
 # loses nothing on the repositories that never opted in (L54).
 command -v python3 >/dev/null 2>&1 || deny "Cannot judge this merge's verification runs: $(ps_detector_absent_why "python3 is not on PATH" "require-verification-run.sh judges them through merge_check.py and verification.py, the one reader of every verification format, so with it absent nothing here can tell a passing run from a missing one." "python3") $OVERRIDE"
-for f in merge_check.py verification.py; do
+for f in merge_check.py verification.py pinned.py; do
   [ -f "$SCRIPTS/$f" ] || deny "Cannot judge this merge's verification runs: $SCRIPTS/$f is missing, and it is part of the judge (the verification-guides skill). Restore it with claude-sync pull. $OVERRIDE"
 done
 
