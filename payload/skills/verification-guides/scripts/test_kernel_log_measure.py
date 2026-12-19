@@ -751,6 +751,21 @@ class TheOriginUnsaid(unittest.TestCase):
         self.assertNotIn("pa55word", said)
         self.assertNotIn("deploy-me", said)
 
+    def test_a_user_name_is_hidden_in_every_address_that_is_not_ssh(self):
+        for scheme in ("ftp", "ftps", "persistent-https", "git", "file", "HTTP"):
+            origin = "%s://tok3n-value@example.invalid/o/r.git" % scheme
+            said = klm.unsaid("could not reach tok3n-value", origin)
+            self.assertNotIn("tok3n-value", said, scheme)
+
+    def test_an_ssh_user_name_before_an_empty_password_is_hidden(self):
+        origin = "ssh://tok3n-value:@example.invalid/o/r.git"
+        self.assertNotIn("tok3n-value", klm.unsaid("refused tok3n-value", origin))
+
+    def test_every_ssh_spelling_with_no_password_keeps_its_user_name(self):
+        for scheme in ("ssh", "git+ssh", "ssh+git", "SSH"):
+            origin = "%s://git@example.invalid/o/r.git" % scheme
+            self.assertEqual(klm.unsaid("git exited 128", origin), "git exited 128", scheme)
+
 
 READINGS = "payload/skills/verification-guides/kernel-log-readings.json"
 
