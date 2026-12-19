@@ -16,6 +16,7 @@ import {
   RECENT_MS,
   revertLine,
   STALLED_MS,
+  suiteEndpoint,
   type DeployStore,
   type Stop,
 } from '../hooks/deploynight.ts'
@@ -43,7 +44,11 @@ const apiOf = (answers: Answers, asked: string[] = []): GhJson => async endpoint
 }
 // One name's runs on a commit as GitHub lists them, the first given the oldest.
 type Run = [status: string, conclusion?: string]
-const runs = (name: string, ...r: Run[]) => ({ total_count: r.length, check_runs: r.map(([status, conclusion], i) => ({ id: 100 + i, name, status, conclusion: conclusion ?? null })) })
+const SUITE = 7
+const runs = (name: string, ...r: Run[]) => ({ total_count: r.length, check_runs: r.map(([status, conclusion], i) => ({ id: 100 + i, name, status, conclusion: conclusion ?? null, check_suite: { id: SUITE } })) })
+// One check run written out, in the workflow run (GitHub's check suite) it belongs to, and a listing of some.
+const run = (id: number, name: string, conclusion: string | null, suite: number = SUITE) => ({ id, name, status: conclusion === null ? 'in_progress' : 'completed', conclusion, check_suite: { id: suite } })
+const listed = (...check_runs: unknown[]) => ({ total_count: check_runs.length, check_runs })
 const PASSED: Run[] = [['completed', 'success']]
 const FAILED: Run[] = [['completed', 'failure']]
 const RUNNING: Run[] = [['in_progress']]
@@ -89,7 +94,12 @@ const failedMark = (pr: number, why: string, repo = 'o/r', more: Record<string, 
 const heldMark = (pr: number, past: number, more: Record<string, unknown> = {}) => ({ [fileOf('o/r', pr, 'held', past)]: JSON.stringify({ v: 1, repo: 'o/r', pr, at: T, session: 's2', past, ...more }) })
 const throughMark = (pr: number, at: number) => ({ [fileOf('o/r', pr, 'through', at)]: JSON.stringify({ v: 1, repo: 'o/r', pr, at, session: 's9' }) })
 const SKIPPED: Run[] = [['completed', 'skipped']]
-const skippedWhy = (c: string) => `its check Deploy app was skipped on ${on(c)}, which GitHub does when a job it needs failed`
+// The workflow run a lone skipped Deploy app sits in, as GitHub lists its checks: that run and what ran beside it.
+const itsRun = (...beside: unknown[]) => listed(run(100, NAME, 'skipped'), ...beside)
+const CLEAN = { [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', 'success')) }
+const BROKEN = { [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', 'failure')) }
+const skippedWhy = (c: string) => `its check Deploy app was skipped on ${on(c)}, in a run where the check Build failed`
+const cleanWhy = (c: string) => `its check Deploy app was skipped on ${on(c)} in a run where no check failed`
 const PAST_SAID = (pr: number) => `A pull request that reverts #${pr} or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#${pr}", as GitHub's Revert button writes it, or "Fixes the overnight deploy of #${pr}".`
 const ask = (pr: number, repo = 'o/r') => ({ repo, pr, session: 's2', now: T, checks: CHECKS })
 const refused = (s: Stop) => {
@@ -158,22 +168,100 @@ describe("a deploy's outcome, read from GitHub", () => {
     expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [['completed', 'stale']])))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app ended as stale on ${on('a')}, which says neither that the deploy is live nor that it failed` })
   })
 
-  test('a listed check that was skipped is a failed deploy, in words that say it was skipped and never that it failed', async () => {
-    // GitHub skips a job when a job it needs failed, so a pipeline that broke before its deploy job shows only this.
-    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', SKIPPED)))).toEqual({ kind: 'failed', skipped: true, why: skippedWhy('a') })
-    // Any run of the name, as with a failure.
-    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [...SKIPPED, ...PASSED])))).toEqual({ kind: 'failed', skipped: true, why: skippedWhy('a') })
-    // A run of the name that failed outright is said in preference, in the same check and in another listed one.
-    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [...SKIPPED, ...FAILED])))).toEqual({ kind: 'failed', why: `its check Deploy app is failure on ${on('a')}` })
-    const smoke = checkEndpoint('o/r', sha('a'), 'Smoke')
-    expect(await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf({ ...mergedPr(10, 'a', SKIPPED), [smoke]: runs('Smoke', ...FAILED) }))).toEqual({ kind: 'failed', why: `its check Smoke is failure on ${on('a')}` })
+  test('live when some listed checks passed and the rest were skipped in a run where no check failed', async () => {
+    const DOCS = 'Deploy docs'
+    const docs = checkEndpoint('o/r', sha('a'), DOCS)
+    const asked: string[] = []
+    const github = { ...mergedPr(10, 'a', PASSED), [docs]: listed(run(201, DOCS, 'skipped')), [suiteEndpoint('o/r', SUITE)]: listed(run(100, NAME, 'success'), run(201, DOCS, 'skipped'), run(300, 'Build', 'success')) }
+    expect(await deployOutcome('o/r', 10, [NAME, DOCS], apiOf(github, asked))).toEqual({ kind: 'live', why: `its check Deploy app passed on ${on('a')}, and Deploy docs was skipped there in a run where no check failed` })
+    expect(suiteEndpoint('o/r', SUITE)).toBe('repos/o/r/check-suites/7/check-runs?per_page=100')
+    expect(asked).toEqual([prEndpoint('o/r', 10), checkEndpoint('o/r', sha('a'), NAME), docs, suiteEndpoint('o/r', SUITE)])
+    // Two skipped in one run: the run's checks are asked for once.
+    const API = 'Deploy api'
+    const api = checkEndpoint('o/r', sha('a'), API)
+    const more = { ...github, [api]: listed(run(202, API, 'skipped')), [suiteEndpoint('o/r', SUITE)]: listed(run(100, NAME, 'success'), run(201, DOCS, 'skipped'), run(202, API, 'skipped')) }
+    const again: string[] = []
+    expect(await deployOutcome('o/r', 10, [NAME, DOCS, API], apiOf(more, again))).toEqual({ kind: 'live', why: `its check Deploy app passed on ${on('a')}, and Deploy docs, Deploy api were skipped there, each in a run where no check failed` })
+    expect(again.filter(e => e.includes('/check-suites/'))).toEqual([suiteEndpoint('o/r', SUITE)])
   })
 
-  test('a failed or skipped listed check is a failed deploy even where another listed one is running or could not be read', async () => {
+  test('a listed check skipped in a run where another check failed or timed out is a failed deploy, said as skipped beside that check', async () => {
+    const broken = (conclusion: string) => ({ ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', conclusion)) })
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(broken('failure')))).toEqual({ kind: 'failed', skipped: true, why: skippedWhy('a') })
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(broken('timed_out')))).toEqual({ kind: 'failed', skipped: true, why: `its check Deploy app was skipped on ${on('a')}, in a run where the check Build timed out` })
+    // Any run of the name, as with a failure: a newer pass of it in another run does not answer for the skip.
+    const both = { ...broken('failure'), [checkEndpoint('o/r', sha('a'), NAME)]: listed(run(100, NAME, 'skipped'), run(101, NAME, 'success', 8)) }
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(both))).toEqual({ kind: 'failed', skipped: true, why: skippedWhy('a') })
+    // A failed check seen in a listing GitHub cut short still counts.
+    const cut = { ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: { total_count: 140, check_runs: [run(300, 'Build', 'failure')] } }
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(cut))).toEqual({ kind: 'failed', skipped: true, why: skippedWhy('a') })
+    // A run of the name that failed outright is said in preference, in the same check and in another listed one, and no run's checks are then asked for.
+    const asked: string[] = []
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [...SKIPPED, ...FAILED]), asked))).toEqual({ kind: 'failed', why: `its check Deploy app is failure on ${on('a')}` })
+    expect(asked.some(e => e.includes('/check-suites/'))).toBe(false)
+    const smoke = checkEndpoint('o/r', sha('a'), 'Smoke')
+    expect(await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf({ ...broken('failure'), [smoke]: runs('Smoke', ...FAILED) }))).toEqual({ kind: 'failed', why: `its check Smoke is failure on ${on('a')}` })
+  })
+
+  test('a listed check skipped beside checks that were canceled, passed or still running, and none that failed or timed out, is no failed deploy', async () => {
+    const smoke = checkEndpoint('o/r', sha('a'), 'Smoke')
+    const besides: unknown[][] = [[run(300, 'Build', 'cancelled')], [run(300, 'Build', 'cancelled'), run(301, 'Lint', 'cancelled')], [run(300, 'Build', 'neutral'), run(301, 'Lint', 'skipped')], [run(300, 'Build', null)], [run(300, 'Build', 'action_required')], []]
+    for (const beside of besides) {
+      const github = { ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: itsRun(...beside) }
+      // It took no part: another listed check that passed makes the deploy live, and one still running leaves it unconfirmed in that check's words.
+      expect((await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf({ ...github, [smoke]: runs('Smoke', ...PASSED) }))).kind).toBe('live')
+      expect(await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf({ ...github, [smoke]: runs('Smoke', ...RUNNING) }))).toEqual({ kind: 'unconfirmed', why: `its check Smoke is in_progress on ${on('a')}` })
+    }
+  })
+
+  test('when every listed check was skipped in a run where no check failed the merge deployed nothing, which is final', async () => {
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf({ ...mergedPr(10, 'a', SKIPPED), ...CLEAN }))).toEqual({ kind: 'skipped', why: cleanWhy('a') })
+    const DOCS = 'Deploy docs'
+    const two = { ...mergedPr(10, 'a', SKIPPED), [checkEndpoint('o/r', sha('a'), DOCS)]: listed(run(201, DOCS, 'skipped')), [suiteEndpoint('o/r', SUITE)]: listed(run(100, NAME, 'skipped'), run(201, DOCS, 'skipped'), run(300, 'Build', 'success')) }
+    expect(await deployOutcome('o/r', 10, [NAME, DOCS], apiOf(two))).toEqual({ kind: 'skipped', why: `its checks Deploy app, Deploy docs were skipped on ${on('a')}, each in a run where no check failed` })
+    // A name skipped in two runs is read in each, once.
+    const asked: string[] = []
+    const twice = { ...mergedPr(10, 'a', listed(run(100, NAME, 'skipped'), run(101, NAME, 'skipped', 8))), ...CLEAN, [suiteEndpoint('o/r', 8)]: listed(run(101, NAME, 'skipped', 8)) }
+    expect((await deployOutcome('o/r', 10, CHECKS, apiOf(twice, asked))).kind).toBe('skipped')
+    expect(asked.filter(e => e.includes('/check-suites/'))).toEqual([suiteEndpoint('o/r', SUITE), suiteEndpoint('o/r', 8)])
+    // And a failed check in either run makes it a failed deploy.
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf({ ...twice, [suiteEndpoint('o/r', 8)]: listed(run(101, NAME, 'skipped', 8), run(300, 'Build', 'failure', 8)) }))).toEqual({ kind: 'failed', skipped: true, why: skippedWhy('a') })
+  })
+
+  test('a run of a name skipped where no check failed is left out, and the newest of its other runs decides', async () => {
+    const name = checkEndpoint('o/r', sha('a'), NAME)
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf({ ...mergedPr(10, 'a', []), ...CLEAN, [name]: listed(run(100, NAME, 'skipped'), run(101, NAME, 'success', 8)) }))).toEqual({ kind: 'live', why: `its check Deploy app passed on ${on('a')}` })
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf({ ...mergedPr(10, 'a', []), ...CLEAN, [name]: listed(run(100, NAME, 'skipped'), run(101, NAME, null, 8)) }))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app is in_progress on ${on('a')}` })
+  })
+
+  test("where the checks of a skipped check's run cannot be read the deploy is unconfirmed, never guessed either way, and never final", async () => {
+    const at = T - 9 * 3_600_000
+    const suite = suiteEndpoint('o/r', SUITE)
+    const unread: [unknown, string][] = [
+      [{ fails: 'HTTP 502' }, 'HTTP 502'],
+      [{ total_count: 'many' }, "GitHub's answer could not be read"],
+      // A listing cut short with no failed check in it says nothing of the checks left off.
+      [{ total_count: 140, check_runs: [run(100, NAME, 'skipped'), run(300, 'Build', 'success')] }, 'GitHub did not list every check of that run'],
+      [listed(run(300, 'Build', 'success')), 'GitHub did not list the skipped check among them'],
+      [listed(run(100, NAME, 'skipped'), { id: 300, name: 'Build' }), "GitHub's answer could not be read"],
+    ]
+    for (const [answer, reason] of unread)
+      expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedAt({ ...mergedPr(10, 'a', SKIPPED), [suite]: answer }, 10, at)))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app was skipped on ${on('a')}, and whether a check failed in its run could not be read (${reason})` })
+    // No answer at all, and a skipped check GitHub names no run for.
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedAt(mergedPr(10, 'a', SKIPPED), 10, at)))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app was skipped on ${on('a')}, and whether a check failed in its run could not be read (HTTP 404: Not Found (${suite}))` })
+    const bare = { total_count: 1, check_runs: [{ id: 100, name: NAME, status: 'completed', conclusion: 'skipped' }] }
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedAt({ ...mergedPr(10, 'a', bare), ...CLEAN }, 10, at)))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app was skipped on ${on('a')}, and whether a check failed in its run could not be read (GitHub named no run for it)` })
+    // Another listed check that passed does not make it live, and one that failed is still a failed deploy.
+    const smoke = checkEndpoint('o/r', sha('a'), 'Smoke')
+    expect((await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf({ ...mergedPr(10, 'a', SKIPPED), [suite]: { fails: 'HTTP 502' }, [smoke]: runs('Smoke', ...PASSED) }))).kind).toBe('unconfirmed')
+    expect((await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf({ ...mergedPr(10, 'a', SKIPPED), [suite]: { fails: 'HTTP 502' }, [smoke]: runs('Smoke', ...FAILED) }))).kind).toBe('failed')
+  })
+
+  test('a failed listed check is a failed deploy even where another listed one is running or could not be read, and so is one skipped beside a failed check', async () => {
     const smoke = checkEndpoint('o/r', sha('a'), 'Smoke')
     expect((await deployOutcome('o/r', 10, ['Smoke', NAME], apiOf({ ...mergedPr(10, 'a', FAILED), [smoke]: { fails: 'HTTP 502' } }))).kind).toBe('failed')
     expect((await deployOutcome('o/r', 10, ['Smoke', NAME], apiOf({ ...mergedPr(10, 'a', FAILED), [smoke]: runs('Smoke', ...RUNNING) }))).kind).toBe('failed')
-    expect(await deployOutcome('o/r', 10, ['Smoke', NAME], apiOf({ ...mergedPr(10, 'a', RUNNING), [smoke]: runs('Smoke', ...SKIPPED) }))).toMatchObject({ kind: 'failed', skipped: true })
+    expect(await deployOutcome('o/r', 10, ['Smoke', NAME], apiOf({ ...mergedPr(10, 'a', SKIPPED), ...BROKEN, [smoke]: runs('Smoke', ...RUNNING) }))).toMatchObject({ kind: 'failed', skipped: true })
   })
 
   test('an unconfirmed reading that waiting will not change carries when GitHub says the pull request merged, and one that can still change does not', async () => {
@@ -317,9 +405,10 @@ describe("the night's record", () => {
     expect(await readNight(folder({ [fileOf('o/r', 11, 'entry')]: JSON.stringify({ v: 1, repo: 'o/r', pr: 10, at: T, session: 's1', checks: CHECKS }) }).store)).toEqual({ why: `${fileOf('o/r', 11, 'entry')} holds the record of another pull request` })
     const how = { [fileOf('o/r', 14, 'past', 10)]: JSON.stringify({ v: 1, repo: 'o/r', pr: 14, at: T, session: 's2', past: 10, how: 'because' }) }
     expect(await readNight(folder(how).store)).toEqual({ why: `${fileOf('o/r', 14, 'past', 10)} is not a record this reader knows` })
-    // A skipped deploy check is never an ending: it is a failed deploy, kept as one.
-    const ended = { [fileOf('o/r', 11, 'ended')]: JSON.stringify({ v: 1, repo: 'o/r', pr: 11, at: T, how: 'skipped', why: 'its check Deploy app was skipped' }) }
-    expect(await readNight(folder(ended).store)).toEqual({ why: `${fileOf('o/r', 11, 'ended')} is not a record this reader knows` })
+    // An ending is a live deploy or a merge that deployed nothing, and nothing else.
+    const ended = (how: string) => ({ [fileOf('o/r', 11, 'ended')]: JSON.stringify({ v: 1, repo: 'o/r', pr: 11, at: T, how, why: 'its check Deploy app was skipped' }) })
+    expect(await readNight(folder(ended('skipped')).store)).toMatchObject({ ended: [{ pr: 11, how: 'skipped', why: 'its check Deploy app was skipped' }] })
+    expect(await readNight(folder(ended('failed')).store)).toEqual({ why: `${fileOf('o/r', 11, 'ended')} is not a record this reader knows` })
     // A held record and a later let through are each read only under the name that says which.
     expect(await readNight(folder({ [fileOf('o/r', 12, 'held', 9)]: Object.values(heldMark(12, 10))[0] as string }).store)).toEqual({ why: `${fileOf('o/r', 12, 'held', 9)} holds the record of another pull request` })
     expect(await readNight(folder({ [fileOf('o/r', 12, 'through', T)]: Object.values(throughMark(12, T + 1))[0] as string }).store)).toEqual({ why: `${fileOf('o/r', 12, 'through', T)} holds the record of another pull request` })
@@ -375,9 +464,36 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
     expect(asked.filter(e => e.includes('/pulls/10') || e.includes('/check-runs'))).toEqual([])
   })
 
-  test('an earlier merge whose deploy check was skipped stops the night as a failed deploy, in words that say what was read, with the same way past it', async () => {
+  test('an earlier merge whose every deploy check was skipped where no check failed deployed nothing, holds nothing, and is kept as that', async () => {
     const f = folder(entry(10))
-    const s = refused(await judgeDeployStop(ask(12), f.store, apiOf({ ...mergedPr(10, 'a', SKIPPED), ...openPr(12) })))
+    expect(await judgeDeployStop(ask(12), f.store, apiOf({ ...mergedPr(10, 'a', SKIPPED), ...CLEAN, ...openPr(12) }))).toEqual(LET)
+    expect(JSON.parse(f.files[fileOf('o/r', 10, 'ended')] as string)).toEqual({ v: 1, repo: 'o/r', pr: 10, at: T, how: 'skipped', why: cleanWhy('a') })
+    expect(fileOf('o/r', 10, 'failed') in f.files).toBe(false)
+    // Final: the next merge asks GitHub nothing about it.
+    const asked: string[] = []
+    expect(await judgeDeployStop({ ...ask(13), now: T + RECENT_MS }, f.store, apiOf({ ...openPr(12), ...openPr(13) }, asked))).toEqual(LET)
+    expect(asked.filter(e => e.includes('/pulls/10') || e.includes(sha('a')) || e.includes('/check-suites/'))).toEqual([])
+  })
+
+  test('an earlier merge with one deploy check passed and another skipped where no check failed is live and holds nothing', async () => {
+    const DOCS = 'Deploy docs'
+    const f = folder(entry(10, { checks: [NAME, DOCS] }))
+    const github = { ...mergedPr(10, 'a', PASSED), [checkEndpoint('o/r', sha('a'), DOCS)]: listed(run(201, DOCS, 'skipped')), [suiteEndpoint('o/r', SUITE)]: listed(run(100, NAME, 'success'), run(201, DOCS, 'skipped')), ...openPr(12) }
+    expect(await judgeDeployStop({ ...ask(12), checks: [NAME, DOCS] }, f.store, apiOf(github))).toEqual(LET)
+    expect(JSON.parse(f.files[fileOf('o/r', 10, 'ended')] as string)).toMatchObject({ how: 'live' })
+  })
+
+  test("an earlier merge whose skipped check's run cannot be read holds the next merge as one to send again, however long ago it merged", async () => {
+    const merged = T - 9 * 3_600_000
+    const f = folder(entry(10, { at: merged - 60_000 }))
+    const s = refused(await judgeDeployStop(ask(12), f.store, apiOf({ ...mergedAt(mergedPr(10, 'a', SKIPPED), 10, merged), [suiteEndpoint('o/r', SUITE)]: { fails: 'HTTP 502' }, ...openPr(12) })))
+    expect(s).toMatchObject({ cause: 'unconfirmed', again: true, blocker: 10 })
+    expect(Object.keys(f.files)).toEqual([fileOf('o/r', 10, 'entry')])
+  })
+
+  test('an earlier merge whose deploy check was skipped in a run where a check failed stops the night as a failed deploy, in words that say what was read, with the same way past it', async () => {
+    const f = folder(entry(10))
+    const s = refused(await judgeDeployStop(ask(12), f.store, apiOf({ ...mergedPr(10, 'a', SKIPPED), ...BROKEN, ...openPr(12) })))
     expect(s).toMatchObject({ cause: 'failed', again: false, blocker: 10 })
     const why = `the deploy of PR #10, merged there earlier tonight, did not run (${skippedWhy('a')}), which is read as a failed deploy, so nothing more merges in o/r tonight except a pull request that reverts #10 or fixes it`
     expect(s.why).toBe(why)
@@ -461,8 +577,8 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
     expect(JSON.parse(f.files[fileOf('o/r', 12, 'held', 10)] as string)).toEqual({ v: 1, repo: 'o/r', pr: 12, at: T, session: 's2', past: 10 })
   })
 
-  test('an unconfirmed deploy that waiting will not change is refused as one to send again until half an hour after its merge, and from then finally, kept for the morning', async () => {
-    expect(STALLED_MS).toBe(30 * 60_000)
+  test('an unconfirmed deploy that waiting will not change is refused as one to send again until three hours after its merge, and from then finally, kept for the morning', async () => {
+    expect(STALLED_MS).toBe(180 * 60_000)
     const merged = T - STALLED_MS
     const cut = { total_count: 140, check_runs: [{ id: 1, name: NAME, status: 'completed', conclusion: 'success' }] }
     const whys: [unknown, string][] = [
@@ -480,7 +596,7 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
       expect(Object.keys(f.files)).toEqual([fileOf('o/r', 10, 'entry')])
       const s = refused(await judgeDeployStop(ask(12), f.store, apiOf(github)))
       expect(s).toMatchObject({ cause: 'unconfirmed', again: false, blocker: 10 })
-      expect(s.why).toBe(`the deploy of PR #10 is still unconfirmed 30 minutes or more after it merged there at ${etWhen(merged)} (${why}), which waiting will not change`)
+      expect(s.why).toBe(`the deploy of PR #10 is still unconfirmed 3 hours or more after it merged there at ${etWhen(merged)} (${why}), which waiting will not change`)
       expect(s.next).toBe(`This refusal is final for tonight: leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work. ${PAST_SAID(10)}`)
       expect(JSON.parse(f.files[fileOf('o/r', 12, 'held', 10)] as string)).toEqual({ v: 1, repo: 'o/r', pr: 12, at: T, session: 's2', past: 10 })
       expect(fileOf('o/r', 12, 'entry') in f.files).toBe(false)
@@ -736,12 +852,14 @@ describe("the morning report's lead", () => {
       ...entry(13),
       ...entry(16),
       ...entry(17),
+      ...entry(18),
       ...entry(20, {}, 'o/other'),
       ...failedMark(12, `its check Deploy app is failure on ${on('c')}`),
       ...heldMark(15, 12),
       ...heldMark(14, 12, { session: 's3' }),
       [fileOf('o/r', 16, 'past', 12)]: JSON.stringify({ v: 1, repo: 'o/r', pr: 16, at: T, session: 's2', past: 12, how: 'revert' }),
       ...failedMark(17, skippedWhy('e'), 'o/r', { skipped: true }),
+      [fileOf('o/r', 18, 'ended')]: JSON.stringify({ v: 1, repo: 'o/r', pr: 18, at: T, how: 'skipped', why: cleanWhy('f') }),
     }
     const asked: string[] = []
     const github = { ...mergedPr(10, 'a', PASSED), ...mergedPr(11, 'b', RUNNING), ...mergedPr(12, 'c', PASSED), ...openPr(13), ...mergedPr(16, 'd', PASSED), ...mergedPr(20, 'd', PASSED, 'o/other') }
@@ -752,15 +870,19 @@ describe("the morning report's lead", () => {
       { look: false, text: `o/other: the deploy of PR #20, let through at ${WHEN}, is live (its check Deploy app passed on ${on('d')}).` },
       { look: false, text: `o/r: the deploy of PR #10, let through at ${WHEN}, is live (its check Deploy app passed on ${on('a')}).` },
       { look: false, text: `o/r: the deploy of PR #16, let through at ${WHEN}, is live (its check Deploy app passed on ${on('d')}). It was let past the deploy of PR #12 as a revert.` },
+      { look: false, text: `o/r: PR #18, let through at ${WHEN}, merged and did not deploy (${cleanWhy('f')}).` },
       { look: false, text: `o/r: PR #13 was let through at ${WHEN} and GitHub shows it unmerged, so it deployed nothing.` },
     ])
-    // A failure already kept is not asked of GitHub again.
-    expect(asked.filter(e => e.includes('/pulls/12') || e.includes('/pulls/17'))).toEqual([])
+    // A failure already kept is not asked of GitHub again, nor is a merge kept as one that deployed nothing.
+    expect(asked.filter(e => e.includes('/pulls/12') || e.includes('/pulls/17') || e.includes('/pulls/18'))).toEqual([])
   })
 
-  test('a deploy whose check GitHub shows skipped at wake is a row put to Dan, saying it was skipped', async () => {
-    expect(await nightReport(folder(entry(10)).store, apiOf(mergedPr(10, 'a', SKIPPED)))).toEqual([
+  test('a deploy whose check GitHub shows skipped at wake in a run where a check failed is a row put to Dan, saying it was skipped, and one skipped where none failed is a merge that did not deploy and no row put to him', async () => {
+    expect(await nightReport(folder(entry(10)).store, apiOf({ ...mergedPr(10, 'a', SKIPPED), ...BROKEN }))).toEqual([
       { look: true, text: `o/r: the deploy of PR #10, let through at ${WHEN}, did not run (${skippedWhy('a')}), which is read as a failed deploy.` },
+    ])
+    expect(await nightReport(folder(entry(10)).store, apiOf({ ...mergedPr(10, 'a', SKIPPED), ...CLEAN }))).toEqual([
+      { look: false, text: `o/r: PR #10, let through at ${WHEN}, merged and did not deploy (${cleanWhy('a')}).` },
     ])
   })
 

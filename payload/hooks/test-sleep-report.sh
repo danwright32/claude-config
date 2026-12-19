@@ -1435,8 +1435,11 @@ deploy_let(){   # $1 = generation, $2 = pull request, $3 = minutes after sleep b
 }
 deploy_gh(){   # $1 = pull request, $2 = its merge commit, $3 = how its deploy check ended (nothing: still running)
   printf '{"number":%s,"merged":true,"merge_commit_sha":"%s","body":""}' "$1" "$2" > "$FAKE/gh-api-repos_acme_widget_pulls_$1"
-  if [ -n "${3:-}" ]; then printf '{"total_count":1,"check_runs":[{"id":1,"name":"Deploy app","status":"completed","conclusion":"%s"}]}' "$3"
-  else printf '{"total_count":1,"check_runs":[{"id":1,"name":"Deploy app","status":"in_progress","conclusion":null}]}'; fi > "$FAKE/gh-api-repos_acme_widget_commits_$2_check-runs_check_name_Deploy%20app_per_page_100"
+  if [ -n "${3:-}" ]; then printf '{"total_count":1,"check_runs":[{"id":1,"name":"Deploy app","status":"completed","conclusion":"%s","check_suite":{"id":61}}]}' "$3"
+  else printf '{"total_count":1,"check_runs":[{"id":1,"name":"Deploy app","status":"in_progress","conclusion":null,"check_suite":{"id":61}}]}'; fi > "$FAKE/gh-api-repos_acme_widget_commits_$2_check-runs_check_name_Deploy%20app_per_page_100"
+}
+deploy_run(){   # $1 = how the check Build ended in the workflow run a skipped Deploy app sits in
+  printf '{"total_count":2,"check_runs":[{"id":1,"name":"Deploy app","status":"completed","conclusion":"skipped"},{"id":2,"name":"Build","status":"completed","conclusion":"%s"}]}' "$1" > "$FAKE/gh-api-repos_acme_widget_check-suites_61_check-runs_per_page_100"
 }
 deploy_render(){   # $1 = generation, $2 = --final or nothing: the whole night's report
   HOME="$WORK/hm" SLEEP_REPORT_NOW_MS=$WOKE python3 "$PY" render --record "$WORK/$1/.claude/state/sleep/ended/$1.json" ${2:+"$2"} >/dev/null 2>&1
@@ -1497,13 +1500,20 @@ r="$(deploy_render g85 --final)"
 check_eq "a night whose every deploy is live says each one (#4920)" "acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA6:0:12})." "$(section_rows "$r" "Overnight deploys")"
 check_eq "and hands the morning no row, saying nothing needs a look (#4920)" "|1" "$(deploy_needs g85)|$(printf '%s\n' "$r" | grep -c '^Nothing needs a look\.$')"
 
-# A listed deploy check GitHub shows skipped is read as a failed deploy, said as skipped, and put to
-# Dan: GitHub skips a job when a job it needs failed.
-deploy_night g86; deploy_let g86 6 30; deploy_gh 6 "$DN_SHA6" skipped
+# A listed deploy check GitHub shows skipped, in a workflow run where another check failed, is read
+# as a failed deploy, said as skipped, and put to Dan.
+deploy_night g86; deploy_let g86 6 30; deploy_gh 6 "$DN_SHA6" skipped; deploy_run failure
 r="$(deploy_render g86 --final)"
-DN_SKIPPED="acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, did not run (its check Deploy app was skipped on its merge commit ${DN_SHA6:0:12}, which GitHub does when a job it needs failed), which is read as a failed deploy."
-check_eq "a deploy whose listed check was skipped is said as one that did not run, never as one that did not deploy (#4920)" "$DN_SKIPPED" "$(section_rows "$r" "Overnight deploys")"
-check_eq "and a skipped deploy is a row the morning puts to Dan (#4920)" "look|||$DN_SKIPPED" "$(deploy_needs g86)"
+DN_SKIPPED="acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, did not run (its check Deploy app was skipped on its merge commit ${DN_SHA6:0:12}, in a run where the check Build failed), which is read as a failed deploy."
+check_eq "a deploy whose listed check was skipped beside a failed check is said as one that did not run (#4920)" "$DN_SKIPPED" "$(section_rows "$r" "Overnight deploys")"
+check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_SKIPPED" "$(deploy_needs g86)"
+
+# Skipped in a run where no check failed, the merge deployed nothing: said so, and no row put to Dan.
+deploy_night g87; deploy_let g87 6 30; deploy_gh 6 "$DN_SHA6" skipped; deploy_run success
+r="$(deploy_render g87 --final)"
+check_eq "a merge whose every listed check was skipped where no check failed is said as one that did not deploy (#4920)" \
+  "acme/widget: PR #6, let through at 12:12 AM ET on Thu Oct 8, merged and did not deploy (its check Deploy app was skipped on its merge commit ${DN_SHA6:0:12} in a run where no check failed)." "$(section_rows "$r" "Overnight deploys")"
+check_eq "and hands the morning no row, saying nothing needs a look (#4920)" "|1" "$(deploy_needs g87)|$(printf '%s\n' "$r" | grep -c '^Nothing needs a look\.$')"
 
 # A record that cannot be read is said, loudly, in the same place, and put to Dan: never an empty night (L10).
 deploy_night g83; deploy_let g83 5 60; printf 'not a record' > "$WORK/g83/.claude/state/sleep/deploys/g83/acme@widget@6.entry.json"
