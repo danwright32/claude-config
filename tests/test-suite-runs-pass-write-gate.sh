@@ -10,7 +10,8 @@
 # found by a builder whose suite had run twice that morning and was refused the third time.
 #
 # So this asks the gate, as it is in this checkout, about the plain run command of every suite
-# found on disk (`bash <path>`, and `bash payload/hooks/run-all-tests.sh`), and fails on a refusal.
+# found on disk (`bash <path>`, and `bash payload/hooks/run-all-tests.sh`, alone and handed the
+# folders to run), and fails on a refusal.
 # The gate runs; no suite does. Each command is asked twice over the same tree:
 #
 #   A. from a primary checkout a live watcher could overwrite, the state the gate refuses in
@@ -294,10 +295,13 @@ PY
 }
 count(){ grep -c "^$1	" "$2" 2>/dev/null || true; }
 
-# The commands asked about: each suite's plain run, and the whole run's.
+# The commands asked about: each suite's plain run, the whole run's, and the run of one folder,
+# where the runner is handed a payload folder as an argument and only reads it (claude-config#5400).
 sed 's/^/bash /' "$FIX/suites.txt" > "$FIX/commands.txt"
 printf 'bash payload/hooks/run-all-tests.sh\n' >> "$FIX/commands.txt"
-EXPECTED=$((LISTED + 1))
+printf 'bash payload/hooks/run-all-tests.sh payload/hooks\n' >> "$FIX/commands.txt"
+printf 'bash payload/hooks/run-all-tests.sh payload/skills/milestone tests\n' >> "$FIX/commands.txt"
+EXPECTED=$((LISTED + 3))
 for known in tests/test-suite-runs-pass-write-gate.sh payload/hooks/test-slack-drafts-only-gate.sh payload/hooks/test-payload-write-gate.sh; do
   if grep -qx "bash $known" "$FIX/commands.txt"; then check "the list of suites holds $known" ok
   else check "the list of suites holds $known" "it does not, so the list is not every suite"; fi

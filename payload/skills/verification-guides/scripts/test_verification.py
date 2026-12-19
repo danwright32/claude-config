@@ -307,6 +307,58 @@ class AreasTests(unittest.TestCase):
         self.refused(areas_doc(egress={"allow": "api.example.com"}), "areas-wrong-type")
         self.refused(areas_doc(timeouts={"egress_s": 0}), "areas-bad-timeout")
 
+    def with_setup(self, **over):
+        doc = areas_doc(**over)
+        doc["commands"]["setup"] = "pnpm install --frozen-lockfile"
+        return doc
+
+    def test_a_project_with_no_setup_has_no_setup_list_and_is_not_said_to_set_up(self):
+        areas = self.load(areas_doc())
+        self.assertFalse(v.sets_up(areas))
+        self.assertNotIn("setup_allow", areas["egress"])
+        self.assertEqual(areas["timeouts"]["setup_s"], 600)
+
+    def test_setup_gets_a_list_of_its_own_that_starts_as_this_machine_alone(self):
+        areas = self.load(self.with_setup())
+        self.assertTrue(v.sets_up(areas))
+        self.assertEqual(areas["egress"]["setup_allow"], ["127.0.0.1", "localhost", "::1"])
+        self.assertEqual(areas["egress"]["allow"], ["127.0.0.1", "localhost", "::1"])
+
+    def test_setup_allow_adds_to_setups_list_and_never_to_the_apps(self):
+        areas = self.load(self.with_setup(egress={"allow": ["db.example.supabase.co"],
+                                                  "setup_allow": ["registry.example.org", "localhost"]}))
+        self.assertEqual(areas["egress"]["setup_allow"], ["127.0.0.1", "localhost", "::1", "registry.example.org"])
+        self.assertEqual(areas["egress"]["allow"], ["127.0.0.1", "localhost", "::1", "db.example.supabase.co"])
+
+    def test_setup_allow_takes_the_same_hosts_as_allow_and_refuses_the_same(self):
+        for bad in ("https://registry.example.org", "registry.example.org:443", "*.example.org", "", "two words",
+                    "registry.example.org/path", 7):
+            err = self.refused(self.with_setup(egress={"setup_allow": [bad]}), "areas-bad-egress-host")
+            self.assertIn("egress.setup_allow[0]", str(err))
+        self.refused(self.with_setup(egress={"setup_allow": "registry.example.org"}), "areas-wrong-type")
+
+    def test_a_setup_list_with_no_setup_command_is_refused_not_ignored(self):
+        err = self.refused(areas_doc(egress={"setup_allow": ["registry.example.org"]}), "areas-setup-allow-no-setup")
+        self.assertIn("commands.setup", str(err))
+
+    def test_a_setup_command_is_a_command_like_any_other(self):
+        doc = areas_doc()
+        doc["commands"]["setup"] = "  "
+        self.refused(doc, "areas-empty-command")
+        doc["commands"]["setup"] = ["pnpm", "install"]
+        self.refused(doc, "areas-wrong-type")
+
+    def test_setup_with_nothing_to_serve_is_refused(self):
+        doc = native_only_doc()
+        doc["commands"]["setup"] = "swift package resolve"
+        err = self.refused(doc, "areas-setup-no-serve")
+        self.assertIn("commands.serve", str(err))
+
+    def test_setups_time_limit_is_a_timeout_like_the_others(self):
+        self.assertEqual(self.load(self.with_setup(timeouts={"setup_s": 45}))["timeouts"]["setup_s"], 45)
+        self.refused(self.with_setup(timeouts={"setup_s": 0}), "areas-bad-timeout")
+        self.refused(self.with_setup(timeouts={"setup_s": "long"}), "areas-bad-timeout")
+
 
 class GlobAndBucketTests(unittest.TestCase):
     def setUp(self):

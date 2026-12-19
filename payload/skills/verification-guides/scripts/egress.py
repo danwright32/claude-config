@@ -7,6 +7,33 @@ project's areas.json allows (egress.allow, always including 127.0.0.1, localhost
 never sees, and so never records, a request body or a header: only the process, the port and the
 remote address.
 
+A project's setup command (commands.setup, claude-config#5343) is measured the same way and
+judged apart. It runs to its end before serve is started, under serve's profile with a tag of
+its own (SETUP), so the kernel's report says of each connection that setup made it, and those are
+judged against setup's own hosts (egress.setup_allow, with this machine) and never against the
+app's. Neither list adds to the other: a package registry on setup's list is a host the served
+app still may not reach. Four things keep setup's hosts for setup alone:
+  * the tag is the profile's, and the supervisor starts serve and every drive call under
+    profiles of their own, so what they and their children do is reported under serve's tag;
+  * a report under setup's tag that the kernel wrote after setup was over, by a process setup
+    left running, is judged as the app's, by the stamp of its own line against the moment the
+    supervisor found setup's command gone, and one with no stamp to read is judged as the app's
+    too and keeps the run from reading clean (Monitor._placed, setup_gap);
+  * the reader of the kernel's connection log ties a line to setup by setup's own process and
+    judges it by the same moment (Kernel.setup);
+  * setup's hosts excuse no host that a process is seen holding a connection to once setup is
+    over. A connection held then could carry the served app's data, so right after that moment,
+    and before serve is started, the monitor lists every open internet socket lsof can read,
+    whoever holds it (open_sockets), and a host on setup's list alone with a socket in that
+    listing is judged as the app's, with the process holding it named. With no listing,
+    nothing shows which hosts should judge what setup reached, so only a host on both lists
+    excuses it (Monitor._open_connections, _judge_reports). The listing holds a socket only
+    while a process of this user has it open, so it catches a connection left open by accident
+    and not one hidden on purpose (a socket in transit between processes is in no listing).
+A project that sets up reads `clean` only where setup was started, ended and exited 0. The
+supervisor starts no serve after any other setup, and that run is `unmeasured`, or `not-clean`
+where setup was seen to reach a host outside its own.
+
 How, and why this way (measured on macOS 26 without a password, 2026-10-23; see the PR for #1571):
 
   * serve and the drive helper run under `sandbox-exec` with a profile that ALLOWS every outbound
@@ -268,6 +295,7 @@ import verification as v  # noqa: E402
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 LOG = "/usr/bin/log"
 LSOF = "/usr/sbin/lsof"
+OPEN_SOCKETS_MAX_S = 10  # the one listing of every open connection, taken when setup has ended
 MONITOR = "sandbox-exec reports read with log stream, named with lsof"
 CANARY_RETRY_S = 1.0  # how long one canary is waited for before another is fired: never a fixed wait
 STREAM_STOP_S = 10
@@ -377,6 +405,12 @@ REFUSED_PORT = 443
 HELPER_BROWSER_PATH = "/%s$" % HELPER_BROWSER  # a regular expression over the executable's resolved path
 ANY_PATH = "^/"  # the refusal canary's own rule: whatever program the canary runs as
 REFUSED = "-refused"  # what a refusal's message carries after the tag of the profile that refused it
+SETUP = "-setup"  # what the tag of setup's profile adds to the run's
+# How long setup's end waits for the report of a test connection made after setup had gone. The
+# kernel folds a burst of reports into one line that it stamps later than the connections, and a
+# line stamped after the moment taken for setup's end is judged as the app's. Without the wait
+# the last line of a burst was stamped 0.5 to 11 ms before that moment (macOS 27.2, five runs).
+SETUP_SETTLE_S = 2.0
 # One canary process: a UDP connect to the port it is given, which sends no packet, saying whether
 # the kernel let it happen.
 CANARY = ("import os, socket, sys\n"
@@ -702,7 +736,7 @@ def run_folders(folder):
 # comparison that refuses a rewritten receipt by name.
 KEPT = "kept"
 SHOWN_GUIDES = "guides"
-SHOWN = ("receipt.json", "drives.jsonl", SHOWN_GUIDES, "serve.log", "supervisor.log", "egress.jsonl",
+SHOWN = ("receipt.json", "drives.jsonl", SHOWN_GUIDES, "serve.log", "setup.log", "supervisor.log", "egress.jsonl",
          "egress-beat.err")
 # The run's record, the record as it stood one write before, and the lock the record is written
 # under, by their names in what the run keeps. The first is also the name of the copy left beside
@@ -1067,6 +1101,19 @@ def drive_beat(receipt_id, ledger, sandbox, call, side, run=subprocess.run):
     return why
 
 
+def _ends(name):
+    """The two ends of a socket lsof names with `->`: its local port, or None when lsof wrote none;
+    the remote host as lsof wrote it, without an interface; and the remote port as lsof wrote it."""
+    near, remote = name.split("->", 1)
+    remote = remote.strip()
+    if remote.startswith("["):
+        host, _, rport = remote[1:].partition("]:")
+    else:
+        host, _, rport = remote.rpartition(":")
+    local = near.rpartition(":")[2]
+    return (int(local) if local.isdigit() else None), host.split("%", 1)[0], rport
+
+
 def _sockets(lsof_output, port):
     """Every connection to `port` in `lsof -F n` output, as (its local port, or None when lsof wrote
     none; the remote host as lsof wrote it; its address, or None when the host is not written as
@@ -1074,21 +1121,72 @@ def _sockets(lsof_output, port):
     for line in lsof_output.splitlines():
         if not line.startswith("n") or "->" not in line:
             continue
-        near, remote = line[1:].split("->", 1)
-        remote = remote.strip()
-        if remote.startswith("["):
-            host, _, rport = remote[1:].partition("]:")
-        else:
-            host, _, rport = remote.rpartition(":")
+        local, host, rport = _ends(line[1:])
         if rport != str(port):
             continue
-        host = host.split("%", 1)[0]
-        local = near.rpartition(":")[2]
-        local = int(local) if local.isdigit() else None
         try:
             yield local, host, ipaddress.ip_address(host)
         except ValueError:
             yield local, host, None
+
+
+def open_internet_sockets(lsof_output):
+    """Every internet socket with a remote end in `lsof -F pcPnT` output: a TCP socket in any state
+    but LISTEN, one still connecting or half closed included, and a UDP socket that was connected.
+    Each as its process and pid, `tcp` or `udp`, and the remote address and port. An IPv4 address
+    written inside an IPv6 one is given as the IPv4 address it is. Raises Unavailable for a remote
+    end that is not an address and a port number, or a socket listed before any process: a
+    listing that cannot be read whole is no listing."""
+    found, pid, process, one = [], None, "", None
+    for line in lsof_output.splitlines() + ["f"]:  # a last file line, so the last socket is closed off
+        kind, rest = line[:1], line[1:]
+        if kind in ("p", "f"):
+            if (one is not None and one.get("protocol") in ("TCP", "UDP") and "->" in one.get("name", "")
+                    and one.get("state") != "LISTEN"):
+                _local, host, rport = _ends(one["name"])
+                try:
+                    ip = ipaddress.ip_address(host)
+                except ValueError:
+                    raise Unavailable("a socket in lsof's listing has a remote end that is not an address: %s"
+                                      % one["name"])
+                if not rport.isdigit():
+                    raise Unavailable("a socket in lsof's listing has a remote port that is not a number: %s"
+                                      % one["name"])
+                if pid is None:
+                    raise Unavailable("a socket was in lsof's listing before any process: %s" % one["name"])
+                found.append({"pid": pid, "process": process, "protocol": one["protocol"].lower(),
+                              "address": str(getattr(ip, "ipv4_mapped", None) or ip), "port": int(rport)})
+            one = {} if kind == "f" else None
+            if kind == "p":
+                if not rest.isdigit():
+                    raise Unavailable("lsof's listing names a process by something that is not a number: %s" % line)
+                pid, process = int(rest), ""
+        elif kind == "c":
+            process = rest
+        elif one is not None:
+            if kind == "P":
+                one["protocol"] = rest
+            elif kind == "n":
+                one["name"] = rest
+            elif line.startswith("TST="):
+                one["state"] = line[4:]
+    return found
+
+
+def open_sockets(run=subprocess.run):
+    """Every open internet socket with a remote end that `lsof` can read now, whoever holds it:
+    without root that is every process of this user (open_internet_sockets). Raises Unavailable
+    where lsof could not be run, did not answer in time, failed, or wrote what cannot be read."""
+    try:
+        r = run([LSOF, "-n", "-P", "-i", "-F", "pcPnT"], capture_output=True, text=True, timeout=OPEN_SOCKETS_MAX_S,
+                errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Unavailable("lsof could not list the open connections: %s" % e)
+    # lsof exits 1 where no process holds an internet socket, which is an answer; anything else,
+    # or 1 with an error said, is a failure to read.
+    if r.returncode not in (0, 1) or (r.returncode == 1 and r.stderr.strip()):
+        raise Unavailable("lsof exited %d listing the open connections: %s" % (r.returncode, r.stderr.strip()[-200:]))
+    return open_internet_sockets(r.stdout)
 
 
 def _remotes(lsof_output, port):
@@ -1204,6 +1302,15 @@ KERNEL_STOOD_IN = (". Sandbox reports were lost in this run (%s), so that readin
                    " those above. That log shows TCP connections and connected UDP sockets only: anything else that leaves"
                    " this machine, such as a UDP datagram sent without connecting, is recorded only by a sandbox report,"
                    " so one whose report was lost was seen by nobody")
+
+
+def stamp_time(stamp):
+    """When a line of the stream was written, by its own stamp, in seconds on the wall clock, or
+    None for a line that carries no stamp this reader can read."""
+    try:
+        return datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+    except (TypeError, ValueError):
+        return None
 
 
 def kernel_predicate():
@@ -1494,7 +1601,12 @@ class Kernel:
     anything started by a program that is still there under no sandbox and whose own line of
     parents leads to a process from before the run (another run's supervisor is one) is another
     program's; serve, anything in its group and their descendants are the run's, and so is
-    whatever a drive call's harness started. A monitor's own short programs (a canary, the test
+    whatever a drive call's harness started. The project's setup command, anything in its group
+    and their descendants are setup's (claude-config#5343): a connection of theirs made after
+    setup was over is judged as the run's, and one made no later than that as the monitor judges
+    a report of one, against setup's own hosts unless the listing of open connections taken at
+    setup's end withdraws them for its address (judged, Monitor._judge_reports). The log's close
+    lines decide nothing here. A monitor's own short programs (a canary, the test
     connection beside a drive call) say their pid, in the ledger for every run on the Mac to
     read, and are known by it. A line whose process was gone before it was ever seen and that
     said no pid, or that started during the run with launchd as its parent or below a process
@@ -1527,6 +1639,9 @@ class Kernel:
         self.beat_pid = None
         self.beat_lines = collections.Counter()  # the lines of the beat program's connections, by port
         self.serve_pid = None
+        # Setup's own process, which leads its group, and when setup was over, on this reader's
+        # clock (claude-config#5343). None for a run with no setup, and until each is told.
+        self.setup_pid, self.setup_over = None, None
         self.lock = threading.Lock()  # the ledger is read, and `said` written, by the reader and by the monitor
         self.harness = set()  # the pids of drive calls' harnesses, read from the ledger (see _roots)
         # The pids of the monitor's own short programs, each with when it said so: a canary, and a
@@ -1648,6 +1763,17 @@ class Kernel:
         if self.procs is not None:
             self.procs.look(pid)
 
+    def setup(self, pid):
+        """Setup's own process. The supervisor starts it as it starts a canary, so until it is told
+        apart here a line by it, or by anything it started, would read as the monitor's own."""
+        self.setup_pid = pid
+        if self.procs is not None:
+            self.procs.look(pid)
+
+    def setup_end(self):
+        """Setup is over, now: a line one of its processes writes after this is judged as the app's."""
+        self.setup_over = self.clock()
+
     def own(self, pid, at=None):
         """A program of the monitor's own said its pid at `at` (now, unless given)."""
         with self.lock:
@@ -1717,10 +1843,8 @@ class Kernel:
 
     def _when(self, stamp):
         """When the kernel wrote a line, by its own stamp, or now for a line that carries none."""
-        try:
-            return datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
-        except (TypeError, ValueError):
-            return self.clock()
+        at = stamp_time(stamp)
+        return self.clock() if at is None else at
 
     def _connect(self, got, stamp):
         m, pid, port = self.monitor, got["pid"], got["port"]
@@ -1761,7 +1885,8 @@ class Kernel:
             self.over += 1
             return
         entry = {key: got[key] for key in ("process", "pid", "port", "local_port", "protocol", "family", "interface")}
-        entry.update(rec=rec, when=when, addresses=[], name_error=None, here=[], bytes_out=None, packets_out=None)
+        entry.update(rec=rec, when=when, addresses=[], name_error=None, here=[], bytes_out=None,
+                     packets_out=None)
         self.kept.append(entry)
         self.by_socket[got["socket"]] = entry
         if kind != "own":
@@ -1812,8 +1937,8 @@ class Kernel:
                     self.drive_said.add(m.group(1))  # its program never ran, so there is no process to name
 
     def kind(self, rec):
-        """Whose the process of a record is: `run`, `own` (the monitor's), `other`, or None with why
-        it cannot be told."""
+        """Whose the process of a record is: `run`, `setup` (the project's setup command and what
+        it started), `own` (the monitor's), `other`, or None with why it cannot be told."""
         self._roots()
         return self._kind(rec, 0)
 
@@ -1824,18 +1949,28 @@ class Kernel:
             return "own", None
         return self._kind(rec, 0)
 
+    def _in_setups_time(self, rec):
+        """Whether a process that carries setup's number was there before setup was over. Setup's
+        command is collected and its group ended by then, and the system hands a freed number to
+        a new process, so one first seen later is another process with the same number."""
+        return self.setup_over is None or rec["seen"] <= self.setup_over
+
     def _kind(self, rec, hops):
         if rec is None:
             return None, "its process was gone before it was ever seen"
         pid = rec["pid"]
         if not rec["pre"] and pid == self.serve_pid:
             return "run", None
+        if not rec["pre"] and pid == self.setup_pid and self._in_setups_time(rec):
+            return "setup", None
         if pid == self.me or (not rec["pre"] and self._said(pid, rec["seen"], rec["gone"])):
             return "own", None
         if rec["pre"]:
             return "other", None
         if self.serve_pid is not None and rec["group"] == self.serve_pid:
             return "run", None
+        if self.setup_pid is not None and rec["group"] == self.setup_pid and self._in_setups_time(rec):
+            return "setup", None
         if self._by_launchd(rec):
             return None, ("it started during the run with launchd as its parent, as a process serve left behind or"
                           " had launchd start would have")
@@ -1902,7 +2037,10 @@ class Kernel:
         could not be tied to the run or ruled out, and those nobody can judge. The last are lines
         that read like a drive call's test connection while one of those never said its pid: such
         a line may be that test connection or the drive helper's own connect to the same port. One
-        read going to any address but the test connection's is the helper's and is judged."""
+        read going to any address but the test connection's is the helper's and is judged.
+
+        A line by setup or by what it started is among the run's connections, marked `setup`
+        (_setup_placed)."""
         self._roots()
         self._others_said()
         runs, untied, unjudged, here = {}, [], [], 0
@@ -1912,10 +2050,11 @@ class Kernel:
             if kind is None:
                 untied.append({"process": e["process"], "pid": e["pid"], "port": e["port"], "protocol": e["protocol"],
                                "why": why})
-            elif kind == "run":
+            elif kind in ("run", "setup"):
+                e["setup"] = None if kind == "run" else self._setup_placed(e)
                 if e["here"] and not e["addresses"] and not e["name_error"]:
                     here += 1  # the one socket with its local port went to this Mac's own address
-                elif (unsaid and self._like_a_drive_beat(e)
+                elif (kind == "run" and unsaid and self._like_a_drive_beat(e)
                       and (not e["addresses"] or ATTACH_ADDRESS in e["addresses"])):
                     unjudged.append({"process": e["process"], "pid": e["pid"], "port": e["port"],
                                      "protocol": e["protocol"], "addresses": list(e["addresses"]),
@@ -1924,6 +2063,13 @@ class Kernel:
                     runs.setdefault((e["pid"], e["port"]), []).append(e)
         self.here_named = here
         return runs, untied, unjudged
+
+    def _setup_placed(self, e):
+        """When setup made a connection: `during`, no later than setup was over, or in a run whose
+        setup never was over (that run reads unmeasured); `after`, once setup was over, which is
+        judged as the app's. Which hosts excuse one made `during` is the monitor's to say, by
+        what was still open when setup had ended (Monitor._judge_reports)."""
+        return "after" if self.setup_over is not None and e["when"] > self.setup_over else "during"
 
     def unjudged(self):
         """Why a connection in the log that may be the drive helper's was judged by nobody, or None.
@@ -2068,29 +2214,51 @@ class Kernel:
                         % (len(unsaid), "" if one else "s", "it" if one else "them", "it" if one else "them"))
         return "; and ".join(said) or None
 
-    def judged(self, reports, allowed_ips):
+    def judged(self, reports, allowed_ips, setup_ips=None, when=lambda report: None, by_setup=None):
         """The run's connections off this machine that are in the kernel's log and that no sandbox
         report has already judged, each with the addresses outside the allowed hosts. A line is
         left out only where lsof named where it went and a report for its process and port named
         every one of those addresses too: each is then among the reported destinations, and is
         judged there. How many reports there were covers nothing. A report says no protocol, and
         one is also written for what the kernel never logs (a datagram sent with no connect, a
-        connect the kernel turned down), so the report beside a line may be for something else."""
+        connect the kernel turned down), so the report beside a line may be for something else.
+
+        A connection setup made no later than its end is judged as the monitor judges a report
+        of one: `by_setup` gives, for an address, what the record says of it (`when`) and the
+        hosts that excuse it, and with none given setup's own hosts do. One made after setup's
+        end is judged against the app's. `when` says of a report what the monitor made of it:
+        None for the app's, `during` for setup's, and anything else for one judged as the app's.
+        A report covers a line only where both were placed alike, so a report of a connection
+        made while setup ran covers no line the same process wrote after setup was over."""
         if self.procs is None:
             return []
+        if by_setup is None:
+            def by_setup(address):
+                return "during", setup_ips or {}
         named = {}
         for r in reports:
-            named.setdefault((r["pid"], r["port"]), set()).update(r.get("addresses") or ())
+            judged_as = when(r) if when(r) in (None, "during") else "after"
+            named.setdefault((r["pid"], r["port"], judged_as), set()).update(r.get("addresses") or ())
         found = []
         for key, lines in sorted(self._sorted()[0].items()):
             for e in lines:
-                if e["addresses"] and named.get(key, set()).issuperset(e["addresses"]):
+                if e["addresses"] and named.get(key + (e["setup"],), set()).issuperset(e["addresses"]):
                     continue
-                found.append({"process": e["process"], "pid": e["pid"], "port": e["port"], "protocol": e["protocol"],
-                              "family": e["family"], "interface": e["interface"], "addresses": list(e["addresses"]),
-                              "outside": [a for a in e["addresses"] if a not in allowed_ips],
-                              "name_error": e["name_error"], "bytes_out": e["bytes_out"],
-                              "packets_out": e["packets_out"]})
+                placed = e["setup"]
+                if placed == "during":
+                    # The least excused of its addresses says what the record calls the line.
+                    each = {a: by_setup(a) for a in e["addresses"]} or {None: by_setup(None)}
+                    placed = next(w for w in ("unchecked", "open", "during") if w in {v[0] for v in each.values()})
+                    outside = [a for a in e["addresses"] if a not in each[a][1]]
+                else:
+                    outside = [a for a in e["addresses"] if a not in allowed_ips]
+                one = {"process": e["process"], "pid": e["pid"], "port": e["port"], "protocol": e["protocol"],
+                       "family": e["family"], "interface": e["interface"], "addresses": list(e["addresses"]),
+                       "outside": outside, "name_error": e["name_error"], "bytes_out": e["bytes_out"],
+                       "packets_out": e["packets_out"]}
+                if placed:
+                    one.update(by="setup", when=placed)
+                found.append(one)
         self.found = found
         return found
 
@@ -2142,7 +2310,7 @@ class Kernel:
 
 
 class Monitor:
-    def __init__(self, rdir, receipt_id, allow, egress_s):
+    def __init__(self, rdir, receipt_id, allow, egress_s, setup_allow=None):
         self.rdir = rdir
         self.tag = "vg-egress-" + receipt_id
         # Every canary runs under a profile of its own whose tag carries its own sequence number, so a
@@ -2195,6 +2363,19 @@ class Monitor:
         self.drive_profile = os.path.join(self.run_dir, "egress-drive.sb")
         self.refused_tag = self.tag + REFUSED
         self.refusals = []
+        # The project's setup command (claude-config#5343), which runs to its end before serve
+        # under a profile of its own, tagged apart: a connection is setup's by the tag the kernel
+        # writes on its report, and is judged against setup's own hosts, never the app's. The
+        # list is None where the project has no setup command.
+        self.setup_allow = None if setup_allow is None else list(setup_allow)
+        self.setup_tag = self.tag + SETUP
+        self.setup_profile = os.path.join(self.run_dir, "egress-setup.sb")
+        self.setup = None  # once setup was started: its pid, when it started and ended, and why it failed
+        self.setup_allowed_ips, self.setup_unresolved = {}, []
+        # What lists the open connections when setup has ended (open_sockets), and what the last
+        # reading of that listing came to, for the receipt (_open_connections).
+        self.open_sockets = open_sockets
+        self.setup_open = None
         self.canary_want = []  # the last round of canaries: (what the stream must show, in words; its message)
         self.reader_error = None
         # The run's own log of drive calls, which the harness keeps where no drive call can write.
@@ -2275,6 +2456,11 @@ class Monitor:
         # a monitor that cannot start, never a drive call run under serve's profile instead.
         self._write_profile(self.drive_profile, drive_profile_text(self.tag, self.ledger_dir))
         self.allowed_ips, self.unresolved = resolve(self.allow)
+        if self.setup_allow is not None:
+            # Serve's profile under setup's own tag: the shape every round of canaries proves, so
+            # what it reports is what serve's does, and only the tag says whose a report is.
+            self._write_profile(self.setup_profile, profile_text(self.setup_tag, self.ledger_dir))
+            self.setup_allowed_ips, self.setup_unresolved = resolve(self.setup_allow)
         predicate = stream_predicate(self.tag)
         if not os.access(self.log, os.X_OK):  # the watcher would say so too, but only once it had started
             raise Unavailable("the report stream %s could not start: it is not a program on this machine" % self.log)
@@ -2374,11 +2560,16 @@ class Monitor:
                         self._ledger(tag[len(self.tag) + 1:], "seen")
                         self._event({"event": "drive-beat", "at": v.utc_now(), "beat": tag[len(self.tag) + 1:]})
                     continue
-                if tag not in (self.tag, self.refused_tag):
+                if tag not in (self.tag, self.refused_tag, self.setup_tag):
                     continue
                 pid, port = int(m.group(3)), int(m.group(5))
                 rec = {"event": "refused" if refused else "report", "at": v.utc_now(), "pid": pid,
                        "process": m.group(2), "port": port, "count": int(m.group(1) or 1)}
+                if tag == self.setup_tag:
+                    # Under setup's profile. When the kernel wrote the line, by the line's own
+                    # stamp, is what tells a connection made while setup ran from one a process
+                    # setup left running made later (see _placed): null where no stamp can be read.
+                    rec["by"], rec["t"] = "setup", stamp_time(ev.get("timestamp"))
                 if mismatch:
                     # Recorded by the kernel's word and marked, and judge() never calls it clean.
                     rec["mismatch"] = True
@@ -2785,6 +2976,169 @@ class Monitor:
         log ties a line to the run by it."""
         self.kernel.serve(pid)
 
+    def setup_started(self, pid):
+        """Setup's own process, which leads its process group, and the moment it was started: the
+        reader of the kernel's connection log ties a line to setup by it."""
+        self.setup = {"pid": pid, "started_at": v.utc_now(), "ended": None, "ended_at": None, "failure": None,
+                      "open": None, "open_failure": None}
+        self.kernel.setup(pid)
+
+    def setup_ended(self, failure=None):
+        """Setup is over: its command was collected and what was left of its process group ended.
+        `failure` is why it did not run to its end, in words, or None when its command exited 0.
+        From this moment a connection under setup's profile is judged as the app's (see _placed).
+        The moment is read after setup's command is known to have gone and never before, so a
+        connection it made cannot fall after it, and only once the stream has shown a test
+        connection made after setup had gone, or SETUP_SETTLE_S has passed (_settle_setup). The caller
+        starts serve after this returns, so nothing of the served app runs before the moment.
+        Never raises."""
+        if self.setup is None:
+            return
+        try:
+            settled = self._settle_setup()
+        except Exception as e:
+            settled = "the wait for a test connection made after setup failed: %s: %s" % (type(e).__name__, e)
+        self.setup.update(ended=self.clock(), ended_at=v.utc_now(), failure=failure)
+        self.kernel.setup_end()
+        try:
+            # The moment itself, beside the reports it is compared with, so the log alone shows
+            # which side of setup's end each report fell on.
+            self._event({"event": "setup-ended", "at": self.setup["ended_at"], "t": self.setup["ended"],
+                         "pid": self.setup["pid"], "started_at": self.setup["started_at"], "failure": failure,
+                         "settled": settled})
+        except Exception as e:
+            said = "its end could not be written to egress.jsonl: %s: %s" % (type(e).__name__, e)
+            self.setup["failure"] = said if failure is None else "%s; %s" % (failure, said)
+        try:
+            # Again, as the app's hosts are resolved again at the end: a registry answers from more
+            # addresses than one lookup names.
+            more, unresolved = resolve(self.setup_allow or ())
+            self.setup_allowed_ips = dict(self.setup_allowed_ips, **more)
+            self.setup_unresolved = sorted(set(self.setup_unresolved) | set(unresolved))
+        except Exception as e:
+            self.setup_unresolved = sorted(set(self.setup_unresolved) | {"(%s: %s)" % (type(e).__name__, e)})
+        # Listed after the moment above and never before it. Every report placed before the moment
+        # is of a connection opened by then, so any of them a process still holds is in a listing taken now,
+        # while a connection opened between an earlier listing and the moment would be placed
+        # before the moment and be in no listing. One opened after the moment is judged as the
+        # app's whatever this holds. The caller starts serve after this returns.
+        began = time.monotonic()
+        try:
+            self.setup["open"] = list(self.open_sockets())
+        except Unavailable as e:
+            self.setup["open_failure"] = str(e)
+        except Exception as e:
+            self.setup["open_failure"] = "the open connections could not be listed: %s: %s" % (type(e).__name__, e)
+        try:
+            self._event(dict(self._open_connections(self.setup_allowed_ips, self.allowed_ips),
+                             event="setup-open-connections", at=v.utc_now(),
+                             took_s=round(time.monotonic() - began, 3)))
+        except Exception as e:
+            # A listing with no record of it is not one a verdict may rest on.
+            self.setup.update(open=None, open_failure="the listing of open connections could not be written to"
+                                                      " egress.jsonl: %s: %s" % (type(e).__name__, e))
+            self._open_connections(self.setup_allowed_ips, self.allowed_ips)
+
+    def _open_connections(self, setup_ips, allowed_ips):
+        """What the listing taken when setup had ended came to, for the receipt and for judging:
+        `state` (`taken`, `failed`, or `not-taken` where setup never was over), `why` it is not
+        taken, how many `sockets` it held, and `held`: each socket in it whose remote address is
+        on setup's list and not on the app's, with the process holding it. Setup's hosts excuse
+        no address that is held, and with no listing they excuse nothing alone (_judge_reports).
+        Only those sockets are named: the rest are other programs' own business."""
+        s = self.setup
+        if s is None or (s["open"] is None and not s["open_failure"]):
+            out = {"state": "not-taken", "sockets": None, "held": [],
+                   "why": "no listing of open connections was taken, since setup %s"
+                          % ("was never run" if s is None else "was never told to have ended")}
+        elif s["open_failure"]:
+            out = {"state": "failed", "why": s["open_failure"], "sockets": None, "held": []}
+        else:
+            held = [{key: o[key] for key in ("process", "pid", "port", "protocol", "address")} for o in s["open"]
+                    if o["address"] in setup_ips and o["address"] not in allowed_ips]
+            out = {"state": "taken", "why": None, "sockets": len(s["open"]),
+                   "held": sorted(held, key=lambda h: (h["address"], h["pid"], h["port"], h["protocol"]))}
+        self.setup_open = out
+        return out
+
+    def _settle_setup(self):
+        """Have one test connection made and wait until its report has been read, no longer than
+        SETUP_SETTLE_S. Returns what came of it, in words, or None where no beat program runs and
+        there is nothing to wait for. A test connection that is never reported is the run's own
+        reason for reading unmeasured, as any other is; nothing is decided here."""
+        if self.beat_proc is None:
+            return None
+        with self.cond:
+            before = len(self.beats)
+        self.beat_now()
+        deadline = time.monotonic() + SETUP_SETTLE_S
+        with self.cond:
+            while True:
+                mine = self.beats[before:before + 1]
+                if not mine:
+                    return "no test connection could be made after setup"
+                if mine[0]["seen"]:
+                    return "a test connection made after setup was reported"
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return "a test connection made after setup was not reported within %ss" % SETUP_SETTLE_S
+                self.cond.wait(left)
+
+    def _placed(self, report):
+        """When a report was made. None: under serve's profile or the profile of drive calls, and
+        judged against the app's hosts. `during`: under setup's profile and written by the kernel
+        no later than setup was over, or in a run whose setup never was over; which hosts excuse
+        it is said by what was still open when setup had ended (_judge_reports). `after`: written
+        once setup was over, by a process setup left running, and judged against the app's.
+        `unknown`: the line carried no time, or the run started no setup, and the run is never
+        clean beside it (setup_gap)."""
+        if report.get("by") != "setup":
+            return None
+        if self.setup is None or report.get("t") is None:
+            return "unknown"
+        return "after" if self.setup["ended"] is not None and report["t"] > self.setup["ended"] else "during"
+
+    def setup_gap(self):
+        """Why what setup did keeps the run from reading clean, or None. A project that sets up
+        reads clean only where setup was started, was told to have ended, and ended well: serve is
+        started after nothing else, so any other run measured nothing of the served app. And a
+        report under setup's profile that cannot be placed before setup's end is told from one
+        made after it by nothing, in any run."""
+        with self.cond:
+            unplaced = sum(r["count"] for r in self.reports if self._placed(r) == "unknown")
+        said = []
+        s = self.setup
+        if self.setup_allow is not None:
+            if s is None:
+                said.append("setup (commands.setup) was never run, and serve is started only once setup has run to"
+                            " its end, so the run measured nothing of the served app")
+            elif s["ended"] is None:
+                said.append("setup (commands.setup, process %d) was started and the monitor was never told that it had"
+                            " ended, so nothing shows serve was started after setup was over" % s["pid"])
+            elif s["failure"]:
+                said.append("setup (commands.setup) did not run to its end: %s. Serve is not started after a setup"
+                            " that did not, so the run measured nothing of the served app" % s["failure"])
+        if unplaced:
+            said.append("%d connection%s reported under setup's profile %s, so %s cannot be told from a connection made"
+                        " after setup had ended and setup's own hosts excuse nothing of %s"
+                        % (unplaced, "" if unplaced == 1 else "s",
+                           "in a run that started no setup" if s is None else "carried no time this monitor could read",
+                           "it" if unplaced == 1 else "they", "it" if unplaced == 1 else "them"))
+        return "; and ".join(said) or None
+
+    def setup_field(self):
+        """What the receipt records of setup: whether it ran to its end, the hosts it was judged
+        against, and what the listing of open connections taken at its end came to
+        (_open_connections)."""
+        s = self.setup
+        state = ("not-run" if s is None else "running" if s["ended"] is None else
+                 "failed" if s["failure"] else "ended")
+        return {"state": state, "why": s and s["failure"], "allowed_hosts": self.setup_allow,
+                "allowed_unresolved": self.setup_unresolved,
+                "open_connections": self.setup_open or self._open_connections(self.setup_allowed_ips, self.allowed_ips),
+                "pid": s and s["pid"],
+                "started_at": s and s["started_at"], "ended_at": s and s["ended_at"]}
+
     def beat_now(self):
         """One more test connection, at a moment of the supervisor's choosing: right before it starts
         serve and right after, since serve's first connections could otherwise all fall between two
@@ -3102,7 +3456,10 @@ class Monitor:
             beats = [dict(b) for b in self.beats]
             attach_seen = len(self.attach_seen)
         unreported = [b for b in beats if not b["seen"]]
-        return {"verdict": verdict, "why": why, "monitor": MONITOR, "allowed_hosts": self.allow,
+        # Only a project that sets up has the key, so a run of any other reads as it always did.
+        setup = {} if self.setup_allow is None else {"setup": self.setup_field()}
+        return {**setup,
+                "verdict": verdict, "why": why, "monitor": MONITOR, "allowed_hosts": self.allow,
                 "allowed_unresolved": self.unresolved, "measured_from": self.started_at,
                 "measured_to": v.utc_now() if verdict != "unmeasured" else None,
                 "destinations": list(destinations), "unnamed": list(unnamed), "refused": list(refused),
@@ -3238,9 +3595,12 @@ class Monitor:
         # A line of the kernel's log that may be the drive helper's and that nothing judged, which
         # holds whatever was reported: the run is never clean beside it.
         unjudged = self.kernel.unjudged()
-        if lost is None and gap is None and unjudged is None:
+        # A setup that did not run to its end, or a report under its profile that nothing places
+        # before its end (claude-config#5343): no other log makes up for either.
+        unset = self.setup_gap()
+        if lost is None and gap is None and unjudged is None and unset is None:
             return out
-        said = "; and ".join(why for why in (lost, gap, unjudged) if why)
+        said = "; and ".join(why for why in (lost, gap, unjudged, unset) if why)
         if out["verdict"] == "not-clean":
             out["why"] += ". And there may have been more: " + said
             return out
@@ -3251,7 +3611,7 @@ class Monitor:
         # it shows of the run is already judged above, so a connection in it that no report covers
         # has made the run not-clean before this line.
         stand_in = self.kernel.gap() if reports else None
-        if reports and not rest and lost is None and unjudged is None and stand_in is None:
+        if reports and not rest and lost is None and unjudged is None and unset is None and stand_in is None:
             self.kernel.stood_in = True
             clean = self.field("clean", out["why"] + KERNEL_STOOD_IN % "; and ".join(reports) + self.kernel.left_out(),
                                out["destinations"], out["unnamed"], out["refused"])
@@ -3265,8 +3625,9 @@ class Monitor:
             could.append("could have gone unreported the same way")
         if unjudged:
             could.append("may be one of the connections nothing judged")
-        said += (". So a reading that found nothing outside the allowed hosts cannot be trusted: a connection by serve"
-                 " or the drive helper " + ", or ".join(could))
+        if could:  # what setup did is its own whole reason, and says so itself
+            said += (". So a reading that found nothing outside the allowed hosts cannot be trusted: a connection by"
+                     " serve or the drive helper " + ", or ".join(could))
         if stand_in:
             said += ". The kernel's connection log could not stand in for the reports that were lost: " + stand_in
         return self.field("unmeasured", said, out["destinations"], out["unnamed"], out["refused"])
@@ -3275,6 +3636,13 @@ class Monitor:
         more, unresolved = resolve(self.allow)
         allowed_ips = dict(self.allowed_ips, **more)
         self.unresolved = sorted(set(self.unresolved) | set(unresolved))
+        # Setup's own hosts, which judge what setup reached while it ran and nothing else: the
+        # app's hosts are never added to them, nor they to the app's.
+        setup_ips = self.setup_allowed_ips
+        if self.setup_allow is not None:
+            more, unresolved = resolve(self.setup_allow)
+            setup_ips = self.setup_allowed_ips = dict(setup_ips, **more)
+            self.setup_unresolved = sorted(set(self.setup_unresolved) | set(unresolved))
         dests, unnamed = {}, {}
         refused = self.refused()
         ruled = [e for e in refused if e["by_the_rule"]]
@@ -3290,21 +3658,50 @@ class Monitor:
                                 for e in ruled))
         with self.cond:
             reports = list(self.reports)
+        # What was still open when setup had ended, read against the hosts as resolved now.
+        listing = self._open_connections(setup_ips, allowed_ips)
+        held = {}
+        for h in listing["held"]:
+            held.setdefault(h["address"], []).append({key: h[key] for key in ("process", "pid", "port", "protocol")})
+        both_ips = {addr: name for addr, name in allowed_ips.items() if addr in setup_ips}
+
+        def by_setup(address):
+            """What the record says of an address setup reached by its end, and the hosts that
+            excuse it. Setup's own, but for two cases. A host on setup's list alone that some
+            process still held a connection to when setup had ended: the served app could send
+            through that connection, so the app's hosts judge it, and it is on none of them.
+            And with no listing to show nothing was held: nothing says whether setup's hosts or
+            the app's should judge it, so only a host on both lists is excused."""
+            if listing["state"] != "taken":
+                return "unchecked", both_ips
+            if address in held:
+                return "open", allowed_ips
+            return "during", setup_ips
         for r in reports:
             if r.get("mismatch"):
                 # Counted here AND below as the connection it is, so its address is in the receipt.
                 lt = let_through.setdefault((r["process"], r["port"]), {"process": r["process"],
                                                                         "port": r["port"], "reports": 0})
                 lt["reports"] += r["count"]
+            # A report under setup's profile says so in the record, with when it was made: no
+            # later than setup's end it is judged as by_setup says of each address, and at any
+            # other time, or at none that could be read, against the app's (_placed).
+            placed = self._placed(r)
             if r.get("addresses"):
                 for addr in r["addresses"]:
-                    d = dests.setdefault((addr, r["port"]), {"address": addr, "port": r["port"], "reports": 0,
-                                                             "processes": [], "allowed": addr in allowed_ips,
-                                                             "allowed_as": allowed_ips.get(addr)})
+                    when, ips = by_setup(addr) if placed == "during" else (placed, allowed_ips)
+                    d = dests.setdefault((addr, r["port"], when), dict(
+                        {"address": addr, "port": r["port"], "reports": 0, "processes": [],
+                         "allowed": addr in ips, "allowed_as": ips.get(addr)},
+                        **({"by": "setup", "when": when} if when else {})))
+                    if when == "open":
+                        d["held_by"] = held[addr]
                     d["reports"] += r["count"]
                     if r["process"] not in d["processes"]:
                         d["processes"].append(r["process"])
             else:
+                when = by_setup(None)[0] if placed == "during" else placed
+                mark = {"by": "setup", "when": when} if when else {}
                 # Kept apart by why it went unnamed: null when lsof read the process and the connection
                 # had already closed, else why lsof could not read it, so a failure to read is never
                 # reported as a connection that closed (L11, #1633).
@@ -3317,30 +3714,55 @@ class Monitor:
                 # another, to this machine, on the same port. Where a connection to this machine is
                 # never reported (macOS 26.6.2, both profiles), that is the only thing it can be.
                 here = tuple(r.get("this_machine") or ())
-                u = unnamed.setdefault((r["process"], r["port"], err, here), {
+                u = unnamed.setdefault((r["process"], r["port"], err, here, when), dict({
                     "process": r["process"], "port": r["port"], "reports": 0, "pids": [], "name_error": err,
-                    "this_machine": list(here)})
+                    "this_machine": list(here)}, **mark))
                 u["reports"] += r["count"]
                 if r["pid"] not in u["pids"]:
                     u["pids"].append(r["pid"])
-        dests = sorted(dests.values(), key=lambda d: (d["address"], d["port"]))
+        dests = sorted(dests.values(), key=lambda d: (d["address"], d["port"], d.get("when") or ""))
         unnamed = sorted(unnamed.values(), key=lambda u: (u["process"], u["port"], u["name_error"] or "",
-                                                          u["this_machine"]))
+                                                          u["this_machine"], u.get("when") or ""))
+        # Whose each entry is: the app's (serve or a drive call), setup's while it ran, setup's to
+        # a host still held when it had ended, setup's in a run with no listing to say, or one a
+        # process setup left running made later.
+        apps, setups, helds, unlisted, lefts = (
+            lambda e: "by" not in e, lambda e: e.get("when") == "during", lambda e: e.get("when") == "open",
+            lambda e: e.get("when") == "unchecked", lambda e: e.get("when") in ("after", "unknown"))
+
+        def holders(address):
+            # One process named once, however many sockets it holds there.
+            return ", held by " + " and ".join(dict.fromkeys("%s (pid %d)" % (h["process"], h["pid"])
+                                                             for h in held[address]))
         outside = [d for d in dests if not d["allowed"]]
         let_through = [let_through[k] for k in sorted(let_through)]
         # What the kernel's own connection log shows of the run beyond the addresses the sandbox's
         # reports named. It is judged like a report, whatever else the log could or could not
         # show: an address outside the allowed hosts, or one never read, is not clean.
-        logged = self.kernel.judged(reports, allowed_ips)
-        logged_outside = sorted({"%s port %d (%s)" % (addr, k["port"], k["process"])
-                                 for k in logged for addr in k["outside"]})
-        logged_unread = sorted({"%s port %d (%s): %s" % (
-            k["process"], k["port"], k["protocol"].upper(),
+        logged = self.kernel.judged(reports, allowed_ips, setup_ips, self._placed, by_setup)
+        for k in logged:
+            if helds(k):
+                k["held_by"] = [h for addr in k["addresses"] for h in held.get(addr, [])]
+        logged_outside = {part: sorted({"%s port %d (%s)%s" % (addr, k["port"], k["process"],
+                                                               holders(addr) if addr in held and helds(k) else "")
+                                        for k in logged if whose(k) for addr in k["outside"]})
+                          for part, whose in (("app", apps), ("setup", setups), ("held", helds),
+                                              ("unlisted", unlisted), ("left", lefts))}
+        logged_unread = sorted({"%s port %d (%s%s): %s" % (
+            k["process"], k["port"], k["protocol"].upper(), ", by setup" if "by" in k else "",
             "lsof could not read it: " + k["name_error"] if k["name_error"] else "closed before it could be read")
             for k in logged if not k["addresses"]})
-        logged_allowed = sorted({"%s port %d (%s)" % (addr, k["port"], allowed_ips[addr])
-                                 for k in logged for addr in k["addresses"] if addr in allowed_ips})
-        if outside or unnamed or strays or unruled or let_through or logged_outside or logged_unread:
+        logged_allowed = sorted({"%s port %d (%s%s)" % (addr, k["port"], ips[addr], said)
+                                 for k in logged
+                                 for ips, said in [(setup_ips, ", by setup") if setups(k) else
+                                                   (both_ips, UNLISTED_BY_SETUP) if unlisted(k) else
+                                                   (allowed_ips, LEFT_BY_SETUP if lefts(k) else "")]
+                                 for addr in k["addresses"] if addr in ips})
+        # Said beside anything of setup's that no listing could excuse, with why there was none.
+        setup_said = ""
+        if any(unlisted(e) for e in dests + unnamed + logged):
+            setup_said = NO_LISTING % listing["why"]
+        if outside or unnamed or strays or unruled or let_through or any(logged_outside.values()) or logged_unread:
             parts = []
             if let_through:
                 # Fail closed, whatever host it reached: the kernel let through what the one refusal
@@ -3363,45 +3785,82 @@ class Monitor:
                                                                                              REFUSED_PORT)
                              + "; ".join("%s port %d (%s)" % (e["process"], e["port"], plural(e["reports"]))
                                          for e in strays))
-            if outside:
-                parts.append("serve or the drive helper reached hosts outside egress.allow: " + "; ".join(
-                    "%s port %d (%s, %s)" % (d["address"], d["port"], ", ".join(d["processes"]), plural(d["reports"]))
-                    for d in outside))
+            for whose, said in ((apps, "serve or the drive helper reached hosts outside egress.allow: "),
+                                (setups, "setup reached hosts outside egress.setup_allow: "),
+                                (helds, HELD_OUTSIDE), (unlisted, UNLISTED_OUTSIDE),
+                                (lefts, "a process that setup started reached hosts outside egress.allow after setup had"
+                                        " ended, or at a time that could not be read, and it is judged as the served"
+                                        " app is, since setup's own hosts are for setup alone: ")):
+                if [d for d in outside if whose(d)]:
+                    parts.append(said + "; ".join(
+                        "%s port %d (%s, %s)%s" % (d["address"], d["port"], ", ".join(d["processes"]),
+                                                   plural(d["reports"]), holders(d["address"]) if helds(d) else "")
+                        for d in outside if whose(d)))
             unread = [u for u in unnamed if not u["this_machine"]]
             beside = [u for u in unnamed if u["this_machine"]]
             if unread:
                 parts.append("connections outside this machine whose address was never read: " + "; ".join(
-                    "%s port %d (%s): %s" % (u["process"], u["port"], plural(u["reports"]),
-                                             "lsof could not read it: " + u["name_error"] if u["name_error"]
-                                             else "closed before it could be read")
+                    "%s port %d (%s%s): %s" % (u["process"], u["port"], plural(u["reports"]),
+                                               ", under setup's profile" if "by" in u else "",
+                                               "lsof could not read it: " + u["name_error"] if u["name_error"]
+                                               else "closed before it could be read")
                     for u in unread))
             if beside:
                 # Said for what it is, and never as a connection that had closed: lsof read one, open.
                 parts.append("reported connections that cannot be shown to have stayed on this machine: " + "; ".join(
-                    "%s port %d (%s): the only connection the process held on that port was to this machine (%s),"
+                    "%s port %d (%s%s): the only connection the process held on that port was to this machine (%s),"
                     " and a report does not say which connection it was for, so one off this machine that had"
                     " already closed is not ruled out"
-                    % (u["process"], u["port"], plural(u["reports"]), ", ".join(u["this_machine"]))
+                    % (u["process"], u["port"], plural(u["reports"]), ", under setup's profile" if "by" in u else "",
+                       ", ".join(u["this_machine"]))
                     for u in beside))
-            if logged_outside:
-                parts.append("the kernel's connection log shows connections by serve or the drive helper to hosts"
-                             " outside egress.allow that no sandbox report named: " + "; ".join(logged_outside))
+            for part, said in (("app", "by serve or the drive helper to hosts outside egress.allow"),
+                               ("setup", "by setup to hosts outside egress.setup_allow"),
+                               ("held", "by setup to hosts on egress.setup_allow alone to which a connection was"
+                                        " still open when setup had ended"),
+                               ("unlisted", "by setup to hosts " + NOT_ON_BOTH),
+                               ("left", "by a process that setup started, after setup had ended, to hosts outside"
+                                        " egress.allow")):
+                if logged_outside[part]:
+                    parts.append("the kernel's connection log shows connections %s that no sandbox report named: %s"
+                                 % (said, "; ".join(logged_outside[part])))
             if logged_unread:
                 # Whatever the sandbox reported for that process and port: a report cannot be shown
                 # to be for this connection, so one that named an address excuses nothing here.
-                parts.append("the kernel's connection log shows connections by serve or the drive helper whose"
-                             " address was never read: " + "; ".join(logged_unread))
-            return self.field("not-clean", ". ".join(parts) + refused_said, dests, unnamed, refused)
+                parts.append("the kernel's connection log shows connections by serve or the drive helper%s whose"
+                             " address was never read: %s" % (", or by setup," if any("by" in k for k in logged) else "",
+                                                              "; ".join(logged_unread)))
+            return self.field("not-clean", ". ".join(parts) + setup_said + refused_said, dests, unnamed, refused)
         if dests:
             why = "every connection outside this machine went to an allowed host: " + "; ".join(
-                "%s port %d (%s)" % (d["address"], d["port"], d["allowed_as"]) for d in dests)
+                "%s port %d (%s%s)" % (d["address"], d["port"], d["allowed_as"],
+                                       ", by setup" if setups(d) else UNLISTED_BY_SETUP if unlisted(d) else
+                                       LEFT_BY_SETUP if lefts(d) else "")
+                for d in dests)
         else:
             why = ("the sandbox reported no connection from serve or the drive helper to any host other than %s"
                    " or %s for the whole run" % (", ".join(v.EGRESS_LOCAL_HOSTS[:-1]), v.EGRESS_LOCAL_HOSTS[-1]))
+            if self.setup_allow is not None:
+                why += ", and none from setup (commands.setup) under its own profile"
         if logged_allowed:
             why += (". The kernel's connection log shows connections that no sandbox report named, each to an"
                     " allowed host: " + "; ".join(logged_allowed))
-        return self.field("clean", why + refused_said, dests, unnamed, refused)
+        return self.field("clean", why + setup_said + refused_said, dests, unnamed, refused)
+
+
+# Said of a host on setup's list alone that some process still held a connection to at setup's end.
+HELD_OUTSIDE = ("setup reached hosts on egress.setup_allow alone to which a connection was still open when setup had"
+                " ended, and setup's list excuses no such host, since the served app could send through a connection"
+                " left open: ")
+# And of what setup reached in a run with no listing of open connections, where a host must be on both lists.
+NOT_ON_BOTH = "that are not on both egress.setup_allow and egress.allow"
+UNLISTED_OUTSIDE = ("setup reached hosts " + NOT_ON_BOTH + ", and with no listing of the connections still open when"
+                    " setup had ended, setup's list alone excuses nothing: ")
+NO_LISTING = (". No listing of the connections still open when setup had ended could be read, so only a host on both"
+              " egress.setup_allow and egress.allow excused what setup reached: %s")
+UNLISTED_BY_SETUP = ", by setup, with no listing of what was still open when setup had ended"
+# Said of a connection to an allowed host by a process setup left running, in a reason.
+LEFT_BY_SETUP = ", by a process setup left running"
 
 
 def plural(n):

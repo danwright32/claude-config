@@ -12,14 +12,18 @@
 # and bounded rather than slept (L290). test-pr-review-push.sh wiped without it until
 # claude-config#1122, which moved this here so the two suites cannot drift apart.
 #
-# runners_done: 0 once no runner input is left in $AI_REVIEW_STATE_DIR, 1 if one is still there
+# runners_done: 0 once no runner input is left in $AI_REVIEW_STATE_DIR and no start a check handed
+# off is still under way, 1 if one is still there
 # after RUNNERS_DONE_BOUND seconds, by default the hang ceiling every suite's wait shares
 # (lib/hang-wait.sh, claude-config#1620). It was 40, which a loaded Mac can reach with nothing broken.
 . "${BASH_SOURCE[0]%/*}/hang-wait.sh"
 runners_done() {
   local t0=$SECONDS bound="${RUNNERS_DONE_BOUND:-$HANG_S}"
   while [ $((SECONDS - t0)) -lt "$bound" ]; do
-    compgen -G "$AI_REVIEW_STATE_DIR/*.diff" >/dev/null || compgen -G "$AI_REVIEW_STATE_DIR/parts/*/*.diff" >/dev/null || return 0
+    # A start a check handed off (#5410) holds its .startsaid.part until it ends, and may not have
+    # written a .diff yet.
+    compgen -G "$AI_REVIEW_STATE_DIR/*.diff" >/dev/null || compgen -G "$AI_REVIEW_STATE_DIR/parts/*/*.diff" >/dev/null \
+      || compgen -G "$AI_REVIEW_STATE_DIR/*.startsaid.part" >/dev/null || return 0
     sleep 0.1
   done
   return 1

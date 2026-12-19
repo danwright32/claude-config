@@ -473,12 +473,19 @@ def record_target(checkout, home=None, env=None, library=None, run=subprocess.ru
     return Recording(None, real, origin, why)
 
 
+SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
+
+
 def unsaid(text, origin):
-    """`text` with the origin address, and any name or password it carries, taken out: an address can
-    hold a token."""
+    """`text` with the origin address taken out, and with it the password and the user name it
+    carries: an address can hold a token. The one user name left is an ssh address's with no
+    password, even an empty one (`git` in ssh://git@host), since there the key is the secret and the
+    user name a common word that hiding would take out of every message."""
     try:
         parts = urllib.parse.urlsplit(origin)
-        secrets = [origin, parts.username, parts.password]
+        secrets = [origin, parts.password]
+        if parts.password is not None or parts.scheme.lower() not in SSH_SCHEMES:
+            secrets.append(parts.username)
     except ValueError:
         secrets = [origin]
     for secret in sorted((s for s in secrets if s), key=len, reverse=True):

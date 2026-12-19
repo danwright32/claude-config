@@ -881,12 +881,30 @@ for c in 'bash < ./ship.sh' 'sh -x <./ship.sh' 'bash ./shi?.sh' 'source ./sh*p.s
     *) fail "with no python3, a merging script fed to a shell or named by a pattern was not refused: $c: $out" ;;
   esac
 done
-# The limit README states: with no python3 a shell whose commands come down a pipe or out of a
-# substitution is not refused, as it is with one.
+# A shell whose commands come down a pipe or out of a substitution names no file in its first
+# words. With no python3 the file is found by its name standing in the command, and the refusal
+# says so (#5347).
+BY_NAME='The file was found by its name standing in the command: python3 is not on PATH'
 for c in 'cat ./ship.sh | bash' 'eval "$(cat ./ship.sh)"'; do
   out="$(nopy_answer "$c")"
-  if [ "$out" = passed ]; then pass; else fail "with no python3, a shell fed down a pipe or from a substitution is refused now: README says it is not: $c: $out"; fi
+  case "$out" in
+    "untold "*"script file"*"ship.sh, which merges a pull request"*"$BY_NAME"*) pass ;;
+    *) fail "with no python3, a merging script fed to a shell down a pipe or from a substitution was not refused by its name: $c: $out" ;;
+  esac
 done
+# Which word in front of a file runs it is a list with no end, so there a command that only names
+# an executable script that merges is refused beside one that runs it, in the same sentence. A
+# file that is not executable, named with no shell beside it, is no file the command could run.
+for c in 'ls ./ship.sh' 'test -x ./ship.sh'; do
+  out="$(nopy_answer "$c")"
+  case "$out" in
+    "untold "*"script file"*"ship.sh, which merges a pull request"*"$BY_NAME"*) pass ;;
+    *) fail "with no python3, a command naming an executable script that merges was not refused by the file's name: $c: $out" ;;
+  esac
+done
+printf 'gh pr merge 7 --squash\n' > "$REPO/list.txt"
+out="$(nopy_answer 'ls ./list.txt')"
+if [ "$out" = passed ]; then pass; else fail "with no python3, a command naming a file that is not executable, with no shell beside it, was refused: $out"; fi
 # The helper is the file beside the reader there too, never a file of its name.
 out="$(nopy_answer "bash $WORK/elsewhere/merge-when-ready.sh 7 --repo acme/widget")"
 case "$out" in "untold "*"script file"*) pass ;; *) fail "with no python3, a copy of the helper under its own name was passed: $out" ;; esac
@@ -896,8 +914,8 @@ case "$out" in "untold "*"script file"*) pass ;; *) fail "with no python3, a scr
 script quiet.sh <<'EOF'
 echo building
 EOF
-for c in 'bash ./quiet.sh' './quiet.sh' 'ls ./ship.sh' "bash $HELPER 7 --repo acme/widget" \
-  'rtk err ./quiet.sh' 'rtk summary bash ./quiet.sh' 'rtk --config x ls' 'test -x ./ship.sh'; do
+for c in 'bash ./quiet.sh' './quiet.sh' 'ls ./quiet.sh' "bash $HELPER 7 --repo acme/widget" \
+  'rtk err ./quiet.sh' 'rtk summary bash ./quiet.sh' 'rtk --config x ls' 'test -x ./quiet.sh'; do
   out="$(nopy_answer "$c")"
   if [ "$out" = passed ]; then pass; else fail "with no python3, a command that runs no merging script was refused: $c: $out"; fi
 done
