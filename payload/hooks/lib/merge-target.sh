@@ -3483,48 +3483,69 @@ mt__crude_named_note() {
   MT_ROUTE_WHY="$MT_ROUTE_WHY (The file was found by its name standing in the command: $PS__NO_READ_WHY, and without that reader a command that names a file it could run is read as running it. $PS__NO_READ_FIX and run the command again.)"
 }
 
+# One pass over the letters of a text: whether it changes folder, holds a word that runs a file,
+# holds a relative path with a slash or a word that opens with ~name, on the first line, then each
+# distinct word that could name a file, once. A shell's name is no file to read: what stands behind
+# it is. A dot runs a file only where a command starts.
+MT__NAMES_AWK='
+function name(c) {
+  if (c == "" || c ~ /^-/ || c == "~" || c == "[" || c == "[[" || c == "]" || c == "]]") return
+  f = substr(c, 1, 1)
+  if (f == "~" && substr(c, 2, 1) != "/") { tilde = 1; return }
+  if (f != "/" && f != "~" && index(c, "/") > 0) rel = 1
+  if (!(c in seen)) { seen[c] = 1; order[++n] = c }
+}
+BEGIN { start = 1; cd = 0; runner = 0; rel = 0; tilde = 0 }
+{
+  for (i = 1; i <= NF; i++) {
+    w = $i
+    if (w == ";") { start = 1; continue }
+    if (w == "cd" || w == "pushd" || w == "popd") cd = 1
+    if (w == "source" || w == "eval") { runner = 1; start = 0; continue }
+    if (w == ".") { if (start) { runner = 1; start = 0; continue } }
+    else {
+      b = w; sub(/.*\//, "", b)
+      if (b == "bash" || b == "sh" || b == "zsh" || b == "dash" || b == "ksh") { runner = 1; start = 0; continue }
+    }
+    if (w !~ /^(then|do|else|elif|if|while|until|time|builtin|command|exec|env|sudo|nohup|noglob|nocorrect)$/ && w !~ /^[A-Za-z_].*=/) start = 0
+    name(w)
+    k = index(w, "=")
+    if (k > 0) name(substr(w, k + 1))
+  }
+}
+END { print cd, runner, rel, tilde; for (j = 1; j <= n; j++) print order[j] }'
 mt__crude_names() {  # $1 = a command or a script's text, $2 = the command asked about, $3 = how deep, $4 = the script file the text is, or nothing
-  local cmd="$2" depth="$3" of="$4" text w c p m kind n start=1 cd=0 runner=0 rel=0 built=0 pend=0 cdrun=0 file ftext pushes
-  local -a words=() files=()
+  local cmd="$2" depth="$3" of="$4" text c p m cd=0 runner=0 rel=0 built=0 tilde=0 file ftext pushes
+  local -a files=()
   ps__crude_odd "$1"; text="$PS__CRUDE_TEXT"
   case "$text" in *'$'*|*'`'*|*'{'*) built=1 ;; esac
   mt__crude_loose "$text"
-  IFS=$' \t\n' read -r -d '' -a words <<< "$MT__LOOSE" || :
-  for w in ${words[@]+"${words[@]}"}; do
-    if [ "$w" = ';' ]; then [ "$pend" = 0 ] || cdrun=1; pend=0; start=1; continue; fi
-    case "$w" in cd|pushd|popd) cd=1 ;; esac
-    # A shell's name is no file to read: what stands behind it is.
-    case "$w" in
-      source|eval) runner=1; pend=1; start=0; continue ;;
-      .) if [ "$start" = 1 ]; then runner=1; pend=1; start=0; continue; fi ;;
-      *) case "${w##*/}" in bash|sh|zsh|dash|ksh) runner=1; pend=1; start=0; continue ;; esac ;;
-    esac
-    case "$w" in then|do|else|elif|if|while|until|time|builtin|command|exec|env|sudo|nohup|noglob|nocorrect|[A-Za-z_]*=*) ;; *) start=0 ;; esac
-    n=0
-    for c in "$w" "${w#*=}"; do
-      n=$((n + 1))
-      if [ "$n" = 2 ] && [ "$c" = "$w" ]; then continue; fi
+  {
+    IFS=' ' read -r cd runner rel tilde || :
+    while IFS= read -r c; do
       case "$c" in
-        ''|-*|'~'|'['|'[['|']'|']]') continue ;;
-        '~/'*) p="$HOME/${c#\~/}"; kind=abs ;;
-        '~'*) built=1; continue ;;
-        /*) p="$c"; kind=abs ;;
-        *) p="$MT_SESSION_DIR/$c"; kind=rel; case "$c" in */*) rel=1 ;; esac ;;
+        '~/'*) p="$HOME/${c#\~/}" ;;
+        /*) p="$c" ;;
+        *) p="$MT_SESSION_DIR/$c" ;;
       esac
       # A name written as a pattern is every file it matches.
       case "$c" in
         *'*'*|*'?'*|*'['*)
           while IFS= read -r m; do
-            if [ -f "$m" ]; then files+=("$m"); if [ "$pend" = 1 ]; then pend=0; [ "$kind" = abs ] || cdrun=1; fi; fi
+            if [ -f "$m" ]; then files+=("$m"); fi
           done <<MTGLOB
 $(compgen -G "$p" 2>/dev/null)
 MTGLOB
           ;;
-        *) if [ -f "$p" ]; then files+=("$p"); if [ "$pend" = 1 ]; then pend=0; [ "$kind" = abs ] || cdrun=1; fi; fi ;;
+        *) if [ -f "$p" ]; then files+=("$p"); fi ;;
       esac
     done
-  done
-  [ "$pend" = 0 ] || cdrun=1
+  } <<MTNAMES
+$(printf '%s\n' "$MT__LOOSE" | LC_ALL=C awk "$MT__NAMES_AWK" 2>/dev/null)
+MTNAMES
+  # With no answer from the pass nothing was read, which is no ground to let the text by.
+  case "$cd$runner$rel$tilde" in [01][01][01][01]) ;; *) mt__route_run_unread "$of" "could not be read for the files it names"; return 0 ;; esac
+  [ "$tilde" = 0 ] || built=1
   for file in ${files[@]+"${files[@]}"}; do
     [ -r "$file" ] || continue
     [ "$runner" = 1 ] || [ -x "$file" ] || continue
@@ -3555,7 +3576,7 @@ MTGLOB
     mt__route_run_unread "$of" "holds a \$, a backtick, a brace or a word that opens with ~name, any of which can make a file's name"
     return 0
   fi
-  if [ "$cd" = 1 ] && { [ "$cdrun" = 1 ] || [ "$rel" = 1 ]; }; then
+  if [ "$cd" = 1 ] && { [ "$runner" = 1 ] || [ "$rel" = 1 ]; }; then
     mt__route_run_unread "$of" "changes folder and holds a shell's name or a relative path, which the new folder decides"
     return 0
   fi

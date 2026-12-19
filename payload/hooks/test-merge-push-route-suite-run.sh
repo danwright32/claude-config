@@ -1648,6 +1648,17 @@ EOF
 nopy_same passed 'a change of folder with no shell and no relative path behind it' <<'EOF'
 cd scripts && ls
 EOF
+# The pass over a text's words is awk's. Where awk gives nothing the text was not read, and the
+# command that passes above is refused as unread, not let by.
+mkdir -p "$WORK/nopy-noawk"
+for t in "$NOPY"/*; do
+  [ "${t##*/}" = awk ] || ln -s "$(readlink "$t")" "$WORK/nopy-noawk/${t##*/}"
+done
+out="$( NOPY="$WORK/nopy-noawk"; nopy_answer "$SU" 'cat scripts/notes.txt' )"
+case "$out" in
+  "untold "*"$UNREAD"*"could not be read for the files it names"*) pass ;;
+  *) fail "with no python3 and no awk, a command whose words nothing read was let through, or refused in other words: $out" ;;
+esac
 # Refused by the fallback alone, which reads nothing it is not sure of: each of these runs no
 # push, and the reading with python3 says so.
 nopy_more "a commit whose quoted message holds the word push" <<'EOF'
