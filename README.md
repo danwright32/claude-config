@@ -16856,6 +16856,12 @@ fills in. The scan fails a mod line holding a pull request's merge address in a 
 (`pulls\/...\/merge`) or the merging mutation's name. `tests/api-merge-fixtures.ts` holds the
 reader to the calls it lists, as mod-kit's gh reader gives them, and a mod's tests answer a
 `gh api` call from a copy of that table.
+Whether a line, as written, is the installed merge helper typed plainly is answered only by
+`plainHelperLine` in `hooks/helperline.ts`, kept by a mod that trusts the helper's own gates at
+`hooks/mod-kit/helperline.ts` (#4920: scope modes held the helper's installed path and the shape
+of such a line itself, a second way of finding the helper by its file's name). It reads the text
+alone: the copy in the home folder's `.claude`, at most one `cd <folder> &&` before it, the pull
+request's number and the helper's flags but `--log`, and at most `2>&1` after them.
 Text Dan approves in a picker is judged by one check, `askFault` in `hooks/shown.ts`, kept by each
 mod that reads a picker's answer at `hooks/mod-kit/shown.ts` (#3321, built for the lesson picker in
 #3295 and moved here unchanged). Claude Code's dialog cuts a question at 2,000 characters and draws
@@ -18861,7 +18867,8 @@ line holding anything else is no helper form, harmless or not. Nothing yet reads
 that merge starts succeeded, or stops the next merge after one that failed: that is the second
 half of #4920. Every other way of merging there is refused in words that name those two forms
 (`pinnedFormOf` and `refusalOf` in
-`hooks/mergedeploy.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
+`hooks/mergedeploy.ts`, the helper's shape read by `plainHelperLine` in the mod's copy of mod-kit's
+`hooks/helperline.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
 as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
 true`, makes the whole file unreadable. Dan's list, confirmed on
 2026-10-07, is in that file and summarised under "Sleep mode" below, without naming the

@@ -1,5 +1,6 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
+import { plainHelperLine } from './mod-kit/helperline.ts'
 import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, syncCall } from './overnight.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
@@ -284,49 +285,15 @@ const pushToDefault = (args: string[], where: Where): string | undefined => {
  * own gates, and a typed admin merge, which the overnight write rule hands to judgeAdminMerge.
  */
 export type PinnedForm = 'helper' | 'admin'
-const INSTALLED_HELPER = '/.claude/hooks/lib/merge-when-ready.sh'
-const forRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-// The pieces a helper line may be made of. None can assign a variable, redirect or run a command:
-// a word holding `$`, a backquote, a bracket, a brace, `<`, `>`, `*`, `?`, `!` or `\` fits none of
-// them, but for the spellings of the helper listed below. A shell rewrites two of them and only as
-// written here: a folder's leading `~/`, and a folder wholly in quotes, whose quotes hold nothing
-// but letters, digits, `_ . / -` and spaces.
-const GAP = '[ \\t]'
-const FOLDER = `(?:(?:~\\/)?[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/-]*|"[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/ -]*"|'[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/ -]*')`
-const REPO = '[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+'
-const PR_NUMBER = '[0-9]+'
-// The pull request's number and the helper's own flags, but for the one naming a file it writes.
-const FLAG = `(?:${PR_NUMBER}|(?:--repo|-R)${GAP}+${REPO}|--repo=${REPO}|--squash|-s|--merge|-m|--rebase|-r|--delete-branch|-d|--first)`
-const helperLine = (home?: string): RegExp => {
-  const folder = home?.replace(/\/+$/, '')
-  const homes = ['~', '$HOME', '${HOME}', '"$HOME', '"${HOME}', ...(folder && /^\/[A-Za-z0-9_.\/-]+$/.test(folder) ? [folder, `"${folder}`] : [])]
-  const helper = homes.map(h => forRegExp(`${h}${INSTALLED_HELPER}${h.startsWith('"') ? '"' : ''}`)).join('|')
-  return new RegExp(
-    `^${GAP}*(?:cd${GAP}+${FOLDER}${GAP}*&&${GAP}*)?(?:rtk${GAP}+)?(?:(?:\\/bin\\/)?bash${GAP}+)?(?:${helper})` +
-      `(?:${GAP}+${FLAG})*(?:${GAP}+2>&1)?${GAP}*\\n?$`,
-  )
-}
 /**
  * Which pinned form a command is, or undefined for neither. The helper's own gates are what hold a
  * merge it sends to a pinned head and its checks, so the helper counts only where the whole line,
- * as written (`raw`), shows that those gates are the installed ones, run as installed. The line is
- * held to one shape, and anything outside it is no helper form, harmless or not:
- * - at most one change of folder first, to a folder written out, joined by `&&` so the helper
- *   runs only in that folder;
- * - then the copy installed in the home folder's .claude, spelled from `~`, `$HOME` or the home
- *   folder's own path (`home`, when the caller knows it), run by itself or handed to bash, with
- *   at most rtk in front. A checkout's copy can be edited by the session about to run it, and a
- *   project's own .claude folder is a checkout;
- * - then the pull request's number and the helper's flags, but for the one naming a file it
- *   writes, and at most the two streams joined. A pipe is outside the shape: the session is told
- *   the exit of the pipe's last program, never the helper's.
- * So nothing in the line can set a variable, write a file, define a command or name another
- * program for the helper to run under: each of those can swap the gates the helper asks, the
- * programs it finds, or the folder `~` names. With no `raw`, as from a caller that does not know
- * the line, the helper never counts.
+ * as written (`raw`), shows that those gates are the installed ones, run as installed: the one
+ * shape plainHelperLine holds a line to. With no `raw`, as from a caller that does not know the
+ * line, the helper never counts.
  */
 export const pinnedFormOf = (c: Cmd, home?: string, raw?: string): PinnedForm | undefined => {
-  if (c.mergeHelper) return !c.mergeHelper.unreadable && raw !== undefined && helperLine(home).test(raw) ? 'helper' : undefined
+  if (c.mergeHelper) return !c.mergeHelper.unreadable && raw !== undefined && plainHelperLine(raw, home) ? 'helper' : undefined
   const g = c.gh
   if (name(c.words[0]) === 'gh' && g && !g.unreadable && g.sub === 'pr' && g.act === 'merge' && hasFlag(g, '--admin')) return 'admin'
   return undefined
