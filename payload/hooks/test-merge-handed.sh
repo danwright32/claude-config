@@ -252,6 +252,17 @@ still "noglob ( $MERGE 7 )" "a group in parentheses behind a modifier, which no 
 named "repeat \$[ \"1\" ] pnpm -C $DEEP exec $MERGE 7" "pnpm" "a merge behind a quoted count and pnpm exec"
 named "repeat \$[ \"1\" ] arch -arm64 ] $MERGE 7" "arch" "a merge behind a quoted count and a program handed a closing bracket"
 
+echo "merge-handed: words handed to a script's own function are left unread (#5432)"
+
+# The part of claude-config#5432 not built: in a script file, the words handed to a function the
+# script itself defines read as they did before, because this repository's suites hand such
+# words to their own helpers and run by path. Each row is flipped when that is decided.
+still_script "g() { \"\$@\"; }"$'\n'"g $MERGE 7 --squash" "left unread: a merge handed to a script's own function"
+still_script "g() { ( cd \"\$1\" && shift && \"\$@\" ); }"$'\n'"g . $MERGE 7" "left unread: the same, the braces opening on a subshell"
+still_script "g() { git -C \"\$1\" \"\$@\"; }"$'\n'"g . push origin HEAD:main" "left unread: push handed to a script's own function"
+still_script "G() { git -C \"\$R\" \"\$@\"; }"$'\n'"G push -q origin main" "left unread: a suite's helper that pushes between its own repositories"
+still_script "eq() { [ \"\$1\" = \"\$2\" ]; }"$'\n'"eq $MERGE 7 \"\$out\"" "left unread: a suite's own eq handed a merge's words to compare"
+
 echo "merge-handed: a function named as the shell names one (#5432)"
 
 # Each is read as the same function with a plain name is: a merge the gates can name.
