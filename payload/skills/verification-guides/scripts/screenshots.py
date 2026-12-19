@@ -53,6 +53,10 @@ import sys
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if __name__ == "__main__":
+    # Before anything else beside this file is imported: the run `shoot` names runs it (pinned.py).
+    import pinned  # noqa: E402
+    pinned.hand_off(__file__, sys.argv[1:], (("shoot",),))
 import egress  # noqa: E402
 import verification as v  # noqa: E402
 

@@ -427,6 +427,26 @@ when its run keeps a record and as `run-not-kept` when it keeps none, and in `mo
 receipt alone no longer counts as a run attempted: the run must keep its record, and the receipt
 beside it must still be that record (the warn mode rule below).
 
+A run is run by the scripts it started with (#5419). `start` copies this skill, its tests left out,
+into `kept/<id>/skill/` and starts the run's supervisor from that copy. `run_session.py` drive,
+stop, status and screenshots, `screenshots.py shoot`, and `verification.py` record render and
+receipt show hand themselves to that copy before anything else of theirs loads, and the commands
+above are typed as they are. The copy is made whole or not at all, and a copy missing the script
+asked for is refused as `run-copy-incomplete` (exit 8). A run with no copy, started before this, is
+run by whatever is installed. A config pull while a run is going can still reach these, and
+nothing else of it:
+
+- `shoot_web.mjs` and `shoot_native.py`, which a project's drive helper calls by their installed
+  path. The helper runs under the run's sandbox, which refuses every read under `kept/`, so it
+  cannot be pointed at the copy.
+- `screenshots.py publish`, which is not handed off. No step of a run calls it.
+- The base run in `run_session.py screenshots`, which is read by the head run's copy, not its own.
+- `start` itself: it loads its code from the installed folder and copies the skill from disk a
+  moment later, so a pull landing in between gives the run a copy of the newer version.
+- The merge check, which is not a step of a run and always runs as installed.
+
+See [scripts/pinned.py](scripts/pinned.py).
+
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
 whoever signed the program, but not for a request made through NSURLSession, which left no line
