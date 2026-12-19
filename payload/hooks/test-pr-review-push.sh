@@ -661,6 +661,7 @@ reset_state
 out="$(pre_payload "$REPO" "SKIP_PR_REVIEW=1 git push" | bash "$NO_BUDGET/pr-review-push-gate.sh" 2>&1)"; rc=$?
 check_eq "#4715 with the library gone, the override in front of the push still passes it" "0" "$rc"
 check "#4715 and says so to Dan" "SKIP_PR_REVIEW=1 was set, so this push was NOT held for the lessons review" "$out"
+check "#5410 and leaves the same mark of the skip as with the library there" "skipped=" "$(cat "$(final_of "$(G rev-parse HEAD)").skipped" 2>/dev/null)"
 
 # ===========================================================================================
 # 5. The commit starts the review, so it has usually finished by the push.

@@ -32,9 +32,9 @@
 #   It writes the pending marker first (phase=starting), made only where none is, so two checks
 #   asking at once start one review, and hands the whole start (the base fetch, the pull request's
 #   reads, the diff, leaving files out, the groups) to a process of its own, detached as a reviewer
-#   is. A start done inside the check died with any hook that stopped it for time before anything
-#   was written, so every try began again and was stopped at the same point: 35 to 124 s for a
-#   branch of 2000 data files, against the pull request gate's 45 s stop. check then waits for the
+#   is. A start done inside the check would die with any hook that stopped it for time before
+#   anything was written, so a start longer than a gate's limit would begin again and be stopped at
+#   the same point on every try. check then waits for the
 #   start only for --within seconds (0 does not wait), by default for as long as a review is given
 #   (PR_REVIEW_DEADLINE_SECONDS), and ends its wait at once if the start's process is gone. A start
 #   that answered inside the wait is answered as before, its refusals (too large, could not run, an

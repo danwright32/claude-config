@@ -3389,12 +3389,11 @@ runners_done || bad "#2236 a runner was still going at the end"
 
 # #5410: a check that finds no review of its head writes the pending marker first and hands the
 # whole start to a process of its own, then waits for it only as long as its caller allows
-# (--within). A start the check did itself was killed with any gate that ran out of time around
-# it, before anything was written, so every try began again and was killed at the same point.
-# A stand in for git holds the start at the first file it may leave out, for as long as a hold file
-# is there: one of the per file diffs a branch of 2000 data files makes 2000 of, which took 35 to
-# 124 s on this Mac on 2026-12-18. A held start is one longer than any gate's limit, with no clock
-# involved.
+# (--within). A start the check did itself would be killed with any gate that ran out of time
+# around it, before anything was written, so every try would begin again and be killed at the same
+# point. A stand in for git holds the start at the first file it may leave out, for as long as a
+# hold file is there: one of the per file diffs a branch of many data files makes one of per file.
+# A held start is one longer than any gate's limit, with no clock involved.
 REAL_GIT="$(command -v git)"; export REAL_GIT
 HOLDBIN="$WORKDIR/holdbin"; mkdir -p "$HOLDBIN"
 cat > "$HOLDBIN/git" <<'EOS'

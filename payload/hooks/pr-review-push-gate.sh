@@ -144,10 +144,24 @@ GB_NAME=pr-review-push-gate.sh
 GB_LIMIT=650
 GB_STOP=630
 GB_BUDGET=620
+# A push let through on the override leaves no review, so the pull request gate is the first to
+# find none and starts one. A mark of the skip, keyed to the folder's head, lets that gate say why
+# (claude-config#5410). It is read for words only and allows nothing, so a push naming another
+# commit, or a mark that cannot be written, costs only those words.
+skip_mark() {
+  local d t h
+  d="$(ps_repo_dir "$command" "$cwd" 2>/dev/null)" || return 0
+  [ -n "$d" ] || return 0
+  t="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  h="$(git -C "$t" rev-parse --verify -q HEAD 2>/dev/null)" || return 0
+  bash "$HOOK_DIR/lib/pr-review.sh" skipped --dir "$t" --sha "$h" </dev/null >/dev/null 2>&1 || true
+}
 # The override, said to Dan as a systemMessage and to the session as context: a PreToolUse hook's
 # plain stdout on exit 0 goes to the debug log (hooks documentation), so the line printed plain
-# reached neither (#1906).
+# reached neither (#1906). Every route that lets a push through on the override comes here, so
+# each leaves the mark of the skip.
 said_skipped() {
+  skip_mark
   # shellcheck source=lib/hook-notice.sh
   . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
     printf '%s\n' "$1" >&2
@@ -185,18 +199,6 @@ out_of_time() {
   exit 2
 }
 
-# A push let through on the override leaves no review, so the pull request gate is the first to
-# find none and starts one. A mark of the skip, keyed to the folder's head, lets that gate say why
-# (claude-config#5410). It is read for words only and allows nothing, so a push naming another
-# commit, or a mark that cannot be written, costs only those words.
-skip_mark() {
-  local d t h
-  d="$(ps_repo_dir "$command" "$cwd" 2>/dev/null)" || return 0
-  [ -n "$d" ] || return 0
-  t="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 0
-  h="$(git -C "$t" rev-parse --verify -q HEAD 2>/dev/null)" || return 0
-  bash "$HOOK_DIR/lib/pr-review.sh" skipped --dir "$t" --sha "$h" </dev/null >/dev/null 2>&1 || true
-}
 
 # The rest of the gate, to the end of the file. Its lines stand at the margin, as a gate's do.
 review_push() {
@@ -209,7 +211,7 @@ raw="${raw%%$'\x1f'*}"
 mt_push_gate_scope "$command" "$raw" "$cwd"
 case $? in
   0) ;;
-  3) skip_mark; said_skipped ;;
+  3) said_skipped ;;
   4)
     refuse "Refusing to push: this command commits and pushes in one go, so the head it would push does not exist yet and the lessons review cannot read it. Run the commit first, on its own, then the push." ;;
   5) exit 2 ;;

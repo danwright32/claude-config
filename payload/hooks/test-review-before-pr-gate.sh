@@ -450,9 +450,8 @@ check "and the gate says the pull request was not held for it, and why" "did not
 # the check writes the pending marker and hands the start to a process of its own, and waits for it
 # only as long as the gate allows. A head whose push skipped the review is refused by name at once.
 # A stand in for git holds the start at the first data file it may leave out, for as long as a hold
-# file is there: one of the per file diffs a branch of 2000 data files makes 2000 of, which took 35
-# to 124 s on this Mac on 2026-12-18, so a held start is the branch whose start outlasts the gate's
-# 45 s stop.
+# file is there: one of the per file diffs a branch of many data files makes one of per file, so a
+# held start is a branch whose start outlasts the gate's own stop, with no clock involved.
 REAL_GIT="$(command -v git)"; export REAL_GIT
 HOLDBIN="$WORKDIR/holdbin"; mkdir -p "$HOLDBIN"
 cat > "$HOLDBIN/git" <<'EOS'
