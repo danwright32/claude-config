@@ -2473,16 +2473,15 @@ class Monitor:
             raise Unavailable("the report stream %s could not start: it is not a program on this machine" % self.log)
         try:
             # Under STREAM_WATCHER, whose input is a pipe this process alone holds the write end of.
-            proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", STREAM_WATCHER, str(STREAM_STOP_S),
-                                     self.log, "stream", "--style", "ndjson", "--predicate", predicate],
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, start_new_session=True)
+            self.proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", STREAM_WATCHER, str(STREAM_STOP_S),
+                                          self.log, "stream", "--style", "ndjson", "--predicate", predicate],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as e:
             raise Unavailable("the report stream %s could not start: %s" % (self.log, e))
-        self.proc = proc
         self.thread = threading.Thread(target=self._read, daemon=True)
         self.thread.start()
-        return proc
+        return self.proc
 
     def _start(self):
         if sys.platform != "darwin":
