@@ -601,6 +601,15 @@ if [ -e "$ORDER_ARMED" ] && [ "$(cat "$ORDER_ARMED")" = ps ]; then
     while [ ! -s "$ORDER_TOUCH_LOG" ] && kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done ;;
   esac
 fi
+# The check's read of a start's start time, after its look at the pid found it running: the start is
+# let go first, and the read waits until the start has ended.
+if [ -e "$ORDER_ARMED" ] && [ "$(cat "$ORDER_ARMED")" = lstart ]; then
+  p="$(cat "$ORDER_START")"
+  case " $* " in *lstart*" -p $p "*)
+    rm -f "$ORDER_ARMED" "$PRR_TEST_HOLD"; t0=$SECONDS
+    while kill -0 "$p" 2>/dev/null && [ $((SECONDS - t0)) -lt 60 ]; do /bin/sleep 0.05; done ;;
+  esac
+fi
 exec /bin/ps "$@"
 EOS
 # The check's read of a start's start time, between its read of the pid and its look at the pid: the
@@ -658,6 +667,26 @@ rm -f "$FAKE_CLAUDE_HOLD"
 wait_final "$DATA_HEAD" || bad "#5410 the review handed over as it was judged finished"
 runners_done || bad "#5410 a runner was still going after the review handed over as it was judged"
 check_eq "#5410 one reviewer, never a second start's" "1" "$(calls)"
+
+# A start that hands over to its reviewer and ends while a check judges it past its deadline (between
+# the check's look at its pid and its read of its start time) is looked at again with the hand over
+# held: the marker is the reviewer's, so it is left, never taken down as the start's.
+reset_state; new_tx; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"; : > "$FAKE_CLAUDE_HOLD"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+hang_wait '[ "$(held_count)" -ge 1 ] && grep -q "^starter=" "$DATA_PENDING" 2>/dev/null'
+sed -n 's/^starter=//p' "$DATA_PENDING" > "$ORDER_START"
+sed "s/^started=.*/started=$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))/" "$DATA_PENDING" > "$DATA_PENDING.t" && mv -f "$DATA_PENDING.t" "$DATA_PENDING"
+printf 'lstart' > "$ORDER_ARMED"
+PATH="$ORDERBIN:$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=6000 fire "$DATA_WT" "$CREATE"
+check_eq "#5410 the order was forced: the check read the start's start time" "no" "$([ -e "$ORDER_ARMED" ] && echo yes || echo no)"
+check_eq "#5410 a check judging a start past its deadline as it hands over holds the pull request" "2" "$rc"
+check_eq "#5410 the marker handed over as the check judged its start is left standing" "yes" "$([ -e "$DATA_PENDING" ] && echo yes || echo no)"
+check_not "#5410 as the reviewer's, never taken down as the start's" "phase=starting" "$(cat "$DATA_PENDING" 2>/dev/null)"
+check_eq "#5410 and the start that handed over is never said to have failed, by the check" "no" "$([ -e "$DATA_FINAL.startfail" ] && echo yes || echo no)"
+rm -f "$FAKE_CLAUDE_HOLD"
+wait_final "$DATA_HEAD" || bad "#5410 the review handed over as a check judged it finished"
+runners_done || bad "#5410 a runner was still going after the review handed over as a check judged it"
+check_eq "#5410 one reviewer, never a second start's, after the check's look" "1" "$(calls)"
 
 # A start past its deadline whose process cannot be proved to be that start (its start time was not
 # recorded) is taken down but never signaled, and the words say it was not stopped.
@@ -821,11 +850,11 @@ kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 rm -f "$DATA_PENDING"
 # The files a start and a skipped push leave are swept with the rest after 14 days.
 reset_state; mkdir -p "$AI_REVIEW_STATE_DIR"
-for s in startsaid startsaid.part startlog startfail startfail.tmp skipped skipped.tmp pending.claim.1 pending.handover pending.handover.1 pending.handover.stale.1; do : > "$DATA_FINAL.$s"; touch -t 202001010000 "$DATA_FINAL.$s"; done
+for s in startsaid startsaid.part startlog startfail startfail.tmp skipped skipped.tmp pending.claim.1 pending.handover pending.handover.1 pending.handover.break pending.handover.guard pending.w.1; do : > "$DATA_FINAL.$s"; touch -t 202001010000 "$DATA_FINAL.$s"; done
 # A record of another repository, so the nudge takes its full path, where the sweep is.
 printf 'repo=other\nsha=0\nstatus=ok\n\nNo issues found.\n' > "$AI_REVIEW_STATE_DIR/1-pr-0.txt"; touch "$AI_REVIEW_STATE_DIR/.updated"
 printf '{"session_id":"n5410sweep","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "$DATA_WT" | bash "$DIR/ai-review-nudge.sh" >/dev/null 2>&1
-check_eq "#5410 a start's and a skip mark's files past 14 days are swept" "" "$(ls "$AI_REVIEW_STATE_DIR" | grep -E '\.txt\.(startsaid|startsaid\.part|startlog|startfail|startfail\.tmp|skipped|skipped\.tmp|pending\.claim\..*|pending\.handover.*)$')"
+check_eq "#5410 a start's and a skip mark's files past 14 days are swept" "" "$(ls "$AI_REVIEW_STATE_DIR" | grep -E '\.txt\.(startsaid|startsaid\.part|startlog|startfail|startfail\.tmp|skipped|skipped\.tmp|pending\.claim\..*|pending\.handover.*|pending\.w\..*)$')"
 unset FAKE_CLAUDE_OUT
 G worktree remove --force "$DATA_WT" 2>/dev/null
 

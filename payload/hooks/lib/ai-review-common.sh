@@ -893,42 +893,79 @@ ar_start_gone() {   # $1 = pending marker: 0 when the start it names is no longe
 # start has handed over is never taken down as the start's. The file names its holder by pid, start
 # time and when it was taken. Every holder keeps it for seconds, so one whose holder is gone, or that
 # is older than AR_HANDOVER_HOLD_SECONDS, is taken back: a holder that can never be proved gone (its
-# start time unread, its pid reused) cannot keep a head waiting. Taking back is done by one taker at
-# a time, under <marker>.handover.break, which looks at the file again before removing it, so two
-# takers can never both come away holding it. Never called inside $( ), whose $$ is the caller's.
+# start time unread, its pid reused) cannot keep a head waiting.
+# Taking it back, giving it back, and the holder's writes to the marker (ar_handover_put,
+# ar_handover_drop) each run under a kernel lock on <marker>.handover.guard and act only when the
+# hand over file is still exactly the one judged or held. The kernel lets go of that lock when its
+# holder dies, so no file left by a killed taker can let two takers in, and a holder whose file was
+# taken back writes nothing to the marker. Never called inside $( ), whose $$ is the caller's.
 AR_HANDOVER_HOLD="${AR_HANDOVER_HOLD_SECONDS:-120}"
 case "$AR_HANDOVER_HOLD" in ''|*[!0-9]*) AR_HANDOVER_HOLD=120 ;; esac
-ar__handover_stale() {   # $1 = a hand over or break file, $2 = now, $3 = seconds it may be held
-  [ -e "$1" ] || return 1
+AR_HANDOVER_HELD=""   # the hand over file this process holds, as written, or nothing
+ar__text_field() {   # $1 = a file's text, $2 = field
+  printf '%s\n' "$1" | awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit } /^$/ { exit }'
+}
+ar__handover_stale() {   # $1 = a hand over file's text, $2 = now, $3 = seconds it may be held
+  [ -n "$1" ] || return 1
   local tk
-  tk="$(ar__marker_field "$1" taken)"
+  tk="$(ar__text_field "$1" taken)"
   case "$tk" in ''|*[!0-9]*) ;; *) [ $(($2 - tk)) -gt "$3" ] && return 0 ;; esac
-  ar__proc_gone "$(ar__marker_field "$1" pid)" "$(ar__marker_field "$1" start)"
+  ar__proc_gone "$(ar__text_field "$1" pid)" "$(ar__text_field "$1" start)"
+}
+# perl, because a shell has no lock the kernel takes back from a dead holder (lib/detached-start.sh
+# takes one the same way). The hand over file is compared without its trailing newlines, as $( )
+# reads it. Exit 0 when it acted, 1 when the file was not the one named, 2 when the guard could not
+# be taken in 10 s.
+ar__handover_guarded() {   # $1 = take|give|put|drop, $2 = marker, then: take mine judged; give held; put held from to; drop held file
+  perl -e '
+    use Fcntl qw(:flock O_RDWR O_CREAT);
+    my ($op, $m, @a) = @ARGV;
+    my $lock = "$m.handover"; my $g = "$m.handover.guard";
+    sysopen(my $gh, $g, O_RDWR | O_CREAT, 0600) or exit 2;
+    utime(undef, undef, $g);
+    $SIG{ALRM} = sub { exit 2 }; alarm 10;
+    flock($gh, LOCK_EX) or exit 2;
+    alarm 0;
+    my $cur;
+    if (open(my $fh, "<", $lock)) { local $/; $cur = <$fh>; close $fh; $cur = "" unless defined $cur; $cur =~ s/\n+\z//; }
+    if ($op eq "take") {
+      my ($mine, $judged) = @a;
+      exit(link($mine, $lock) ? 0 : 1) unless defined $cur;
+      exit 1 unless $cur eq $judged;
+      exit(rename($mine, $lock) ? 0 : 1);
+    }
+    exit 1 unless defined $cur && $cur eq $a[0];
+    exit(unlink($lock) ? 0 : 1) if $op eq "give";
+    exit(rename($a[1], $a[2]) ? 0 : 1) if $op eq "put";
+    exit((unlink($a[1]) || !-e $a[1]) ? 0 : 1) if $op eq "drop";
+    exit 2;
+  ' "$@" 2>/dev/null
 }
 ar_handover_take() {   # $1 = pending marker -> 0 when this process now holds its hand over
-  local lock="$1.handover" mine="$1.handover.$$" brk="$1.handover.break" brkmine="$1.handover.break.$$" now
+  local lock="$1.handover" mine="$1.handover.$$" now text cur
   now="$(date +%s)"
-  printf 'pid=%s\nstart=%s\ntaken=%s\n' "$$" "$(ar_proc_startc "$$")" "$now" > "$mine" 2>/dev/null || { rm -f "$mine" 2>/dev/null; return 1; }
-  if ln "$mine" "$lock" 2>/dev/null; then rm -f "$mine"; return 0; fi
-  if ar__handover_stale "$lock" "$now" "$AR_HANDOVER_HOLD"; then
-    # A break file is held for an instant, so one left by a taker that died is taken back after ten
-    # seconds.
-    ar__handover_stale "$brk" "$now" 10 && rm -f "$brk" 2>/dev/null
-    if printf 'pid=%s\nstart=%s\ntaken=%s\n' "$$" "$(ar_proc_startc "$$")" "$now" > "$brkmine" 2>/dev/null \
-       && ln "$brkmine" "$brk" 2>/dev/null; then
-      ar__handover_stale "$lock" "$now" "$AR_HANDOVER_HOLD" && rm -f "$lock" 2>/dev/null
-      if ln "$mine" "$lock" 2>/dev/null; then
-        rm -f "$brk" "$brkmine" "$mine"; return 0
-      fi
-      rm -f "$brk" 2>/dev/null
-    fi
-    rm -f "$brkmine" 2>/dev/null
+  text="$(printf 'pid=%s\nstart=%s\ntaken=%s' "$$" "$(ar_proc_startc "$$")" "$now")"
+  printf '%s\n' "$text" > "$mine" 2>/dev/null || { rm -f "$mine" 2>/dev/null; return 1; }
+  if ln "$mine" "$lock" 2>/dev/null; then rm -f "$mine"; AR_HANDOVER_HELD="$text"; return 0; fi
+  cur="$(cat "$lock" 2>/dev/null)"
+  if ar__handover_stale "$cur" "$now" "$AR_HANDOVER_HOLD" && ar__handover_guarded take "$1" "$mine" "$cur"; then
+    rm -f "$mine" 2>/dev/null; AR_HANDOVER_HELD="$text"; return 0
   fi
-  rm -f "$mine"; return 1
+  rm -f "$mine" 2>/dev/null; return 1
 }
-ar_handover_give() {   # $1 = pending marker; gives back only a hand over this process holds
-  [ "$(ar__marker_field "$1.handover" pid)" = "$$" ] && rm -f "$1.handover" 2>/dev/null
+ar_handover_give() {   # $1 = pending marker; gives back only the hand over this process holds
+  [ -n "$AR_HANDOVER_HELD" ] && ar__handover_guarded give "$1" "$AR_HANDOVER_HELD"
+  AR_HANDOVER_HELD=""
   return 0
+}
+ar_handover_put() {   # $1 = pending marker, $2 = a file renamed onto it only while the hand over is held
+  [ -n "$AR_HANDOVER_HELD" ] && ar__handover_guarded put "$1" "$AR_HANDOVER_HELD" "$2" "$1"
+}
+ar_handover_drop() {   # $1 = pending marker, removed only while the hand over is held
+  [ -n "$AR_HANDOVER_HELD" ] && ar__handover_guarded drop "$1" "$AR_HANDOVER_HELD" "$1"
+}
+ar_handover_held() {   # $1 = pending marker: 0 while this process still holds its hand over
+  [ -n "$AR_HANDOVER_HELD" ] && [ "$(cat "$1.handover" 2>/dev/null)" = "$AR_HANDOVER_HELD" ]
 }
 
 # Looked at again with the hand over held: the marker is still the start judged dead (the pid read
@@ -944,7 +981,7 @@ ar_settle_gone_start() {   # $1 = pending marker, $2 = the starter judged, $3 = 
   local final="${1%.pending}"
   ar_start_marker_of "$1" "$2" || return 1
   if [ -e "$final" ]; then
-    rm -f "$1" "$final.startsaid.part" "$final.startlog" 2>/dev/null
+    ar_handover_drop "$1" && rm -f "$final.startsaid.part" "$final.startlog" 2>/dev/null
     touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
     return 1
   fi
@@ -972,7 +1009,11 @@ ar_take_down_start() {   # $1 = pending marker, $2 = why, as a sentence
     printf '%s\n' "$2"
     if [ -s "$final.startsaid.part" ]; then printf '\nWhat it said:\n'; cat "$final.startsaid.part"; fi
     if [ -s "$final.startlog" ]; then printf '\nIts error output:\n'; tail -n 40 "$final.startlog"; fi
-  } > "$final.startfail.tmp" 2>/dev/null && mv -f "$final.startfail.tmp" "$final.startfail" 2>/dev/null
-  rm -f "$final.startsaid.part" "$final.startlog" "$final.startfail.tmp" "$1" 2>/dev/null
+  } > "$final.startfail.tmp" 2>/dev/null
+  # Only while the hand over is still this process's: one taken back from it meanwhile belongs to
+  # whoever took it, and so does the marker.
+  if ! ar_handover_drop "$1"; then rm -f "$final.startfail.tmp" 2>/dev/null; return 1; fi
+  mv -f "$final.startfail.tmp" "$final.startfail" 2>/dev/null
+  rm -f "$final.startsaid.part" "$final.startlog" "$final.startfail.tmp" 2>/dev/null
   touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
 }
