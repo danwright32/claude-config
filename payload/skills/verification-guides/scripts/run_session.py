@@ -72,9 +72,12 @@ table sees each process as it appears and ties it to the run by the parent it ha
 to end, kills what has not gone stop_s later, lists again and kills what is new in the list until
 a list holds nothing new (LIST_TURNS times at most), and records what it ended (`also_ended`) and
 what was still there after the kill (`left_running`, each with why). A cut off kills them without
-asking. A run that left one running, or whose list could not be made (`left_running` null, and
-`left_running_unread` saying why), never records the monitor's "clean", and `stop` exits 8 as
-`left-running` for the first. Such a process is nobody's child here, so no handle pins its number:
+asking. `left_running_unread` says why wherever the list was not a whole one: it could not be made
+or made again, what was new in it could not be read, or the run was still starting processes at
+the last list. `left_running` then still names every process known to be running, and is null
+only where none is known. A run that left one running, or whose list was not whole, never records
+the monitor's "clean", and `stop` exits 8 as `left-running` whenever `left_running` names a
+process. Such a process is nobody's child here, so no handle pins its number:
 each of these signals goes to one process and never to a group, and only while the process under
 the number is the one that started when it did (signal_started). Three things are not ended,
 because nothing ties them to the run: a process first seen once its parent had gone (the table is
@@ -1127,27 +1130,30 @@ def end_started(rdir, monitor, grace_s, kill_only=False):
     Each is asked to end (SIGTERM) and given grace_s, then killed and given COLLECT_S; with
     kill_only it is killed at once. A process started while that went on is in no list made
     before it, so the list is made again after each kill, and what is new in it is killed at once,
-    until a list holds nothing new. That is done LIST_TURNS times and no more: a run still
-    starting processes at the list after the last turn has the new ones killed without waiting
-    for them, and the answer is that no whole list could be made.
+    until a list holds nothing new. A list is made LIST_TURNS times and no more: where the last
+    one still held new processes, those are killed and waited for like the others, nothing is
+    listed after them, and the answer is that the list was not a whole one.
 
     Returns (ended, left, unread): `ended`, an entry for each process a stop of this run
     signalled and saw gone, this one's and any earlier one's in this process; `left`, an entry
-    with its reason for each still running at the end, or None when what the run started could
-    not be listed, could not be read once it was signalled, or was still growing; and `unread`,
-    the reason for a None, which names what was known to be still running. Never raises."""
+    with its reason for each process known to be still running at the end; and `unread`, None
+    where the list was a whole one, and otherwise why it was not: what the run started could not
+    be listed, could not be read once it was signalled, or was still growing. A process known to
+    be still running is in `left` whatever `unread` says. `left` is None only where the list was
+    not whole and no process is known to be still running: that is not an empty list, which says
+    all of them ended. Never raises."""
     if rdir not in ALSO_ENDED:
         ALSO_ENDED[rdir] = []
-    ended, left, dealt = ALSO_ENDED[rdir], [], set()
+    ended, left, dealt, found = ALSO_ENDED[rdir], [], set(), []
 
-    def unlisted(why):
-        return ended, None, why + ("; still running by then: %s" % named(left) if left else "")
+    def not_whole(why):
+        return ended, left or None, why
 
-    for turn in range(LIST_TURNS + 1):
+    for turn in range(LIST_TURNS):
         pinned, entries, unread, why = pin_started(monitor)
         if pinned is None:
-            return unlisted(why if turn == 0 else "what the run started could not be listed again once the stop had"
-                            " ended what it first listed: %s" % why)
+            return not_whole(why if turn == 0 else "what the run started could not be listed again once the stop had"
+                             " ended what it first listed: %s" % why)
         left.extend(e for e in unread if e["pid"] not in [known["pid"] for known in left])
         new = {pid: started for pid, started in pinned.items() if (pid, started) not in dealt}
         dealt.update(new.items())
@@ -1156,13 +1162,7 @@ def end_started(rdir, monitor, grace_s, kill_only=False):
             there = still_there(new) if new else []
             if not there:
                 return ended, left, None
-            if turn == LIST_TURNS:
-                for pid in there:
-                    signal_started(pid, new[pid], signal.SIGKILL)
-                return unlisted("the run was still starting processes while the stop ended them: after %d lists,"
-                                " each followed by a kill, the next still held new ones (%s), which were killed and"
-                                " not waited for, and nothing was listed after that"
-                                % (LIST_TURNS, named([entries[pid] for pid in there])))
+            found = [entries[pid] for pid in there]
             if turn == 0 and not kill_only:
                 sent.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGTERM))
                 there = wait_ended(new, there, grace_s)
@@ -1171,10 +1171,10 @@ def end_started(rdir, monitor, grace_s, kill_only=False):
         except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
             for pid, started in new.items():
                 signal_started(pid, started, signal.SIGKILL)
-            return unlisted("which of the processes the run started (%s) were still running could not be read, so"
-                            " each was killed unread: %s%s"
-                            % (named([entries[pid] for pid in new]),
-                               "" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e))
+            return not_whole("which of the processes the run started (%s) were still running could not be read, so"
+                             " each was killed unread: %s%s"
+                             % (named([entries[pid] for pid in new]),
+                                "" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e))
         for pid in new:
             if pid in there:
                 left.append(dict(entries[pid], why="it was killed and had not gone %ss later" % COLLECT_S
@@ -1182,6 +1182,9 @@ def end_started(rdir, monitor, grace_s, kill_only=False):
                                  "the kill could not be sent to it, and it had not gone %ss later" % COLLECT_S))
             elif pid in sent | killed and entries[pid] not in ended:
                 ended.append(entries[pid])
+    return not_whole("the run was still starting processes while the stop ended them: each of %d lists held new ones,"
+                     " the last of them %s, and nothing was listed after those were killed"
+                     % (LIST_TURNS, named(found)))
 
 
 def named(entries):
@@ -1412,10 +1415,11 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
 
     Once serve and its group are dealt with, and before the monitor is settled, what the run
     started outside its process groups is ended (end_started; claude-config#5444). The ending
-    names each process ended that way in also_ended and each one still running in left_running,
-    which is None, with the reason in left_running_unread, when no list could be made: a stop
-    without the supervisor's monitor has none. Neither a process left running nor a None is ever
-    recorded beside "clean" (see EGRESS_LEFT_RUNNING)."""
+    names each process ended that way in also_ended and each one known to be still running in
+    left_running. Where the list was not a whole one, left_running_unread says why (a stop
+    without the supervisor's monitor has no list at all), and left_running is None unless a
+    process is known to be still running. Neither a process left running nor a list that was not
+    whole is ever recorded beside "clean" (see EGRESS_LEFT_RUNNING)."""
     if not by_receipt and not forbid_recovery(rdir) and holds_a_child(proc, monitor):
         return leave_unended(rdir, leave)
     rec = read_receipt(rdir)
@@ -1490,13 +1494,13 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
         # is not clean, or one already unmeasured, stands with its own words.
         egress_field = dict(egress_field, verdict="unmeasured", measured_to=None,
                             why=EGRESS_UNREAD % (proc.pid if proc is not None else rec.get("serve_pgid")))
-    if (left_running is None or left_running) and egress_field.get("verdict") == "clean":
+    if (left_running or unlisted is not None) and egress_field.get("verdict") == "clean":
         # The same rule for what the run started outside its groups: a process still running, or a
-        # list that could not be made, never stands beside "clean". A verdict that is not clean,
+        # list that was not a whole one, never stands beside "clean". A verdict that is not clean,
         # or one already unmeasured, stands with its own words.
         egress_field = dict(egress_field, verdict="unmeasured", measured_to=None,
-                            why=EGRESS_UNLISTED % unlisted if left_running is None
-                            else EGRESS_LEFT_RUNNING % named(left_running))
+                            why="; and ".join(([EGRESS_LEFT_RUNNING % named(left_running)] if left_running else [])
+                                              + ([EGRESS_UNLISTED % unlisted] if unlisted is not None else [])))
     removed, detail = worktree_gone(rec["repo"], wt, detail)
     return record_ending(rdir, stopped_by=reason, stop_detail=detail,
                          serve_exit=serve_exit, stop_command_exit=stop_exit, worktree_removed=removed,
@@ -2454,10 +2458,12 @@ def stop(rid):
     if rec.get("left_running"):
         left.insert(0, (
             "left-running", "the run is recorded as ended (%s), and the stop could not end every process the run had"
-            " started outside its process groups: %s. Each was still running when the stop gave up on it. Look at"
+            " started outside its process groups: %s. Each was still running when the stop gave up on it%s. Look at"
             " each by its number before ending anything by hand: a number may by now be another program's"
             % (rec.get("stopped_by"), "; ".join("%s (process %s): %s" % (e.get("process"), e.get("pid"), e.get("why"))
-                                              for e in rec["left_running"][:LEFT_NAMED]))))
+                                              for e in rec["left_running"][:LEFT_NAMED]),
+               ", and there may be more, since its list of them was not a whole one (%s)"
+               % rec["left_running_unread"] if rec.get("left_running_unread") else "")))
     if rec.get("serve_survivors"):
         raise v.VerificationError([("serve-survived", "serve processes %s outlived the stop" % rec["serve_survivors"])]
                                   + left + rewritten)

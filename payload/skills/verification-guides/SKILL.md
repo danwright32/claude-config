@@ -146,14 +146,17 @@ watcher) is in none of those process groups. The monitor ties each process to th
 parent it had when it first appeared, and when the run ends the supervisor ends each one still
 running: asked to end, then killed `timeouts.stop_s` later (a cut off kills at once). It lists
 again after each kill and kills what is new, since a process can start another while it is
-being ended; a run still starting processes after three such turns gets no whole list. The receipt
+being ended. The receipt
 names each one ended that way in `also_ended` (`pid`, `process`, and `whose`: `run` or `setup`) and
 each one still running after the kill in `left_running`, with `why`. `stop` exits 8 with
 `left-running` when that list is not empty: look at each process by its number before ending
-anything by hand. `left_running` is `null`, with the reason in `left_running_unread`, when the list
-could not be made, which is always so for a `recovered` run, whose monitor went with its
-supervisor, and for a run on a machine where the monitor could not start. A run with a process left running, or with
-no list, never records `egress` as `clean`. Three things are not ended, because nothing ties them
+anything by hand. `left_running_unread` is `null` when the list was a whole one, and otherwise
+says why it was not: no list could be made (always so for a `recovered` run, whose monitor went
+with its supervisor, and for a run on a machine where the monitor could not start), a later list
+could not be made or what was new in it could not be read, or the run was still starting
+processes at the third list. `left_running` then still names every process known to be running,
+and is `null` only where none is known. A run with a process left running, or with a list that was
+not whole, never records `egress` as `clean`. Three things are not ended, because nothing ties them
 to the run: a process whose parent had gone before the process table was next read (a helper
 started by a program that exits within a few hundredths of a second), what the project's
 `ready`, `stamp` and `stop` commands start, and what launchd starts on the run's behalf.

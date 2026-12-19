@@ -120,6 +120,20 @@ class MonitorThatSeesOneMoreLater(MonitorThatSawStarted):
         return super().still_running()[:1 if self.listed == 1 else None]
 
 
+class MonitorThatSeesANewOneAtEveryList(MonitorThatSawStarted):
+    """Lists one more process each time it is asked, made by `start` and kept in `all`: a run that
+    goes on starting processes while a stop ends them."""
+
+    def __init__(self, start):
+        super().__init__()
+        self.start, self.all = start, []
+
+    def still_running(self):
+        self.all.append(self.start())
+        self.started, self.seen = tuple(self.all), time.time()
+        return super().still_running()
+
+
 class MonitorHoldingAStream(run_session.egress.Monitor):
     """The real egress monitor, holding as its report stream a process the test started. Asked for
     its verdict, it would call the run clean."""
@@ -1816,24 +1830,78 @@ class CutOffTests(RunFixture):
         self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"])
 
     def test_a_run_that_starts_a_new_process_at_every_list_ends_the_stop_unlisted_and_never_clean(self):
-        started = []
+        monitor = MonitorThatSeesANewOneAtEveryList(self.child)
+        rdir = self.a_run_on_disk()
+        rec = run_session.do_stop(rdir, "stop", monitor=monitor)
+        started = monitor.all
+        # Each list is followed by a kill that is waited for, and no list is made after the last.
+        self.assertEqual(len(started), run_session.LIST_TURNS)
+        self.assertEqual([p.poll() for p in started], [-signal.SIGKILL] * len(started))
+        self.assertIsNone(rec["left_running"], "a list that never came to an end was recorded as a whole one")
+        self.assertIn("a stand in (process %d)" % started[-1].pid, rec["left_running_unread"])
+        self.assertEqual([e["pid"] for e in rec["also_ended"]], [p.pid for p in started], rec)
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+        self.assertIn("a stand in (process %d)" % started[-1].pid, rec["egress"]["why"])
+        # Nothing is known to be left, so the stop says nothing more than the record does.
+        self.assertIsNone(self.stop_from_another_process(rdir)[1])
 
-        class MonitorThatAlwaysSeesANewOne(MonitorThatSawStarted):
+    # A process the stop knows it left running stays named in left_running, and `stop` exits 8,
+    # whatever stops the list being a whole one afterwards.
+
+    def assert_the_stop_names_as_left_running(self, rdir, rec, *left):
+        self.assertEqual([e["pid"] for e in rec["left_running"]], [p.pid for p in left], rec)
+        self.assertEqual([p.poll() for p in left], [None] * len(left))
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertIsNotNone(raised, "a stop that left a process running said nothing of it")
+        self.assertEqual(([kind for kind, _ in raised.problems], raised.code), (["left-running"], 8))
+        for p in left:
+            self.assertIn("a stand in (process %d)" % p.pid, raised.problems[0][1])
+
+    def test_a_process_left_running_is_still_named_when_the_next_list_cannot_be_made(self):
+        left = self.child()
+
+        class MonitorThatListsOnce(MonitorThatSawStarted):
+            listed = 0
+
             def still_running(inner):
-                started.append(self.child())
-                inner.started, inner.seen = tuple(started), time.time()
+                inner.listed += 1
+                if inner.listed > 1:
+                    raise run_session.egress.Unavailable("the process table could not be read: a stand in")
                 return super().still_running()
 
         rdir = self.a_run_on_disk()
-        rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatAlwaysSeesANewOne())
-        # One list for each turn of ending, and the one after them that still found a new process.
-        self.assertEqual(len(started), run_session.LIST_TURNS + 1)
-        self.assertEqual([p.wait(timeout=IN_PROCESS_LIMIT_S) for p in started], [-signal.SIGKILL] * len(started))
-        self.assertIsNone(rec["left_running"], "a list that never came to an end was recorded as a whole one")
-        self.assertIn("a stand in (process %d)" % started[-1].pid, rec["left_running_unread"])
-        self.assertEqual([e["pid"] for e in rec["also_ended"]], [p.pid for p in started[:-1]], rec)
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
-        self.assertIn("a stand in (process %d)" % started[-1].pid, rec["egress"]["why"])
+        with mock.patch.object(run_session, "signal_started", lambda pid, started, sig: True), \
+                mock.patch.object(run_session, "COLLECT_S", 0.2):
+            rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatListsOnce(left))
+        self.assertIn("the process table could not be read: a stand in", rec["left_running_unread"])
+        self.assert_the_stop_names_as_left_running(rdir, rec, left)
+
+    def test_processes_left_running_are_still_named_when_the_run_starts_a_new_one_at_every_list(self):
+        monitor = MonitorThatSeesANewOneAtEveryList(self.child)
+        rdir = self.a_run_on_disk()
+        with mock.patch.object(run_session, "signal_started", lambda pid, started, sig: True), \
+                mock.patch.object(run_session, "COLLECT_S", 0.2):
+            rec = run_session.do_stop(rdir, "stop", monitor=monitor)
+        self.assertIn("still starting processes", rec["left_running_unread"])
+        self.assert_the_stop_names_as_left_running(rdir, rec, *monitor.all)
+
+    def test_a_process_left_running_is_still_named_when_what_is_new_in_the_next_list_cannot_be_read(self):
+        left, later = self.child(), self.child()
+        really = run_session.still_there
+
+        def still_there(pinned):
+            if later.pid in pinned:
+                raise OSError(errno.EAGAIN, "ps could not be started: a stand in")
+            return really(pinned)
+
+        rdir = self.a_run_on_disk()
+        with mock.patch.object(run_session, "signal_started", lambda pid, started, sig: True), \
+                mock.patch.object(run_session, "still_there", still_there), \
+                mock.patch.object(run_session, "COLLECT_S", 0.2):
+            rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatSeesOneMoreLater(left, later))
+        self.assertIn("ps could not be started: a stand in", rec["left_running_unread"])
+        self.assert_the_stop_names_as_left_running(rdir, rec, left)
 
     def test_a_cut_off_ends_what_was_started_while_it_was_killing_the_others_too(self):
         first, later = self.child(), self.child()
