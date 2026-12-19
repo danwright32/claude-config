@@ -2064,8 +2064,9 @@ bypass_read(){
 policy_refused(){ case "$1" in *"the base branch policy prohibits the merge"*) return 0 ;; esac; return 1; }
 # SLEEP MODE OUTRANKS THE BYPASS (Dan, 2026-11-24: "Respect sleep mode first"). Overnight, sleep
 # mode allows a typed `gh pr merge --admin` only in a repository whose entry in its lists, as
-# settled at bedtime, is merge only, says a merge there does not deploy, and says adminMerge
-# green-pinned (mods/scope-modes/hooks/adminmerge.ts), and refuses it everywhere else. The bypass
+# settled at bedtime, is merge only and either says a merge there does not deploy and adminMerge
+# green-pinned, or says a merge there deploys and deployingMerge green-pinned
+# (mods/scope-modes/hooks/adminmerge.ts), and refuses it everywhere else. The bypass
 # merge here is sent inside this run, where no hook sees it, so it asks the same question itself,
 # twice, because a run started before bedtime can still be running after it. First as the last
 # thing bypass_judge does, so a night that refuses stops before the checks gate is asked for
@@ -2102,7 +2103,7 @@ bypass_sleep(){   # bypass_sleep [again]: returns 0 when the bypass merge may be
   case "$verdict" in
     awake) return 0 ;;
     allowed)
-      [ "${1:-}" = again ] || say "Sleep mode is on, and it allows a merge past an approving review in $slug tonight (adminMerge on its entry in sleep mode's lists, as settled at bedtime)."
+      [ "${1:-}" = again ] || say "Sleep mode is on, and it allows a merge past an approving review in $slug tonight (adminMerge or deployingMerge on its entry in sleep mode's lists, as settled at bedtime)."
       return 0 ;;
     refused) bypass_refuse "sleep mode is on and does not allow a merge past that review in $slug tonight (sleep mode will not ${why:-say why})" " Have it approved, or run the same command again once sleep mode is off." ;;
     unreadable) bypass_refuse "sleep mode's record on this Mac could not be read (${why:-it did not say why}), so whether it allows a merge past that review in $slug tonight is not known, and $BY_UNREAD" "$BY_SLEEP_AGAIN" ;;

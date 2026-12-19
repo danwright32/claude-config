@@ -1,5 +1,5 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { ADMIN_MERGE, policyOf } from './mergedeploy.ts'
+import { ADMIN_MERGE, DEPLOYING_MERGE, policyOf } from './mergedeploy.ts'
 
 // Sleep mode (#2125): the one admin merge allowed overnight. In a repository whose main branch needs
 // an approval only Dan can give, every merge is by admin, and an admin merge skips no check as long
@@ -8,7 +8,8 @@ import { ADMIN_MERGE, policyOf } from './mergedeploy.ts'
 //
 // - the repository's mergeOnly entry in mods/sleep-repos.local.json says "adminMerge": "green-pinned",
 //   as settled at bedtime, and phase 7 lets it merge tonight (not closed, not waiting, a merge there
-//   does not deploy);
+//   does not deploy); or that entry says a merge there deploys and "deployingMerge": "green-pinned",
+//   where a merge runs overnight only in a form held to its checks, which this one is;
 // - the command is a squash, names one PR by number or link, and pins its full head commit with
 //   exactly one --match-head-commit, carrying no other flag than a subject, a body and the repository;
 // - GitHub shows that PR open, not a draft, its head still the pinned commit, and on that commit every
@@ -166,8 +167,9 @@ const statusReports = (json: unknown): Report[] | { short: true } | null => {
 
 /**
  * Why the night's lists refuse an admin merge in `repo`, or undefined when they allow one: the
- * repository is not closed tonight, is merge only, a merge there does not deploy, and its entry says
- * adminMerge. Nothing about the command or GitHub is read. It is the first thing judgeAdminMerge
+ * repository is not closed tonight, is merge only, and either a merge there does not deploy and its
+ * entry says adminMerge, or a merge there deploys and its entry says deployingMerge. Nothing about
+ * the command or GitHub is read. It is the first thing judgeAdminMerge
  * asks, and all that the merge helper asks of sleep mode before the bypass merge it sends itself,
  * which no hook sees (hooks/lib/merge-when-ready.sh, through hooks/lib/sleep-admin-merge.mjs,
  * claude-config#3534), so a typed admin merge and the helper's are held to this one judgement.
@@ -178,6 +180,9 @@ export const adminMergeNightRefusal = (night: unknown, repo: string): string | u
   if (policy.kind === 'closed') return `${what}, and ${policy.why}, so tonight it neither merges nor deploys`
   const off = `${what}, which does not allow admin merges overnight (adminMerge on its mergeOnly entry in mods/sleep-repos.local.json)`
   if (policy.kind !== 'merge-only') return off
+  // Where a merge deploys, the entry's deployingMerge is the whole opt in (#4920): it already says
+  // a pinned, green merge may run there, so no adminMerge is asked for beside it.
+  if (policy.mergeDeploys === true && policy.deployingMerge === DEPLOYING_MERGE) return undefined
   if (policy.mergeDeploys === true) return `${what}, where a merge deploys, so it is never merged overnight`
   if (policy.mergeDeploys !== false) return `${what}, where whether a merge deploys is not recorded, so it is never merged overnight`
   if (policy.adminMerge !== ADMIN_MERGE) return off
