@@ -44,7 +44,7 @@ def read_list(path):
     """[(line number, piece, seconds, file)] and [problems]."""
     rows, problems = [], []
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             lines = fh.read().splitlines()
     except OSError as exc:
         return None, [f"the pieces list {path} could not be read: {exc}"]
@@ -79,7 +79,7 @@ def read_list(path):
 
 def read_number(path, pattern, name):
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             found = re.findall(pattern, fh.read(), re.M)
     except OSError:
         found = []
@@ -171,7 +171,7 @@ def check(limit, list_path, hooks, skills, on_disk):
     for piece in sorted(pieces):
         suite = os.path.join(hooks, SUITE.format(piece))
         try:
-            with open(suite, encoding="utf-8") as fh:
+            with open(suite, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
         except OSError:
             problems.append(f"piece {piece} has no suite to run it: write {SUITE.format(piece)} beside "
@@ -245,6 +245,8 @@ def check(limit, list_path, hooks, skills, on_disk):
 
 
 def main(argv):
+    # A folder name from os.listdir can hold an undecodable byte as a lone surrogate.
+    sys.stdout.reconfigure(errors="replace")
     if len(argv) == 3 and argv[0] == "files":
         rows, problems = read_list(argv[1])
         for p in problems:
@@ -274,7 +276,10 @@ def main(argv):
             print(f"skill-python-tests-pieces: --limit must be seconds above 0, not {argv[2]!r}",
                   file=sys.stderr)
             return 2
-        on_disk = {line.strip() for line in sys.stdin if line.strip()}
+        # Decoded as the list is, so a file name holding a byte that is not UTF-8 reads the same in
+        # both and is reported by name rather than crashed on.
+        listing = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        on_disk = {line.strip() for line in listing.splitlines() if line.strip()}
         if not on_disk:
             print("FAIL: no test file on disk was listed on the input, so nothing was checked.")
             return 1

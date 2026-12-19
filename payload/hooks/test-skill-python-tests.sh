@@ -376,6 +376,12 @@ piece_suite 2 "skills/c/"
 printf 'def test_x():\n    pass\n' > "$P/skills/c/test_c.py"
 rmdir "$P/skills/d"
 
+# A file name on disk holding a byte that is not UTF-8 is still named as a file in no piece, never a
+# traceback that hides every other finding.
+out="$( { listing "$P/skills"; printf 'c/test_\377bad.py\n'; } | PYTHONIOENCODING=utf-8:strict python3 "$PIECES_PY" check --limit 200 "$LIST" "$P/hooks" "$P/skills" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'in no piece' <<< "$out" && ! grep -q 'Traceback' <<< "$out" && ok \
+  || bad "a listed file name that is not UTF-8 is reported as in no piece, not crashed on (rc=$rc)" "$out"
+
 out="$(python3 "$PIECES_PY" files "$LIST" 1 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ "$out" = "$(printf 'a/test_a.py\nb/tests/test_b.py')" ] && ok \
   || bad "a piece's files are listed in the list's order (rc=$rc)" "$out"
