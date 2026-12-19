@@ -289,11 +289,10 @@ check_eq "#4317 reader: control: the same fixture with a UTF-8 name is judged" "
 
 # =================================================================================================
 # 9e. A workflow that skipped every job on the head tested nothing (claude-config#5018). GitHub lists
-#     a job its own condition skipped as SKIPPED, with nothing open and its run finished, so the
-#     head read as ready and went to the gates. It is waited on instead, for a run of that workflow
-#     that runs its jobs, and a draft stops at once. The checks are in the shape GitHub answered for
-#     claude-config #5040 on 2026-12-19: COMPLETED and SKIPPED with a start time, the matrix job
-#     under its unexpanded name.
+#     a job its own condition skipped as SKIPPED, with nothing open and its run finished. The head
+#     is waited on for a run of that workflow that runs its jobs, for the time a head with no checks
+#     is given and no longer, and a draft stops at once. The checks are in the shape GitHub answers:
+#     COMPLETED and SKIPPED with a start time, a matrix job under its unexpanded name.
 # =================================================================================================
 sk_check(){ # sk_check <name> <conclusion> <startedAt> <run id>: one job of the tests workflow
   jq -nc --arg n "$1" --arg c "$2" --arg t "$3" --arg r "$4" \
@@ -310,14 +309,19 @@ RUNS_SKIPPED_THEN_DONE='{"total_count":2,"workflow_runs":[{"id":61,"name":"tests
 SK_SAID="tests skipped every job (deal, suite, $SK_PART)"
 
 # Every job of the head's workflow was skipped, its run has finished, and the stub gates would let
-# the merge through: it is not merged, and out of time the stop names the workflow that ran nothing.
+# the merge through: it is not merged. No run of the workflow is unfinished and nothing shows one
+# coming, so the wait is the one a head with no checks gets, far short of the deadline, and the
+# stop names the workflow that ran nothing.
 fresh "$OLD" 0 "$SKIPPED_ALL"
 ex_wf tests.yml "$WF_TESTS"; printf '%s' "$RUNS_SKIPPED" > "$ST/runs"
-out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME MWR_POLL_SECONDS=$OUT_OF_TIME_PACE run 7 --squash)"; rc=$?
+out="$(MWR_NO_CHECKS_GRACE_SECONDS=600 MWR_DEADLINE_SECONDS=10800 MWR_POLL_SECONDS=300 run 7 --squash)"; rc=$?
 check_eq "#5018 a head whose workflow skipped every job is not merged" "0" "$(count gh-calls 'pr merge')"
-check_eq "#5018 it stops out of time" "3" "$rc"
-check "#5018 the wait names the workflow that ran nothing and its jobs" "Head ${OLD:0:7}: waiting, a workflow that ran nothing: $SK_SAID" "$out"
-check "#5018 and so does the stop" "Out of time: #7 at ${OLD:0:7} still has a workflow that ran nothing: $SK_SAID" "$out"
+check_eq "#5018 it stops, and not for being out of time" "1" "$rc"
+check "#5018 the wait names the workflow that ran nothing and its jobs, and how long it lasts" "Head ${OLD:0:7}: waiting, a workflow that ran nothing: $SK_SAID (waiting up to 10m for a run of it that runs its jobs)" "$out"
+check "#5018 and the stop names it, and the wait that ran out" "Stopped: $SK_SAID on #7's head ${OLD:0:7}, and no run of that workflow that runs its jobs came in 10m" "$out"
+sk_slept="$(awk '{ s += $1 } END { print s + 0 }' "$ST/sleeps")"
+check_eq "#5018 it slept through that wait and at most one look more (slept ${sk_slept}s)" "yes" "$([ "$sk_slept" -ge 600 ] && [ "$sk_slept" -le 900 ] && echo yes || echo no)"
+check_not "#5018 it does not hold its turn to the deadline" "Out of time" "$out"
 check_not "#5018 it never calls the head green" "is green, up to date" "$out"
 
 # A run that runs the jobs arrives during the wait, as when the pull request is marked ready: it
@@ -326,7 +330,7 @@ fresh "$OLD" 0 "$SKIPPED_ALL"
 ex_wf tests.yml "$WF_TESTS"; printf '%s' "$RUNS_SKIPPED" > "$ST/runs"
 printf '%s' "$SKIPPED_THEN_GREEN" > "$ST/rollup-later"; printf '%s' "$RUNS_SKIPPED_THEN_DONE" > "$ST/runs-later"
 printf '%s\n' 'cp "$ST/rollup-later" "$ST/rollup"; cp "$ST/runs-later" "$ST/runs"' > "$ST/on-sleep"
-out="$(run 7 --squash)"; rc=$?
+out="$(MWR_NO_CHECKS_GRACE_SECONDS=600 run 7 --squash)"; rc=$?
 check_eq "#5018 once a run of the workflow has run its jobs and passed, it merges" "0 1" "$rc $(count gh-calls 'pr merge')"
 check "#5018 after waiting on the workflow that ran nothing" "waiting, a workflow that ran nothing: $SK_SAID" "$out"
 
@@ -349,6 +353,15 @@ check_not "#5018 control: and nothing is said of a workflow that ran nothing" "a
 fresh "$OLD" 0 "$GREEN"; : > "$ST/draft"
 out="$(run 7 --squash)"; rc=$?
 check_not "#5018 control: a draft with no skipped workflow is not stopped by this rule" "is a draft, and" "$out"
+
+# An answer that names no workflow for the skipped jobs cannot say which workflow ran nothing, so
+# the rule would see none. It stops and names the checks it could not place.
+fresh "$OLD" 0 "$(printf '%s' "$SKIPPED_ALL" | jq -c 'map(del(.workflowName))')"
+ex_wf tests.yml "$WF_TESTS"; printf '%s' "$RUNS_SKIPPED" > "$ST/runs"
+out="$(MWR_NO_CHECKS_GRACE_SECONDS=600 run 7 --squash)"; rc=$?
+check_eq "#5018 skipped jobs GitHub's answer names no workflow for stop the run and merge nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5018 naming the checks that could not be placed" "names no workflow for #7's skipped checks deal, suite, $SK_PART" "$out"
+check_not "#5018 and never calling the head green" "is green, up to date" "$out"
 
 # =================================================================================================
 # 10. The changelog record gate is asked too (claude-config#1178). Nine Slate pull requests merged

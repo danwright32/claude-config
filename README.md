@@ -6728,18 +6728,29 @@ required check", docs.github.com, "Using conditions to control job execution", r
 a head whose suites were skipped, a draft's where a workflow skips them, read as green to both. Both
 now read a workflow every one of whose jobs was skipped on the head as not green, each check judged
 by its newest run, through one function (`mt_skipped_said` in `hooks/lib/merge-read.sh`). The gate
-refuses, naming the workflow and its jobs ("tests skipped every job (deal, suite)"). The helper
-waits for a run of that workflow that runs them until its deadline, whose stop names the workflow,
-and stops at once on a draft, naming `gh pr ready`, since GitHub merges no draft. `ALLOW_RED_MERGE=1`
+refuses, naming the workflow and its jobs, a matrix job under the unexpanded name GitHub lists it by
+("tests skipped every job (deal, suite, suites part ${{ matrix.part }})"). The helper waits for a
+run of that workflow that runs them for as long as it waits on a head with no checks
+(`MWR_NO_CHECKS_GRACE_SECONDS`, 600 seconds, counted from the first look that found the workflow so),
+then stops and names the workflow: nothing shows a run coming, and its turn on the merge line is not
+held for the rest of its deadline. A run GitHub has created is waited on as any unfinished run is. It
+stops at once on a draft, naming `gh pr ready`, since GitHub merges no draft. A skipped job that
+GitHub's answer names no workflow for cannot be placed, so the rule cannot tell whether its workflow
+ran anything: the gate refuses and the helper stops, each naming the checks, unless the check's
+details link shows it is another app's. `ALLOW_RED_MERGE=1`
 lifts it, as it lifts every rule about the checks. It is judged a workflow at a time, never a check
 at a time: of 675 merged pull requests read on 2026-12-19 (claude-config's last 300, the last 100 of
 ovation, overture and PostRoll, and all 36 of downbeat's and 39 of backstage's), 101 had a skipped
 job beside jobs of its workflow that ran (each of PostRoll's 100, and claude-config #5040), which a
 rule about one skipped check would have refused, and none had a workflow whose every job was
-skipped. The repositories of the other two accounts were not read. What the rule does not see: a
-skipped check that is no workflow's job passes as before, and a workflow that skips its suites and
-still runs one job reads as having run, so a workflow that skips its work on a condition has to skip
-every job on it. GitHub's own rule on main (`tools/main-requires-ci.sh`) goes on counting a skipped
+skipped. The repositories of the other two accounts were not read. What the rule does not see:
+another app's skipped check passes as before, two workflows of one name are read as one, and a
+workflow that skips its suites and still runs one job reads as having run, so a workflow that skips
+its work on a condition has to skip every job on it. What it refuses that may be meant: a workflow
+whose only job is skipped on most pull requests (one that starts on a review and runs for a named
+reviewer or bot alone) reads as having tested nothing each time. Two readers that only say or offer,
+never merge, still count such a head as green: `skills/next-issue/old-pull-requests.py` and the
+scope modes mod's `morningwire.ts`. GitHub's own rule on main (`tools/main-requires-ci.sh`) goes on counting a skipped
 `suite` as passing, so this is held on the Mac alone, by the gates a merge passes through here.
 
 Every outcome is named and none reads as clean by accident: finished with findings, finished clean,

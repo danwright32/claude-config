@@ -684,9 +684,10 @@ mt_view_class() {  # $1 = the envelope mt_pr_view printed
 # statusCheckRollup on stdin and prints a JSON array of {name, result, url, workflow}: result is the
 # upcased conclusion (or state, for a status context), "" while pending, url the check's details
 # link, "" when it has none, and workflow the name of the Actions workflow the check is a job of,
-# "" for a check that is no workflow's (another app's, a commit status). block-red-merge.sh judges a merge by it, and merge-when-ready.sh judges by it
-# whether a head's run already has a failed job before updating it (claude-config#4604), so the two
-# can never disagree about which run of a check counts. A missing rollup prints [].
+# "" for a check that is no workflow's (another app's, a commit status). block-red-merge.sh judges
+# a merge by it, and merge-when-ready.sh judges by it whether a head's run already has a failed job
+# before updating it (claude-config#4604), so the two can never disagree about which run of a check
+# counts. A missing rollup prints [].
 #
 # The rollup is about the head commit, but it lists every run of a check on that commit, a
 # superseded one included: on ovation PR 312 a description check failed, the description was
@@ -745,22 +746,42 @@ mt_check_verdicts() {
 # superseded does not count, and prints one phrase for the workflows that ran nothing, "<workflow>
 # skipped every job (<its jobs>)", joined with "; ", or nothing when there are none.
 # block-red-merge.sh refuses on it and merge-when-ready.sh waits on it, in these words, so the two
-# cannot disagree about which workflow ran nothing. Returns nonzero when the verdicts could not be
-# read, which a caller must not take for none.
+# cannot disagree about which workflow ran nothing.
+#
+# A SKIPPED CHECK IT CANNOT PLACE. The rule knows a skipped job's workflow only by the name GitHub's
+# answer gives it. A skipped check with no workflow name is another app's when its details link
+# leads somewhere other than an Actions run, and is left as before. With an Actions run's link, or
+# no link at all, nothing says which workflow skipped it, so the rule would count it under none and
+# see nothing. Then it prints the names of those checks, joined with ", ", and returns 3.
+#
+# Returns 0 with the phrase or nothing, 3 with the checks it could not place, and any other nonzero
+# when the verdicts could not be read. A caller must take neither nonzero return for none.
 #
 # Judged a workflow at a time and never a check at a time: a skipped job beside jobs that ran is
 # an everyday state in some repositories, and refusing each one would refuse their every merge
-# (the README has the counts, under the merge helper). What it does not see: a skipped check that is no workflow's job passes
-# as before, and so does a workflow that skips its suites and still runs one job, so a workflow
-# that skips its work on a condition has to skip every job on it.
+# (the README has the counts, under the merge helper). What it does not see: another app's skipped
+# check passes as before, two workflows of one name are read as one, and a workflow that skips its
+# suites and still runs one job passes, so a workflow that skips its work on a condition has to
+# skip every job on it.
 mt_skipped_said() {
+  local out
   # Slurped, so that no input at all is an error too and never an answer of none.
-  jq -rs '
-    if length != 1 or (.[0] | type) != "array" then error("not a list of verdicts") else .[0] end
-    | [.[] | select((.workflow // "") != "")] | group_by(.workflow)
-    | map(select(all(.[]; .result == "SKIPPED"))
-          | "\(.[0].workflow) skipped every job (\(map(.name) | unique | join(", ")))")
-    | join("; ")'
+  out="$(jq -rs '
+    (if length != 1 or (.[0] | type) != "array" then error("not a list of verdicts") else .[0] end) as $v
+    | [$v[] | select(.result == "SKIPPED" and (.workflow // "") == ""
+                     and ((.url // "") | (. == "" or test("/actions/runs/[0-9]+"))))
+       | .name] | unique as $unplaced
+    | if ($unplaced | length) > 0 then "unplaced\t" + ($unplaced | join(", "))
+      else "said\t" + ([$v[] | select((.workflow // "") != "")] | group_by(.workflow)
+        | map(select(all(.[]; .result == "SKIPPED"))
+              | "\(.[0].workflow) skipped every job (\(map(.name) | unique | join(", ")))")
+        | join("; "))
+      end')" || return 1
+  case "$out" in
+    $'unplaced\t'*) printf '%s\n' "${out#*$'\t'}"; return 3 ;;
+    $'said\t'*) printf '%s\n' "${out#*$'\t'}"; return 0 ;;
+  esac
+  return 1
 }
 
 # The workflow runs GitHub has created for a commit and not yet finished (claude-config#1087).

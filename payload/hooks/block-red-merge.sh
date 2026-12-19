@@ -930,10 +930,16 @@ judge_rollup() {
 
   # A WORKFLOW THAT SKIPPED EVERY JOB (claude-config#5018). SKIPPED passes above because a skipped
   # job beside jobs of its workflow that ran is that workflow working as written. A workflow that
-  # ran none of its jobs tested nothing, and GitHub counts each of them as passing, so this is the
-  # one place such a head is refused (lib/merge-read.sh's mt_skipped_said holds the reasoning). A
-  # read of it that fails is not knowing, and refuses.
-  if ! ran_nothing=$(printf '%s' "$verdicts" | mt_skipped_said 2>/dev/null); then
+  # ran none of its jobs tested nothing, and GitHub counts each of them as passing, so it is
+  # refused here (lib/merge-read.sh's mt_skipped_said holds the reasoning). A skipped job the rule
+  # cannot place in a workflow, or a read of it that fails, is not knowing, and refuses.
+  ran_nothing=$(printf '%s' "$verdicts" | mt_skipped_said 2>/dev/null) && skipped_rc=0 || skipped_rc=$?
+  if [ "$skipped_rc" -eq 3 ]; then
+    case "$ran_nothing" in *", "*) unplaced="checks $ran_nothing, so which workflow skipped them" ;; *) unplaced="check $ran_nothing, so which workflow skipped it" ;; esac
+    check_deny "Refusing to merge PR #$number: GitHub's answer names no workflow for the skipped $unplaced, and whether it ran any job on this head, could not be read. A head nothing is known to have tested is not green. Ask again in a moment; if it repeats, read the pull request's checks on GitHub. Deliberate override: ALLOW_RED_MERGE=1 <the same command>."
+    return 0
+  fi
+  if [ "$skipped_rc" -ne 0 ]; then
     check_deny "Refusing to merge PR #$number: could not read from its checks whether a workflow skipped every job on its head, so whether anything tested it is unknown. Ask again in a moment; if it repeats, reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>."
     return 0
   fi
