@@ -687,11 +687,18 @@ check_not "#5002 a notes lock held past the wait is no fault of the script" "fau
 sw_again; sw_world crash; sw_run
 check "#5002 and it ended the run of faults: the next fault is the first of a new run" "(fault 1 of 3 running in acme/widget)" "$out"
 check_eq "#5002 so no breaker is written" "no" "$(sw_breaker)"
-# The same through the real script, a live process holding the lock on its notes past the wait.
+# The same through the real script, this process holding the lock on its notes past the wait. The
+# real sweep takes that lock only once it has something to do, and answers clean before it with
+# nothing under merge-line/, so a branch there whose commit it cannot read gives it something. The
+# lock file is written before the run starts, by a process that stays up for all of it, so there is
+# nothing for the sweep to wait on but the lock itself.
 fresh "$OLD" 0 "$GREEN"; printf '{"enabled": true}\n' > "$ST/switch"
+printf '[{"ref":"refs/heads/merge-line/9-on-8"}]' > "$ST/line-refs"
 mkdir -p "$MWR_LINE_DIR/acme/widget"; printf '%s\n' "$$" > "$MWR_LINE_DIR/acme/widget/sweep-unsaid.lock"
 out="$(MERGE_AHEAD_LEDGER_LOCK_SECONDS=1 run 7 --squash)"; rc=$?
 check "#5002 the real sweep, its notes held by another process, is said as held by another sweep" "stopped because another sweep on this Mac held its record of what was cleaned up" "$out"
+check_eq "#5002 the real sweep leaves the lock with the process that held it" "$$" "$(cat "$MWR_LINE_DIR/acme/widget/sweep-unsaid.lock" 2>/dev/null)"
+check_eq "#5002 the real sweep deleted nothing while its notes were held" "0" "$(count gh-calls '-X DELETE')"
 sw_answered "#5002 the real sweep held by its notes lock"
 
 # A sweep stopped at the GitHub allowance floor is said as that, as merge-ahead.sh's say_unreadable
