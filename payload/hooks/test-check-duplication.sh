@@ -771,6 +771,27 @@ want_eq "#5147 without the test marker the stop setting is not read, and the pus
 want_has "#5147 as the copy it is, by a run that finished" "this push adds duplicated code" "$HOOK_ERR"
 HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-always" run_hook "$W" "git push"
 want_has "#5147 control: with the marker the same setting does stop the run" "check-duplication.sh stopped itself" "$HOOK_ERR"
+# The same row with the watcher that sends the stop started as late as a busy Mac can start it
+# (claude-config#5441): a perl on this call's PATH that, for the watcher alone, waits until the run
+# it watches has ended. A stop whose file is already there must not hang on that start.
+LATE_BIN="$WORKDIR/late-watcher"; mkdir -p "$LATE_BIN"
+REAL_PERL="$(command -v perl)"
+cat > "$LATE_BIN/perl" <<SHIM
+#!/usr/bin/env bash
+# The watcher's script names gate_gone, and its run's process id comes last. Every other perl
+# call goes straight to the real perl.
+case "\$2" in *gate_gone*)
+  t0=\$SECONDS
+  while kill -0 "\$6" 2>/dev/null && [ \$((SECONDS - t0)) -lt "$((HANG_S * 2))" ]; do /bin/sleep 0.05; done ;;
+esac
+exec "$REAL_PERL" "\$@"
+SHIM
+chmod +x "$LATE_BIN/perl"
+PATH="$LATE_BIN:$PATH" HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-always" run_hook "$W" "git push"
+want_eq "#5441 a stop file already there refuses however late the watcher starts" 2 "$HOOK_RC"
+want_has "#5441 as a stop, not a judged push" "check-duplication.sh stopped itself" "$HOOK_ERR"
+want_has "#5441 before the run's first step" "while it was starting its run" "$HOOK_ERR"
+want_lacks "#5441 never as a copy found" "adds duplicated code" "$HOOK_ERR"
 
 # The numbers: the limit the check says, its stop and the limit it hands the second reading, held
 # against the limit its registration gives it, so none can drift past the one Claude Code enforces.

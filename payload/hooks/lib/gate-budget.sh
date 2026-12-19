@@ -60,7 +60,9 @@
 #                             does not wait a real budget out
 #   <PREFIX>_STOP_WHEN        a file: the stop comes as soon as it exists, so a case about a step
 #                             that does not come back stops on that step holding, not on this
-#                             Mac's speed (L290)
+#                             Mac's speed (L290). One there before the run starts stops it
+#                             before its first step, so the outcome never hangs on how soon
+#                             the timer starts (claude-config#5441)
 #
 #   gb_test_settings <PREFIX>            reads the two settings above
 #   gb_left                              sets GB_LEFT: seconds of GB_BUDGET not yet gone, 0 at least
@@ -121,6 +123,11 @@ gb__end_run() {   # $1 = the run's shell, which leads its group
   return 0
 }
 
+gb__said_stopped() {
+  GB_NO_CODE=""
+  GB_SAID="$GB_NAME stopped itself ${GB_WAITED}s after it started, while it was $GB_PHASE. It stops no later than ${GB_STOP}s into the ${GB_LIMIT}s Claude Code gives it, so that it answers in its own words: ended at that limit, it would say nothing of why."
+}
+
 gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the function that refuses at the stop
   local run="$1" at_stop="$2" body="" timer="" rc now end
   GB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gate-budget.XXXXXXXX" 2>/dev/null)" || GB_DIR=""
@@ -135,6 +142,14 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   fi
   trap 'rm -rf "$GB_DIR"' EXIT
   printf '%s\n' "starting its run" > "$GB_DIR/phase"
+  # A stop already asked for is answered here, before the run's first step. Left to the timer, a
+  # run quicker than the timer's own start would answer first, and the stop would not come.
+  if [ -n "$GB_STOP_WHEN" ] && [ -e "$GB_STOP_WHEN" ]; then
+    GB_WAITED="$SECONDS"; GB_PHASE="starting its run"
+    gb__said_stopped
+    "$at_stop"
+    exit 2
+  fi
   GB__STOPPED=""
   trap 'GB__STOPPED=1' USR1
   # Job control for the length of this one start makes the run's shell the leader of a process
@@ -199,8 +214,7 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
     GB_PHASE=""; read -r GB_PHASE < "$GB_DIR/phase" 2>/dev/null
     GB_PHASE="${GB_PHASE:-starting its run}"
     if [ "$rc" -eq 137 ]; then
-      GB_NO_CODE=""
-      GB_SAID="$GB_NAME stopped itself ${GB_WAITED}s after it started, while it was $GB_PHASE. It stops no later than ${GB_STOP}s into the ${GB_LIMIT}s Claude Code gives it, so that it answers in its own words: ended at that limit, it would say nothing of why."
+      gb__said_stopped
     else
       GB_NO_CODE="$rc"
       GB_SAID="$GB_NAME reached its stop ${GB_WAITED}s after it started, just as its run ended (it was $GB_PHASE), and the run's exit code did not reach it (bash gave $rc for the run), so it cannot say what the run answered. It stops no later than ${GB_STOP}s into the ${GB_LIMIT}s Claude Code gives it."
