@@ -694,6 +694,14 @@ out="$(MERGE_AHEAD_LEDGER_LOCK_SECONDS=1 run 7 --squash)"; rc=$?
 check "#5002 the real sweep, its notes held by another process, is said as held by another sweep" "stopped because another sweep on this Mac held its record of what was cleaned up" "$out"
 sw_answered "#5002 the real sweep held by its notes lock"
 
+# A sweep stopped at the GitHub allowance floor is said as that, as merge-ahead.sh's say_unreadable
+# prints it, and is an answer.
+fresh "$OLD" 0 "$GREEN"; sw_world "unreadable allowance-floor calls=1"; sw_run
+check "#5002 a sweep stopped at the allowance floor says so, and that what it would clean up is left for a later sweep" "The merge line's sweep in acme/widget stopped at the GitHub allowance floor kept for merges, so what it would clean up is left for a later sweep." "$out"
+check_not "#5002 and never says the branches could not be listed" "could not list the branches" "$out"
+check_not "#5002 and never says another sweep held its record" "another sweep" "$out"
+sw_answered "#5002 a sweep stopped at the allowance floor"
+
 # A sweep that found nothing is clean and says nothing.
 fresh "$OLD" 0 "$GREEN"; sw_world "clean calls=1"; sw_run
 check_not "#5002 a clean sweep says nothing of itself" "sweep in acme/widget" "$out"
