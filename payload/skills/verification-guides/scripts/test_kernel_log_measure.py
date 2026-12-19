@@ -735,6 +735,37 @@ class TheOriginUnsaid(unittest.TestCase):
         self.assertNotIn("x-access-token", said)
         self.assertIn("fatal: unable to access", said)
 
+    def test_a_failure_on_an_ssh_origin_with_no_password_still_names_git(self):
+        for origin in ("ssh://git@example.invalid/o/r.git", "git@example.invalid:o/r.git"):
+            said = klm.unsaid("git clone %s exited 128: fatal: git could not read" % origin, origin)
+            self.assertEqual(said, "git clone <its origin> exited 128: fatal: git could not read", origin)
+
+    def test_a_token_standing_alone_in_an_https_user_name_is_hidden(self):
+        origin = "https://tok3n-value@example.invalid/o/r.git"
+        said = klm.unsaid("fatal: 'https://tok3n-value@example.invalid/' said no to tok3n-value", origin)
+        self.assertNotIn("tok3n-value", said)
+
+    def test_an_ssh_address_carrying_a_password_hides_its_user_name_and_password(self):
+        origin = "ssh://deploy-me:pa55word@example.invalid/o/r.git"
+        said = klm.unsaid("ssh://deploy-me@example.invalid refused deploy-me with pa55word", origin)
+        self.assertNotIn("pa55word", said)
+        self.assertNotIn("deploy-me", said)
+
+    def test_a_user_name_is_hidden_in_every_address_that_is_not_ssh(self):
+        for scheme in ("ftp", "ftps", "persistent-https", "git", "file", "HTTP"):
+            origin = "%s://tok3n-value@example.invalid/o/r.git" % scheme
+            said = klm.unsaid("could not reach tok3n-value", origin)
+            self.assertNotIn("tok3n-value", said, scheme)
+
+    def test_an_ssh_user_name_before_an_empty_password_is_hidden(self):
+        origin = "ssh://tok3n-value:@example.invalid/o/r.git"
+        self.assertNotIn("tok3n-value", klm.unsaid("refused tok3n-value", origin))
+
+    def test_every_ssh_spelling_with_no_password_keeps_its_user_name(self):
+        for scheme in ("ssh", "git+ssh", "ssh+git", "SSH"):
+            origin = "%s://git@example.invalid/o/r.git" % scheme
+            self.assertEqual(klm.unsaid("git exited 128", origin), "git exited 128", scheme)
+
 
 READINGS = "payload/skills/verification-guides/kernel-log-readings.json"
 
