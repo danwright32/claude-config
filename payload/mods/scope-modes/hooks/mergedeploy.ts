@@ -294,8 +294,9 @@ const forRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 const GAP = '[ \\t]'
 const FOLDER = `(?:(?:~\\/)?[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/-]*|"[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/ -]*"|'[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/ -]*')`
 const REPO = '[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+'
+const PR_NUMBER = '[0-9]+'
 // The pull request's number and the helper's own flags, but for the one naming a file it writes.
-const FLAG = `(?:[0-9]+|(?:--repo|-R)${GAP}+${REPO}|--repo=${REPO}|--squash|-s|--merge|-m|--rebase|-r|--delete-branch|-d|--first)`
+const FLAG = `(?:${PR_NUMBER}|(?:--repo|-R)${GAP}+${REPO}|--repo=${REPO}|--squash|-s|--merge|-m|--rebase|-r|--delete-branch|-d|--first)`
 const helperLine = (home?: string): RegExp => {
   const folder = home?.replace(/\/+$/, '')
   const homes = ['~', '$HOME', '${HOME}', '"$HOME', '"${HOME}', ...(folder && /^\/[A-Za-z0-9_.\/-]+$/.test(folder) ? [folder, `"${folder}`] : [])]
