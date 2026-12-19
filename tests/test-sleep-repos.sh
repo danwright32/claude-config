@@ -90,7 +90,9 @@ def night(repo):
     if repo.split("/")[0].lower() in waiting: return "wait"
     if repo.lower() in {r.lower() for r in j["mayDeploy"]}: return "deploy"
     for e in j["mergeOnly"]:
-        if e["repo"].lower() == repo.lower(): return "merge" if e.get("mergeDeploys") is False else "wait"
+        if e["repo"].lower() != repo.lower(): continue
+        if e.get("mergeDeploys") is False: return "merge"
+        return "pinned merge" if e.get("mergeDeploys") is True and e.get("deployingMerge") == "green-pinned" else "wait"
     return "asked"
 want = {
     "Studio-Partner/website": "wait",
@@ -101,6 +103,8 @@ want = {
     "studio-partner/Another": "wait",
     "Acme-Corp/bidboard": "wait",
     "acme-corp/Storefront": "wait",
+    # a merge there deploys, and its entry lets one run overnight in a pinned form (#4920)
+    "Acme-Corp/Pinned-App": "pinned merge",
     "danwright32/claude-config": "deploy",
     "nursedexapp/nursedex": "deploy",
     "Acme-Corp/listener-app": "asked",
@@ -118,7 +122,8 @@ cat > "$FIX" <<'JSON'
   "waitOwners": ["Studio-Partner"],
   "mergeOnly": [
     { "repo": "Acme-Corp/bidboard", "mergeDeploys": true },
-    { "repo": "Acme-Corp/storefront", "mergeDeploys": true }
+    { "repo": "Acme-Corp/storefront", "mergeDeploys": true },
+    { "repo": "Acme-Corp/pinned-app", "mergeDeploys": true, "deployingMerge": "green-pinned" }
   ],
   "mayDeploy": ["danwright32/claude-config", "Acme-Corp/enrollment-board", "nursedexapp/nursedex"]
 }

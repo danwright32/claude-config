@@ -37,9 +37,9 @@ import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from '.
 
 /**
  * One mergeOnly entry: `mergeDeploys` true when a merge itself deploys, `unknown` when the file does
- * not say. Only false lets a merge run overnight. `adminMerge`, present only as "green-pinned", lets
- * an admin merge of a PR pinned to a head commit GitHub shows green run overnight (#2125,
- * adminmerge.ts); absent, every admin merge is refused. `deployingMerge`, present only as
+ * not say. Only false lets a merge sent in any form run overnight. `adminMerge`, present only as
+ * "green-pinned", lets an admin merge of a PR pinned to a head commit GitHub shows green run
+ * overnight (#2125, adminmerge.ts); absent, every admin merge is refused. `deployingMerge`, present only as
  * "green-pinned" and only beside `mergeDeploys: true`, lets a merge that deploys run overnight in a
  * pinned form (#4920, `pinnedFormOf`); absent, a merge that deploys is never made overnight.
  */
