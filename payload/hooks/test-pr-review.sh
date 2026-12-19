@@ -520,15 +520,19 @@ out="$(prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
 check_eq "a clean review allows the merge" "0" "$rc"
 check "and says it found nothing" "0 findings" "$out"
 
-# 3c. no review for this head: one is started, and the merge is refused while it runs.
+# 3c. no review for this head: one is started, and the merge is refused while it runs. A check waits
+# for the start it hands off, and a reviewer that answers at once can finish inside that wait, so the
+# reviewer is held until both checks have answered.
 reset_state
-out="$(FAKE_CLAUDE_SLEEP=3 prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
+HOLD="$WORKDIR/hold-3c"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
 check_eq "no review for the head refuses as still to come (3), not as a verdict" "3" "$rc"
 check "and starts one" "started" "$out"
 out="$(prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
 check_eq "a running review refuses, with its own exit code so a waiter can tell it from a verdict" "3" "$rc"
 check "and says it is still running, with its elapsed time" "still running" "$out"
 check "naming its deadline" "30s" "$out"
+: > "$HOLD"
 wait_final "$HEAD_SHA" || bad "the started review finished"
 
 # 3d. did not finish inside its deadline.
@@ -890,9 +894,11 @@ printf '{"number":7,"headRefOid":"%s","baseRefName":"main","headRefName":"feat/s
 out="$(fire_gate "echo hello")"; rc=$?
 check_eq "a command that merges nothing passes untouched" "0" "$rc"
 check_eq "and says nothing" "" "$out"
-out="$(FAKE_CLAUDE_SLEEP=2 fire_gate "gh pr merge 7 --squash")"; rc=$?
+HOLD="$WORKDIR/hold-gate-first"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" fire_gate "gh pr merge 7 --squash")"; rc=$?
 check_eq "a merge with no review is refused" "2" "$rc"
 check "and the review is started for the pull request's head" "started" "$out"
+: > "$HOLD"
 wait_final "$HEAD_SHA" || bad "the gate's review finished"
 out="$(fire_gate "gh pr merge 7 --squash")"; rc=$?
 check_eq "the first merge after it finishes is refused with the findings" "2" "$rc"
@@ -1183,10 +1189,12 @@ check_eq "#1607 from a checkout of another repository, named in other case, the 
 
 # From a checkout of the named repository itself nothing changes: the review is read where it runs.
 reset_state; x_pr; mkdir -p "$AI_REVIEW_STATE_DIR"
-out="$(fire_gate_in "$XCLONE" "$X_MERGE")"; rc=$?
+HOLD="$WORKDIR/hold-1607"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" fire_gate_in "$XCLONE" "$X_MERGE")"; rc=$?
 check_eq "#1607 control: from a checkout of the named repository the merge is held as before" "2" "$rc"
 check "#1607 control: for a review started there" "started" "$out"
 check_not "#1607 control: saying nothing of another checkout" "read from" "$out"
+: > "$HOLD"
 x_opened "$XCLONE"
 # The checkout the pull request was opened from answers before a newer record of another checkout of
 # the same repository, whose origin may be spelled differently and so key a different review.

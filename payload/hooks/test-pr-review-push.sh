@@ -91,7 +91,9 @@ calls(){ if [ -f "$FAKE_LOG/calls" ]; then grep -c . "$FAKE_LOG/calls"; else ech
 # --- the injected sleep and clock (L524): the clock is a number in a file, and a sleep moves it on
 #     by what it was asked for. With FAKE_SLEEP_WAITS set the sleep also waits, bounded, for every
 #     running review to finish, so "the review finished while the push waited" is produced on a
-#     condition rather than a guess at how long a review takes (L290). ---
+#     condition rather than a guess at how long a review takes (L290). With FAKE_SLEEP_RELEASES
+#     naming a reviewer's hold file, the sleep lets that reviewer go first, so a reviewer that would
+#     answer at once is still running when the push first looks. ---
 export FAKE_CLOCK_FILE="$WORKDIR/clock"
 cat > "$FAKEBIN/fake-clock" <<'EOS'
 #!/usr/bin/env bash
@@ -102,6 +104,7 @@ cat > "$FAKEBIN/fake-sleep" <<'EOS'
 printf '%s\n' "$1" >> "$FAKE_LOG/sleeps"
 now="$(cat "$FAKE_CLOCK_FILE" 2>/dev/null || echo 1000)"
 echo $((now + ${1%.*})) > "$FAKE_CLOCK_FILE"
+[ -n "${FAKE_SLEEP_RELEASES:-}" ] && rm -f "$FAKE_SLEEP_RELEASES"
 if [ -n "${FAKE_SLEEP_WAITS:-}" ]; then
   t0=$SECONDS
   while ls "$AI_REVIEW_STATE_DIR"/*.pending >/dev/null 2>&1 && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
@@ -208,7 +211,11 @@ check_eq "a command that pushes nothing passes" "0" "$rc"
 check_eq "and says nothing" "" "$out"
 check_eq "and starts no review" "0" "$(calls)"
 
-out="$(FAKE_SLEEP_WAITS=1 fire_push "git push -u origin feat/sync")"; rc=$?
+# The reviewer is held until the push's first sleep: a check waits for the start it hands off, and
+# a reviewer that answers at once can finish inside that wait, leaving nothing to wait for.
+: > "$WORKDIR/hold-2"
+out="$(FAKE_CLAUDE_HOLD="$WORKDIR/hold-2" FAKE_SLEEP_RELEASES="$WORKDIR/hold-2" FAKE_SLEEP_WAITS=1 fire_push "git push -u origin feat/sync")"; rc=$?
+rm -f "$WORKDIR/hold-2"
 check_eq "a push whose review has unread findings is refused" "2" "$rc"
 check "the refusal is about the push" "Refusing to push" "$out"
 check "and carries the finding itself" "deleteEvent still swallows" "$out"
@@ -300,9 +307,11 @@ check_eq "one review" "1" "$(calls)"
 out="$(FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" check --dir "$REPO" --sha "$MERGED" --base-ref origin/main 2>&1)"; rc=$?
 check_eq "a merge into main reuses it" "0" "$rc"
 check_eq "without a second review" "1" "$(calls)"
-out="$(FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" check --dir "$REPO" --sha "$MERGED" --base-ref origin/release 2>&1)"; rc=$?
+: > "$WORKDIR/hold-older-base"
+out="$(FAKE_CLAUDE_HOLD="$WORKDIR/hold-older-base" FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" check --dir "$REPO" --sha "$MERGED" --base-ref origin/release 2>&1)"; rc=$?
 check_eq "a merge into an older base does not reuse a review that left part of it unread" "3" "$rc"
 check "and says why it is reviewing again" "does not cover" "$out"
+rm -f "$WORKDIR/hold-older-base"
 wait_final "$MERGED" || bad "the wider review finished"
 check_eq "the wider review reads from the older base" "$BASE_SHA" "$(meta "$(final_of "$MERGED")" base)"
 check_eq "and it was a second review" "2" "$(calls)"
@@ -320,7 +329,8 @@ check "and says it found nothing" "0 findings" "$out"
 # 4b. still running past the push's wait: refused with how long it waited and the review's time,
 #     after waiting no longer than the wait it was given, measured on the injected clock.
 reset_state
-out="$(FAKE_CLAUDE_SLEEP=3 fire_push "git push")"; rc=$?
+: > "$WORKDIR/hold-4b"
+out="$(FAKE_CLAUDE_HOLD="$WORKDIR/hold-4b" fire_push "git push")"; rc=$?
 check_eq "a push whose review is still running when its wait ends is refused" "2" "$rc"
 check "saying the review is still running" "still running" "$out"
 check "and how long this push waited for it" "waited 9s" "$out"
@@ -329,6 +339,7 @@ check "#4359 saying nothing was found" "so nothing has been found" "$out"
 check_not "#4359 and it carries no finding" "deleteEvent still swallows" "$out"
 check_eq "it slept on the injected sleep, no further than its wait" "3" "$(sleeps)"
 check_eq "and the clock it read moved by exactly that" "1009" "$(cat "$FAKE_CLOCK_FILE")"
+rm -f "$WORKDIR/hold-4b"
 wait_final "$HEAD_SHA" || bad "the slow review finished afterwards"
 out="$(fire_push "git push")"; rc=$?
 check_eq "the push after it finishes meets the findings" "2" "$rc"
@@ -563,7 +574,9 @@ exit 0
 EOS
 chmod +x "$FAKEBIN/held-sleep"
 : > "$WORKDIR/sleep-hold"; rm -f "$WORKDIR/sleep-holding" "$WORKDIR/sleep-gave-up"
-out="$(HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_STOP_WHEN="$WORKDIR/sleep-holding" PR_REVIEW_PUSH_SLEEP="$FAKEBIN/held-sleep" fire_push "git push")"; rc=$?
+# The reviewer is held too, so the push has a running review to sleep on whatever the machine's speed.
+: > "$WORKDIR/hold-4i"
+out="$(HOOK_TESTS_RUNNING=1 FAKE_CLAUDE_HOLD="$WORKDIR/hold-4i" PR_REVIEW_PUSH_STOP_WHEN="$WORKDIR/sleep-holding" PR_REVIEW_PUSH_SLEEP="$FAKEBIN/held-sleep" fire_push "git push")"; rc=$?
 gave_up=no; [ -e "$WORKDIR/sleep-gave-up" ] && gave_up=yes
 # Looked for while its file still holds it: the step the stopped run was waiting on is ended with
 # the run, while the review that run started goes on (it is waited for below).
@@ -580,18 +593,21 @@ check "#4715 naming what it was doing" "while it was waiting for the lessons rev
 check "#4715 and the limit it stays inside" "the 650s Claude Code gives it" "$out"
 check "#4715 saying the review goes on" "goes on in the background, so push again in a while" "$out"
 check "#4715 with the override" "SKIP_PR_REVIEW=1" "$out"
+rm -f "$WORKDIR/hold-4i"
 wait_final "$HEAD_SHA" || bad "#4715 the review that push started finished afterwards"
 # The wait for a review still running gets only what is left of the time the gate gives its
 # waits. With none left the push is refused at the first look, having slept on nothing. The time
 # is ended by a setting read only under the hooks' test marker.
 reset_state
-out="$(HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_BUDGET_SECONDS=0 fire_push "git push")"; rc=$?
+: > "$WORKDIR/hold-budget"
+out="$(HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_BUDGET_SECONDS=0 FAKE_CLAUDE_HOLD="$WORKDIR/hold-budget" fire_push "git push")"; rc=$?
 check_eq "#4715 with its time for waits gone, a push whose review is still running is refused" "2" "$rc"
 check "#4715 saying the review it started has not finished" "started in the background" "$out"
 check "#4715 and that the gate's own time for waits ended the wait" "this push waited 0s for the lessons review and stopped there, because pr-review-push-gate.sh gives its waits" "$out"
 check "#4359 in the words for time that ran out" "Out of time, and not a finding:" "$out"
 check "#4715 and the limit that sets it" "the 650s Claude Code gives it" "$out"
 check_eq "#4715 having slept on nothing" "0" "$(sleeps)"
+rm -f "$WORKDIR/hold-budget"
 wait_final "$HEAD_SHA" || bad "#4715 the review that push started finished afterwards"
 # Outside the hooks' tests the setting is not read.
 reset_state
