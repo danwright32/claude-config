@@ -172,6 +172,16 @@ ROOM_PERCENT = 5
 # the runners suite holds them to) and the scatter a middle of nine has under a normal curve,
 # 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
 # outside 0.776 to 0.779 (0.035). Measure each again when its row's limit changes (L316).
+# #5428 took the fixed 0.01 s out of long-lines-outside's limit, now 1.25 of the cut alone: the
+# 0.01 s was 38 percent of the limit where the cut took 0.013 s (Xeon 6975P-C) and 20 percent where
+# it took 0.035 s (EPYC 7763), so the share read by processor model, 0.786 of the rolling median on
+# the 6975P-C against 1.00 to 1.03 elsewhere. The line is refit on the new limit from the 140 runs of
+# main of 2026-12-11 to 18, each run's printed readings put over 1.25 of its printed cut: one run's
+# sd 0.0317, median 0.848, middles of nine 0.824 to 0.862, newest nine's middle 0.824 (1258e87feb),
+# so 0.824 plus 3.29 times 1.25 of 0.0317 over three, 0.867. Its bound on the middle run is 1.084 of
+# the cut on every runner, where 0.826 of the old limit allowed 1.27 (7763) to 1.67 (6975P-C). The
+# session chose this refit for Dan while he was away, as the issue's recommended answer. Those
+# readings were printed to 1 ms, so refit from nine runs printed to four places (L316).
 # #4816 widened long-lines-binds' limit from 1.07 of the search to 1.22, each figure a median of
 # seven readings. Under it a run's share falls, so the line fitted under the old limit stays until
 # nine runs of main under the new one can fit its own: until then a rise trips it later, never
@@ -184,7 +194,7 @@ ROW_LINES = {
     "short-budget": 0.841,
     "budget-test-pr-review": 0.583,
     "long-lines-binds": 0.944,
-    "long-lines-outside": 0.826,
+    "long-lines-outside": 0.867,
     "own-suite-folder": 1.328,
 }
 # OWN-SUITE-FOLDER (#4991), the drafts gate's own suite judged from the repository folder. Its line
