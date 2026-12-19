@@ -477,6 +477,80 @@ check_eq "the verdict is a failure" "1" "$VRC"
 check "naming the suite" "tests/test-beta.sh" "$VOUT"
 
 # ---------------------------------------------------------------------------
+echo "a suite the push gate does not list that reads a library the branch changes is run, with the rows main added after the branch was cut (claude-config#5422)"
+# The shape of PR 5453: the branch changed a library, main then added rows of a suite reading it
+# that the branch's library answers differently, and only the merged head shows the two disagree.
+mk readers
+reader_suite='#!/usr/bin/env bash
+# Every row of tests/widget-rows.txt must be a line of payload/hooks/lib/widget.sh.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+n=0
+while IFS= read -r row; do
+  [ -n "$row" ] || continue
+  grep -qxF -- "$row" "$here/payload/hooks/lib/widget.sh" || { n=$((n + 1)); echo "FAIL: the row $row"; }
+done < "$here/tests/widget-rows.txt"
+printf "SUITE-RESULT passed=1 failed=%s\n" "$n"
+[ "$n" -eq 0 ]'
+main_moves payload/hooks/lib/widget.sh "answer a"
+main_moves tests/test-widget-rows.sh "$reader_suite"
+main_moves tests/widget-rows.txt ""
+G fetch -q origin; G merge -q --no-edit origin/main
+printf 'answer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b"
+main_moves tests/widget-rows.txt "answer a"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it runs the suite that reads the library beside the ones the push gate lists" "Running 3 whole repository suites" "$OUT"
+check "saying how many read what the branch changes" "(2 the push gate lists, 1 more that reads a file this branch changes)" "$OUT"
+check "it names the reading suite as failed, by its path" "FAILED: tests/test-widget-rows.sh:" "$OUT"
+check "and says the branch is not ready, naming it" "is not ready to open. 1 failed: tests/test-widget-rows.sh" "$OUT"
+check_not "main passes it with main's library, so main is not called red" "MAIN IS RED" "$OUT"
+check_not "a suite that reads nothing the branch changes is still not run" "test-unlisted.sh" "$OUT"
+
+echo "suites that cost more than a run takes on are refused at once by name, never cut down to what fits (claude-config#5422)"
+# The stand in's deal records each suite as taking 1s, so the three chosen above cost 3s.
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the check exits 1" "1" "$RC"
+check "it names the cost, what chose the suites and the ceiling" "FAILED: the suites chosen: the 3 suites chosen (2 the push gate lists, 1 more reading what this branch changes, most of them for payload/hooks/lib/widget.sh (1)) took 3s one after another when last measured on this Mac, past the 2s" "$OUT"
+check "and the deadline that would run them all" "run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=" "$OUT"
+check_not "it runs no suite" "Running 3 whole repository suites" "$OUT"
+check_not "and names no suite as failed" "FAILED: tests/test-widget-rows.sh" "$OUT"
+verdict
+check_eq "no pass is recorded" "1" "$VRC"
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=3 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check "at a ceiling the cost does not pass, the suites run" "Running 3 whole repository suites" "$OUT"
+check_not "and nothing is refused for its cost" "FAILED: the suites chosen" "$OUT"
+
+echo "a suite the push gate does not list that reads a suite file the branch changes is run (claude-config#5422)"
+# The shape of PR 5417: a suite that runs other suites by name, the branch changing one of those.
+mk suitereaders
+runs_all='#!/usr/bin/env bash
+# Runs tests/test-walk.sh by name and refuses it where it says forbidden.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+n=0
+grep -q forbidden "$here/tests/test-walk.sh" && { n=1; echo "FAIL: tests/test-walk.sh is refused"; }
+printf "SUITE-RESULT passed=1 failed=%s\n" "$n"
+[ "$n" -eq 0 ]'
+main_moves tests/test-runs-all.sh "$runs_all"
+main_moves tests/test-walk.sh "$(suite_text)"
+G fetch -q origin; G merge -q --no-edit origin/main
+printf '# forbidden\n' >> "$REPO/tests/test-walk.sh"; G commit -q -am "change a suite"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it runs the changed suite and the one that reads it beside the two listed" "Running 4 whole repository suites" "$OUT"
+check "it names the reading suite as failed, by its path" "FAILED: tests/test-runs-all.sh:" "$OUT"
+check_not "the changed suite itself passes" "FAILED: tests/test-walk.sh" "$OUT"
+
+echo "with nothing the branch changes read by a suite the gate does not list, only the listed suites run"
+mk noreaders
+main_moves tests/test-runs-all.sh "$runs_all"
+main_moves tests/test-walk.sh "$(suite_text)"
+G fetch -q origin; G merge -q --no-edit origin/main
+printf 'more\n' >> "$REPO/notes.txt"; G commit -q -am "more notes"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "it ran the two suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+
+# ---------------------------------------------------------------------------
 echo "a suite the push gate lists to run at the opening check only is run here (claude-config#5161)"
 mk atopening
 suite_text > "$REPO/tests/test-gamma.sh"; printf '1\n' > "$REPO/tests/test-gamma.sh.fails"

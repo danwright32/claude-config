@@ -7437,7 +7437,16 @@ the background, does this, in order:
    as CI does. The check runs from the copy a Mac has installed, so the head's gate can list a
    line under a word that copy does not know: it says each such line, and runs the suite it names
    with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
-   the suites listed, by the gate's own comparison (above, "Six more guards"). Beside them it runs each script a pull request workflow step runs on the pull
+   the suites listed, by the gate's own comparison (above, "Six more guards"). With the suites
+   listed it runs every suite that names a file the branch changes, counted from where the branch
+   left the base it now holds, by the rule the merge helper reads (`lib/touched-suites.sh`), so a
+   suite main added rows to after the branch was cut, or one that runs a suite the branch changed,
+   fails here rather than in CI (#5422; PR 5453 and PR 5417 each failed so). Those can be a good
+   share of the tree: PR 5453's change chose 174 suites against the 69 listed. So the suites are
+   costed first by the seconds the runner's deal records each took on this Mac, one after another,
+   and a cost past three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once
+   with the cost, the files that chose most of them, and the
+   `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit, never cut down to what fits. Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it. A review that
