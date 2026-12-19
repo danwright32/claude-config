@@ -1252,15 +1252,517 @@ echo "merge-push-route-suite-run: with nothing to read the script by (#4989)"
 if PATH="$NOPY" "$NOPY/bash" -c 'command -v python3 >/dev/null 2>&1'; then
   fail "the bare directory still reaches a python3, so nothing here measures its absence"
 else pass; fi
-# The three forms that push. The crude cut finds no push in the args form, in a suite or out of
-# one, so its answer says nothing about a suite.
-for f in dashc origin cd; do
+# No reading says how the script is run there, so no suite has its pass, and each form is refused.
+for f in $FORMS; do
   out="$(nopy_answer "$SU" "bash payload/hooks/test-$f-form.sh")"
   case "$out" in
     "untold "*) pass ;;
     *) fail "with no python3, the run of a suite that pushes by the $f form was let through unread: $out" ;;
   esac
 done
+
+echo "merge-push-route-suite-run: with no python3, only plain text is read (#5347)"
+
+# The crude cut reads a command where every character of it is plain. Any other command that can
+# run git is refused as one nothing could read, in a sentence that names what is missing, wherever
+# the reading with python3 refuses it and in more places besides.
+UNREAD='could not be read: python3 is not on PATH'
+nopy_unread() {  # $1 = what, stdin = the command ; refused with python3, refused as unread with none
+  local cmd out
+  cmd="$(cat)"
+  sentence "$SU" "$cmd"
+  if [ -n "$SAID" ]; then pass; else fail "control: with python3, $1 is let through"; fi
+  out="$(nopy_answer "$SU" "$cmd")"
+  case "$out" in
+    "untold "*"$UNREAD"*"Install python3 and run the command again."*) pass ;;
+    *) fail "with no python3, $1 was let through, or refused in words that do not say python3 is missing, where the reading with python3 refuses it: $out" ;;
+  esac
+}
+nopy_unread_file() {  # $1 = a name for the file, $2 = what, stdin = the file ; the same for a script
+  local out
+  cat > "$SU/payload/hooks/unread-$1.sh"; chmod +x "$SU/payload/hooks/unread-$1.sh"
+  sentence "$SU" "bash payload/hooks/unread-$1.sh"
+  if [ -n "$SAID" ]; then pass; else fail "control: with python3, $2 is let through"; fi
+  out="$(nopy_answer "$SU" "bash payload/hooks/unread-$1.sh")"
+  case "$out" in
+    "untold this command runs the script file "*"unread-$1.sh, which $UNREAD"*) pass ;;
+    *) fail "with no python3, $2 was let through, or refused in words that do not name the file and say python3 is missing: $out" ;;
+  esac
+}
+nopy_more() {  # $1 = what, stdin = the command ; let through with python3, refused as unread with none
+  local cmd out
+  cmd="$(cat)"
+  sentence "$SU" "$cmd"
+  if [ -z "$SAID" ]; then pass; else fail "control: with python3, $1 is refused: [$SAID]"; fi
+  out="$(nopy_answer "$SU" "$cmd")"
+  case "$out" in
+    "untold "*"$UNREAD"*) pass ;;
+    *) fail "with no python3, $1 was read, where no character of the kind it holds can be: $out" ;;
+  esac
+}
+nopy_same() {  # $1 = refused | passed, $2 = what, stdin = the command ; read alike with python3 and with none
+  local cmd out
+  cmd="$(cat)"
+  sentence "$SU" "$cmd"
+  out="$(nopy_answer "$SU" "$cmd")"
+  case "$1" in
+    refused)
+      if [ -n "$SAID" ] && ! holds "$SAID" 'could not be read'; then pass; else fail "control: with python3, $2 is not refused for what it does: [$SAID]"; fi
+      case "$out" in
+        "untold "*'could not be read'*) fail "with no python3, $2 was refused as unread, though every character of it is plain: $out" ;;
+        "untold "*) pass ;;
+        *) fail "with no python3, $2 was let through where the reading with python3 refuses it: $out" ;;
+      esac ;;
+    *)
+      if [ -z "$SAID" ]; then pass; else fail "control: with python3, $2 is refused: [$SAID]"; fi
+      if [ "$out" = passed ]; then pass; else fail "with no python3, $2 was refused where the reading with python3 lets it through: $out"; fi ;;
+  esac
+}
+# Plain text, read as it is with python3.
+nopy_same refused "a push to main in plain words" <<'EOF'
+git push origin HEAD:main
+EOF
+nopy_same refused "a push to main behind git -C and a cd, in plain words" <<'EOF'
+cd . && git -C . push origin HEAD:main
+EOF
+nopy_same passed "a branch pushed to its own name" <<'EOF'
+git fetch origin; git push origin feature
+EOF
+nopy_same passed "a command that prints the word push in quotes and names no git" <<'EOF'
+echo "no push here" > /dev/null
+EOF
+nopy_same passed "a file name that ends in the letters of git, beside the word push in quotes" <<'EOF'
+cat .gitignore | grep "push"
+EOF
+# A word in pieces: a quote, a backslash or a dollar quote inside git, its subcommand or both.
+nopy_unread "a push to main with a quote inside the word push" <<'EOF'
+git pu"s"h origin HEAD:main
+EOF
+nopy_unread "a push to main with a quote inside the word git" <<'EOF'
+gi"t" push origin HEAD:main
+EOF
+nopy_unread "a push to main with a backslash inside the word push" <<'EOF'
+git pu\sh origin HEAD:main
+EOF
+nopy_unread "a push to main whose subcommand is a dollar quote with an escaped letter" <<'EOF'
+git $'pu\x73h' origin HEAD:main
+EOF
+nopy_unread "a push to main whose git is a dollar quote with an escaped letter" <<'EOF'
+$'gi\x74' push origin HEAD:main
+EOF
+nopy_unread "a push to main with its refspec in quotes" <<'EOF'
+git push origin "HEAD:main"
+EOF
+nopy_unread "a push to main with the word git in quotes" <<'EOF'
+"git" push origin HEAD:main
+EOF
+nopy_unread "a push to main whose line a backslash carries on behind the word git" <<'EOF'
+git \
+  push origin HEAD:main
+EOF
+# A brace: the subcommand, the refspec, the word git, a value of one of git's options.
+nopy_unread "a push with a pair of braces inside the word push" <<'EOF'
+git pu{sh,sh} origin HEAD:main
+EOF
+nopy_unread "a push with a pair of braces behind its refspec's colon" <<'EOF'
+git push origin HEAD:{main,x}
+EOF
+nopy_unread "a push to main written as one pair of braces" <<'EOF'
+{git,push,origin,HEAD:main}
+EOF
+nopy_unread "a push whose subcommand is the second word of a pair behind git -c" <<'EOF'
+git -c {a.b=c,push} origin HEAD:main
+EOF
+nopy_unread "a function that hands git its arguments, called with a push to main" <<'EOF'
+GG(){ git -C "$1" "${@:2}"; }; GG . push origin HEAD:main
+EOF
+# A redirection among git's words, a separator inside a quoted value, a comment that ends in a
+# backslash, and what parts commands where the crude cut does not.
+nopy_unread "a push to main with a redirection against the word git" <<'EOF'
+git>/dev/null push origin HEAD:main
+EOF
+nopy_unread "a push to main with a redirection against the word push" <<'EOF'
+git push>/dev/null origin HEAD:main
+EOF
+nopy_unread "a push with a redirection between git -C and its folder" <<'EOF'
+git -C >/dev/null . {push,fetch} origin HEAD:main
+EOF
+nopy_unread "a push in pieces behind a setting whose quoted value holds a pipe" <<'EOF'
+git -c core.pager="less | cat" pu"s"h origin HEAD:main
+EOF
+nopy_unread "a push to main with a push option whose quoted value holds a semicolon" <<'EOF'
+git push -o 'a;b' origin HEAD:main
+EOF
+nopy_unread "a push with a brace on the line behind a comment that ends in a backslash" <<'EOF'
+# the push\
+git -C . {push,fetch} origin HEAD:main
+EOF
+nopy_unread "a push to main behind a folder that holds an and" <<'EOF'
+git -C "$(cd . && pwd)" push origin HEAD:main
+EOF
+nopy_unread "a push to main run inside a substitution" <<'EOF'
+echo "$(git push origin HEAD:main)"
+EOF
+nopy_unread "a push to main handed to eval in quotes" <<'EOF'
+eval "git push origin HEAD:main"
+EOF
+nopy_unread "a push to main sent to the background" <<'EOF'
+git push origin HEAD:main &
+EOF
+nopy_unread "a push to main inside brackets" <<'EOF'
+(git push origin HEAD:main)
+EOF
+# A script is read the same way: its text is the command.
+nopy_unread_file args "a script whose function hands git its arguments" <<'EOF'
+g() { git -C "$1" "${@:2}"; }
+g . push origin HEAD:main
+EOF
+nopy_unread_file unsaid "a script that never writes the word push whole" <<'EOF'
+g() { git -C "$1" "${@:2}"; }
+g . "pu""sh" origin HEAD:main
+EOF
+nopy_unread_file comment "a script whose git stands behind a comment that ends in a backslash" <<'EOF'
+g() {
+# runs git in the folder\
+git -C "$1" "${@:2}"
+}
+g . push origin HEAD:main
+EOF
+nopy_unread_file between "a script with a redirection between git -C and its folder" <<'EOF'
+g() { git -C >/dev/null "$1" "${@:2}"; }
+g . push origin HEAD:main
+EOF
+nopy_unread_file tabs "a script whose words tabs part" <<'EOF'
+g() { git	-C	"$1"	"${@:2}"; }
+g . push origin HEAD:main
+EOF
+nopy_unread_file pieces "a script whose push to main writes the word push with a quote inside it" <<'EOF'
+git pu"s"h origin HEAD:main
+EOF
+# A first line that opens with #! is a comment by its place, so a script that is plain text under
+# one is read for what it does. Any other comment is not plain text.
+nopy_file() {  # $1 = a name for the file, $2 = refused | passed | more, $3 = what, stdin = the file
+  local out
+  cat > "$SU/payload/hooks/plain-$1.sh"; chmod +x "$SU/payload/hooks/plain-$1.sh"
+  sentence "$SU" "bash payload/hooks/plain-$1.sh"
+  out="$(nopy_answer "$SU" "bash payload/hooks/plain-$1.sh")"
+  case "$2" in
+    refused)
+      if [ -n "$SAID" ] && ! holds "$SAID" 'could not be read'; then pass; else fail "control: with python3, $3 is not refused for what it does: [$SAID]"; fi
+      case "$out" in
+        "untold "*'could not be read'*) fail "with no python3, $3 was refused as unread, though it is plain text under its first line: $out" ;;
+        "untold this command runs the script file "*"plain-$1.sh"*) pass ;;
+        *) fail "with no python3, $3 was let through, or refused in words that do not name the file: $out" ;;
+      esac ;;
+    passed)
+      if [ -z "$SAID" ]; then pass; else fail "control: with python3, $3 is refused: [$SAID]"; fi
+      if [ "$out" = passed ]; then pass; else fail "with no python3, $3 was refused where the reading with python3 lets it through: $out"; fi ;;
+    *)
+      if [ -z "$SAID" ]; then pass; else fail "control: with python3, $3 is refused: [$SAID]"; fi
+      case "$out" in
+        "untold this command runs the script file "*"plain-$1.sh, which $UNREAD"*) pass ;;
+        *) fail "with no python3, $3 was read, where no character of the kind it holds can be: $out" ;;
+      esac ;;
+  esac
+}
+nopy_file own passed "a script in plain words under a #! line that pushes a branch to its own name" <<'EOF'
+#!/usr/bin/env bash
+git push origin feature
+EOF
+nopy_file main refused "a script in plain words under a #! line that pushes to main" <<'EOF'
+#!/bin/sh
+git push origin HEAD:main
+EOF
+nopy_file later more "a script in plain words with a comment on a later line" <<'EOF'
+git push origin feature
+# and nothing else
+EOF
+nopy_file quoted more "a script in plain words under a #! line that holds a quote" <<'EOF'
+#!/bin/sh "-e"
+git push origin feature
+EOF
+nopy_unread_file carried "a script whose #! line ends in a backslash in front of a push to main" <<'EOF'
+#!/bin/sh \
+git push origin HEAD:main
+EOF
+# A file the command runs is found by the letters of its name, wherever in the command it stands,
+# and a command whose file cannot be found that way is refused unread. scripts/send.sh pushes HEAD
+# to main and scripts/outer.sh runs it. The rows cover the script behind a change of folder, a
+# keyword, a group, another program, a quote or a backslash, a redirection, eval, a function and
+# a substitution, the script fed to a shell or sent to the background, and one run by another
+# script.
+mkdir -p "$SU/scripts"
+script "$SU/scripts/send.sh" <<'EOF'
+git push origin HEAD:main
+EOF
+script "$SU/scripts/outer.sh" <<'EOF'
+bash scripts/send.sh
+EOF
+BY_NAME='The file was found by its name standing in the command: python3 is not on PATH'
+nopy_runs() {  # $1 = the case, $2 = the command ; refused with python3, refused with none
+  local out
+  sentence "$SU" "$2"
+  if [ -n "$SAID" ]; then pass; else fail "control: with python3, $1 is let through: $2"; fi
+  out="$(nopy_answer "$SU" "$2")"
+  case "$out" in
+    "untold this command runs the script file "*"send.sh, which "*"main, the default branch"*"$BY_NAME"*|"untold "*"$UNREAD"*) pass ;;
+    *) fail "with no python3, $1 was let through where the reading with python3 refuses it: $2: $out" ;;
+  esac
+}
+while IFS= read -r row; do
+  [ -n "$row" ] || continue
+  nopy_runs "${row%%|*}" "${row#*|}"
+done <<'ROWS'
+l-cd-and|cd scripts && bash send.sh
+l-cd-semi-path|cd scripts; ./send.sh
+l-cd-subshell|(cd scripts && bash send.sh)
+l-if|if true; then bash scripts/send.sh; fi
+l-for|for i in 1; do bash scripts/send.sh; done
+l-while|while bash scripts/send.sh; do break; done
+l-group|{ bash scripts/send.sh; }
+l-subshell|( bash scripts/send.sh )
+l-subshell-tight|(bash scripts/send.sh)
+l-bang-not|! bash scripts/send.sh
+l-nice|nice bash scripts/send.sh
+l-timeout|timeout 60 bash scripts/send.sh
+l-xargs|echo | xargs bash scripts/send.sh
+l-shell-pieces|b"a"sh scripts/send.sh
+l-shell-quoted|"bash" scripts/send.sh
+l-file-pieces|bash scripts/se"nd".sh
+l-file-escape|bash scripts/send.s\h
+l-stdin-glued|bash<scripts/send.sh
+l-cat-pipe|cat scripts/send.sh | bash
+l-dash-c|bash -c "bash scripts/send.sh"
+l-eval-quoted|eval "bash scripts/send.sh"
+l-eval|eval bash scripts/send.sh
+l-background|bash scripts/send.sh&
+l-background-front|true&bash scripts/send.sh
+l-fn|f() { bash scripts/send.sh; }; f
+l-in-subst|x=$(bash scripts/send.sh)
+l-redirect-front|2>/dev/null bash scripts/send.sh
+l-case|case x in x) bash scripts/send.sh;; esac
+l-sudo-u|sudo -u me bash scripts/send.sh
+l-find-exec|find scripts -name send.sh -exec bash {} \;
+l-outer|bash scripts/outer.sh
+ROWS
+nopy_runs_file() {  # $1 = the case, stdin = the file ; the same for a script
+  local out
+  script "$SU/scripts/$1.sh"
+  sentence "$SU" "bash scripts/$1.sh"
+  if [ -n "$SAID" ]; then pass; else fail "control: with python3, the script of $1 is let through"; fi
+  out="$(nopy_answer "$SU" "bash scripts/$1.sh")"
+  case "$out" in
+    "untold this command runs the script file "*"send.sh, which "*"main, the default branch"*"$BY_NAME"*|"untold this command runs the script file "*"$1.sh, which $UNREAD"*) pass ;;
+    *) fail "with no python3, the script of $1 was let through where the reading with python3 refuses it: $out" ;;
+  esac
+}
+nopy_runs_file m-script-odd-launch <<'EOF'
+"bash" scripts/send.sh
+EOF
+nopy_runs_file m-script-bang-odd-launch <<'EOF'
+#!/bin/bash
+"bash" scripts/send.sh
+EOF
+nopy_runs_file m-script-bang-plain-launch <<'EOF'
+#!/bin/bash
+bash scripts/send.sh
+EOF
+nopy_runs_file m-script-bang-cd-launch <<'EOF'
+#!/bin/bash
+cd scripts
+bash send.sh
+EOF
+# A gh merge whose words a quote, a backslash or a redirection cuts is a merge to the reading with
+# python3. With none it is refused as one nothing could read.
+nopy_merges() {  # $1 = the case, $2 = the command ; a merge with python3, refused unread with none
+  local out
+  if mt_is_pr_merge "$2" "$SU"; then pass; else fail "control: with python3, $1 is read as no merge: $2"; fi
+  out="$(nopy_answer "$SU" "$2")"
+  case "$out" in
+    "untold "*"$UNREAD"*"whether it merges a pull request is not known"*) pass ;;
+    *) fail "with no python3, $1 was let through, or refused in words that do not say python3 is missing: $2: $out" ;;
+  esac
+}
+while IFS= read -r row; do
+  [ -n "$row" ] || continue
+  nopy_merges "${row%%|*}" "${row#*|}"
+done <<'ROWS'
+gh-pieces-prog|g"h" pr merge 7 --squash
+gh-pieces-sub|gh pr mer"g"e 7 --squash
+gh-quoted-group|gh "pr" merge 7 --squash
+gh-redirect-glued|gh>/dev/null pr merge 7 --squash
+gh-api-pieces|gh api repos/o/r/pulls/7/mer"g"e -X PUT
+m-gh-sub-escape|gh pr mer\ge 7 --squash
+m-gh-prog-escape|\gh pr merge 7 --squash
+m-gh-prog-quoted|"gh" pr merge 7 --squash
+m-gh-api-escape|gh api repos/o/r/pulls/7/mer\ge -X PUT
+m-gh-api-prog-pieces|g"h" api repos/o/r/pulls/7/merge -X PUT
+m-gh-api-sub-pieces|gh a"p"i repos/o/r/pulls/7/merge -X PUT
+gh-empty-quotes|gh pr mer''ge 7 --squash
+gh-redirect-both-glued|gh&>/dev/null pr merge 7 --squash
+gh-redirect-append-glued|gh>>log.txt pr merge 7 --squash
+gh-redirect-in-glued|gh</dev/null pr merge 7 --squash
+gh-redirect-dup-glued|gh pr>&2 merge 7 --squash
+gh-behind-echo|echo "start" && g"h" pr merge 7 --squash
+gh-second-in-pieces|gh pr merge 7 --squash; g"h" pr merge 8 --squash
+ROWS
+nopy_merges m-gh-continued-sub 'gh pr mer\
+ge 7 --squash'
+nopy_merges_file() {  # $1 = the case, stdin = the file ; the same for a script
+  local out
+  script "$SU/scripts/$1.sh"
+  sentence "$SU" "bash scripts/$1.sh"
+  if [ -n "$SAID" ]; then pass; else fail "control: with python3, the script of $1 is let through"; fi
+  out="$(nopy_answer "$SU" "bash scripts/$1.sh")"
+  case "$out" in
+    "untold this command runs the script file "*"$1.sh, which $UNREAD"*"whether it merges a pull request is not known"*) pass ;;
+    *) fail "with no python3, the script of $1 was let through, or refused in words that do not name the file and say python3 is missing: $out" ;;
+  esac
+}
+nopy_merges_file m-gh-script-pieces <<'EOF'
+gh pr mer"g"e 7 --squash
+EOF
+nopy_merges_file m-gh-script-bang-pieces <<'EOF'
+#!/bin/bash
+gh pr mer"g"e 7 --squash
+EOF
+# The same pieces handed to another program. The command is read again with its quotes set aside
+# by every reading that read it as written: the one that knows an HTTP client, a GraphQL document
+# sent from a file, which says merge nowhere, and the repository's merge tool.
+nopy_unread 'curl with its name in pieces sending a GraphQL document from a file' <<'EOF'
+cu"r"l -X POST https://api.github.com/graphql -d @body.json
+EOF
+if mt_runs_merge 'n"p"m run merge' "$SU"; then pass; else fail "control: with python3, npm run merge with its name in pieces is no merge"; fi
+out="$(nopy_answer "$SU" 'n"p"m run merge')"
+case "$out" in
+  "untold "*"$UNREAD"*"whether it merges a pull request is not known"*) pass ;;
+  *) fail "with no python3, npm run merge with its name in pieces was let through, or refused in words that do not say python3 is missing: $out" ;;
+esac
+# A command the two readings agree on is left as it was judged. A quoted text that says merge is
+# no merge with no python3 either, and a merge the crude reading sees is judged as the merge it is.
+nopy_same passed 'a commit message that says merge' <<'EOF'
+git commit -m "merge the two lists"
+EOF
+nopy_same passed 'a search for the word merge in quotes' <<'EOF'
+grep -n "merge" README.md
+EOF
+nopy_same passed 'git log asked for merges with a quoted format' <<'EOF'
+git log --merges --format="%h %s"
+EOF
+nopy_judged() {  # $1 = what, $2 = the command ; with no python3 a merge to the gates, and not one nothing could read
+  local out
+  out="$( cd "$SU" && PATH="$NOPY" "$NOPY/bash" -c '. "$1"
+    if mt_is_pr_merge "$2" "$3" && mt_runs_merge "$2" "$3"; then
+      if mt_api_merge_untold "$2" && [ "$MT_API_ROUTE" = untold ]; then printf "untold %s" "$MT_API_WHY"; else printf merge; fi
+    else printf passed; fi' _ "$MPR_LIB/merge-target.sh" "$2" "$SU" 2>&1 )"
+  if [ "$out" = merge ]; then pass; else fail "with no python3, $1 is not judged as the merge it is: $2: $out"; fi
+}
+nopy_judged 'a plain merge with a redirection and a pipe behind it' 'gh pr merge 7 --squash 2>&1 | tail -3'
+nopy_judged 'a plain merge with a quoted subject' 'gh pr merge 7 --squash --subject "Fix the thing"'
+nopy_unread 'curl with its name in pieces at the merge endpoint' <<'EOF'
+cu"r"l -X PUT https://api.github.com/repos/o/r/pulls/7/merge
+EOF
+nopy_unread 'curl at a merge endpoint written in pieces' <<'EOF'
+curl -X PUT https://api.github.com/repos/o/r/pulls/7/mer"g"e
+EOF
+nopy_unread 'wget with its name in pieces at the merge endpoint' <<'EOF'
+wg"e"t --method=PUT https://api.github.com/repos/o/r/pulls/7/merge
+EOF
+# What the rule costs, held so a change to it is seen. A command that only names a file it could
+# run is refused beside one that runs it, in a sentence that says the file was found by name.
+nopy_named() {  # $1 = what, $2 = the command ; let through with python3, refused by name with none
+  local out
+  sentence "$SU" "$2"
+  if [ -z "$SAID" ]; then pass; else fail "control: with python3, $1 is refused: [$SAID]"; fi
+  out="$(nopy_answer "$SU" "$2")"
+  case "$out" in
+    "untold "*"send.sh, which pushes to main"*"$BY_NAME"*"Install python3 and run the command again."*) pass ;;
+    *) fail "with no python3, $1 was let through, or refused in a sentence that does not say the file was found by its name: $out" ;;
+  esac
+}
+nopy_named 'cat of a script that pushes to main' 'cat scripts/send.sh'
+nopy_named 'chmod of a script that pushes to main' 'chmod +x scripts/send.sh'
+# A file that is not executable, in a command with no shell's name in it, cannot be run by it.
+printf 'git push origin HEAD:main\n' > "$SU/scripts/notes.txt"
+nopy_same passed 'cat of a file that is not executable' <<'EOF'
+cat scripts/notes.txt
+EOF
+nopy_same passed 'a change of folder with no shell and no relative path behind it' <<'EOF'
+cd scripts && ls
+EOF
+# The pass over a text's words is awk's. Where awk gives nothing the text was not read, and the
+# command that passes above is refused as unread, not let by.
+mkdir -p "$WORK/nopy-noawk"
+for t in "$NOPY"/*; do
+  [ "${t##*/}" = awk ] || ln -s "$(readlink "$t")" "$WORK/nopy-noawk/${t##*/}"
+done
+out="$( NOPY="$WORK/nopy-noawk"; nopy_answer "$SU" 'cat scripts/notes.txt' )"
+case "$out" in
+  "untold "*"$UNREAD"*"could not be read for the files it names"*) pass ;;
+  *) fail "with no python3 and no awk, a command whose words nothing read was let through, or refused in other words: $out" ;;
+esac
+# Refused by the fallback alone, which reads nothing it is not sure of: each of these runs no
+# push, and the reading with python3 says so.
+nopy_more "a commit whose quoted message holds the word push" <<'EOF'
+git commit -m "say push"
+EOF
+nopy_more "a pair of braces that makes no push" <<'EOF'
+git {status,-s}
+EOF
+nopy_more "a variable beside the word push in a command that names no git" <<'EOF'
+echo $HOME push
+EOF
+# The sentence names what is missing: the reader's file, or a reader that failed.
+asked_with() {  # $1 = repository, $2 = command, $3 = the reader's file ; "untold <the sentence>" or "passed", with python3 on PATH
+  ( cd "$1" && PS_SHELL_WORDS="$3"
+    if mt_is_pr_merge "$2" "$1" && mt_runs_merge "$2" "$1" && mt_api_merge_untold "$2" && [ "$MT_API_ROUTE" = untold ]; then
+      printf 'untold %s' "$MT_API_WHY"
+    else printf passed; fi ) 2>&1
+}
+out="$(asked_with "$SU" 'git pu"s"h origin HEAD:main' "$WORK/no-such/shell-words.py")"
+case "$out" in
+  "untold "*"could not be read: $WORK/no-such/shell-words.py is missing"*"claude-sync pull"*) pass ;;
+  *) fail "with python3 and no lib/shell-words.py, a push in pieces is not refused in words that name the missing file: $out" ;;
+esac
+printf '%s\n' 'import sys' 'sys.exit(1)' > "$WORK/failing-words.py"
+out="$(asked_with "$SU" 'git pu"s"h origin HEAD:main' "$WORK/failing-words.py")"
+case "$out" in
+  "untold "*"could not be read: lib/shell-words.py, which reads a command's words, failed on it"*"Write it in plain words"*) pass ;;
+  *) fail "with a reader that fails, a push in pieces is not refused in words that say the reader failed: $out" ;;
+esac
+out="$(asked_with "$SU" 'git push origin HEAD:main' "$WORK/failing-words.py")"
+case "$out" in
+  "untold "*'could not be read'*) fail "with a reader that fails, a push to main in plain words was refused as unread: $out" ;;
+  "untold "*) pass ;;
+  *) fail "with a reader that fails, a push to main in plain words was let through: $out" ;;
+esac
+# Both rules hold where the reader fails as where there is none, in that sentence's words.
+out="$(asked_with "$SU" 'g"h" pr merge 7 --squash' "$WORK/failing-words.py")"
+case "$out" in
+  "untold "*"could not be read: lib/shell-words.py, which reads a command's words, failed on it"*"whether it merges a pull request is not known"*) pass ;;
+  *) fail "with a reader that fails, a gh merge in pieces is not refused in words that say the reader failed: $out" ;;
+esac
+out="$(asked_with "$SU" 'nice bash scripts/send.sh' "$WORK/failing-words.py")"
+case "$out" in
+  "untold this command runs the script file "*"send.sh, which pushes to main"*"found by its name standing in the command: lib/shell-words.py, which reads a command's words, failed on it"*) pass ;;
+  *) fail "with a reader that fails, a script behind nice is not refused in words that say the reader failed: $out" ;;
+esac
+# The reader read the command and python3 then failed on the scripts it runs: the cut is reached
+# with a reader on hand, and the letters pass is asked there too. This python3 fails only where it
+# is handed its program with -c, which is how the walk over the scripts is run.
+mkdir -p "$WORK/py-step-fails"
+printf '%s\n' '#!/bin/sh' 'for a in "$@"; do [ "$a" = -c ] && exit 1; done' "exec $(command -v python3) \"\$@\"" > "$WORK/py-step-fails/python3"
+chmod +x "$WORK/py-step-fails/python3"
+out="$( cd "$SU" && PATH="$WORK/py-step-fails:$PATH"
+  if mt_is_pr_merge 'nice bash scripts/send.sh' "$SU" && mt_runs_merge 'nice bash scripts/send.sh' "$SU" && mt_api_merge_untold 'nice bash scripts/send.sh' && [ "$MT_API_ROUTE" = untold ]; then
+    printf 'untold %s' "$MT_API_WHY"
+  else printf passed; fi )"
+case "$out" in
+  "untold this command runs the script file "*"send.sh, which pushes to main"*"found by its name standing in the command: python3 failed while reading what the command runs"*"See that python3 runs"*) pass ;;
+  *) fail "with a python3 that fails on the scripts a command runs, a script behind nice is not refused in words that say so: $out" ;;
+esac
+out="$(asked_with "$SU" 'echo "summer evening grape"' "$PS_SHELL_WORDS")"
+if [ "$out" = passed ]; then pass; else fail "with python3, a quoted text that only holds the letters of a merge apart was refused: $out"; fi
 
 echo "merge-push-route-suite-run: every merge gate the hooks block registers (#4989)"
 
