@@ -42,8 +42,16 @@ import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from '.
  * adminmerge.ts); absent, every admin merge is refused. `deployingMerge`, present only as
  * "green-pinned" and only beside `mergeDeploys: true`, lets a merge that deploys run overnight in a
  * pinned form (#4920, `pinnedFormOf`); absent, a merge that deploys is never made overnight.
+ * `deployChecks`, present beside every `deployingMerge` and nowhere else, names the checks on the
+ * merge commit that are the deploy: how they ended is how the deploy ended (deploynight.ts).
  */
-export type RepoEntry = { repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE; deployingMerge?: typeof DEPLOYING_MERGE }
+export type RepoEntry = {
+  repo: string
+  mergeDeploys: boolean | 'unknown'
+  adminMerge?: typeof ADMIN_MERGE
+  deployingMerge?: typeof DEPLOYING_MERGE
+  deployChecks?: string[]
+}
 /** The one adminMerge value this reader knows. */
 export const ADMIN_MERGE = 'green-pinned'
 /** The one deployingMerge value this reader knows. */
@@ -58,7 +66,7 @@ export type NightRepos = { mayDeploy: string[]; mergeOnly: RepoEntry[]; closed: 
 /** What a repository may do tonight. */
 export type Policy =
   | { kind: 'deploy'; repo: string }
-  | { kind: 'merge-only'; repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE; deployingMerge?: typeof DEPLOYING_MERGE }
+  | { kind: 'merge-only'; repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE; deployingMerge?: typeof DEPLOYING_MERGE; deployChecks?: string[] }
   | { kind: 'closed'; repo?: string; why: string }
 
 export const REPO_LIST_FILE = 'mods/sleep-repos.local.json'
@@ -72,6 +80,9 @@ const waitingOwner = (owners: string[], repo: string): string | undefined => {
 }
 
 /** This Mac's lists file's text (null when there is none) as lists, or why it cannot be trusted at all. */
+/** Whether a value is a list of check names: at least one, each a string that is not blank. */
+const checkNames = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(n => typeof n === 'string' && n.trim() !== '')
+
 export const readRepoLists = (text: string | null): { lists: RepoLists } | { why: string } => {
   if (text === null) return { why: `${REPO_LIST_FILE} is missing` }
   let j: unknown
@@ -101,12 +112,23 @@ export const readRepoLists = (text: string | null): { lists: RepoLists } | { why
     // in the file and never a setting quietly ignored.
     if (o.deployingMerge !== undefined && o.mergeDeploys !== true)
       return { why: `${REPO_LIST_FILE} gives ${o.repo} a deployingMerge, which is only for an entry that says a merge there deploys ("mergeDeploys": true)` }
+    // Never every check on the commit in place of a list: a check that is not the deploy would
+    // then stop the night, and a deploy with no check of its own would read as live.
+    if (o.deployingMerge !== undefined && o.deployChecks === undefined)
+      return {
+        why: `${REPO_LIST_FILE} gives ${o.repo} a deployingMerge and no deployChecks: list the names of the checks that are its deploy, since a merge there runs overnight only where how its deploy ended can be read`,
+      }
+    if (o.deployingMerge === undefined && o.deployChecks !== undefined)
+      return { why: `${REPO_LIST_FILE} gives ${o.repo} a deployChecks, which is only for an entry that says deployingMerge` }
+    if (o.deployChecks !== undefined && !checkNames(o.deployChecks))
+      return { why: `${REPO_LIST_FILE} gives ${o.repo} a deployChecks that is not a list of check names, at least one and none of them empty` }
     // Unsaid is the strict answer: a merge is taken to deploy until the file says it does not (L72).
     mergeOnly.push({
       repo: o.repo,
       mergeDeploys: o.mergeDeploys === undefined ? 'unknown' : o.mergeDeploys,
       ...(o.adminMerge === ADMIN_MERGE ? { adminMerge: ADMIN_MERGE } : {}),
       ...(o.deployingMerge === DEPLOYING_MERGE ? { deployingMerge: DEPLOYING_MERGE } : {}),
+      ...(checkNames(o.deployChecks) ? { deployChecks: [...o.deployChecks] } : {}),
     })
   }
   const waitOwners: string[] = []
@@ -178,15 +200,19 @@ export const policyOf = (night: unknown, repo: string | undefined): Policy => {
   if (shut) return { kind: 'closed', repo, why: shut.why }
   if (night.mayDeploy.some(r => key(r) === key(repo))) return { kind: 'deploy', repo }
   const m = night.mergeOnly.find(e => key(e.repo) === key(repo))
-  // The record is read back from disk, so only the exact known value opts in (L50).
-  if (m)
+  // The record is read back from disk, so only the exact known value opts in (L50), and a merge
+  // that deploys is opened only together with the checks its deploy is read from.
+  if (m) {
+    const checks: unknown = m.deployChecks
+    const pinned = m.mergeDeploys === true && m.deployingMerge === DEPLOYING_MERGE && checkNames(checks)
     return {
       kind: 'merge-only',
       repo,
       mergeDeploys: m.mergeDeploys,
       ...(m.adminMerge === ADMIN_MERGE ? { adminMerge: ADMIN_MERGE } : {}),
-      ...(m.mergeDeploys === true && m.deployingMerge === DEPLOYING_MERGE ? { deployingMerge: DEPLOYING_MERGE } : {}),
+      ...(pinned ? { deployingMerge: DEPLOYING_MERGE, deployChecks: [...(checks as string[])] } : {}),
     }
+  }
   return { kind: 'closed', repo, why: `${repo} is on neither list in ${REPO_LIST_FILE}` }
 }
 
@@ -575,8 +601,13 @@ export function deploysPinned(policy: Policy): boolean {
   return policy.kind === 'merge-only' && policy.mergeDeploys === true && policy.deployingMerge === DEPLOYING_MERGE
 }
 
+/** The checks that are the deploy in a repository where a merge that deploys may run overnight; none anywhere else. */
+export function deployChecksOf(policy: Policy): string[] {
+  return deploysPinned(policy) && policy.kind === 'merge-only' ? [...(policy.deployChecks ?? [])] : []
+}
+
 /** One merge a call would make where a merge deploys, in a form tonight's lists let through. */
-export type PinnedMerge = { repo: string; form: PinnedForm; command: Cmd }
+export type PinnedMerge = { repo: string; form: PinnedForm; command: Cmd; checks: string[] }
 
 /**
  * Every merge in a call that tonight's lists let through where a merge deploys, one per command,
@@ -585,7 +616,7 @@ export type PinnedMerge = { repo: string; form: PinnedForm; command: Cmd }
 export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string): PinnedMerge[] => {
   const out: PinnedMerge[] = []
   for (const { command, act, repo, policy, form } of judgedActs(night, commands, places, home))
-    if (repo && form && needsPinnedForm(act, policy) && !out.some(m => m.command === command)) out.push({ repo, form, command })
+    if (repo && form && needsPinnedForm(act, policy) && !out.some(m => m.command === command)) out.push({ repo, form, command, checks: deployChecksOf(policy) })
   return out
 }
 

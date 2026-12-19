@@ -1,11 +1,11 @@
 // The command line entry of sleep mode's record of the night's merges that deploy and of the stop
 // after a failed one (claude-config#4920), for a caller that is not a mod and so cannot call them.
 // lib/merge-when-ready.sh asks `judge` as the last thing before each merge it sends, which no hook
-// sees, and lib/sleep-report.py asks `report` for the lines the morning report leads with. Every
-// rule is the scope modes mod's (mods/scope-modes/hooks/deploynight.ts, with readSleep, policyOf
-// and deploysPinned beside it) and is written nowhere else: this only reads the sleep record as the
-// mod's sleepNow reads it, hands the night's folder over as files on this disk, and asks GitHub
-// through gh as the caller's environment signs it in.
+// sees, and lib/sleep-report.py asks `report` for the rows the morning report leads with. Every
+// rule is the scope modes mod's (mods/scope-modes/hooks/deploynight.ts, with readSleep, policyOf,
+// deploysPinned and deployChecksOf beside it) and is written nowhere else: this only reads the
+// sleep record as the mod's sleepNow reads it, hands the night's folder over as files on this
+// disk, and asks GitHub through gh as the caller's environment signs it in.
 //
 //   node --experimental-strip-types --no-warnings sleep-deploys.mjs judge \
 //     <the sleep record> <owner/name> <the pull request's number> <now, ms since the epoch> \
@@ -24,7 +24,8 @@
 //     <the folder of one night's deploys> final|stored [<ms GitHub may take in all>]
 //
 // `final` reads from GitHub how each deploy ended; `stored` asks GitHub nothing. Prints a JSON list
-// of the report's lines, empty for a night with no such merge. It writes nothing.
+// of the report's rows, each {"text": <the line>, "look": <true for one Dan is asked about>}, empty
+// for a night with no such merge. It writes nothing.
 //
 // Exit codes, each distinct (L11): 0 answered, 2 its arguments could not be read (said on stderr,
 // nothing printed). A caller that cannot run this, or reads no answer it knows, must not take that
@@ -35,7 +36,7 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, wri
 import { dirname, join } from 'node:path'
 import { ghApiOf } from '../../mods/scope-modes/hooks/adminmerge.ts'
 import { deploysDirOf, judgeDeployStop, nightReport } from '../../mods/scope-modes/hooks/deploynight.ts'
-import { deploysPinned, policyOf } from '../../mods/scope-modes/hooks/mergedeploy.ts'
+import { deployChecksOf, deploysPinned, policyOf } from '../../mods/scope-modes/hooks/mergedeploy.ts'
 import { bootOf, bootSessionOf, readSleep } from '../../mods/scope-modes/hooks/sleep.ts'
 
 const refuse = why => {
@@ -121,12 +122,13 @@ if (mode === 'judge') {
   const reading = readSleep(text, Number(nowText), { session: bootSessionOf(sessionText), time: bootOf(bootText) })
   if (reading.state === 'unreadable') say({ verdict: 'unreadable', why: reading.why })
   if (reading.state !== 'asleep') say({ verdict: 'awake', why: reading.state })
-  if (!deploysPinned(policyOf(reading.record.repos, repo))) say({ verdict: 'not-held' })
+  const policy = policyOf(reading.record.repos, repo)
+  if (!deploysPinned(policy)) say({ verdict: 'not-held' })
 
   const store = storeOf(deploysDirOf(dirname(record), reading.record.generation), true)
   let stop
   try {
-    stop = await judgeDeployStop({ repo, pr: Number(prText), session: asking, now: Number(nowText) }, store, ghApiOf(ghRun()))
+    stop = await judgeDeployStop({ repo, pr: Number(prText), session: asking, now: Number(nowText), checks: deployChecksOf(policy) }, store, ghApiOf(ghRun()))
   } catch (err) {
     say({ verdict: 'refused', why: `the record of tonight's deploys could not be checked for this merge (${msg(err)})`, next: 'Leave the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.', again: false })
   }

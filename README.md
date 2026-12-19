@@ -18710,21 +18710,38 @@ is judged as above with no `adminMerge` needed beside it. Every other way of mer
 refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
 `hooks/mergedeploy.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
 as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
-true`, makes the whole file unreadable. Each merge sleep mode lets through under `deployingMerge` is
-first written to the night's record, one folder for the whole Mac named by the sleep record's
-generation (`state/sleep/deploys/<generation>/`, one file a pull request, made by an operation of
-its own that never replaces a file), so a merge there has to name its pull request by number.
-Before the next merge in that repository, how each earlier one's deploy ended is read from GitHub
-(`deployOutcome` and `judgeDeployStop` in `hooks/deploynight.ts`): live when the pull request is
-merged and every check run and status on its merge commit has finished, none failed and at least
-one reported; failed when one failed; unconfirmed while any is running, when none has reported, or
-when GitHub could not be asked. An unconfirmed deploy refuses the merge in words that say the same
-command may be sent again. A failed one refuses every later merge there for the rest of the night,
-kept in the record so a later green reading does not lift it, except a pull request whose
-description carries, alone on a line, `Reverts owner/name#N` (as GitHub's Revert button writes it)
-or `Fixes the overnight deploy of #N`. The tool hook asks this last, once nothing else refuses the
-call, and the merge helper asks it again before each merge it sends. A record that cannot be read
-or written refuses the merge and says why; `docs/mods-design.md` has the whole rule. Dan's list,
+true`, makes the whole file unreadable. So does an entry that says `deployingMerge` without
+`"deployChecks": ["<check name>", ...]`, the names of the checks that are that repository's deploy
+(at least one, none blank), and one that says `deployChecks` without `deployingMerge`: a merge there
+runs overnight only where how its deploy ended can be read, and every check on the commit is never
+read in place of a list. To find the names, look at the check runs on a recent commit of the
+repository's default branch (`gh api repos/<owner>/<name>/commits/<branch>/check-runs`), and list
+only checks that always run on a push to that branch: one that runs on some pushes only never
+reports on the others, and a deploy whose check has not reported holds the next merge. The names
+are not checked at `/sleep`; a name the repository does not use shows at the second merge of the
+night, whose refusal names the check that has not reported. Each merge sleep mode lets through under
+`deployingMerge` is first written to the night's record, one folder for the whole Mac named by the
+sleep record's generation (`state/sleep/deploys/<generation>/`, one file a pull request, made by an
+operation of its own that never replaces a file), so a merge there has to name its pull request by
+number, and a call that makes more than one merge in such a repository is refused, saying to send
+one merge a call. Before the next merge in that repository, how each earlier one's deploy ended is
+read from GitHub (`deployOutcome` and `judgeDeployStop` in `hooks/deploynight.ts`), one question a
+listed check, the newest run of that name deciding: failed when a listed check finished as
+`failure`, `timed_out`, `action_required` or `startup_failure`; unconfirmed when one is missing,
+still running, or `cancelled` (nothing then shows the deploy is live), and when GitHub could not be
+asked; live when every listed check finished as `success` or `neutral`; and no deploy at all when
+one was `skipped`. Live and no deploy are final and kept in the record, so GitHub is not asked about
+that merge again. Another pull request let through in the last five minutes that GitHub does not
+show merged yet is a merge on its way, and holds the next one the same way as an unconfirmed deploy.
+An unconfirmed deploy refuses the merge in words that name the check and say the same command may be
+sent again. A failed one refuses every later merge there for the rest of the night, kept in the
+record so a later green reading does not lift it, except a pull request whose description carries,
+alone on a line, `Reverts owner/name#N` (as GitHub's Revert button writes it) or
+`Fixes the overnight deploy of #N`; the record keeps which deploy such a merge was let past and how,
+and its own deploy is then read like any other. The tool hook asks this last, once nothing else
+refuses the call, for the helper however it names its repository and for a typed admin merge, and
+the merge helper asks it again before each merge it sends. A record that cannot be read or written
+refuses the merge and says why; `docs/mods-design.md` has the whole rule. Dan's list,
 confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
 below, without naming the
 repositories (#2112). One label may be set on a PR overnight (#3439, judged in
@@ -21146,17 +21163,24 @@ true`; anywhere else, or with any other value, it makes the whole file unreadabl
 
 **One failed deploy stops the night's merges there** (#4920). In a repository opted in with
 `deployingMerge`, sleep mode writes down each merge it lets through and, before the next one,
-reads from GitHub how the earlier deploy ended: the checks on the merge commit. While they are
-still running, or GitHub cannot say, the next merge is refused and told to try the same command
-again later. Once one has failed, nothing more merges in that repository for the rest of the
-night, even if GitHub shows green later, with two exceptions: a pull request that reverts the one
-whose deploy failed (GitHub's Revert button writes `Reverts owner/name#N` in its description), and
-one that carries the line `Fixes the overnight deploy of #N`. Either still has to pass its checks
-at a pinned head like any other merge. So a bad deploy can still be fixed overnight by a session,
-and nothing else piles on top of it. Sleep mode does not revert anything by itself. If the record
-of the night's deploys cannot be read or written, merges there are refused and the refusal says
-why. The morning report starts with **Overnight deploys**: each merge that deployed, whether its
-deploy is live, failed or unconfirmed (read from GitHub at wake), and what was held after a failure.
+reads from GitHub how the earlier deploy ended. The deploy is the checks that repository's entry
+names under `deployChecks`, and no other check on the merge commit counts either way. While one of
+them is still running, was canceled or has not reported, or GitHub cannot say, the next merge is
+refused, told which check it is waiting on, and told to try the same command again later. The same
+goes for a merge sent within five minutes of another that GitHub does not show merged yet, and a
+call that makes two merges there at once is refused outright: one merge a call. Once a deploy has
+failed, nothing more merges in that repository for the rest of the night, even if GitHub shows
+green later, with two exceptions: a pull request that reverts the one whose deploy failed (GitHub's
+Revert button writes `Reverts owner/name#N` in its description), and one that carries the line
+`Fixes the overnight deploy of #N`. Either still has to pass its checks at a pinned head like any
+other merge, and the night's record says it was let past the failure and how. So a bad deploy can
+still be fixed overnight by a session, and nothing else piles on top of it. Sleep mode does not
+revert anything by itself. If the record of the night's deploys cannot be read or written, merges
+there are refused and the refusal says why. The morning report starts with **Overnight deploys**:
+each merge that deployed, whether its deploy is live, failed or unconfirmed (read from GitHub at
+wake), what was held after a failure and what was let past it. A failed or unconfirmed deploy, and
+a record of deploys that could not be read, are also the first things the morning asks Dan about.
+A night whose deploys all went live asks him nothing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's

@@ -1061,7 +1061,9 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
     `needs`, when given, is a list each row of Needs a look and Parked and failed is added to, as
     the morning reads them (#1665): a Parked and failed row with the session, repository and folder
     of the note it came from. `morning` is what last_morning read of the morning before (#4561).
-    `deploys` is what deploy_lines read of the night's merges that deploy (#4920), the whole Mac's."""
+    `deploys` is what deploy_rows read of the night's merges that deploy (#4920), the whole Mac's:
+    each row its text and whether it is one Dan is asked about. Those go to `needs` ahead of every
+    other row."""
     every = notes if all_notes is None else all_notes
     since = record["since"]
     end_at, end_note = night_end(record, notes, now)
@@ -1114,9 +1116,14 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         out.append("")
 
     # A merge that deployed overnight is live for customers before anyone reads this, so how each
-    # deploy ended leads the report (#4920). A night with no such merge has no such section.
+    # deploy ended leads the report (#4920). A night with no such merge has no such section. The
+    # rows that ask something of Dan lead what the morning puts to him too, which is where he reads
+    # the night (#4613); they are rows of this section alone, so each is on the page once.
+    deploy_look = [d["text"] for d in deploys or [] if d["look"]]
     if deploys:
-        section("Overnight deploys", deploys)
+        section("Overnight deploys", [d["text"] for d in deploys])
+    if needs is not None:
+        needs.extend({"section": "look", "text": t} for t in deploy_look)
 
     # What needs a look comes next (L609), and on a good night says so (L610).
     look = []
@@ -1183,7 +1190,7 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         look.append(morning_row)
     checked = [text_of(n) for n in notes if n["kind"] == "checked"]
     if final or look or checked or morning_line:
-        section("Needs a look", look, "Nothing needs a look.")
+        section("Needs a look", look, "Nothing else needs a look." if deploy_look else "Nothing needs a look.")
         # What the check read and left out as healthy (#2766): a sentence, never a row put to Dan.
         if checked:
             out.extend([checked[-1], ""])
@@ -1660,10 +1667,14 @@ DEPLOYS_START_S = 8
 DEPLOYS_UNREAD = "The record of tonight's deploys could not be read (%s), so which merges deployed overnight and how each ended is not known."
 
 
-def deploy_lines(notes_file, record, final):
+def deploy_rows(notes_file, record, final):
     """The rows the report leads with: each merge sleep mode let through where a merge deploys, and
-    how its deploy ended, read from GitHub only at wake. A night with no such merge has no folder and
-    no rows; a folder that cannot be read is one row saying so, never an empty night (L10)."""
+    how its deploy ended, read from GitHub only at wake. Each is {"text", "look"}, `look` true for
+    one Dan is asked about. A night with no such merge has no folder and no rows; a folder that
+    cannot be read is one row saying so and asking for a look, never an empty night (L10)."""
+    def unread(why):
+        return [{"text": DEPLOYS_UNREAD % why, "look": True}]
+
     folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(notes_file))), "deploys",
                           re.sub(r"[^\w.-]", "_", record["generation"], flags=re.A))
     if not os.path.lexists(folder):
@@ -1674,19 +1685,19 @@ def deploy_lines(notes_file, record, final):
     try:
         p = subprocess.run(words, capture_output=True, text=True, timeout=budget + DEPLOYS_START_S, errors="replace", stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return [DEPLOYS_UNREAD % ("node did not answer within %d seconds" % (budget + DEPLOYS_START_S))]
+        return unread("node did not answer within %d seconds" % (budget + DEPLOYS_START_S))
     except OSError as e:
-        return [DEPLOYS_UNREAD % ("node could not be run: %s" % (e.strerror or e))]
+        return unread("node could not be run: %s" % (e.strerror or e))
     if p.returncode != 0:
         said = " ".join((p.stderr or p.stdout or "").split())[:300]
-        return [DEPLOYS_UNREAD % ("node exited %d%s" % (p.returncode, ": %s" % said if said else ""))]
+        return unread("node exited %d%s" % (p.returncode, ": %s" % said if said else ""))
     try:
         rows = json.loads(p.stdout)
     except ValueError:
         rows = None
-    if not isinstance(rows, list) or not all(isinstance(r, str) for r in rows):
-        return [DEPLOYS_UNREAD % "node answered something that is not a list of lines"]
-    return rows
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("text"), str) and isinstance(r.get("look"), bool) for r in rows):
+        return unread("node answered something that is not a list of rows")
+    return [{"text": r["text"], "look": r["look"]} for r in rows]
 
 
 def render(record_path, record, final):
@@ -1695,7 +1706,7 @@ def render(record_path, record, final):
     # GitHub's reads take up to GH_TOTAL_S in all, the deploys' first, so they run before the lock,
     # never holding every other render behind them.
     began = time.monotonic()
-    deploys = deploy_lines(path, record, final)
+    deploys = deploy_rows(path, record, final)
     if final:
         # done is read from GitHub, the notes again under the lock.
         github = github_done(record, read_notes(path)[0], now_ms(), max(0, GH_TOTAL_S - int(time.monotonic() - began)))

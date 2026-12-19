@@ -57,13 +57,13 @@ describe('the lists file of this Mac, read', () => {
     expect('why' in bad && bad.why).toBe('mods/sleep-repos.local.json gives o/r an adminMerge this reader does not know (only "green-pinned")')
   })
   test('deployingMerge on a mergeOnly entry is read only as "green-pinned" and only where a merge deploys, is off when unsaid, and reaches the night and its policy (#4920)', () => {
-    const r = readRepoLists('{"v":1,"mergeOnly":[{"repo":"o/r","mergeDeploys":true,"deployingMerge":"green-pinned"},{"repo":"o/q","mergeDeploys":true}],"mayDeploy":[]}')
+    const r = readRepoLists('{"v":1,"mergeOnly":[{"repo":"o/r","mergeDeploys":true,"deployingMerge":"green-pinned","deployChecks":["Deploy app"]},{"repo":"o/q","mergeDeploys":true}],"mayDeploy":[]}')
     expect('lists' in r && r.lists.mergeOnly).toEqual([
-      { repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned' },
+      { repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] },
       { repo: 'o/q', mergeDeploys: true },
     ])
     const night = nightRepos(r, [])
-    expect(policyOf(night, 'O/R')).toEqual({ kind: 'merge-only', repo: 'O/R', mergeDeploys: true, deployingMerge: 'green-pinned' })
+    expect(policyOf(night, 'O/R')).toEqual({ kind: 'merge-only', repo: 'O/R', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] })
     expect(policyOf(night, 'o/q')).toEqual({ kind: 'merge-only', repo: 'o/q', mergeDeploys: true })
     const why = (entry: string) => {
       const b = readRepoLists(`{"v":1,"mergeOnly":[${entry}],"mayDeploy":[]}`)
@@ -81,7 +81,7 @@ describe('the lists file of this Mac, read', () => {
 })
 
 describe('a merge that deploys, in a repository whose entry lets one run overnight (#4920)', () => {
-  const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/live', mergeDeploys: true, deployingMerge: 'green-pinned' }, { repo: 'o/held', mergeDeploys: true }], mayDeploy: [] })), [])
+  const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/live', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] }, { repo: 'o/held', mergeDeploys: true }], mayDeploy: [] })), [])
   const judged = (command: string, own = 'o/live', home?: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })), home)
   const SHA = 'a'.repeat(40)
   const INSTALLED = '~/.claude/hooks/lib/merge-when-ready.sh'

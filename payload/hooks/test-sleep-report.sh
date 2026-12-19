@@ -1412,10 +1412,12 @@ check_eq "a save refused overnight is put to Dan as a row of its own (#4613)" \
 
 # ---- the report leads with the night's merges that deploy, and how each deploy ended (#4920) ----
 # Sleep mode keeps one folder a night of the merges it let through where a merge deploys
-# (mods/scope-modes/hooks/deploynight.ts). The lines are that file's nightReport, asked through
+# (mods/scope-modes/hooks/deploynight.ts). The rows are that file's nightReport, asked through
 # lib/sleep-deploys.mjs: at wake each deploy still open is read from GitHub, before wake nothing is.
-# The pull requests and checks here are invented, in the shapes GitHub's REST API gives.
-DN_SHA5=5555555555555555555555555555555555555555; DN_SHA6=6666666666666666666666666666666666666666
+# A deploy that failed or is unconfirmed, and a record that cannot be read, are also the first rows
+# the morning puts to Dan. The pull requests and checks here are invented, in the shapes GitHub's
+# REST API gives.
+DN_SHA5=5555555555555555555555555555555555555555; DN_SHA6=6666666666666666666666666666666666666666; DN_SHA9=9999999999999999999999999999999999999999
 deploy_night(){   # $1 = generation: an ended, quiet night with a sleep folder of its own, not yet rendered
   local sd="$WORK/$1/.claude/state/sleep"
   mkdir -p "$sd/ended" "$sd/notes"
@@ -1423,67 +1425,91 @@ deploy_night(){   # $1 = generation: an ended, quiet night with a sleep folder o
     "$1" "$SINCE" "$((SINCE + 86400000))" "$DL" "$1" "$STAMP" > "$sd/ended/$1.json"
   {
     echo '{"v":1,"kind":"stopped","at":'"$((SINCE + 700000))"',"by":"aaaa1111","text":"queue empty","generation":"'"$1"'"}'
+    echo '{"v":1,"kind":"checked","at":'"$((SINCE + 800000))"',"by":"aaaa1111","text":"The overnight check read 1 repository on GitHub; left out as healthy: 2 scheduled runs passed.","generation":"'"$1"'"}'
     echo '{"v":1,"kind":"woke","at":'"$WOKE"',"by":"aaaa1111","generation":"'"$1"'"}'
   } > "$sd/notes/$1.jsonl"
 }
 deploy_let(){   # $1 = generation, $2 = pull request, $3 = minutes after sleep began: a merge of acme/widget let through
   mkdir -p "$WORK/$1/.claude/state/sleep/deploys/$1"
-  printf '{"v":1,"repo":"acme/widget","pr":%s,"at":%s,"session":"aaaa1111"}' "$2" "$((SINCE + 60000 * $3))" > "$WORK/$1/.claude/state/sleep/deploys/$1/acme@widget@$2.entry.json"
+  printf '{"v":1,"repo":"acme/widget","pr":%s,"at":%s,"session":"aaaa1111","checks":["Deploy app"]}' "$2" "$((SINCE + 60000 * $3))" > "$WORK/$1/.claude/state/sleep/deploys/$1/acme@widget@$2.entry.json"
 }
-deploy_gh(){   # $1 = pull request, $2 = its merge commit, $3 = how its one check ended (nothing: still running)
+deploy_gh(){   # $1 = pull request, $2 = its merge commit, $3 = how its deploy check ended (nothing: still running)
   printf '{"number":%s,"merged":true,"merge_commit_sha":"%s","body":""}' "$1" "$2" > "$FAKE/gh-api-repos_acme_widget_pulls_$1"
-  if [ -n "${3:-}" ]; then printf '{"total_count":1,"check_runs":[{"name":"deploy","status":"completed","conclusion":"%s"}]}' "$3"
-  else printf '{"total_count":1,"check_runs":[{"name":"deploy","status":"in_progress","conclusion":null}]}'; fi > "$FAKE/gh-api-repos_acme_widget_commits_$2_check-runs_per_page_100"
-  printf '{"state":"pending","total_count":0,"statuses":[]}' > "$FAKE/gh-api-repos_acme_widget_commits_$2_status_per_page_100"
+  if [ -n "${3:-}" ]; then printf '{"total_count":1,"check_runs":[{"id":1,"name":"Deploy app","status":"completed","conclusion":"%s"}]}' "$3"
+  else printf '{"total_count":1,"check_runs":[{"id":1,"name":"Deploy app","status":"in_progress","conclusion":null}]}'; fi > "$FAKE/gh-api-repos_acme_widget_commits_$2_check-runs_check_name_Deploy%20app_per_page_100"
 }
 deploy_render(){   # $1 = generation, $2 = --final or nothing: the whole night's report
   HOME="$WORK/hm" SLEEP_REPORT_NOW_MS=$WOKE python3 "$PY" render --record "$WORK/$1/.claude/state/sleep/ended/$1.json" ${2:+"$2"} >/dev/null 2>&1
   cat "$WORK/$1/.claude/state/sleep/notes/$1.report.md" 2>/dev/null
 }
+deploy_needs(){ needs_rows "$WORK/$1/.claude/state/sleep/notes/$1.needs.json" | tr '\n' '|' | sed 's/|$//'; }   # $1 = generation: what the morning puts to Dan
 deploy_api_calls(){ grep -c '^gh \[api\]' "$FAKE/calls"; }
 
-# A night with a failed deploy, a live one, one GitHub shows unmerged, and a merge held after the failure.
+# A night with a failed deploy, a merge held after it and one let past it as a fix, a live deploy,
+# and a merge GitHub shows unmerged.
 deploy_night g80
-deploy_let g80 5 60; deploy_let g80 6 30; deploy_let g80 8 90
-deploy_gh 5 "$DN_SHA5" failure; deploy_gh 6 "$DN_SHA6" success
+deploy_let g80 5 60; deploy_let g80 6 30; deploy_let g80 8 90; deploy_let g80 9 100
+deploy_gh 5 "$DN_SHA5" failure; deploy_gh 6 "$DN_SHA6" success; deploy_gh 9 "$DN_SHA9" success
 printf '{"number":8,"merged":false,"merge_commit_sha":null,"body":""}' > "$FAKE/gh-api-repos_acme_widget_pulls_8"
 printf '{"v":1,"repo":"acme/widget","pr":7,"at":%s,"session":"aaaa1111","past":5}' "$((SINCE + 7200000))" > "$WORK/g80/.claude/state/sleep/deploys/g80/acme@widget@7.held.json"
+printf '{"v":1,"repo":"acme/widget","pr":9,"at":%s,"session":"aaaa1111","past":5,"how":"fix"}' "$((SINCE + 6000000))" > "$WORK/g80/.claude/state/sleep/deploys/g80/acme@widget@9.past-5.json"
+DN_FAILED="acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12}). Held after it: PR #7. Let past it: PR #9 as a fix."
 r="$(deploy_render g80 --final)"
 check_eq "the night's deploys lead the report, before what needs a look (#4920)" "## Overnight deploys|## Needs a look" "$(printf '%s\n' "$r" | grep '^## ' | head -2 | tr '\n' '|' | sed 's/|$//')"
-check_eq "each merge that deploys is a row saying how its deploy ended, the failed one first with what was held after it (#4920)" \
-  "acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check deploy is failure on its merge commit ${DN_SHA5:0:12}). Held after it: PR #7.|acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (every check on its merge commit ${DN_SHA6:0:12} finished and none failed).|acme/widget: PR #8 was let through at 1:12 AM ET on Thu Oct 8 and GitHub shows it unmerged, so it deployed nothing." \
+check_eq "each merge that deploys is a row saying how its deploy ended, the failed one first with what was held after it and let past it (#4920)" \
+  "$DN_FAILED|acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA6:0:12}).|acme/widget: the deploy of PR #9, let through at 1:22 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA9:0:12}). It was let past the deploy of PR #5 as a fix.|acme/widget: PR #8 was let through at 1:12 AM ET on Thu Oct 8 and GitHub shows it unmerged, so it deployed nothing." \
   "$(section_rows "$r" "Overnight deploys" | tr '\n' '|' | sed 's/|$//')"
+check_eq "a failed overnight deploy is the row the morning puts to Dan, and a live or unmerged one is none (#4920)" "look|||$DN_FAILED" "$(deploy_needs g80)"
+has "and the page does not then say nothing needs a look (#4920)" "Nothing else needs a look." "$r"
+lacks "nor say it the way a clean night does (#4920)" "Nothing needs a look." "$r"
 
-# Before wake nothing is asked of GitHub: each row says its deploy is read at wake.
+# A failed deploy goes ahead of every other row the morning puts to Dan.
+deploy_night g84; deploy_let g84 5 60; deploy_gh 5 "$DN_SHA5" failure
+echo '{"v":1,"kind":"save","at":'"$((SINCE + 900000))"',"by":"aaaa1111","files":["~/.claude/CLAUDE.md"],"rule":"Always ask first.","generation":"g84"}' >> "$WORK/g84/.claude/state/sleep/notes/g84.jsonl"
+r="$(deploy_render g84 --final)"
+check_eq "a failed overnight deploy is put to Dan ahead of the other rows (#4920)" "2 look|||acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12})." \
+  "$(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | wc -l | tr -d ' ') $(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | head -1)"
+
+# Before wake nothing is asked of GitHub: each row says its deploy is read at wake, and none is put to Dan.
 deploy_night g81; deploy_let g81 5 60; before="$(deploy_api_calls)"
 r="$(deploy_render g81)"
 check_eq "before wake a merge that deploys is said as let through, its deploy read at wake (#4920)" \
   "acme/widget: PR #5 was let through at 12:42 AM ET on Thu Oct 8; how its deploy ended is read from GitHub at wake." "$(section_rows "$r" "Overnight deploys")"
 check_eq "and GitHub is asked nothing for it before wake (#4920)" "$before" "$(deploy_api_calls)"
+check_eq "and a deploy not yet read is no row put to Dan (#4920)" "" "$(deploy_needs g81)"
 
-# A deploy still running at wake is said as unconfirmed, with what GitHub showed.
+# A deploy still running at wake is said as unconfirmed, with what GitHub showed, and put to Dan.
 deploy_gh 5 "$DN_SHA5"
 r="$(deploy_render g81 --final)"
-check_eq "a deploy still running at wake is said as unconfirmed (#4920)" \
-  "acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, is unconfirmed (its check deploy is in_progress on its merge commit ${DN_SHA5:0:12})." "$(section_rows "$r" "Overnight deploys")"
+DN_RUNNING="acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, is unconfirmed (its check Deploy app is in_progress on its merge commit ${DN_SHA5:0:12})."
+check_eq "a deploy still running at wake is said as unconfirmed (#4920)" "$DN_RUNNING" "$(section_rows "$r" "Overnight deploys")"
+check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_RUNNING" "$(deploy_needs g81)"
 
-# A night with no such merge has no such section, and is never said as one that could not be read.
+# A night with no such merge has no such section, is never said as one that could not be read, and
+# hands the morning no row. Nor does a night whose every deploy is live.
 deploy_night g82
 r="$(deploy_render g82 --final)"
 lacks "a night with no merge that deploys has no deploys section (#4920)" "Overnight deploys" "$r"
-has "and still says what needs a look (#4920)" "## Needs a look" "$r"
+has "and says nothing needs a look (#4920)" "Nothing needs a look." "$r"
+check_eq "and hands the morning no row (#4920)" "" "$(deploy_needs g82)"
+deploy_night g85; deploy_let g85 6 30; deploy_gh 6 "$DN_SHA6" success
+r="$(deploy_render g85 --final)"
+check_eq "a night whose every deploy is live says each one (#4920)" "acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA6:0:12})." "$(section_rows "$r" "Overnight deploys")"
+check_eq "and hands the morning no row, saying nothing needs a look (#4920)" "|1" "$(deploy_needs g85)|$(printf '%s\n' "$r" | grep -c '^Nothing needs a look\.$')"
 
-# A record that cannot be read is said, loudly, in the same place: never an empty night (L10).
+# A record that cannot be read is said, loudly, in the same place, and put to Dan: never an empty night (L10).
 deploy_night g83; deploy_let g83 5 60; printf 'not a record' > "$WORK/g83/.claude/state/sleep/deploys/g83/acme@widget@6.entry.json"
 r="$(deploy_render g83 --final)"
-check_eq "a record of the night's deploys that cannot be read is said where the deploys would be (#4920)" \
-  "The record of tonight's deploys could not be read (acme@widget@6.entry.json is not JSON), so which merges deployed overnight and how each ended is not known." "$(section_rows "$r" "Overnight deploys")"
+DN_UNREAD="The record of tonight's deploys could not be read (acme@widget@6.entry.json is not JSON), so which merges deployed overnight and how each ended is not known."
+check_eq "a record of the night's deploys that cannot be read is said where the deploys would be (#4920)" "$DN_UNREAD" "$(section_rows "$r" "Overnight deploys")"
+check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_UNREAD" "$(deploy_needs g83)"
 
 # Nor is a reading that could not be run: node missing or too old to run the mod's files.
 mkdir -p "$WORK/no-node"; printf '#!/bin/bash\necho "TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts" >&2\nexit 1\n' > "$WORK/no-node/node"; chmod +x "$WORK/no-node/node"
 r="$(PATH="$WORK/no-node:$PATH" deploy_render g81 --final)"
-check_eq "a reading of the night's deploys that could not be run is said, with why (#4920)" \
-  "The record of tonight's deploys could not be read (node exited 1: TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts), so which merges deployed overnight and how each ended is not known." "$(section_rows "$r" "Overnight deploys")"
+DN_NORUN="The record of tonight's deploys could not be read (node exited 1: TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts), so which merges deployed overnight and how each ended is not known."
+check_eq "a reading of the night's deploys that could not be run is said, with why (#4920)" "$DN_NORUN" "$(section_rows "$r" "Overnight deploys")"
+check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_NORUN" "$(deploy_needs g81)"
 
 # ---- where the writes landed ----
 # The stamp is proved present in what this suite wrote before its absence from the real Downloads is

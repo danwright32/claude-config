@@ -4,7 +4,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { repoQuestion } from '../hooks/mergedeploy.ts'
 import { adminEndpoints } from '../hooks/adminmerge.ts'
-import { fileOf } from '../hooks/deploynight.ts'
+import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
 import { gateArgv } from '../hooks/requiredlabel.ts'
 import { GATE_LABEL_FIXTURES } from './gate-label-fixtures.ts'
 import { answerKey, GO_TO_SLEEP, goalQuestion, goalUnreadQuestion, NO_GOAL, SKIP_QUESTION } from '../hooks/bedtime.ts'
@@ -4874,10 +4874,12 @@ test('an admin merge overnight is refused in a repository whose entry does not o
 // #4920: where a merge deploys and its entry says deployingMerge, each merge let through overnight is
 // written to the night's record first, and a deploy GitHub shows failed or unconfirmed stops the next.
 const DEPLOYS = `${SLEEP}/deploys/g0`
-const DEPLOY_NIGHT = { mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned' }], closed: [] }
-const HELPER_MERGE = (pr: number) => `bash ~/.claude/hooks/lib/merge-when-ready.sh ${pr} --squash`
-const deployFile = (pr: number, kind: 'entry' | 'failed' | 'held' = 'entry') => `${DEPLOYS}/${fileOf('o/r', pr, kind)}`
-const earlierEntry = (pr: number) => ({ [deployFile(pr)]: JSON.stringify({ v: 1, repo: 'o/r', pr, at: T0 - MIN, session: 's7' }) })
+const DEPLOY_CHECK = 'Deploy app'
+const DEPLOY_NIGHT = { mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: [DEPLOY_CHECK] }], closed: [] }
+const HELPER_MERGE = (pr: number) => `bash ~/.claude/hooks/lib/merge-when-ready.sh ${pr} --repo o/r --squash`
+const deployFile = (pr: number, kind: 'entry' | 'failed' | 'ended' | 'held' | 'past' = 'entry', past?: number) => `${DEPLOYS}/${fileOf('o/r', pr, kind, past)}`
+const deployFiles = (w: { files: Record<string, unknown> }) => Object.keys(w.files).filter(f => f.startsWith(`${DEPLOYS}/`)).sort()
+const earlierEntry = (pr: number) => ({ [deployFile(pr)]: JSON.stringify({ v: 1, repo: 'o/r', pr, at: T0 - MIN, session: 's7', checks: [DEPLOY_CHECK] }) })
 const openPull = (pr: number, body = ''): Record<string, string> => ({
   [`gh api repos/o/r/pulls/${pr}`]: JSON.stringify({ state: 'open', draft: false, merged: false, body, head: { sha: ADMIN_SHA }, base: { ref: 'main' } }),
 })
@@ -4885,37 +4887,77 @@ const MERGE_SHA = 'c'.repeat(40)
 // What GitHub holds for pull request 5, merged earlier tonight: its deploy check, finished or still running.
 const earlierDeploy = (conclusion: string | null): Record<string, string> => ({
   'gh api repos/o/r/pulls/5': JSON.stringify({ state: 'closed', merged: true, merge_commit_sha: MERGE_SHA, body: '' }),
-  [`gh api repos/o/r/commits/${MERGE_SHA}/check-runs?per_page=100`]: JSON.stringify({ total_count: 1, check_runs: [{ name: 'deploy', status: conclusion ? 'completed' : 'in_progress', conclusion }] }),
-  [`gh api repos/o/r/commits/${MERGE_SHA}/status?per_page=100`]: JSON.stringify({ state: 'pending', total_count: 0, statuses: [] }),
+  [`gh api ${checkEndpoint('o/r', MERGE_SHA, DEPLOY_CHECK)}`]: JSON.stringify({ total_count: 1, check_runs: [{ id: 1, name: DEPLOY_CHECK, status: conclusion ? 'completed' : 'in_progress', conclusion }] }),
 })
 const FAILED_SAID =
-  'the deploy of PR #5, merged there earlier tonight, failed (its check deploy is failure on its merge commit cccccccccccc), so nothing more merges in o/r tonight except a pull request that reverts #5 or fixes it. A pull request that reverts #5 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#5", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #5". Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work.'
+  'the deploy of PR #5, merged there earlier tonight, failed (its check Deploy app is failure on its merge commit cccccccccccc), so nothing more merges in o/r tonight except a pull request that reverts #5 or fixes it. A pull request that reverts #5 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#5", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #5". Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work.'
+const ON_ITS_WAY = (pr: number, earlier: number) =>
+  new RegExp(`^Blocked overnight: this would merge PR #${pr} in o/r, and PR #${earlier} was let through there moments ago, at .+ ET on .+, and GitHub does not show it merged yet, so its deploy cannot be read\\. This refusal is not final: send the same command again in a few minutes\\.$`)
 
-test('asleep, a merge that deploys is written to the record of tonight\'s deploys before it runs, in both pinned forms (#4920)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...night(DEPLOY_NIGHT), night: { ...adminGithub('success'), ...openPull(7), ...openPull(8) } })
+test('asleep, a merge that deploys is written to the record of tonight\'s deploys before it runs, in both pinned forms, the helper naming its repository or not (#4920)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(DEPLOY_NIGHT), night: { ...adminGithub('success'), ...openPull(7), ...openPull(8), ...openPull(9) } })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
-  expect(JSON.parse(w.files[deployFile(7)] as string)).toMatchObject({ v: 1, repo: 'o/r', pr: 7, session: 's1' })
+  expect(JSON.parse(w.files[deployFile(7)] as string)).toMatchObject({ v: 1, repo: 'o/r', pr: 7, session: 's1', checks: [DEPLOY_CHECK] })
+  await clock.advance(5 * MIN)
   expect(await call($ as never, bash(HELPER_MERGE(8), 'c2'))).toBe('ran')
-  expect(JSON.parse(w.files[deployFile(8)] as string)).toMatchObject({ v: 1, repo: 'o/r', pr: 8, session: 's1' })
+  expect(JSON.parse(w.files[deployFile(8)] as string)).toMatchObject({ v: 1, repo: 'o/r', pr: 8, session: 's1', checks: [DEPLOY_CHECK] })
+  await clock.advance(5 * MIN)
+  expect(await call($ as never, bash('bash ~/.claude/hooks/lib/merge-when-ready.sh 9 --squash', 'c3'))).toBe('ran')
   // Nothing half written is left beside them.
-  expect(Object.keys(w.files).filter(f => f.startsWith(`${DEPLOYS}/`)).sort()).toEqual([deployFile(7), deployFile(8)])
+  expect(deployFiles(w)).toEqual([deployFile(7), deployFile(8), deployFile(9)])
 })
 
-test('asleep, a failed overnight deploy refuses the next merge in that repository in both forms, and lets through the pull request that names it as the failure it fixes (#4920)', withDeps, async ($, on) => {
+test('asleep, a merge sent moments after another pull request was let through there, which GitHub does not show merged yet, is refused until it is, in either form (#4920)', withDeps, async ($, on) => {
+  const github: Record<string, string> = { ...adminGithub('success'), ...openPull(7), ...openPull(8) }
+  const { w, clock } = world(on, { ...night(DEPLOY_NIGHT), night: github })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
+  expect(await call($ as never, bash(HELPER_MERGE(8), 'c2'))).toMatch(ON_ITS_WAY(8, 7))
+  expect(await call($ as never, bash(`gh pr merge 8 --admin --squash --match-head-commit ${ADMIN_SHA}`, 'c3'))).toMatch(ON_ITS_WAY(8, 7))
+  expect(deployFiles(w)).toEqual([deployFile(7)])
+  // The same pull request asked about again is never held by its own entry.
+  expect(await call($ as never, bash(ADMIN_MERGE_CMD, 'c4'))).toBe('ran')
+  Object.assign(github, { 'gh api repos/o/r/pulls/7': JSON.stringify({ state: 'closed', merged: true, merge_commit_sha: MERGE_SHA, body: '' }), [`gh api ${checkEndpoint('o/r', MERGE_SHA, DEPLOY_CHECK)}`]: JSON.stringify({ total_count: 1, check_runs: [{ id: 1, name: DEPLOY_CHECK, status: 'completed', conclusion: 'success' }] }) })
+  expect(await call($ as never, bash(HELPER_MERGE(8), 'c5'))).toBe('ran')
+  expect(deployFiles(w)).toEqual([deployFile(7, 'ended'), deployFile(7), deployFile(8)].sort())
+})
+
+test('asleep, a call that makes more than one merge in a repository where a merge deploys is refused, saying to send one merge a call, and nothing is recorded (#4920)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(DEPLOY_NIGHT), night: { ...adminGithub('success'), ...openPull(7), ...openPull(8) } })
+  await start($ as never, clock)
+  const said =
+    'Blocked overnight: this would make 2 merges in o/r, and a merge in o/r deploys, and how each deploy there ended is read before the next merge is let through, which one call making 2 merges leaves no room for. Send one merge a call, each on its own: this refusal is not final for any of them.'
+  expect(await call($ as never, bash(`${ADMIN_MERGE_CMD} && gh pr merge 8 --admin --squash --match-head-commit ${ADMIN_SHA}`))).toBe(said)
+  expect(await call($ as never, bash(`${HELPER_MERGE(7)} && ${HELPER_MERGE(8)}`, 'c2'))).toBe(said)
+  expect(deployFiles(w)).toEqual([])
+  expect(await call($ as never, bash(ADMIN_MERGE_CMD, 'c3'))).toBe('ran')
+})
+
+test('asleep, a merge asked about again leaves the first record of it standing, whoever asked first (#4920)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { ...night(DEPLOY_NIGHT).files, ...earlierEntry(7) }, night: { ...adminGithub('success'), ...openPull(7) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
+  expect(JSON.parse(w.files[deployFile(7)] as string)).toMatchObject({ pr: 7, at: T0 - MIN, session: 's7' })
+  expect(deployFiles(w)).toEqual([deployFile(7)])
+})
+
+test('asleep, a failed overnight deploy refuses the next merge in that repository in both forms, and lets through the pull request that names it as the failure it fixes, recording which deploy it was let past (#4920)', withDeps, async ($, on) => {
   const github = { ...adminGithub('success'), ...openPull(7), ...openPull(8), ...openPull(9, 'The guard was missing.\n\nFixes the overnight deploy of #5\n'), ...earlierDeploy('failure') }
   const { w, clock } = world(on, { files: { ...night(DEPLOY_NIGHT).files, ...earlierEntry(5) }, night: github })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe(`Blocked overnight: this would merge PR #7 in o/r, and ${FAILED_SAID}`)
   expect(deployFile(7) in w.files).toBe(false)
-  expect(JSON.parse(w.files[deployFile(5, 'failed')] as string)).toMatchObject({ repo: 'o/r', pr: 5, why: 'its check deploy is failure on its merge commit cccccccccccc' })
+  expect(JSON.parse(w.files[deployFile(5, 'failed')] as string)).toMatchObject({ repo: 'o/r', pr: 5, why: 'its check Deploy app is failure on its merge commit cccccccccccc' })
   expect(JSON.parse(w.files[deployFile(7, 'held')] as string)).toMatchObject({ repo: 'o/r', pr: 7, session: 's1', past: 5 })
   // The failed check passing on a second run lifts nothing: the failure is in the night's record.
   Object.assign(github, earlierDeploy('success'))
   expect(await call($ as never, bash(HELPER_MERGE(8), 'c2'))).toBe(`Blocked overnight: this would merge PR #8 in o/r, and ${FAILED_SAID}`)
+  expect(JSON.parse(w.files[deployFile(8, 'held')] as string)).toMatchObject({ repo: 'o/r', pr: 8, session: 's1', past: 5 })
   expect(w.runs.filter(r => r.join(' ') === 'gh api repos/o/r/pulls/5').length).toBe(1)
   expect(await call($ as never, bash(HELPER_MERGE(9), 'c3'))).toBe('ran')
   expect(JSON.parse(w.files[deployFile(9)] as string)).toMatchObject({ repo: 'o/r', pr: 9 })
+  expect(JSON.parse(w.files[deployFile(9, 'past', 5)] as string)).toMatchObject({ repo: 'o/r', pr: 9, session: 's1', past: 5, how: 'fix' })
 })
 
 test('asleep, a deploy still unconfirmed refuses the next merge in words that say the same command may be sent again, and it runs once the deploy is live (#4920)', withDeps, async ($, on) => {
@@ -4923,12 +4965,28 @@ test('asleep, a deploy still unconfirmed refuses the next merge in words that sa
   const { w, clock } = world(on, { files: { ...night(DEPLOY_NIGHT).files, ...earlierEntry(5) }, night: github })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe(
-    'Blocked overnight: this would merge PR #7 in o/r, and the deploy of PR #5, merged there earlier tonight, is still unconfirmed (its check deploy is in_progress on its merge commit cccccccccccc). This refusal is not final: send the same command again once that deploy has finished. A pull request that reverts #5 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#5", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #5".',
+    'Blocked overnight: this would merge PR #7 in o/r, and the deploy of PR #5, merged there earlier tonight, is still unconfirmed (its check Deploy app is in_progress on its merge commit cccccccccccc). This refusal is not final: send the same command again once that deploy has finished. A pull request that reverts #5 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#5", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #5".',
   )
-  expect(Object.keys(w.files).filter(f => f.startsWith(`${DEPLOYS}/`))).toEqual([deployFile(5)])
+  expect(deployFiles(w)).toEqual([deployFile(5)])
   Object.assign(github, earlierDeploy('success'))
   expect(await call($ as never, bash(ADMIN_MERGE_CMD, 'c2'))).toBe('ran')
   expect(deployFile(7) in w.files).toBe(true)
+  // A deploy read as live is kept as that, so GitHub is not asked about it at the next merge.
+  expect(JSON.parse(w.files[deployFile(5, 'ended')] as string)).toMatchObject({ repo: 'o/r', pr: 5, how: 'live' })
+})
+
+test('asleep, a sleep record whose entry says deployingMerge and lists no deploy checks opens no merge that deploys (#4920)', withDeps, async ($, on) => {
+  const stored = { mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned' }], closed: [] }
+  const { w, clock } = world(on, { ...night(stored), night: { ...adminGithub('success'), ...openPull(7) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(HELPER_MERGE(7)))).toMatch(asRegExp('a merge in o/r deploys, so it is never merged overnight'))
+  expect(deployFiles(w)).toEqual([])
+})
+
+test('/sleep says so when an entry in the lists file says deployingMerge and lists no deploy checks, and every repository waits (#4920)', withDeps, async ($, on) => {
+  const { clock } = world(on, { files: { [LISTS_PATH]: JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned' }], mayDeploy: [] }) }, githubRepos: { default: ['o/r'] } })
+  await start($ as never, clock)
+  expect((await command($ as never, 'sleep')).text).toMatch(asRegExp('every repository tonight: mods/sleep-repos.local.json gives o/r a deployingMerge and no deployChecks: list the names of the checks that are its deploy'))
 })
 
 test('asleep, a repository whose entry does not say deployingMerge is judged as before: the record of tonight\'s deploys is neither read nor written (#4920)', withDeps, async ($, on) => {

@@ -52,7 +52,7 @@ export const PULL = /\/pull\/([1-9]\d{0,9})\/?$/
 // The flags an admin merge may carry: the merge itself, its pin, its message, and the repository.
 const ALLOWED = new Set(['--admin', '-s', '--squash', '--match-head-commit', '-t', '--subject', '-b', '--body', '-F', '--body-file', '-R', '--repo'])
 // A check that did not fail: green for a check nothing requires. A required one must be a success.
-export const NOT_FAILED = new Set(['success', 'neutral', 'skipped'])
+const NOT_FAILED = new Set(['success', 'neutral', 'skipped'])
 
 type Pinned = { pr: number; sha: string; link?: string }
 
@@ -80,12 +80,16 @@ export const pinnedOf = (g: ModKitGh): { pr: number; sha: string } | { refuse: s
 /** What GitHub is asked, in order: the PR, its base branch's rules and protection, the commit's checks and statuses. */
 export const adminEndpoints = (repo: string, pr: number, sha: string, base: string): string[] => {
   const b = encodeURIComponent(base)
-  return [prEndpoint(repo, pr), `repos/${repo}/rules/branches/${b}?per_page=100`, `repos/${repo}/branches/${b}`, ...commitEndpoints(repo, sha)]
+  return [
+    prEndpoint(repo, pr),
+    `repos/${repo}/rules/branches/${b}?per_page=100`,
+    `repos/${repo}/branches/${b}`,
+    `repos/${repo}/commits/${sha}/check-runs?per_page=100`,
+    `repos/${repo}/commits/${sha}/status?per_page=100`,
+  ]
 }
 /** Where GitHub is asked about one PR. */
 export const prEndpoint = (repo: string, pr: number): string => `repos/${repo}/pulls/${pr}`
-/** Where GitHub is asked what reported on one commit: its check runs, then its statuses. */
-export const commitEndpoints = (repo: string, sha: string): [string, string] => [`repos/${repo}/commits/${sha}/check-runs?per_page=100`, `repos/${repo}/commits/${sha}/status?per_page=100`]
 
 export const record = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every(s => typeof s === 'string') ? (v as string[]) : null)
@@ -133,36 +137,31 @@ const protectionChecks = (json: unknown): string[] | null => {
   return out
 }
 
-/**
- * One report on the commit: its name, the state it is in ('success' when it passed), and whether it
- * has finished, which a state alone does not say for one this reader has no name for.
- */
-export type Report = { name: string; state: string; done: boolean }
+// One report on the commit: its name, and the state it is in, 'success' when it passed.
+type Report = { name: string; state: string }
 
-/** A commit's check runs as reports, `short` when GitHub listed fewer than it counted, null when unreadable. */
-export const runReports = (json: unknown): Report[] | { short: true } | null => {
+const runReports = (json: unknown): Report[] | { short: true } | null => {
   const o = record(json)
   if (!o || typeof o.total_count !== 'number' || !Array.isArray(o.check_runs)) return null
   const out: Report[] = []
   for (const run of o.check_runs) {
     const r = record(run)
     if (!r || typeof r.name !== 'string' || typeof r.status !== 'string') return null
-    if (r.status !== 'completed') out.push({ name: r.name, state: r.status, done: false })
-    else if (typeof r.conclusion === 'string') out.push({ name: r.name, state: r.conclusion, done: true })
+    if (r.status !== 'completed') out.push({ name: r.name, state: r.status })
+    else if (typeof r.conclusion === 'string') out.push({ name: r.name, state: r.conclusion })
     else return null
   }
   return o.total_count > out.length ? { short: true } : out
 }
 
-/** A commit's statuses as reports, read as its check runs are. */
-export const statusReports = (json: unknown): Report[] | { short: true } | null => {
+const statusReports = (json: unknown): Report[] | { short: true } | null => {
   const o = record(json)
   if (!o || typeof o.total_count !== 'number' || !Array.isArray(o.statuses)) return null
   const out: Report[] = []
   for (const s of o.statuses) {
     const r = record(s)
     if (!r || typeof r.context !== 'string' || typeof r.state !== 'string') return null
-    out.push({ name: r.context, state: r.state, done: r.state !== 'pending' })
+    out.push({ name: r.context, state: r.state })
   }
   return o.total_count > out.length ? { short: true } : out
 }
