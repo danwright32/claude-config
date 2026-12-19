@@ -772,7 +772,9 @@ nomerge "find . -name '*.sh' -exec sh -c 'wc -l \"\$1\"' _ {} \\;" "a find that 
 nomerge 'ls | xargs rm -f' "an xargs that runs no shell"
 nomerge "ls | xargs sh -c 'echo \"\$0\"'" "an xargs that hands a shell a string that can be read"
 nomerge 'echo hi | bash -c cat' "a pipe into a shell handed a string"
-nomerge 'ssh host bash < ./ship.sh' "a shell on another machine, which is no shell this command runs,"
+# ssh is a program no gate reads, and the shell it is handed runs the file's merge on the other
+# machine: refused by name (claude-config#5432).
+merges 'ssh host bash < ./ship.sh' "handed to ssh" "a shell on another machine, handed a script that merges on its input"
 nomerge 'cat ./ship.sh | grep bash' "a pipe into a command that only names a shell"
 
 # Scripts are read five deep. A script file run beneath that is not read, so the command is

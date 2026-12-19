@@ -1444,11 +1444,79 @@ mt__crude_set() {  # $1 = one piece of the command
 # (mt_segment_runs_wrapper), so the same two words behind an option of the runner's, or behind
 # any other program, are refused.
 #
-# This reads a program's words wherever they stand, so a command that only prints them, bare
-# (`echo gh pr merge 7`), is refused with the rest: one quoted word (`echo "gh pr merge 7"`,
-# `grep -c "gh pr merge" notes.txt`) holds no word that is gh. A merge tool's file named as a
-# word is not read: `cat <the tool>` reads the same.
+# This reads a program's words wherever they stand, so a program that only prints them, bare
+# (`say gh pr merge 7`), is refused with the rest: one quoted word (`say "gh pr merge 7"`) holds
+# no word that is gh. A merge tool's file named as a word is not read: `cat <the tool>` reads
+# the same.
+#
+# The programs below run none of the words they are handed, so their words stay what they were
+# before this rule, no command (`echo gh pr merge 7`, `grep -c merge notes.txt`). The list is of
+# what is known to run nothing, never of what runs something: a program missing from it is
+# refused, and a function or an alias of the same name in the command takes the name off it.
+MT_RUNS_NO_WORD=" echo printf true : test [ ls cat head tail grep wc "
 MT__HANDED=(); MT__HANDED_NAME=""; MT__HANDED_Q=""; MT__HANDED_BY=""; MT__HANDED_IN=0
+
+# Is the program at one record of the reading held one of MT_RUNS_NO_WORD? By its bare name, or
+# as a variable the command sets once, plainly, to such a name (`X=echo; $X git push`). Not
+# where the command defines a function or an alias of that name, or writes the name with a
+# folder in front, which is whatever file is there.
+mt__handed_inert() {  # $1 = the program as written
+  local name="$1" var j end line n=0 value=""
+  case "$name" in
+    '$'[A-Za-z_]*|'${'[A-Za-z_]*'}')
+      var="${name#\$}"; var="${var#\{}"; var="${var%\}}"
+      case "$var" in *[!A-Za-z0-9_]*) return 1 ;; esac
+      j="${PS__M_FIRST[$PS__HIT]}"; end=$((j + PS__M_COUNT[PS__HIT]))
+      while [ "$j" -lt "$end" ]; do
+        if [ -z "${PS__R_CMD[$j]}" ]; then
+          while IFS= read -r line; do
+            case "$line" in "$var="*) n=$((n + 1)); value="${line#*=}" ;; esac
+          done <<< "${PS__R_ASSIGNS[$j]}"
+        else
+          case $'\x1f'"${PS__R_WORDS[$j]}"$'\x1f' in
+            *$'\x1f'"$var"$'\x1f'*|*$'\x1f'"$var="*|*$'\x1f'"$var+="*) return 1 ;;
+          esac
+          case $'\n'"${PS__R_ASSIGNS[$j]}" in *$'\n'"$var="*|*$'\n'"$var+="*) return 1 ;; esac
+        fi
+        j=$((j + 1))
+      done
+      [ "$n" = 1 ] || return 1
+      name="$value" ;;
+  esac
+  case "$name" in ''|*[[:space:]]*) return 1 ;; esac
+  case "$MT_RUNS_NO_WORD" in *" $name "*) ;; *) return 1 ;; esac
+  j="${PS__M_FIRST[$PS__HIT]}"; end=$((j + PS__M_COUNT[PS__HIT]))
+  while [ "$j" -lt "$end" ]; do
+    case $'\x1d'"${PS__R_MOVE[$j]-}"$'\x1d' in *$'\x1d'"F:$name"$'\x1d'*) return 1 ;; esac
+    case "${PS__R_CMD[$j]}" in alias|alias[[:space:]]*) return 1 ;; esac
+    j=$((j + 1))
+  done
+  return 0
+}
+
+# Does one record start inside the count of a runner whose count's end the reader could not
+# tell (`repeat $[ 1 + "2 -2" ] gh pr merge 7`)? The reader then gives the runner's record and
+# one record from each later word on, and the ones that start before the count closes are no
+# command: the shell works the count out. Such a record is the tail of the runner's record,
+# through records that are tails too, and holds every closing word of the count that the
+# runner's record holds, so a record that starts behind the first of them is not passed over.
+mt__handed_in_count() {  # $1 = a record of the reading held
+  local j first mine="${PS__R_TEXT[$1]}" w=-1 a=0 b=0 x
+  mine="${mine#"${mine%%[![:space:]]*}"}"
+  [ -n "$mine" ] || return 1
+  first="${PS__M_FIRST[$PS__HIT]}"; j=$(($1 - 1))
+  while [ "$j" -ge "$first" ]; do
+    case "${PS__R_TEXT[$j]}" in *"$mine") ;; *) return 1 ;; esac
+    if [ -n "${PS__R_WRAP[$j]}" ]; then w="$j"; break; fi
+    j=$((j - 1))
+  done
+  [ "$w" -ge 0 ] || return 1
+  ps__words_at "$w"
+  for x in ${PS__W[@]+"${PS__W[@]}"}; do case "$x" in ']'|'))') a=$((a + 1)) ;; esac; done
+  ps__words_at "$1"
+  for x in ${PS__W[@]+"${PS__W[@]}"}; do case "$x" in ']'|'))') b=$((b + 1)) ;; esac; done
+  [ "$a" -gt 0 ] && [ "$a" = "$b" ]
+}
 
 # One word written so that a shell reads it back as that word. A word that holds a $ or a
 # backquote keeps it live inside double quotes, so the readings that fill a variable in still
@@ -1472,7 +1540,9 @@ mt__handed_quote() {  # $1 = a word
 # on), push (from a git on), script, or any for both, and each also gets the words from a shell,
 # another interpreter, eval or source on, which is all that script gets.
 #
-# Three things are no program handed words. A record that only sets names (`out=$(run "$x")`)
+# Six things are no program handed words. A program of MT_RUNS_NO_WORD. A group in parentheses
+# behind a modifier (`noglob ( gh pr merge 7 )`), which no shell runs. A record that starts
+# inside a runner's count (mt__handed_in_count). A record that only sets names (`out=$(run "$x")`)
 # runs nothing of its own, and what stands in its substitution has records of its own. The same
 # holds for the words of a substitution inside a command, which are passed over to where it
 # closes. And for, select, case, [[ and (( are the shell's own words for a list, a choice and a
@@ -1487,6 +1557,8 @@ mt__handed_at() {  # $1 = a record of the reading held, $2 = merge | push | scri
   [ "$((at + 1))" -lt "$n" ] || return 1
   MT__HANDED_NAME="${PS__W[$at]}"
   case "$MT__HANDED_NAME" in for|select|case|'[['|'((') return 1 ;; esac
+  case "${PS__R_CMD[$1]}" in '('*) return 1 ;; esac
+  ! mt__handed_inert "$MT__HANDED_NAME" || return 1
   [ "${MT__HANDED_NAME##*/}" != su ] || su=1
   k=$((at + 1))
   while [ "$k" -lt "$n" ]; do
@@ -1525,7 +1597,9 @@ mt__handed_at() {  # $1 = a record of the reading held, $2 = merge | push | scri
     MT__HANDED[${#MT__HANDED[@]}]="$2"$'\x1f'"$text"
     k=$((k + 1))
   done
-  [ "${#MT__HANDED[@]}" -gt 0 ]
+  [ "${#MT__HANDED[@]}" -gt 0 ] || return 1
+  if mt__handed_in_count "$1"; then MT__HANDED=(); return 1; fi
+  return 0
 }
 
 # The functions the reading held defines, into MT__FN_DEFS, and those of them that run the words

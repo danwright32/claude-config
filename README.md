@@ -4912,9 +4912,13 @@ on) stand behind a program the reader has no reading for (`op run --`, `arch -ar
 read as a command of their own, and one that merges, or that pushes at all, is refused in a
 sentence that names the program. The same holds for the string `su -c` runs, for `run merge`
 behind a package runner's own options, and, in a command as typed, for the word push handed to a
-function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). No
-program is known to only print its words, so `echo gh pr merge 7` written bare is refused with
-the rest, while one quoted word (`echo "gh pr merge 7"`) holds no word that is gh. In a script
+function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
+short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
+`printf`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose words stay
+what they were before, no command: `echo gh pr merge 7` is no merge. It is a list of what runs
+nothing, so a program missing from it is refused, never let through, and a function or an alias
+of the same name in the command takes the name off it. A merge behind a runner whose count the
+reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
 file the words handed to a function the script itself defines are left unread, as they were:
 this repository's suites hand such words to their own helpers and are run by path. A function's
 name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body.

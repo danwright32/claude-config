@@ -217,23 +217,40 @@ named_script "arch -arm64 git push origin HEAD:main" "arch" "a push behind arch"
 named "op run -- git push origin feature" "op" "a push of the branch itself behind op run"
 named "g() { git \"\$@\"; }; g push origin feature" "g" "a push of the branch itself handed to a function"
 
-echo "merge-handed: a merge's words that are only printed, bare, are refused with the rest (#5432)"
+echo "merge-handed: the programs known to run none of their words (#5432)"
 
-# Nothing says a program does not run the words it is handed, so none is listed as one that
-# only prints them. One quoted word holds no word that is gh (the controls below).
-named "echo $MERGE 7" "echo" "a merge's words handed to echo, bare"
+# MT_RUNS_NO_WORD: their words are what they were before the rule, no command.
+for prog in echo printf true : test '[' ls cat head tail grep wc; do
+  still "$prog $MERGE 7" "a merge's bare words handed to $prog"
+done
+still "echo git push origin HEAD:main" "a push's bare words handed to echo"
+still "env GH_TOKEN=abc echo $MERGE 7" "a merge's bare words handed to echo behind env"
+still "X=echo; \$X git push origin HEAD:main" "a push's bare words handed to a variable set once to echo"
+still "cat ship.sh | grep bash" "a pipe into grep that only names a shell"
+still_script "echo $MERGE 7" "a merge's bare words handed to echo"
+# A name the command gives a function or an alias, or sets twice, is off the list, and so is
+# every program not on it: nothing says such a program only prints its words.
+named "echo() { \"\$@\"; }; echo $MERGE 7" "echo" "a merge handed to a function named echo"
+named "function echo { \"\$@\"; }; echo git push origin HEAD:main" "echo" "a push handed to a function named echo"
+named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside an alias"
+named "X=echo; X=arch; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set twice"
+named "say $MERGE 7" "say" "a merge's bare words handed to a program not on the list"
 named "say() { printf '%s\\n' \"\$*\"; }; say $MERGE 7" "say" "a merge's words handed to a function that prints them, bare"
+named "print -r -- $MERGE 7" "print" "a merge's bare words handed to print, which is not on the list"
 
-echo "merge-handed: words handed to a script's own function are left unread (#5432)"
+echo "merge-handed: a runner's count whose end cannot be told (#5432)"
 
-# The part of claude-config#5432 not built: in a script file, the words handed to a function the
-# script itself defines read as they did before, because this repository's suites hand such
-# words to their own helpers and run by path. Each row is flipped when that is decided.
-still_script "g() { \"\$@\"; }"$'\n'"g $MERGE 7 --squash" "left unread: a merge handed to a script's own function"
-still_script "g() { ( cd \"\$1\" && shift && \"\$@\" ); }"$'\n'"g . $MERGE 7" "left unread: the same, the braces opening on a subshell"
-still_script "g() { git -C \"\$1\" \"\$@\"; }"$'\n'"g . push origin HEAD:main" "left unread: push handed to a script's own function"
-still_script "G() { git -C \"\$R\" \"\$@\"; }"$'\n'"G push -q origin main" "left unread: a suite's helper that pushes between its own repositories"
-still_script "eq() { [ \"\$1\" = \"\$2\" ]; }"$'\n'"eq $MERGE 7 \"\$out\"" "left unread: a suite's own eq handed a merge's words to compare"
+# The reader gives a record from each word of such a count on. The ones that start inside the
+# count are no command, so the merge behind it is judged as the same merge typed bare is.
+judged "repeat \$[ 1 + \"2 -2\" ] $MERGE 7 --squash" "a merge behind repeat with a quoted count"
+judged "timeout \$[ 60 + \"2 -2\" ] $MERGE 7 --squash" "a merge behind timeout with a quoted count"
+if mt_api_merge_untold "repeat \$[ 1 + \"2 -2\" ] $MERGE 7 --squash"; then fail "a merge behind repeat with a quoted count was refused as one nothing can name: $MT_API_WHY"; else pass; fi
+if mt_api_merge_untold "timeout \$[ 60 + \"2 -2\" ] $MERGE 7 --squash"; then fail "a merge behind timeout with a quoted count was refused as one nothing can name: $MT_API_WHY"; else pass; fi
+still "repeat \$[ 1 + \"2 -2\" ] git push origin feature -o \"a b\"" "a branch pushed to its own name behind a quoted count"
+still "noglob ( $MERGE 7 )" "a group in parentheses behind a modifier, which no shell runs"
+# A program behind the count is still a program no gate reads.
+named "repeat \$[ \"1\" ] pnpm -C $DEEP exec $MERGE 7" "pnpm" "a merge behind a quoted count and pnpm exec"
+named "repeat \$[ \"1\" ] arch -arm64 ] $MERGE 7" "arch" "a merge behind a quoted count and a program handed a closing bracket"
 
 echo "merge-handed: a function named as the shell names one (#5432)"
 
