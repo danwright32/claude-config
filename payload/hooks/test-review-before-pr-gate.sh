@@ -805,7 +805,8 @@ check_eq "#5410 one reviewer in all" "1" "$(calls)"
 check "#5410 and the head's review finished as a review, after the take back" "status=ok" "$(cat "$DATA_FINAL" 2>/dev/null)"
 
 # The guard's perl failing at the start's write of the reviewer's marker never ends in a record the
-# pull request gate lets through (the decision of 2026-12-18: fail closed). The stand in answers only
+# pull request gate lets through: a gate must never loosen on its own, so a failure of the guard
+# holds the pull request. The stand in answers only
 # the guard's own perl and runs the real one for every other.
 PERLBIN="$WORKDIR/perlbin"; mkdir -p "$PERLBIN"
 export ORDER_PERL_FAIL="$WORKDIR/order-perl-fail"
