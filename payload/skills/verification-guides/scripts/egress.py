@@ -1508,6 +1508,10 @@ class Processes:
     def __init__(self, table, clock=time.time):
         self.table, self.clock = table, clock
         self.lock = threading.Lock()
+        # Held for one whole look at the table, from listing it to recording what the list showed.
+        # A stop looks from its own thread (Kernel.look), and of two looks that crossed the older
+        # list would be recorded last and mark what started in between as gone.
+        self.looking = threading.Lock()
         self.recs = {}  # pid -> the records of the processes seen under it, newest last
         self.live = set()
         self.count = 0
@@ -1521,15 +1525,21 @@ class Processes:
 
     def poll(self, first=False):
         try:
-            now = self.table.pids()
-            with self.lock:
-                at = self.clock()
-                for pid in self.live - now:
-                    self._gone(pid, at)
-                for pid in now - self.live:
-                    self._note(pid, at, first)
+            with self.looking:
+                now = self.table.pids()
+                with self.lock:
+                    at = self.clock()
+                    for pid in self.live - now:
+                        self._gone(pid, at)
+                    for pid in now - self.live:
+                        self._note(pid, at, first)
         except Exception as e:
             self._failed(e)
+
+    def living(self):
+        """The record of every process that was there at the last look."""
+        with self.lock:
+            return [self.recs[pid][-1] for pid in sorted(self.live) if self.recs.get(pid)]
 
     def _gone(self, pid, at):
         self.live.discard(pid)
@@ -1644,6 +1654,9 @@ class Kernel:
         self.setup_pid, self.setup_over = None, None
         self.lock = threading.Lock()  # the ledger is read, and `said` written, by the reader and by the monitor
         self.harness = set()  # the pids of drive calls' harnesses, read from the ledger (see _roots)
+        # What says which process a number named, for a tie something is ended by (_kind, `sure`):
+        # when each harness wrote its pid, and the record of serve taken when serve was told.
+        self.harness_at, self.serve_rec = {}, None
         # The pids of the monitor's own short programs, each with when it said so: a canary, and a
         # drive call's test connection. Such a program is often gone before the process table is
         # looked at, so its line is known by the pid it wrote down and by when.
@@ -1673,6 +1686,10 @@ class Kernel:
                 self.table = ProcessTable()
             except OSError as e:
                 raise Unavailable("the process table could not be read: %s" % e)
+        # Before the log's settings are judged: what the run starts is watched for in the process
+        # table on a Mac whose log cannot stand in too (still_running, claude-config#5444).
+        self.procs = Processes(self.table, self.clock)
+        self.procs.poll(first=True)
         self.before = self.settings()
         why = settings_gap(self.before)
         if why:
@@ -1680,8 +1697,6 @@ class Kernel:
         # A route for IPv6 off this network stops the log standing in and nothing else: the
         # reader still reads, since what the log shows of the run is judged on every Mac.
         self.round()
-        self.procs = Processes(self.table, self.clock)
-        self.procs.poll(first=True)
         if self.procs.failure:
             raise Unavailable(self.procs.failure)
         if not self.table.unboxed(LAUNCHD):
@@ -1691,10 +1706,15 @@ class Kernel:
 
     def start(self):
         """Begin, then make connections of this reader's own until the stream shows one. Never
-        raises and never fails the monitor: what went wrong is why the log stands in for nothing."""
+        raises and never fails the monitor: what went wrong is why the log stands in for nothing.
+        The process table is looked at from here on wherever it could be read at all, whatever
+        else went wrong."""
         try:
-            self.begin()
-            self.procs.start()
+            try:
+                self.begin()
+            finally:
+                if self.procs is not None and not self.procs.failure:
+                    self.procs.start()
             self._attach()
         except Unavailable as e:
             self._fail(str(e))
@@ -1762,6 +1782,7 @@ class Kernel:
         self.serve_pid = pid
         if self.procs is not None:
             self.procs.look(pid)
+            self.serve_rec = self.procs.at(pid, self.clock())
 
     def setup(self, pid):
         """Setup's own process. The supervisor starts it as it starts a canary, so until it is told
@@ -1773,6 +1794,43 @@ class Kernel:
     def setup_end(self):
         """Setup is over, now: a line one of its processes writes after this is judged as the app's."""
         self.setup_over = self.clock()
+
+    def look(self):
+        """Look at the whole process table now, between two of the looks taken every
+        PROCESS_POLL_S. A process is tied to the run by the parent it had when it was first seen,
+        so this is asked for right before something of the run is ended: what that started since
+        the last look is recorded while its parent is still there. Never raises."""
+        if self.procs is not None:
+            self.procs.poll()
+
+    def still_running(self):
+        """The processes the run started that are there now (claude-config#5444), each as its record
+        and whose it is, `run` or `setup`: serve, setup's command, whatever either or a drive call
+        started, at any depth and in any process group or session. A stop ends these once the
+        run's process groups are dealt with. Raises Unavailable where the process table was not
+        read for the whole run: a list made from a table with a gap in it would read as complete.
+
+        Whose a process is comes from the rule a line of the log is tied by (_kind), so the same
+        processes are left out: one first seen once its parent had gone, which has launchd for its
+        parent by then (a helper whose starter exits within PROCESS_POLL_S of starting it), one
+        launchd started for the run, and one whose line of parents cannot be followed. None of
+        those is known to be the run's, so none is listed, and none is ended by anything that
+        goes by this. And here the rule is asked to be `sure`: a process is ended by this list,
+        so a number that named serve or a drive call's harness ties nothing once another process
+        has it."""
+        if self.procs is None:
+            raise Unavailable(self.failure or "the process table was not being read in this run")
+        self.procs.poll()
+        if self.procs.failure:
+            raise Unavailable(self.procs.failure)
+        self._roots()
+        found = []
+        for rec in self.procs.living():
+            if not rec["pre"]:
+                whose = self._kind(rec, 0, sure=True)[0]
+                if whose in ("run", "setup"):
+                    found.append((rec, whose))
+        return found
 
     def own(self, pid, at=None):
         """A program of the monitor's own said its pid at `at` (now, unless given)."""
@@ -1927,6 +1985,7 @@ class Kernel:
                 if not m:
                     continue
                 self.harness.add(int(m.group(2)))
+                self.harness_at.setdefault(int(m.group(2)), []).append(at)
                 if m.group(3):
                     if isinstance(ev.get("pid"), int):
                         self.said.setdefault(ev["pid"], []).append(at)
@@ -1955,11 +2014,47 @@ class Kernel:
         a new process, so one first seen later is another process with the same number."""
         return self.setup_over is None or rec["seen"] <= self.setup_over
 
-    def _kind(self, rec, hops):
+    def _is_serve(self, rec, sure):
+        """Whether a record is serve's own. By its number, which is serve's for as long as the
+        supervisor has not collected serve; `sure` takes only the record serve had when the
+        reader was told of it, since after that the number can be another process's."""
+        if rec["pre"] or rec["pid"] != self.serve_pid:
+            return False
+        return rec is self.serve_rec if sure else True
+
+    def _in_serves_group(self, rec, sure):
+        """Whether a record's process group is serve's. `sure` takes it only for a process first
+        seen while serve's own record was still there: a group seen later under the same number
+        can be one another process leads."""
+        if self.serve_pid is None or rec["group"] != self.serve_pid:
+            return False
+        if not sure:
+            return True
+        leader = self.serve_rec
+        return leader is not None and (leader["gone"] is None or rec["seen"] <= leader["gone"] + TIE_EARLY_S)
+
+    def _is_harness(self, rec, sure):
+        """Whether a record is a drive call's harness. By its number, which the harness wrote into
+        the ledger; `sure` takes it only where one of those writes was made while this record's
+        process was there, since a harness ends with its call and its number comes round again."""
+        if rec["pre"] or rec["pid"] not in self.harness:
+            return False
+        if not sure:
+            return True
+        with self.lock:
+            wrote = list(self.harness_at.get(rec["pid"], ()))
+        return any(rec["seen"] - TIE_LATE_S <= t and (rec["gone"] is None or t <= rec["gone"] + TIE_LATE_S)
+                   for t in wrote)
+
+    def _kind(self, rec, hops, sure=False):
+        """Whose the process of a record is, and why not where it cannot be told. A line of the
+        log is judged by this as it stands. With `sure`, a number that named serve or a harness
+        is taken only for the process it named then (still_running): a line wrongly tied to the
+        run makes the run read worse, and a process wrongly tied to it would be ended."""
         if rec is None:
             return None, "its process was gone before it was ever seen"
         pid = rec["pid"]
-        if not rec["pre"] and pid == self.serve_pid:
+        if self._is_serve(rec, sure):
             return "run", None
         if not rec["pre"] and pid == self.setup_pid and self._in_setups_time(rec):
             return "setup", None
@@ -1967,7 +2062,7 @@ class Kernel:
             return "own", None
         if rec["pre"]:
             return "other", None
-        if self.serve_pid is not None and rec["group"] == self.serve_pid:
+        if self._in_serves_group(rec, sure):
             return "run", None
         if self.setup_pid is not None and rec["group"] == self.setup_pid and self._in_setups_time(rec):
             return "setup", None
@@ -1980,7 +2075,7 @@ class Kernel:
         parent = self.procs.at(rec["parent"], rec["seen"])
         if parent is None:
             return None, "its parent was gone before it was ever seen"
-        if parent["pid"] in self.harness and not parent["pre"]:
+        if self._is_harness(parent, sure):
             return "run", None
         if parent["pid"] == self.me:
             return "own", None  # the monitor's canaries and its other children: serve was known above
@@ -1998,7 +2093,7 @@ class Kernel:
                 return None, ("a process in its line of parents started during the run with launchd as its parent,"
                               " as one serve had launchd start would have")
             return None, "its line of parents could not be followed to a process that was there before the run"
-        return self._kind(parent, hops + 1)
+        return self._kind(parent, hops + 1, sure)
 
     @staticmethod
     def _by_launchd(rec):
@@ -2975,6 +3070,16 @@ class Monitor:
         """Serve's own process, which leads its process group: the reader of the kernel's connection
         log ties a line to the run by it."""
         self.kernel.serve(pid)
+
+    def look(self):
+        """Look at the whole process table now, right before something of the run is ended
+        (Kernel.look). Never raises."""
+        self.kernel.look()
+
+    def still_running(self):
+        """The processes the run started that are there now, for the stop to end (Kernel.still_running).
+        Raises Unavailable where the process table was not read for the whole run."""
+        return self.kernel.still_running()
 
     def setup_started(self, pid):
         """Setup's own process, which leads its process group, and the moment it was started: the

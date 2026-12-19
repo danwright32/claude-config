@@ -141,6 +141,21 @@ or not read, and for an ordinary stop whose `ps` failed or could not be started,
 serve's group without listing it and records `egress` as `unmeasured` where the monitor would have
 said clean: nothing has checked that the app is gone or its port free, so look before the next run.
 
+A program that serve, setup or a drive call starts in a session of its own (a build daemon, a
+watcher) is in none of those process groups. The monitor ties each process to the run by the
+parent it had when it first appeared, and when the run ends the supervisor ends each one still
+running: asked to end, then killed `timeouts.stop_s` later (a cut off kills at once). The receipt
+names each one ended that way in `also_ended` (`pid`, `process`, and `whose`: `run` or `setup`) and
+each one still running after the kill in `left_running`, with `why`. `stop` exits 8 with
+`left-running` when that list is not empty: look at each process by its number before ending
+anything by hand. `left_running` is `null`, with the reason in `left_running_unread`, when the list
+could not be made, which is always so for a `recovered` run, whose monitor went with its
+supervisor, and for a run on a machine where the monitor could not start. A run with a process left running, or with
+no list, never records `egress` as `clean`. Three things are not ended, because nothing ties them
+to the run: a process whose parent had gone before the process table was next read (a helper
+started by a program that exits within a few hundredths of a second), what the project's
+`ready`, `stamp` and `stop` commands start, and what launchd starts on the run's behalf.
+
 The receipt's `egress` is the verdict of the egress monitor, [scripts/egress.py](scripts/egress.py),
 which the run's supervisor starts before serve and settles after serve's whole process group is
 gone. Serve and every drive call run under macOS's `sandbox-exec` with a profile that reports each
@@ -228,7 +243,8 @@ could reach it for the whole run and still read `clean`. What a run does with se
 - When setup's command ends, whatever is still running in its process group is killed before
   serve is started; `setup_left` in the receipt says whether anything was, and a group that
   outlives the kill makes setup one that did not run to its end. A process that got out
-  of that group keeps setup's profile, so its connections are still known as setup's. One it
+  of that group runs on beside serve and is ended when the run ends (`also_ended`, above). It
+  keeps setup's profile, so its connections are still known as setup's. One it
   makes after setup ended (`when: "after"`) is judged against `egress.allow`, as the served app
   is. One whose time could not be read (`when: "unknown"`) is judged the same way, and the run
   then never reads `clean`. The moment taken for setup's end is the `setup-ended` event in

@@ -3420,6 +3420,80 @@ class KernelTies(KernelFixture):
         self.assertIsNone(table.info(gone.pid))
         self.assertFalse(table.unboxed(gone.pid), "a pid nobody holds must never read as under no sandbox")
 
+    # What the run started that is still there, which a stop ends (claude-config#5444).
+
+    def running(self):
+        return sorted((rec["pid"], whose) for rec, whose in self.k.still_running())
+
+    def test_what_serve_left_in_a_session_of_its_own_is_listed_as_the_runs_once_what_started_it_has_gone(self):
+        self.spawn(210, SERVE)
+        self.spawn(211, 210, group=211, name="daemon")
+        self.exits(210, SERVE)
+        self.assertEqual(self.running(), [(211, "run")])
+
+    def test_what_a_drive_call_left_in_a_session_of_its_own_is_listed_as_the_runs(self):
+        self.spawn(700, 160, name="Python")  # the drive harness
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.spawn(702, 700, name="sh")  # the helper
+        self.spawn(703, 702, group=703, name="chrome-headless-")
+        self.exits(702, 700, SERVE)
+        self.assertEqual(self.running(), [(703, "run")])
+
+    def test_what_a_later_process_with_a_drive_harnesss_number_started_is_not_listed(self):
+        # A harness ends with its drive call, and its number comes round again within minutes.
+        self.spawn(700, 160, name="Python")
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.exits(700, SERVE)
+        self.now[0] += 600.0
+        self.spawn(700, 160, name="zsh")
+        self.spawn(705, 700, name="vim")
+        self.assertEqual(self.running(), [])
+
+    def test_a_later_process_with_serves_number_and_what_is_in_its_group_are_not_listed(self):
+        self.exits(SERVE)
+        self.now[0] += 600.0
+        self.spawn(SERVE, 160, group=SERVE, name="zsh")
+        self.spawn(215, SERVE, name="vim")
+        self.assertEqual(self.running(), [])
+
+    def test_serve_and_what_is_left_of_its_group_are_listed_while_they_are_still_there(self):
+        self.spawn(210, SERVE)
+        self.assertEqual(self.running(), [(SERVE, "run"), (210, "run")])
+
+    def test_nothing_of_another_program_or_of_the_monitors_own_is_listed_as_started_by_the_run(self):
+        self.spawn(300, 160, name="curl")  # started by a program that was there before the run
+        self.spawn(500, ME, name="Python")  # a canary, or the project's stop command
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_a_process_first_seen_after_what_started_it_had_gone_is_tied_to_no_run_and_is_not_listed(self):
+        self.table.procs[260] = (1, 260, "daemon")  # launchd is its parent by the first look that finds it
+        self.tick()
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_a_process_of_the_run_that_has_gone_is_not_listed(self):
+        self.spawn(211, SERVE, group=211, name="daemon")
+        self.exits(211, SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_the_whole_table_is_looked_at_before_the_list_is_made(self):
+        self.table.procs[212] = (SERVE, 212, "daemon")  # started since the last look
+        self.assertEqual(self.running(), [(SERVE, "run"), (212, "run")])
+
+    def test_a_look_at_the_whole_table_ties_what_is_there_to_its_parent_before_the_parent_goes(self):
+        self.table.procs[212] = (SERVE, 212, "daemon")  # started since the last look
+        self.m.look()
+        del self.table.procs[SERVE]
+        self.table.procs[212] = (1, 212, "daemon")
+        self.assertEqual(self.running(), [(212, "run")])
+
+    def test_a_process_table_that_cannot_be_read_gives_no_list(self):
+        self.table.pids = mock.Mock(side_effect=OSError("libproc said no"))
+        with self.assertRaises(egress.Unavailable) as said:
+            self.m.still_running()
+        self.assertIn("libproc said no", str(said.exception))
+
 
 class KernelRule(KernelFixture):
     """When a run reads clean although sandbox reports were lost (claude-config#5236)."""
@@ -3999,6 +4073,13 @@ class KernelSetup(KernelFixture):
         self.spawn(210, SERVE)
         self.assertEqual([self.tie(SERVE), self.tie(210)], ["run", "run"])
 
+    def test_what_setup_left_in_a_session_of_its_own_is_listed_as_setups_long_after_setup_has_ended(self):
+        self.spawn(182, 181, group=182, name="daemon")
+        self.end_setup()
+        self.now[0] += 600.0
+        self.assertEqual(sorted((rec["pid"], whose) for rec, whose in self.m.still_running()),
+                         [(182, "setup"), (SERVE, "run")])
+
     def connects(self, pid, port):
         return kernel_connect(pid, port, protocol="tcp", interface="en0")
 
@@ -4215,6 +4296,20 @@ class KernelStarting(unittest.TestCase):
         self.k = self.kernel(lambda port: self.fail("no connection is made once the settings are known to be short"))
         self.k.start()
         self.assertIn("net.inet.tcp.log.enable", self.k.failure)
+
+    def test_what_the_run_starts_is_still_watched_for_where_the_kernels_log_cannot_stand_in(self):
+        # Ending what a run started rests on the process table alone (claude-config#5444).
+        self.settings["net.inet.tcp.log.enable"] = 0
+        table = FakeTable(BASE)
+        self.k = self.kernel(lambda port: None, table=table)
+        self.k.start()
+        self.assertIn("net.inet.tcp.log.enable", self.k.failure)
+        self.assertTrue(self.k.procs.thread.is_alive(), "nothing is looking at the process table")
+        table.procs[SERVE] = (ME, SERVE, "sh")
+        self.k.serve(SERVE)
+        table.procs[211] = (SERVE, 211, "daemon")
+        self.assertEqual(sorted((rec["pid"], whose) for rec, whose in self.k.still_running()),
+                         [(SERVE, "run"), (211, "run")])
 
     def test_a_check_that_calls_launchd_sandboxed_cannot_be_relied_on(self):
         self.k = self.kernel(lambda port: None, table=FakeTable(BASE, free=()))
