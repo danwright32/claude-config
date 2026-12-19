@@ -179,8 +179,7 @@ ROOM_PERCENT = 5
 # main of 2026-12-11 to 18, each run's printed readings put over 1.25 of its printed cut: one run's
 # sd 0.0317, median 0.848, middles of nine 0.824 to 0.862, newest nine's middle 0.824 (1258e87feb),
 # so 0.824 plus 3.29 times 1.25 of 0.0317 over three, 0.867. Its bound on the middle run is 1.084 of
-# the cut on every runner, where 0.826 of the old limit allowed 1.27 (7763) to 1.67 (6975P-C). The
-# session chose this refit for Dan while he was away, as the issue's recommended answer. Those
+# the cut on every runner, where 0.826 of the old limit allowed 1.27 (7763) to 1.67 (6975P-C). Those
 # readings were printed to 1 ms, so refit from nine runs printed to four places (L316).
 # #4816 widened long-lines-binds' limit from 1.07 of the search to 1.22, each figure a median of
 # seven readings. Under it a run's share falls, so the line fitted under the old limit stays until
