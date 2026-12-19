@@ -6941,7 +6941,7 @@ for row:
 
 | Hook | Word | What it lifts |
 |---|---|---|
-| `block-red-merge.sh` | `ALLOW_RED_MERGE=1` | The rules about the checks: one red or unfinished, none where some were due, a workflow that skipped every job, a workflow run still to finish, a pull request it could not read. |
+| `block-red-merge.sh` | `ALLOW_RED_MERGE=1` | The check rules: one red or unfinished, none where some were due, a workflow that skipped every job, a run yet to finish, an unreadable pull request. |
 | `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
