@@ -770,6 +770,14 @@ unread_move "find $root/deep -maxdepth 0 -execdir $MERGE 7 \\;" "$root/plain" "f
 unread_move "source ./go.sh; $MERGE 7" "$root/plain" "source ./go.sh, a sourced file, $MAY_MOVE" "#5300 with no reader, a merge behind a sourced file"
 unread_move "\$P \"\$X\" && $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
   "#5300 with no reader, a merge behind a command named by a variable"
+unread_move "chdir \"\$X\" && $MERGE 7 --squash" "$root/plain" "chdir" "#5300 with no reader, a merge behind a chdir"
+unread_move "pushd \"\$X\" && $MERGE 7 --squash && popd" "$root/plain" "pushd" "#5300 with no reader, a merge between a pushd and a popd"
+unread_move "eval \"cd \$X\" && $MERGE 7 --squash" "$root/plain" "a cd written a way no gate reads" \
+  "#5300 with no reader, a merge behind an eval that holds a cd"
+unread_move "eval \"\$GO\" && $MERGE 7" "$root/plain" "eval \"\$GO\", an eval, $MAY_MOVE" "#5300 with no reader, a merge behind an eval of a variable"
+unread_move "alias \"\$A\"; go; $MERGE 7" "$root/plain" "alias \"\$A\", an alias defined here, $MAY_MOVE" \
+  "#5300 with no reader, a merge behind an alias whose definition is a variable"
+unread_move "trap \"\$T\" EXIT; $MERGE 7" "$root/plain" "trap \"\$T\" EXIT, a trap, $MAY_MOVE" "#5300 with no reader, a merge beside a trap"
 unread_move "A=1 \$P \"\$X\"; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
   "#5300 with no reader, a merge behind a command named by a variable behind an assignment"
 unread_move "A=\"x y\" \$P z; $MERGE 7" "$root/plain" "\$P, a command named by a variable, $MAY_MOVE" \
