@@ -6297,8 +6297,9 @@ sent inside the helper, where no hook sees it, so sleep mode's rule for a typed 
 --admin` would never have judged it. While this Mac is asleep the helper therefore sends it only
 in a repository where sleep mode would allow an admin merge tonight: its entry in the night's
 lists, as settled at bedtime, is merge only and either says a merge does not deploy and `adminMerge:
-green-pinned`, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it stops with exit 1, saying sleep mode does not allow a merge past
-that review in that repository tonight, in sleep mode's own words for why. It never asks when the
+green-pinned`, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it
+stops with exit 1, saying sleep mode does not allow a merge past that review in that repository
+tonight, in sleep mode's own words for why. It never asks when the
 run starts, because a run started before bedtime can still be running after it. It asks twice:
 once GitHub's answers allow the bypass, so a night that refuses stops before the checks gate is
 asked, and again as the very last thing before the merge is sent, after the checks gate, which
@@ -18721,8 +18722,9 @@ The line also says that the parts after it were not read and that nothing read t
 later pass runs that night, so it stays under Needs a look. What may merge and
 deploy overnight is per repository (#843): this Mac's own `mods/sleep-repos.local.json` (#1568)
 lists `mergeOnly` (never deploy; a merge runs only where `mergeDeploys` is false, and true or unsaid
-leaves the green PR open, but for an entry that says `deployingMerge`, below) and `mayDeploy`, and `waitOwners` names owners every repository of which
-waits (no merge, no deploy), listed or not, in any case and ahead of both lists. A `mergeOnly`
+leaves the green PR open, but for an entry that says `deployingMerge`, below) and `mayDeploy`, and
+`waitOwners` names owners every repository of which waits (no merge, no deploy), listed or not, in
+any case and ahead of both lists. A `mergeOnly`
 entry may also say `"adminMerge": "green-pinned"` (#2125; no entry says it unless Dan writes it),
 and only there is a `gh pr merge --admin` allowed overnight, judged in `hooks/adminmerge.ts`: a
 squash pinned by `--match-head-commit` to the full sha of an open, non draft PR's head, on the
@@ -18740,8 +18742,8 @@ is judged as above with no `adminMerge` needed beside it. The helper counts only
 or the file handed straight to a shell, with nothing set anywhere in the line, no word in front of
 it but rtk and no command before it but `cd`, since its own gates are what hold the merge and a
 setting can swap them. Nothing yet reads whether the deploy that merge starts succeeded, or stops
-the next merge after one that failed: that is the second half of #4920. Every other way of merging there is
-refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
+the next merge after one that failed: that is the second half of #4920. Every other way of merging
+there is refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
 `hooks/mergedeploy.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
 as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
 true`, makes the whole file unreadable. Dan's list, confirmed on

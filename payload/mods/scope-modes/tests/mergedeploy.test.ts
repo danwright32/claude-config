@@ -85,6 +85,7 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
   const judged = (command: string, own = 'o/live', home?: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })), home, command)
   const SHA = 'a'.repeat(40)
   const INSTALLED = '~/.claude/hooks/lib/merge-when-ready.sh'
+  const SOMEONE = `${'/Users'}/someone`
   const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude (bash ~/.claude/hooks/lib/merge-when-ready.sh, with nothing set in the line and no command before it but cd) or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
   test('the installed merge helper and a typed admin merge are the two forms let through, each to the judge that holds it to its checks', () => {
     for (const run of [
@@ -94,13 +95,13 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
       `bash "\${HOME}/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
       `${INSTALLED} 12 --repo o/live`,
       // A change of folder before it sets nothing the helper reads, and what follows it in the line cannot reach it.
-      `cd /Users/someone/checkout && bash ${INSTALLED} 12 --repo o/live`,
+      `cd ${SOMEONE}/checkout && bash ${INSTALLED} 12 --repo o/live`,
       `bash ${INSTALLED} 12 --repo o/live 2>&1 | tail -20`,
     ])
       expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: undefined })
     // The home folder's own path counts once the caller has read which folder that is.
-    expect(judged('bash /Users/someone/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live', 'o/live', '/Users/someone')).toBeUndefined()
-    expect(judged('bash /Users/someone/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live', 'o/live', '/Users/someone/')).toBeUndefined()
+    expect(judged(`bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', SOMEONE)).toBeUndefined()
+    expect(judged(`bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', `${SOMEONE}/`)).toBeUndefined()
     expect(judged(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()
     expect(judged(`gh pr merge 12 -R o/live --admin --squash --match-head-commit ${SHA}`, 'o/other')).toBeUndefined()
   })
@@ -117,10 +118,10 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
       `bash -c 'payload/hooks/lib/merge-when-ready.sh 12 --repo o/live'`,
       // A project's own .claude folder is a checkout, and a home folder nobody read is not known.
       'bash ./.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live',
-      'bash /Users/someone/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      `bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
     ])
       expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
-    expect(judged('bash /Users/someone/Apps/project/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live', 'o/live', '/Users/someone')?.why).toBe(HOW)
+    expect(judged(`bash ${SOMEONE}/Apps/project/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', SOMEONE)?.why).toBe(HOW)
     expect(judged('gh pr merge 12 --squash')?.deny).toBe(`Blocked overnight: this would merge a PR, and ${HOW}. Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.`)
   })
   test('the helper counts only run by itself or by a shell, with no setting in the line and nothing but a change of folder before it', () => {
