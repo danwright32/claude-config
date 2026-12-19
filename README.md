@@ -5307,6 +5307,8 @@ agent's `en{v,v}`, which both shells run as `env env`); `no-session-link-in-comm
 5`); and `announce-label-ask.sh` (`gh pr edit 7 --add-label=changelog/a{nnounce,}`; a file edit,
 which no shell reads, is not asked). Each suite asks the braced command beside the plain one
 the shells make of it, and each braced row was seen to fail against the gate as it was.
+`check-command-rules.sh` (#5333) has asked the library since it was written (`git sta{sh,sh}
+pop`).
 
 With a library missing, a gate that cannot read a command gives one holding a pair the answer
 it gives an ordinary command that names its word, measured on 2026-12-16 by taking each
@@ -5321,7 +5323,10 @@ with a notice only for a command naming their word; `check-closing-keyword.sh`,
 `check-screenshot-window.sh` and `env-print-gate.sh` refuse only a text holding a narrower
 pattern of their own (`worktree add`, a push with `--delete`), which a command holding only a
 pair does not, so a pair that makes that pattern passes them while the library is missing, as
-other spellings of it do.
+other spellings of it do. `check-command-rules.sh`, written after that measurement, is of this
+last kind: with the reader gone it refuses `git stash pop` by the words the text names and passes
+`git sta{sh,sh} pop`, and with any other library it names gone it refuses both (measured on
+2026-12-18).
 
 Two readings follow a command's place in its line (where its output goes, which folder it
 runs in, which file it reads a body from), and the record of a command made keeps none of
@@ -8487,7 +8492,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-seven PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-eight PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -9090,6 +9095,23 @@ reads none, leaves before python starts; 0.155 seconds on a command the judge re
 0.200 on one it refuses, at the same load. Over 61,050 past Bash commands of the work MacBook that
 read a variable, 17,089 reach the judge and 37 are refused; over all 444,187 Bash calls of the same
 30 days about 3.8% reach the judge
+
+</td></tr>
+<tr><td>
+
+`check-command-rules.sh` (#5333)
+
+</td><td>
+
+2026-12-18: a median of 0.009 seconds a call on `ls -la`, 20 runs one after another at a load
+average of about 77, timed from outside, since a command naming none of the words a rule is about
+leaves before python starts; 0.181 on `gh auth status`, which the judge reads twice and passes
+(least 0.123), and 0.106 on `rg -rl foo .`, which its first reading refuses. Of the 441,743 Bash
+calls of 30 days on the work MacBook, 33,523 (7.6%) meet the hook's first test by their command,
+description or folder and start python. A pair of braces or a word cut by quoting sends more on:
+with those counted, 267 of a 2,398 call sample (11.1%, one in 40 of the 94,011 Bash calls of 3
+days) start python, counted by running the hook with a stand in `python3` that records each
+start. Of the 30 days' calls, 6 are refused
 
 </td></tr>
 <tr><td>
@@ -12462,6 +12484,96 @@ before it runs.
 State is in `~/.claude/state/dated-corrections/` on each Mac and is never synced: `seen/<model>`
 and `runs/<model>` (one time each), `last-learned`, `installed`, `last-offered` and the re-test's
 `lock`. It is per Mac because each Mac re-tests against its own sessions.
+
+## Six hard rules are refused before a command breaks them
+
+The global rules hold sentences that say never or always about a command by name, and each held
+only while a session remembered it. Over the 441,558 Bash calls of 30 days on the work MacBook (to
+2026-12-18), rg's `-r` was written as grep's recursive flag six times, by the main session and by
+agents, with the rule line loaded each time. The other five rules below were not broken once in
+that month, and each does its harm quietly when it is: an account switch changes the account for
+every session on the Mac, and a stash pop can take another session's work (claude-config#5333). So
+a gate refuses them before they run.
+
+- **The gate**, `hooks/check-command-rules.sh`, on every Bash call, with its judge
+  `hooks/command_rules_gate.py` on the shared reader `hooks/lib/shell-words.py`. Each rule is a row
+  of the judge's `RULES` table, and each refusal says what the command does, why the rule exists
+  and the form to write. There is no override, since the fix is always the form the refusal names.
+  - `gh-account`: `gh auth switch`, `gh auth login` and `gh auth logout`. A switch is refused and
+    not asked about (Dan's decision of 2026-12-18). The refusal names the form that uses another
+    account for one command, `GH_TOKEN=$(gh auth token -u <account>) gh ...`, and says that
+    changing the active account is Dan's to do. `gh auth status`, `gh auth token` and a `--help`
+    pass.
+  - `rg-replace`: rg's `-r` glued to other letters (`rg -rl`, `rg -rn`), `-r` last in a cluster of
+    flags (`rg -nr`), and a `-r` standing alone whose value reads as a place to search: `.`, `..`,
+    a word with a slash or a leading `~`, or a name that is there in the folder the command runs
+    in (`rg -n foo -r scripts` beside a `scripts` folder). `--replace=TEXT` is the form for a real
+    replacement and is never refused, and a `-r` standing alone with a value holding a `$`
+    (`-r '$1'`) passes. A replacement written against the flag (`-r'$1'`) is refused like any
+    other glued letters, since the words cannot tell it from `-rl`; none was written in the month
+    measured.
+  - `git-stash`: every `git stash` that changes the stash's list, a bare one included, since it
+    pushes. `list`, `show`, `create` and a help flag pass. The refusal names
+    `git checkout <commit> -- <path>`.
+  - `web-guidance-telemetry`: the Modern Web Guidance tool, by its own name or as the package
+    `npx`, `pnpx`, `bunx`, `pnpm dlx`, `yarn dlx`, `npm exec` or `bun x` runs, with no
+    `DISABLE_TELEMETRY=1` written on the command, handed to it by `env`, or exported earlier in
+    the call.
+  - `open-app-named`: `open` with no app named (`-a` or `-b`) on a web address or on a file
+    somebody looks at (html, svg, png, jpg, gif, pdf, md, txt, csv). The refusal names the app for
+    that kind of file. A folder, an app bundle, a file of another kind, a reveal in the Finder
+    (`-R`) and an open in a text editor (`-e`, `-t`, `-f`) pass.
+  - `bbedit-front-window`: BBEdit's `bbedit_tool` helper without `--front-window`. With `-F` the
+    refusal says the helper does not accept it.
+
+  A rule is asked of each command the call runs, as the reader gives it: past `cd`, a chain, a
+  subshell, a substitution, assignments and runners (`rtk`, `env`, `sudo`, `xargs`), with quoting
+  taken out, and inside `bash -c`, `eval`, `find -exec` and a heredoc a shell reads. A mention (an
+  echo, a grep pattern, a commit message, a heredoc body no shell reads) is no command and passes.
+  A call that names none of the words a rule is about leaves before python starts. A new rule is a
+  new function and a new row, with its words in the hook's `rule_words` and a row in the ledger.
+- **When it cannot read the command word by word** (no python3, the judge or the reader missing, a
+  payload nothing can parse, a line the shared reader cannot vouch for), it says that the command
+  could not be read and refuses on a cruder reading, in two kinds. Which subcommand a gh or git
+  command runs is the shared reader's to say and no gate keeps a reading of its own
+  (`hooks/lib/word-position-scan.py`), so for `gh-account` and `git-stash` a text that names the
+  program and the rule's words is refused, whatever stands in front of the program
+  (`sudo -u dan gh auth login`, `timeout 5 git stash pop`), and a mention with it
+  (`echo "gh auth switch is refused"`, `git log --grep stash`). For the other four it refuses a
+  command whose text plainly runs one at the start of a command or of a quoted string, which
+  takes a quoted mention for a command and does not see one behind a runner it does not know
+  (`timeout 5 rg -rl foo .` passes with the reader gone). Neither kind knows the folder a search
+  runs in or always passes a help flag, and neither sees a word that only a pair of
+  braces makes (`git sta{sh,sh} pop` passes with the reader gone). All of this was measured on
+  2026-12-18. In the month replayed the judge read every command handed to it, so the crude
+  reading decided none.
+- **What it does not refuse.** A `-r` given a word that is no path and names nothing in the
+  folder (`rg -n foo -r X`), which the words cannot tell from a real replacement: 4 of the
+  month's 15 uses of the flag. A script file that runs one of the six, since the gate reads the
+  call's text and never a file it names. A program that runs one of them itself (a python
+  `subprocess`, an `osascript`). The active account changed some other way than gh's own three
+  commands. And `open` on a file of a kind not listed above.
+- **The ledger**, `hooks/lib/command-rules-ledger.tsv`, which says for every line of the global
+  `CLAUDE.md` holding a never word (never, always, do not, don't, must not, NOT) beside a
+  backticked name what holds it: a rule of this gate, another hook or mod, or a written reason
+  why it stays prose. `hooks/test-command-rules-ledger.sh` fails on a line with no row, on a hook
+  row naming a file that is not there or a hook nothing registers, on a rule row the judge's
+  table does not hold and a rule of the table no row names, and on a prose row with no reason. So
+  a rule written tomorrow gets a check, or a reason, on the day it is written. On 2026-12-18 it
+  held 36 rows: 6 rules, 11 hooks and mods, 19 prose.
+- **The replay**, `tools/command-rules-replay.py`, run by hand on either Mac. It reads the Bash
+  calls in this Mac's session transcripts of the last 30 days (`--days`), each once by its id,
+  hands every command whose text holds a word a rule is about to the judge, and prints tallies
+  only, never a command or a path, so its output can be posted. Every command the judge refuses
+  or cannot read is then put to the hook itself, and so is one in 500 of those it passed
+  (`--sample`); where the two differ it says DISAGREE and exits 1, and it exits 1 when it found
+  nothing to replay. `--examples N` adds recorded commands for reading on that Mac, never for
+  posting. On the work MacBook on 2026-12-18: 25,525 transcripts, 441,558 Bash calls, 72,497
+  handed to the judge (a call counted in each transcript that holds it), 6 refused, all by
+  `rg-replace`, and the hook refused the same 6 and passed all 148 sampled. Five of the six are recorded mistakes (one `-rn`, four `-r .`) and the sixth
+  is a probe this issue's own work ran. A sixth recorded mistake, `-r scripts`, ran in a worktree
+  folder that has since been removed, so the replay cannot ask whether `scripts` was there; the
+  hook asks while the folder exists. The personal MacBook's transcripts were not measured.
 
 ## Read only queries are approved without asking
 
