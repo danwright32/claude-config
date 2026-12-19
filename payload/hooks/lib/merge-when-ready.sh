@@ -164,7 +164,9 @@
 #      default branch GitHub did not name, or an approving review the base
 #      branch's rules require that the account merging may not bypass, or whose bypass could not be
 #      read, or that is not all a bypass would skip (claude-config#3534, see bypass_judge), or that
-#      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep), or that
+#      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep), or a
+#      merge sleep mode holds because an earlier deploy in this repository tonight failed or is not
+#      yet confirmed (claude-config#4920, see deploy_stop), or an approving review that
 #      is missing from a pull request someone other than the account merging opened, or whose opener
 #      or merging account could not be read (claude-config#3571, see bypass_author), or an approval
 #      GitHub reads as REVIEW_REQUIRED at two looks since this run updated a pull request someone
@@ -2111,6 +2113,54 @@ bypass_sleep(){   # bypass_sleep [again]: returns 0 when the bypass merge may be
   flat="${out//$'\n'/ }"
   bypass_refuse "what sleep mode allows in $slug tonight could not be asked of the scope modes mod (node exited $rc: ${flat:0:300}), and $BY_UNREAD" "$BY_SLEEP_AGAIN"
 }
+# ONE FAILED OVERNIGHT DEPLOY STOPS THE NIGHT'S MERGES THERE (claude-config#4920). Where tonight's
+# lists say a merge deploys and may still merge (deployingMerge on the repository's mergeOnly
+# entry), sleep mode keeps a record of each such merge it lets through and holds every later one in
+# that repository while an earlier deploy has failed or is not yet confirmed, but for a pull
+# request that reverts the failed one or names it as the failure it fixes
+# (mods/scope-modes/hooks/deploynight.ts). The mod asks that of the command before it starts; a
+# run of this can wait a long time after that, so it asks again here as the last thing before each
+# merge it sends, the plain one and the bypass one, where no hook sees it.
+# Nothing of the judgement is written here: lib/sleep-deploys.mjs, under node, hands the sleep
+# record and the night's folder to the mod's own judgeDeployStop, which also writes this merge to
+# the record before it answers `allowed`. What this adds is only what to do with each answer:
+# `awake`, `not-held` (the repository is not such an entry tonight) and `allowed` send the merge;
+# `refused` stops in the mod's words; a sleep record that cannot be read, a node that is missing or
+# cannot run the mod's files, and any other answer stop too, since none is permission (L42).
+# Only a sleep record that names this repository on such an entry starts node. A Mac with no sleep
+# record, a record that cannot be read, a repository whose entry does not say deployingMerge and a
+# run with no HOME to look for the record under all go on as before, running nothing new: the stop
+# holds only the repositories a readable record names, as sleep mode's own check of a merge judges
+# only a record it reads as asleep.
+DEPLOYS_ENTRY="$MWR_LIB/sleep-deploys.mjs"
+deploy_ask(){
+  node --experimental-strip-types --no-warnings "$DEPLOYS_ENTRY" judge "$SLEEP_RECORD" "$slug" "$pr" "$(now)000" \
+    "$(sysctl -n kern.boottime 2>/dev/null)" "$(sysctl -n kern.bootsessionuuid 2>/dev/null)" "${CLAUDE_CODE_SESSION_ID:-}" 2>&1 </dev/null
+}
+deploy_stop(){   # deploy_stop [again]: returns 0 when this merge may be sent; every other outcome stops
+  local listed out rc verdict="" why="" next="" tok="" flat
+  [ -n "$SLEEP_RECORD" ] && [ -e "$SLEEP_RECORD" ] || return 0
+  listed="$(jq -r --arg r "$slug" '[.repos.mergeOnly[]? | select(type == "object" and ((.repo // "") | tostring | ascii_downcase) == ($r | ascii_downcase)) | has("deployingMerge")] | any' "$SLEEP_RECORD" 2>/dev/null)" || listed=""
+  [ "$listed" = true ] || return 0
+  # GitHub is read as the account this merge is made as, which is the one that can see the repository.
+  [ -z "$account" ] || tok="$(gh auth token -u "$account" 2>/dev/null)" || tok=""
+  if [ -n "$tok" ]; then out="$(GH_TOKEN="$tok" deploy_ask)"; rc=$?; else out="$(deploy_ask)"; rc=$?; fi
+  if [ "$rc" -eq 0 ]; then
+    verdict="$(printf '%s' "$out" | jq -r 'if type == "object" then .verdict // "" | tostring else "" end' 2>/dev/null)" || verdict=""
+    why="$(printf '%s' "$out" | jq -r '.why // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:900]' 2>/dev/null)" || why=""
+    next="$(printf '%s' "$out" | jq -r '.next // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:900]' 2>/dev/null)" || next=""
+  fi
+  case "$verdict" in
+    awake|not-held) return 0 ;;
+    allowed)
+      [ "${1:-}" = again ] || say "Sleep mode is on, and this merge is in its record of tonight's deploys in $slug: how its deploy ends decides whether anything more merges there tonight."
+      return 0 ;;
+    refused) stop 1 "Stopped: sleep mode is on and holds the merge of #$pr in $slug: ${why:-it did not say why}. ${next:+$next }Nothing was merged." ;;
+    unreadable) stop 1 "Stopped: sleep mode's record on this Mac could not be read (${why:-it did not say why}), so whether an earlier deploy in $slug failed tonight is not known. Nothing was merged. Run the same command again once that can be read or sleep mode is off." ;;
+  esac
+  flat="${out//$'\n'/ }"
+  stop 1 "Stopped: whether sleep mode holds the merge of #$pr in $slug after an earlier deploy tonight could not be asked of the scope modes mod (node exited $rc: ${flat:0:300}). Nothing was merged. Run the same command again once that can be asked or sleep mode is off."
+}
 # ONLY ITS OWN PULL REQUEST (claude-config#3571). A ruleset that asks for an approval and lets its
 # owner bypass it exists so that other people's pull requests wait for the owner's approval. Until
 # this, nothing here read who opened the pull request, so the bypass was sent for whatever pull
@@ -3586,6 +3636,9 @@ EOF_VIEW
   untested_step || continue
   [ -z "$ut_ran" ] || continue
   say_untested
+  # Sleep mode's stop after a failed overnight deploy, asked last: every gate above can take long
+  # enough for an earlier deploy there to fail meanwhile (claude-config#4920, see deploy_stop).
+  deploy_stop
   say "Head ${head:0:7} is green, up to date with $base and reviewed, and every merge gate allows it. Merging, pinned to that head."
   by_as=""
   tm_add tm_sent "$(now)"
@@ -3608,6 +3661,8 @@ EOF_VIEW
       # Sleep mode once more, the last thing before the send: the gate just asked read GitHub under
       # its own budget, and this Mac can have gone to sleep meanwhile (see bypass_sleep).
       bypass_sleep again
+      # And its stop after a failed overnight deploy, for the same reason (see deploy_stop).
+      deploy_stop again
       # Sent with the token GitHub was asked about (bypass_author), never one fetched again now:
       # the account compared with who opened the pull request is the account this merges as
       # (claude-config#3571). bypass_judge returns 0 only with that token in hand: bypass_author

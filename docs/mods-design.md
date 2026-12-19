@@ -2375,6 +2375,48 @@ is still asked once at bedtime and closed if unanswered.
   and precedence (a repository of an owner that waits, named by no list or in another case, waits),
   and this Mac's own file to the reader's shape when it has one; the mod's own tests prove the
   reader applies the owner rule that way.
+- One failed overnight deploy stops the night's merges there (#4920, `hooks/deploynight.ts`). It
+  applies only to a repository whose night entry is merge only, says `mergeDeploys: true` and says
+  `deployingMerge: "green-pinned"`; every other repository is judged as before, and the record
+  below is neither read nor written for it. Each merge there that sleep mode lets through is first
+  written to the night's record: one folder for the whole Mac, named by the sleep record's
+  generation (`state/sleep/deploys/<generation>/`, so a new night starts empty), one file a pull
+  request (`<owner>@<name>@<number>.entry.json`: repository, number, time, session). The write is
+  its own operation, before the merge and apart from it: a whole file linked to its name, which
+  fails where the name is taken, so a repeated write and two sessions writing at once leave the
+  first entry, and the entry is read back before the merge is let through. So a merge there must
+  name its pull request by number (the helper's argument, or the number or link
+  `gh pr merge --admin` is given), and one that does not is refused, saying to name it.
+  How a deploy ended is read from GitHub by code, with the readers `adminmerge.ts` judges a pinned
+  commit with: live when the pull request is merged and the check runs and commit statuses on its
+  merge commit have all finished, none failed and at least one reported; failed when one failed;
+  unconfirmed while any is running, when none has reported, and when GitHub could not be asked or
+  answered something unreadable. A pull request GitHub shows unmerged deployed nothing and holds
+  nothing. Before a merge is let through, every earlier entry of that repository tonight is read.
+  An unconfirmed one refuses the merge in words naming that pull request and saying the same
+  command may be sent again. A failed one refuses every later merge there for the rest of the
+  night, whatever GitHub shows later: the failure is written beside the entries (`.failed.json`)
+  the first time it is read, and read from there afterwards. The one way past either is a pull
+  request whose description carries, alone on a line, `Reverts <owner>/<name>#<N>` (the line
+  GitHub's Revert button writes, measured on five real reverts, whose REST objects carry no field
+  saying they revert anything) or `Fixes the overnight deploy of #<N>`, naming each deploy in its
+  way; the refusal quotes both lines. Such a merge is still held to the pinned head and its
+  passing checks, and is recorded like any other. A merge held after a failure is written too
+  (`.held.json`), for the morning.
+  The judgement is one function, `judgeDeployStop`, asked at every point a merge is let through:
+  by the tool hook as its last step, after every other check has allowed the call (so the record
+  holds only merges that were let through), for both pinned forms; and by
+  `lib/merge-when-ready.sh` as the last thing before each merge it sends, the plain one and the
+  bypass one, through `lib/sleep-deploys.mjs` under node (`deploy_stop`), since a run can wait long
+  enough for an earlier deploy to fail meanwhile. A record that cannot be read or written refuses
+  the merge and says why, and is never read as an empty night; only a folder that does not exist
+  yet is the empty night. The morning report leads with a section, Overnight deploys, of each such
+  merge and how its deploy ended (`nightReport`, asked by `lib/sleep-report.py` through the same
+  entry): read from GitHub at wake for each not already recorded as failed, inside the one budget
+  the report's reads of GitHub share, with what was held after a failure; before wake it asks
+  GitHub nothing. What this does not do: nothing reverts a failed deploy by itself, a failure is
+  kept for that night only, and two admin merges typed within the same moments can each read the
+  other as not yet merged.
 - At `/sleep`, before the record is written and under the `preparing` marker: the file is read; each
   worker's repository (this session's, and each enrolled session's `repoRoot` from the registry) on
   neither list is asked about, one picker at a time, all of them sharing one 10 minute wait (a

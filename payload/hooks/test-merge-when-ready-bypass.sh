@@ -644,5 +644,138 @@ check_not "#4868 who merges unreadable: never stopped for the review on that" "S
 check_eq "#4868 who merges unreadable: it looked at least twice more after reading it" "yes" "$( [ "$(ad_looks)" -ge 4 ] && echo yes || echo "only $(ad_looks) looks")"
 check_eq "#4868 who merges unreadable: GitHub asked who merges once for the head, not at every look" "1" "$(count gh-calls '^api user')"
 
+# =================================================================================================
+# One failed overnight deploy stops the night's merges there (claude-config#4920). Where tonight's
+#     lists say a merge deploys and may still merge (deployingMerge on the entry), sleep mode keeps
+#     a record of each such merge and holds every later one in that repository while an earlier
+#     deploy has failed or is unconfirmed, but for a pull request that reverts it or names it as
+#     the failure it fixes. The judgement is the scope modes mod's judgeDeployStop, asked through
+#     lib/sleep-deploys.mjs as the last thing before each merge the helper sends. The pull requests
+#     and checks GitHub answers with here are invented, in the shapes its REST API gives.
+# =================================================================================================
+DS_ENTRY="$DIR/lib/sleep-deploys.mjs"
+DS_HELD='{"repo":"acme/widget","mergeDeploys":true,"deployingMerge":"green-pinned"}'
+DS_DIR="$BY_SLEEP/deploys/g"
+DS_SHA="4444444444444444444444444444444444444444"
+DS_FAILED="the deploy of PR #5, merged there earlier tonight, failed (its check deploy is failure on its merge commit ${DS_SHA:0:12}), so nothing more merges in acme/widget tonight except a pull request that reverts #5 or fixes it"
+DS_PAST='A pull request that reverts #5 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts acme/widget#5", as GitHub'"'"'s Revert button writes it, or "Fixes the overnight deploy of #5".'
+ds_night(){   # ds_night [<one mergeOnly entry>]: a night with no deploy yet, the pull requests asked about here open on GitHub
+  local n
+  rm -rf "$BY_SLEEP/deploys"; by_night "$(by_lists "${1:-$DS_HELD}")"
+  for n in 7 8 9; do ds_open "$n" ''; done
+}
+ds_file(){ printf '%s/acme@widget@%s.%s.json' "$DS_DIR" "$1" "${2:-entry}"; }   # ds_file <pr> [entry|failed|held]
+ds_earlier(){   # ds_earlier <pr>: a merge sleep mode let through earlier tonight, which GitHub shows merged
+  mkdir -p "$DS_DIR"
+  jq -nc --argjson pr "$1" '{v: 1, repo: "acme/widget", pr: $pr, at: 999000000, session: "s0"}' > "$(ds_file "$1")"
+  jq -nc --argjson pr "$1" --arg sha "$DS_SHA" '{number: $pr, merged: true, merge_commit_sha: $sha, body: "", base: {ref: "main"}}' > "$ST/pull-$1.json"
+}
+ds_checks(){   # ds_checks <how its one check ended, or nothing while it still runs>: what reported on the merge commit
+  if [ -n "${1:-}" ]; then jq -nc --arg c "$1" '{total_count: 1, check_runs: [{name: "deploy", status: "completed", conclusion: $c}]}'
+  else jq -nc '{total_count: 1, check_runs: [{name: "deploy", status: "in_progress", conclusion: null}]}'; fi > "$ST/commit-check-runs"
+}
+ds_open(){ jq -nc --argjson pr "$1" --arg body "$2" '{number: $pr, merged: false, merge_commit_sha: null, body: $body, base: {ref: "main"}}' > "$ST/pull-$1.json"; }   # ds_open <pr> <its description>
+# What the entry answers for a pull request of acme/widget at the suite's clock: verdict, why, next, again.
+ds_verdict(){ PATH="$BY_SLEEP/bin:$PATH" node --experimental-strip-types --no-warnings "$DS_ENTRY" judge "$BY_REC" acme/widget "${1:-7}" 1000000000 "$BY_BOOT" "$BY_SESSION" s1 2>&1 | jq -r '[.verdict, (.why // ""), (.next // ""), (if has("again") then (.again | tostring) else "" end)] | join(" | ")' 2>&1; }
+ds_merges(){ count gh-calls '^pr merge '; }
+
+# The first merge of the night there: written to the record, then merged.
+fresh "$OLD" 0 "$GREEN"; ds_night
+out="$(by_asleep 7 --squash)"; rc=$?
+check_eq "#4920 asleep, the first merge of the night where a merge deploys merges" "0" "$rc"
+check "#4920 the first merge of the night: it says the merge is in the record" "Sleep mode is on, and this merge is in its record of tonight's deploys in acme/widget" "$out"
+check_eq "#4920 the first merge of the night: the record names it, the repository and the session" '{"repo":"acme/widget","pr":7,"session":"mwr-suite"}' "$(jq -c '{repo, pr, session}' "$(ds_file 7)" 2>&1)"
+check_eq "#4920 the first merge of the night: one merge was sent" "1" "$(ds_merges)"
+
+# An earlier deploy there failed: the helper's last ask stops before any merge is sent.
+fresh "$OLD" 0 "$GREEN"; ds_night; ds_earlier 5; ds_checks failure
+out="$(by_asleep 7 --squash)"; rc=$?
+check_eq "#4920 after a failed overnight deploy the next merge there stops for a person" "1" "$rc"
+check_eq "#4920 after a failed overnight deploy: no merge is sent" "0" "$(ds_merges)"
+check "#4920 after a failed overnight deploy: it says which deploy failed, in sleep mode's words" "Stopped: sleep mode is on and holds the merge of #7 in acme/widget: $DS_FAILED." "$out"
+check "#4920 after a failed overnight deploy: it quotes the line a revert or a fix carries" "$DS_PAST" "$out"
+check "#4920 after a failed overnight deploy: and that nothing was merged" "Nothing was merged." "$out"
+check_eq "#4920 after a failed overnight deploy: the failure is kept, so it holds whatever GitHub shows later" "5" "$(jq -r '.pr' "$(ds_file 5 failed)" 2>&1)"
+check_eq "#4920 after a failed overnight deploy: the held merge is kept for the morning report" "5" "$(jq -r '.past' "$(ds_file 7 held)" 2>&1)"
+
+# An earlier deploy there is still running: refused, in words that say to run it again.
+fresh "$OLD" 0 "$GREEN"; ds_night; ds_earlier 5; ds_checks
+out="$(by_asleep 7 --squash)"; rc=$?
+check_eq "#4920 while an earlier deploy is unconfirmed the merge stops" "1" "$rc"
+check_eq "#4920 while an earlier deploy is unconfirmed: no merge is sent" "0" "$(ds_merges)"
+check "#4920 while an earlier deploy is unconfirmed: it says which, and why" "holds the merge of #7 in acme/widget: the deploy of PR #5, merged there earlier tonight, is still unconfirmed (its check deploy is in_progress on its merge commit ${DS_SHA:0:12})." "$out"
+check "#4920 while an earlier deploy is unconfirmed: and that the same command may be sent again" "This refusal is not final: send the same command again once that deploy has finished." "$out"
+check_eq "#4920 while an earlier deploy is unconfirmed: nothing is kept as held" "no" "$( [ -e "$(ds_file 7 held)" ] && echo yes || echo no)"
+
+# A deploy that failed while this run waited: the bypass merge is asked about too, as its last step.
+by_state; ds_night
+cat > "$BY_SLEEP/fail-5.sh" <<EOS
+mkdir -p "$DS_DIR"
+jq -nc '{v: 1, repo: "acme/widget", pr: 5, at: 999000000, session: "s0"}' > "$(ds_file 5)"
+jq -nc --arg sha "$DS_SHA" '{number: 5, merged: true, merge_commit_sha: \$sha, body: "", base: {ref: "main"}}' > "$ST/pull-5.json"
+jq -nc '{total_count: 1, check_runs: [{name: "deploy", status: "completed", conclusion: "failure"}]}' > "$ST/commit-check-runs"
+EOS
+printf 'bash "%s"' "$BY_SLEEP/fail-5.sh" > "$ST/on-red-gate-admin"
+out="$(by_asleep 7 --squash)"; rc=$?
+check_eq "#4920 a deploy that failed while the run waited stops the bypass merge" "1" "$rc"
+check_eq "#4920 a deploy that failed while the run waited: no bypass merge is sent" "0" "$(by_admin)"
+check "#4920 a deploy that failed while the run waited: it says which deploy failed" "holds the merge of #7 in acme/widget: $DS_FAILED." "$out"
+
+# A repository whose entry does not say deployingMerge is judged as before: nothing new runs, so a
+# node that cannot run the mod's files changes nothing, and no record is made.
+fresh "$OLD" 0 "$GREEN"; ds_night "$BY_PLAIN"
+out="$(PATH="$BY_SLEEP/no-node:$PATH" by_asleep 7 --squash)"; rc=$?
+check_eq "#4920 an entry that does not say deployingMerge merges as before, with node never started" "0" "$rc"
+check_eq "#4920 an entry that does not say deployingMerge: no record of deploys is made" "no" "$( [ -e "$BY_SLEEP/deploys" ] && echo yes || echo no)"
+check_not "#4920 an entry that does not say deployingMerge: nothing is said about the record" "record of tonight's deploys" "$out"
+
+# The judgement cannot be run where a merge deploys: never taken as permission.
+fresh "$OLD" 0 "$GREEN"; ds_night
+out="$(PATH="$BY_SLEEP/no-node:$PATH" by_asleep 7 --squash)"; rc=$?
+check_eq "#4920 the judgement cannot be run: the merge stops" "1" "$rc"
+check_eq "#4920 the judgement cannot be run: no merge is sent" "0" "$(ds_merges)"
+check "#4920 the judgement cannot be run: it says so, with what node answered" "Stopped: whether sleep mode holds the merge of #7 in acme/widget after an earlier deploy tonight could not be asked of the scope modes mod (node exited 1: TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts). Nothing was merged." "$out"
+
+# A sleep record that cannot be read names no repository, so the plain merge goes on as it did
+# before this: the stop holds only what a readable record names, and node is never started.
+fresh "$OLD" 0 "$GREEN"; ds_night; printf '{"v":1,' > "$BY_REC"
+out="$(PATH="$BY_SLEEP/no-node:$PATH" by_asleep 7 --squash)"; rc=$?
+check_eq "#4920 a sleep record that cannot be read: the plain merge merges as before" "0" "$rc"
+check_eq "#4920 a sleep record that cannot be read: one merge was sent" "1" "$(ds_merges)"
+check_not "#4920 a sleep record that cannot be read: nothing is said about the record of deploys" "record of tonight's deploys" "$out"
+
+# What the entry answers for every other night, asked of it directly: one run of node each (L298).
+fresh "$OLD" 0 "$GREEN"; ds_night
+check_eq "#4920 the entry: the first merge of the night is allowed" "allowed |  |  | " "$(ds_verdict)"
+check_eq "#4920 the entry: and is written to the record before it answers" '{"v":1,"repo":"acme/widget","pr":7,"at":1000000000,"session":"s1"}' "$(jq -c . "$(ds_file 7)" 2>&1)"
+check_eq "#4920 the entry: asked again of the same pull request, it is allowed and the first record stands" "allowed |  |  |  s1" "$(ds_verdict) $(jq -r .session "$(ds_file 7)" 2>&1)"
+ds_earlier 5; ds_checks success
+check_eq "#4920 the entry: an earlier deploy that is live holds nothing" "allowed |  |  | " "$(ds_verdict 8)"
+ds_checks failure
+check_eq "#4920 the entry: an earlier deploy that failed refuses, finally" "refused | $DS_FAILED | $DS_PAST Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work. | false" "$(ds_verdict 9)"
+ds_checks success
+check "#4920 the entry: a failed deploy holds for the rest of the night, whatever GitHub shows later" "refused | $DS_FAILED" "$(ds_verdict 9)"
+ds_open 10 "$(printf 'Reverts acme/widget#5\r\n\r\nIt broke the build.')"
+check_eq "#4920 the entry: a revert of the failed pull request, as GitHub writes one, is allowed" "allowed |  |  | " "$(ds_verdict 10)"
+ds_open 11 "$(printf 'Pins the base image.\n\nFixes the overnight deploy of #5\n')"
+check_eq "#4920 the entry: a pull request naming it as the failure it fixes is allowed" "allowed |  |  | " "$(ds_verdict 11)"
+ds_open 12 'This mentions that it Fixes the overnight deploy of #5 inside a sentence.'
+check "#4920 the entry: the line counts only alone on its line" "refused | $DS_FAILED" "$(ds_verdict 12)"
+ds_night; ds_earlier 5; printf 'HTTP 502: Bad Gateway' > "$ST/commit-checks-down"
+check "#4920 the entry: GitHub not answering about an earlier deploy is unconfirmed, and may be sent again" "is still unconfirmed (GitHub could not be asked about the checks on its merge commit ${DS_SHA:0:12} (HTTP 502: Bad Gateway)) | This refusal is not final: send the same command again once that deploy has finished." "$(ds_verdict 9)"
+rm -f "$ST/commit-checks-down"; printf 'not a record' > "$(ds_file 6)"
+check "#4920 the entry: a record that cannot be read refuses, and is never an empty night" "refused | the record of tonight's deploys could not be read (acme@widget@6.entry.json is not JSON), so whether an earlier deploy in acme/widget failed is not known" "$(ds_verdict 9)"
+ds_night "$BY_PLAIN"
+check_eq "#4920 the entry: an entry that does not say deployingMerge is not one the record keeps" "not-held |  |  | " "$(ds_verdict)"
+ds_night '{"repo":"acme/other","mergeDeploys":true,"deployingMerge":"green-pinned"}'
+check_eq "#4920 the entry: nor is a repository the lists do not name" "not-held |  |  | " "$(ds_verdict)"
+check_eq "#4920 the entry: neither writes a record" "no" "$( [ -e "$BY_SLEEP/deploys" ] && echo yes || echo no)"
+ds_night; by_night "$(by_lists "$DS_HELD")" 999999999
+check_eq "#4920 the entry: a sleep that has ended is sleep mode off" "awake | expired |  | " "$(ds_verdict)"
+rm -f "$BY_REC"
+check_eq "#4920 the entry: no record" "awake | none |  | " "$(ds_verdict)"
+node --experimental-strip-types --no-warnings "$DS_ENTRY" judge "$BY_REC" acme/widget seven 1000000000 >/dev/null 2>&1; rc=$?
+check_eq "#4920 the entry: a pull request that is not a number is an argument it cannot read" "2" "$rc"
+
 echo
 mwr_harness_result

@@ -529,33 +529,64 @@ export const needsOf = (commands: Cmd[]) => ({
  * it: without it the installed merge helper is known only by its `~` and `$HOME` spellings.
  */
 export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
-  const unseen: Place = { defaultBranch: null, currentBranch: null, scripts: { unreadable: 'the folder it runs in could not be followed' }, own: undefined }
-  for (let i = 0; i < commands.length; i++) {
-    const c = commands[i] as Cmd
-    const place = places[i] ?? unseen
-    const form = pinnedFormOf(c, home)
-    for (const act of actsOf(c, place)) {
-      // A repository the command names but that cannot be read (null) is one that cannot be told.
-      const repo = act.repo === null ? undefined : (act.repo ?? place.own)
-      const policy = policyOf(night, repo)
-      const why = refusalOf(act, policy, form)
-      if (why) {
-        // Where the merge itself is allowed and only its form is not, the refusal has named the two
-        // forms, so what follows is to send one of them, not to leave the PR for the morning.
-        const next = needsPinnedForm(act, policy)
-          ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
-          : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`
-        return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
-      }
+  for (const { act, repo, policy, form } of judgedActs(night, commands, places, home)) {
+    const why = refusalOf(act, policy, form)
+    if (why) {
+      // Where the merge itself is allowed and only its form is not, the refusal has named the two
+      // forms, so what follows is to send one of them, not to leave the PR for the morning.
+      const next = needsPinnedForm(act, policy)
+        ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
+        : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`
+      return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
     }
   }
   return undefined
 }
 
+// Each act a call makes that this phase judges, with the repository it reaches, tonight's policy
+// there and the pinned form of its command: the one reading judgeNight refuses by and
+// pinnedMergesOf lists by. A function declaration, so both can call it.
+function* judgedActs(night: unknown, commands: Cmd[], places: (Place | null)[], home?: string): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined }> {
+  const unseen: Place = { defaultBranch: null, currentBranch: null, scripts: { unreadable: 'the folder it runs in could not be followed' }, own: undefined }
+  for (let i = 0; i < commands.length; i++) {
+    const command = commands[i] as Cmd
+    const place = places[i] ?? unseen
+    const form = pinnedFormOf(command, home)
+    for (const act of actsOf(command, place)) {
+      // A repository the command names but that cannot be read (null) is one that cannot be told.
+      const repo = act.repo === null ? undefined : (act.repo ?? place.own)
+      yield { command, act, repo, policy: policyOf(night, repo), form }
+    }
+  }
+}
+
 // A merge in a repository whose merge deploys and whose entry lets one run overnight: allowed, and
 // only in a pinned form. A function declaration, so judgeNight above can call it.
 function needsPinnedForm(act: Act, policy: Policy): boolean {
-  return act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys === true && policy.deployingMerge === DEPLOYING_MERGE
+  return act.kind === 'merge' && deploysPinned(policy)
+}
+
+/**
+ * Whether tonight's policy is the one a merge that deploys may run under: merge only, a merge there
+ * deploys, and its entry says deployingMerge. The stop after a failed overnight deploy
+ * (deploynight.ts) holds exactly these repositories and no other.
+ */
+export function deploysPinned(policy: Policy): boolean {
+  return policy.kind === 'merge-only' && policy.mergeDeploys === true && policy.deployingMerge === DEPLOYING_MERGE
+}
+
+/** One merge a call would make where a merge deploys, in a form tonight's lists let through. */
+export type PinnedMerge = { repo: string; form: PinnedForm; command: Cmd }
+
+/**
+ * Every merge in a call that tonight's lists let through where a merge deploys, one per command,
+ * read as judgeNight reads the call. Empty for a call with none, which is nearly every call.
+ */
+export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string): PinnedMerge[] => {
+  const out: PinnedMerge[] = []
+  for (const { command, act, repo, policy, form } of judgedActs(night, commands, places, home))
+    if (repo && form && needsPinnedForm(act, policy) && !out.some(m => m.command === command)) out.push({ repo, form, command })
+  return out
 }
 
 /** Every repository closed tonight, as one sentence for /sleep's answer, or empty. */
