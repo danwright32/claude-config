@@ -22,7 +22,11 @@
 #      itself, which stays let through;
 #   7. a cd to a folder only the shell can work out, where the script file is read as run from
 #      the starting folder too;
-#   8. drafts of the gate, each one line different, which these rows catch.
+#   8. a cd that may fail, which leaves the shell in the folder it was in, and a cd to a folder
+#      the shared reader cannot name (claude-config#5434): the script file is read as run from
+#      every folder it could run from, and a cd joined by && to a folder written out still has
+#      it read in that folder alone;
+#   9. drafts of the gate, each one line different, which these rows catch.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -363,7 +367,110 @@ allowed "twin: the same call from a session standing in no checkout"
 runbash "cd \"\$(pwd -P)\" && python3 $N/writes.py" "$E"
 allowed "twin: a script whose text says the whole place, from a session standing in no checkout"
 
-echo "8. drafts of the gate these rows would catch"
+echo "8. a cd that may fail, and a folder the shared reader cannot name"
+
+# A folder that is never made: a cd to it fails, and the shell stays where it was.
+M="$FIX/missing"
+[ ! -e "$M" ] || not_run "the folder a cd is to fail on is there"
+
+runbash "cd $M; python3 tests/probe.py $E/out"
+same_refusal "m1: a cd to a missing folder and a semicolon, then the checkout's script file by its relative name"
+runbash "cd $M || python3 tests/probe.py $E/out"
+same_refusal "m2: the same cd joined by ||, which runs the script file only where the cd failed"
+runbash "cd $M"$'\n'"python3 tests/probe.py $E/out"
+same_refusal "m3: the same cd on a line of its own"
+runbash "cd $E; python3 tests/probe.py $E/out"
+same_refusal "m4: a cd to a folder that is there, joined by a semicolon: it can still fail"
+runbash "cd $E || python3 tests/probe.py $E/out"
+same_refusal "m5: a cd to a folder that is there, joined by ||"
+runbash "cd $FIX/wt; python3 tests/probe.py $E/out"
+same_refusal "m6: a cd into a builder's worktree joined by a semicolon, with a file of that name in the checkout"
+runbash "cd $FIX/wt && echo ready; python3 tests/probe.py $E/out"
+same_refusal "m7: a cd joined by && to a command that a semicolon ends, so the script file runs either way"
+runbash "cd $FIX/wt && echo ready || python3 tests/probe.py $E/out"
+same_refusal "m8: a cd joined by && to a command joined by || to the script file"
+runbash "! cd $M && python3 tests/probe.py $E/out"
+same_refusal "m9: a cd behind a ! joined by &&, which runs the script file where the cd failed"
+runbash "cd $D && cd nothere; python3 tests/probe.py $E/out" "$E"
+same_refusal "m10: a cd that held and a later one that failed, from a session standing in no checkout"
+runbash "cd $M; python3 $N/writes.py"
+refused "m11: a script whose text says the whole place, after a cd that may fail"
+says "m11: its reading" "$MOVED"
+runbash "cd $E; python3 $N/writes.py"
+refused "m12: the same after a cd to a folder that is there, joined by a semicolon"
+runbash "cd $M || bash tests/writes.sh"
+refused "m13: a shell script file by its relative name whose text says the whole place, after a cd joined by ||"
+says "m13: its reading" "$MOVED"
+runbash "bash -c \"cd $M; python3 tests/probe.py $E/out\""
+same_refusal "m14: the cd that may fail and the script file in a string handed to a shell"
+runbash "cd $M; bash -c \"python3 tests/probe.py $E/out\""
+same_refusal "m15: a cd that may fail in front of a string handed to a shell"
+runbash "cd $M; bash -c \"cd $M; python3 tests/probe.py $E/out\""
+same_refusal "m16: a cd that may fail in front of a string that holds another"
+runbash "echo ready || cd $E && python3 tests/probe.py $E/out"
+same_refusal "m17: a cd the shell passes over, joined by && to the script file"
+runbash "cd $D || cd $M; python3 tests/probe.py $E/out" "$E"
+same_refusal "m18: a cd that held, so the one after its || is passed over, from a session standing in no checkout"
+runbash "for f in \$LIST; do echo \$f; cd $FIX/wt || exit 1; done; python3 tests/probe.py $E/out"
+same_refusal "m19: a cd that leaves the shell where it fails, in a loop that may not run"
+runbash "(cd $M; python3 tests/probe.py $E/out)"
+same_refusal "m20: the cd that may fail and the script file, both in brackets"
+runbash "cd $FIX/wt && (echo ready); python3 tests/probe.py $E/out"
+same_refusal "m21: a cd joined by && to a group in brackets that a semicolon ends"
+runbash "cd $M || (echo no) || exit 1; python3 tests/probe.py $E/out"
+same_refusal "m22: a cd joined by || to a group in brackets joined by || to an exit, which the group passes over"
+runbash "cd $M; bash <<EOF"$'\n'"python3 tests/probe.py $E/out"$'\n'"EOF"
+same_refusal "m23: a cd that may fail in front of a shell handed the script file in a heredoc"
+runbash "echo ready | cd $E; python3 tests/probe.py $E/out"
+same_refusal "m24: a cd that ends a pipeline, which bash runs in a shell of its own"
+
+runbash "cd ~+ && python3 tests/probe.py $E/out"
+same_refusal "t1: a cd to ~+, the folder the shell is in, joined by &&"
+runbash "cd ~+; python3 tests/probe.py $E/out"
+same_refusal "t2: a cd to ~+ and a semicolon"
+runbash "cd ~+ || python3 tests/probe.py $E/out"
+same_refusal "t3: a cd to ~+ joined by ||"
+runbash "cd ~- && python3 tests/probe.py $E/out"
+same_refusal "t4: a cd to ~-, the folder the shell was in before"
+runbash "cd ~+ && bash tests/writes.sh"
+refused "t5: a shell script file by its relative name whose text says the whole place, after a cd to ~+"
+runbash "cd ~+ && python3 $N/writes.py"
+refused "t6: a script file by its full path whose text says the whole place, after a cd to ~+"
+
+runbash "cd $M && python3 tests/probe.py $E/out"
+allowed "twin: a cd to a missing folder joined by &&, which runs the script file nowhere when it fails"
+runbash "cd $E && python3 tests/probe.py $E/out"
+allowed "twin: a cd joined by && to a folder written out, where that relative name is no file"
+runbash "cd $FIX/wt && echo ready && python3 tests/probe.py $E/out"
+allowed "twin: a cd into a builder's worktree joined by && to a command joined by && to the script file"
+runbash "cd $FIX/wt || exit 1; python3 tests/probe.py $E/out"
+allowed "twin: a cd into a builder's worktree that leaves the shell where it fails"
+runbash "cd $FIX/wt || exit 1"$'\n'"python3 tests/probe.py $E/out"
+allowed "twin: the same with the script file on a line of its own"
+runbash "bash -c \"cd $FIX/wt && python3 tests/probe.py $E/out\""
+allowed "twin: a cd into a builder's worktree joined by && to the script file, in a string handed to a shell"
+runbash "cd $FIX/wt && bash -c \"python3 tests/probe.py $E/out\""
+allowed "twin: the same cd joined by && to a string handed to a shell"
+runbash "cd $FIX/wt && (echo ready) && python3 tests/probe.py $E/out"
+allowed "twin: the same cd joined by && to a group in brackets joined by && to the script file"
+runbash "cd $FIX/wt && echo \"\$(date)\" && python3 tests/probe.py $E/out"
+allowed "twin: the same cd joined by && to a command that holds a substitution, joined by && to the script file"
+runbash "cd $FIX/wt && { python3 tests/probe.py $E/out; }"
+allowed "twin: the same cd joined by && to the script file in braces"
+runbash "cd $E && python3 $N/writes.py"
+allowed "twin: a script whose text says the whole place, behind a cd joined by &&, which writes in the folder moved to"
+runbash "cd $M; python3 tests/plain.py $E/out"
+allowed "twin: a script file with no payload path in it, after a cd that may fail"
+runbash "cd $M; python3 tests/nothere.py $E/out"
+allowed "twin: a relative name that is no file from the starting folder, after a cd that may fail"
+runbash "cd $M; python3 tests/probe.py $E/out" "$E"
+allowed "twin: a cd that may fail from a session standing in no checkout"
+runbash "cd ~+ && python3 tests/probe.py $E/out" "$E"
+allowed "twin: a cd to ~+ from a session standing in no checkout"
+runbash "cd ~+ && python3 tests/probe.py $E/out" "$FIX/wt"
+allowed "twin: a cd to ~+ from a session standing in a builder's worktree"
+
+echo "9. drafts of the gate these rows would catch"
 
 # A copy of the gate with one line changed, beside the same lib folder. A copy that did not come
 # out one line different proves nothing, so that is checked first.
@@ -400,6 +507,21 @@ draft guesses-that-fail '        script_guesses(_text, _start, _bare)' '        
 draft named-where-it-is-read 'if AGAIN_FROM[0] is not None:' 'if False:'
 draft no-word-of-the-most 'if MORE_AGAIN[0]:' 'if False:'
 draft no-most-read-again '    if len(SCRIPT_READS) - OWN_READS >= FILES_MAX:' '    if False:'
+draft no-cd-that-fails '                    if other != b and not file_found(path, other)[1]:' '                    if False:'
+draft every-cd-may-fail '        return [w[1] != 1 for w in f["worlds"]]' '        return [True for _ in f["worlds"]]'
+draft or-read-as-and '        return [w[1] != 0 for w in f["worlds"]]' '        return [w[1] != 1 for w in f["worlds"]]'
+draft tilde-as-the-reader-names-it '                    if target.startswith("~") and not os.path.expanduser(target).startswith("/"):' '                    if False:'
+draft exit-that-ends-nothing '            elif leaves and not w[2]:' '            elif False:'
+draft exit-in-a-loop '        leaves = f["simple"] and f["cd"] and f["prev"] == "||"' '        leaves = f["cd"] and f["prev"] == "||" and not piped and p["how"] != "&" and bool(LEAVES_SHELL.match(body))'
+draft following-that-fails '    found = _sw.commands(text, start, parts=parts)' '    raise ValueError("a draft")'
+draft any-cd-trusted '        trusted = target is not None and not either_way' '        trusted = target is not None'
+draft pipeline-end-as-zsh-runs-it '        target = None if p["how"] in ("|", "&") else _sw.cd_target(t)' '        target = None if piped or p["how"] == "&" else _sw.cd_target(t)'
+draft never-passes-over '                for x in ([(w[0], runs_it, w[2]), (w[0], passes_it, False)] if w[1] == EITHER else [w]):' '                for x in [w]:'
+draft only-the-way-the-reader-follows '                new.append((w[0], w[1], False))' '                pass'
+draft group-joined-as-the-last-command '                    above["group"] = run if above["group"] is None else "more"' '                    pass'
+draft group-joined-either-way '            if joined and f["group"] != "more":' '            if False:'
+draft string-only-where-the-reader-has-it '                    stays(string[1], d, depth + 1, out, others)' '                    stays(string[1], d, depth + 1, out)'
+draft nothing-where-none-was-given '                    others = ([began[depth]] if d != began[depth] else []) + over.get(depth, [])' '                    others = []'
 KEPT_GATE="${GATE:-}"
 GATE="$DRAFTS/never-from-start/payload-write-gate.sh"
 runbash "cd $E && python3 $N/probe.py $E/out"
@@ -475,6 +597,63 @@ allowed "a draft that says nothing of the ones it does not read again lets k8 th
 GATE="$DRAFTS/no-most-read-again/payload-write-gate.sh"
 runbash "cd \"\$(pwd -P)\"$EIGHT && python3 $N/writes.py"
 refused "a draft that reads every one of them again refuses k9"
+GATE="$DRAFTS/no-cd-that-fails/payload-write-gate.sh"
+runbash "cd $M; python3 tests/probe.py $E/out"
+allowed "a draft that reads nothing again where a cd may have failed lets m1 through"
+runbash "cd ~+ && python3 tests/probe.py $E/out"
+allowed "the same draft lets t1 through"
+runbash "python3 tests/probe.py $E/out"
+refused "the same draft still refuses k1"
+GATE="$DRAFTS/every-cd-may-fail/payload-write-gate.sh"
+runbash "cd $FIX/wt && python3 tests/probe.py $E/out"
+refused "a draft that takes a command after && to run where the cd failed refuses a twin: a script of a builder's worktree"
+GATE="$DRAFTS/or-read-as-and/payload-write-gate.sh"
+runbash "cd $M || python3 tests/probe.py $E/out"
+allowed "a draft that reads || as && lets m2 through"
+runbash "cd $M; python3 tests/probe.py $E/out"
+refused "the same draft still refuses m1"
+GATE="$DRAFTS/tilde-as-the-reader-names-it/payload-write-gate.sh"
+runbash "cd ~+ && python3 tests/probe.py $E/out"
+allowed "a draft that takes ~+ for the folder the shared reader names lets t1 through"
+runbash "cd ~+; python3 tests/probe.py $E/out"
+refused "the same draft still refuses t2"
+GATE="$DRAFTS/exit-that-ends-nothing/payload-write-gate.sh"
+runbash "cd $FIX/wt || exit 1; python3 tests/probe.py $E/out"
+refused "a draft that reads no exit as leaving the shell refuses a twin: a cd that leaves the shell where it fails"
+GATE="$DRAFTS/exit-in-a-loop/payload-write-gate.sh"
+runbash "for f in \$LIST; do echo \$f; cd $FIX/wt || exit 1; done; python3 tests/probe.py $E/out"
+allowed "a draft that reads an exit in a loop as leaving the shell lets m19 through"
+GATE="$DRAFTS/following-that-fails/payload-write-gate.sh"
+runbash "cd $M; python3 tests/probe.py $E/out"
+refused "a draft that cannot follow the shell still refuses m1"
+runbash "cd $FIX/wt && python3 tests/probe.py $E/out"
+refused "the same draft refuses a twin, since it takes the folder the commands began in for one"
+runbash "cd $FIX/wt && python3 tests/plain.py $E/out"
+allowed "the same draft lets through a script file with no payload path in it"
+GATE="$DRAFTS/any-cd-trusted/payload-write-gate.sh"
+runbash "! cd $M && python3 tests/probe.py $E/out"
+allowed "a draft that trusts a cd behind a ! to end as it went lets m9 through"
+GATE="$DRAFTS/pipeline-end-as-zsh-runs-it/payload-write-gate.sh"
+runbash "echo ready | cd $E; python3 tests/probe.py $E/out"
+allowed "a draft that takes a cd that ends a pipeline to move the shell, as zsh runs it, lets m24 through"
+GATE="$DRAFTS/never-passes-over/payload-write-gate.sh"
+runbash "echo ready || cd $E && python3 tests/probe.py $E/out"
+allowed "a draft that never has the shell pass a command over lets m17 through"
+GATE="$DRAFTS/only-the-way-the-reader-follows/payload-write-gate.sh"
+runbash "cd $D || cd $M; python3 tests/probe.py $E/out" "$E"
+allowed "a draft that follows a cd the shell passes over lets m18 through"
+GATE="$DRAFTS/group-joined-as-the-last-command/payload-write-gate.sh"
+runbash "cd $FIX/wt && (echo ready); python3 tests/probe.py $E/out"
+allowed "a draft that joins the command after a group as the one before it was joined lets m21 through"
+GATE="$DRAFTS/group-joined-either-way/payload-write-gate.sh"
+runbash "cd $FIX/wt && (echo ready) && python3 tests/probe.py $E/out"
+refused "a draft that reads no && after a group refuses a twin: a group in brackets joined by && to the script file"
+GATE="$DRAFTS/string-only-where-the-reader-has-it/payload-write-gate.sh"
+runbash "cd $M; bash -c \"python3 tests/probe.py $E/out\""
+allowed "a draft that reads a string only in the folder the reader gives its shell lets m15 through"
+GATE="$DRAFTS/nothing-where-none-was-given/payload-write-gate.sh"
+runbash "cd $M; bash <<EOF"$'\n'"python3 tests/probe.py $E/out"$'\n'"EOF"
+allowed "a draft that takes no folder for a command it was given none for lets m23 through"
 GATE="$KEPT_GATE"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in

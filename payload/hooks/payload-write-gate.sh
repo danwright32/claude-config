@@ -95,6 +95,12 @@
 # That goes down to a script file the file runs in turn. A folder only the shell can work out may
 # be the starting folder, so a script file run in one is read as run from the starting folder too.
 #
+# A cd that may fail leaves the shell where it was (claude-config#5434). A script file the call
+# runs after a cd is read as run from every folder the shell may stand in as it reaches it: the
+# folder the cd names and, unless && alone joins the cd to the command, the folder the shell was
+# in before it. A cd to ~+, ~- or another word only the shell can place is read both ways as well
+# (stays). This too only ever adds a refusal.
+#
 # A shell script file that writes to a path it is handed as an argument names the place in the
 # command that runs it, never in its own text (claude-config#5400). Where a script file this gate
 # reads writes to an argument, that argument as the command hands it is judged as a write, so
@@ -4966,9 +4972,10 @@ def start_guesses(text, bare, start):
         FROM_START.append((text, bare, start))
 
 # What the reading of script files reads, each (a call, the folder it is read from): the call
-# itself, then each command start_call adds, read as a call from the starting folder. No more of
-# those are read than script files of one call. What they name is taken back out below and named
-# after every other reading (HELD_FOR_LAST), as the guesses are.
+# itself, then each command start_call adds, read as a call from the starting folder or from a
+# folder a cd that may fail leaves the shell in. No more of those are read than script files of
+# one call. What they name is taken back out below and named after every other reading
+# (HELD_FOR_LAST), as the guesses are.
 SCRIPT_READS = [(c, cwd) for c in ([cmd] if SCRIPT_CMD == cmd else [cmd, SCRIPT_CMD])]
 OWN_READS = len(SCRIPT_READS)
 AGAIN_FROM, MORE_AGAIN = [None], [False]
@@ -4979,6 +4986,189 @@ def start_call(text, start):
         MORE_AGAIN[0] = True
         return
     SCRIPT_READS.append((text, start))
+
+# A CD THAT MAY FAIL LEAVES THE SHELL WHERE IT WAS (claude-config#5434).
+#
+# The shared reader gives each command the folder it stands in when every cd before it worked. A
+# cd that fails moves nothing, and whether the shell goes on to the next command is set by how
+# the two are joined: after && it does not, after a ; a line break or a || it does. So a script
+# file run by a relative name after a cd to a folder that is not there is the file of that name
+# in the starting folder, while this reading looked for it in the folder named and found none.
+# A cd to ~+ is the same from the other side: the shell stays where it is, and the shared reader
+# names a folder beneath it.
+#
+# stays() follows the shell each way it may go. A cd both worked and failed; a command after &&
+# runs only where the one before did not fail, and one after || only where it did not work. What
+# comes back for a command is every folder the shell may stand in as it reaches it OTHER than the
+# one the shared reader gives, and a command of the call that runs a script file is read again
+# as a call from each of them (start_call), as one in a folder only the shell can work out is.
+# It only adds: the folder the reader gives is read as it was.
+#
+# Where the way cannot be told, both are taken. Only a cd written as one is trusted to end as it
+# went (PLAIN_CD): behind a ! or an if it is not. A command that opens or closes an if, a loop or
+# a function runs either way, and so does the one after a group in brackets unless && or ||
+# alone joins the two. `cd <folder> || exit` ends the shell where the cd failed, so nothing after
+# it runs in the folder the shell was in. A return is not read so, since it ends a function only,
+# and neither is an exit once the shell has met an if, a loop, a case, a group in braces or a
+# function, where the cd and its exit may not run at all.
+# A way that cannot be followed at all (more ways than are kept, a reading the shared reader does
+# not vouch for) leaves a command with no folders here, and the reading below then takes the
+# folder its commands began in for one.
+EITHER = "?"
+OPENS_OR_CLOSES = frozenset(("!", "if", "then", "else", "elif", "fi", "for", "select", "while", "until", "do", "done",
+                             "case", "esac", "function", "time", "coproc"))
+PLAIN_CD = re.compile(r"(?:(?:builtin|command)\s+)?cd(?:\s|\Z)")
+LEAVES_SHELL = re.compile(r"exit(?:\s+[A-Za-z0-9_$?{}\"\x27-]+)?\Z")
+AFTER_GROUP = re.compile(r"\s*\)?\s*(&&|\|\|)\s*\Z")
+FUNCTION_HEAD = re.compile(r"[^\s()]+\s*\(\s*\)")
+
+def apart(worlds):
+    """worlds with each one kept once, in the order they stand."""
+    out = []
+    for w in worlds:
+        if w not in out:
+            out.append(w)
+    return out
+
+def goes(at, target):
+    """Where a cd to target, as lib/shell-words.py reads the word (cd_target), leaves a shell that
+    stands in at: a folder, or the word behind UNKNOWN where only the shell can work it out."""
+    if target == "~+" or target.startswith("~+/"):
+        # The folder the shell is in.
+        return at if at.startswith(UNKNOWN) else os.path.normpath(at + target[2:])
+    if target.startswith("~"):
+        full = os.path.expanduser(target)
+        return full if full.startswith("/") else UNKNOWN + target
+    if target.startswith("/"):
+        return target
+    if target == "-" or at.startswith(UNKNOWN):
+        return UNKNOWN + target
+    return os.path.join(at, target)
+
+def reached(f):
+    """For each way the shell f may be, whether it runs the command after the last one read."""
+    how = f["prev"]
+    if how == "|" and f["ran"] is not None:
+        return list(f["ran"])
+    if how == "&&":
+        return [w[1] != 1 for w in f["worlds"]]
+    if how == "||":
+        return [w[1] != 0 for w in f["worlds"]]
+    return [True for _ in f["worlds"]]
+
+def stays(text, start, depth=0, out=None, also=()):
+    """{(depth, folder, command): [the other folders the shell may stand in as it reaches it]},
+    one list for each time lib/shell-words.py gives that command in that folder at that depth,
+    in the order it gives them (every_command). Each way a shell may be is (its folder, how the
+    last command it ran ended: 0 worked, 1 failed or EITHER, whether every cd in it worked, which
+    is the way the shared reader follows and has its folder from that reader). also is the other
+    folders the shell that runs text may itself stand in."""
+    out = {} if out is None else out
+    parts = []
+    found = _sw.commands(text, start, parts=parts)
+    if len(found) != len(parts):
+        raise ValueError("a reading lib/shell-words.py does not vouch for")
+    frames = {}
+    for k, ((d, t), p) in enumerate(zip(found, parts)):
+        scope = p["scope"]
+        f = frames.get(scope[-1])
+        if f is None:
+            above = next((frames[i] for i in reversed(scope[:-1]) if i in frames), None)
+            f = frames[scope[-1]] = {"worlds": [(start, EITHER, True)] + [(o, EITHER, False) for o in also],
+                                     "prev": None, "ran": None, "cd": False, "group": None, "simple": True}
+            if above is not None:
+                run = reached(above) if above["group"] is None else [True for _ in above["worlds"]]
+                f["worlds"] = [(w[0], EITHER, w[2]) for w, r in zip(above["worlds"], run) if r]
+                # A substitution runs as part of the command that holds it, which is read after
+                # it. A group in brackets is a command of its own, and how it is joined to the
+                # next is in no record.
+                opener = max((s for q in parts for s, e, _ in q["inner"] if s <= p["start"] < e), default=None)
+                if opener is None or text[opener:p["start"]].strip() not in ("$(", "`", "<(", ">(", "=("):
+                    above["group"] = run if above["group"] is None else "more"
+        worlds = [(d if w[2] else w[0], w[1], w[2]) for w in f["worlds"]]
+        if f["group"] is not None:
+            joined = AFTER_GROUP.match(text[parts[k - 1]["end"]:p["start"]]) if k else None
+            if joined and f["group"] != "more":
+                worlds = [(w[0], EITHER if r else w[1], w[2]) for w, r in zip(worlds, f["group"])]
+                f["prev"] = joined.group(1)
+            else:
+                worlds = [(w[0], EITHER, w[2]) for w in worlds]
+                f["prev"] = None
+            f["group"] = None
+        body = t.strip()
+        braced = body.startswith("{") and body[1:2].strip() == ""
+        if braced:
+            body = body[1:].strip()
+        first = body.split(None, 1)[0] if body else ""
+        either_way = first in OPENS_OR_CLOSES or first.startswith("}")
+        if either_way or braced or FUNCTION_HEAD.match(body) or p["how"] == "case":
+            # Inside an if, a loop, a case, a group or a function a command may not run at all.
+            f["simple"] = False
+        if not either_way and f["prev"] in ("&&", "||"):
+            # A way whose last command ended either way is two: one that runs this command, and
+            # one that passes it over, which the shared reader does not follow.
+            runs_it, passes_it = (0, 1) if f["prev"] == "&&" else (1, 0)
+            split = []
+            for w in worlds:
+                for x in ([(w[0], runs_it, w[2]), (w[0], passes_it, False)] if w[1] == EITHER else [w]):
+                    split.append(x)
+            worlds = split
+        if f["prev"] != "|":
+            # After a | the ways stand as the member before left them, one answer for each.
+            worlds = apart(worlds)
+        f["worlds"] = worlds
+        run = [True for _ in worlds] if either_way else reached(f)
+        others = []
+        for w, r in zip(worlds, run):
+            if r and w[0] != d and w[0] not in others:
+                others.append(w[0])
+        out.setdefault((depth, d, t), []).append(others)
+        piped = p["how"] == "|" or f["prev"] == "|"
+        # The shared reader follows a cd that ends a pipeline, as zsh runs it; bash runs it in a
+        # shell of its own, so it is taken to end either way. One before the last, or sent to
+        # the background, moves nothing in any shell.
+        target = None if p["how"] in ("|", "&") else _sw.cd_target(t)
+        trusted = target is not None and not either_way and not piped and bool(PLAIN_CD.match(body))
+        leaves = f["simple"] and f["cd"] and f["prev"] == "||" and not piped and p["how"] != "&" and bool(LEAVES_SHELL.match(body))
+        new = []
+        for w, r in zip(worlds, run):
+            if p["how"] == "|":
+                # A member of a pipeline before the last: what it left is asked of the last one.
+                new.append(w)
+            elif not r and w[2] and target is not None:
+                # The shared reader follows a cd the shell passes over, so the way it follows
+                # is kept beside the one that stays.
+                new.append((w[0], w[1], False))
+                new.append((w[0], EITHER, True))
+            elif not r:
+                new.append(w)
+            elif leaves and not w[2]:
+                continue
+            elif target is None:
+                new.append((w[0], EITHER, w[2]))
+            else:
+                went, failed = (0, 1) if trusted else (EITHER, EITHER)
+                if w[2]:
+                    new.append((w[0], went, True))
+                    if target.startswith("~") and not os.path.expanduser(target).startswith("/"):
+                        new.append((goes(w[0], target), went, False))
+                else:
+                    new.append((goes(w[0], target), went, False))
+                new.append((w[0], failed, False))
+        f["ran"] = run if p["how"] == "|" else None
+        f["worlds"] = new if p["how"] == "|" else apart(new)
+        if len(f["worlds"]) > WORLDS_MAX:
+            raise ValueError("more ways than are followed")
+        f["prev"], f["cd"] = p["how"], trusted
+        if depth < 4:
+            try:
+                string = _sw.wrapped(_sw.command_rest(t)[0])
+                if string and string[1] is not None:
+                    stays(string[1], d, depth + 1, out, others)
+            except Exception:
+                # Left with no folders, so the reading below takes the folder they began in.
+                pass
+    return out
 
 READING_NOW[0] = "script files"
 # The commands of the reading under way, for its handler: none before the first is read.
@@ -5027,12 +5217,35 @@ try:
         # the text of that file where what its names stand for could not be worked out.
         handed = {}
         lost = {}
+        # The other folders the shell may stand in as it reaches each command of the call, where
+        # a cd before it may have failed (stays). Where stays gave none for a command, the folder
+        # the commands at its depth began in, as the shared reader has it, is taken for one, with
+        # those of the command that runs them.
+        stay, began, over = None, {}, {}
+        if every and cwd_abs:
+            began[0] = cwd_abs
+            try:
+                stay = stays(script_cmd, cwd_abs)
+            except Exception:
+                stay = {}
         for at, (d, text, wrapper, why, depth) in enumerate(every):
             b = move(d, from_dir) if d else from_dir
             as_read = b
             is_own = left.get((d, text, depth), 0) > 0
             if is_own:
                 left[(d, text, depth)] -= 1
+            others = []
+            if is_own and stay is not None:
+                told = stay.get((depth, d, text))
+                if told:
+                    others = told.pop(0)
+                elif depth in began:
+                    others = ([began[depth]] if d != began[depth] else []) + over.get(depth, [])
+                # A folder only the shell can work out may be the folder the call started in.
+                others = [from_dir if o.startswith(UNKNOWN) else move(o, from_dir) for o in others]
+                others = [from_dir if o.startswith(UNKNOWN) else o for o in others]
+            if wrapper:
+                began[depth + 1], over[depth + 1] = d, others
             # The same for the file this command stands in, and whether it stands in no function.
             st, alone = handed.get(depth), True
             if st is not None:
@@ -5136,6 +5349,11 @@ try:
             if is_own and sf and b.startswith(UNKNOWN) and not file_found(path, sf)[1]:
                 if read_at == OWN_READS - 1:
                     start_call(text, sf)
+            # The same from each folder a cd that may fail leaves the shell in.
+            if read_at == OWN_READS - 1:
+                for other in others:
+                    if other != b and not file_found(path, other)[1]:
+                        start_call(text, other)
             if by_shell and _sw.compiled_program(path, d, wrapper):
                 continue
             if by_shell and _sw.script_text(path, d, wrapper) is not None:
@@ -5323,7 +5541,8 @@ for unread_text in WHOLE_UNREAD:
 
 # The guesses of each script file a folder change in front did not move, placed in the folder its
 # commands would have begun in, and what each command run in a folder only the shell can work
-# out named when it was read as a call from the starting folder (claude-config#5388). Named last,
+# out named when it was read as a call from the starting folder (claude-config#5388), or after a
+# cd that may fail from each folder that leaves the shell in (claude-config#5434). Named last,
 # so every reading above has named each destination it named before this one adds its own.
 READING_NOW[0] = "script files at start"
 try:
@@ -5339,7 +5558,8 @@ for _t in HELD_FOR_LAST:
 if MORE_AGAIN[0]:
     untold("a command that runs more than %d script files in a folder only the shell can work out" % FILES_MAX,
            "payload-write-gate.sh could not tell what all of them do: it reads at most %d of them again "
-           "from the folder the call started in." % FILES_MAX, cwd)
+           "from a folder the call may still stand in, the one it started in or one a cd that may fail "
+           "leaves it in." % FILES_MAX, cwd)
 
 seen = []
 for t in targets:
