@@ -4747,9 +4747,13 @@ also point `GIT_CONFIG_GLOBAL` at a settings file they write, and so does
 pass the gate, and those five are run through the runner. Five of
 the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
 and now write a double dash in front of them, so their options can be read. The one of the 40
-without the line is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
-for ssh, and under the line git refuses the ssh transport before it starts the stand in (measured:
-three rows fail with the line), so it stays refused when run alone and is run through the runner.
+left without the line then, `payload/hooks/test-sleep-queue.sh`, has carried it since
+claude-config#5376. Its fetch that hangs used to give git a stand in for ssh, which git refuses to
+start under the line; it now hangs in git's own upload-pack on a local repository whose HEAD is a
+FIFO. Its origin is a folder whose path reads as the GitHub repository, so it needs no
+`insteadOf`. The rows that check a fetch goes through the ssh program `sleep_worktree` names
+moved to `payload/hooks/test-sleep-queue-ssh.sh`, which must never carry the line and pushes
+nothing, so its run alone is not refused either.
 A suite written
 later that pushes between its own repositories needs the line too, or its run alone is refused.
 Where the line is all such a suite lacks (every push of it stands behind its own variables, or
