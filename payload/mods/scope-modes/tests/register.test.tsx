@@ -4886,6 +4886,8 @@ test('asleep, where a merge deploys and its entry lets one run overnight, an adm
   expect(await call($ as never, bash(`bash ${'/Users'}/y/.claude/hooks/lib/merge-when-ready.sh 7 --squash`, 'd5'))).toMatch(asRegExp(`Blocked overnight: this would merge a PR with merge-when-ready.sh, and ${forms}`))
   // A setting that stands alone in the line is seen only in the line as written.
   expect(await call($ as never, bash('HOOK_TESTS_RUNNING=1; bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash', 'd6'))).toMatch(asRegExp(`Blocked overnight: this would merge a PR with merge-when-ready.sh, and ${forms}`))
+  // So is one set inside an expansion, which holds no NAME= for a reader of the commands to find.
+  expect(await call($ as never, bash('bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash ${HOME::=/tmp/x}', 'd7'))).toMatch(asRegExp(`Blocked overnight: this would merge a PR with merge-when-ready.sh, and ${forms}`))
 })
 
 // #3439: a label set on a PR overnight is judged by the repository's own merge gate, asked through

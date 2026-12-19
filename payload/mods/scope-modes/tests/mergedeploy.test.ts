@@ -86,7 +86,7 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
   const SHA = 'a'.repeat(40)
   const INSTALLED = '~/.claude/hooks/lib/merge-when-ready.sh'
   const SOMEONE = `${'/Users'}/someone`
-  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude (bash ~/.claude/hooks/lib/merge-when-ready.sh, with nothing set in the line and no command before it but cd) or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
+  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags as plain words, nothing in front of bash but cd <folder> &&, nothing after the flags but 2>&1 or | tail -<lines>), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
   test('the installed merge helper and a typed admin merge are the two forms let through, each to the judge that holds it to its checks', () => {
     for (const run of [
       `bash ${INSTALLED} 12 --repo o/live --squash`,
@@ -96,7 +96,12 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
       `${INSTALLED} 12 --repo o/live`,
       // A change of folder before it sets nothing the helper reads, and what follows it in the line cannot reach it.
       `cd ${SOMEONE}/checkout && bash ${INSTALLED} 12 --repo o/live`,
+      `cd ${SOMEONE}/checkout; bash ${INSTALLED} 12 --repo o/live`,
+      `cd ~/Apps/project && rtk bash ${INSTALLED} 12 --repo o/live`,
+      `cd "${SOMEONE}/My Project" && bash ${INSTALLED} 12 --repo o/live`,
+      `/bin/bash ${INSTALLED} 12 --repo=o/live --first --log=/tmp/merge.log --squash --delete-branch`,
       `bash ${INSTALLED} 12 --repo o/live 2>&1 | tail -20`,
+      `bash ${INSTALLED} 12 --repo o/live 2>&1|tail -n 20`,
     ])
       expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: undefined })
     // The home folder's own path counts once the caller has read which folder that is.
@@ -147,6 +152,55 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
       `bash -c '${INSTALLED} 12 --repo o/live'`,
       `gh() { true; }; bash ${INSTALLED} 12 --repo o/live`,
       `git fetch && bash ${INSTALLED} 12 --repo o/live`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+  })
+  test('the helper counts only in a line of plain words: a folder change, the helper and its flags, and the tail of its output', () => {
+    const RUN = `bash ${INSTALLED} 12 --repo o/live`
+    for (const run of [
+      // A variable can be set inside an expansion, with no NAME= anywhere: in the folder, a flag or a redirect.
+      `cd \${HOME::=/tmp/x}; ${RUN}`,
+      `cd \${PATH::=/tmp/fake:/usr/bin:/bin}; ${RUN}`,
+      `cd $(( HOME = 1 )); ${RUN}`,
+      `cd $[ PATH = 1 ]; /bin/${RUN}`,
+      `cd \${(e)HOME::=/tmp/x}; ${RUN}`,
+      `cd /tmp(e:HOME=/tmp/x:); ${RUN}`,
+      `${RUN} \${HOME::=/tmp/x}`,
+      `${RUN} 2>\${HOME::=/tmp/x}/log`,
+      `cd /tmp 2>\${PATH::=/tmp/fake}; ${RUN}`,
+      // The shell, rtk and cd are those words exactly, never a program a folder was chosen for, and the helper is written for bash.
+      `/tmp/fake/${RUN}`,
+      `./sh ${INSTALLED} 12 --repo o/live`,
+      `sh ${INSTALLED} 12 --repo o/live`,
+      `zsh ${INSTALLED} 12 --repo o/live`,
+      `/tmp/fake/rtk ${RUN}`,
+      `rtk proxy ${RUN}`,
+      `/tmp/evil/cd && ${RUN}`,
+      `./cd; ${RUN}`,
+      // A quoted or escaped ~ or $HOME names a folder of the folder the line is run in.
+      `cd /tmp/x && bash "~/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `cd /tmp/x && bash "~"/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      `cd /tmp/x && bash \\~/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      `cd /tmp/x && bash '$HOME/.claude/hooks/lib/merge-when-ready.sh' 12 --repo o/live`,
+      `cd /tmp/x && bash \\$HOME/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      // A redirect on the folder change can empty a gate the helper asks.
+      `cd /tmp > ~/.claude/hooks/block-red-merge.sh; ${RUN}`,
+      `cd /tmp >| ${INSTALLED}; ${RUN}`,
+      // Anything else in front of the helper, after its flags or around it is outside the form, harmless or not.
+      `timeout 900 ${RUN}`,
+      `time ${RUN}`,
+      `(cd /tmp/x && ${RUN})`,
+      `{ ${RUN}; }`,
+      `${RUN}; echo "exit=$?"`,
+      `${RUN} &`,
+      `${RUN} | tee /tmp/merge.log`,
+      `${RUN} > /tmp/merge.log 2>&1`,
+      `${RUN} <<< x`,
+      `${RUN} --log="/tmp/my log"`,
+      `cd /tmp/x\n${RUN}`,
+      `cd /tmp/x && cd /tmp/y && ${RUN}`,
+      `cd - && ${RUN}`,
+      `cd && ${RUN}`,
     ])
       expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
   })
