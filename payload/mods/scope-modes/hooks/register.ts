@@ -7155,6 +7155,13 @@ export const register: Register = on => {
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${held.what}: ${held.why}.`, safeWay: held.again ? 'Claude sends the merge again as the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: held.deny }
       }
+      // Let through now, so a refusal of this same call kept earlier tonight is no longer one the
+      // morning asks about.
+      try {
+        if ((await heldList($)).some(h => h.call === raw && !h.banned)) await changeHeld($, list => list.filter(h => h.call !== raw || h.banned))
+      } catch (err) {
+        $.ui.log(`scope-modes: a merge let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
+      }
     }
     return go(verdict?.cleanups ?? [], verdict?.notes ?? [])
     // #3655: a hook cut for time, or one that throws outside the try above, is refused here. A

@@ -12,26 +12,32 @@ import { etWhen } from './sleep.ts'
 // merge let through there is one file, written before the merge is let through and by its own
 // operation, so a crash after the merge leaves it. A file is only ever created under a name that
 // says what it is, never replaced, so two sessions writing at once and a write made twice leave
-// exactly one. Beside the entries sit four more kinds, written the same way: a deploy once read as
+// exactly one. Beside the entries sit five more kinds, written the same way: a deploy once read as
 // failed, which is what keeps the stop for the rest of the night whatever GitHub shows later; a
-// deploy once read as ended (live, or a merge that did not deploy), which is final and so is not
-// asked of GitHub again; a merge refused after a failure; and a merge let past a deploy as a revert
-// or a fix, with which deploy it named and how. The last two are for the morning report.
+// deploy once read as live, which is final and so is not asked of GitHub again; a merge refused for
+// the night, with the deploy it was held behind; a merge let past a deploy as a revert or a fix,
+// with which deploy it named and how; and each later ask of a merge already in the record that was
+// let through again, which is when that merge may land. A held record stands until the merge it
+// names is let through after it.
 //
 // HOW A DEPLOY ENDED is read from GitHub, never taken from a session, and only from the checks the
 // repository's entry lists as its deploy: a commit on a default branch also carries scheduled jobs
 // and bots whose failure says nothing about the deploy. Each listed name is asked for on the merge
-// commit and its newest run decides. Failed when one finished as a failure; unconfirmed while one
-// is running, has not reported or was canceled, and whenever GitHub could not be asked or answered
-// something this cannot read; did not deploy when one was skipped; live when every one passed. No
-// listed check never reads as every check. A pull request GitHub shows unmerged deployed nothing.
+// commit. Failed when any run of one finished as a failure, or was skipped: GitHub skips a job when
+// a job it needs failed, so a pipeline that broke before its deploy job shows only the skip, and
+// the words say it was skipped. Otherwise the newest run of each name decides: unconfirmed while
+// one is running, has not reported or was canceled, and whenever GitHub could not be asked or
+// answered something this cannot read; live when every one passed. No listed check never reads as
+// every check. A pull request GitHub shows unmerged deployed nothing.
 //
 // THE STOP: before a merge is let through, every other merge of that repository tonight is read.
 // One unconfirmed refuses it until that deploy has finished, in words that say the same command may
 // be sent again, and so does one let through in the last few minutes that GitHub does not show
-// merged yet, whose deploy cannot be read at all. One failed refuses it for the rest of the night.
-// Past a failed or an unconfirmed deploy goes only a pull request that reverts it or names it as
-// the failure it fixes, on a line of its own in its body, so a failed deploy can always be
+// merged yet, whose deploy cannot be read at all. An unconfirmed reading that waiting will not
+// change (no run of the name, a canceled one) refuses for the night once enough time has passed
+// since the merge. One failed refuses it for the rest of the night. Past a failed or an unconfirmed
+// deploy goes only a pull request that reverts it or names it as the failure it fixes, on a line of
+// its own in its body that a reader of the description sees, so a failed deploy can always be
 // repaired. A record that cannot be read or written refuses, and never reads as an empty night.
 //
 // Pure: the folder is reached through `DeployStore` and GitHub through `GhJson`, which register.ts
@@ -51,19 +57,21 @@ export type DeployStore = {
 
 /** One merge that deploys, let through overnight: where, which pull request, when, by which session, and the checks its deploy is read by. */
 export type DeployEntry = { v: number; repo: string; pr: number; at: number; session: string; checks: string[] }
-/** A deploy read as failed, with what GitHub showed at that moment. */
-export type FailedMark = { v: number; repo: string; pr: number; at: number; why: string }
-/** A deploy read as ended for good: live, or a merge whose deploy check was skipped. */
-export type EndedMark = { v: number; repo: string; pr: number; at: number; how: 'live' | 'skipped'; why: string }
-/** A merge refused after a failure: the pull request held, and the failed one (`past`) it was held behind. */
+/** A deploy read as failed, with what GitHub showed at that moment. `skipped` where what it showed was a deploy check skipped, not one that failed. */
+export type FailedMark = { v: number; repo: string; pr: number; at: number; why: string; skipped?: true }
+/** A deploy read as ended for good, which only a live one is. */
+export type EndedMark = { v: number; repo: string; pr: number; at: number; how: 'live'; why: string }
+/** A merge refused for the night: the pull request held, and the one (`past`) whose deploy it was held behind. */
 export type HeldMerge = { v: number; repo: string; pr: number; at: number; session: string; past: number }
 /** A merge let past the deploy of pull request `past`, as a revert of it or a fix naming it. */
 export type PastMerge = { v: number; repo: string; pr: number; at: number; session: string; past: number; how: 'revert' | 'fix' }
-export type Night = { entries: DeployEntry[]; failed: FailedMark[]; ended: EndedMark[]; held: HeldMerge[]; past: PastMerge[] }
+/** A later ask of a merge already in the record that was let through again, at `at`. */
+export type ThroughMark = { v: number; repo: string; pr: number; at: number; session: string }
+export type Night = { entries: DeployEntry[]; failed: FailedMark[]; ended: EndedMark[]; held: HeldMerge[]; past: PastMerge[]; through: ThroughMark[] }
 
-type Kind = 'entry' | 'failed' | 'ended' | 'held' | 'past'
+type Kind = 'entry' | 'failed' | 'ended' | 'held' | 'past' | 'through'
 const SLUG = /^[\w.-]+\/[\w.-]+$/
-const KIND = /\.(entry|failed|ended|held|past-[1-9]\d*)\.json$/
+const KIND = /\.(entry|failed|ended|(?:held|past|through)-[1-9]\d*)\.json$/
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const said = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
@@ -75,10 +83,12 @@ export const deploysDirOf = (sleepDir: string, generation: string): string => `$
 
 /**
  * The one name a record of this kind for this pull request is written under. An owner and a name
- * never hold an `@`. A `past` record also carries the pull request it was let past, so one merge
- * let past two deploys leaves two.
+ * never hold an `@`. A `held` and a `past` record also carry the pull request whose deploy the
+ * merge was held behind or let past, so one merge and two deploys leave two, and a `through`
+ * record the time of that ask, so each later ask leaves its own.
  */
-export const fileOf = (repo: string, pr: number, kind: Kind, past?: number): string => `${repo.toLowerCase().replace('/', '@')}@${pr}.${kind}${kind === 'past' ? `-${past}` : ''}.json`
+export const fileOf = (repo: string, pr: number, kind: Kind, n?: number): string =>
+  `${repo.toLowerCase().replace('/', '@')}@${pr}.${kind}${kind === 'held' || kind === 'past' || kind === 'through' ? `-${n}` : ''}.json`
 
 const isPr = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 const isAt = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
@@ -92,7 +102,7 @@ export const readNight = async (store: DeployStore): Promise<Night | { why: stri
   } catch (err) {
     return { why: `its folder could not be listed (${said(err)})` }
   }
-  const night: Night = { entries: [], failed: [], ended: [], held: [], past: [] }
+  const night: Night = { entries: [], failed: [], ended: [], held: [], past: [], through: [] }
   for (const name of [...names].sort()) {
     const kind = KIND.exec(name)?.[1]?.replace(/-\d+$/, '') as Kind | undefined
     if (!kind) continue
@@ -114,32 +124,38 @@ export const readNight = async (store: DeployStore): Promise<Night | { why: stri
       kind === 'entry'
         ? typeof o?.session === 'string' && isChecks(o.checks)
         : kind === 'failed'
-          ? typeof o?.why === 'string'
+          ? typeof o?.why === 'string' && (o.skipped === undefined || o.skipped === true)
           : kind === 'ended'
-            ? typeof o?.why === 'string' && (o.how === 'live' || o.how === 'skipped')
+            ? typeof o?.why === 'string' && o.how === 'live'
             : kind === 'held'
               ? typeof o?.session === 'string' && isPr(o.past)
-              : typeof o?.session === 'string' && isPr(o?.past) && (o.how === 'revert' || o.how === 'fix')
+              : kind === 'through'
+                ? typeof o?.session === 'string'
+                : typeof o?.session === 'string' && isPr(o?.past) && (o.how === 'revert' || o.how === 'fix')
     const known = !!o && typeof o.v === 'number' && o.v >= 1 && typeof o.repo === 'string' && SLUG.test(o.repo) && isPr(o.pr) && isAt(o.at) && own
     if (!o || !known) return { why: `${name} is not a record this reader knows` }
     const repo = o.repo as string
     const pr = o.pr as number
-    if (fileOf(repo, pr, kind, kind === 'past' ? (o.past as number) : undefined) !== name) return { why: `${name} holds the record of another pull request` }
+    const n = kind === 'held' || kind === 'past' ? (o.past as number) : kind === 'through' ? (o.at as number) : undefined
+    if (fileOf(repo, pr, kind, n) !== name) return { why: `${name} holds the record of another pull request` }
     const base = { v: o.v as number, repo, pr, at: o.at as number }
     if (kind === 'entry') night.entries.push({ ...base, session: o.session as string, checks: o.checks as string[] })
-    else if (kind === 'failed') night.failed.push({ ...base, why: o.why as string })
-    else if (kind === 'ended') night.ended.push({ ...base, how: o.how as EndedMark['how'], why: o.why as string })
+    else if (kind === 'failed') night.failed.push({ ...base, why: o.why as string, ...(o.skipped === true ? { skipped: true as const } : {}) })
+    else if (kind === 'ended') night.ended.push({ ...base, how: 'live', why: o.why as string })
     else if (kind === 'held') night.held.push({ ...base, session: o.session as string, past: o.past as number })
+    else if (kind === 'through') night.through.push({ ...base, session: o.session as string })
     else night.past.push({ ...base, session: o.session as string, past: o.past as number, how: o.how as PastMerge['how'] })
   }
   return night
 }
 
 /**
- * How one overnight deploy ended, as GitHub shows it now. `live` and `skipped` (the merge did not
- * deploy) are final; `failed` is kept by the caller; `unconfirmed` and `unmerged` can still change.
+ * How one overnight deploy ended, as GitHub shows it now. `live` is final; `failed` is kept by the
+ * caller, and says `skipped` where what GitHub showed was a deploy check skipped; `unconfirmed` and
+ * `unmerged` can still change. An unconfirmed reading that waiting will not change carries `since`,
+ * when GitHub says the pull request merged.
  */
-export type Outcome = { kind: 'unmerged' } | { kind: 'live'; why: string } | { kind: 'skipped'; why: string } | { kind: 'failed'; why: string } | { kind: 'unconfirmed'; why: string }
+export type Outcome = { kind: 'unmerged' } | { kind: 'live'; why: string } | { kind: 'failed'; why: string; skipped?: true } | { kind: 'unconfirmed'; why: string; since?: number }
 
 const SHA = /^[0-9a-f]{40}$/i
 // The ways a finished check says the deploy failed. A canceled one says nothing either way: a later
@@ -150,39 +166,48 @@ const PASSED = new Set(['success', 'neutral'])
 /** Where GitHub is asked for the runs of one check name on one commit. */
 export const checkEndpoint = (repo: string, sha: string, name: string): string => `repos/${repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent(name)}&per_page=100`
 
-type Reading = { kind: 'passed' | 'skipped' } | { kind: 'failed' | 'unconfirmed'; why: string }
+// `stuck` marks an unconfirmed reading that waiting will not change.
+type Reading = { kind: 'passed' } | { kind: 'failed'; why: string; skipped?: true } | { kind: 'unconfirmed'; why: string; stuck?: true }
 
-// What the newest run of one listed check says, on the commit the words name.
+// What the runs of one listed check say, on the commit the words name.
 const readCheck = async (repo: string, sha: string, name: string, commit: string, api: GhJson): Promise<Reading> => {
   const a = await api(checkEndpoint(repo, sha, name))
   if ('why' in a) return { kind: 'unconfirmed', why: `GitHub could not be asked about its check ${name} on ${commit} (${a.why})` }
   const unreadable: Reading = { kind: 'unconfirmed', why: `GitHub's answer about its check ${name} on ${commit} could not be read` }
   const o = record(a.json)
   if (!o || typeof o.total_count !== 'number' || !Array.isArray(o.check_runs)) return unreadable
-  // The newest run could be one of those left off a list cut short.
-  if (o.total_count > o.check_runs.length) return { kind: 'unconfirmed', why: `GitHub did not list every run of its check ${name} on ${commit}` }
   let newest: Record<string, unknown> | undefined
+  let failed: Record<string, unknown> | undefined
+  let skipped = false
   for (const run of o.check_runs) {
     const r = record(run)
     if (!r || typeof r.name !== 'string' || typeof r.status !== 'string' || typeof r.id !== 'number') return unreadable
-    if (r.name === name && (!newest || r.id > (newest.id as number))) newest = r
+    if (r.name !== name) continue
+    if (!newest || r.id > (newest.id as number)) newest = r
+    if (r.status !== 'completed' || typeof r.conclusion !== 'string') continue
+    if (FAILED.has(r.conclusion) && (!failed || r.id > (failed.id as number))) failed = r
+    if (r.conclusion === 'skipped') skipped = true
   }
-  if (!newest) return { kind: 'unconfirmed', why: `its check ${name} has not reported on ${commit}` }
+  // Two workflows can each carry a job of this name, and one workflow can run twice on a commit, so
+  // a newer run that passed does not answer for another that failed or was skipped.
+  if (failed) return { kind: 'failed', why: `its check ${name} is ${failed.conclusion} on ${commit}` }
+  if (skipped) return { kind: 'failed', skipped: true, why: `its check ${name} was skipped on ${commit}, which GitHub does when a job it needs failed` }
+  // The newest run could be one of those left off a list cut short.
+  if (o.total_count > o.check_runs.length) return { kind: 'unconfirmed', stuck: true, why: `GitHub did not list every run of its check ${name} on ${commit}` }
+  if (!newest) return { kind: 'unconfirmed', stuck: true, why: `its check ${name} has not reported on ${commit}` }
   if (newest.status !== 'completed') return { kind: 'unconfirmed', why: `its check ${name} is ${newest.status} on ${commit}` }
   const ended = newest.conclusion
   if (typeof ended !== 'string') return unreadable
-  if (FAILED.has(ended)) return { kind: 'failed', why: `its check ${name} is ${ended} on ${commit}` }
   if (PASSED.has(ended)) return { kind: 'passed' }
-  if (ended === 'skipped') return { kind: 'skipped' }
-  if (ended === 'cancelled') return { kind: 'unconfirmed', why: `its check ${name} was canceled on ${commit}, so nothing shows the deploy is live` }
-  return { kind: 'unconfirmed', why: `its check ${name} ended as ${ended} on ${commit}, which says neither that the deploy is live nor that it failed` }
+  if (ended === 'cancelled') return { kind: 'unconfirmed', stuck: true, why: `its check ${name} was canceled on ${commit}, so nothing shows the deploy is live` }
+  return { kind: 'unconfirmed', stuck: true, why: `its check ${name} ended as ${ended} on ${commit}, which says neither that the deploy is live nor that it failed` }
 }
 
 /**
- * The outcome of the deploy a merged pull request started: what the newest run of each check in
- * `checks`, the repository's deploy checks, says on its merge commit. No other check is asked
- * about. A pull request not merged is read no further, since the merge commit GitHub names for an
- * open one is only its trial merge.
+ * The outcome of the deploy a merged pull request started: what the runs of each check in `checks`,
+ * the repository's deploy checks, say on its merge commit. No other check is asked about. A pull
+ * request not merged is read no further, since the merge commit GitHub names for an open one is
+ * only its trial merge.
  */
 export const deployOutcome = async (repo: string, pr: number, checks: string[], api: GhJson): Promise<Outcome> => {
   if (!checks.length) return { kind: 'unconfirmed', why: `no deploy check is listed for ${repo}, so nothing can show its deploy is live` }
@@ -194,17 +219,23 @@ export const deployOutcome = async (repo: string, pr: number, checks: string[], 
   const sha = o.merge_commit_sha
   if (typeof sha !== 'string' || !SHA.test(sha)) return { kind: 'unconfirmed', why: 'GitHub named no merge commit for it' }
   const commit = `its merge commit ${sha.toLowerCase().slice(0, 12)}`
+  const mergedAt = typeof o.merged_at === 'string' ? Date.parse(o.merged_at) : Number.NaN
   let unconfirmed: string | undefined
+  let stuck: string | undefined
   let skipped: string | undefined
   for (const name of checks) {
     const r = await readCheck(repo, sha, name, commit, api)
-    // A failure read is a failure, whatever else is still running or could not be read beside it.
-    if (r.kind === 'failed') return { kind: 'failed', why: r.why }
+    // A failure read is a failure, whatever else is still running or could not be read beside it,
+    // and one that failed outright is said before one that was skipped.
+    if (r.kind === 'failed' && !r.skipped) return { kind: 'failed', why: r.why }
+    if (r.kind === 'failed') skipped ??= r.why
     if (r.kind === 'unconfirmed') unconfirmed ??= r.why
-    if (r.kind === 'skipped') skipped ??= `its check ${name} was skipped on ${commit}`
+    if (r.kind === 'unconfirmed' && r.stuck) stuck ??= r.why
   }
+  if (skipped) return { kind: 'failed', skipped: true, why: skipped }
+  // One listed check that waiting will not change leaves the deploy unconfirmed whatever the rest do.
+  if (stuck && Number.isFinite(mergedAt)) return { kind: 'unconfirmed', why: stuck, since: mergedAt }
   if (unconfirmed) return { kind: 'unconfirmed', why: unconfirmed }
-  if (skipped) return { kind: 'skipped', why: skipped }
   return { kind: 'live', why: `${checks.length === 1 ? 'its check' : 'its checks'} ${checks.join(', ')} passed on ${commit}` }
 }
 
@@ -213,13 +244,55 @@ export const revertLine = (repo: string, pr: number): string => `Reverts ${repo}
 /** The one line by which a pull request names the overnight deploy it fixes. */
 export const fixLine = (pr: number): string => `Fixes the overnight deploy of #${pr}`
 
+// The lines of a description as its reader sees them: nothing inside an HTML comment, and nothing
+// inside a code fence. A comment or a fence left open runs to the end, as GitHub renders it.
+const shownLines = (body: string): string[] => {
+  const shown: string[] = []
+  let fence: { mark: string; length: number } | undefined
+  let comment = false
+  for (const line of body.split(/\r?\n/)) {
+    if (fence) {
+      const close = /^\s*(`+|~+)\s*$/.exec(line)?.[1]
+      if (close && close[0] === fence.mark && close.length >= fence.length) fence = undefined
+      continue
+    }
+    let rest = line
+    let text = ''
+    for (;;) {
+      if (comment) {
+        const end = rest.indexOf('-->')
+        if (end < 0) break
+        comment = false
+        rest = rest.slice(end + 3)
+      }
+      const start = rest.indexOf('<!--')
+      if (start < 0) {
+        text += rest
+        break
+      }
+      text += rest.slice(0, start)
+      rest = rest.slice(start + 4)
+      comment = true
+    }
+    // A fence opens on a line that starts with its marks; backticks later on the line make it a code span.
+    const open = /^\s*(`{3,}|~{3,})(.*)$/.exec(text)
+    if (open && !(open[1]?.startsWith('`') && open[2]?.includes('`'))) {
+      fence = { mark: (open[1] as string)[0] as string, length: (open[1] as string).length }
+      continue
+    }
+    shown.push(text.trim())
+  }
+  return shown
+}
+
 /**
  * How a pull request's body says it may merge past the deploy of pull request `pr` in `repo`: as a
- * revert of it, as a fix naming it, or not at all. Each is a whole line, so a sentence that only
- * mentions one is neither.
+ * revert of it, as a fix naming it, or not at all. Each is a whole line a reader of the description
+ * sees, so a sentence that only mentions one is neither, and nor is a line inside a comment or a
+ * code fence.
  */
 export const getsPast = (body: string, repo: string, pr: number): 'revert' | 'fix' | undefined => {
-  const lines = body.split(/\r?\n/).map(l => l.trim())
+  const lines = shownLines(body)
   const revert = revertLine(repo, pr)
   // GitHub spells the repository as it is named, which may differ in case from tonight's lists.
   if (lines.some(l => l.startsWith('Reverts ') && l.toLowerCase() === revert.toLowerCase())) return 'revert'
@@ -250,10 +323,33 @@ export type Stop =
  */
 export const RECENT_MS = 5 * 60_000
 
+/**
+ * How long after a merge a deploy that waiting will not confirm stops being one to send again for.
+ * GitHub makes a check's run when its workflow is queued, seconds after the push and minutes after
+ * it on busy runners, so a run still absent half an hour on is not coming, and one canceled has not
+ * been run again by anybody. An estimate, not a measurement of any repository.
+ */
+export const STALLED_MS = 30 * 60_000
+
 const LEAVE = 'Leave the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.'
+const STAYS = 'write a note for the morning report saying what is waiting and why, and carry on with other work.'
 const SOON = 'This refusal is not final: send the same command again in a few minutes.'
 const pastSaid = (repo: string, pr: number) =>
   `A pull request that reverts #${pr} or fixes it says so in its body, on a line of its own, and may merge now: "${revertLine(repo, pr)}", as GitHub's Revert button writes it, or "${fixLine(pr)}".`
+
+// The last time a merge in the record was let through: its entry's, or a later ask's.
+const lastThrough = (night: Night, e: { repo: string; pr: number; at: number }): number =>
+  Math.max(e.at, ...night.through.filter(t => sameRepo(t.repo, e.repo) && t.pr === e.pr).map(t => t.at))
+
+// A held record stands until the merge it names is let through after it. The same instant leaves it
+// standing: a merge shown as waiting that went through is the smaller fault of the two.
+const stillHeld = (night: Night, h: HeldMerge): boolean => {
+  const e = night.entries.find(x => sameRepo(x.repo, h.repo) && x.pr === h.pr)
+  return !e || lastThrough(night, e) <= h.at
+}
+
+// How a failed deploy is said: one whose check was skipped is said as that, never as a failure seen.
+const wentWrong = (f: { why: string; skipped?: true }): string => (f.skipped ? `did not run (${f.why}), which is read as a failed deploy` : `failed (${f.why})`)
 
 /**
  * The one judgement of a merge where a merge deploys, asked wherever one is let through: at the
@@ -283,26 +379,28 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
   // Every other pull request let through there tonight: never its own entry, which the first ask
   // of this same merge wrote.
   const others = night.entries.filter(e => sameRepo(e.repo, repo) && e.pr !== pr).sort((a, b) => a.at - b.at || a.pr - b.pr)
-  const failed: { pr: number; why: string }[] = []
-  const unconfirmed: { pr: number; why: string }[] = []
-  const onItsWay: DeployEntry[] = []
+  const failed: { pr: number; why: string; skipped?: true }[] = []
+  const unconfirmed: { pr: number; why: string; since?: number }[] = []
+  const onItsWay: { pr: number; at: number }[] = []
   let unwritten = ''
   for (const e of others) {
     const mark = night.failed.find(f => sameRepo(f.repo, repo) && f.pr === e.pr)
     if (mark) {
-      failed.push({ pr: e.pr, why: mark.why })
+      failed.push({ pr: e.pr, why: mark.why, ...(mark.skipped ? { skipped: true as const } : {}) })
       continue
     }
     if (night.ended.some(d => sameRepo(d.repo, repo) && d.pr === e.pr)) continue
     const outcome = await deployOutcome(repo, e.pr, checks, api)
-    if (outcome.kind === 'unconfirmed') unconfirmed.push({ pr: e.pr, why: outcome.why })
+    if (outcome.kind === 'unconfirmed') unconfirmed.push({ pr: e.pr, why: outcome.why, ...(outcome.since !== undefined ? { since: outcome.since } : {}) })
     else if (outcome.kind === 'unmerged') {
-      if (ask.now - e.at < RECENT_MS) onItsWay.push(e)
+      // Counted from the last time it was let through, which is when its merge may land.
+      const at = lastThrough(night, e)
+      if (ask.now - at < RECENT_MS) onItsWay.push({ pr: e.pr, at })
     } else if (outcome.kind === 'failed') {
-      failed.push({ pr: e.pr, why: outcome.why })
+      failed.push({ pr: e.pr, why: outcome.why, ...(outcome.skipped ? { skipped: true as const } : {}) })
       // Written the moment it is seen, so a check run again later does not lift the stop.
       try {
-        await store.create(fileOf(repo, e.pr, 'failed'), JSON.stringify({ v: 1, repo: e.repo, pr: e.pr, at: ask.now, why: outcome.why } satisfies FailedMark))
+        await store.create(fileOf(repo, e.pr, 'failed'), JSON.stringify({ v: 1, repo: e.repo, pr: e.pr, at: ask.now, why: outcome.why, ...(outcome.skipped ? { skipped: true as const } : {}) } satisfies FailedMark))
       } catch (err) {
         unwritten = ` That failure could not be written to the record of tonight's deploys (${said(err)}), so it holds only while GitHub still shows it.`
       }
@@ -310,10 +408,19 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
       // Final, so kept to save asking GitHub again. One that could not be kept is only asked
       // about again at the next merge, and the write of this merge's own entry below still
       // refuses where the record cannot be written at all.
-      await store.create(fileOf(repo, e.pr, 'ended'), JSON.stringify({ v: 1, repo: e.repo, pr: e.pr, at: ask.now, how: outcome.kind, why: outcome.why } satisfies EndedMark)).catch(() => false)
+      await store.create(fileOf(repo, e.pr, 'ended'), JSON.stringify({ v: 1, repo: e.repo, pr: e.pr, at: ask.now, how: 'live', why: outcome.why } satisfies EndedMark)).catch(() => false)
     }
   }
 
+  // A merge refused for the night is kept for the morning report, behind the deploy that held it.
+  const keepHeld = async (behind: number): Promise<string> => {
+    try {
+      await store.create(fileOf(repo, pr, 'held', behind), JSON.stringify({ v: 1, repo, pr, at: ask.now, session: ask.session, past: behind } satisfies HeldMerge))
+      return ''
+    } catch (err) {
+      return ` That this merge was held could not be written for the morning report (${said(err)}).`
+    }
+  }
   const past: Past[] = []
   for (const b of failed) {
     const how = getsPast(body, repo, b.pr)
@@ -321,19 +428,14 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
       past.push({ pr: b.pr, how })
       continue
     }
-    let unkept = ''
-    try {
-      await store.create(fileOf(repo, pr, 'held'), JSON.stringify({ v: 1, repo, pr, at: ask.now, session: ask.session, past: b.pr } satisfies HeldMerge))
-    } catch (err) {
-      unkept = ` That this merge was held could not be written for the morning report (${said(err)}).`
-    }
+    const unkept = await keepHeld(b.pr)
     return {
       allow: false,
       cause: 'failed',
       again: false,
       blocker: b.pr,
-      why: `the deploy of PR #${b.pr}, merged there earlier tonight, failed (${b.why}), so nothing more merges in ${repo} tonight except a pull request that reverts #${b.pr} or fixes it`,
-      next: `${pastSaid(repo, b.pr)} Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work.${unwritten}${unkept}`,
+      why: `the deploy of PR #${b.pr}, merged there earlier tonight, ${wentWrong(b)}, so nothing more merges in ${repo} tonight except a pull request that reverts #${b.pr} or fixes it`,
+      next: `${pastSaid(repo, b.pr)} Any other pull request stays open: ${STAYS}${unwritten}${unkept}`,
     }
   }
   for (const b of unconfirmed) {
@@ -341,6 +443,18 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
     if (how) {
       past.push({ pr: b.pr, how })
       continue
+    }
+    // Sending again helps only while the deploy can still finish.
+    if (b.since !== undefined && ask.now - b.since >= STALLED_MS) {
+      const unkept = await keepHeld(b.pr)
+      return {
+        allow: false,
+        cause: 'unconfirmed',
+        again: false,
+        blocker: b.pr,
+        why: `the deploy of PR #${b.pr} is still unconfirmed ${STALLED_MS / 60_000} minutes or more after it merged there at ${etWhen(b.since)} (${b.why}), which waiting will not change`,
+        next: `This refusal is final for tonight: leave the green PR open and ${STAYS} ${pastSaid(repo, b.pr)}${unkept}`,
+      }
     }
     return {
       allow: false,
@@ -363,15 +477,18 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
       next: SOON,
     }
 
-  // Let through: written first, and read back, so what merges next is in the record (a write that
-  // found the entry already there is the same merge asked about again). What it was let past is
-  // written before it, so no entry stands for a merge whose way past a deploy is not on record.
+  // Let through: written first, and read back, so what merges next is in the record. A write that
+  // found the entry already there is the same merge asked about again: the entry stands as it is,
+  // and this later time is written beside it, since the merge may land from now. What it was let
+  // past is written before it, so no entry stands for a merge whose way past a deploy is not on
+  // record.
   const unrecorded = (why: string): Stop => ({ allow: false, cause: 'record', again: false, why: `this merge could not be written to the record of tonight's deploys (${why}), so it was not let through`, next: LEAVE })
   const name = fileOf(repo, pr, 'entry')
   let kept: string | null
   try {
     for (const p of past) await store.create(fileOf(repo, pr, 'past', p.pr), JSON.stringify({ v: 1, repo, pr, at: ask.now, session: ask.session, past: p.pr, how: p.how } satisfies PastMerge))
-    await store.create(name, JSON.stringify({ v: 1, repo, pr, at: ask.now, session: ask.session, checks } satisfies DeployEntry))
+    const first = await store.create(name, JSON.stringify({ v: 1, repo, pr, at: ask.now, session: ask.session, checks } satisfies DeployEntry))
+    if (!first) await store.create(fileOf(repo, pr, 'through', ask.now), JSON.stringify({ v: 1, repo, pr, at: ask.now, session: ask.session } satisfies ThroughMark))
     kept = await store.read(name)
   } catch (err) {
     return unrecorded(said(err))
@@ -379,11 +496,14 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
   if (kept === null) return unrecorded(`${name} was not there once written`)
 
   // Two asks made side by side each read the record before the other wrote to it. So it is read
-  // once more: an entry there now that was not there before is a merge let through at the same
-  // moment, and each of the two is refused and may be sent again.
+  // once more: another pull request let through there now, by an entry or a later ask, that was
+  // not there before is a merge let through at the same moment, and each of the two is refused and
+  // may be sent again.
   const after = await readNight(store)
   if ('why' in after) return { allow: false, cause: 'record', again: false, why: `the record of tonight's deploys could not be read back (${after.why}), so whether another merge in ${repo} was let through at the same moment is not known`, next: LEAVE }
-  const beside = after.entries.find(e => sameRepo(e.repo, repo) && e.pr !== pr && !others.some(o => o.pr === e.pr))
+  const throughOthers = (n: Night) => [...n.entries, ...n.through].filter(t => sameRepo(t.repo, repo) && t.pr !== pr)
+  const seen = new Set(throughOthers(night).map(t => `${t.pr}@${t.at}`))
+  const beside = throughOthers(after).find(t => !seen.has(`${t.pr}@${t.at}`))
   if (beside) return { allow: false, cause: 'unconfirmed', again: true, blocker: beside.pr, why: `PR #${beside.pr} was let through there at the same moment, so its deploy cannot be read yet`, next: SOON }
   return { allow: true, recorded: true, past }
 }
@@ -424,9 +544,9 @@ export const prOfPinned = (command: Cmd, form: PinnedForm, repo: string): { pr: 
   return 'refuse' in p ? unnamed : { pr: p.pr }
 }
 
-const RANK = { failed: 0, unconfirmed: 1, live: 2, skipped: 3, unmerged: 4, unread: 5 } as const
+const RANK = { failed: 0, unconfirmed: 1, live: 2, unmerged: 3, unread: 4 } as const
 
-/** One line of the morning report's lead. `look` marks one Dan is asked about in the morning: a failed or unconfirmed deploy, or a record that could not be read. */
+/** One line of the morning report's lead. `look` marks one Dan is asked about in the morning: a failed or unconfirmed deploy, a deploy check skipped, or a record that could not be read. */
 export type ReportRow = { text: string; look: boolean }
 
 /**
@@ -443,20 +563,19 @@ export const nightReport = async (store: DeployStore, api: GhJson | null): Promi
   for (const e of night.entries) {
     const mark = night.failed.find(f => sameRepo(f.repo, e.repo) && f.pr === e.pr)
     const done = night.ended.find(d => sameRepo(d.repo, e.repo) && d.pr === e.pr)
-    const outcome: Outcome | { kind: 'unread' } = mark ? { kind: 'failed', why: mark.why } : done ? { kind: done.how, why: done.why } : api ? await deployOutcome(e.repo, e.pr, e.checks, api) : { kind: 'unread' }
+    const outcome: Outcome | { kind: 'unread' } = mark ? { kind: 'failed', why: mark.why, ...(mark.skipped ? { skipped: true as const } : {}) } : done ? { kind: 'live', why: done.why } : api ? await deployOutcome(e.repo, e.pr, e.checks, api) : { kind: 'unread' }
     const through = `let through at ${etWhen(e.at)}`
     const prs = (ns: number[]) => [...ns].sort((a, b) => a - b)
-    const held = prs(night.held.filter(h => sameRepo(h.repo, e.repo) && h.past === e.pr).map(h => h.pr))
+    const held = prs(night.held.filter(h => sameRepo(h.repo, e.repo) && h.past === e.pr && stillHeld(night, h)).map(h => h.pr))
     const over = night.past.filter(p => sameRepo(p.repo, e.repo) && p.past === e.pr).sort((a, b) => a.pr - b.pr)
     // What stands behind a deploy that went wrong: the merges held after it, and those let past it.
     const behind = `${held.length ? ` Held after it: ${held.map(h => `PR #${h}`).join(', ')}.` : ''}${over.length ? ` Let past it: ${over.map(p => `PR #${p.pr} as a ${p.how}`).join(', ')}.` : ''}`
     const own = night.past.filter(p => sameRepo(p.repo, e.repo) && p.pr === e.pr).sort((a, b) => a.past - b.past)
     const wentPast = own.map(p => ` It was let past the deploy of PR #${p.past} as a ${p.how}.`).join('')
     let line: string
-    if (outcome.kind === 'failed') line = `the deploy of PR #${e.pr}, ${through}, failed (${outcome.why}).${behind}`
+    if (outcome.kind === 'failed') line = `the deploy of PR #${e.pr}, ${through}, ${wentWrong(outcome)}.${behind}`
     else if (outcome.kind === 'unconfirmed') line = `the deploy of PR #${e.pr}, ${through}, is unconfirmed (${outcome.why}).${behind}`
     else if (outcome.kind === 'live') line = `the deploy of PR #${e.pr}, ${through}, is live (${outcome.why}).`
-    else if (outcome.kind === 'skipped') line = `PR #${e.pr}, ${through}, merged and did not deploy (${outcome.why}).`
     else if (outcome.kind === 'unmerged') line = `PR #${e.pr} was ${through} and GitHub shows it unmerged, so it deployed nothing.`
     else line = `PR #${e.pr} was ${through}; how its deploy ended is read from GitHub at wake.`
     rows.push({ rank: RANK[outcome.kind], repo: e.repo, pr: e.pr, row: { look: outcome.kind === 'failed' || outcome.kind === 'unconfirmed', text: `${e.repo}: ${line}${wentPast}` } })

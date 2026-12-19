@@ -1451,7 +1451,7 @@ deploy_night g80
 deploy_let g80 5 60; deploy_let g80 6 30; deploy_let g80 8 90; deploy_let g80 9 100
 deploy_gh 5 "$DN_SHA5" failure; deploy_gh 6 "$DN_SHA6" success; deploy_gh 9 "$DN_SHA9" success
 printf '{"number":8,"merged":false,"merge_commit_sha":null,"body":""}' > "$FAKE/gh-api-repos_acme_widget_pulls_8"
-printf '{"v":1,"repo":"acme/widget","pr":7,"at":%s,"session":"aaaa1111","past":5}' "$((SINCE + 7200000))" > "$WORK/g80/.claude/state/sleep/deploys/g80/acme@widget@7.held.json"
+printf '{"v":1,"repo":"acme/widget","pr":7,"at":%s,"session":"aaaa1111","past":5}' "$((SINCE + 7200000))" > "$WORK/g80/.claude/state/sleep/deploys/g80/acme@widget@7.held-5.json"
 printf '{"v":1,"repo":"acme/widget","pr":9,"at":%s,"session":"aaaa1111","past":5,"how":"fix"}' "$((SINCE + 6000000))" > "$WORK/g80/.claude/state/sleep/deploys/g80/acme@widget@9.past-5.json"
 DN_FAILED="acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12}). Held after it: PR #7. Let past it: PR #9 as a fix."
 r="$(deploy_render g80 --final)"
@@ -1496,6 +1496,14 @@ deploy_night g85; deploy_let g85 6 30; deploy_gh 6 "$DN_SHA6" success
 r="$(deploy_render g85 --final)"
 check_eq "a night whose every deploy is live says each one (#4920)" "acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA6:0:12})." "$(section_rows "$r" "Overnight deploys")"
 check_eq "and hands the morning no row, saying nothing needs a look (#4920)" "|1" "$(deploy_needs g85)|$(printf '%s\n' "$r" | grep -c '^Nothing needs a look\.$')"
+
+# A listed deploy check GitHub shows skipped is read as a failed deploy, said as skipped, and put to
+# Dan: GitHub skips a job when a job it needs failed.
+deploy_night g86; deploy_let g86 6 30; deploy_gh 6 "$DN_SHA6" skipped
+r="$(deploy_render g86 --final)"
+DN_SKIPPED="acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, did not run (its check Deploy app was skipped on its merge commit ${DN_SHA6:0:12}, which GitHub does when a job it needs failed), which is read as a failed deploy."
+check_eq "a deploy whose listed check was skipped is said as one that did not run, never as one that did not deploy (#4920)" "$DN_SKIPPED" "$(section_rows "$r" "Overnight deploys")"
+check_eq "and a skipped deploy is a row the morning puts to Dan (#4920)" "look|||$DN_SKIPPED" "$(deploy_needs g86)"
 
 # A record that cannot be read is said, loudly, in the same place, and put to Dan: never an empty night (L10).
 deploy_night g83; deploy_let g83 5 60; printf 'not a record' > "$WORK/g83/.claude/state/sleep/deploys/g83/acme@widget@6.entry.json"
