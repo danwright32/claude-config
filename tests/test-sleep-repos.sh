@@ -42,7 +42,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 # The reader's rules, as readRepoLists applies them: a record, v >= 1, both lists, every entry
 # owner/name, mergeDeploys true or false when given, adminMerge (on a mergeOnly entry, when given)
-# only "green-pinned" (#2125), waitOwners (when given) a list of owner names,
+# only "green-pinned" (#2125), deployingMerge (when given) only "green-pinned" and only beside
+# mergeDeploys true (#4920), waitOwners (when given) a list of owner names,
 # no repository on both lists, and (stricter than the reader, which waits on it) no entry under an
 # owner that waits, so a file never carries a conflict.
 shape_of(){   # $1 = a lists file -> "ok" or what is wrong
@@ -64,6 +65,8 @@ for e in j["mergeOnly"]:
     if not isinstance(e, dict) or not isinstance(e.get("repo"), str) or not slug.match(e["repo"]): print("bad mergeOnly entry %r" % (e,)); sys.exit(0)
     if "mergeDeploys" in e and not isinstance(e["mergeDeploys"], bool): print("bad mergeDeploys on %s" % e["repo"]); sys.exit(0)
     if "adminMerge" in e and e["adminMerge"] != "green-pinned": print("bad adminMerge on %s" % e["repo"]); sys.exit(0)
+    if "deployingMerge" in e and e["deployingMerge"] != "green-pinned": print("bad deployingMerge on %s" % e["repo"]); sys.exit(0)
+    if "deployingMerge" in e and e.get("mergeDeploys") is not True: print("deployingMerge without mergeDeploys true on %s" % e["repo"]); sys.exit(0)
 w = j.get("waitOwners", [])
 if not isinstance(w, list): print("waitOwners is not a list"); sys.exit(0)
 for e in w:
@@ -87,7 +90,9 @@ def night(repo):
     if repo.split("/")[0].lower() in waiting: return "wait"
     if repo.lower() in {r.lower() for r in j["mayDeploy"]}: return "deploy"
     for e in j["mergeOnly"]:
-        if e["repo"].lower() == repo.lower(): return "merge" if e.get("mergeDeploys") is False else "wait"
+        if e["repo"].lower() != repo.lower(): continue
+        if e.get("mergeDeploys") is False: return "merge"
+        return "pinned merge" if e.get("mergeDeploys") is True and e.get("deployingMerge") == "green-pinned" else "wait"
     return "asked"
 want = {
     "Studio-Partner/website": "wait",
@@ -98,6 +103,8 @@ want = {
     "studio-partner/Another": "wait",
     "Acme-Corp/bidboard": "wait",
     "acme-corp/Storefront": "wait",
+    # a merge there deploys, and its entry lets one run overnight in a pinned form (#4920)
+    "Acme-Corp/Pinned-App": "pinned merge",
     "danwright32/claude-config": "deploy",
     "nursedexapp/nursedex": "deploy",
     "Acme-Corp/listener-app": "asked",
@@ -115,7 +122,8 @@ cat > "$FIX" <<'JSON'
   "waitOwners": ["Studio-Partner"],
   "mergeOnly": [
     { "repo": "Acme-Corp/bidboard", "mergeDeploys": true },
-    { "repo": "Acme-Corp/storefront", "mergeDeploys": true }
+    { "repo": "Acme-Corp/storefront", "mergeDeploys": true },
+    { "repo": "Acme-Corp/pinned-app", "mergeDeploys": true, "deployingMerge": "green-pinned" }
   ],
   "mayDeploy": ["danwright32/claude-config", "Acme-Corp/enrollment-board", "nursedexapp/nursedex"]
 }
@@ -133,6 +141,14 @@ out="$(shape_of "$BAD")"
 case "$out" in *"bad adminMerge on o/x"*) check "an adminMerge other than green-pinned is caught (#2125)" ok ;; *) check "an adminMerge other than green-pinned is caught (#2125)" "$out" ;; esac
 printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":false,"adminMerge":"green-pinned"}],"mayDeploy":[]}\n' > "$BAD"
 check "an adminMerge of green-pinned on a mergeOnly entry reads (#2125)" "$(shape_of "$BAD")"
+printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":true,"deployingMerge":"always"}],"mayDeploy":[]}\n' > "$BAD"
+out="$(shape_of "$BAD")"
+case "$out" in *"bad deployingMerge on o/x"*) check "a deployingMerge other than green-pinned is caught (#4920)" ok ;; *) check "a deployingMerge other than green-pinned is caught (#4920)" "$out" ;; esac
+printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":false,"deployingMerge":"green-pinned"}],"mayDeploy":[]}\n' > "$BAD"
+out="$(shape_of "$BAD")"
+case "$out" in *"deployingMerge without mergeDeploys true on o/x"*) check "a deployingMerge where a merge does not deploy is caught (#4920)" ok ;; *) check "a deployingMerge where a merge does not deploy is caught (#4920)" "$out" ;; esac
+printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":true,"deployingMerge":"green-pinned"}],"mayDeploy":[]}\n' > "$BAD"
+check "a deployingMerge of green-pinned beside mergeDeploys true reads (#4920)" "$(shape_of "$BAD")"
 printf '{"v":1,' > "$BAD"
 out="$(shape_of "$BAD")"
 case "$out" in *"does not parse"*) check "a file that does not parse is caught" ok ;; *) check "a file that does not parse is caught" "$out" ;; esac
