@@ -1719,31 +1719,45 @@ calls are one. `hooks/test-payload-write-gate-folder-change.sh` holds the cases,
 files.
 
 A `cd` that may fail leaves the shell where it was (#5434). The shared reader gives each command
-the folder it stands in when every `cd` before it worked, so `cd <missing folder>; python3
-tests/probe.py` was read in the missing folder, where no such file is, while the shell ran the
-starting folder's file. A script file the call runs after a `cd` is now read as run from every
-folder the shell may stand in as it reaches it: the folder the `cd` names and, unless `&&` alone
-joins the `cd` to the command, the folder the shell was in before it. The command is read again
-as a call of its own from each such folder, as one in a folder only the shell can work out is,
-within the same eight. `&&` after a `cd` runs the next command only where the `cd` worked, so
-`cd <worktree> && bash payload/hooks/test-x.sh` is still read in the worktree alone, through any
-number of commands joined by `&&`, a group in brackets or a substitution among them. A `;`, a
-line break, a `||`, or a command between the two that is not joined by `&&` on both sides,
-brings the earlier folder back in. `cd <folder> || exit` ends the shell where the `cd` failed, so
-what follows it is read in the folder named alone; a `return` is not read so, and neither is an
-`exit` once the call has opened an `if`, a loop, a `case`, a group in braces or a function, where
-both may never run. A `cd` behind a `!` or an `if` is taken to end either way. A `cd` to `~+`
-(the folder the shell is in) is read as staying, and one to `~-`, `~2` or a name that is no user
-as going somewhere only the shell knows, which may be the starting folder: the shared reader
-(`lib/shell-words.py`) still names a folder beneath the one it was in for each of these words, so
-a reading that takes its folder from that reader alone still misplaces them. This covers the
-commands of the call itself, a string it hands a shell included. Three things it does not cover,
+the folder it stands in when every `cd` before it worked, so by that reader alone `cd <missing
+folder>; python3 tests/probe.py` is read in the missing folder, where no such file is, while the
+shell runs the starting folder's file. A script file the call runs after a `cd` is read as run
+from every folder the shell may stand in as it reaches it: the folder the `cd` names and, unless
+`&&` alone joins the `cd` to the command, the folder the shell was in before it. The command is
+read again as a call of its own from each such folder, as one in a folder only the shell can
+work out is. The two kinds of reading again are counted apart, eight of each, and the first kind
+is read first, so neither takes a reading from the other. A ninth script file to read again
+after a `cd` that may fail refuses the call, whatever it names, since the script file may be all
+that names the payload path. `&&` after a `cd` runs the next command only where the `cd` worked,
+so `cd <worktree> && bash payload/hooks/test-x.sh` is read in the worktree alone, and so is what
+`&&` joins the `cd` to when it is a pipeline, a command behind `time` or `!`, a group in brackets
+or in braces, an `if`, a loop or a `case`, with every command inside it. A `;`, a line break, a
+`||`, or a command between the two that is not joined by `&&` on both sides, brings the earlier
+folder back in. An `if` that tests by the `cd` runs its `then` branch only where the `cd` worked
+and the branches after it only where it failed. `exit` ends the shell where it runs, so after
+`cd <folder> || exit`, `cd <folder> || { echo no; exit 1; }` or `if ! cd <folder>; then exit 1;
+fi` what follows is read in the folder named alone. An `exit` in a pipeline, in the background,
+in an arm of a `case` or in the body of a function ends nothing in this reading, and neither does
+a `return`. `set -e` is not read: a `cd` that fails under it is still taken to leave the shell
+running. A `cd` behind `time` or `command`, or in braces behind `time`, is taken both as moving
+the shell and as leaving it where it was, since zsh runs those apart from the session's shell. A
+loop is followed once through, so a `cd` late in its body is not carried back to the commands
+before it. A `cd` to `~+` (the folder the shell is in) is read as staying, and one to
+`~-`, `~2` or a name that is no user as going somewhere only the shell knows, which may be the
+starting folder: the shared reader (`lib/shell-words.py`) still names a folder beneath the one it
+was in for each of these words, and does not follow a `cd` behind `command`, so a reading that
+takes its folder from that reader alone still misplaces them. Where the ways the shell may go
+are more than are followed one by one (sixteen for one shell), every folder the `cd`s of the call
+could leave the shell in is taken, whatever joins them, and past sixty-four of those a call that
+runs a script file is refused. This covers the commands of the call itself, a string it hands a
+shell included. Three things it does not cover,
 each let through as before: a `cd` that may fail inside the text of a script file the call runs,
 whose later commands are read only where that `cd` names; a write typed in the call after such a
 `cd` (`cd <missing folder>; echo x > payload/hooks/y.sh`, and the same after `cd ~+ &&`), which
 is still judged only in the folder named; and a `cd` the shell sends somewhere the word does not
 say (`CDPATH`, a pattern, zsh given two words). The refusal names the same reading
-(`script files at start`).
+(`script files at start`), or says the call runs more script files after such a `cd`, or changes
+folder more times, than the gate follows.
 
 A script file that writes to a path it is handed as an argument is refused when the path is a
 payload path (#5400). A script whose one line is `echo x > "$1"` names no place: the place is a
