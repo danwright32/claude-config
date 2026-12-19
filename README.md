@@ -18688,13 +18688,18 @@ squash pinned by `--match-head-commit` to the full sha of an open, non draft PR'
 checkout's own repository, once GitHub shows every check the base branch requires (its rulesets and
 its branch protection) as success on that commit, with no other check run failed or unfinished and
 no status pending or failed. Anything GitHub does not answer, a base branch requiring no checks at
-all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys)
-refuse; any other `adminMerge` value makes the whole file unreadable. A `mergeOnly` entry that says
+all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys
+and its entry does not say `deployingMerge`) refuse; any other `adminMerge` value makes the whole
+file unreadable. A `mergeOnly` entry that says
 `"mergeDeploys": true` may also say `"deployingMerge": "green-pinned"` (#4920; no entry says it
 unless Dan writes it). There a merge that deploys runs overnight, and only in two forms, each held
 to a pinned head commit and its checks by something else: the merge helper installed in `~/.claude`
 (`hooks/lib/merge-when-ready.sh`, never a checkout's copy), and a typed `gh pr merge --admin`, which
-is judged as above with no `adminMerge` needed beside it. Every other way of merging there is
+is judged as above with no `adminMerge` needed beside it. The helper counts only as the program run
+or the file handed straight to a shell, with nothing set anywhere in the line, no word in front of
+it but rtk and no command before it but `cd`, since its own gates are what hold the merge and a
+setting can swap them. Nothing yet reads whether the deploy that merge starts succeeded, or stops
+the next merge after one that failed: that is the second half of #4920. Every other way of merging there is
 refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
 `hooks/mergedeploy.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
 as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
@@ -21094,7 +21099,8 @@ public and several of them are work repositories (#2112).
 
 The file has three lists: `waitOwners` (owners every repository of which waits, which outranks the
 other two), `mergeOnly` (merging allowed, deploying never; each entry says with `mergeDeploys`
-whether a merge there deploys by itself, and only `false` lets the merge run) and `mayDeploy`. A
+whether a merge there deploys by itself, and only `false` lets the merge run, unless the entry also
+says `deployingMerge`, below) and `mayDeploy`. A
 repository on both lists, or one GitHub cannot confirm at bedtime, waits.
 
 A `mergeOnly` entry can opt in to admin merges of green pull requests overnight by adding
@@ -21114,8 +21120,13 @@ merge there then goes ahead overnight only through the merge helper installed in
 an admin merge held to the same rules as above: a squash pinned to the exact commit at the head of
 an open pull request, with every check the base branch requires passing on that commit and nothing
 else failing or still running. A merge sent any other way is refused and told those two forms, and
-a deploy typed by hand is still refused. The setting is only for an entry that says `"mergeDeploys":
-true`; anywhere else, or with any other value, it makes the whole file unreadable.
+a deploy typed by hand is still refused. The helper has to be run plainly, as `bash
+~/.claude/hooks/lib/merge-when-ready.sh` with nothing set in the line and no command before it but
+`cd`. Sleep mode does not yet check that the deploy a merge starts succeeded, and does not yet stop
+further merges after one that failed (the second half of #4920), so until that lands a failed
+deploy overnight is caught only by the repository's own alerts. The setting is only for an entry
+that says `"mergeDeploys": true`; anywhere else, or with any other value, it makes the whole file
+unreadable.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's

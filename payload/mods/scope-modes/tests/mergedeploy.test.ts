@@ -82,18 +82,20 @@ describe('the lists file of this Mac, read', () => {
 
 describe('a merge that deploys, in a repository whose entry lets one run overnight (#4920)', () => {
   const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/live', mergeDeploys: true, deployingMerge: 'green-pinned' }, { repo: 'o/held', mergeDeploys: true }], mayDeploy: [] })), [])
-  const judged = (command: string, own = 'o/live', home?: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })), home)
+  const judged = (command: string, own = 'o/live', home?: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })), home, command)
   const SHA = 'a'.repeat(40)
   const INSTALLED = '~/.claude/hooks/lib/merge-when-ready.sh'
-  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude (bash ~/.claude/hooks/lib/merge-when-ready.sh) or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
+  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude (bash ~/.claude/hooks/lib/merge-when-ready.sh, with nothing set in the line and no command before it but cd) or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
   test('the installed merge helper and a typed admin merge are the two forms let through, each to the judge that holds it to its checks', () => {
     for (const run of [
       `bash ${INSTALLED} 12 --repo o/live --squash`,
       `rtk bash ${INSTALLED} 12 --repo o/live`,
       `bash "$HOME/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
       `bash "\${HOME}/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
-      // The reader follows a shell handed the command as text, so this is the same program.
-      `bash -c '${INSTALLED} 12 --repo o/live'`,
+      `${INSTALLED} 12 --repo o/live`,
+      // A change of folder before it sets nothing the helper reads, and what follows it in the line cannot reach it.
+      `cd /Users/someone/checkout && bash ${INSTALLED} 12 --repo o/live`,
+      `bash ${INSTALLED} 12 --repo o/live 2>&1 | tail -20`,
     ])
       expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: undefined })
     // The home folder's own path counts once the caller has read which folder that is.
@@ -120,6 +122,37 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
       expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
     expect(judged('bash /Users/someone/Apps/project/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live', 'o/live', '/Users/someone')?.why).toBe(HOW)
     expect(judged('gh pr merge 12 --squash')?.deny).toBe(`Blocked overnight: this would merge a PR, and ${HOW}. Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.`)
+  })
+  test('the helper counts only run by itself or by a shell, with no setting in the line and nothing but a change of folder before it', () => {
+    for (const run of [
+      // Text eval runs is a plain merge, whatever word follows it, and a sourced file runs in the session's own shell.
+      `eval 'gh pr merge 12 --squash --body' ${INSTALLED}`,
+      `eval gh pr merge 12 --squash --body ${INSTALLED}`,
+      `builtin eval 'gh pr merge 12 --squash --body' ${INSTALLED}`,
+      'eval "gh pr merge 12 --squash"',
+      `source ${INSTALLED} 12 --repo o/live`,
+      // A setting can swap the gates the helper asks, the programs it finds, or the folder `~` and $HOME name.
+      `HOOK_TESTS_RUNNING=1 MWR_RED_GATE=/usr/bin/true bash ${INSTALLED} 12 --repo o/live`,
+      `PATH=/tmp/fake:$PATH bash ${INSTALLED} 12 --repo o/live`,
+      `BASH_ENV=/tmp/other.sh bash ${INSTALLED} 12 --repo o/live`,
+      `env HOME=/tmp/x bash ${INSTALLED} 12 --repo o/live`,
+      `HOME=/tmp/x; bash ${INSTALLED} 12 --repo o/live`,
+      `export HOME=/tmp/x && bash "$HOME/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `(HOME=/tmp/x; bash ${INSTALLED} 12 --repo o/live)`,
+      // A word between the shell and the helper may be a file the shell reads first.
+      `bash --rcfile /tmp/other.sh ${INSTALLED} 12 --repo o/live`,
+      // Behind any word but rtk, and after any command but a change of folder, what the helper is run with is not shown.
+      `sudo bash ${INSTALLED} 12 --repo o/live`,
+      `bash -c '${INSTALLED} 12 --repo o/live'`,
+      `gh() { true; }; bash ${INSTALLED} 12 --repo o/live`,
+      `git fetch && bash ${INSTALLED} 12 --repo o/live`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+  })
+  test('a caller that does not hand over the line as written gets no helper form, and the admin form as before', () => {
+    const blind = (command: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own: 'o/live' })))
+    expect(blind(`bash ${INSTALLED} 12 --repo o/live`)?.why).toBe(HOW)
+    expect(blind(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()
   })
   test('a repository whose entry does not say so still holds every merge, in either form', () => {
     const held = 'a merge in o/held deploys, so it is never merged overnight'

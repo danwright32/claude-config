@@ -4870,6 +4870,24 @@ test('an admin merge overnight is refused in a repository whose entry does not o
   expect(w.runs.some(r => r[0] === 'gh' && r[1] === 'api' && r[2]?.startsWith('repos/o/r/pulls/'))).toBe(false)
 })
 
+// #4920: where a merge deploys and the entry lets one run overnight, the first overnight check lets
+// only the two pinned forms past, and the admin form is then judged by GitHub like any admin merge.
+const DEPLOYING_NIGHT = { mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned' }], closed: [] }
+test('asleep, where a merge deploys and its entry lets one run overnight, an admin merge is still judged by GitHub, and the installed helper is known by the home folder and the line as the hook reads them (#4920)', withDeps, async ($, on) => {
+  const { clock } = world(on, { ...night(DEPLOYING_NIGHT), night: adminGithub('failure') })
+  await start($ as never, clock)
+  const refused = 'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not admin merge'
+  expect(await call($ as never, bash(ADMIN_MERGE_CMD, 'd1'))).toMatch(asRegExp(`${refused} PR #7 in o/r, whose required check test is failure on its head commit.`))
+  expect(await call($ as never, bash('gh pr merge 7 --admin --squash', 'd2'))).toMatch(asRegExp(`${refused} a PR without --match-head-commit naming its full head commit`))
+  const forms = 'a merge in o/r deploys, so overnight it is merged only by the merge helper installed in ~/.claude'
+  expect(await call($ as never, bash('gh pr merge 7 --squash', 'd3'))).toMatch(asRegExp(`Blocked overnight: this would merge a PR, and ${forms}`))
+  // The home folder's own path names the installed helper only once the hook has read which folder that is.
+  expect(await call($ as never, bash(`bash ${'/Users'}/x/.claude/hooks/lib/merge-when-ready.sh 7 --squash`, 'd4'))).toBe('ran')
+  expect(await call($ as never, bash(`bash ${'/Users'}/y/.claude/hooks/lib/merge-when-ready.sh 7 --squash`, 'd5'))).toMatch(asRegExp(`Blocked overnight: this would merge a PR with merge-when-ready.sh, and ${forms}`))
+  // A setting that stands alone in the line is seen only in the line as written.
+  expect(await call($ as never, bash('HOOK_TESTS_RUNNING=1; bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash', 'd6'))).toMatch(asRegExp(`Blocked overnight: this would merge a PR with merge-when-ready.sh, and ${forms}`))
+})
+
 // #3439: a label set on a PR overnight is judged by the repository's own merge gate, asked through
 // its library in the installed hooks, and by this session's own record of the PRs it opened. The
 // gate's answer is the committed one its own suite holds it to (gate-label-fixtures.ts).

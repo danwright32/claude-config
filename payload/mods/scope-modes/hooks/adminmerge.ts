@@ -8,7 +8,8 @@ import { ADMIN_MERGE, DEPLOYING_MERGE, policyOf } from './mergedeploy.ts'
 //
 // - the repository's mergeOnly entry in mods/sleep-repos.local.json says "adminMerge": "green-pinned",
 //   as settled at bedtime, and phase 7 lets it merge tonight (not closed, not waiting, a merge there
-//   does not deploy);
+//   does not deploy); or that entry says a merge there deploys and "deployingMerge": "green-pinned",
+//   where a merge runs overnight only in a form held to its checks, which this one is;
 // - the command is a squash, names one PR by number or link, and pins its full head commit with
 //   exactly one --match-head-commit, carrying no other flag than a subject, a body and the repository;
 // - GitHub shows that PR open, not a draft, its head still the pinned commit, and on that commit every
