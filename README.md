@@ -13148,9 +13148,18 @@ nothing more, prints nothing and refuses nothing: a notice read that fails there
 report above and the merge goes on. Only that one read failing for good can stop a merge there.
 
 A skill's Python tests (`test_*.py` or `*_test.py`, unittest classes or plain `test_*` functions)
-need no wrapper: `payload/hooks/test-skill-python-tests.sh` runs every one under `payload/skills`
-through `hooks/lib/skill-python-tests.py`, found from disk. To run one skill's alone:
-`python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`. Beside it,
+need no wrapper of their own. They run in pieces, the suites
+`payload/hooks/test-skill-python-tests-<piece>.sh`, through `hooks/lib/skill-python-tests.py` and
+`hooks/lib/skill-python-tests-harness.sh`, and
+`hooks/lib/skill-python-tests-pieces.tsv` deals each test file to one piece by its measured cost
+(#5435). Run as one suite they cost more than half the wall limit at a load near 100, which the cost
+ceiling refuses. `payload/hooks/test-skill-python-tests.sh` proves the runner can fail and fails when
+a test file on disk is in no piece or in two, when a piece has no suite, when a piece's suite is
+not sent for a skill whose folder one of its test files names, and when one piece's
+recorded seconds add up past a third of the cost ceiling, naming the file to move and the piece to
+take it. So a new test file is refused until its line is added, with the seconds it took. To run
+one skill's alone: `python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`, or one
+file by its path. Beside it,
 `test-skill-integrity.sh` fails on a relative link in a skill's markdown that reaches no file and on
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
 can report success when it failed (claude-config#676, #677). That includes a long running process

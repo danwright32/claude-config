@@ -449,7 +449,7 @@ class StartSetupFailureTests(RunFixture):
         self.assert_abandoned("start_error", "No space left on device")
 
 
-# A test suite, as payload/hooks/test-skill-python-tests.sh runs one: this process builds the
+# A test suite, as payload/hooks/test-skill-python-tests-4.sh runs one: this process builds the
 # fixture of run_fixture.py, starts runs through it exactly as the tests do, says what it started, and
 # then waits to be killed. argv: the scripts folder, then one word for each run it is to hold, "tied"
 # (the fixture's lifeline in place, as every test above has it) or "untied" (no lifeline, as every
