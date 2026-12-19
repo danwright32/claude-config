@@ -3431,9 +3431,30 @@ mt__crude_loose() {  # $1 = a text ; MT__LOOSE = its letters, with ";" as a word
 
 # How both refusals of this section open: for the command, or for a script it runs ($1).
 MT__UNREAD_HEAD=""
+MT__UNREAD_OPEN="this command could not be read"
 mt__unread_head() {  # $1 = the script file, or nothing
   if [ -n "$1" ]; then MT__UNREAD_HEAD="this command runs the script file $1, which could not be read"
-  else MT__UNREAD_HEAD="this command could not be read"; fi
+  else MT__UNREAD_HEAD="$MT__UNREAD_OPEN"; fi
+}
+
+# Whether the refusal mt__unread_route last made says only that the command could not be read
+# (mt__route_run_unread and mt__route_merge_unread for the command itself, mt__route_git_unread).
+# Such a refusal found no merge: it names what is missing, and nothing the command holds.
+mt__route_only_unread() { [[ "$MT_ROUTE_WHY" == "$MT__UNREAD_OPEN: "* ]]; }
+
+# Whether a piece of a command merges in a way the gates can name: through gh as written, or by
+# a merge tool of the repository.
+mt__merge_named() {  # $1 = one piece of a command, or the command
+  if mt__gh_read_on "$1" && mt__is_pr_merge_read "$1"; then return 0; fi
+  mt__might_merge "$1" || mt__may_build "$1" || return 1
+  mt__runs_wrapper "$1"
+}
+
+# Whether a piece of a command merges by a route found in it: what mt_runs_merge asks, less a
+# piece refused only because nothing could read it.
+mt__merge_found() {  # $1 = one piece of a command, or the command
+  mt__merge_named "$1" && return 0
+  mt__unread_route "$1" && ! mt__route_only_unread
 }
 
 # The refusal for a command, or a script it runs ($1), whose files cannot be found from its
@@ -3829,7 +3850,7 @@ mt__route_push_unplaced() {
 mt__route_git_unread() {
   ps__no_read_why
   MT_ROUTE_KIND=push
-  MT_ROUTE_WHY="this command could not be read: $PS__NO_READ_WHY, and without that reader a command is read only where it is plain text. This one holds a quote, a backslash, a redirection, a brace, a \$ or another character the shell reads as more than text, and it names git or can make the name, so whether it pushes another branch onto the default branch is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
+  MT_ROUTE_WHY="$MT__UNREAD_OPEN: $PS__NO_READ_WHY, and without that reader a command is read only where it is plain text. This one holds a quote, a backslash, a redirection, a brace, a\$ or another character the shell reads as more than text, and it names git or can make the name, so whether it pushes another branch onto the default branch is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
 }
 
 # ---- what may stand in front of a push that can reach the default branch (claude-config#3772) ----
@@ -5165,13 +5186,19 @@ EOF
 # merge it places nowhere, and 1 otherwise, a command that was read among them. With no reading
 # there are no records to place, so the merges are the pieces of the crude cut that read as one,
 # or the command whole where no piece does.
+#
+# Where the command whole is refused only as one nothing could read (mt__route_only_unread), the
+# merges beside the form are the pieces the gates can name (mt__merge_named). The refusal of the
+# whole stands for every other piece: counted here, `pushd "$X"` would be said to merge and to
+# name no repository, and a push would be told to name one with gh pr merge.
 mt__crude_unplaced() {  # $1 = command
-  local seg form may any=0
+  local seg form may any=0 asks=mt_runs_merge
   mt__moves "$1"
   [ -n "$MT_MOVE_CRUDE" ] && [ -n "$MT_MOVE_SHELL" ] || return 1
   form="$MT_MOVE_SHELL"; may="$MT_MOVE_SHELL_MAY"
+  if mt__unread_route "$1" && mt__route_only_unread; then asks=mt__merge_named; fi
   while IFS= read -r seg; do
-    mt_runs_merge "$seg" </dev/null || continue
+    "$asks" "$seg" </dev/null || continue
     any=1
     [ -z "$(mt_repo_flag "$seg" </dev/null)" ] || continue
     MT_PLACE_FORM="$form"; MT_PLACE_MAY="$may"
@@ -5179,7 +5206,7 @@ mt__crude_unplaced() {  # $1 = command
   done <<EOF
 $(ps__crude_cut "$1")
 EOF
-  [ "$any" = 0 ] && mt_runs_merge "$1" </dev/null && [ -z "$(mt_repo_flag "$1" </dev/null)" ] || return 1
+  [ "$any" = 0 ] && "$asks" "$1" </dev/null && [ -z "$(mt_repo_flag "$1" </dev/null)" ] || return 1
   MT_PLACE_FORM="$form"; MT_PLACE_MAY="$may"
   return 0
 }
@@ -5266,7 +5293,7 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
 # a different repository or a different pull request, is a second. Any route counts (mt_runs_merge),
 # so a repo's own merge tool beside a direct merge is seen too.
 mt_merge_span_why() {  # $1 = command, $2 = session cwd
-  local targets line key pr list="" n=0 seg
+  local targets line key pr list="" n=0 found=0 seg
   targets="$(mt_merge_targets "$1" "${2:-}")"
   case $? in
     0) ;;
@@ -5275,13 +5302,21 @@ mt_merge_span_why() {  # $1 = command, $2 = session cwd
       # Read as one merge, a command running two would be judged by its first; so the plain cut,
       # which needs no reader and can only over cut, is asked how many merges there are, and two or
       # more are refused by name. One is the single merge every gate already handles.
+      #
+      # A piece refused only because nothing could read it (`pushd "$X"`) is counted with the
+      # rest, unless the command whole is refused by mt__unread_route, which every gate that asks
+      # this asks next (mt_api_merge_untold). Then at most one merge was found in it, and that
+      # refusal says what stands in the way where this one would name two merges.
       while IFS= read -r seg; do
         mt_split_assignments "$seg"
-        [ -n "$MT_REST" ] && mt_runs_merge "$MT_REST" </dev/null && n=$((n + 1))
+        [ -n "$MT_REST" ] && mt_runs_merge "$MT_REST" </dev/null || continue
+        n=$((n + 1))
+        ! mt__merge_found "$MT_REST" </dev/null || found=$((found + 1))
       done <<MTEOF
 $(mt_raw_segments "$1")
 MTEOF
       [ "$n" -gt 1 ] || return 1
+      if [ "$found" -le 1 ] && mt__unread_route "$1"; then return 1; fi
       printf 'this command runs more than one merge, and a merge gate judges one pull request per command, but nothing here can read which pull request each is aimed at: %s Run each merge as a command of its own.' "$(mt_reader_absent_why)"
       return 0 ;;
     *) return 1 ;;
@@ -5773,9 +5808,18 @@ mt__node_target() {  # $1 = node id
 # as running in the session's folder, it would be judged as that folder's pull request. Asked last, of
 # each merge in the command (mt__unplaced_why), once the command as a whole reads as a merge the
 # gates can name.
+#
+# A refusal that says only that the command could not be read (mt__route_only_unread) gives way
+# to the one for a merge nothing can place, where the command holds one: that sentence names the
+# folder change and how to write the merge, and the command is refused by either.
 mt_api_merge_untold() {  # $1 = command
   local unplaced
-  mt__merge_untold_read "$1" && return 0
+  if mt__merge_untold_read "$1"; then
+    [ "$MT_API_WHY" = "$MT_ROUTE_WHY" ] && mt__route_only_unread || return 0
+    unplaced="$(mt__unplaced_why "$1")" || return 0
+    MT_API_WHY="$unplaced"
+    return 0
+  fi
   # Read here, so the subshell below finds the reading this shell holds.
   ps__read "$1" || :
   unplaced="$(mt__unplaced_why "$1")" || return 1

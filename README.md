@@ -4879,9 +4879,23 @@ gives nothing the command is refused as unread. Both rules hold where the reader
 there is none, and where the reader read the command and python3 then failed on the scripts it
 runs. With a reader on hand the merge rule holds only for a command the reader failed on
 (`PS__READ_FAILED`), so a command python3 reads pays for no process there.
-Over 331 commands and the 207 of a later review, measured on 2026-12-19, none that the reading
-with python3 refuses passes with no python3, and python3's own answers do not depend on this
-reading. The fallback refuses 77 of
+A refusal that says only that the command could not be read gives way to the rule on a folder
+change no gate follows (claude-config#5300), where the command holds a merge the gates can name
+(gh as written, or the repository's merge tool) beside such a change: `pushd "$X" && gh pr merge
+7 --squash` is refused for the `pushd`, in the sentence that names it and says how to write the
+merge (`mt_api_merge_untold`, `mt__crude_unplaced`). A piece refused only as unread (`pushd
+"$X"`, `eval "$GO"`) is no second merge to the count of merges in one command, where at most one
+merge was found and the command whole is refused as unread, and two merges beside such a piece
+are refused as more than one pull request (`mt_merge_span_why`). A push beside a folder change
+keeps the unread sentence, since the other tells a merge to name its repository. Two kinds of
+merge that the folder change rule lets through are refused as unread with no reader, and pass
+with python3: one whose words hold a `$` beside the letters `sh` (`gh pr merge "$N" --squash`),
+which sends it to the reading of the files a command runs, and one that names its repository
+behind a `pushd` to a variable, whose text holds the letters `push` and a `$`.
+Over 331 commands and a second set of 207 (ways of running a script file, scripts under a `#!`
+first line, merges with a word hidden, everyday pushes and merges), measured on 2026-12-19, none
+that the reading with python3 refuses passes with no python3, and python3's own answers do not
+depend on this reading. The fallback refuses 77 of
 the 331 and 13 of the 207 that python3 lets through: pushes to main
 python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
 `{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin

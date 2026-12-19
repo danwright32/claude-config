@@ -1659,6 +1659,28 @@ nopy_judged() {  # $1 = what, $2 = the command ; with no python3 a merge to the 
 }
 nopy_judged 'a plain merge with a redirection and a pipe behind it' 'gh pr merge 7 --squash 2>&1 | tail -3'
 nopy_judged 'a plain merge with a quoted subject' 'gh pr merge 7 --squash --subject "Fix the thing"'
+# A merge the gates can name beside a folder change no gate follows is refused for the folder
+# change, as it is with python3, and not only as a command nothing could read. A push beside one
+# is refused as unread: the folder change's sentence says to name the repository in the merge,
+# and a push holds none.
+nopy_moved() {  # $1 = what, $2 = the form the refusal names, $3 = the command
+  local out
+  sentence "$SU" "$3"
+  case "$SAID" in
+    *"beside a folder change no gate follows ($2)"*) pass ;;
+    *) fail "control: with python3, $1 is not refused for its folder change: [$SAID]" ;;
+  esac
+  out="$(nopy_answer "$SU" "$3")"
+  case "$out" in
+    "untold this command merges beside a folder change no gate follows ($2)"*) pass ;;
+    *) fail "with no python3, $1 is not refused for its folder change: $out" ;;
+  esac
+}
+nopy_moved 'a merge behind a pushd to a variable' pushd 'pushd "$X" && gh pr merge 7 --squash'
+nopy_moved 'a merge behind a chdir to a variable' chdir 'chdir "$X" && gh pr merge 7 --squash'
+nopy_unread 'a push to main behind a pushd to a variable' <<'EOF'
+pushd "$X" && git push origin HEAD:main
+EOF
 nopy_unread 'curl with its name in pieces at the merge endpoint' <<'EOF'
 cu"r"l -X PUT https://api.github.com/repos/o/r/pulls/7/merge
 EOF
