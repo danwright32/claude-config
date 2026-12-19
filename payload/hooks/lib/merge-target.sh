@@ -1424,13 +1424,13 @@ mt__crude_set() {  # $1 = one piece of the command
 }
 
 # Does the command merge by a route no gate can judge? Returns 0 with MT_ROUTE_KIND (variable, http,
-# script, push) and MT_ROUTE_WHY, the sentence a gate refuses with; 1 when it does not. The answer
+# script, push, rest) and MT_ROUTE_WHY, the sentence a gate refuses with; 1 when it does not. The answer
 # is kept for the command and the session directory it was asked with.
 mt__unread_route() {  # $1 = command
   local key="$MT_SESSION_DIR"$'\x1f'"$1"
   if [ "$MT__ROUTE_CMD" = "$key" ] && [ -n "$1" ]; then return "$MT__ROUTE_RC"; fi
   MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
-  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__rtk_route "$1"
+  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1"
   MT__ROUTE_RC=$?
   MT__ROUTE_CMD="$key"
   return "$MT__ROUTE_RC"
@@ -1742,8 +1742,9 @@ MTEOF
 # There the file is the first word after the shell that is no option, and after an option that
 # takes a value (`-o errexit`, `+O extglob`, `--rcfile <file>`) both the word after it and the
 # word after that are read as files. So `-n` or `-o noexec` before a script is refused like a
-# run. A shell whose commands come down a pipe or out of a substitution names no file there, and
-# is not read.
+# run. A shell whose commands come down a pipe or out of a substitution names no file in its first
+# words, so the cut finds none: what the cut leaves is read by its letters (mt__names_route),
+# where a file named anywhere in the command is one it could run.
 MT_SESSION_DIR=""
 MT_MERGE_HELPER="$_MT_LIB/merge-when-ready.sh"
 
@@ -1755,6 +1756,7 @@ mt__route_script() {  # $1 = the script file, $2 = how it merges
 mt__script_route() {  # $1 = command
   local rc i end ran=0 out rec path text how k row tools="" named=0 runs="" seg dirs ptext ukind="" uwhat=""
   local -a paths=() texts=() pdirs=() ptexts=()
+  MT__CRUDE_LEFT=""
   [ -n "$MT_SESSION_DIR" ] || return 1
   case "$1" in */*|*sh*|*source*|*eval*|*.[[:space:]]*) ;; *) return 1 ;; esac
   ps__read "$1"; rc=$?
@@ -3408,12 +3410,257 @@ mt__push_own_words() {  # $1 = a word, its quotes removed
   [ -z "$w" ]
 }
 
+# ---- with no reader: the files a command could run, and a gh merge in pieces (claude-config#5347) ----
+# The crude cut finds a script only from a piece's first words, in the session's folder. What
+# else runs a file is a list with no end (a runner in front, a keyword, a pipe into a shell, a
+# quote inside the name), so none of it is placed. The text is read as its letters: quotes and
+# backslashes dropped, every other character that is not plain made a blank. Every word of it
+# that names a file is read as a file the command runs, where the command could run it: the file
+# is executable, or the text holds a shell's name, source, eval or a dot where a command starts,
+# any of which runs a file that is not. A file read this way is judged as the cut judges one,
+# and its own text is read the same way, four files deep.
+#
+# Where a file's name cannot be seen in the letters the command is refused as one nothing could
+# read: the text holds a $, a backtick or a brace, or a word that opens with ~name, any of which
+# makes a name; or it changes folder (cd, pushd, popd) and holds a shell's name or a relative
+# path, which the new folder decides.
+MT__LOOSE=""; MT__CRUDE_SEEN=""; MT__CRUDE_LEFT=""
+mt__crude_loose() {  # $1 = a text ; MT__LOOSE = its letters, with ";" as a word where a command can start
+  MT__LOOSE="$(printf '%s\n' "$1" | LC_ALL=C sed -e :a -e '/\\$/N' -e 's/\\\n//' -e ta -e "s/[\"'\\\\]//g" -e 's#[;|&(){}!]# ; #g' -e 's#[^][A-Za-z0-9_./:=,@+%^~;*? -]# #g' -e 's#$# ;#')"
+}
+
+# How both refusals of this section open: for the command, or for a script it runs ($1).
+MT__UNREAD_HEAD=""
+MT__UNREAD_OPEN="this command could not be read"
+mt__unread_head() {  # $1 = the script file, or nothing
+  if [ -n "$1" ]; then MT__UNREAD_HEAD="this command runs the script file $1, which could not be read"
+  else MT__UNREAD_HEAD="$MT__UNREAD_OPEN"; fi
+}
+
+# Whether the refusal mt__unread_route last made says only that the command could not be read
+# (mt__route_run_unread and mt__route_merge_unread for the command itself, mt__route_git_unread).
+# Such a refusal found no merge: it names what is missing, and nothing the command holds.
+mt__route_only_unread() { [[ "$MT_ROUTE_WHY" == "$MT__UNREAD_OPEN: "* ]]; }
+
+# Whether a piece of a command merges in a way the gates can name: through gh as written, or by
+# a merge tool of the repository.
+mt__merge_named() {  # $1 = one piece of a command, or the command
+  if mt__gh_read_on "$1" && mt__is_pr_merge_read "$1"; then return 0; fi
+  mt__might_merge "$1" || mt__may_build "$1" || return 1
+  mt__runs_wrapper "$1"
+}
+
+# Whether a piece of a command merges by a route found in it: what mt_runs_merge asks, less a
+# piece refused only because nothing could read it.
+mt__merge_found() {  # $1 = one piece of a command, or the command
+  mt__merge_named "$1" && return 0
+  mt__unread_route "$1" && ! mt__route_only_unread
+}
+
+# The refusal for a command, or a script it runs ($1), whose files cannot be found from its
+# letters. $2 = what stands in the way.
+mt__route_run_unread() {
+  ps__no_read_why; mt__unread_head "$1"
+  MT_ROUTE_KIND=script
+  MT_ROUTE_WHY="$MT__UNREAD_HEAD: $PS__NO_READ_WHY, and without that reader a file a command runs is found only where its name stands in the command as written. This one $2, so what it runs is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
+}
+
+# A script's text the crude reading does not find a merge in: it is not plain, and it holds the
+# letters of a merge, whatever program they are handed to (gh, an HTTP client, one nothing here
+# knows), or it names gh beside something that makes words ($, backtick, brace). Both are looked
+# for with quotes and backslashes dropped (`g"h" pr mer"g"e 7`). A script is judged by its words
+# and never by its commands, so its letters are all there is to ask.
+MT__GH_NAME_RE=$'(^|[^A-Za-z0-9_.-])g["\'\\\\\n]*h([^A-Za-z0-9_]|$)'
+# The letters of a merge in their order with anything between them: what every text the dropping
+# of quotes could turn into a merge holds, asked first because it costs no process.
+MT__MERGE_APART_RE='[mM].*e.*r.*g.*e|n.*q.*u.*e.*u.*e'
+mt__gh_unread() {  # $1 = a script's text
+  ps__crude_odd "$1" || return 1
+  if [[ "$PS__CRUDE_TEXT" =~ $MT__GH_NAME_RE ]]; then
+    case "$PS__CRUDE_TEXT" in *'$'*|*'`'*|*'{'*) return 0 ;; esac
+  fi
+  [[ "$PS__CRUDE_TEXT" =~ $MT__MERGE_APART_RE ]] || return 1
+  mt__crude_loose "$PS__CRUDE_TEXT"
+  mt__might_merge "$MT__LOOSE"
+}
+mt__route_merge_unread() {  # $1 = the script file the text is, or nothing, $2 = what the text holds
+  ps__no_read_why; mt__unread_head "$1"
+  MT_ROUTE_KIND=rest
+  MT_ROUTE_WHY="$MT__UNREAD_HEAD: $PS__NO_READ_WHY, and without that reader a command is read only where it is plain text. This one $2, so whether it merges a pull request is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
+}
+MT__IN_SCRIPT="holds a quote, a backslash, a redirection, a brace, a \$ or another character the shell reads as more than text, and it names gh or a merge or can make the name"
+MT__SET_ASIDE="holds a quote, a backslash or a redirection, and with those set aside its words are a merge's"
+
+# A command as typed is read by the crude readings, which take each word as it is written. A
+# quote or a backslash inside a word, a line carried on, or a redirection glued to a word hides
+# the word from them (`g"h" pr mer\ge 7`, `gh>/dev/null pr merge 7`). So the command is read
+# again by the same readings with those set aside, and refused unread where that finds a merge
+# the first reading did not: more pieces that merge through gh, a merge by a variable or an HTTP
+# client, or a merge tool of the repository. A command the two readings agree on is left as it
+# was judged, so a quoted commit message that says merge is no merge here either.
+MT__BARE=""
+mt__crude_bare() {  # $1 = a text ; MT__BARE = it with quotes and backslashes dropped, a carried line joined, each redirection a word of its own
+  MT__BARE="$(printf '%s\n' "$1" | LC_ALL=C sed -e :a -e '/\\$/N' -e 's/\\\n//' -e ta -e "s/[\"'\\\\]//g" -e 's/&>/>/g' -e 's/>&/>/g' -e 's/\([^ 0-9<>]\)\([<>]\)/\1 \2/g')"
+}
+# How many pieces of a text, cut crudely, are a merge through gh as written.
+MT__GH_PIECES=0
+mt__gh_pieces() {  # $1 = a text
+  local seg n=0
+  while IFS= read -r seg; do
+    [ -n "$seg" ] || continue
+    if mt__is_pr_merge_read "$seg"; then n=$((n + 1)); fi
+  done <<MTPIECES
+$(ps__crude_cut "$1")
+MTPIECES
+  MT__GH_PIECES=$n
+}
+mt__bare_merges() {  # $1 = the command, $2 = the same with what hides a word set aside
+  local was
+  mt__unread_route_find "$2" && return 0
+  mt__gh_pieces "$1"; was="$MT__GH_PIECES"
+  mt__gh_pieces "$2"
+  [ "$MT__GH_PIECES" -le "$was" ] || return 0
+  mt__might_merge "$2" || mt__may_build "$2" || return 1
+  mt__runs_wrapper "$2" || return 1
+  ! mt__runs_wrapper "$1"
+}
+# With a reader on hand the rule holds only for a command the reader failed on, which ps__read
+# records (PS__READ_FAILED). The reader is not asked here: a command nothing asked it about is
+# one python3 was never going to judge, and asking would cost every such command a process.
+mt__gh_unread_route() {  # $1 = command
+  local rc none failed="$PS__READ_FAILED"
+  case "$1" in *[\"\'\\\<\>]*) ;; *) return 1 ;; esac
+  if command -v python3 >/dev/null 2>&1 && [ -f "$PS_SHELL_WORDS" ]; then
+    [ -n "$1" ] && [ "$PS__READ_FAILED" = "$1" ] || return 1
+    none=failed
+  else
+    ps__read "$1"; rc=$?
+    [ "$rc" -eq 1 ] && [ "$PS__READ_NONE" != empty ] || return 1
+    none="$PS__READ_NONE"
+  fi
+  mt__crude_bare "$1"
+  mt__bare_merges "$1" "$MT__BARE"; rc=$?
+  # The readings asked above leave their own answers behind: what is said is about this command.
+  PS__READ_NONE="$none"; PS__READ_FAILED="$failed"
+  [ "$rc" -eq 0 ] || return 1
+  mt__route_merge_unread "" "$MT__SET_ASIDE"
+}
+
+# A file this pass refuses was found by its name alone, and a command that only names such a file
+# (cat, chmod) is refused beside one that runs it. The sentence says which reading that was.
+mt__crude_named_note() {
+  ps__no_read_why
+  MT_ROUTE_WHY="$MT_ROUTE_WHY (The file was found by its name standing in the command: $PS__NO_READ_WHY, and without that reader a command that names a file it could run is read as running it. $PS__NO_READ_FIX and run the command again.)"
+}
+
+# One pass over the letters of a text: whether it changes folder, holds a word that runs a file,
+# holds a relative path with a slash or a word that opens with ~name, on the first line, then each
+# distinct word that could name a file, once. A shell's name is no file to read: what stands behind
+# it is. A dot runs a file only where a command starts.
+MT__NAMES_AWK='
+function name(c) {
+  if (c == "" || c ~ /^-/ || c == "~" || c == "[" || c == "[[" || c == "]" || c == "]]") return
+  f = substr(c, 1, 1)
+  if (f == "~" && substr(c, 2, 1) != "/") { tilde = 1; return }
+  if (f != "/" && f != "~" && index(c, "/") > 0) rel = 1
+  if (!(c in seen)) { seen[c] = 1; order[++n] = c }
+}
+BEGIN { start = 1; cd = 0; runner = 0; rel = 0; tilde = 0 }
+{
+  for (i = 1; i <= NF; i++) {
+    w = $i
+    if (w == ";") { start = 1; continue }
+    if (w == "cd" || w == "pushd" || w == "popd") cd = 1
+    if (w == "source" || w == "eval") { runner = 1; start = 0; continue }
+    if (w == ".") { if (start) { runner = 1; start = 0; continue } }
+    else {
+      b = w; sub(/.*\//, "", b)
+      if (b == "bash" || b == "sh" || b == "zsh" || b == "dash" || b == "ksh") { runner = 1; start = 0; continue }
+    }
+    if (w !~ /^(then|do|else|elif|if|while|until|time|builtin|command|exec|env|sudo|nohup|noglob|nocorrect)$/ && w !~ /^[A-Za-z_].*=/) start = 0
+    name(w)
+    k = index(w, "=")
+    if (k > 0) name(substr(w, k + 1))
+  }
+}
+END { print cd, runner, rel, tilde; for (j = 1; j <= n; j++) print order[j] }'
+mt__crude_names() {  # $1 = a command or a script's text, $2 = the command asked about, $3 = how deep, $4 = the script file the text is, or nothing
+  local cmd="$2" depth="$3" of="$4" text c p m cd=0 runner=0 rel=0 built=0 tilde=0 file ftext pushes
+  local -a files=()
+  ps__crude_odd "$1"; text="$PS__CRUDE_TEXT"
+  case "$text" in *'$'*|*'`'*|*'{'*) built=1 ;; esac
+  mt__crude_loose "$text"
+  {
+    IFS=' ' read -r cd runner rel tilde || :
+    while IFS= read -r c; do
+      case "$c" in
+        '~/'*) p="$HOME/${c#\~/}" ;;
+        /*) p="$c" ;;
+        *) p="$MT_SESSION_DIR/$c" ;;
+      esac
+      # A name written as a pattern is every file it matches.
+      case "$c" in
+        *'*'*|*'?'*|*'['*)
+          while IFS= read -r m; do
+            if [ -f "$m" ]; then files+=("$m"); fi
+          done <<MTGLOB
+$(compgen -G "$p" 2>/dev/null)
+MTGLOB
+          ;;
+        *) if [ -f "$p" ]; then files+=("$p"); fi ;;
+      esac
+    done
+  } <<MTNAMES
+$(LC_ALL=C awk "$MT__NAMES_AWK" 2>/dev/null <<< "$MT__LOOSE")
+MTNAMES
+  # With no answer from the pass nothing was read, which is no ground to let the text by.
+  case "$cd$runner$rel$tilde" in [01][01][01][01]) ;; *) mt__route_run_unread "$of" "could not be read for the files it names"; return 0 ;; esac
+  [ "$tilde" = 0 ] || built=1
+  for file in ${files[@]+"${files[@]}"}; do
+    [ -r "$file" ] || continue
+    [ "$runner" = 1 ] || [ -x "$file" ] || continue
+    case $'\n'"$MT__CRUDE_SEEN"$'\n' in *$'\n'"$file"$'\n'*) continue ;; esac
+    MT__CRUDE_SEEN="$MT__CRUDE_SEEN"$'\n'"$file"
+    [ "$file" -ef "$MT_MERGE_HELPER" ] && continue
+    ftext=""
+    IFS= read -r -d '' -n 1048577 ftext < "$file" || :
+    if [ "${#ftext}" -gt 1048576 ]; then mt__route_run_unread "$file" "is larger than this reading takes"; return 0; fi
+    if mt__might_merge "$ftext"; then
+      mt__route_script "$file" "it names a merge, and nothing here could read its commands to see whether one runs: python3 or lib/shell-words.py is missing or failed"
+      mt__crude_named_note
+      return 0
+    fi
+    if mt__gh_unread "$ftext"; then mt__route_merge_unread "$file" "$MT__IN_SCRIPT"; return 0; fi
+    pushes=1
+    case "$ftext" in *push*) ;; *) ps_is_git_push "$ftext" || pushes=0 ;; esac
+    if [ "$pushes" = 1 ]; then
+      mt__push_script_beside "$cmd" 1
+      MT__PUSH_SUITE_RUN=""
+      if mt__script_pushes "$file" "" "$ftext"; then MT__PUSH_BESIDE=""; mt__crude_named_note; return 0; fi
+      MT__PUSH_BESIDE=""
+    fi
+    if [ "$depth" -ge 4 ]; then mt__route_run_unread "$file" "is run more than four files deep"; return 0; fi
+    mt__crude_names "$ftext" "$cmd" $((depth + 1)) "$file" && return 0
+  done
+  if [ "$built" = 1 ]; then
+    mt__route_run_unread "$of" "holds a \$, a backtick, a brace or a word that opens with ~name, any of which can make a file's name"
+    return 0
+  fi
+  if [ "$cd" = 1 ] && { [ "$runner" = 1 ] || [ "$rel" = 1 ]; }; then
+    mt__route_run_unread "$of" "changes folder and holds a shell's name or a relative path, which the new folder decides"
+    return 0
+  fi
+  return 1
+}
+
 # The script route with nothing to cut the command or a script into commands: the crude cut at every
 # separator, the file each piece runs taken from its first words, and the file judged by whether it
-# names a merge at all.
+# names a merge at all. What that leaves is handed on (MT__CRUDE_LEFT) to be read by its letters
+# (mt__names_route).
 mt__script_route_crude() {  # $1 = command
-  local seg tok file k row tool text run real valued rtk
+  local seg tok file k row tool text run real valued rtk pushes
   local -a toks=() files=()
+  MT__CRUDE_SEEN=""
   while IFS= read -r seg; do
     mt_split_assignments "$seg"
     toks=()
@@ -3484,25 +3731,50 @@ MTCRUDE
           case "$real" in */"$row") if [ -e "${real%/"$row"}/.git" ]; then tool=1; fi ;; esac
         done
       fi
-      [ "$tool" -eq 0 ] || continue
+      if [ "$tool" -ne 0 ]; then MT__CRUDE_SEEN="$MT__CRUDE_SEEN"$'\n'"$file"; continue; fi
       text="$(<"$file")" 2>/dev/null || continue
       if mt__might_merge "$text"; then
         mt__route_script "$file" "it names a merge, and nothing here could read its commands to see whether one runs: python3 or lib/shell-words.py is missing or failed"
         return 0
       fi
       # Its pushes are read in the session's folder: this cut follows no cd in front of the script.
-      case "$text" in *push*)
+      # A text that holds no push is read where it may still make one, as a command's is
+      # (mt__push_route).
+      pushes=1
+      case "$text" in *push*) ;; *) ps_is_git_push "$text" || pushes=0 ;; esac
+      if [ "$pushes" = 1 ]; then
         mt__push_script_beside "$1" 1
         # No reading says how the script is run, so no suite has its pass here (mt__push_in_suite).
         MT__PUSH_SUITE_RUN=""
         if mt__script_pushes "$file" "" "$text"; then MT__PUSH_BESIDE=""; return 0; fi
-        MT__PUSH_BESIDE="" ;;
-      esac
+        MT__PUSH_BESIDE=""
+      fi
     done
   done <<MTEOF
 $(ps__crude_cut "$1")
 MTEOF
+  MT__CRUDE_LEFT="$1"
   return 1
+}
+
+# What the cut left is read by its letters, after the routes that refuse in their own words (a
+# push, an option of rtk's): a refusal of theirs says more than one made from a name. Asked only
+# for the command the cut was just made on. A command the reader printed nothing for (all
+# comment) is left to the cut. One the reader read before a later step of python3 failed is read
+# by its letters like the rest, and its refusal says that step failed.
+mt__names_route() {  # $1 = command
+  local rc none
+  [ -n "$1" ] && [ "$MT__CRUDE_LEFT" = "$1" ] || return 1
+  ps__read "$1"; rc=$?
+  if [ "$rc" -eq 1 ]; then
+    [ "$PS__READ_NONE" != empty ] || return 1
+    mt__crude_names "$1" "$1" 0 ""
+    return
+  fi
+  none="$PS__READ_NONE"; PS__READ_NONE=step
+  mt__crude_names "$1" "$1" 0 ""; rc=$?
+  PS__READ_NONE="$none"
+  return "$rc"
 }
 
 # ---- a push that lands another branch on the default branch (claude-config#3772) ----
@@ -3536,9 +3808,10 @@ MTEOF
 # that sends other branches (ps_unread_push_source says the same), and a repository whose remote has
 # no default branch this reading can name.
 #
-# Asked only with the session's directory, as the script route is. With no python3 the push is
-# found by the crude cut at every separator, and its words and the commands in front of it are
-# read as they are with one.
+# Asked only with the session's directory, as the script route is. With no python3 a command of
+# plain text has its push found by the crude cut at every separator, and its words and the commands
+# in front of it are read as they are with one. Any other command that can run git is refused as
+# one nothing could read (ps__crude_unread, mt__route_git_unread).
 #
 # MT__PUSH_DEF is the remote's default branch as a remote tracking ref and MT__PUSH_CUR the branch
 # checked out. MT__PUSH_FETCHED is 1 after a fetch in front of the push, the one command of the
@@ -3569,6 +3842,15 @@ mt__route_push_unread() {  # $1 = the default branch, or nothing, $2 = what coul
 # the reading of the whole command and the reading of each merge in it refuse with one sentence.
 mt__route_push_unplaced() {
   mt__route_push_unread "" "its repository named by a cd or a git -C that cannot be read before the command runs (a folder that is a variable or a substitution, is not there yet, or is no repository), or with pushes in more than one repository" "Run the push as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command."
+}
+
+# The refusal for a command no reader answered for and the crude cut cannot read
+# (ps__crude_unread). It names what is missing, which is what to put right: the command's own
+# wording may be sound.
+mt__route_git_unread() {
+  ps__no_read_why
+  MT_ROUTE_KIND=push
+  MT_ROUTE_WHY="$MT__UNREAD_OPEN: $PS__NO_READ_WHY, and without that reader a command is read only where it is plain text. This one holds a quote, a backslash, a redirection, a brace, a \$ or another character the shell reads as more than text, and it names git or can make the name, so whether it pushes another branch onto the default branch is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
 }
 
 # ---- what may stand in front of a push that can reach the default branch (claude-config#3772) ----
@@ -4282,6 +4564,13 @@ mt__push_route_read() {  # $1 = command
   # function's arguments for every function it calls, and the walk below calls several for each
   # command of a long script. mt__push_fronted reads it by this name.
   local MT__PUSH_WHOLE="$1"; set --
+  # With no reader every reading below is the crude cut's, which reads plain text only: a
+  # command it cannot read is refused as that, whatever it would have found in it. The text is
+  # asked first, so a command the cut can read starts no reader here.
+  if ps__crude_unread "$MT__PUSH_WHOLE"; then
+    ps__read "$MT__PUSH_WHOLE"; rc=$?
+    if [ "$rc" -eq 1 ] && ps__unread "$MT__PUSH_WHOLE"; then mt__route_git_unread; return 0; fi
+  fi
   if mt__push_hidden "$MT__PUSH_WHOLE"; then
     mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>.$MT__PUSH_HIDDEN_SAYS"
     return 0
@@ -4897,13 +5186,19 @@ EOF
 # merge it places nowhere, and 1 otherwise, a command that was read among them. With no reading
 # there are no records to place, so the merges are the pieces of the crude cut that read as one,
 # or the command whole where no piece does.
+#
+# Where the command whole is refused only as one nothing could read (mt__route_only_unread), the
+# merges beside the form are the pieces the gates can name (mt__merge_named). The refusal of the
+# whole stands for every other piece: counted here, `pushd "$X"` would be said to merge and to
+# name no repository, and a push would be told to name one with gh pr merge.
 mt__crude_unplaced() {  # $1 = command
-  local seg form may any=0
+  local seg form may any=0 asks=mt_runs_merge
   mt__moves "$1"
   [ -n "$MT_MOVE_CRUDE" ] && [ -n "$MT_MOVE_SHELL" ] || return 1
   form="$MT_MOVE_SHELL"; may="$MT_MOVE_SHELL_MAY"
+  if mt__unread_route "$1" && mt__route_only_unread; then asks=mt__merge_named; fi
   while IFS= read -r seg; do
-    mt_runs_merge "$seg" </dev/null || continue
+    "$asks" "$seg" </dev/null || continue
     any=1
     [ -z "$(mt_repo_flag "$seg" </dev/null)" ] || continue
     MT_PLACE_FORM="$form"; MT_PLACE_MAY="$may"
@@ -4911,7 +5206,7 @@ mt__crude_unplaced() {  # $1 = command
   done <<EOF
 $(ps__crude_cut "$1")
 EOF
-  [ "$any" = 0 ] && mt_runs_merge "$1" </dev/null && [ -z "$(mt_repo_flag "$1" </dev/null)" ] || return 1
+  [ "$any" = 0 ] && "$asks" "$1" </dev/null && [ -z "$(mt_repo_flag "$1" </dev/null)" ] || return 1
   MT_PLACE_FORM="$form"; MT_PLACE_MAY="$may"
   return 0
 }
@@ -4998,7 +5293,7 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
 # a different repository or a different pull request, is a second. Any route counts (mt_runs_merge),
 # so a repo's own merge tool beside a direct merge is seen too.
 mt_merge_span_why() {  # $1 = command, $2 = session cwd
-  local targets line key pr list="" n=0 seg
+  local targets line key pr list="" n=0 found=0 seg
   targets="$(mt_merge_targets "$1" "${2:-}")"
   case $? in
     0) ;;
@@ -5007,13 +5302,21 @@ mt_merge_span_why() {  # $1 = command, $2 = session cwd
       # Read as one merge, a command running two would be judged by its first; so the plain cut,
       # which needs no reader and can only over cut, is asked how many merges there are, and two or
       # more are refused by name. One is the single merge every gate already handles.
+      #
+      # A piece refused only because nothing could read it (`pushd "$X"`) is counted with the
+      # rest, unless the command whole is refused by mt__unread_route, which every gate that asks
+      # this asks next (mt_api_merge_untold). Then at most one merge was found in it, and that
+      # refusal says what stands in the way where this one would name two merges.
       while IFS= read -r seg; do
         mt_split_assignments "$seg"
-        [ -n "$MT_REST" ] && mt_runs_merge "$MT_REST" </dev/null && n=$((n + 1))
+        [ -n "$MT_REST" ] && mt_runs_merge "$MT_REST" </dev/null || continue
+        n=$((n + 1))
+        ! mt__merge_found "$MT_REST" </dev/null || found=$((found + 1))
       done <<MTEOF
 $(mt_raw_segments "$1")
 MTEOF
       [ "$n" -gt 1 ] || return 1
+      if [ "$found" -le 1 ] && mt__unread_route "$1"; then return 1; fi
       printf 'this command runs more than one merge, and a merge gate judges one pull request per command, but nothing here can read which pull request each is aimed at: %s Run each merge as a command of its own.' "$(mt_reader_absent_why)"
       return 0 ;;
     *) return 1 ;;
@@ -5505,9 +5808,18 @@ mt__node_target() {  # $1 = node id
 # as running in the session's folder, it would be judged as that folder's pull request. Asked last, of
 # each merge in the command (mt__unplaced_why), once the command as a whole reads as a merge the
 # gates can name.
+#
+# A refusal that says only that the command could not be read (mt__route_only_unread) gives way
+# to the one for a merge nothing can place, where the command holds one: that sentence names the
+# folder change and how to write the merge, and the command is refused by either.
 mt_api_merge_untold() {  # $1 = command
   local unplaced
-  mt__merge_untold_read "$1" && return 0
+  if mt__merge_untold_read "$1"; then
+    [ "$MT_API_WHY" = "$MT_ROUTE_WHY" ] && mt__route_only_unread || return 0
+    unplaced="$(mt__unplaced_why "$1")" || return 0
+    MT_API_WHY="$unplaced"
+    return 0
+  fi
   # Read here, so the subshell below finds the reading this shell holds.
   ps__read "$1" || :
   unplaced="$(mt__unplaced_why "$1")" || return 1

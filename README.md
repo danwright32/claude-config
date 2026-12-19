@@ -4429,8 +4429,11 @@ shell's options, one that takes a value included (`bash -o errexit ./ship.sh`,
 `bash +x ./ship.sh`, `bash --rcfile <file> ./ship.sh`), and the word after such an option is
 read as a file too, so a check of syntax alone (`bash -n ./ship.sh`, `bash -o noexec ./ship.sh`)
 is refused there like a run. A script fed to a shell with `<`
-and one named by a pattern (the first file it matches) are read there too, and a shell fed down a
-pipe or from a substitution is not refused there. A caller of the reader that hands it
+and one named by a pattern (the first file it matches) are read there too. A shell fed down a
+pipe or from a substitution names no file in its first words: there the file is found by its name
+standing anywhere in the command (`cat ./ship.sh | bash`, `eval "$(cat ./ship.sh)"`), and a
+command that only names an executable script that merges (`ls ./ship.sh`) is refused beside one
+that runs it, as set out for a push further down (claude-config#5347). A caller of the reader that hands it
 no session directory (the hooks that run after a command) is answered about the command as written.
 A gate whose payload names no folder (no `cwd`, or an empty one) is answered from the folder the
 gate itself runs in, which is where a hook is started, so the scripts and pushes of such a command
@@ -4557,7 +4560,9 @@ so with a bar anywhere behind the push (straight behind it, or behind a group or
 it stands in) every command after the push is held to the two tables, and a `git fetch` there is
 refused, since it would run while the push does. A bar or an `&` inside a quoted word behind the
 push counts as one. With no python3 the commands behind the push are the pieces of the crude
-cut, so a quoted bar in a reader's pattern is refused there. The push itself is written `git push`, with `-C
+cut, which reads plain text only (claude-config#5347): a push with a quote, a redirection (`git
+push origin main 2>&1 | tail -3`), a lone `&`, a bracket or a variable anywhere in its command is
+refused there as one nothing could read, a quoted bar in a reader's pattern among them. The push itself is written `git push`, with `-C
 <folder>` and `rtk` in front if wanted and a plain `NAME=value` that git and the shell do not
 read; behind `env`, `timeout`, `bash -c` or `git -c` it is refused the same way. A script's push
 is held to the same rule: by what stands in front of it in the script, and by what stands beside
@@ -4811,8 +4816,92 @@ substitution, which is how a script usually pushes (`git push origin "$branch"`)
 holding `B=main` and `git push origin HEAD:$B` passes where the same lines typed are refused. What
 stands in front of the script's run is read: `git checkout feature && ./pushmain.sh` is refused
 as the same checkout in front of the typed push is. With no python3 the script is the file the command's
-first words name, its pushes are read in the session's folder, and a push written only in a
-comment or a quoted string counts, which refuses more scripts than push.
+first words name, or a file found by the letters of its name as set out below, its pushes are
+read in the session's folder, and a push written only in a
+comment or a quoted string counts, which refuses more scripts than push. The crude cut reads a
+command, or a script's text, only where every character of it is plain (claude-config#5347): a
+letter, a digit, a space, a line break, one of `_ . / : = , @ + % ^ ~ -`, or one of the separators
+`;`, `|`, `&&` and `||`. Any other character is one the shell reads and the cut does not (a quote, a
+backslash, a redirection, a brace, a `$`, a backtick, a lone `&`, a bracket, a `#`, a tab, a word
+that opens with `=`), and which spelling of those hides a push from the cut is a list with no end,
+so none of it is read. One comment is plain by its place: a first line that opens with `#!` and
+holds behind it only letters, digits, spaces and `_ . / -` is set aside, and the lines under it are
+judged alone, so a script in plain words under `#!/usr/bin/env bash` is still read for what it
+pushes. The rule looks for git in the text itself: the word, cut by quotes or not, or a `$`, a
+backtick or a brace, any of which can make the word. Where a text that is not plain holds one of
+those and the command reaches the push reading, every merge gate refuses it in a sentence that says what is missing (`python3 is not on
+PATH`, `lib/shell-words.py` is missing, or the reader failed on it) and how to put that right,
+and the push hooks' questions (`ps_is_git_push`, `ps_is_git_commit`, `ps_is_git_add`) all three
+answer yes for it, so each hook goes on to its own checks (`ps__crude_unread` in
+`lib/push-scope.sh`). A command reaches the push reading as it does with python3: its text holds
+the word push, a pair of braces or a word cut by quoting. One that holds none of the three
+(`echo "$HOME"`, `git log --format="%h"`) passes, and so does one with an odd character
+that names no git and holds no `$`, backtick or brace (`cat .gitignore | grep "push"`). A command
+that is all comment gives the reader nothing to print with python3 present, and is read by the
+crude cut.
+A command also runs git through a file it runs, whose text is not the command's, and the crude
+cut places a script only where a piece's first words name it. What else runs a file is a list
+with no end (`nice` in front, a keyword, a pipe into a shell, a quote inside the name), so with
+no reader the command, and each script it reaches, is also read by its letters
+(`mt__crude_names` in `lib/merge-target.sh`): quotes and backslashes are dropped, and every word
+that names a file is read as a file the command runs, where the file is executable or the text
+holds a shell's name (`bash`, `sh`, `zsh`, `dash`, `ksh`), `source`, `eval` or a dot where a
+command starts. Such a file is judged as the cut judges one, its own text is read the same way
+four files deep, and its refusal ends by saying the file was found by its name. So with a
+`scripts/send.sh` that pushes to main, `nice bash scripts/send.sh`, `if true; then bash
+scripts/send.sh; fi` and `cat scripts/send.sh | bash` are refused, and so are `cat
+scripts/send.sh` and `chmod +x scripts/send.sh` where the file is executable, which the reading
+with python3 passes. Where the letters cannot show the file the command is refused as one
+nothing could read: its text holds a `$`, a backtick, a brace or a word that opens with `~name`,
+any of which can make a file's name, or it changes folder (`cd`, `pushd`, `popd`) and holds a
+shell's name or a relative path with a slash, which the new folder decides (`cd scripts && bash
+send.sh`). The pass is asked of the commands the script route reads with python3: those whose
+text holds a slash, the letters `sh`, `source`, `eval` or a dot in front of a space.
+The pass is asked after the routes that refuse in words of their own (a push, an option of
+rtk's), so those sentences stand where both apply (`mt__names_route`).
+A merge is held by reading the command twice (`mt__gh_unread_route`). The crude readings take
+each word as it is written, so a quote or a backslash inside a word, a line carried on, or a
+redirection glued to a word hides the word from them (`gh pr mer"g"e 7`, `g"h" pr merge 7`,
+`gh>/dev/null pr merge 7`, `cu"r"l -X PUT` at a merge endpoint, `cu"r"l` sending GraphQL a
+document from a file, `n"p"m run merge`). With no reader the command is read again by the same
+readings with those set aside, and refused as one nothing could read where that finds a merge
+the first reading did not: more pieces that merge through gh, a merge by a variable or an HTTP
+client, or the repository's merge tool. A command the two readings agree on is left as it was
+judged, so `git commit -m "merge the two lists"` and `grep -n "merge" notes.txt` pass with no
+python3, and `gh pr merge 7 --squash 2>&1 | tail -3` is judged as the merge it is. What hides a
+word is set aside as written, with no reading of where a quote opens and closes, so a quoted
+text that holds a merge's words behind a command's name (`echo "gh pr merge 7"`) is refused
+there. A script's text is judged by its words and never by its commands, so for a script the
+rule asks for letters (`mt__gh_unread`): a text that is not plain and holds the letters of a
+merge once its quotes and backslashes are dropped, or names gh beside a `$`, a backtick or a
+brace, is refused as unread. The pass over a text's words is one awk process, and where it
+gives nothing the command is refused as unread. Both rules hold where the reader fails as where
+there is none, and where the reader read the command and python3 then failed on the scripts it
+runs. With a reader on hand the merge rule holds only for a command the reader failed on
+(`PS__READ_FAILED`), so a command python3 reads pays for no process there.
+A refusal that says only that the command could not be read gives way to the rule on a folder
+change no gate follows (claude-config#5300), where the command holds a merge the gates can name
+(gh as written, or the repository's merge tool) beside such a change: `pushd "$X" && gh pr merge
+7 --squash` is refused for the `pushd`, in the sentence that names it and says how to write the
+merge (`mt_api_merge_untold`, `mt__crude_unplaced`). A piece refused only as unread (`pushd
+"$X"`, `eval "$GO"`) is no second merge to the count of merges in one command, where at most one
+merge was found and the command whole is refused as unread, and two merges beside such a piece
+are refused as more than one pull request (`mt_merge_span_why`). A push beside a folder change
+keeps the unread sentence, since the other tells a merge to name its repository. Two kinds of
+merge that the folder change rule lets through are refused as unread with no reader, and pass
+with python3: one whose words hold a `$` beside the letters `sh` (`gh pr merge "$N" --squash`),
+which sends it to the reading of the files a command runs, and one that names its repository
+behind a `pushd` to a variable, whose text holds the letters `push` and a `$`.
+Over 331 commands and a second set of 207 (ways of running a script file, scripts under a `#!`
+first line, merges with a word hidden, everyday pushes and merges), measured on 2026-12-19, none
+that the reading with python3 refuses passes with no python3, and python3's own answers do not
+depend on this reading. The fallback refuses 77 of
+the 331 and 13 of the 207 that python3 lets through: pushes to main
+python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
+`{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
+HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
+`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). No suite has its pass
+there, since nothing says how the file is run.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
@@ -5377,7 +5466,7 @@ repositories. Of the 484 commands of the
 seven day sample that hold such a pair (366 of them were not read before), `block-red-merge.sh`
 and `pr-review-gate.sh` refuse the same one with the tests changed as without, asked in a
 throwaway repository on 2026-12-15. With no reader installed nothing writes a pair out, and a
-command that names no merge leaves the gates as before.
+command that holds one is refused as one nothing could read (claude-config#5347).
 
 The questions the push hooks ask of a command, in `lib/push-scope.sh`, left on the same kind of
 test: a text that does not hold the word was no push, commit or add, so `git pu{sh,sh} origin x`,
@@ -5398,8 +5487,9 @@ well (`ps__built_text`). `test-push-scope.sh` asks each question of a braced com
 plain one both shells make of it, and holds the two answers equal; `test-check-add-scope.sh` and
 `test-require-tests-before-push.sh` hold the two gates to the same. A command with no such pair
 starts no reader, as before (`test-push-scope.sh` counts the starts). With no python3 nothing
-writes a pair out, so a pair makes no push and no add there, and `ps_add_scope_unreadable` does
-not report a path in braces as an add nothing could read.
+writes a pair out, and a command that holds one is answered yes for the push, the commit and the
+add alike (claude-config#5347, `ps__crude_unread`); `ps_add_scope_unreadable` still does not
+report a path in braces as an add nothing could read.
 
 A word cut by quoting is read the same way (claude-config#5179). bash and zsh take a quote and a
 backslash out of a word before they run it, so `g\it push --force origin main`, `"g"it push

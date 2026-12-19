@@ -681,7 +681,7 @@ class LeftUnderANameTests(unittest.TestCase):
     (claude-config#5352): serve can leave a symlink or a pipe under any name there."""
 
     RID = "20260101T000000Z-0000000-abcdef"
-    ADDED_TO = ("egress.jsonl", "egress-beat.err", "drives.jsonl", "serve.log", "supervisor.log")
+    ADDED_TO = ("egress.jsonl", "egress-beat.err", "drives.jsonl", "serve.log", "setup.log", "supervisor.log")
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -757,7 +757,7 @@ class LeftUnderANameTests(unittest.TestCase):
                 with open(os.path.join(self.rdir, name)) as f:
                     self.assertEqual(f.read(), "a line\nanother\n")
 
-    QUOTED = ("serve.log", "supervisor.log", "egress-beat.err")
+    QUOTED = ("serve.log", "setup.log", "supervisor.log", "egress-beat.err")
 
     def quoted(self, name, quote):
         """What `quote` says of `name`. Fails when it waited: the wait is ended here by opening the
@@ -1161,7 +1161,7 @@ class KeptClosedWhateverTheHomeIsCalledTests(KeptClosedTests):
 SCANNED = ("run_session.py", "egress.py", "screenshots.py", "verification.py", "merge_check.py")
 # What the harness leaves in the receipt folder whose end may be quoted in a message. Nothing is
 # decided by what such a quote holds.
-TAILS = ("serve.log", "supervisor.log", "egress-beat.err")
+TAILS = ("serve.log", "setup.log", "supervisor.log", "egress-beat.err")
 # The functions through which something in the receipt folder is opened or read, each with the
 # only functions that may call it. Whatever the harness opens there is opened by `alone`, or
 # through the descriptor `receipt_folder` returns, in a function named here.
@@ -1224,6 +1224,7 @@ WT_USES = {
     ("start", "v.load_areas"): "the folder a guide's path is held to, before anything is served",
     ("start", "json.dumps"): "tells the caller where the worktree is",
     ("run_project_command", "subprocess.run"): "the folder the project's own command is run in",
+    ("run_setup", "subprocess.Popen"): "the folder setup is run in",
     ("supervise", "subprocess.Popen"): "the folder serve is run in",
     ("drive", "dict"): "tells the drive helper where the worktree is",
     ("drive", "subprocess.run"): "the folder the drive helper is run in",
@@ -1276,7 +1277,7 @@ ELSEWHERE = {
     "kernel_readings.kernel_reading": "this Mac's own measurements of its kernel's connection log",
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
-           "v.parse_areas", "v.serves", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
+           "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
            "v.parse_guide", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
            "shots.parse_block", "shots.ui_areas")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
