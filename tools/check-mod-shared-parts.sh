@@ -62,7 +62,11 @@
 #             finding the merge helper by its file's name      merge a command runs through it, read as gh
 #             (merge-when-ready\.sh in a pattern, or the        reads it (#1251: scope-modes and is it live
 #             name ending a string); never a sentence that      each matched the name themselves, and took
-#             only names it                                     reading the file for running it)
+#             only names it                                     reading the file for running it). Whether a
+#                                                               line is the installed helper typed plainly:
+#                                                               plainHelperLine from the copy of
+#                                                               hooks/helperline.ts kept at
+#                                                               hooks/mod-kit/helperline.ts (#4920)
 #   goal-reader                                                 use $.modkit.goal({ transcript }), the one
 #             reading a transcript's /goal records by hand      reader of a session's /goal (#1252: scope
 #             (naming the goal_status record type as a          modes read it and the goal tracker did not,
@@ -261,7 +265,7 @@ PARTS=(
   "branch-reader|--show-current([^-[:alnum:]_]|\$)|--abbrev-ref|symbolic-ref|origin/HEAD|\\\\d\\{2,6\\}|\$.modkit.branch({ path }) (its branch, default branch, main working tree and issues)"
   "link-reader|github\\\\\\.com\\\\/[([]|\$.modkit.linkRepo({ link })"
   "dans-words|[\"'\`]composer[\"'\`]|\$.modkit.isDans({ origin })"
-  "merge-helper|merge-when-ready\\\\\\.sh|[\"'\`/]merge-when-ready\\.sh[\"'\`/)]|\$.modkit.mergeHelper(command)"
+  "merge-helper|merge-when-ready\\\\\\.sh|[\"'\`/]merge-when-ready\\.sh[\"'\`/)]|\$.modkit.mergeHelper(command) (whether a line is the installed helper typed plainly: plainHelperLine from the copy of hooks/helperline.ts kept at hooks/mod-kit/helperline.ts)"
   "goal-reader|[\"'\`]goal_status[\"'\`]|\$.modkit.goal({ transcript })"
   "typed-answer|typed answer was not recorded|\$.modkit.typedAnswer({ guard, typed, still, again })"
   "python-text|\\.repeat\\(3\\)|'\"\"\"'|\"'''\"|\\[fFtT\\]|\$.modkit.pythonText({ code })"
