@@ -4129,6 +4129,62 @@ command does not show, and gh sends every call that names no host of its own to 
 `GH_HOST` names. A `cd` behind a setting written either way decides the folder the merge is judged
 in.
 
+The folder a merge runs in is read from a plain `cd` and from nothing else (claude-config#5300,
+whose open question was settled as its recommended answer: refuse a folder change the reading
+does not know, since a list of forms always misses the next spelling). A merge that names no
+repository is refused, never judged as this
+folder's pull request, when its command holds any other change of folder: `pushd`, `popd`,
+`chdir`, a `cd` the reading does not follow (`command cd`), an `eval` or a word in braces that
+holds a `cd`, a shell function the command defines beside any change of folder at all, or the
+merge's own runner starting it elsewhere (`env -C`, `env --chdir`, `sudo -D`, `sudo --chdir`).
+So is a merge that `find -execdir` runs in the folder of each file it finds, and a merge beside
+what runs a text the reading does not hold, which can change folder with nothing in the command
+saying so: a sourced file (`source`, `.`), an alias the command defines (`alias go=...`, `alias
+"$A"`), a `trap` that sets a command (`trap '...' EXIT`, `trap "$@"`), an `eval` of a variable or
+a substitution, and a command whose name is a variable or a substitution (`$P "$X"`), unless a
+`/` is written in that name, which makes it a path to a program. For these the refusal names the
+step as the command writes it (`$ok`, `source .env`) and offers no `cd`, since nothing says a
+change of folder was meant: name the repository, or run the step in a command of its own before
+the merge. What a runner that is a program is handed (`sudo cd`, `env cd`, `timeout 60 "$TOOL"`)
+is a program, moves no shell and is no form. A function's header is read where the shell reads
+one: the same words in a quoted string, a heredoc's body or a comment define nothing. A one line
+command's comment runs to the end of the line for this rule, so no form is named behind a `; `
+in it, though the reader goes on reading commands there, as it does for a text whose line breaks
+were written as `; `. With nothing to read the command (no python3, or no reader's file) the same
+forms are found by their words and the merge is refused all the same. That reading fails closed:
+a form's word counts anywhere in a piece of the command, in a quoted string too, and so does a
+`cd` behind any other word, so `echo pushd` and `sudo cd` beside a merge are refused there and
+not with the reader. A command named by a variable is looked for at the front of each piece,
+past its assignments, and behind each `$(`, backquote, `&` and `)`. A plain `cd` in front of a
+merge is placed there as it was before this rule.
+The refusal names the form, and what it says to do depends on the form. For one that changes
+folder (`pushd`, `popd`, `chdir`, a `cd` the reading does not follow, an `eval` or braces
+holding a `cd`, a function, a runner, `find -execdir`) it says to write `cd <path> && gh pr
+merge <number>` in a command that holds no other change of folder, or to name the repository
+with `--repo`. Where it names a step that only can change folder (a sourced file, an alias, a
+trap, an `eval` of a variable, a command named by a variable) it offers no `cd`: name the
+repository, or run the step in a command of its own. With nothing to read the command, such a
+step whose text holds the word `cd` is named as a `cd` the reading does not follow, and the
+refusal is the first kind. A merge the gates' own
+code asks about without handing over its command is placed nowhere too, and that refusal says
+the fault is the gates' and offers only naming the repository. Where the form stands in the
+command is not read: a loop or a function
+runs a later line before an earlier one, so a `pushd` written after the merge is refused too,
+and so is one a later `cd` would undo. None of the forms is followed, because the shells do not
+agree on three of them (measured 2026-12-18, bash 3.2.57, zsh 5.9, sh and dash, each run with
+`-c`): `command cd a` moves bash, sh and dash and leaves zsh where it was, `chdir a` moves zsh
+and dash and is no command to bash or sh, and `pushd a` moves bash, sh and zsh and is no command
+to dash. A merge that names its repository is judged by that name behind any of them. Not read:
+a function or an alias the shell's own startup files define, or one set through the shell's own
+table (`BASH_ALIASES[go]=`, `functions[go]=`), a function whose name holds a character the
+reader takes for none (`m+`), an `eval` whose first word is written out and whose later words
+are a variable (`eval "go $ARGS"`), zsh's `emulate sh -c`, a nested shell's startup file
+(`BASH_ENV=`, `--rcfile`), a folder written as a command under zsh's autocd, GNU env's short
+`--ch=`, a merge handed to a function as its arguments, and a runner the reader does not know,
+any of which may change folder unseen and is placed as it was before this rule; and a
+push that lands on the default branch behind one of these forms other than `pushd`, which is
+still judged in the session's repository.
+
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
 (claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's
 `hooks/apimerge.ts`, which the mod keeps a copy of, asked by the night's merge and deploy rule, the
