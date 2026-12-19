@@ -22,7 +22,13 @@
 #      the script;
 #   7. only the argument a write names is judged, and every one where that cannot be told
 #      (after a shift, in a loop over them all); a file a shell reads and runs is read;
-#   8. drafts of the gate, each one line different, which these rows catch.
+#   8. drafts of the gate, each one line different, which these rows catch;
+#   9. words the call hands that may be no word or several when it runs, so that which word is
+#      which argument cannot be told: each word that may be the one written is judged;
+#  10. a reading of the arguments that fails, in drafts of the gate made to fail at one step: the
+#      call is refused in the words of what could not be read, never let through, where the
+#      payload file is named by the call or only by a script file; and a step that cannot tell
+#      takes the reading that judges more.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -146,6 +152,19 @@ script dot-slash.sh 'echo x > "./$1"'
 script from-here.sh 'echo x > "$PWD/$1"'
 script runs-file.sh 'bash "$1"'
 script runs-first.sh '"$1" < /dev/null'
+# Scripts that write one argument and read another, and one that writes its third.
+script swap.sh 'sed s/a/b/ "$2" > "$1"'
+script third.sh 'echo x > "$3"'
+# Script files that hand on words the call does not hold.
+script outer-none.sh "bash $N/w.sh \"\$@\" $P"
+script outer-value.sh "T=$P" "bash $N/w.sh \"\$T\""
+# A quote the shell closes past a backslash, in front of the argument, with and without a
+# quoted word behind it.
+script ansi.sh "rm -f \$'it\\'s' \"\$1\" 'a b'"
+script ansi-last.sh "rm -f \$'it\\'s' \"\$1\""
+# A function, then a group whose output goes to the argument.
+script fn-group.sh 'f() {' '  echo a' '}' '{ echo x; } > "$1"'
+script prefixed.sh 'LC_ALL=C rm -f "$1" 2> /dev/null'
 
 HOLD="$FIX/hold"
 PIDF="$FIX/watch.pid"
@@ -363,7 +382,9 @@ echo "8. drafts of the gate these rows would catch"
 # A copy of the gate with one line changed, beside the same lib folder. A copy that did not come
 # out one line different proves nothing, so that is checked first.
 DRAFTS="$FIX/drafts"
-draft(){ # draft <name> <how the line to change starts> <what that line becomes>
+draft(){ # draft <name> <how the line to change starts> <what that line becomes> [the draft it is made from]
+  local from="$HOOK"
+  [ -z "${4:-}" ] || from="$DRAFTS/$4/payload-write-gate.sh"
   mkdir -p "$DRAFTS/$1"
   ln -s "$DIR/lib" "$DRAFTS/$1/lib"
   python3 -c '
@@ -375,7 +396,7 @@ if len(hits) == 1:
     lines[hits[0]] = new
     open(copy, "w").write("\n".join(lines))
 sys.exit(0 if len(hits) == 1 else 1)
-' "$HOOK" "$DRAFTS/$1/payload-write-gate.sh" "$2" "$3" 2>/dev/null \
+' "$from" "$DRAFTS/$1/payload-write-gate.sh" "$2" "$3" 2>/dev/null \
     || not_run "the draft of the gate named $1 did not come out one line different from the gate"
 }
 draft no-argument-is-judged '    if st is None or not which:' '    if True:'
@@ -386,7 +407,7 @@ draft no-name-copies-one '            if hit and not hit <= names.get(name, set(
 draft a-name-set-beside-one '    if m.group(2) is None or rest[:1] == "(":' '    if True:'
 draft never-handed-on '        if st["up"] is not None:' '        if False:'
 draft quotes-hide-nothing '        if c == "\x27" and (not stack or stack[-1] == "("):' '        if False:'
-draft every-argument-each-time '        if k in st["judged"] or not (EVERY in which or k + 1 in which):' '        if k in st["judged"]:'
+draft every-argument-each-time '        if k in st["judged"] or not (EVERY in which or k + 1 in which or k >= loose):' '        if k in st["judged"]:'
 draft a-shift-moves-nothing '    return {EVERY} if out and st["moved"] else out' '    return out'
 draft a-brace-against-the-name '        for _ in re.findall(r"(?:^|[\s)])\{(?=\s|\Z)", front):' '        for _ in range(front.split().count("{")):'
 draft anywhere-in-the-word '    return named_in(head_of(live[front.end():] if front else live), st, own)' '    return named_in(live, st, own)'
@@ -462,6 +483,158 @@ allowed "the same draft lets c19 through"
 GATE="$KEPT_GATE"
 runbash "bash $N/awk-named.sh $P"
 allowed "g13: the gate lets that script through: no argument is in the name"
+
+echo "9. words the call hands that may be no word, or several"
+
+# A word that may be none or several when the call runs moves every word behind it, so from that
+# word on which one a number names cannot be told: each of those is judged.
+runbash "bash $N/w.sh \$NONE $P"
+as_a_write "k1: a value outside quotes in front of the payload file"
+runbash "bash $N/w.sh \"\$@\" $P"
+as_a_write "k2: every argument of the call in front of it"
+runbash "bash $N/w.sh \$(true) $P"
+as_a_write "k3: the output of a command in front of it"
+runbash "bash $N/third.sh $E/* $P"
+as_a_write "k4: a pattern in front of it, in a script that writes its third argument"
+runbash "bash $N/third.sh {a,b} $P"
+as_a_write "k5: a list in braces in front of it"
+runbash "bash $N/swap.sh \"\${list[@]}\" $P"
+as_a_write "k6: every item of a list in front of it"
+runbash "bash $N/outer-none.sh"
+as_a_write "k7: every argument of a script file in front of it, in the command that file runs"
+runbash "bash $N/filter.sh $E/a \$NONE $P"
+as_a_write "k8: a value outside quotes between a file and the payload file, in a script that writes its second argument"
+# A word in front of the first such word is the argument its place says.
+runbash "bash $N/filter.sh $P \$OUT"
+allowed "k9: a value outside quotes behind a payload file the script only reads"
+# One word whatever it holds, so the count stands.
+runbash "bash $N/swap.sh \"\$OUT\" $P"
+allowed "k10: a value in quotes in front of a payload file the script only reads"
+runbash "bash $N/swap.sh \"\$(mktemp)\" $P"
+allowed "k11: the output of a command in quotes in front of it"
+runbash "bash $N/swap.sh \"\$*\" $P"
+allowed "k12: every argument as one word in front of it"
+runbash "bash $N/swap.sh '\$x *' $P"
+allowed "k13: a value and a pattern inside single quotes in front of it"
+runbash "bash $N/swap.sh $E/a\\ b $P"
+allowed "k14: a blank behind a backslash in front of it"
+runbash "bash $N/w.sh \$NONE $E/out.txt"
+allowed "k15: a value outside quotes in front of a file outside payload"
+draft every-word-is-counted '    loose = st["counted"] if any(' '    loose = len(st["args"])'
+draft no-word-is-counted '    while told and at and counted < len(words) and ONE_WORD.match(words[counted]):' '    while False:'
+GATE="$DRAFTS/every-word-is-counted/payload-write-gate.sh"
+runbash "bash $N/w.sh \$NONE $P"
+allowed "a draft that takes each word for the argument its place says lets k1 through"
+runbash "bash $N/filter.sh $E/a \$NONE $P"
+allowed "the same draft lets k8 through"
+GATE="$DRAFTS/no-word-is-counted/payload-write-gate.sh"
+runbash "bash $N/filter.sh $P \$OUT"
+refused "a draft that counts no word refuses k9"
+runbash "bash $N/swap.sh \"\$OUT\" $P"
+refused "the same draft refuses k10"
+GATE="$KEPT_GATE"
+
+echo "10. a reading of the arguments that fails"
+
+# A draft of the gate whose reading fails at one step. What the fixed gate does there is what it
+# does when that step fails by itself.
+fails(){ # fails <row>
+  refused "$1"
+  says "$1: in the words of what it could not read" "could not read what a script file does with the words it is handed"
+}
+draft the-arguments-cannot-be-read '    if not args or not any(NAMES_ONE.search(t) for t in commands):' '    if [][1]:'
+draft the-words-cannot-be-split '    rest = _sw.join_continuations(_sw.unredirected(_sw.spaced(text))[0])' '    rest = [][1]'
+draft a-command-cannot-be-read '        spread = _sw.spaced(text)' '        spread = _sw.spaced(text) if "f()" not in text else [][1]'
+draft a-program-cannot-be-read '    bare = _sw.unredirected(_sw.command_rest(_sw.spaced(text))[0])[0]' '    bare = [][1]'
+draft a-value-cannot-be-worked-out '            out = _cr.expand(w, st["values"])' '            out = [][1]'
+draft a-name-cannot-be-read '    after = _sw.past_word(rest)' '    after = [][1]'
+draft a-write-cannot-be-judged '    if st is None or not which:' '    if [][1]:'
+draft the-reading-stops '    if not args or not any(NAMES_ONE.search(t) for t in commands):' '    if os._exit(3):'
+
+GATE="$DRAFTS/the-arguments-cannot-be-read/payload-write-gate.sh"
+runbash "bash $N/w.sh $P"
+fails "m1: the use a script file makes of its arguments cannot be read"
+runbash "bash $N/outer-says.sh"
+fails "m2: the same where only the script file that runs it names the payload file"
+runbash "bash $N/w.sh $E/out.txt"
+allowed "m3: the same beside no payload path refuses nothing"
+GATE="$DRAFTS/the-words-cannot-be-split/payload-write-gate.sh"
+runbash "bash $N/w.sh > $E/log $P"
+fails "m4: the words handed cannot be split"
+GATE="$DRAFTS/a-command-cannot-be-read/payload-write-gate.sh"
+runbash "bash $N/fn-group.sh $P"
+fails "m5: a command that opens a function cannot be read"
+GATE="$DRAFTS/a-program-cannot-be-read/payload-write-gate.sh"
+runbash "bash $N/rm.sh $P"
+fails "m6: a command that hands the argument to a program cannot be read"
+runbash "bash $N/prefixed.sh $P"
+fails "m7: the same with a setting in front of the program"
+GATE="$DRAFTS/a-value-cannot-be-worked-out/payload-write-gate.sh"
+runbash "bash $N/outer-value.sh"
+fails "m8: the value of a word handed on cannot be worked out"
+GATE="$DRAFTS/a-name-cannot-be-read/payload-write-gate.sh"
+runbash "bash $N/named.sh $P"
+fails "m8b: what a name of the script file is set from cannot be read"
+GATE="$DRAFTS/a-write-cannot-be-judged/payload-write-gate.sh"
+runbash "bash $N/w.sh $P"
+fails "m9: the judging of a write to an argument fails"
+runbash "bash $N/outer-says.sh"
+fails "m10: the same where only the script file that runs it names the payload file"
+draft the-values-cannot-be-worked-out '    values = {"\x00file": own} if own else {}' '    values = [][1]'
+draft a-redirection-cannot-be-read '        taken = _sw.unredirected(before)[1] + _sw.unredirected(rest)[1]' '        taken = [][1]'
+draft only-the-call-is-asked-of-a-redirection '    if (re.search(NAMES_PAYLOAD, cmd) or re.search(NAMES_PAYLOAD, also)' '    if (re.search(NAMES_PAYLOAD, cmd) or False' a-redirection-cannot-be-read
+GATE="$DRAFTS/the-values-cannot-be-worked-out/payload-write-gate.sh"
+runbash "bash $N/outer-value.sh"
+fails "m12: what the names of the script file that hands the word on stand for cannot be worked out"
+GATE="$DRAFTS/a-redirection-cannot-be-read/payload-write-gate.sh"
+runbash "bash $N/outer-says.sh"
+refused "m13: the redirections of a script file handed the payload file by a script file cannot be read"
+says "m13: in the words of what it could not read" "the reading of its redirections failed"
+GATE="$DRAFTS/only-the-call-is-asked-of-a-redirection/payload-write-gate.sh"
+runbash "bash $N/outer-says.sh"
+allowed "a draft that asks only the call for a payload path lets m13 through"
+# A step that cannot tell, with nothing thrown: the reading that judges more is taken.
+draft a-word-with-no-end '        after = _sw.past_word(rest)' '        after = None'
+draft the-file-is-not-among-the-words '    named = path.strip(' '    named = "?"'
+draft a-set-word-with-no-end '    after = _sw.past_word(rest)' '    after = None'
+GATE="$DRAFTS/a-word-with-no-end/payload-write-gate.sh"
+runbash "bash $N/swap.sh \"\$OUT\" $P"
+as_a_write "m14: where a handed word ends cannot be told, so no word is counted and the call of k10 is refused"
+GATE="$DRAFTS/the-file-is-not-among-the-words/payload-write-gate.sh"
+runbash "bash $N/swap.sh \"\$OUT\" $P"
+as_a_write "m15: the script file is not found among the words, so no word is counted and the call of k10 is refused"
+GATE="$DRAFTS/a-set-word-with-no-end/payload-write-gate.sh"
+runbash "bash $N/set-beside.sh $P"
+as_a_write "m16: where a word a name is set to ends cannot be told, so the whole command is asked and the call of g16 is refused"
+GATE="$DRAFTS/the-reading-stops/payload-write-gate.sh"
+runbash "bash $N/w.sh $P"
+refused "m11: the step that reads the call ends partway"
+says "m11: in the words of a reading that failed" "failed partway"
+GATE="$KEPT_GATE"
+# The same scripts through the gate itself.
+runbash "bash $N/fn-group.sh $P"
+as_a_write "n1: a group after a function, its output sent to the argument"
+runbash "bash $N/prefixed.sh $P"
+as_a_write "n2: a setting in front of a program that removes the argument"
+runbash "bash $N/outer-value.sh"
+as_a_write "n3: a name of a script file handed on, set to the payload file"
+runbash "bash $N/ansi.sh $P"
+as_a_write "n4: a quote closed past a backslash in front of the argument"
+runbash "bash $N/ansi-last.sh $P"
+as_a_write "n5: the same with no quoted word behind the argument"
+draft a-backslash-closes-the-quote '            if value_at == i - 1:' '            if False:'
+draft the-call-alone-is-asked '    if (re.search(NAMES_PAYLOAD, cmd) or re.search(NAMES_PAYLOAD, also)' '    if (re.search(NAMES_PAYLOAD, cmd) or False' a-write-cannot-be-judged
+GATE="$DRAFTS/a-backslash-closes-the-quote/payload-write-gate.sh"
+runbash "bash $N/ansi.sh $P"
+allowed "a draft that closes a quote behind a backslash lets n4 through"
+runbash "bash $N/ansi-last.sh $P"
+as_a_write "the same draft still refuses that script with no quoted word behind: a quote nothing closes hides nothing"
+GATE="$DRAFTS/the-call-alone-is-asked/payload-write-gate.sh"
+runbash "bash $N/outer-says.sh"
+allowed "a draft that asks only the call for a payload path lets m10 through"
+runbash "bash $N/w.sh $P"
+fails "the same draft still refuses m9, whose call names the payload file"
+GATE="$KEPT_GATE"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;

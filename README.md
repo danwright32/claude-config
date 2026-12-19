@@ -1737,8 +1737,13 @@ here string) writes none of its words. Only the argument the write names is judg
 `sed s/a/b/ "$1" > "$2"` handed a payload file to read and a file elsewhere to write is let
 through, and refused the other way round. Every argument is judged where the write names them
 all (`"$@"`, a loop over them) or the script moves them first (`shift`, `set --`), since which
-one a number then names is not worked out. A script that only reads what it is handed (`cat
-"$1"`, `grep`, `wc`, `diff`) is judged as before, and so is a script file that cannot be read,
+one a number then names is not worked out. A word of the command that may be no word or several
+when it runs (`$OUT` outside quotes, `$(cmd)`, a pattern, `"$@"`) moves each word behind it, so a
+write to an argument at or behind that word judges every word from it on, and a word in front of
+it is still the argument its place says. A reading of the arguments that fails is refused in the
+words of what could not be read, never taken for one that found no write, and it asks the words
+a script file hands the script file it runs for a payload path as it asks the call. A script
+that only reads what it is handed (`cat "$1"`, `grep`, `wc`, `diff`) is judged as before, and so is a script file that cannot be read,
 which was refused already when the command names a payload path beside it. Not read, and let
 through as before: an argument handed to `eval`, to a shell string, to a sourced file, to a
 program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how a wrapper script

@@ -3318,11 +3318,14 @@ for _word in sorted(SED_WORDS):
     for _b in ALL_BASES:
         add_literal(_word, _b)
 
-def untold(what, about, base, way=""):
+def untold(what, about, base, way="", also=""):
     """Note a part of the command this gate could not tell the writes of, when the call names a
     payload path or runs inside a payload folder. way is what to do instead, where that is not to
-    run the command directly; it stands before the last field, which is a folder or empty."""
-    if re.search(NAMES_PAYLOAD, cmd) or re.search(IN_PAYLOAD, base.lstrip(UNKNOWN)):
+    run the command directly; it stands before the last field, which is a folder or empty. also
+    is words the part is given that the call does not hold, asked for a payload path as the call
+    is: those a script file hands the script file it runs."""
+    if (re.search(NAMES_PAYLOAD, cmd) or re.search(NAMES_PAYLOAD, also)
+            or re.search(IN_PAYLOAD, base.lstrip(UNKNOWN))):
         t = UNTOLD + re.sub(r"\s+", " ", what) + "\t" + re.sub(r"\s+", " ", about) + "\t"
         t += re.sub(r"\s+", " ", way) + "\t" if way else ""
         if t not in targets:
@@ -4216,6 +4219,15 @@ def script_values(commands, path, wrapper, base):
 # word that starts with one, wherever that name is then used. A script file that hands an
 # argument on to a script file the reader takes is judged by what that file does with it.
 #
+# WHICH WORD A NUMBER NAMES is told by its place only in front of the first word that may be no
+# word or several when the command runs: a value or the output of a command outside quotes, a
+# pattern, a list in braces, every argument ("$@"). Such a word moves each word behind it, so a
+# write to an argument at or behind it judges every word from it on.
+#
+# A READING THAT FAILS here is not one that found no write: the call is refused as untold is, in
+# the words of what could not be read. A script file run from a script file is handed words the
+# call does not hold, so those are asked for a payload path as the call is.
+#
 # NOT READ, and let through, since the same word handed to the same thing in the call itself is
 # let through: an argument handed to eval, to a shell string, to a program file (python3
 # tool.py "$@") or run as a command ("$@"), which is how a wrapper script runs what it is given,
@@ -4236,17 +4248,28 @@ TAKES_INPUT = re.compile(r"(?:\{" + SCRIPT_NAME + r"\}|[0-9]*)<(?!>)")
 def unquoted_text(raw):
     """raw without what single quotes hold and without each letter behind a backslash: the text
     in which a $ still names a value. Inside double quotes a single quote is a letter, and inside
-    a substitution it quotes again."""
-    out, stack, i, n = [], [], 0, len(raw)
+    a substitution it quotes again. A single quote nothing closes is a letter too, so that what
+    stands behind it is still read."""
+    out, stack, i, n, value_at = [], [], 0, len(raw), -2
     while i < n:
         c = raw[i]
         if c == "\\":
             i += 2
             continue
         if c == "\x27" and (not stack or stack[-1] == "("):
-            j = raw.find("\x27", i + 1)
-            i = n if j < 0 else j + 1
-            continue
+            if value_at == i - 1:
+                # Behind a $ a backslash keeps the quote after it from closing the string.
+                j = i + 1
+                while j < n and raw[j] != "\x27":
+                    j += 2 if raw[j] == "\\" else 1
+            else:
+                j = raw.find("\x27", i + 1)
+            if 0 <= j < n:
+                i = j + 1
+                continue
+            # A quote nothing closes hides nothing behind it: it is read on as a letter.
+        if c == "$":
+            value_at = i
         if c == "\"":
             if stack and stack[-1] == "\"":
                 stack.pop()
@@ -4329,26 +4352,35 @@ def target_placed(r, st, own):
     front = OUTPUT_FRONT.match(r)
     return argument_placed(r[front.end():], st, own) if front else arguments_named(r, st, own)
 
+# One word whatever the command runs with: letters, a string in single quotes, and a string in
+# double quotes whose values are each a plain name, a name in braces or the output of a command,
+# which leaves out every argument ("$@") and every item of a list in either spelling.
+ONE_WORD = re.compile(r"(?:[^\s\"\x27\\$`*?\[\]{}<>|&;()!]|\\.|\x27[^\x27]*\x27"
+                      r"|\"(?:[^\"\\`$\[]|\\.|\$(?=[A-Za-z0-9_*#?!$(-])|\$\{[A-Za-z0-9_]+\})*\")+\Z", re.S)
+
 def words_handed(text, path):
-    """The words a command hands the script file it runs, as typed: each word after the file."""
-    try:
-        rest = _sw.join_continuations(_sw.unredirected(_sw.spaced(text))[0])
-    except Exception:
-        rest = text
-    words = []
+    """(the words a command hands the script file it runs, as typed: each word after the file;
+    how many of them, from the first, are the argument their place says). The count stops at the
+    first word that may be no word or several when the command runs, and is none where the end
+    of a word, or the file among the words, cannot be told."""
+    rest = _sw.join_continuations(_sw.unredirected(_sw.spaced(text))[0])
+    words, told = [], True
     while rest.strip():
         rest = rest.lstrip()
         after = _sw.past_word(rest)
         if after is None or len(after) >= len(rest):
             words.extend(rest.split())
+            told = False
             break
         words.append(rest[:len(rest) - len(after)])
         rest = after
     named = path.strip("\"\x27")
-    for k, w in enumerate(words):
-        if w.strip("\"\x27") == named:
-            return words[k + 1:]
-    return words[1:]
+    at = [k for k, w in enumerate(words) if w.strip("\"\x27") == named][:1]
+    words = words[at[0] + 1:] if at else words[1:]
+    counted = 0
+    while told and at and counted < len(words) and ONE_WORD.match(words[counted]):
+        counted += 1
+    return words, counted
 
 def set_from(text, m):
     """The text that says whether one name is set from an argument, in a command with what
@@ -4361,16 +4393,15 @@ def set_from(text, m):
         return text
     if not rest[:1].strip():
         return ""
-    try:
-        after = _sw.past_word(rest)
-    except Exception:
-        after = None
+    after = _sw.past_word(rest)
     return text if after is None else head_of(rest[:len(rest) - len(after)])
 
-def script_arguments(commands, args, base, values, up):
+def script_arguments(commands, args, counted, base, values, lost, up):
     """What judging a write to an argument needs of one shell script file. commands: the text of
     each command of the file. args: the words it is handed, read in base, with values what the
-    names of the file that runs it stand for. up: (the same for the script file the command that
+    names of the file that runs it stand for, and counted how many of them are the argument
+    their place says (words_handed). lost: the text of the file that runs it where what its names
+    stand for could not be worked out, or None. up: (the same for the script file the command that
     runs it stands in, whether that command stands in no function), or None for a command of
     the call. Works out which commands stand in the body of a function, and the names the file
     sets from an argument. None for a file handed nothing, or with no word that names an
@@ -4379,12 +4410,9 @@ def script_arguments(commands, args, base, values, up):
         return None
     depth, bodies, waits, own = 0, [], False, []
     for text in commands:
-        try:
-            whole = _sw.spaced(text)
-            rest = _sw.command_rest(whole)[0]
-        except Exception:
-            whole = rest = text
-        front = whole[:len(whole) - len(rest)] if rest and whole.endswith(rest) else ("" if rest else whole)
+        spread = _sw.spaced(text)
+        rest = _sw.command_rest(spread)[0]
+        front = spread[:len(spread) - len(rest)] if rest and spread.endswith(rest) else ("" if rest else spread)
         if _sw.FUNC_BODY_OPENS.match(text):
             waits = True
         # A brace that opens a group or a body: a word of its own, or written against the ().
@@ -4402,8 +4430,9 @@ def script_arguments(commands, args, base, values, up):
         own.append(not inside_one)
     texts = [unquoted_text(t) for t in commands]
     names = {}
-    st = {"args": args, "base": base, "values": values, "up": up, "own": own, "at": 0, "judged": set(),
-          "named": None, "names": names, "moved": any(alone and MOVES_THEM.search(t) for t, alone in zip(texts, own))}
+    st = {"args": args, "counted": counted, "base": base, "values": values, "lost": lost, "up": up, "own": own,
+          "at": 0, "judged": set(), "named": None, "names": names,
+          "moved": any(alone and MOVES_THEM.search(t) for t, alone in zip(texts, own))}
     for t, alone in zip(texts, own):
         every_one = re.match(EVERY_ONE, t)
         if alone and every_one:
@@ -4428,10 +4457,7 @@ def hands_argument(text, st, own):
     the word it is given: the words find_hands asks about for a command a find runs. Its answer
     for a command it cannot read (a shell, eval, a program file) is not taken: the same word
     handed to the same thing in the call is let through, and so it is from a script file."""
-    try:
-        bare = _sw.unredirected(_sw.command_rest(_sw.spaced(text))[0])[0]
-    except Exception:
-        bare = text
+    bare = _sw.unredirected(_sw.command_rest(_sw.spaced(text))[0])[0]
     written = set()
     if not arguments_named(bare, st, own):
         return written
@@ -4444,23 +4470,52 @@ def hands_argument(text, st, own):
 
 def arguments_judged(st, which):
     """Judge as a write each argument the script file was handed that which names, once, and
-    where the argument is one the script file above was handed in turn, that one too."""
+    where the argument is one the script file above was handed in turn, that one too. A number
+    past the words that are counted may name any word from the first that is not."""
     if st is None or not which:
         return
+    loose = st["counted"] if any(n != EVERY and n > st["counted"] for n in which) else len(st["args"])
     for k, w in enumerate(st["args"]):
-        if k in st["judged"] or not (EVERY in which or k + 1 in which):
+        if k in st["judged"] or not (EVERY in which or k + 1 in which or k >= loose):
             continue
         st["judged"].add(k)
         add_placed(w, st["base"])
-        if st["values"] and SHELL_VALUE.search(w):
-            try:
-                out = _cr.expand(w, st["values"])
-            except Exception:
-                out = None
+        if st["lost"] is not None and SHELL_VALUE.search(w):
+            # A name whose value was not worked out is not a word that names no place.
+            arguments_unread(st["base"], st)
+        elif st["values"] and SHELL_VALUE.search(w):
+            out = _cr.expand(w, st["values"])
             if out:
                 add_placed(out, st["base"])
         if st["up"] is not None:
             arguments_judged(st["up"][0], argument_placed(w, st["up"][0], st["up"][1]))
+
+def handed_above(st, text=""):
+    """The words a script file and each script file above it were handed, and what the names of
+    the files that handed them stand for, or the text of such a file where that could not be
+    worked out, behind text: what untold asks beside the call."""
+    said = [text]
+    while st is not None:
+        said.extend(st["args"])
+        said.extend(v for v in (st["values"] or {}).values() if isinstance(v, str))
+        said.append(st["lost"] or "")
+        st = st["up"][0] if st["up"] is not None else None
+    return " ".join(said)
+
+def arguments_unread(base, st, text=""):
+    """Refuse, as untold does, a call with a script file whose use of its arguments could not be
+    read. st: what the file, or the file the command stands in, is handed. text: the command
+    that runs the file and what the names beside it stand for, where no more of it was read."""
+    untold("a command that runs a script file whose use of its arguments this gate could not read",
+           "payload-write-gate.sh could not read what a script file does with the words it is handed: "
+           "the reading of them failed.", base, also=handed_above(st, text))
+
+def judged(st, placed):
+    """arguments_judged for the arguments placed() answers. Either failing is refused."""
+    try:
+        arguments_judged(st, placed())
+    except Exception:
+        arguments_unread(st["base"], st)
 
 def redirection_writes(r, crude):
     """The words to place for one redirection of a link command, as it is written."""
@@ -4628,7 +4683,7 @@ def shell_redirections(text, base, bash_reads=False, depth=0, at=None, values=No
         # A reading that failed is not one that found no redirection.
         untold("a command of a script file whose redirections this gate could not read",
                "payload-write-gate.sh could not read which files a command of a script file sends its output to: "
-               "the reading of its redirections failed.", base)
+               "the reading of its redirections failed.", base, also=handed_above(handed[0]) if handed else "")
         return
     for r in taken:
         told = redirection_told(r, values)
@@ -4637,7 +4692,7 @@ def shell_redirections(text, base, bash_reads=False, depth=0, at=None, values=No
         # A target only the run can work out, which holds an argument of the script file. A
         # redirection that only reads writes none of its words, whatever they hold.
         if told is None and handed and not TAKES_INPUT.match(r.lstrip()):
-            arguments_judged(handed[0], target_placed(r, handed[0], handed[1]))
+            judged(handed[0], lambda: target_placed(r, handed[0], handed[1]))
 
 def heredoc_written():
     """The files this command writes from a heredoc of its own, whose text is in the command."""
@@ -4944,8 +4999,10 @@ try:
         # The folders the script file whose commands stand at a depth moved itself to by a path
         # written out in full.
         own_cds = {}
-        # What the script file whose commands stand at a depth is handed (script_arguments).
+        # What the script file whose commands stand at a depth is handed (script_arguments), and
+        # the text of that file where what its names stand for could not be worked out.
         handed = {}
+        lost = {}
         for at, (d, text, wrapper, why, depth) in enumerate(every):
             b = move(d, from_dir) if d else from_dir
             as_read = b
@@ -5005,7 +5062,7 @@ try:
                                 and (_sw.script_text(_sw.script_file(why), d, wrapper) is not None
                                      or every[at + 1:at + 2] and every[at + 1][4] > depth))
             if takes and not read_in_turn:
-                arguments_judged(st, hands_argument(text, st, alone))
+                judged(st, lambda: hands_argument(text, st, alone))
             if wrapper or is_own:
                 # A test left open by one file covers no command of another.
                 open_past_quotes[0] = inside_test[0] = 0
@@ -5013,6 +5070,7 @@ try:
                 runner[depth + 1] = wrapper.rsplit("/", 1)[-1] if _sw.script_file(why) else ""
                 set_by[depth + 1] = None
                 handed[depth + 1] = None
+                lost.pop(depth + 1, None)
                 cd_by.pop(depth + 1, None)
                 own_cds.pop(depth + 1, None)
                 if _sw.script_file(why):
@@ -5032,13 +5090,14 @@ try:
                         set_by[depth + 1] = script_values(inside, _sw.script_file(why), wrapper, b)
                     except Exception:
                         set_by[depth + 1] = None
+                        lost[depth + 1] = " ".join(inside)
                     try:
-                        handed[depth + 1] = script_arguments(inside, words_handed(text, _sw.script_file(why)), b,
-                                                             set_by.get(depth), takes)
+                        handed[depth + 1] = script_arguments(inside, *words_handed(text, _sw.script_file(why)),
+                                                             b, set_by.get(depth), lost.get(depth), takes)
                     except Exception:
-                        untold("a command that runs a script file whose use of its arguments this gate could not read",
-                               "payload-write-gate.sh could not read what a script file does with the words it is "
-                               "handed: the reading of them failed.", b)
+                        arguments_unread(b, st, " ".join([text, lost.get(depth) or ""]
+                                                         + [v for v in (set_by.get(depth) or {}).values()
+                                                            if isinstance(v, str)]))
             path = _sw.script_file(why) if wrapper else None
             head = ""
             by_shell = path is not None
