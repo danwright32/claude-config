@@ -247,6 +247,24 @@ named_script "arch -arm64 git push origin HEAD:main" "arch" "a push behind arch"
 named "op run -- git push origin feature" "op" "a push of the branch itself behind op run"
 named "g() { git \"\$@\"; }; g push origin feature" "g" "a push of the branch itself handed to a function"
 
+echo "merge-handed: which handed word starts a gh or git command is the shared reader's to say (#5432)"
+
+named "arch command git push origin HEAD:main" "arch" "a push behind arch and command"
+named "arch -arm64 /usr/bin/git push origin HEAD:main" "arch" "a push behind arch, git by its path"
+named "arch -arm64 git -c color.ui=never -C $DEEP push origin HEAD:main" "arch" "a push behind arch, git with a setting and a folder"
+named "op run -- env GIT_TRACE=1 git push origin HEAD:main" "op" "a push behind op run and env"
+named "op run -- command $MERGE 7" "op" "a merge behind op run and command"
+named "arch rtk $MERGE 7" "arch" "a merge behind arch and rtk"
+named "g() { arch -arm64 git \"\$@\"; }; g push origin HEAD:main" "g" "push handed to a function that hands its words to git behind a program"
+named "g() { op run -- git -C \"\$1\" \"\${@:2}\"; }; g . push origin HEAD:main" "g" "the same, git with a folder"
+still "open .github/workflows/push.yml" "a file whose path holds the letters of git and of push"
+still "vim .gitignore push.txt" "two files, one named with the letters of git"
+still "code highlight.txt merge.md" "two files, one named with the letters of gh"
+still "arch -arm64 git status" "a git command that pushes nothing, behind arch"
+still "arch -arm64 gh pr view 7" "a gh command that merges nothing, behind arch"
+still "g() { arch -arm64 git \"\$@\"; }; g status" "a function that hands its words to git behind a program, handed no push"
+still "g() { open \"\$1\" .gitignore; }; g push" "a function that hands a word to a program beside a file named with the letters of git"
+
 echo "merge-handed: the programs known to run none of their words (#5432)"
 
 # MT_RUNS_NO_WORD: their words are no command.
