@@ -4302,8 +4302,11 @@ shell's options, one that takes a value included (`bash -o errexit ./ship.sh`,
 `bash +x ./ship.sh`, `bash --rcfile <file> ./ship.sh`), and the word after such an option is
 read as a file too, so a check of syntax alone (`bash -n ./ship.sh`, `bash -o noexec ./ship.sh`)
 is refused there like a run. A script fed to a shell with `<`
-and one named by a pattern (the first file it matches) are read there too, and a shell fed down a
-pipe or from a substitution is not refused there. A caller of the reader that hands it
+and one named by a pattern (the first file it matches) are read there too. A shell fed down a
+pipe or from a substitution names no file in its first words: there the file is found by its name
+standing anywhere in the command (`cat ./ship.sh | bash`, `eval "$(cat ./ship.sh)"`), and a
+command that only names an executable script that merges (`ls ./ship.sh`) is refused beside one
+that runs it, as set out for a push further down (claude-config#5347). A caller of the reader that hands it
 no session directory (the hooks that run after a command) is answered about the command as written.
 A gate whose payload names no folder (no `cwd`, or an empty one) is answered from the folder the
 gate itself runs in, which is where a hook is started, so the scripts and pushes of such a command
@@ -4727,20 +4730,31 @@ any of which can make a file's name, or it changes folder (`cd`, `pushd`, `popd`
 shell's name or a relative path with a slash, which the new folder decides (`cd scripts && bash
 send.sh`). The pass is asked of the commands the script route reads with python3: those whose
 text holds a slash, the letters `sh`, `source`, `eval` or a dot in front of a space.
-A merge is held the same way (`mt__gh_unread`): a text that is not plain and holds the letters
-of a merge once its quotes and backslashes are dropped (`gh pr mer"g"e 7`, `g"h" pr merge 7`,
-`cu"r"l -X PUT` at a merge endpoint), or names gh beside a `$`, a backtick or a brace, is
-refused as one nothing could read, in a script's text as in the command. That takes in a merge
-the crude reading of gh recognizes and hands to the gates when it is plain: `gh pr merge 7
---squash 2>&1 | tail -3` is refused with no python3, and `gh pr merge 7 --squash` is judged as
-before. The pass over a text's words is one awk process, and where it gives nothing the command
-is refused as unread. Both rules hold where the reader fails as where there is none, and where
-the reader read the command and python3 then failed on the scripts it runs. With a reader on
-hand the merge rule holds only for a command the reader failed on (`PS__READ_FAILED`), so a
-command python3 reads pays for no process there.
+The pass is asked after the routes that refuse in words of their own (a push, an option of
+rtk's), so those sentences stand where both apply (`mt__names_route`).
+A merge is held by reading the command twice (`mt__gh_unread_route`). The crude readings take
+each word as it is written, so a quote or a backslash inside a word, a line carried on, or a
+redirection glued to a word hides the word from them (`gh pr mer"g"e 7`, `g"h" pr merge 7`,
+`gh>/dev/null pr merge 7`, `cu"r"l -X PUT` at a merge endpoint, `cu"r"l` sending GraphQL a
+document from a file, `n"p"m run merge`). With no reader the command is read again by the same
+readings with those set aside, and refused as one nothing could read where that finds a merge
+the first reading did not: more pieces that merge through gh, a merge by a variable or an HTTP
+client, or the repository's merge tool. A command the two readings agree on is left as it was
+judged, so `git commit -m "merge the two lists"` and `grep -n "merge" notes.txt` pass with no
+python3, and `gh pr merge 7 --squash 2>&1 | tail -3` is judged as the merge it is. What hides a
+word is set aside as written, with no reading of where a quote opens and closes, so a quoted
+text that holds a merge's words behind a command's name (`echo "gh pr merge 7"`) is refused
+there. A script's text is judged by its words and never by its commands, so for a script the
+rule asks for letters (`mt__gh_unread`): a text that is not plain and holds the letters of a
+merge once its quotes and backslashes are dropped, or names gh beside a `$`, a backtick or a
+brace, is refused as unread. The pass over a text's words is one awk process, and where it
+gives nothing the command is refused as unread. Both rules hold where the reader fails as where
+there is none, and where the reader read the command and python3 then failed on the scripts it
+runs. With a reader on hand the merge rule holds only for a command the reader failed on
+(`PS__READ_FAILED`), so a command python3 reads pays for no process there.
 Over 331 commands and the 207 of a later review, measured on 2026-12-19, none that the reading
 with python3 refuses passes with no python3, where 204 and 55 did before the change, and
-python3's own answers are the same text as before it for every one. The fallback refuses 79 of
+python3's own answers are the same text as before it for every one. The fallback refuses 77 of
 the 331 and 13 of the 207 that python3 lets through: pushes to main
 python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
 `{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin

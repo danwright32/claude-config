@@ -1595,6 +1595,13 @@ m-gh-prog-quoted|"gh" pr merge 7 --squash
 m-gh-api-escape|gh api repos/o/r/pulls/7/mer\ge -X PUT
 m-gh-api-prog-pieces|g"h" api repos/o/r/pulls/7/merge -X PUT
 m-gh-api-sub-pieces|gh a"p"i repos/o/r/pulls/7/merge -X PUT
+gh-empty-quotes|gh pr mer''ge 7 --squash
+gh-redirect-both-glued|gh&>/dev/null pr merge 7 --squash
+gh-redirect-append-glued|gh>>log.txt pr merge 7 --squash
+gh-redirect-in-glued|gh</dev/null pr merge 7 --squash
+gh-redirect-dup-glued|gh pr>&2 merge 7 --squash
+gh-behind-echo|echo "start" && g"h" pr merge 7 --squash
+gh-second-in-pieces|gh pr merge 7 --squash; g"h" pr merge 8 --squash
 ROWS
 nopy_merges m-gh-continued-sub 'gh pr mer\
 ge 7 --squash'
@@ -1616,7 +1623,39 @@ nopy_merges_file m-gh-script-bang-pieces <<'EOF'
 #!/bin/bash
 gh pr mer"g"e 7 --squash
 EOF
-# The same letters handed to another program: the rule asks for the letters of a merge, not for gh.
+# The same pieces handed to another program. The command is read again with its quotes set aside
+# by every reading that read it as written: the one that knows an HTTP client, a GraphQL document
+# sent from a file, which says merge nowhere, and the repository's merge tool.
+nopy_unread 'curl with its name in pieces sending a GraphQL document from a file' <<'EOF'
+cu"r"l -X POST https://api.github.com/graphql -d @body.json
+EOF
+if mt_runs_merge 'n"p"m run merge' "$SU"; then pass; else fail "control: with python3, npm run merge with its name in pieces is no merge"; fi
+out="$(nopy_answer "$SU" 'n"p"m run merge')"
+case "$out" in
+  "untold "*"$UNREAD"*"whether it merges a pull request is not known"*) pass ;;
+  *) fail "with no python3, npm run merge with its name in pieces was let through, or refused in words that do not say python3 is missing: $out" ;;
+esac
+# A command the two readings agree on is left as it was judged. A quoted text that says merge is
+# no merge with no python3 either, and a merge the crude reading sees is judged as the merge it is.
+nopy_same passed 'a commit message that says merge' <<'EOF'
+git commit -m "merge the two lists"
+EOF
+nopy_same passed 'a search for the word merge in quotes' <<'EOF'
+grep -n "merge" README.md
+EOF
+nopy_same passed 'git log asked for merges with a quoted format' <<'EOF'
+git log --merges --format="%h %s"
+EOF
+nopy_judged() {  # $1 = what, $2 = the command ; with no python3 a merge to the gates, and not one nothing could read
+  local out
+  out="$( cd "$SU" && PATH="$NOPY" "$NOPY/bash" -c '. "$1"
+    if mt_is_pr_merge "$2" "$3" && mt_runs_merge "$2" "$3"; then
+      if mt_api_merge_untold "$2" && [ "$MT_API_ROUTE" = untold ]; then printf "untold %s" "$MT_API_WHY"; else printf merge; fi
+    else printf passed; fi' _ "$MPR_LIB/merge-target.sh" "$2" "$SU" 2>&1 )"
+  if [ "$out" = merge ]; then pass; else fail "with no python3, $1 is not judged as the merge it is: $2: $out"; fi
+}
+nopy_judged 'a plain merge with a redirection and a pipe behind it' 'gh pr merge 7 --squash 2>&1 | tail -3'
+nopy_judged 'a plain merge with a quoted subject' 'gh pr merge 7 --squash --subject "Fix the thing"'
 nopy_unread 'curl with its name in pieces at the merge endpoint' <<'EOF'
 cu"r"l -X PUT https://api.github.com/repos/o/r/pulls/7/merge
 EOF
@@ -1694,8 +1733,8 @@ case "$out" in
   "untold "*) pass ;;
   *) fail "with a reader that fails, a push to main in plain words was let through: $out" ;;
 esac
-# The letters rules hold where the reader fails as where there is none, in that sentence's words.
-out="$(asked_with "$SU" 'gh pr mer"g"e 7 --squash' "$WORK/failing-words.py")"
+# Both rules hold where the reader fails as where there is none, in that sentence's words.
+out="$(asked_with "$SU" 'g"h" pr merge 7 --squash' "$WORK/failing-words.py")"
 case "$out" in
   "untold "*"could not be read: lib/shell-words.py, which reads a command's words, failed on it"*"whether it merges a pull request is not known"*) pass ;;
   *) fail "with a reader that fails, a gh merge in pieces is not refused in words that say the reader failed: $out" ;;

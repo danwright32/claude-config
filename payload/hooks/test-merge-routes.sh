@@ -319,8 +319,8 @@ echo "merge-routes: both routes with nothing able to read the command (#3772)"
 
 # With no python3 nothing can cut the command into its words, and the reader falls back to a crude
 # cut at every separator, which may see more merges than are there. What it refuses is what the
-# rows below measure, no more: README names the forms it reads less of than the full reading (a
-# shell fed a script down a pipe or from a substitution).
+# rows below measure, no more. They hand no session directory, so no file a command names is
+# read here: test-merge-script-route.sh and test-merge-push-route-suite-run.sh hold those rows.
 # The tools the library needs are linked into a bare directory, as test-merge-target-address.sh does, so
 # nothing else on this machine's PATH can answer for python3.
 NOPY="$WORK/nopy"; mkdir -p "$NOPY"
