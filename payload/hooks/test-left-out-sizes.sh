@@ -20,6 +20,13 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 
+# The one wait here, on the review the start launches, takes its ceiling from lib/hang-wait.sh.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's wait has no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMON="$DIR/lib/ai-review-common.sh"
 LIB="$DIR/lib/pr-review.sh"
@@ -35,7 +42,7 @@ trap 'rm -rf "$WORKDIR"' EXIT
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
-check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1"; diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") | head -20; fi; }
+check_eq(){ local d; if [[ "$3" == "$2" ]]; then ok; else bad "$1"; d="$(diff <(printf '%s\n' "$2") <(printf '%s\n' "$3"))"; printf '%s\n' "${d:0:2000}"; fi; }
 
 # The stand in for git: logs the call, then runs the real git with it unchanged.
 REAL_GIT="$(command -v git)"
@@ -209,7 +216,7 @@ case "$said" in *"left out"*) ok ;; *) bad "#5410 the start left files out: ${sa
 sized="$(grep -c -e '-U20 .*:(literal)scripts/fixtures/' "$GIT_CALLS" 2>/dev/null)"
 [ "${sized:-0}" -le 2 ] && ok || bad "#5410 and the fixture files were diffed by at most 2 git processes, one to size them and one to read those put back ($sized)"
 # The reviewer the start launched ends before the work folder is removed.
-for _ in $(seq 1 600); do ls "$AI_REVIEW_STATE_DIR"/*.pending >/dev/null 2>&1 || break; /bin/sleep 0.1; done
+hang_wait '! ls "$AI_REVIEW_STATE_DIR"/*.pending >/dev/null 2>&1' || bad "#5410 the review the start launched finished"
 
 echo
 echo "passed: $pass, failed: $fail"
