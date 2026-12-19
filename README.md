@@ -6255,8 +6255,8 @@ Sleep mode outranks that bypass (Dan, 2026-11-24: "Respect sleep mode first"). T
 sent inside the helper, where no hook sees it, so sleep mode's rule for a typed `gh pr merge
 --admin` would never have judged it. While this Mac is asleep the helper therefore sends it only
 in a repository where sleep mode would allow an admin merge tonight: its entry in the night's
-lists, as settled at bedtime, is merge only, says a merge does not deploy, and says `adminMerge:
-green-pinned`. Anywhere else it stops with exit 1, saying sleep mode does not allow a merge past
+lists, as settled at bedtime, is merge only and either says a merge does not deploy and `adminMerge:
+green-pinned`, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it stops with exit 1, saying sleep mode does not allow a merge past
 that review in that repository tonight, in sleep mode's own words for why. It never asks when the
 run starts, because a run started before bedtime can still be running after it. It asks twice:
 once GitHub's answers allow the bypass, so a night that refuses stops before the checks gate is
@@ -18680,7 +18680,7 @@ The line also says that the parts after it were not read and that nothing read t
 later pass runs that night, so it stays under Needs a look. What may merge and
 deploy overnight is per repository (#843): this Mac's own `mods/sleep-repos.local.json` (#1568)
 lists `mergeOnly` (never deploy; a merge runs only where `mergeDeploys` is false, and true or unsaid
-leaves the green PR open) and `mayDeploy`, and `waitOwners` names owners every repository of which
+leaves the green PR open, but for an entry that says `deployingMerge`, below) and `mayDeploy`, and `waitOwners` names owners every repository of which
 waits (no merge, no deploy), listed or not, in any case and ahead of both lists. A `mergeOnly`
 entry may also say `"adminMerge": "green-pinned"` (#2125; no entry says it unless Dan writes it),
 and only there is a `gh pr merge --admin` allowed overnight, judged in `hooks/adminmerge.ts`: a
@@ -18689,7 +18689,16 @@ checkout's own repository, once GitHub shows every check the base branch require
 its branch protection) as success on that commit, with no other check run failed or unfinished and
 no status pending or failed. Anything GitHub does not answer, a base branch requiring no checks at
 all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys)
-refuse; any other `adminMerge` value makes the whole file unreadable. Dan's list, confirmed on
+refuse; any other `adminMerge` value makes the whole file unreadable. A `mergeOnly` entry that says
+`"mergeDeploys": true` may also say `"deployingMerge": "green-pinned"` (#4920; no entry says it
+unless Dan writes it). There a merge that deploys runs overnight, and only in two forms, each held
+to a pinned head commit and its checks by something else: the merge helper installed in `~/.claude`
+(`hooks/lib/merge-when-ready.sh`, never a checkout's copy), and a typed `gh pr merge --admin`, which
+is judged as above with no `adminMerge` needed beside it. Every other way of merging there is
+refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
+`hooks/mergedeploy.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
+as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
+true`, makes the whole file unreadable. Dan's list, confirmed on
 2026-10-07, is in that file and summarised under "Sleep mode" below, without naming the
 repositories (#2112). One label may be set on a PR overnight (#3439, judged in
 `hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
@@ -21096,6 +21105,17 @@ request, and only when GitHub shows every check the base branch requires passing
 nothing else failing or still running. If GitHub cannot be read, the branch requires no checks, or
 anything else is unclear, the merge is refused and waits for the morning. Any other `adminMerge`
 value makes the whole file unreadable, so the night waits everywhere rather than guessing.
+
+A `mergeOnly` entry whose merge deploys can opt in to merging overnight anyway by adding
+`"deployingMerge": "green-pinned"`, as in `{ "repo": "owner/name", "mergeDeploys": true,
+"deployingMerge": "green-pinned" }`. No repository is opted in until you add that yourself, and like
+every change to this file it counts from the next night, since the lists are settled at bedtime. A
+merge there then goes ahead overnight only through the merge helper installed in `~/.claude`, or as
+an admin merge held to the same rules as above: a squash pinned to the exact commit at the head of
+an open pull request, with every check the base branch requires passing on that commit and nothing
+else failing or still running. A merge sent any other way is refused and told those two forms, and
+a deploy typed by hand is still refused. The setting is only for an entry that says `"mergeDeploys":
+true`; anywhere else, or with any other value, it makes the whole file unreadable.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's

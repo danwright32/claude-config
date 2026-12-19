@@ -56,6 +56,84 @@ describe('the lists file of this Mac, read', () => {
     const bad = readRepoLists('{"v":1,"mergeOnly":[{"repo":"o/r","mergeDeploys":false,"adminMerge":true}],"mayDeploy":[]}')
     expect('why' in bad && bad.why).toBe('mods/sleep-repos.local.json gives o/r an adminMerge this reader does not know (only "green-pinned")')
   })
+  test('deployingMerge on a mergeOnly entry is read only as "green-pinned" and only where a merge deploys, is off when unsaid, and reaches the night and its policy (#4920)', () => {
+    const r = readRepoLists('{"v":1,"mergeOnly":[{"repo":"o/r","mergeDeploys":true,"deployingMerge":"green-pinned"},{"repo":"o/q","mergeDeploys":true}],"mayDeploy":[]}')
+    expect('lists' in r && r.lists.mergeOnly).toEqual([
+      { repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned' },
+      { repo: 'o/q', mergeDeploys: true },
+    ])
+    const night = nightRepos(r, [])
+    expect(policyOf(night, 'O/R')).toEqual({ kind: 'merge-only', repo: 'O/R', mergeDeploys: true, deployingMerge: 'green-pinned' })
+    expect(policyOf(night, 'o/q')).toEqual({ kind: 'merge-only', repo: 'o/q', mergeDeploys: true })
+    const why = (entry: string) => {
+      const b = readRepoLists(`{"v":1,"mergeOnly":[${entry}],"mayDeploy":[]}`)
+      return 'why' in b ? b.why : 'read'
+    }
+    expect(why('{"repo":"o/r","mergeDeploys":true,"deployingMerge":true}')).toBe('mods/sleep-repos.local.json gives o/r a deployingMerge this reader does not know (only "green-pinned")')
+    const misplaced = 'mods/sleep-repos.local.json gives o/r a deployingMerge, which is only for an entry that says a merge there deploys ("mergeDeploys": true)'
+    expect(why('{"repo":"o/r","mergeDeploys":false,"deployingMerge":"green-pinned"}')).toBe(misplaced)
+    expect(why('{"repo":"o/r","deployingMerge":"green-pinned"}')).toBe(misplaced)
+    // A record read back from disk opts in only by the exact value, and only where a merge deploys.
+    const stored = (entry: Record<string, unknown>) => policyOf({ mayDeploy: [], mergeOnly: [entry], closed: [] }, 'o/r')
+    expect(stored({ repo: 'o/r', mergeDeploys: true, deployingMerge: 'always' })).toEqual({ kind: 'merge-only', repo: 'o/r', mergeDeploys: true })
+    expect(stored({ repo: 'o/r', mergeDeploys: false, deployingMerge: 'green-pinned' })).toEqual({ kind: 'merge-only', repo: 'o/r', mergeDeploys: false })
+  })
+})
+
+describe('a merge that deploys, in a repository whose entry lets one run overnight (#4920)', () => {
+  const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/live', mergeDeploys: true, deployingMerge: 'green-pinned' }, { repo: 'o/held', mergeDeploys: true }], mayDeploy: [] })), [])
+  const judged = (command: string, own = 'o/live', home?: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })), home)
+  const SHA = 'a'.repeat(40)
+  const INSTALLED = '~/.claude/hooks/lib/merge-when-ready.sh'
+  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude (bash ~/.claude/hooks/lib/merge-when-ready.sh) or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
+  test('the installed merge helper and a typed admin merge are the two forms let through, each to the judge that holds it to its checks', () => {
+    for (const run of [
+      `bash ${INSTALLED} 12 --repo o/live --squash`,
+      `rtk bash ${INSTALLED} 12 --repo o/live`,
+      `bash "$HOME/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `bash "\${HOME}/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      // The reader follows a shell handed the command as text, so this is the same program.
+      `bash -c '${INSTALLED} 12 --repo o/live'`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: undefined })
+    // The home folder's own path counts once the caller has read which folder that is.
+    expect(judged('bash /Users/someone/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live', 'o/live', '/Users/someone')).toBeUndefined()
+    expect(judged('bash /Users/someone/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live', 'o/live', '/Users/someone/')).toBeUndefined()
+    expect(judged(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()
+    expect(judged(`gh pr merge 12 -R o/live --admin --squash --match-head-commit ${SHA}`, 'o/other')).toBeUndefined()
+  })
+  test('every other merge there is refused, and told the two forms that are not', () => {
+    for (const run of [
+      'gh pr merge 12 --squash',
+      'gh pr merge 12 --squash --auto',
+      `gh pr merge 12 --squash --match-head-commit ${SHA}`,
+      'gh api -X PUT repos/o/live/pulls/12/merge',
+      'bash payload/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      'bash /opt/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      // A checkout's copy does not pass by carrying the installed path as an argument.
+      `bash payload/hooks/lib/merge-when-ready.sh 12 --repo o/live --body ${INSTALLED}`,
+      `bash -c 'payload/hooks/lib/merge-when-ready.sh 12 --repo o/live'`,
+      // A project's own .claude folder is a checkout, and a home folder nobody read is not known.
+      'bash ./.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      'bash /Users/someone/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+    expect(judged('bash /Users/someone/Apps/project/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live', 'o/live', '/Users/someone')?.why).toBe(HOW)
+    expect(judged('gh pr merge 12 --squash')?.deny).toBe(`Blocked overnight: this would merge a PR, and ${HOW}. Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.`)
+  })
+  test('a repository whose entry does not say so still holds every merge, in either form', () => {
+    const held = 'a merge in o/held deploys, so it is never merged overnight'
+    expect(judged(`bash ${INSTALLED} 12 --repo o/held`, 'o/held')?.why).toBe(held)
+    expect(judged(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`, 'o/held')?.why).toBe(held)
+    expect(refusalOf({ kind: 'merge', what: 'merge a PR' }, policyOf(night, 'o/held'))).toBe(held)
+  })
+  test('a deploy typed there is still refused: the setting lets a merge deploy, and nothing else', () => {
+    expect(judged('npx wrangler deploy')?.why).toBe('o/live may merge overnight but never deploy')
+    expect(judged('gh workflow run deploy.yml')?.why).toBe('o/live may merge overnight but never deploy')
+  })
+  test('asked with no form, as a caller that knows only the act asks, the merge is refused', () => {
+    expect(refusalOf({ kind: 'merge', what: 'merge a PR' }, policyOf(night, 'o/live'))).toBe(HOW)
+  })
 })
 
 describe('a bedtime answer, added to the lists file of this Mac', () => {

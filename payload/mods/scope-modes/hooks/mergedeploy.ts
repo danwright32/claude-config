@@ -14,7 +14,9 @@ import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from '.
 // `mergeOnly`, repositories that may merge overnight but never deploy, and `mayDeploy`, those that
 // may merge and run their own deploy step as in the daytime. A mergeOnly entry whose merge itself
 // deploys (`mergeDeploys: true`), or whose file does not say (`unknown`, L72), is refused the merge too, leaving the
-// green PR open for the morning (Dan's decision 6, 2026-10-06).
+// green PR open for the morning (Dan's decision 6, 2026-10-06). The one exception is an entry that
+// says a merge deploys and also says `deployingMerge` (#4920): there a merge runs overnight in the
+// two forms something else holds to a pinned head commit and its checks, and in no other.
 //
 // A third, optional list, `waitOwners`, names GitHub owners every one of whose repositories waits
 // overnight, no merge and no deploy, including ones no list names and ones made later (Dan,
@@ -37,11 +39,15 @@ import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from '.
  * One mergeOnly entry: `mergeDeploys` true when a merge itself deploys, `unknown` when the file does
  * not say. Only false lets a merge run overnight. `adminMerge`, present only as "green-pinned", lets
  * an admin merge of a PR pinned to a head commit GitHub shows green run overnight (#2125,
- * adminmerge.ts); absent, every admin merge is refused.
+ * adminmerge.ts); absent, every admin merge is refused. `deployingMerge`, present only as
+ * "green-pinned" and only beside `mergeDeploys: true`, lets a merge that deploys run overnight in a
+ * pinned form (#4920, `pinnedFormOf`); absent, a merge that deploys is never made overnight.
  */
-export type RepoEntry = { repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE }
+export type RepoEntry = { repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE; deployingMerge?: typeof DEPLOYING_MERGE }
 /** The one adminMerge value this reader knows. */
 export const ADMIN_MERGE = 'green-pinned'
+/** The one deployingMerge value this reader knows. */
+export const DEPLOYING_MERGE = 'green-pinned'
 /** This Mac's lists file, as read. */
 export type RepoLists = { mayDeploy: string[]; mergeOnly: RepoEntry[]; waitOwners: string[] }
 /** A repository closed for the night, and why, for the refusal and the morning report. */
@@ -52,7 +58,7 @@ export type NightRepos = { mayDeploy: string[]; mergeOnly: RepoEntry[]; closed: 
 /** What a repository may do tonight. */
 export type Policy =
   | { kind: 'deploy'; repo: string }
-  | { kind: 'merge-only'; repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE }
+  | { kind: 'merge-only'; repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE; deployingMerge?: typeof DEPLOYING_MERGE }
   | { kind: 'closed'; repo?: string; why: string }
 
 export const REPO_LIST_FILE = 'mods/sleep-repos.local.json'
@@ -90,8 +96,18 @@ export const readRepoLists = (text: string | null): { lists: RepoLists } | { why
     if (o.mergeDeploys !== undefined && typeof o.mergeDeploys !== 'boolean') return { why: `${REPO_LIST_FILE} gives ${o.repo} a mergeDeploys that is not true or false` }
     // Any adminMerge but the one known value makes the whole file untrusted, as any other bad entry does.
     if (o.adminMerge !== undefined && o.adminMerge !== ADMIN_MERGE) return { why: `${REPO_LIST_FILE} gives ${o.repo} an adminMerge this reader does not know (only "${ADMIN_MERGE}")` }
+    if (o.deployingMerge !== undefined && o.deployingMerge !== DEPLOYING_MERGE) return { why: `${REPO_LIST_FILE} gives ${o.repo} a deployingMerge this reader does not know (only "${DEPLOYING_MERGE}")` }
+    // It answers one question, what a merge that deploys may do, so anywhere else it is a mistake
+    // in the file and never a setting quietly ignored.
+    if (o.deployingMerge !== undefined && o.mergeDeploys !== true)
+      return { why: `${REPO_LIST_FILE} gives ${o.repo} a deployingMerge, which is only for an entry that says a merge there deploys ("mergeDeploys": true)` }
     // Unsaid is the strict answer: a merge is taken to deploy until the file says it does not (L72).
-    mergeOnly.push({ repo: o.repo, mergeDeploys: o.mergeDeploys === undefined ? 'unknown' : o.mergeDeploys, ...(o.adminMerge === ADMIN_MERGE ? { adminMerge: ADMIN_MERGE } : {}) })
+    mergeOnly.push({
+      repo: o.repo,
+      mergeDeploys: o.mergeDeploys === undefined ? 'unknown' : o.mergeDeploys,
+      ...(o.adminMerge === ADMIN_MERGE ? { adminMerge: ADMIN_MERGE } : {}),
+      ...(o.deployingMerge === DEPLOYING_MERGE ? { deployingMerge: DEPLOYING_MERGE } : {}),
+    })
   }
   const waitOwners: string[] = []
   if (r.waitOwners !== undefined) {
@@ -163,7 +179,14 @@ export const policyOf = (night: unknown, repo: string | undefined): Policy => {
   if (night.mayDeploy.some(r => key(r) === key(repo))) return { kind: 'deploy', repo }
   const m = night.mergeOnly.find(e => key(e.repo) === key(repo))
   // The record is read back from disk, so only the exact known value opts in (L50).
-  if (m) return { kind: 'merge-only', repo, mergeDeploys: m.mergeDeploys, ...(m.adminMerge === ADMIN_MERGE ? { adminMerge: ADMIN_MERGE } : {}) }
+  if (m)
+    return {
+      kind: 'merge-only',
+      repo,
+      mergeDeploys: m.mergeDeploys,
+      ...(m.adminMerge === ADMIN_MERGE ? { adminMerge: ADMIN_MERGE } : {}),
+      ...(m.mergeDeploys === true && m.deployingMerge === DEPLOYING_MERGE ? { deployingMerge: DEPLOYING_MERGE } : {}),
+    }
   return { kind: 'closed', repo, why: `${repo} is on neither list in ${REPO_LIST_FILE}` }
 }
 
@@ -252,6 +275,33 @@ const pushToDefault = (args: string[], where: Where): string | undefined => {
     const why = unsure(resolved)
     if (why) return why
   }
+  return undefined
+}
+
+/**
+ * The two ways a merge can be sent that something else holds to a pinned head commit and its
+ * checks: the merge helper, which pins every merge it sends and sends a bypass merge only after its
+ * own gates, and a typed admin merge, which the overnight write rule hands to judgeAdminMerge.
+ */
+export type PinnedForm = 'helper' | 'admin'
+const INSTALLED_HELPER = '/.claude/hooks/lib/merge-when-ready.sh'
+const ANY_HELPER = /(?:^|\/)merge-when-ready\.sh$/
+/**
+ * Which pinned form a command is, or undefined for neither. The helper counts only as the copy
+ * installed in the home folder's .claude, spelled from `~`, `$HOME` or the home folder's own path
+ * (`home`, when the caller knows it): a checkout's copy can be edited by the session about to run
+ * it, and a project's own .claude folder is a checkout. Every word of the command that names a
+ * merge helper must name the installed one, so another copy does not pass by carrying the
+ * installed path as an argument.
+ */
+export const pinnedFormOf = (c: Cmd, home?: string): PinnedForm | undefined => {
+  if (c.mergeHelper) {
+    const installed = new Set(['~', '$HOME', '${HOME}', ...(home ? [home.replace(/\/+$/, '')] : [])].map(h => `${h}${INSTALLED_HELPER}`))
+    const named = c.words.filter(w => ANY_HELPER.test(w))
+    return !c.mergeHelper.unreadable && named.length > 0 && named.every(w => installed.has(w)) ? 'helper' : undefined
+  }
+  const g = c.gh
+  if (name(c.words[0]) === 'gh' && g && !g.unreadable && g.sub === 'pr' && g.act === 'merge' && hasFlag(g, '--admin')) return 'admin'
   return undefined
 }
 
@@ -475,27 +525,37 @@ export const needsOf = (commands: Cmd[]) => ({
  * The first act in a call tonight's lists refuse, with the refusal Claude reads. The repository is
  * the one a command names (--repo, a repos/ endpoint), else the one in the folder it runs in
  * (`places`, one per command, null where the folder could not be followed or read, which is a
- * repository that cannot be told, closed, L75).
+ * repository that cannot be told, closed, L75). `home` is the home folder, when the caller has read
+ * it: without it the installed merge helper is known only by its `~` and `$HOME` spellings.
  */
-export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[]): { deny: string; what: string; repo?: string; why: string } | undefined => {
+export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
   const unseen: Place = { defaultBranch: null, currentBranch: null, scripts: { unreadable: 'the folder it runs in could not be followed' }, own: undefined }
   for (let i = 0; i < commands.length; i++) {
     const c = commands[i] as Cmd
     const place = places[i] ?? unseen
+    const form = pinnedFormOf(c, home)
     for (const act of actsOf(c, place)) {
       // A repository the command names but that cannot be read (null) is one that cannot be told.
       const repo = act.repo === null ? undefined : (act.repo ?? place.own)
-      const why = refusalOf(act, policyOf(night, repo))
-      if (why)
-        return {
-          what: act.what,
-          ...(repo ? { repo } : {}),
-          why,
-          deny: `Blocked overnight: this would ${act.what}, and ${why}. ${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`,
-        }
+      const policy = policyOf(night, repo)
+      const why = refusalOf(act, policy, form)
+      if (why) {
+        // Where the merge itself is allowed and only its form is not, the refusal has named the two
+        // forms, so what follows is to send one of them, not to leave the PR for the morning.
+        const next = needsPinnedForm(act, policy)
+          ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
+          : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`
+        return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
+      }
     }
   }
   return undefined
+}
+
+// A merge in a repository whose merge deploys and whose entry lets one run overnight: allowed, and
+// only in a pinned form. A function declaration, so judgeNight above can call it.
+function needsPinnedForm(act: Act, policy: Policy): boolean {
+  return act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys === true && policy.deployingMerge === DEPLOYING_MERGE
 }
 
 /** Every repository closed tonight, as one sentence for /sleep's answer, or empty. */
@@ -534,11 +594,19 @@ export const noCheckoutSaid = (who: string[], night: unknown): string => {
   return ` In no checkout tonight: ${who.join('; ')}. ${can}`
 }
 
-/** Whether tonight's policy refuses an act, and the sentence saying why. */
-export const refusalOf = (act: Act, policy: Policy): string | undefined => {
+/**
+ * Whether tonight's policy refuses an act, and the sentence saying why. `form` is the pinned form
+ * of the command the act came from (`pinnedFormOf`); a caller that knows only the act leaves it
+ * out, and is then refused wherever a pinned form is what the policy asks for.
+ */
+export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string | undefined => {
   if (act.kind === 'push-default') return 'a direct push to a default branch is never made overnight; push a branch and open a PR'
   if (policy.kind === 'closed') return `${policy.why}, so tonight it neither merges nor deploys`
   if (act.kind === 'deploy' && policy.kind === 'merge-only') return `${policy.repo} may merge overnight but never deploy`
+  if (needsPinnedForm(act, policy))
+    return form
+      ? undefined
+      : `a merge in ${policy.repo} deploys, so overnight it is merged only by the merge helper installed in ~/.claude (bash ~/.claude/hooks/lib/merge-when-ready.sh) or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)`
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys === true) return `a merge in ${policy.repo} deploys, so it is never merged overnight`
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys !== false)
     return `whether a merge in ${policy.repo} deploys is not recorded in ${REPO_LIST_FILE}, so it is never merged overnight`
