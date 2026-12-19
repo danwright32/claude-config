@@ -4564,7 +4564,10 @@ LOOP_INPUT
 # pull request is read by that name, wherever the merge runs. A merge of a command
 # that changes folder some way the reading of a cd does not follow (pushd, `command
 # cd`, env -C, a function: mt__moves, claude-config#5300) is placed nowhere the same
-# way.
+# way. One of those that names its repository is answered with the folder the cd in
+# force for it names, the session's checkout when there is none or it cannot be read
+# (MT_PLACE_NAMED_DIR): the form places no merge, so a named one is read from the
+# folder it would be read from without the form.
 #
 # This answers WHERE the merge runs. WHICH repository it is about can still be
 # named with --repo, which gh honours first: that is mt_repo_flag's question.
@@ -4673,6 +4676,11 @@ mt__typed_cd() {  # $1 = command, $2 = one record of it
 #         named by a variable), so that nothing says a change was meant.
 # Kept as one function so the folder a merge is judged in, the count of a command's merges and the
 # refusal of an unplaced one cannot disagree.
+#
+# The command is needed: a folder change is looked for in it, not in the record. A merge asked
+# about with no command is placed nowhere, with MT_PLACE_FORM the words of MT_PLACE_NO_COMMAND,
+# since a merge nothing looked beside is not a merge beside no folder change.
+MT_PLACE_NO_COMMAND='a merge whose command was not handed to the check'
 mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the command the record is of
   local rec="$1" d="$2" text rc
   text="${rec#*$'\x1f'}"
@@ -4692,7 +4700,13 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the comma
         return 0
       fi ;;
   esac
-  mt__moves "${3:-}"
+  if [ -z "${3:-}" ]; then
+    MT_PLACE_FORM="$MT_PLACE_NO_COMMAND"
+    MT_PLACE_NAMED_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || MT_PLACE_NAMED_DIR=""
+    MT_PLACE_UNREAD=cd
+    return 0
+  fi
+  mt__moves "$3"
   if [ -n "$MT_MOVE_SHELL" ]; then MT_PLACE_FORM="$MT_MOVE_SHELL"; MT_PLACE_MAY="$MT_MOVE_SHELL_MAY"
   elif [ -n "$MT_MOVE_NAMED" ] && [ "$MT_MOVE_NAMED" != $'\x1e'"$rec"$'\x1e' ]; then MT_PLACE_FORM="$MT_MOVE_NAMED_FORM"; MT_PLACE_MAY=1
   else
@@ -4904,8 +4918,14 @@ EOF
 
 # The sentence for a merge placed nowhere beside the form MT_PLACE_FORM names, printed. A step
 # that only can change folder (MT_PLACE_MAY) is no sign that a change was meant, so its ways on
-# are to name the repository or to run the step apart, never to write a cd.
+# are to name the repository or to run the step apart, never to write a cd. A merge placed
+# nowhere because no command was handed over (MT_PLACE_NO_COMMAND) is a fault of the caller, and
+# is said as one: no folder change was found, and no way of writing the command mends it.
 mt__form_why() {
+  if [ "$MT_PLACE_FORM" = "$MT_PLACE_NO_COMMAND" ]; then
+    printf 'this merge could not be checked for a change of folder, because the check was not handed the command the merge stands in, so which folder it runs in, and so which repository and which pull request it merges, cannot be read here. That is a fault in the merge gates and not in the command, so say so to Dan. A merge that names its repository is read by that name: gh pr merge <number> --repo <owner>/<name>.'
+    return 0
+  fi
   if [ -n "$MT_PLACE_MAY" ]; then
     printf 'this command merges beside a folder change no gate follows (%s), and the merge names no repository, so which folder the merge runs in, and so which repository and which pull request it merges, cannot be read here. The gates follow a plain cd and nothing else that changes folder, wherever in the command it stands. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Name the repository in the merge itself, which works whatever that step does: gh pr merge <number> --repo <owner>/<name>. Or run that step in a command of its own before the one that merges, where the merge needs nothing the step sets.' "$(mt__said_cd "$MT_PLACE_FORM")"
     return 0
@@ -5037,7 +5057,10 @@ MTEOF
 # command with several would be refused as merging several pull requests. Counted as one they are
 # refused as what they are, by mt_api_merge_untold, which asks mt__unplaced_why of the same
 # reading. Any other merge behind a cd that cannot be read is a target of its own, named by the cd
-# as written, unless it names its repository, which places it in the session's checkout.
+# as written, unless it names its repository, which places it in the session's checkout. A merge
+# beside a folder change no gate follows (claude-config#5300) is a target of its own the same way,
+# named by the form, unless it names its repository, which places it in the folder the cd in force
+# for it names, and in the session's checkout when there is none or it cannot be read.
 #
 # A command typed with a pair of braces and the command the shells make of it are one merge, listed
 # twice, and it is counted once, as the command made (ps__fold_built in lib/push-scope.sh).

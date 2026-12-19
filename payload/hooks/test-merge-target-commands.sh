@@ -648,7 +648,8 @@ unread_move() {  # $1 = command, $2 = session cwd, $3 = the form the refusal mus
   if [ -z "$dir" ] && [ "$rc" -eq 2 ]; then pass
   else fail "$4: mt_repo_dir placed it (rc=$rc, said [$dir])"; fi
 }
-# The six forms the review of #5151 found judged as the session's pull request.
+# Each of these changes the folder a merge runs in some way the reading of a cd does not follow,
+# so placed by the cd in force the merge would be judged as the session folder's pull request.
 unread_move "pushd \"\$X\" && $MERGE 7 --squash" "$root/plain" "pushd" "#5300 a merge behind a pushd to a variable"
 unread_move "command cd \"\$X\" && $MERGE 7 --squash" "$root/plain" "command cd" "#5300 a merge behind a cd run through command"
 unread_move "chdir \"\$X\" && $MERGE 7 --squash" "$root/plain" "chdir" "#5300 a merge behind a chdir"
@@ -809,6 +810,21 @@ told "$MERGE 7 --squash" "control: with no reader, a merge alone"
 told "pushd \"\$X\" && $MERGE 7 --repo acme/widget" "control: with no reader, a merge naming its repository behind a pushd"
 told "log() { echo x; }; log; $MERGE 7" "control: with no reader, a function in a command that changes no folder"
 MT_SHELL_WORDS="$saved_sw"; PS_SHELL_WORDS="$saved_ps"
+# A folder change is looked for in the command, so a merge's record asked about with no command
+# is placed nowhere, never read as a merge beside none.
+no_command_rec=$'\x1f'"$MERGE 7 --squash"
+mt__place "$no_command_rec" "$root/plain"
+if [ "$MT_PLACE_UNREAD" = cd ] && [ -z "$MT_PLACE_DIR" ] && [ -n "$MT_PLACE_FORM" ]; then pass
+else fail "#5300 a merge's record placed with no command handed over: placed (unread=[$MT_PLACE_UNREAD] dir=[$MT_PLACE_DIR] form=[$MT_PLACE_FORM])"; fi
+mt__place "$no_command_rec" "$root/plain" ""
+if [ "$MT_PLACE_UNREAD" = cd ] && [ -z "$MT_PLACE_DIR" ] && [ -n "$MT_PLACE_FORM" ]; then pass
+else fail "#5300 a merge's record placed with an empty command: placed (unread=[$MT_PLACE_UNREAD] dir=[$MT_PLACE_DIR] form=[$MT_PLACE_FORM])"; fi
+no_command_why="$(mt__form_why)"
+if [[ "$no_command_why" == *"was not handed the command"* ]] && [[ "$no_command_why" != *"$UNREAD_MOVE"* ]]; then pass
+else fail "#5300 a merge's record placed with no command: the sentence does not say the command was missing (said [$no_command_why])"; fi
+mt__place "$no_command_rec" "$root/plain" "$MERGE 7 --squash"
+if [ -z "$MT_PLACE_UNREAD" ] && [ "$MT_PLACE_DIR" = "$root/plain" ] && [ -z "$MT_PLACE_FORM" ]; then pass
+else fail "control: the same record with its command is placed in the session's folder (unread=[$MT_PLACE_UNREAD] dir=[$MT_PLACE_DIR] form=[$MT_PLACE_FORM])"; fi
 placed "\"\$HOME/bin/tool\" x && $MERGE 7" "$root/plain" "$root/plain" "control: a program run by a path that holds a variable moves no shell"
 placed "alias; trap - EXIT; trap; $MERGE 7" "$root/plain" "$root/plain" "control: an alias listing and a trap put back set nothing"
 placed "echo \"\$P\" source trap alias; $MERGE 7" "$root/plain" "$root/plain" "control: a variable and the words in an echo's arguments name no command"

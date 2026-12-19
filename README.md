@@ -4157,8 +4157,18 @@ a form's word counts anywhere in a piece of the command, in a quoted string too,
 not with the reader. A command named by a variable is looked for at the front of each piece,
 past its assignments, and behind each `$(`, backquote, `&` and `)`. A plain `cd` in front of a
 merge is placed there as it was before this rule.
-The refusal names the form and says to write `cd <path> && gh pr merge <number>` or to name the
-repository with `--repo`. Where the form stands in the command is not read: a loop or a function
+The refusal names the form, and what it says to do depends on the form. For one that changes
+folder (`pushd`, `popd`, `chdir`, a `cd` the reading does not follow, an `eval` or braces
+holding a `cd`, a function, a runner, `find -execdir`) it says to write `cd <path> && gh pr
+merge <number>` in a command that holds no other change of folder, or to name the repository
+with `--repo`. Where it names a step that only can change folder (a sourced file, an alias, a
+trap, an `eval` of a variable, a command named by a variable) it offers no `cd`: name the
+repository, or run the step in a command of its own. With nothing to read the command, such a
+step whose text holds the word `cd` is named as a `cd` the reading does not follow, and the
+refusal is the first kind. A merge the gates' own
+code asks about without handing over its command is placed nowhere too, and that refusal says
+the fault is the gates' and offers only naming the repository. Where the form stands in the
+command is not read: a loop or a function
 runs a later line before an earlier one, so a `pushd` written after the merge is refused too,
 and so is one a later `cd` would undo. None of the forms is followed, because the shells do not
 agree on three of them (measured 2026-12-18, bash 3.2.57, zsh 5.9, sh and dash, each run with
