@@ -2366,7 +2366,7 @@ is still asked once at bedtime and closed if unanswered.
   an answer one Mac wrote reached the other and each repository was asked once. It names work
   repositories and this repository is public, so since #1568 it is each Mac's own file, never sent:
   claude-sync moved each Mac's installed copy to the local name (MOVED_TO_LOCAL), an answer is kept
-  on the Mac that asked it, and the other Mac asks its own. Only `mergeDeploys: false` lets a merge run overnight; left unsaid it reads as
+  on the Mac that asked it, and the other Mac asks its own. Only `mergeDeploys: false` lets a merge run overnight, or `mergeDeploys: true` beside `deployingMerge: "green-pinned"` (#4920), which lets one run only through the installed merge helper or as a pinned, green admin merge; left unsaid it reads as
   unknown, and the merge waits for the morning like a true one, its refusal saying the file does not
   record whether a merge there deploys (L72). Bidspoke and Slate are `mergeOnly` with
   `mergeDeploys: true` (Bidspoke's deploy workflow runs on a push to main, Slate's CI deploys from
