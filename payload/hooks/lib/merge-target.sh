@@ -1424,7 +1424,7 @@ mt__crude_set() {  # $1 = one piece of the command
 }
 
 # Does the command merge by a route no gate can judge? Returns 0 with MT_ROUTE_KIND (variable, http,
-# script, push) and MT_ROUTE_WHY, the sentence a gate refuses with; 1 when it does not. The answer
+# script, push, rest) and MT_ROUTE_WHY, the sentence a gate refuses with; 1 when it does not. The answer
 # is kept for the command and the session directory it was asked with.
 mt__unread_route() {  # $1 = command
   local key="$MT_SESSION_DIR"$'\x1f'"$1"

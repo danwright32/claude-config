@@ -1487,7 +1487,10 @@ git push origin HEAD:main
 EOF
 # A file the command runs is found by the letters of its name, wherever in the command it stands,
 # and a command whose file cannot be found that way is refused unread. scripts/send.sh pushes HEAD
-# to main and scripts/outer.sh runs it. Each row names its case in the third review's table.
+# to main and scripts/outer.sh runs it. The rows cover the script behind a change of folder, a
+# keyword, a group, another program, a quote or a backslash, a redirection, eval, a function and
+# a substitution, the script fed to a shell or sent to the background, and one run by another
+# script.
 mkdir -p "$SU/scripts"
 script "$SU/scripts/send.sh" <<'EOF'
 git push origin HEAD:main

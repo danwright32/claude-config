@@ -4835,10 +4835,10 @@ and the push hooks' questions (`ps_is_git_push`, `ps_is_git_commit`, `ps_is_git_
 answer yes for it, so each hook goes on to its own checks (`ps__crude_unread` in
 `lib/push-scope.sh`). A command reaches the push reading as it does with python3: its text holds
 the word push, a pair of braces or a word cut by quoting. One that holds none of the three
-(`echo "$HOME"`, `git log --format="%h"`) passes as before, and so does one with an odd character
+(`echo "$HOME"`, `git log --format="%h"`) passes, and so does one with an odd character
 that names no git and holds no `$`, backtick or brace (`cat .gitignore | grep "push"`). A command
 that is all comment gives the reader nothing to print with python3 present, and is read by the
-crude cut as it was.
+crude cut.
 A command also runs git through a file it runs, whose text is not the command's, and the crude
 cut places a script only where a piece's first words name it. What else runs a file is a list
 with no end (`nice` in front, a keyword, a pipe into a shell, a quote inside the name), so with
@@ -4880,8 +4880,8 @@ there is none, and where the reader read the command and python3 then failed on 
 runs. With a reader on hand the merge rule holds only for a command the reader failed on
 (`PS__READ_FAILED`), so a command python3 reads pays for no process there.
 Over 331 commands and the 207 of a later review, measured on 2026-12-19, none that the reading
-with python3 refuses passes with no python3, where 204 and 55 did before the change, and
-python3's own answers are the same text as before it for every one. The fallback refuses 77 of
+with python3 refuses passes with no python3, and python3's own answers do not depend on this
+reading. The fallback refuses 77 of
 the 331 and 13 of the 207 that python3 lets through: pushes to main
 python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
 `{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
