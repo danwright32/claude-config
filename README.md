@@ -6567,7 +6567,9 @@ pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Lin
 its defaults are set by the code, not measured: `tolerance` 0, `window_days` 7, `min_merges` 10,
 `expiry_hours` 24), or `"brake": "off"`, which turns the brake off for that repository (below). A
 depth above 2 is refused,
-since no more is built. While one run holds the turn and runs its own checks, the run next behind it
+since no more is built. Only a run already waiting behind the holder is tested ahead, so the
+orchestrate skill starts each ready pull request's helper at once and leaves the order to the turn
+(claude-config#5018). While one run holds the turn and runs its own checks, the run next behind it
 asks `merge-ahead.sh tick`, at each look at GitHub and at once when the holder says it has brought its
 head up to date (a hint beside its ticket in the turn's folder). Only that run starts an ahead test,
 only for the merging account's own pull request, only once the holder's head holds main's tip, and
@@ -6581,7 +6583,9 @@ the two pull requests and heads in order and the workflows, so a retry, a restar
 arrives at the same tree. No ref outside `merge-line/` is ever written and no run is ever started on
 a pull request's head. Main moving by a merge outside the line, a new head on either pull request or
 a new holder cancels the run by its recorded id and builds again from the new main, at most twice in
-one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
+one wait, which is said. At the turn, a test whose holder stopped without merging (main still at the tip the
+tree was built on) is canceled as `holder-not-merged`, said and tallied by that name, never as an
+outside move (claude-config#5018). A red ahead run is said in the helper's status line with its failed job and
 that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
 the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
 test has it updated as soon as the reuse record of the tree the update will make (an artifact named
@@ -7438,7 +7442,22 @@ the background, does this, in order:
    as CI does. The check runs from the copy a Mac has installed, so the head's gate can list a
    line under a word that copy does not know: it says each such line, and runs the suite it names
    with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
-   the suites listed, by the gate's own comparison (above, "Six more guards"). Beside them it runs each script a pull request workflow step runs on the pull
+   the suites listed, by the gate's own comparison (above, "Six more guards"). With the suites
+   listed it runs what bringing main in adds, which neither the gate nor the branch's builder
+   ran (#5422): every suite main changed between the base the branch held before its newest
+   merge of main and the base it holds now that names a file the branch changes, by the rule the
+   merge helper reads (`lib/touched-suites.sh`), and every suite that runs a suite the branch
+   changes, by its path or through a pattern of suite names that says more than `test-*.sh`.
+   Measured on 2026-12-19, PR 5453's head (base 5dfd6ed5d before its merge of b166773) adds 9
+   suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
+   PR 5417's head adds the 2 drafts suites that run its changed suite through
+   `test-slack-drafts-*.sh`, `test-slack-drafts-comment-start.sh` among them, where CI failed. Every
+   suite reading what the branch changes, the rule first built, chose 174 suites for PR 5453 and,
+   measured the same day, took 56 minutes against 5 for the 69 listed. As a guard, the suites are costed first by the
+   seconds the runner's deal records each took on this Mac, one after another, and a cost past
+   three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once with the cost,
+   the files that chose most of them, and the `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit,
+   never cut down to what fits. Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it. A review that
