@@ -20,6 +20,9 @@
 # lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
 # are the one thing each holds a copy of, below, because the gate reads functions only where they
 # are called.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -141,6 +144,43 @@ for arm in held unheld; do
       "$(if [ "$marks" -gt 2 ]; then echo ok; else echo "it read the file $marks times, so that count reads the same whether or not a reading is held"; fi)"
   fi
 done
+
+echo "slack drafts only: a file sourced from six places is cut into records once (#5387)"
+# Counted from the phase log, which no load can move (L290). A judgement asks for a sourced file's
+# commands once for each place that sources it, and each asking read the text for quoting and cut it
+# into records again. The control is the same script sourcing the file from one place: every_command must
+# be asked more often with six, or the fixture repeats nothing and an equal count proves nothing (L1).
+cat > "$T/held/sourced-lib.sh" <<'LIB'
+greet() {
+  printf '%s\n' "hello 'there'" "a"'b'"c" $'x\ty'
+  local name="${1:-world}"
+  echo "hi ${name}" 'and' "more"'words'
+}
+LIB
+: > "$T/held/sources-1.sh"; : > "$T/held/sources-6.sh"
+for k in 1 2 3 4 5 6; do
+  line="$(printf 'f%s() { . %s/sourced-lib.sh; greet "%s"; }\nf%s' "$k" "$T/held" "$k" "$k")"
+  [ "$k" = 1 ] && printf '%s\n' "$line" >> "$T/held/sources-1.sh"
+  printf '%s\n' "$line" >> "$T/held/sources-6.sh"
+done
+for k in 1 6; do
+  rc="$(held_judged "$HOOK" "sources-$k" "bash $T/held/sources-$k.sh")"
+  eval "rc_$k=\$rc asked_$k=\$(held_n sources-$k sw.every_command) quoted_$k=\$(held_n sources-$k sw._quoting_off_all) cut_$k=\$(held_n sources-$k sw._records)"
+done
+sourced=ok
+[ "$rc_1" = 0 ] && [ "$rc_6" = 0 ] || sourced="a script sourcing one file was refused (exit $rc_1 and $rc_6): $(head -c 300 "$T/held/sources-6.out")"
+if [ "$sourced" = ok ] && { [ -z "$asked_1" ] || [ -z "$asked_6" ] || [ -z "$quoted_1" ] || [ -z "$quoted_6" ] || [ -z "$cut_1" ] || [ -z "$cut_6" ]; }; then
+  sourced="the gate's phases name no every_command, _quoting_off_all or _records ('$asked_1' '$asked_6' '$quoted_1' '$quoted_6' '$cut_1' '$cut_6'), so nothing was counted: $(head -c 300 "$T/held/sources-6.log" 2>&1)"
+fi
+check "a script sourcing one file from six places is allowed, and its readings are counted (#5387)" "$sourced"
+if [ "$sourced" = ok ]; then
+  check "sourcing one file from six places asks for its commands more often than from one, so the counts can differ (#5387)" \
+    "$(if [ "$asked_6" -gt "$asked_1" ]; then echo ok; else echo "every_command was asked $asked_6 times with six places and $asked_1 with one"; fi)"
+  check "a file sourced from six places is read for quoting as often as from one (#5387)" \
+    "$(if [ "$quoted_1" -ge 1 ] && [ "$quoted_6" = "$quoted_1" ]; then echo ok; else echo "_quoting_off_all ran $quoted_6 times with six places and $quoted_1 with one"; fi)"
+  check "a file sourced from six places is cut into records as often as from one (#5387)" \
+    "$(if [ "$cut_6" = "$cut_1" ]; then echo ok; else echo "_records ran $cut_6 times with six places and $cut_1 with one"; fi)"
+fi
 
 echo "slack drafts only: timing the gate's phases changes no verdict (claude-config#3170)"
 

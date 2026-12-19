@@ -10,6 +10,9 @@
 #
 # claude-config#1006: openings are counted by pull request, GitHub lookups are batched and held to a
 # budget, and the report never fetches into a person's checkout.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -36,10 +39,10 @@ export AI_REVIEW_STATE_DIR="$WORKDIR/state"
 export AI_REVIEW_HOST="test-mac"
 mkdir -p "$AI_REVIEW_STATE_DIR"
 
-# --- git isolated from this machine's config, and from the network ---
+# --- git isolated from this machine's config, and from the network (the file's first line of
+# code keeps it to the file protocol) ---
 export GIT_CONFIG_GLOBAL="$WORKDIR/gitconfig"
 export GIT_CONFIG_NOSYSTEM=1
-export GIT_ALLOW_PROTOCOL=file
 ORIGIN="$WORKDIR/origin.git"
 SLUG_URL="https://github.com/test-owner/repo.git"
 git config --file "$GIT_CONFIG_GLOBAL" user.name t

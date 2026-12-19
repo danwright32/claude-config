@@ -4,6 +4,10 @@
 # a repository this suite builds in a temporary folder and removes, with a bare repository beside it
 # standing in for GitHub's copy. GitHub's pull requests are answered by the probe, never the network.
 # With a file named as the first argument, every question drawn is also written there, to be read.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."

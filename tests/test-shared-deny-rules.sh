@@ -37,6 +37,10 @@
 # own deny rules survive, a second pull changes nothing, and a rule is never removed. The shared
 # file may hold permissions.deny only, and only the rules named here: an allow rule, a mode, or a
 # rule wide enough to stop a Mac's sessions reading their own projects is refused whole.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"

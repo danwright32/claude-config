@@ -751,18 +751,28 @@ class Refusals(unittest.TestCase):
         self.assertIn('(deny file-write* (literal "%s/ab\\"ove\\\\y"))\n' % top, text)
 
     def test_every_profile_the_monitor_writes_names_its_own_ledgers_folder_which_is_there_by_then(self):
-        # The folder is made before the first profile is written, so the path the rule names is the
-        # real one, and it is the monitor's own whatever the environment says by then.
+        # The folder is made before the first profile names it, so the path the rule names is the
+        # real one, and it is the monitor's own whatever the environment says by then. Profiles are
+        # written through os.open (write_kept), so that is the call watched, and the watch must see
+        # every profile written or it is watching nothing.
         folder = os.path.join(self.tmp.name, "its-ledger")
         with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=folder):
             m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
         rule = self.ledger_rule(os.path.realpath(folder)) + "\n"
-        before, real_open = [], open
+        written, written_before, named_before = [], [], []
+        real_open, real_rule = os.open, egress.ledger_rule
 
-        def watched(path, mode="r", *a, **kw):
-            if str(path).endswith(".sb") and "w" in mode and not os.path.isdir(folder):
-                before.append(os.path.basename(path))
-            return real_open(path, mode, *a, **kw)
+        def watched(path, flags, *a, **kw):
+            if str(path).endswith(".sb") and flags & (os.O_WRONLY | os.O_RDWR):
+                written.append(os.path.basename(path))
+                if not os.path.isdir(folder):
+                    written_before.append(os.path.basename(path))
+            return real_open(path, flags, *a, **kw)
+
+        def named(ledger=None):
+            if not os.path.isdir(ledger or egress.ledger_folder()):
+                named_before.append(ledger)
+            return real_rule(ledger)
 
         def run(cmd, **kw):
             if cmd[-2:] == ["-c", egress.ATTACH_SAYING_PID]:
@@ -772,14 +782,20 @@ class Refusals(unittest.TestCase):
         stream = FakeStream([])
         stream.poll = lambda: None  # still running, as the stream of a monitor that starts is
         with mock.patch.object(egress.sys, "platform", "darwin"), mock.patch.object(egress.os, "access", return_value=True), \
-                mock.patch.object(egress, "resolve", return_value=({}, [])), mock.patch("builtins.open", side_effect=watched), \
+                mock.patch.object(egress, "resolve", return_value=({}, [])), \
+                mock.patch.object(egress.os, "open", side_effect=watched), \
+                mock.patch.object(egress, "ledger_rule", side_effect=named), \
                 mock.patch.object(egress.subprocess, "Popen", return_value=stream), \
                 mock.patch.object(m, "_attached", side_effect=lambda: bool(m._fire_attach())), \
                 mock.patch.object(m.kernel, "start"), mock.patch.object(m, "_start_beats"), \
                 mock.patch.object(m, "_canary_seen", side_effect=lambda: bool(m._fire_canary())), \
                 mock.patch.object(m, "_start_heartbeat"), mock.patch.object(egress.subprocess, "run", side_effect=run):
-            self.assertIsNone(m.start())
-        self.assertEqual(before, [], "written before the ledger's folder was made")
+            why = m.start()
+        self.assertEqual(written_before, [], "written before the ledger's folder was made")
+        self.assertEqual(named_before, [], "a profile named the ledger's folder before it was made")
+        self.assertEqual(sorted(set(written)), ["egress-attach.sb", "egress-canary.sb", "egress-drive.sb", "egress.sb"],
+                         "the watch did not see every profile written, so it is not watching the call that writes them")
+        self.assertIsNone(why)
         for name in ("egress.sb", "egress-drive.sb", "egress-attach.sb", "egress-canary.sb"):
             with open(os.path.join(folder, RID + ".run", name)) as f:
                 self.assertIn(rule, f.read(), name)
@@ -1754,7 +1770,7 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual([e["k"] for e in self.ledger_lines()], ["drive-77-1-before"])
 
     def logged(self, calls):
-        """The harness's own log of the drive calls that ended, one line each, in the run's own folder."""
+        """The harness's own log of the drive calls that ended, one line each, in the folder the runner keeps for the run (kept)."""
         os.makedirs(egress.kept_folder(self.rdir), exist_ok=True)
         with open(self.m.drives, "w") as f:
             f.write('{"area": "invoices", "exit": 0}\n' * calls)
@@ -2881,12 +2897,26 @@ class KernelTies(KernelFixture):
 
     def test_a_ledger_no_run_has_written_since_before_this_run_began_is_not_read(self):
         # A day of other runs' files is kept there, and none of them can hold a pid of this run's time.
-        path = egress.ledger_path(OTHER)
+        # A third run's ledger written since is read beside it: a watch that sees that read is not
+        # read is watching a call the reader does not use, so its silence about the old one says nothing.
+        path, fresh = egress.ledger_path(OTHER), egress.ledger_path("20261023T230200Z-1111111-abcabc")
         egress.ledger_write(path, "drive-77-1-before-pid", "pid", pid=901, now=lambda: self.now[0])
+        egress.ledger_write(fresh, "drive-78-1-before-pid", "pid", pid=902, now=lambda: self.now[0])
         os.utime(path, (self.k.started - 60, self.k.started - 60))
-        with mock.patch("builtins.open", side_effect=lambda p, *a, **kw: self.fail("it was read") if p == path else io.open(p, *a, **kw)):
+        read, real_open, real_os_open = [], io.open, os.open
+
+        def opened(p, *a, **kw):
+            read.append(os.path.basename(str(p)))
+            return real_open(p, *a, **kw)
+
+        def os_opened(p, *a, **kw):
+            read.append(os.path.basename(str(p)))
+            return real_os_open(p, *a, **kw)
+        with mock.patch("builtins.open", side_effect=opened), mock.patch.object(egress.os, "open", side_effect=os_opened):
             self.k._others_said()
-        self.assertEqual(self.k.elsewhere, {})
+        self.assertIn(os.path.basename(fresh), read, "the watch saw no ledger read, so it is not watching the call that reads them")
+        self.assertNotIn(os.path.basename(path), read, "it was read")
+        self.assertEqual(list(self.k.elsewhere), [902])
 
     def test_another_runs_ledger_that_cannot_be_read_rules_nothing_out(self):
         os.makedirs(os.path.dirname(egress.ledger_path(OTHER)), exist_ok=True)

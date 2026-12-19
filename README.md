@@ -1688,6 +1688,77 @@ pipeline and changes folder is followed one way, where bash and zsh differ. Goin
 anything follows the link's name: in `ln -s payload/hooks ../l5 2>/dev/null` the redirect is taken
 for the name.
 
+A folder change in front of a command does not move what the text of a script file names (#5388).
+A quoted path in a script file that makes a link is a guess: the text does not say what the script
+joins the word to, so the gate places it in the folder the file is run in. A `cd` in front of the
+same command moved that folder and nothing else, and a run refused where the session stood was
+let through behind it. Where a call changes folder before it runs a script file, and the name it
+runs is the same file from the folder the call starts in (a full path, most often), those guesses
+are now placed in the starting folder too, for a file an interpreter is given, a file run by its
+own name and each command of a shell script file. That goes down: to a string the file hands a
+shell, and to a script file it runs in turn by a name that is the same file from the folder that
+command would have stood in. A folder only the shell can work out (`cd "$(pwd -P)"`) may be the
+starting folder, and no write of a script file can be placed in it, so a command that runs a
+script file there, by a name that is a file from the starting folder, is read again as a call
+from the starting folder: the whole reading of script files, as the call with no `cd` gets, for
+at most eight such commands of one call. Only a command the call itself holds counts toward the
+eight, since the read of a script file covers the commands of that file. A folder a name of the
+call places (`T=<folder>; cd "$T"`) is no such folder: it is judged as the same `cd` with the
+folder written out. The refusal names this reading by a name of
+its own (`script files at start`), which the refusal log keeps. It only adds: every place read
+before is still read. A `pushd` in front was refused already, since the reading of script files
+does not move for one. Four things stay judged where the shell runs them, each pinned in the
+suite as let through: a write typed in the call after the `cd`; a write whose whole place the
+text of the script says, which lands in the folder moved to when that folder is known; a script
+file that moved itself to a folder written out in full, which is there either way; and a script
+file named by a relative path, where the `cd` decides which file is run. That is how a suite runs from
+a builder's worktree (`cd <worktree> && bash payload/hooks/test-x.sh`), and it is also the same
+file and text as a run by its full path, so a refusal can still be stepped around by moving to
+the script's folder and naming it relatively: a gate that reads one call cannot tell the two
+calls are one. `hooks/test-payload-write-gate-folder-change.sh` holds the cases, on stand in
+files.
+
+A script file that writes to a path it is handed as an argument is refused when the path is a
+payload path (#5400). A script whose one line is `echo x > "$1"` names no place: the place is a
+word of the command that runs it, and the gate read the file and the command apart, so that
+script run with a payload file as its argument went through with no words. Where a shell script
+file the gate reads writes to an argument, that argument as the command hands it is now judged
+as a write, in the folder the command runs in. That holds for a file on disk and for one the
+call writes from a heredoc and then runs. A script writes to an argument where a command of it
+sends its output to a target that starts with one (`"$1"`, `"$@"`, `"${2:-x}"`, `"$1/x"`,
+`"./$1"`), or hands such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git
+command that writes). A name the script sets from an argument counts as one wherever it is used
+(`f=$1`, a loop over `"$@"`, the `OPTARG` of `getopts`), and a script file that hands its
+argument on to a script file the gate reads is judged by what that file does with it. A word
+that only holds the argument further in lands somewhere else and is left: `"$work/seen-$1.txt"`
+and `/tmp/out/$1` are files under a folder of the script, as a target of a script that starts
+with a value is left when the rest of it is written out. A redirection that only reads (`<`, a
+here string) writes none of its words. Only the argument the write names is judged:
+`sed s/a/b/ "$1" > "$2"` handed a payload file to read and a file elsewhere to write is let
+through, and refused the other way round. Every argument is judged where the write names them
+all (`"$@"`, a loop over them) or the script moves them first (`shift`, `set --`), since which
+one a number then names is not worked out. A word of the command is counted as one argument
+only where it is plain letters, a string in single quotes, or a string in double quotes whose
+values are each `$NAME`, `${NAME}` or `$(cmd)`. Any other word is taken for one that may be no
+word or several when the command runs: `$OUT` or `$(cmd)` outside quotes, a pattern, `"$@"`, and
+also `"${OUT:-x}"`, `"${TMPDIR%/}/o.txt"` and `"o[1].txt"`, which the shell does make one word.
+Such a word moves each word behind it, so a write to an argument at or behind it judges every
+word from it on, and a word in front of it is still the argument its place says. A reading of
+the arguments that fails is refused in the words of what could not be read, never taken for one
+that found no write. It asks the words a script file hands the script file it runs for a payload
+path as it asks the call, with each name those script files set written out, and a failure
+anywhere else in the reading of script files asks the commands of those files the same way. A
+script that only reads what it is handed (`cat "$1"`, `grep`, `wc`, `diff`) is judged as before,
+and so is a script file that cannot be read, which was refused already when the command names a payload path beside it. Not read, and let
+through as before: an argument handed to `eval`, to a shell string, to a sourced file, to a
+program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how a wrapper script
+runs what it is given, and the same word handed to the same thing in the call itself is let
+through too; an argument under a folder only the run can work out (`"$root/$1"`); what a
+function does with the words it is called with (its `$1` is its own); a
+script that changes folder to its argument and writes there by a relative name; a program the
+gate takes for no writer; and an argument of a Python script file (`sys.argv`).
+`hooks/test-payload-write-gate-script-arguments.sh` holds the cases, on stand in files.
+
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
 folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
 payload`, typed outside every checkout, was judged where the session was and went through with no
@@ -4099,6 +4170,62 @@ command does not show, and gh sends every call that names no host of its own to 
 `GH_HOST` names. A `cd` behind a setting written either way decides the folder the merge is judged
 in.
 
+The folder a merge runs in is read from a plain `cd` and from nothing else (claude-config#5300,
+whose open question was settled as its recommended answer: refuse a folder change the reading
+does not know, since a list of forms always misses the next spelling). A merge that names no
+repository is refused, never judged as this
+folder's pull request, when its command holds any other change of folder: `pushd`, `popd`,
+`chdir`, a `cd` the reading does not follow (`command cd`), an `eval` or a word in braces that
+holds a `cd`, a shell function the command defines beside any change of folder at all, or the
+merge's own runner starting it elsewhere (`env -C`, `env --chdir`, `sudo -D`, `sudo --chdir`).
+So is a merge that `find -execdir` runs in the folder of each file it finds, and a merge beside
+what runs a text the reading does not hold, which can change folder with nothing in the command
+saying so: a sourced file (`source`, `.`), an alias the command defines (`alias go=...`, `alias
+"$A"`), a `trap` that sets a command (`trap '...' EXIT`, `trap "$@"`), an `eval` of a variable or
+a substitution, and a command whose name is a variable or a substitution (`$P "$X"`), unless a
+`/` is written in that name, which makes it a path to a program. For these the refusal names the
+step as the command writes it (`$ok`, `source .env`) and offers no `cd`, since nothing says a
+change of folder was meant: name the repository, or run the step in a command of its own before
+the merge. What a runner that is a program is handed (`sudo cd`, `env cd`, `timeout 60 "$TOOL"`)
+is a program, moves no shell and is no form. A function's header is read where the shell reads
+one: the same words in a quoted string, a heredoc's body or a comment define nothing. A one line
+command's comment runs to the end of the line for this rule, so no form is named behind a `; `
+in it, though the reader goes on reading commands there, as it does for a text whose line breaks
+were written as `; `. With nothing to read the command (no python3, or no reader's file) the same
+forms are found by their words and the merge is refused all the same. That reading fails closed:
+a form's word counts anywhere in a piece of the command, in a quoted string too, and so does a
+`cd` behind any other word, so `echo pushd` and `sudo cd` beside a merge are refused there and
+not with the reader. A command named by a variable is looked for at the front of each piece,
+past its assignments, and behind each `$(`, backquote, `&` and `)`. A plain `cd` in front of a
+merge is placed there as it was before this rule.
+The refusal names the form, and what it says to do depends on the form. For one that changes
+folder (`pushd`, `popd`, `chdir`, a `cd` the reading does not follow, an `eval` or braces
+holding a `cd`, a function, a runner, `find -execdir`) it says to write `cd <path> && gh pr
+merge <number>` in a command that holds no other change of folder, or to name the repository
+with `--repo`. Where it names a step that only can change folder (a sourced file, an alias, a
+trap, an `eval` of a variable, a command named by a variable) it offers no `cd`: name the
+repository, or run the step in a command of its own. With nothing to read the command, such a
+step whose text holds the word `cd` is named as a `cd` the reading does not follow, and the
+refusal is the first kind. A merge the gates' own
+code asks about without handing over its command is placed nowhere too, and that refusal says
+the fault is the gates' and offers only naming the repository. Where the form stands in the
+command is not read: a loop or a function
+runs a later line before an earlier one, so a `pushd` written after the merge is refused too,
+and so is one a later `cd` would undo. None of the forms is followed, because the shells do not
+agree on three of them (measured 2026-12-18, bash 3.2.57, zsh 5.9, sh and dash, each run with
+`-c`): `command cd a` moves bash, sh and dash and leaves zsh where it was, `chdir a` moves zsh
+and dash and is no command to bash or sh, and `pushd a` moves bash, sh and zsh and is no command
+to dash. A merge that names its repository is judged by that name behind any of them. Not read:
+a function or an alias the shell's own startup files define, or one set through the shell's own
+table (`BASH_ALIASES[go]=`, `functions[go]=`), a function whose name holds a character the
+reader takes for none (`m+`), an `eval` whose first word is written out and whose later words
+are a variable (`eval "go $ARGS"`), zsh's `emulate sh -c`, a nested shell's startup file
+(`BASH_ENV=`, `--rcfile`), a folder written as a command under zsh's autocd, GNU env's short
+`--ch=`, a merge handed to a function as its arguments, and a runner the reader does not know,
+any of which may change folder unseen and is placed as it was before this rule; and a
+push that lands on the default branch behind one of these forms other than `pushd`, which is
+still judged in the session's repository.
+
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
 (claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's
 `hooks/apimerge.ts`, which the mod keeps a copy of, asked by the night's merge and deploy rule, the
@@ -4495,9 +4622,166 @@ feature:main`, then `cd ..`, then `git push origin x` passed every gate, and so 
 `git push origin feature:main` behind a `cd` to a folder that is not there, which fails and
 leaves the push in the folder the script was run in). The cost is a script that pushes from a
 folder it works out (`cd "$(dirname "$0")"` and then a push, `git -C "$REPO" push`): run directly
-by a session it is now refused whatever it pushes, and that includes this repository's own suites
+by a session it is now refused whatever it pushes. That included this repository's own suites,
 whose throwaway repositories are pushed to by `git -C` to a variable
-(`bash payload/hooks/test-push-scope.sh`). A script that changes folder and pushes nothing, and
+(`bash payload/hooks/test-push-scope.sh`), until claude-config#4989: a builder could not run the
+suite of the code it had changed. A suite is now read apart. It is a file the repository's own
+runner runs: named `test-*.sh`, in a folder that holds a tracked `test-*.sh`, of a checkout that
+tracks `payload/hooks/run-all-tests.sh`, whose first line of code (the first line that is neither
+blank nor a comment) is exactly `export GIT_ALLOW_PROTOCOL=file`, and which names that variable on
+no other line, a comment included. With that variable set git itself refuses a push over https,
+ssh or the git protocol before it reaches the network, so such a suite can push to a repository on
+this machine and to no other (measured with git 2.51.1 on 2026-12-17: a push to a folder and to a
+`file://` address goes through, a push to an `https://`, `ssh://`, `user@host:path` or `git://`
+address ends with "transport ... not allowed" and the ssh program is never started). For such a
+file two things the reading cannot read are left unjudged where they were refused:
+a push whose folder begins with a variable of the file's
+own (`git -C "$W"`, or a push after `cd "$root/work"`), when every push of the file stands in
+one, and a subcommand of git that is all the arguments of the function it stands in
+(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace.
+Everything else of a suite is read as any script's is: a push whose folder can be read is judged
+by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
+folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
+variable beneath a folder written out (`/some/repo/$sub`), a folder written out that is not
+there, a pair of braces the shell expands, a trap and a merge. A `git -C` behind a `cd` to a
+variable counts as beneath that variable only as a folder written out with no step up
+(`git -C work`): `$HOME`, a substitution, `$BASH_SOURCE`, `$OLDPWD`, a brace or a `..` names a
+folder elsewhere, and the file is refused. A push of a suite that could undo
+the line is not left unjudged either: one that names `GIT_ALLOW_PROTOCOL` or a `protocol.` setting
+itself, or runs under `env -i` (measured: a push line that sets the variable itself, and one under
+`env -i`, are attempted over https; `-c protocol.allow=always` is not, and is refused all the
+same). The same is asked of the whole file, since the push need not be the command that undoes
+the line (a function that runs its arguments under `env -i`, an `env -i bash -c '...'`, an
+`exec -c`, a loop that unsets every `GIT_` name). The file's commands are read by the shared
+reader, quotes removed, wherever they stand (a function, a wrapper, a `bash -c` written out), and
+the suite has no pass where they hold: a second line of the file, or a second command once its
+quotes are read, that names `GIT_ALLOW` (`unset GIT_AL""LOW_PROTOCOL`, `export GIT_ALLOW_$P=x`);
+an `env` with an option other than `-u` and a plain name
+(`-i`, a lone dash, `-S`, `-u "$name"`), or with a word the shell fills in where its options stand
+(`env "$@" A=1 cmd`; a double dash or a `NAME=value` ends the options, so
+`env -- "$@" A=1 cmd` is read), or handed a `NAME=value` whose name the shell fills in; a variable
+set to `env` or `exec`, by `=`, by `+=` or as its default (`${E:=env}`); an `exec` with an option
+other than `-a`, or with a word the shell fills in behind it; an `unset` of a name the shell fills
+in; an `export`, `declare`, `typeset`, `local` or `readonly` of such a name, with a value or under
+`-n` or `+x`; a `declare`, `typeset` or `local` of such a name with no value, where the command is
+its own (an array is not exported, and a local hides the variable from its function); a `read`,
+`mapfile`, `readarray` or `getopts`, where the command is its own, or a `printf -v`, into such a
+name; a trap that holds one of those commands; a sum, in `(( ))`, `$(( ))`, `$[ ]` or a `let`,
+that sets such a name, with a subscript or an assignment behind it or stepped by `++` or `--`
+(measured on 2026-12-18 on bash 3.2.57: `(( ${n}LOW_PROTOCOL[1] = 1 ))` makes an array of the
+variable, bash exports no array, and git then tried https), while a sum that only reads a filled
+name is let be; a `declare`, `typeset` or `local` with `-i` among its own options, under which
+every value set to the name later is worked out as a sum, or with `-n` and a name given no value,
+which a later line can point at any name; a `hash -p`, after which a command's word is whatever
+program the line names, `env` included; or, in a command that runs git or names an alias or a
+pager, a word that is a command line of its own, as the value of a git alias or a pager is, and
+holds an `env` that empties the environment (`-c alias.far='!env -i git push ...'`). In any other
+command such a word is let be, as text a suite hands its own rows
+(`payload/hooks/test-payload-write-gate.sh` holds one). A name the shell fills in has a `$`, a
+backquote, a brace or a pattern character anywhere in it (a pattern of extglob, `@(`, `+(` or
+`!(`, included), and it is held to this only where it
+could be the variable's: what is written of it before the first such character opens
+`GIT_ALLOW_PROTOCOL` (`"${n}_X"` and `GIT_AL$x` are held to it, `ROW_$i` is not). The shared reader
+cuts a word at each blank inside a substitution, a sum or a list too, and those words are passed
+over as no names of a declaration only where the command's text holds no quote, backslash, `${`
+or `#`, so `local a=( "$x" )` and `local d=$(dirname "$1")` are refused with the pass, and
+`local at=$(( $1 - 2 ))` is not. More things take the pass from the file whole. A NUL byte,
+which the shell drops from a name, and a carriage return, form feed or vertical tab, which is
+white space to a search of the file and part of a word to the shell (a line that opens with one
+and a `#` is a comment to the search and a command to bash). A word, outside a whole line comment,
+that names a program for git to start in place of its own: `receive-pack`, `upload-pack`,
+`--exec`, a `receivepack` or `uploadpack` setting, `core.sshCommand`, `GIT_SSH`, an `ext::`
+address, or settings handed to git through its environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
+`GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`); measured, git with the line in force still starts
+the program a push to a folder names for the far side. git takes those three options shortened to
+any start that fits one option of the command alone (measured on 2026-12-18 on git 2.51.1:
+`push --rece=`, `push --receive=`, `push --exe=`, `fetch --upload-pa=` and `clone -u` each
+started the program named), so a word that is any start of one of them, from `--rec`, `--u` and
+`--e` on, takes the pass too, and so does a `clone` with `-u` among its words. A rewrite of an address, outside a whole
+line comment: `insteadOf` or `pushInsteadOf`, in any capitals, in a settings file the suite
+writes, behind a `-c` or handed to `git config`, since it can send an address git is given to
+another. A word that names `GIT_CONFIG`, outside a whole line comment, other than
+`GIT_CONFIG_GLOBAL=/dev/null` or `GIT_CONFIG_NOSYSTEM=1`, each written whole and with no quote:
+any other can hand git a settings file nothing here reads, and those two say only that git reads
+none. An include, which reaches such a file with no `GIT_CONFIG` word, by any route
+(`-c include.path=`, `git config include.path`, `includeIf`, an `[include]` section written into
+a file), and `--config-env`, which hands git a setting whose value no command shows (Dan's
+decision of 2026-12-18 on claude-config#4989; none of the 34 suites that keep the pass uses
+either). And a first line that opens with `#!` and is neither `#!/usr/bin/env bash` nor
+`#!/bin/bash`, however the file is run: such a line can run the file with something set that the
+file does not show (`#!/usr/bin/env -S BASH_ENV=<file> bash`). The shared reader hands back
+nothing of a file run by its path whose first line names no shell in its first two words, so a
+file named `test-*.sh` that is run by its path is read by this gate itself where that reader
+reads none, and its pushes are judged like any script's. The line also
+sets the variable only where the suite is what the shell starts with (measured:
+`BASH_ENV=<file> bash <suite>` and a function named `export` in front of a sourced suite leave it
+setting nothing), so the pass is given only to a plain run: `bash` and the file's path, or the
+path alone where the file's first line is exactly `#!/usr/bin/env bash` or `#!/bin/bash`, with no
+option to bash, no name set in front, nothing that runs it (`env`, `sh`, a `source`, a `bash -c`,
+another script), and beside it only commands of the harmless set and the readers (`cd`, `echo`, a
+pipe into `tail`), each word of them written out. So `bash <suite>; echo "exit=$?"` and
+`bash <other script> && bash <suite>` are refused: run the suite as a command of its own, which
+reports its exit code. A suite without the line, with the line anywhere but first (after a command, in a function
+or a condition), with the variable spelled another way (`GIT_ALLOW_PROTOCOL=file:https`, quoted,
+assigned and exported apart, indented, with a comment behind it) or named a second time (set
+again, unset, or in a comment) is read as any script is. So is a suite with the line whose push
+can be placed: the line is a command in front of that push, and the file is refused. The same
+text in a file that is no suite is refused as before.
+Counted on 2026-12-17 over the 600 tracked suites, each
+handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
+(141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
+folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
+the line as its first line of code. All 39 open with `#!/usr/bin/env bash`, and none holds one
+of the four bytes, a second naming of `GIT_ALLOW`, or a program word outside a comment. Five of
+the 39 have no pass all the same, and are refused when run alone, as they are without the line:
+four rewrite a GitHub address to a folder of their own with `insteadOf`
+(`payload/hooks/test-merge-when-ready-line.sh`, `payload/hooks/test-merge-when-ready-untested.sh`,
+`payload/hooks/test-pr-review-report.sh`, `tests/test-sleep-real-engine.sh`), three of those four
+also point `GIT_CONFIG_GLOBAL` at a settings file they write, and so does
+`payload/hooks/test-project-rules-behind.sh`. So 604 of the 610 suites tracked on 2026-12-18
+pass the gate, and those five are run through the runner. Five of
+the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
+and now write a double dash in front of them, so their options can be read. The one of the 40
+without the line is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
+for ssh, and under the line git refuses the ssh transport before it starts the stand in (measured:
+three rows fail with the line), so it stays refused when run alone and is run through the runner.
+A suite written
+later that pushes between its own repositories needs the line too, or its run alone is refused.
+Where the line is all such a suite lacks (every push of it stands behind its own variables, or
+the brace is the function form), the refusal ends with a sentence that names the line and says it
+comes before any push, at top level; a file that is no suite, a typed push, and a suite refused
+for anything the line would not lift are told nothing of it. A suite with the line that lacks
+one other thing is told that instead: that the command is no plain run of it, or what its
+commands hold that could put the variable aside. A suite without the line that names an ssh
+program for git (`GIT_SSH`, `GIT_SSH_COMMAND`, `core.sshCommand`) is told that a suite which
+needs one cannot carry the line, since git starts none under it.
+Not read: the list of what puts the variable aside is of commands written out, and is no proof.
+Text the shell builds as it runs is not read, so these can still put the variable aside and push
+anywhere: an `eval` whose text the shell builds (suites that use `eval` keep the pass, Dan's
+decision of 2026-12-17 on claude-config#4989; an `eval` whose text is written out is read as any
+command is); a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`); a command whose own
+name the shell fills in from pieces (`"$@"`, `"$tool" -i`); a
+name or a `NAME=value` the shell builds and hands on in a variable; what a file the suite
+sources, a script it writes and runs, or a program it runs does; a shell alias, and a program
+git starts from a setting the suite writes (a git alias, a pager, a hooks folder) by any words
+but an `env` that empties the environment; a sum outside `(( ))`, `$(( ))`, `$[ ]` and `let` (a
+subscript, the offset of a `${name:offset}`, an `-eq` inside `[[ ]]`); a settings file already on
+disk under a folder the suite names as `HOME` or `XDG_CONFIG_HOME`, which git reads and which can
+name a program or hold a rewrite (measured on 2026-12-18: with the line in force, `HOME` set to a
+folder whose `.gitconfig` names a `receivepack` made a push start that program). Neither name is
+refused, Dan's decision of 2026-12-18, since 14 of the 34 suites that keep the pass set `HOME` to
+a folder of their own, and claude-config#5391 follows it up; and what the session's own
+environment already holds when the suite starts (a `BASH_ENV`, an exported function named
+`export`). A file not named
+`test-*.sh`, run by its path, whose first line names no shell in its first two words
+(`#!/usr/bin/env -S NAME=value bash`) is read by no gate at all, as before: that is the shared
+reader's. None of these opens
+what the runner's unread run of the same file does not already open. A suite with the line in
+force that pushes behind a folder one of its own variables names, or through
+a function handed the word push, can reach a repository on this machine, a real checkout
+included, and no other. The runner's run of the same files (`bash payload/hooks/run-all-tests.sh
+payload/hooks`) is read by no gate, as before. A script
+that changes folder and pushes nothing, and
 one whose pushes all stand where they can be read, are judged as before. The default branch is
 origin's; in a repository
 with no origin it is that of its one remote, or with several remotes that of the remote the
@@ -5023,6 +5307,8 @@ agent's `en{v,v}`, which both shells run as `env env`); `no-session-link-in-comm
 5`); and `announce-label-ask.sh` (`gh pr edit 7 --add-label=changelog/a{nnounce,}`; a file edit,
 which no shell reads, is not asked). Each suite asks the braced command beside the plain one
 the shells make of it, and each braced row was seen to fail against the gate as it was.
+`check-command-rules.sh` (#5333) has asked the library since it was written (`git sta{sh,sh}
+pop`).
 
 With a library missing, a gate that cannot read a command gives one holding a pair the answer
 it gives an ordinary command that names its word, measured on 2026-12-16 by taking each
@@ -5037,7 +5323,10 @@ with a notice only for a command naming their word; `check-closing-keyword.sh`,
 `check-screenshot-window.sh` and `env-print-gate.sh` refuse only a text holding a narrower
 pattern of their own (`worktree add`, a push with `--delete`), which a command holding only a
 pair does not, so a pair that makes that pattern passes them while the library is missing, as
-other spellings of it do.
+other spellings of it do. `check-command-rules.sh`, written after that measurement, is of this
+last kind: with the reader gone it refuses `git stash pop` by the words the text names and passes
+`git sta{sh,sh} pop`, and with any other library it names gone it refuses both (measured on
+2026-12-18).
 
 Two readings follow a command's place in its line (where its output goes, which folder it
 runs in, which file it reads a body from), and the record of a command made keeps none of
@@ -8202,7 +8491,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-seven PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-eight PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -8805,6 +9094,23 @@ reads none, leaves before python starts; 0.155 seconds on a command the judge re
 0.200 on one it refuses, at the same load. Over 61,050 past Bash commands of the work MacBook that
 read a variable, 17,089 reach the judge and 37 are refused; over all 444,187 Bash calls of the same
 30 days about 3.8% reach the judge
+
+</td></tr>
+<tr><td>
+
+`check-command-rules.sh` (#5333)
+
+</td><td>
+
+2026-12-18: a median of 0.009 seconds a call on `ls -la`, 20 runs one after another at a load
+average of about 77, timed from outside, since a command naming none of the words a rule is about
+leaves before python starts; 0.181 on `gh auth status`, which the judge reads twice and passes
+(least 0.123), and 0.106 on `rg -rl foo .`, which its first reading refuses. Of the 441,743 Bash
+calls of 30 days on the work MacBook, 33,523 (7.6%) meet the hook's first test by their command,
+description or folder and start python. A pair of braces or a word cut by quoting sends more on:
+with those counted, 267 of a 2,398 call sample (11.1%, one in 40 of the 94,011 Bash calls of 3
+days) start python, counted by running the hook with a stand in `python3` that records each
+start. Of the 30 days' calls, 6 are refused
 
 </td></tr>
 <tr><td>
@@ -11602,7 +11908,12 @@ own code does, never with an edit to `claude-sync`, its libs, the suite or a pro
 names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
 #4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
 turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
-after the next change to the gate's code. Since #4932 every other row
+after the next change to the gate's code. `python3 tools/gate-cost-refit.py <starting commit>
+[<row>]` does the walk a refit needs (#5135): from main's proved trees since that commit it prints
+each run's share, the middle of the last nine, one run's sd over the whole window and the line that
+fit gives, beside the line the row has now, and names each commit in the window that changed the
+gate's code, so a reader sees where the readings split. It prints and never edits `ROW_LINES`.
+Since #4932 every other row
 that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
 (slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
@@ -12172,6 +12483,96 @@ before it runs.
 State is in `~/.claude/state/dated-corrections/` on each Mac and is never synced: `seen/<model>`
 and `runs/<model>` (one time each), `last-learned`, `installed`, `last-offered` and the re-test's
 `lock`. It is per Mac because each Mac re-tests against its own sessions.
+
+## Six hard rules are refused before a command breaks them
+
+The global rules hold sentences that say never or always about a command by name, and each held
+only while a session remembered it. Over the 441,558 Bash calls of 30 days on the work MacBook (to
+2026-12-18), rg's `-r` was written as grep's recursive flag six times, by the main session and by
+agents, with the rule line loaded each time. The other five rules below were not broken once in
+that month, and each does its harm quietly when it is: an account switch changes the account for
+every session on the Mac, and a stash pop can take another session's work (claude-config#5333). So
+a gate refuses them before they run.
+
+- **The gate**, `hooks/check-command-rules.sh`, on every Bash call, with its judge
+  `hooks/command_rules_gate.py` on the shared reader `hooks/lib/shell-words.py`. Each rule is a row
+  of the judge's `RULES` table, and each refusal says what the command does, why the rule exists
+  and the form to write. There is no override, since the fix is always the form the refusal names.
+  - `gh-account`: `gh auth switch`, `gh auth login` and `gh auth logout`. A switch is refused and
+    not asked about (Dan's decision of 2026-12-18). The refusal names the form that uses another
+    account for one command, `GH_TOKEN=$(gh auth token -u <account>) gh ...`, and says that
+    changing the active account is Dan's to do. `gh auth status`, `gh auth token` and a `--help`
+    pass.
+  - `rg-replace`: rg's `-r` glued to other letters (`rg -rl`, `rg -rn`), `-r` last in a cluster of
+    flags (`rg -nr`), and a `-r` standing alone whose value reads as a place to search: `.`, `..`,
+    a word with a slash or a leading `~`, or a name that is there in the folder the command runs
+    in (`rg -n foo -r scripts` beside a `scripts` folder). `--replace=TEXT` is the form for a real
+    replacement and is never refused, and a `-r` standing alone with a value holding a `$`
+    (`-r '$1'`) passes. A replacement written against the flag (`-r'$1'`) is refused like any
+    other glued letters, since the words cannot tell it from `-rl`; none was written in the month
+    measured.
+  - `git-stash`: every `git stash` that changes the stash's list, a bare one included, since it
+    pushes. `list`, `show`, `create` and a help flag pass. The refusal names
+    `git checkout <commit> -- <path>`.
+  - `web-guidance-telemetry`: the Modern Web Guidance tool, by its own name or as the package
+    `npx`, `pnpx`, `bunx`, `pnpm dlx`, `yarn dlx`, `npm exec` or `bun x` runs, with no
+    `DISABLE_TELEMETRY=1` written on the command, handed to it by `env`, or exported earlier in
+    the call.
+  - `open-app-named`: `open` with no app named (`-a` or `-b`) on a web address or on a file
+    somebody looks at (html, svg, png, jpg, gif, pdf, md, txt, csv). The refusal names the app for
+    that kind of file. A folder, an app bundle, a file of another kind, a reveal in the Finder
+    (`-R`) and an open in a text editor (`-e`, `-t`, `-f`) pass.
+  - `bbedit-front-window`: BBEdit's `bbedit_tool` helper without `--front-window`. With `-F` the
+    refusal says the helper does not accept it.
+
+  A rule is asked of each command the call runs, as the reader gives it: past `cd`, a chain, a
+  subshell, a substitution, assignments and runners (`rtk`, `env`, `sudo`, `xargs`), with quoting
+  taken out, and inside `bash -c`, `eval`, `find -exec` and a heredoc a shell reads. A mention (an
+  echo, a grep pattern, a commit message, a heredoc body no shell reads) is no command and passes.
+  A call that names none of the words a rule is about leaves before python starts. A new rule is a
+  new function and a new row, with its words in the hook's `rule_words` and a row in the ledger.
+- **When it cannot read the command word by word** (no python3, the judge or the reader missing, a
+  payload nothing can parse, a line the shared reader cannot vouch for), it says that the command
+  could not be read and refuses on a cruder reading, in two kinds. Which subcommand a gh or git
+  command runs is the shared reader's to say and no gate keeps a reading of its own
+  (`hooks/lib/word-position-scan.py`), so for `gh-account` and `git-stash` a text that names the
+  program and the rule's words is refused, whatever stands in front of the program
+  (`sudo -u dan gh auth login`, `timeout 5 git stash pop`), and a mention with it
+  (`echo "gh auth switch is refused"`, `git log --grep stash`). For the other four it refuses a
+  command whose text plainly runs one at the start of a command or of a quoted string, which
+  takes a quoted mention for a command and does not see one behind a runner it does not know
+  (`timeout 5 rg -rl foo .` passes with the reader gone). Neither kind knows the folder a search
+  runs in or always passes a help flag, and neither sees a word that only a pair of
+  braces makes (`git sta{sh,sh} pop` passes with the reader gone). All of this was measured on
+  2026-12-18. In the month replayed the judge read every command handed to it, so the crude
+  reading decided none.
+- **What it does not refuse.** A `-r` given a word that is no path and names nothing in the
+  folder (`rg -n foo -r X`), which the words cannot tell from a real replacement: 4 of the
+  month's 15 uses of the flag. A script file that runs one of the six, since the gate reads the
+  call's text and never a file it names. A program that runs one of them itself (a python
+  `subprocess`, an `osascript`). The active account changed some other way than gh's own three
+  commands. And `open` on a file of a kind not listed above.
+- **The ledger**, `hooks/lib/command-rules-ledger.tsv`, which says for every line of the global
+  `CLAUDE.md` holding a never word (never, always, do not, don't, must not, NOT) beside a
+  backticked name what holds it: a rule of this gate, another hook or mod, or a written reason
+  why it stays prose. `hooks/test-command-rules-ledger.sh` fails on a line with no row, on a hook
+  row naming a file that is not there or a hook nothing registers, on a rule row the judge's
+  table does not hold and a rule of the table no row names, and on a prose row with no reason. So
+  a rule written tomorrow gets a check, or a reason, on the day it is written. On 2026-12-18 it
+  held 36 rows: 6 rules, 11 hooks and mods, 19 prose.
+- **The replay**, `tools/command-rules-replay.py`, run by hand on either Mac. It reads the Bash
+  calls in this Mac's session transcripts of the last 30 days (`--days`), each once by its id,
+  hands every command whose text holds a word a rule is about to the judge, and prints tallies
+  only, never a command or a path, so its output can be posted. Every command the judge refuses
+  or cannot read is then put to the hook itself, and so is one in 500 of those it passed
+  (`--sample`); where the two differ it says DISAGREE and exits 1, and it exits 1 when it found
+  nothing to replay. `--examples N` adds recorded commands for reading on that Mac, never for
+  posting. On the work MacBook on 2026-12-18: 25,525 transcripts, 441,558 Bash calls, 72,497
+  handed to the judge (a call counted in each transcript that holds it), 6 refused, all by
+  `rg-replace`, and the hook refused the same 6 and passed all 148 sampled. Five of the six are recorded mistakes (one `-rn`, four `-r .`) and the sixth
+  is a probe this issue's own work ran. A sixth recorded mistake, `-r scripts`, ran in a worktree
+  folder that has since been removed, so the replay cannot ask whether `scripts` was there; the
+  hook asks while the folder exists. The personal MacBook's transcripts were not measured.
 
 ## Read only queries are approved without asking
 
@@ -12956,9 +13357,18 @@ nothing more, prints nothing and refuses nothing: a notice read that fails there
 report above and the merge goes on. Only that one read failing for good can stop a merge there.
 
 A skill's Python tests (`test_*.py` or `*_test.py`, unittest classes or plain `test_*` functions)
-need no wrapper: `payload/hooks/test-skill-python-tests.sh` runs every one under `payload/skills`
-through `hooks/lib/skill-python-tests.py`, found from disk. To run one skill's alone:
-`python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`. Beside it,
+need no wrapper of their own. They run in pieces, the suites
+`payload/hooks/test-skill-python-tests-<piece>.sh`, through `hooks/lib/skill-python-tests.py` and
+`hooks/lib/skill-python-tests-harness.sh`, and
+`hooks/lib/skill-python-tests-pieces.tsv` deals each test file to one piece by its measured cost
+(#5435). Run as one suite they cost more than half the wall limit at a load near 100, which the cost
+ceiling refuses. `payload/hooks/test-skill-python-tests.sh` proves the runner can fail and fails when
+a test file on disk is in no piece or in two, when a piece has no suite, when a piece's suite is
+not sent for a skill whose folder one of its test files names, and when one piece's
+recorded seconds add up past a third of the cost ceiling, naming the file to move and the piece to
+take it. So a new test file is refused until its line is added, with the seconds it took. To run
+one skill's alone: `python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`, or one
+file by its path. Beside it,
 `test-skill-integrity.sh` fails on a relative link in a skill's markdown that reaches no file and on
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
 can report success when it failed (claude-config#676, #677). That includes a long running process

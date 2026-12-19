@@ -1938,6 +1938,33 @@ def fed_file(rest):
     if found and found[2] == sw.WHY_INPUT and len(feeds) == 1 and feeds[0]:
         return feeds[0]
     return None
+def suite_by_path(name, rd):
+    # (full path, text) of a file named as a suite, run by its path, whose first line the shared
+    # reader takes to name no shell, so it hands back nothing. The kernel still runs what that line
+    # names, which can be bash behind an env with options, so the file is read here and its pushes
+    # are judged like any script file. None for any other file, and for one the reader could not
+    # have read whatever its first line says.
+    if "$" in name or "`" in name:
+        return None
+    path = os.path.expanduser(name)
+    if not os.path.isabs(path):
+        if not os.path.isabs(rd or ""):
+            return None
+        path = os.path.join(rd, path)
+    path = os.path.normpath(path)
+    base = os.path.basename(path)
+    if not (base.startswith("test-") and base.endswith(".sh")):
+        return None
+    try:
+        if not os.path.isfile(path):
+            return None
+        with open(path, "rb") as f:
+            data = f.read(sw.SCRIPT_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if len(data) > sw.SCRIPT_MAX_BYTES or not data.startswith(b"#!"):
+        return None
+    return path, data.decode("utf-8", "replace")
 CHECK_FLAGS = set("nefuvx")
 CHECK_NAMES = {"errexit", "nounset", "pipefail", "xtrace", "verbose", "posix"}
 def syntax_only(t, name):
@@ -2326,6 +2353,8 @@ def walk(text, d, depth, me):
             unread.append(("made", ""))
             continue
         got = sw.script_text(name, rd, wrapper)
+        if got is None and wrapper == "direct":
+            got = suite_by_path(name, rd)
         founds = [got] if got is not None else []
         if not founds and rd and any(c in name for c in "*?["):
             # A name written as a pattern is every file it matches: the shell runs the first.
@@ -2560,8 +2589,11 @@ mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts,
     if [ -n "$how" ]; then mt__route_script "${paths[$k]}" "$how"; return 0; fi
     if [ -n "${ptexts[$k]}" ]; then
       mt__push_script_beside "$1" "${#paths[@]}"
-      if mt__script_pushes "${paths[$k]}" "${pdirs[$k]}" "${ptexts[$k]}"; then MT__PUSH_BESIDE=""; return 0; fi
-      MT__PUSH_BESIDE=""
+      # Whether the command is a plain run of this file, for a suite's pass (mt__push_in_suite).
+      MT__PUSH_SUITE_RUN=""
+      case "${paths[$k]##*/}" in test-*.sh) ! mt__suite_run_plain "$1" "${paths[$k]}" || MT__PUSH_SUITE_RUN=plain ;; esac
+      if mt__script_pushes "${paths[$k]}" "${pdirs[$k]}" "${ptexts[$k]}"; then MT__PUSH_BESIDE=""; MT__PUSH_SUITE_RUN=""; return 0; fi
+      MT__PUSH_BESIDE=""; MT__PUSH_SUITE_RUN=""
     fi
     k=$((k + 1))
   done
@@ -2701,6 +2733,8 @@ mt__route_rtk() {
 mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x1d between, $3 = its text
   local dir rest="$2" base="$MT_SESSION_DIR"
   local MT_SESSION_DIR="$base" MT__PUSH_SCRIPT=1
+  # The file whose commands are read, and whether it is a suite, asked once (mt__push_in_suite).
+  local MT__PUSH_SUITE_FILE="$1" MT__PUSH_SUITE_IS=""
   MT__PUSH_STRICT=0
   while :; do
     dir="${rest%%$'\x1d'*}"
@@ -2715,6 +2749,663 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
   done
   MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
   return 1
+}
+
+# A SUITE'S OWN RUN (claude-config#4989).
+#
+# A suite of this repository builds throwaway repositories and pushes between them, each behind a
+# folder one of its own variables names, so no push of it can be placed, and the run of one suite
+# alone was refused by every merge gate. The repository's runner (payload/hooks/run-all-tests.sh)
+# starts every file named test-*.sh in a folder that holds a tracked one, and no gate reads a file
+# the runner starts, so refusing the run of one such file alone kept out nothing the runner's run
+# of it lets in.
+#
+# The pass is given only to a suite git itself keeps on this machine (mt__suite_local_only): its
+# first line of code is `export GIT_ALLOW_PROTOCOL=file`, and the file names that variable nowhere
+# else, a comment included. Under it git refuses a push to an https, ssh or git address before it
+# starts anything, and still pushes to a folder or a file:// address (measured on git 2.51.1). The
+# first line of code stands in no function and no condition and after no push, and one naming of
+# the variable leaves no later line to set it again or unset it. A suite without that line is read
+# as any script is.
+#
+# The line sets the variable only where the suite is what the shell starts with, so the pass is
+# given only to a plain run of the suite (mt__suite_run_plain): `bash` and the file's path, or the
+# path by itself where the file's first line is `#!/usr/bin/env bash` or `#!/bin/bash`, with no
+# option to bash, no name set in front of it, nothing that runs it (env, exec, a function, another
+# script, a source), and beside it only commands of the harmless set and the readers. A file read
+# in first (BASH_ENV), a function named export, or a first line that names another program or
+# hands bash something leaves the line setting nothing.
+#
+# A first line that opens with `#!` says what runs the file and with what set, so a suite whose
+# first line opens so has the pass only where that line is `#!/usr/bin/env bash` or `#!/bin/bash`,
+# whole, however the file is run (mt__suite_first_line): `#!/usr/bin/env -S NAME=value bash` sets
+# something the file never shows. That line is read here, from the file. The shared reader leaves
+# a file run by its path unread where its `#!` line names no shell in its first two words, so the
+# walk reads a file named as a suite is whatever that line names (suite_by_path), and its pushes
+# are judged like any script's.
+#
+# It is given only to a file a search and the shell read alike (mt__suite_odd_bytes): one with no
+# NUL byte, which the shell drops from a name, and no carriage return, form feed or vertical tab,
+# which is white space to a search of the file and part of a word to the shell, so that a line
+# opening with one and a `#` is a comment to the search and a command to bash.
+#
+# It is given only to a file that names nothing which has git start a program in place of its own
+# (mt__suite_names_none, and the same over each command once its quotes are read): receive-pack,
+# upload-pack, --exec, a receivepack or uploadpack setting, an ssh program (core.sshCommand,
+# GIT_SSH), an ext:: address, or settings handed to git through its environment (GIT_CONFIG_COUNT,
+# _KEY_, _VALUE_, _PARAMETERS). With the line in force git still starts the program a push to a
+# folder names for the far side (measured on git 2.51.1). A whole line comment may name them.
+# git takes those three options shortened to any start that fits one option of the command alone
+# (--rece, --exe, --upload-pa, each measured on git 2.51.1), so a word that is any start of one of
+# them, from --rec, --u and --e on, is refused the same (MT__SUITE_SHORT_RE), and so is a clone
+# with -u, which names the program too. The clone is found in a command's words only.
+#
+# The same two searches refuse the pass for a rewrite of an address (`insteadOf`, which is in
+# `pushInsteadOf` too), in a setting, a `-c` or a file the suite writes, and for any word that
+# names GIT_CONFIG but the two that say git reads no settings file of the person's or the
+# system's: `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, each a word of its own with
+# no quote in it. A settings file of the suite's own is read by no gate, and can hold a rewrite or
+# name a program. No form of a rewrite is let through, one between two folders of the suite's own
+# included. An include reaches such a file with no GIT_CONFIG word, so the pass is refused for
+# one by any route (`include.path`, `includeIf`, an `[include]` section written into a file) and
+# for `--config-env`, which hands git a setting whose value no command shows
+# (MT__SUITE_INCLUDE_RE).
+#
+# And it is given only to a file whose commands, as the shared reader reads them, hold nothing that
+# could put the variable aside (mt__suite_keeps_line), wherever in the file it stands, in a
+# function, behind a wrapper or inside a `bash -c` written out. A name the shell fills in is one
+# with a `$`, a backquote, a brace or a pattern character anywhere in it (a pattern of extglob,
+# `@(`, `+(` or `!(`, included), and it is held to this
+# only where it could be the variable's, or a name that says where git reads its settings: what
+# is written of it before the first such character opens GIT_ALLOW_PROTOCOL or GIT_CONFIG (so
+# `"${n}_X"`, `GIT_AL$x` and `GIT_CON$x`, and not `ROW_$i`).
+#
+#   a second line of the file, or a second command once its quotes are read, that names GIT_ALLOW;
+#   an `env` with an option other than `-u` and a plain name (so -i, a lone dash, -S), or with a
+#   word the shell fills in where its options stand, or handed a NAME=value whose name the shell
+#   fills in; a double dash, or a NAME=value, ends the options, and what stands behind it is not
+#   held to this;
+#   a variable set to env or exec, by `=`, by `+=` or as its default (`${E:=env}`);
+#   an `exec` with an option other than -a, or with a word the shell fills in behind it;
+#   an `unset` of a name the shell fills in;
+#   an export, declare, typeset, local or readonly of a name the shell fills in, with a value or
+#   taken out of the environment (-n, +x); a declare, typeset or local of such a name with no
+#   value, where the command is its own (an array is not exported, and a local hides the variable
+#   from its function); and a declare -n whose value the shell fills in;
+#   a read, mapfile, readarray or getopts, where the command is its own, or a printf -v, into a
+#   name the shell fills in;
+#   a trap that holds one of those commands;
+#   a sum, in `(( ))`, `$(( ))`, `$[ ]` or a let, that sets a name the shell fills in: one with a
+#   subscript or an assignment behind it, or stepped by ++ or --. Writing to a subscript makes an
+#   array of the variable, and bash exports no array (measured on bash 3.2.57). A filled name a
+#   sum only reads is none;
+#   a declare, typeset or local with -i among its own options, since every value set to such a
+#   name later is worked out as a sum, and one with -n and a name given no value, which a later
+#   line can point at any name;
+#   a hash -p, after which a command's word is whatever program the line names, env included;
+#   in a command that runs git or names an alias or a pager, a word that is a command line of its
+#   own, as the value of a git alias or a pager is, and holds an env with an option that empties
+#   the environment.
+#
+# The shared reader cuts a word at each blank outside quotes, inside a substitution, a sum or a
+# list too, so `local at=$(( $1 - 2 ))` reaches this as five words. Those inside words are passed
+# over as no names of the declaration only where the command's own text holds no quote, no
+# backslash, no `${` and no `#`: there every bracket in it is one the shell reads. Anywhere else
+# each word is taken as a name.
+#
+# For such a file two things this reading cannot read are left unjudged where they were refused:
+#
+#   a push whose folder begins with a variable of the file's own, when every push of the file
+#   stands in one (mt__push_all_fixture, mt__push_folder_var);
+#   a subcommand of git that is all the arguments of the function it stands in, written in
+#   braces, `git -C "$1" "${@:2}"` (mt__push_own_words).
+#
+# Everything else of the file is read as any script's is: a push whose folder can be read is
+# judged by the checkout, and a folder that a command substitution names, one the shell or the
+# script's own place names, a variable beneath a folder written out, a folder written out that is
+# not there, a pair of braces the shell expands, a trap and a merge are refused as before. So is a
+# push whose own words could put the variable aside (mt__push_keeps_env): one run under `env -i`,
+# which git then pushes anywhere for (measured), and one naming a protocol setting, which was
+# measured not to override the variable and is refused all the same.
+#
+# NOT READ. The list above is of commands written out, and is no proof: text the shell builds as it
+# runs is not read. That leaves, each able to put the variable aside and push anywhere:
+#
+#   an eval whose text the shell builds (`eval "$cmd"`): suites that use eval keep the pass, a
+#   decision recorded on claude-config#4989. An eval whose text is written out is read as any
+#   command is;
+#   a command whose own name the shell fills in (`"$@"`, `"$tool" -i`), where the name is built
+#   from pieces rather than set to env or exec in one word;
+#   a name or a NAME=value the shell builds and hands on in a variable (`env -- "$pair" git ...`);
+#   what a file the suite sources, a script it writes and runs, or a program it runs does;
+#   a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`);
+#   a shell alias, and a program git starts from a setting the suite writes (a git alias, a pager,
+#   a hooks folder) by any words but an env that empties the environment;
+#   a sum that stands outside `(( ))`, `$(( ))`, `$[ ]` and let: a subscript, the offset of a
+#   `${name:offset}`, a comparison by -eq inside `[[ ]]`;
+#   a settings file already on disk under a folder the suite names as HOME or XDG_CONFIG_HOME:
+#   git reads it, and it can name a program or hold a rewrite as any settings file can. The
+#   tracked suites set HOME to folders of their own, so neither name is refused
+#   (claude-config#5391). A file the suite itself writes there is searched as the rest of it is;
+#   what the session's own environment already holds when the suite starts (a BASH_ENV, an
+#   exported function named export), which can leave the line setting nothing.
+#
+# None of these opens what the runner's unread run of the same file does not already open. A suite
+# that carries the line and pushes behind a folder one of its own variables names, or through a
+# function handed the word push, can also reach any repository on this machine, this checkout
+# included.
+
+# Is the file a suite of its repository's runner: named test-*.sh, in a folder that holds a tracked
+# test-*.sh, of a work tree that carries the runner?
+mt__suite_file() {  # $1 = a script file, by its whole path
+  local dir top
+  case "${1##*/}" in test-*.sh) ;; *) return 1 ;; esac
+  case "$1" in /*) ;; *) return 1 ;; esac
+  dir="${1%/*}"
+  [ -d "$dir" ] || return 1
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [ -n "$top" ] || return 1
+  [ -f "$top/payload/hooks/run-all-tests.sh" ] || return 1
+  git -C "$top" ls-files --error-unmatch -- payload/hooks/run-all-tests.sh >/dev/null 2>&1 || return 1
+  [ -n "$(git -C "$dir" ls-files -- ':(glob)test-*.sh' 2>/dev/null)" ]
+}
+
+# Is the script file whose commands are being read (mt__script_pushes) such a suite, with its pass?
+# Asked only where a refusal hangs on it, and once for a file. MT__PUSH_SUITE_IS keeps the answer:
+# yes, no for a file that is no suite of the runner, and for a suite without the pass what it
+# lacks: line (git does not keep it on this machine), net (the same, and the file names an ssh
+# program for git), run (the command is no plain run of it, MT__PUSH_SUITE_RUN), or aside (its
+# file or its commands hold something the pass is not given with, what and why in
+# MT__PUSH_SUITE_HOLDS).
+MT__PUSH_SUITE_FILE=""; MT__PUSH_SUITE_IS=""; MT__PUSH_SUITE_RUN=""; MT__PUSH_SUITE_HOLDS=""
+mt__push_in_suite() {
+  [ "$MT__PUSH_SCRIPT" = 1 ] || return 1
+  [ -n "$MT__PUSH_SUITE_FILE" ] || return 1
+  case "$MT__PUSH_SUITE_IS" in
+    yes) return 0 ;;
+    no|line|net|run|aside) return 1 ;;
+  esac
+  MT__PUSH_SUITE_IS=no
+  mt__suite_file "$MT__PUSH_SUITE_FILE" || return 1
+  if mt__suite_odd_bytes "$MT__PUSH_SUITE_FILE"; then
+    MT__PUSH_SUITE_IS=aside; MT__PUSH_SUITE_HOLDS="a NUL, carriage return, form feed or vertical tab byte, which the shell does not read as a search of the file does"
+    return 1
+  fi
+  if ! mt__suite_local_only "$MT__PUSH_SUITE_FILE"; then
+    MT__PUSH_SUITE_IS=line
+    ! mt__suite_names_ssh "$MT__PUSH_SUITE_FILE" || MT__PUSH_SUITE_IS=net
+    return 1
+  fi
+  mt__suite_first_line "$MT__PUSH_SUITE_FILE"
+  if [ $? -eq 2 ]; then
+    MT__PUSH_SUITE_IS=aside; MT__PUSH_SUITE_HOLDS="a first line that opens with #! and is neither #!/usr/bin/env bash nor #!/bin/bash, which can run the file with something set that the file does not show"
+    return 1
+  fi
+  if [ "$MT__PUSH_SUITE_RUN" != plain ]; then MT__PUSH_SUITE_IS=run; return 1; fi
+  if ! mt__suite_names_none "$MT__PUSH_SUITE_FILE"; then MT__PUSH_SUITE_IS=aside; return 1; fi
+  if ! mt__suite_keeps_line "$MT__PUSH_WHOLE"; then MT__PUSH_SUITE_IS=aside; return 1; fi
+  MT__PUSH_SUITE_IS=yes
+  return 0
+}
+
+# The sentence a refusal ends with where one thing alone is what a suite lacks for its pass, into
+# MT__SUITE_SAYS: the push it is refused for is one the pass covers. 1 where the file is no suite,
+# or has the pass. Only the words of the refusal change with it.
+MT__SUITE_LINE_SAYS='This file is a suite of the repository'"'"'s runner, and its run is not refused for this where its first line of code is export GIT_ALLOW_PROTOCOL=file, before any push, at top level, and no other line of the file names that variable: git then keeps every push of the suite on this machine.'
+MT__SUITE_NET_SAYS='This file is a suite of the repository'"'"'s runner that names an ssh program for git, and under the line that lets a suite'"'"'s run through (export GIT_ALLOW_PROTOCOL=file as its first line of code) git starts none, so a suite that needs one cannot carry that line.'
+MT__SUITE_RUN_SAYS='This file is a suite of the repository'"'"'s runner whose first line of code keeps its pushes on this machine, and its run is not refused for this where the command runs it plainly: bash and the file'"'"'s path, or the path alone where the file'"'"'s first line is #!/usr/bin/env bash or #!/bin/bash, with no option to bash, nothing set or run in front of it, and beside it only commands that read or print words written out (no $? and no other script).'
+MT__SUITE_ASIDE_SAYS='This file is a suite of the repository'"'"'s runner, and the line that keeps a suite'"'"'s pushes on this machine (export GIT_ALLOW_PROTOCOL=file as its first line of code) does not let its run through while the file holds '
+MT__SUITE_ASIDE_WHY=', which could put that variable aside'
+MT__SUITE_PROGRAM_WHY=', which can name a program for git to start in place of its own'
+MT__SUITE_REWRITE_WHY=', which can send an address git is given to another'
+MT__SUITE_SETTINGS_WHY=' in words other than GIT_CONFIG_GLOBAL=/dev/null or GIT_CONFIG_NOSYSTEM=1, which can hand git settings nothing here reads'
+MT__SUITE_INCLUDE_WHY=', which can hand git a setting or a settings file nothing here reads'
+MT__SUITE_SAYS=""
+mt__push_suite_says() {
+  MT__SUITE_SAYS=""
+  [ "$MT__PUSH_SCRIPT" = 1 ] || return 1
+  mt__push_in_suite && return 1
+  case "$MT__PUSH_SUITE_IS" in
+    line) MT__SUITE_SAYS="$MT__SUITE_LINE_SAYS" ;;
+    net) MT__SUITE_SAYS="$MT__SUITE_NET_SAYS" ;;
+    run) MT__SUITE_SAYS="$MT__SUITE_RUN_SAYS" ;;
+    aside) MT__SUITE_SAYS="$MT__SUITE_ASIDE_SAYS$MT__PUSH_SUITE_HOLDS." ;;
+    *) return 1 ;;
+  esac
+}
+
+# Does git keep every push of the suite on this machine: the file's first line of code is
+# `export GIT_ALLOW_PROTOCOL=file`, whole, and no other line of it names the variable, a comment
+# included?
+mt__suite_local_only() {  # $1 = a suite file, by its whole path
+  local first
+  [ -r "$1" ] || return 1
+  [ "$(LC_ALL=C grep -a -c 'GIT_ALLOW_PROTOCOL' "$1" 2>/dev/null)" = 1 ] || return 1
+  first="$(LC_ALL=C grep -a -m1 -v -E '^[[:space:]]*(#.*)?$' "$1" 2>/dev/null)"
+  [ "$first" = 'export GIT_ALLOW_PROTOCOL=file' ]
+}
+
+# What the file's first line says of what runs it: 0 where it is `#!/usr/bin/env bash` or
+# `#!/bin/bash`, whole, 2 where it opens with `#!` and is anything else, and 1 where it names
+# nothing, or the file cannot be read.
+mt__suite_first_line() {  # $1 = a suite file, by its whole path
+  local bang=""
+  IFS= read -r bang < "$1" 2>/dev/null || true
+  case "$bang" in
+    '#!/usr/bin/env bash'|'#!/bin/bash') return 0 ;;
+    '#!'*) return 2 ;;
+  esac
+  return 1
+}
+
+# Does the file hold a byte the shell and a search of the file read differently? The shell drops
+# a NUL as it reads a script, so a name split by one is whole to the shell and to no search. A
+# carriage return, form feed or vertical tab is white space to a search and part of a word to the
+# shell, so a line that opens with one and a `#` is a comment to the search and a command to bash.
+mt__suite_odd_bytes() {  # $1 = a suite file, by its whole path
+  local n
+  n="$(LC_ALL=C tr -cd '\000\013\014\015' < "$1" 2>/dev/null | wc -c)"
+  [ "${n//[!0-9]/}" != 0 ]
+}
+
+# What has git start a program in place of its own, or hands it settings no gate reads, as a
+# search without regard to case finds it.
+MT__SUITE_PROGRAM_RE='receive-?pack|upload-?pack|--exec|sshcommand|git_ssh|ext::|git_config_(count|key|value|parameters)'
+# The three program options shortened. git takes any start of a long option that fits one option
+# of the command alone, and which starts those are differs from one git command to the next, so
+# every start from --rec, --u and --e on is searched for, as a word of its own. Both this and
+# MT__SUITE_INCLUDE_RE are written with no backslash: awk is handed them as values.
+MT__SUITE_SHORT_RE='(^|[^a-z0-9_-])--(rec(e(i(v(e(-(p(a(c)?)?)?)?)?)?)?)?|u(p(l(o(a(d(-(p(a(c)?)?)?)?)?)?)?)?)?|e(x(e)?)?)([^a-z0-9_-]|$)'
+# What hands git a settings file, or one setting, that no gate reads: an include, by any route
+# (include.path, includeIf, an [include] section written into a file), and --config-env.
+MT__SUITE_INCLUDE_RE='include[.]path|includeif[.]|[[]include|--config-env'
+
+# Does the file name the variable's first nine letters on its first line of code alone, and
+# outside its whole line comments nothing of MT__SUITE_PROGRAM_RE or MT__SUITE_SHORT_RE, no
+# rewrite of an address, nothing of MT__SUITE_INCLUDE_RE, and
+# GIT_CONFIG only in the two words that say git reads no settings file? 1 with what was found, and
+# why the pass is not given with it, in MT__PUSH_SUITE_HOLDS, and 1 where the file could not be
+# searched. This is the search of the file as it is written, which reaches text no command holds
+# (the body of a here document); the same is asked of each command once its quotes are read
+# (MT__SUITE_ASIDE_AWK).
+mt__suite_names_none() {  # $1 = a suite file, by its whole path
+  local word code tab=$'\t'
+  MT__PUSH_SUITE_HOLDS=""
+  if [ "$(LC_ALL=C grep -a -c 'GIT_ALLOW' "$1" 2>/dev/null)" != 1 ]; then
+    MT__PUSH_SUITE_HOLDS="a second line that names GIT_ALLOW$MT__SUITE_ASIDE_WHY"
+    return 1
+  fi
+  code="$(LC_ALL=C grep -a -v -E "^[ $tab]*#" "$1" 2>/dev/null)"
+  word="$(LC_ALL=C grep -a -i -o -E "$MT__SUITE_PROGRAM_RE" <<< "$code" 2>/dev/null)"
+  word="${word%%$'\n'*}"
+  if [ -n "$word" ]; then MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_PROGRAM_WHY"; return 1; fi
+  word="$(LC_ALL=C grep -a -i -o -E "$MT__SUITE_SHORT_RE" <<< "$code" 2>/dev/null)"
+  word="${word%%$'\n'*}"
+  # What was found stands between the characters that mark where a word begins and ends.
+  if [ -n "$word" ]; then
+    word="--${word#*--}"; word="${word%%[!A-Za-z-]*}"
+    MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_PROGRAM_WHY"; return 1
+  fi
+  word="$(LC_ALL=C grep -a -i -o -E 'insteadof' <<< "$code" 2>/dev/null)"
+  word="${word%%$'\n'*}"
+  if [ -n "$word" ]; then MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_REWRITE_WHY"; return 1; fi
+  word="$(LC_ALL=C grep -a -i -o -E "$MT__SUITE_INCLUDE_RE" <<< "$code" 2>/dev/null)"
+  word="${word%%$'\n'*}"
+  if [ -n "$word" ]; then MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_INCLUDE_WHY"; return 1; fi
+  # Each word between blanks and the marks that end a command, as it is written: one that names
+  # GIT_CONFIG is one of the two let through, whole, or the pass is not given.
+  word="$(LC_ALL=C awk '
+    { n = split($0, tk, /[ \t;()&|`]+/)
+      for (i = 1; i <= n; i++) {
+        if (tolower(tk[i]) !~ /git_config/ || tk[i] == "GIT_CONFIG_GLOBAL=/dev/null" || tk[i] == "GIT_CONFIG_NOSYSTEM=1") continue
+        match(tolower(tk[i]), /git_config[a-z0-9_]*/); print substr(tk[i], RSTART, RLENGTH); exit
+      } }' <<< "$code" 2>/dev/null)" || { MT__PUSH_SUITE_HOLDS="text nothing here could search"; return 1; }
+  [ -n "$word" ] || return 0
+  MT__PUSH_SUITE_HOLDS="$word$MT__SUITE_SETTINGS_WHY"
+  return 1
+}
+
+# Does the file name an ssh program for git (GIT_SSH, GIT_SSH_COMMAND, core.sshCommand)? Under the
+# line git refuses ssh before it starts one, so a suite that needs one started cannot carry it.
+mt__suite_names_ssh() {  # $1 = a suite file, by its whole path
+  LC_ALL=C grep -a -q -E 'GIT_SSH|sshCommand' "$1" 2>/dev/null
+}
+
+# What in a script's commands the pass is not given with (see A SUITE'S OWN RUN), read from the
+# shared reader's records: one record a command, 0x1e behind it, holding the place of its own
+# name, then 1 where its own text holds no quote, backslash, `${` or `#`, then its words, with
+# 0x1f between. Prints ok, or the first thing found and why.
+MT__SUITE_ASIDE_AWK='
+BEGIN {
+  RS = "\036"; FS = "\037"; named = 0; found = ""; V = "GIT_ALLOW_PROTOCOL"
+  ASIDE = ", which could put that variable aside"
+  PROGRAM = ", which can name a program for git to start in place of its own"
+  REWRITE = ", which can send an address git is given to another"
+  SETTINGS = " in words other than GIT_CONFIG_GLOBAL=/dev/null or GIT_CONFIG_NOSYSTEM=1, which can hand git settings nothing here reads"
+  S = "GIT_CONFIG"
+}
+function plain(w) { return w ~ /^[A-Za-z_][A-Za-z0-9_]*$/ }
+# Does the shell fill in any part of a word, and could it make an option of it? A pattern of
+# extglob, @( +( !(, is filled in as a star is.
+function fills(w) { return w ~ /[$`{}*?\[]|[@+!]\(/ }
+function built(w) { return w ~ /^([$`{*?\[]|[@+!]\()/ }
+# Could a name the shell fills in be the variable, or one that opens GIT_CONFIG: what is written
+# of it opens either?
+function mayname(n,   p) {
+  if (!fills(n)) return 0
+  p = n; sub(/([$`{}*?\[]|[@+!]\().*$/, "", p)
+  return substr(V, 1, length(p)) == p || substr(S, 1, length(p)) == p
+}
+# Does the text of a sum set a name the shell fills in, which could be the variable: one with a
+# subscript or an assignment behind it, or stepped by ++ or --? A filled name only read is none.
+function sum_sets(t,   nm, rest, before, at, len) {
+  before = ""
+  while (match(t, /[A-Za-z0-9_]*(\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[A-Za-z0-9_@*#?!]+)([A-Za-z0-9_]|\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[A-Za-z0-9_@*#?!]+)*/)) {
+    at = RSTART; len = RLENGTH
+    nm = substr(t, at, len); before = before substr(t, 1, at - 1); rest = substr(t, at + len)
+    sub(/^[ \t\n]+/, "", rest)
+    if (mayname(nm) && (rest ~ /^(\[|=([^=]|$)|[-+*\/%&|^]=|<<=|>>=|\+\+|--)/ || before ~ /(\+\+|--)[ \t\n]*$/)) return 1
+    before = before nm; t = substr(t, at + len)
+  }
+  return 0
+}
+# The same of each sum in a command: what stands between (( and its )), or between $[ and its ].
+function sums_set(s,   i, j, n, c, d) {
+  n = length(s)
+  for (i = 1; i < n; i++) {
+    c = substr(s, i, 2)
+    if (c != "((" && c != "$[") continue
+    d = 0
+    for (j = (c == "((" ? i : i + 1); j <= n; j++) {
+      c = substr(s, j, 1)
+      if (c == "(" || c == "[") d++
+      else if (c == ")" || c == "]") { if (--d <= 0) break }
+    }
+    if (sum_sets(substr(s, i + 2, j - i - 2))) return 1
+    i = j
+  }
+  return 0
+}
+function redir(w) { return w ~ /^[0-9]*[<>]/ || w ~ /^&>/ || w ~ /^\{[A-Za-z_][A-Za-z0-9_]*\}[<>]/ }
+# The brackets a word of a declaration opens and closes: a substitution, a sum, a list.
+function span(w,   i, c, p, list) {
+  list = match(w, /^[A-Za-z_][A-Za-z0-9_]*\+?=\(/) ? RLENGTH : 0
+  p = ""
+  for (i = 1; i <= length(w); i++) {
+    c = substr(w, i, 1)
+    if (c == "`") tick = !tick
+    else if (c == "(") { if (depth > 0 || p == "$" || p == "<" || p == ">" || i == list) depth++ }
+    else if (c == ")") { if (depth > 0) depth-- }
+    p = c
+  }
+}
+found == "" {
+  at = $1 + 3; sure = ($2 == 1)
+  # A reading cut crudely keeps its quotes, and the shell reads the words without them.
+  gsub(/["\047\\]/, "")
+  if (index($0, "GIT_ALLOW")) named++
+  if (match(tolower($0), /receive-?pack|upload-?pack|--exec|sshcommand|git_ssh|ext::|git_config_(count|key|value|parameters)/)) found = substr($0, RSTART, RLENGTH) PROGRAM
+  else if (match(tolower($0), SHORT)) {
+    # What was found stands between the characters that mark where a word begins and ends.
+    found = substr($0, RSTART, RLENGTH); sub(/^[^-]+/, "", found); sub(/[^A-Za-z-]+$/, "", found); found = found PROGRAM
+  }
+  else if (match(tolower($0), /insteadof/)) found = substr($0, RSTART, RLENGTH) REWRITE
+  else if (match(tolower($0), INC)) found = substr($0, RSTART, RLENGTH) INCLUDE
+  else {
+    # A word that names GIT_CONFIG is one of the two let through, whole, or the pass is not given.
+    nt = split($0, tk, /[\037 \t\n;()&|`]+/)
+    for (ti = 1; ti <= nt && found == ""; ti++) {
+      if (tolower(tk[ti]) !~ /git_config/ || tk[ti] == "GIT_CONFIG_GLOBAL=/dev/null" || tk[ti] == "GIT_CONFIG_NOSYSTEM=1") continue
+      match(tolower(tk[ti]), /git_config[a-z0-9_]*/); found = substr(tk[ti], RSTART, RLENGTH) SETTINGS
+    }
+  }
+  if (found == "") {
+    all = ""
+    for (k = 3; k <= NF; k++) all = all " " $k
+    if (sums_set(all)) found = "a sum that sets a name the shell fills in" ASIDE
+  }
+  # A command that runs git, or one that names an alias or a pager: the only place a word that is
+  # a command line is one git may start. Elsewhere such a word is text a suite hands to its rows.
+  ofgit = 0
+  for (k = 3; k <= NF; k++) {
+    b = $k; sub(/^.*\//, "", b)
+    if (b == "git" || tolower($k) ~ /alias[.]|pager/) ofgit = 1
+  }
+  for (k = 3; k <= NF && found == ""; k++) {
+    w = $k; b = w; sub(/^.*\//, "", b)
+    if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=\(?([^ ]*\/)?(env|exec)($|[ )])/ || w ~ /\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?[-=+]\(?([^ }]*\/)?(env|exec)($|[ )}])/) found = "a variable set to env or exec" ASIDE
+    # A word that is a command line of its own (the value of a git alias or a pager, written out):
+    # an env in it with an option that empties the environment, behind no more than -u and a name.
+    else if (ofgit && w ~ / / && w ~ /(^|[ =!\/;&|(])env +(-u +[A-Za-z_][A-Za-z0-9_]* +)*(-[A-Za-z]*[iS][A-Za-z]*|-|--ignore-environment)( |$)/) found = "a word that holds an env emptying the environment" ASIDE
+    else if (b == "let") {
+      rest = ""
+      for (j = k + 1; j <= NF; j++) rest = rest " " $j
+      if (sum_sets(rest)) found = "a sum that sets a name the shell fills in" ASIDE
+    } else if (b == "hash") {
+      # After hash -p a command word is whatever program the line names for it, env included.
+      for (j = k + 1; j <= NF && $j ~ /^-/; j++) if ($j ~ /^-[A-Za-z]*p/) { found = "a hash -p" ASIDE; break }
+    } else if (b == "clone") {
+      for (j = k + 1; j <= NF; j++) if ($j ~ /^-[A-Za-z]*u/) { found = "a clone with -u" PROGRAM; break }
+    }
+    else if (b == "env") {
+      seen = 0
+      for (j = k + 1; j <= NF; j++) {
+        v = $j; eq = index(v, "=")
+        if (eq > 1 && v !~ /^-/) {
+          if (mayname(substr(v, 1, eq - 1))) { found = "an env handed a NAME=value whose name the shell fills in" ASIDE; break }
+          seen = 1; continue
+        }
+        if (seen) break
+        if (v == "--") { seen = 1; continue }
+        if (v == "-u" && j < NF && plain($(j + 1))) { j++; continue }
+        if (v ~ /^-/) found = "an env with an option other than -u and a plain name" ASIDE
+        else if (built(v)) found = "an env with a word the shell fills in where its options stand" ASIDE
+        break
+      }
+    } else if (b == "exec") {
+      j = k + 1
+      while (j < NF && $j == "-a") j += 2
+      if (j <= NF && $j ~ /^-/) found = "an exec with an option other than -a" ASIDE
+      else if (j <= NF && !redir($j) && built($j)) found = "an exec with a word the shell fills in behind it" ASIDE
+    } else if (b == "unset") {
+      for (j = k + 1; j <= NF; j++) {
+        v = $j
+        if (redir(v)) break
+        if (mayname(v)) { found = "an unset of a name the shell fills in" ASIDE; break }
+      }
+    } else if (b == "export" || b == "declare" || b == "typeset" || b == "local" || b == "readonly") {
+      minus = 0; ref = 0; depth = 0; tick = 0
+      bare = (k == at && b != "export" && b != "readonly")
+      # lead: no name of the declaration has been read yet, so an option here is its own, and not
+      # one of a command inside a value (grep -n, head -i). own: a -n read so.
+      lead = 1; own = 0
+      for (j = k + 1; j <= NF; j++) {
+        v = $j
+        inside = (sure && (depth > 0 || tick))
+        if (sure) span(v)
+        if (inside) continue
+        if (v ~ /^-/) {
+          if (lead && b != "export" && b != "readonly") {
+            # A name declared an integer has every value set to it later worked out as a sum.
+            if (v ~ /^-[A-Za-z]*i/) { found = "a " b " -i, under which a value set later is worked out as a sum" ASIDE; break }
+            if (v ~ /^-[A-Za-z]*n/) own = 1
+          }
+          if (v ~ /n/) { if (b == "export") minus = 1; else ref = 1 }
+          continue
+        }
+        if (v ~ /^\+/) { if (v ~ /x/) minus = 1; continue }
+        if (redir(v)) break
+        lead = 0
+        name = v; sub(/\+?=.*$/, "", name)
+        if (mayname(name) && (index(v, "=") || minus || bare)) { found = (b == "export" ? "an " : "a ") b " of a name the shell fills in" ASIDE; break }
+        if (ref && v ~ /=.*[$`]/) { found = "a " b " -n to a name the shell fills in" ASIDE; break }
+        # A reference given no name can be pointed at any name by a later line.
+        if (own && !index(v, "=")) { found = "a " b " -n with no name to point at" ASIDE; break }
+      }
+    } else if ((b == "read" || b == "mapfile" || b == "readarray") && k == at) {
+      for (j = k + 1; j <= NF; j++) {
+        v = $j
+        if (redir(v)) break
+        if (v ~ /^-/) { if (b == "read" ? v ~ /[dinNptu]$/ : v ~ /[dnOsuCc]$/) j++; continue }
+        if (mayname(v)) { found = "a " b " into a name the shell fills in" ASIDE; break }
+      }
+    } else if (b == "getopts" && k == at) {
+      if (k + 2 <= NF && mayname($(k + 2))) found = "a getopts into a name the shell fills in" ASIDE
+    } else if (b == "printf") {
+      if (k + 1 < NF && $(k + 1) == "-v" && mayname($(k + 2))) found = "a printf -v into a name the shell fills in" ASIDE
+      else if (k < NF && $(k + 1) ~ /^-v./ && mayname(substr($(k + 1), 3))) found = "a printf -v into a name the shell fills in" ASIDE
+    } else if (b == "trap") {
+      if (k < NF && $(k + 1) ~ /(^|[^A-Za-z0-9_])(unset|env|exec|export|declare|typeset)([^A-Za-z0-9_]|$)/) found = "a trap that holds an unset, env, exec, export, declare or typeset" ASIDE
+    }
+  }
+}
+END {
+  if (found == "" && named > 1) found = "a second command that names GIT_ALLOW once its quotes are read" ASIDE
+  print (found == "" ? "ok" : found)
+}'
+
+# The records of the reading just made, as MT__SUITE_ASIDE_AWK reads them.
+mt__suite_records() {
+  local i end sure
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    case "${PS__R_TEXT[$i]}" in *\'*|*\"*|*\\*|*'${'*|*'#'*) sure=0 ;; *) sure=1 ;; esac
+    printf '%s\037%s\037%s\036' "${PS__R_AT[$i]}" "$sure" "${PS__R_WORDS[$i]}"
+    i=$((i + 1))
+  done
+}
+
+# Do a suite's commands hold nothing of the list in A SUITE'S OWN RUN, anywhere in them? 1 with
+# what was found and why in MT__PUSH_SUITE_HOLDS, and 1 where nothing could read the commands or
+# scan them. A reading cut crudely is scanned all the same.
+mt__suite_keeps_line() {  # $1 = the suite's text
+  local rc out records
+  MT__PUSH_SUITE_HOLDS="commands nothing here could read"
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || return 1
+  set --
+  # The here string ends the records with a newline, which the program reads as a record of no
+  # words.
+  records="$(mt__suite_records)"
+  out="$(LC_ALL=C awk -v SHORT="$MT__SUITE_SHORT_RE" -v INC="$MT__SUITE_INCLUDE_RE" -v INCLUDE="$MT__SUITE_INCLUDE_WHY" "$MT__SUITE_ASIDE_AWK" <<< "$records" 2>/dev/null)"
+  case "$out" in
+    ok) MT__PUSH_SUITE_HOLDS=""; return 0 ;;
+    '') return 1 ;;
+  esac
+  MT__PUSH_SUITE_HOLDS="$out"
+  return 1
+}
+
+# Is a command a plain run of one script file: `bash` and the file's path, or the path by itself,
+# with no option to bash, no name set in front of it, nothing that runs it (env, exec, a function),
+# and beside it only commands of the harmless set and the readers (mt__push_harmless)? The path by
+# itself is one only where the file's first line is `#!/usr/bin/env bash` or `#!/bin/bash`, whole:
+# that line says what runs the file, and with what set. A file sourced, run by sh, run inside a
+# `bash -c`, or run by another script is none, and neither is a run nothing could read.
+mt__suite_run_plain() {  # $1 = the command, $2 = the script file, by its whole path
+  local rc i end j=0 n ran=0 file="$2" w0 w1 p
+  local -a texts=() wraps=() assigns=() ats=() words=() dirs=()
+  ps__read "$1"; rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  set --
+  # Copied out before any command is asked about: a predicate reads its own command, and a reading
+  # can drop the ones it holds.
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    texts[$j]="${PS__R_TEXT[$i]}"; wraps[$j]="${PS__R_WRAP[$i]}"; assigns[$j]="${PS__R_ASSIGNS[$i]}"
+    ats[$j]="${PS__R_AT[$i]}"; words[$j]="${PS__R_WORDS[$i]}"; dirs[$j]="${PS__R_DIR[$i]}"
+    i=$((i + 1)); j=$((j + 1))
+  done
+  n=$j; j=0
+  while [ "$j" -lt "$n" ]; do
+    case "${wraps[$j]}" in
+      '') mt__push_harmless "${texts[$j]}" beside || return 1 ;;
+      bash$'\x1d'*|direct$'\x1d'*)
+        ran=$((ran + 1))
+        [ "$ran" -eq 1 ] || return 1
+        [ -z "${assigns[$j]}" ] || return 1
+        [ "${ats[$j]}" = 0 ] || return 1
+        w0="${words[$j]%%$'\x1f'*}"; w1="$w0"
+        case "${wraps[$j]}" in
+          bash*)
+            [ "$w0" = bash ] || return 1
+            case "${words[$j]}" in *$'\x1f'*) w1="${words[$j]#*$'\x1f'}"; w1="${w1%%$'\x1f'*}" ;; *) return 1 ;; esac ;;
+          *)
+            mt__suite_first_line "$file" || return 1 ;;
+        esac
+        case "$w1" in ''|-*) return 1 ;; esac
+        p="$w1"
+        case "$p" in
+          /*) ;;
+          *) case "${dirs[$j]}" in
+               '') p="$MT_SESSION_DIR/$p" ;;
+               /*) p="${dirs[$j]}/$p" ;;
+               *) p="$MT_SESSION_DIR/${dirs[$j]}/$p" ;;
+             esac ;;
+        esac
+        [ "$p" -ef "$file" ] || return 1 ;;
+      *) return 1 ;;
+    esac
+    j=$((j + 1))
+  done
+  [ "$ran" -eq 1 ]
+}
+
+# Do a command's own words leave the suite's variable in force for it: no `env` that empties the
+# environment, and no protocol setting named?
+mt__push_keeps_env() {  # $1 = a command
+  local re='(^|[^A-Za-z0-9_])env[[:space:]]+([^;&|]*[[:space:]])?(-[A-Za-z]*i[A-Za-z]*|--ignore-environment|-)([[:space:]]|$)'
+  case "$1" in *protocol.*|*GIT_ALLOW_PROTOCOL*) return 1 ;; esac
+  [[ "$1" =~ $re ]] && return 1
+  return 0
+}
+
+# Is a folder, as a command writes it, one that begins with a variable of the script's own, with
+# nothing in it the shell runs? A variable beneath a folder written out stands in that folder.
+# HOME, PWD and OLDPWD are the shell's, and name folders that were there before the script ran;
+# BASH_SOURCE and $0 name the folder the script itself stands in.
+mt__push_folder_var() {  # $1 = a folder as written, its quotes removed
+  local re='\$\{?(HOME|PWD|OLDPWD|BASH_SOURCE|0)([^A-Za-z0-9_]|$)'
+  case "$1" in
+    *'$('*|*'`'*|*'<('*|*'>('*) return 1 ;;
+    '$'[A-Za-z_{0-9]*) ;;
+    *) return 1 ;;
+  esac
+  [[ "$1" =~ $re ]] && return 1
+  return 0
+}
+
+# Does every push of a script stand in a folder a variable names (mt__push_folder_var): its own
+# git -C, or with none the cd in force for it, or a git -C written out as a folder beneath such a
+# cd? 1 where one does not, where the script holds no push, and where nothing could read it.
+mt__push_all_fixture() {  # $1 = the script's text
+  local recs rec dir one n=0
+  recs="$(ps__action_records "$1" ps_is_git_push)" || return 1
+  while IFS= read -r -d $'\x1e' rec; do
+    dir="${rec%%$'\x1f'*}"; one="${rec#*$'\x1f'}"
+    mt__push_keeps_env "$one" || return 1
+    ps__git_c "$one"
+    if [ -z "$PS__GIT_C" ]; then
+      mt__push_folder_var "$dir" || return 1
+    elif ! mt__push_folder_var "$PS__GIT_C"; then
+      # Beneath the cd only as a folder written out, with no step up: anything the shell fills in
+      # (the home folder, a substitution, the script's own place, a brace) names a folder elsewhere.
+      case "$PS__GIT_C" in /*|..|../*|*/..|*/../*|*[!A-Za-z0-9._/-]*) return 1 ;; esac
+      mt__push_folder_var "$dir" || return 1
+    fi
+    n=$((n + 1))
+  done <<< "$recs"
+  [ "$n" -gt 0 ]
+}
+
+# Is a word all arguments of the function it stands in, written in braces ("${@:2}", ${1}), with
+# no other brace and nothing the shell runs?
+mt__push_own_words() {  # $1 = a word, its quotes removed
+  local w="$1" re='\$\{[@*0-9][^{}$`]*\}'
+  case "$w" in *'$('*|*'`'*) return 1 ;; esac
+  [ -n "$w" ] || return 1
+  while [[ "$w" =~ $re ]]; do w="${w/"${BASH_REMATCH[0]}"/}"; done
+  [ -z "$w" ]
 }
 
 # The script route with nothing to cut the command or a script into commands: the crude cut at every
@@ -2802,6 +3493,8 @@ MTCRUDE
       # Its pushes are read in the session's folder: this cut follows no cd in front of the script.
       case "$text" in *push*)
         mt__push_script_beside "$1" 1
+        # No reading says how the script is run, so no suite has its pass here (mt__push_in_suite).
+        MT__PUSH_SUITE_RUN=""
         if mt__script_pushes "$file" "" "$text"; then MT__PUSH_BESIDE=""; return 0; fi
         MT__PUSH_BESIDE="" ;;
       esac
@@ -3385,10 +4078,13 @@ mt__push_set() {  # $1 = the push as written
 }
 
 # Does the command hold a push no reading finds as one: inside a trap, whose text the shell runs
-# later, or behind a subcommand of git written with a brace? What was found into MT__PUSH_FRONT.
+# later, or behind a subcommand of git written with a brace? What was found into MT__PUSH_FRONT,
+# and into MT__PUSH_HIDDEN_SAYS, where the brace is one a suite's pass covers and the file is a
+# suite without the pass, the sentence that says what it lacks (mt__push_suite_says).
+MT__PUSH_HIDDEN_SAYS=""
 mt__push_hidden() {  # $1 = command
   local rc i end seg re='(^|[[:space:];&|(])trap[[:space:]]'
-  MT__PUSH_FRONT=""
+  MT__PUSH_FRONT=""; MT__PUSH_HIDDEN_SAYS=""
   case "$1" in *trap*push*|*git*'{'*) ;; *) return 1 ;; esac
   ps__read "$1"; rc=$?
   if [ "$rc" -ne 1 ]; then
@@ -3399,7 +4095,18 @@ mt__push_hidden() {  # $1 = command
       esac
       case "${PS__R_TOOL[$i]}" in
         git$'\x1d'*'{'*$'\x1d'*$'\x1d'*) seg="${PS__R_TOOL[$i]#git$'\x1d'}"
-          case "${seg%%$'\x1d'*}" in *'{'*) MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs" ;; esac ;;
+          case "${seg%%$'\x1d'*}" in
+            *'{'*)
+              # In a suite, a subcommand that is the arguments of the function it stands in is
+              # not a pair of braces the shell expands (mt__push_own_words).
+              if mt__push_own_words "${seg%%$'\x1d'*}" && ! ps__may_build "${PS__R_TEXT[$i]}" && mt__push_keeps_env "${PS__R_TEXT[$i]}"; then
+                if mt__push_in_suite; then :
+                else
+                  ! mt__push_suite_says || MT__PUSH_HIDDEN_SAYS=" $MT__SUITE_SAYS"
+                  MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"
+                fi
+              else MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; fi ;;
+          esac ;;
       esac
       [ -z "$MT__PUSH_FRONT" ] || return 0
       i=$((i + 1))
@@ -3570,13 +4277,13 @@ mt__push_as_git() {  # $1 = a command, the names it sets already filled in
 }
 
 mt__push_route_read() {  # $1 = command
-  local dir rd rc i end seg loop_input short front="" kind=""
+  local dir rd rc i end seg loop_input short says front="" kind=""
   # The command is held by name from here and no longer as an argument: bash 3.2 copies a
   # function's arguments for every function it calls, and the walk below calls several for each
   # command of a long script. mt__push_fronted reads it by this name.
   local MT__PUSH_WHOLE="$1"; set --
   if mt__push_hidden "$MT__PUSH_WHOLE"; then
-    mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>."
+    mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>.$MT__PUSH_HIDDEN_SAYS"
     return 0
   fi
   ps_is_git_push "$MT__PUSH_WHOLE" || return 1
@@ -3596,8 +4303,14 @@ mt__push_route_read() {  # $1 = command
   if [ "$rd" -eq 2 ]; then
     if [ "$MT__PUSH_SCRIPT" = 0 ]; then
       mt__route_push_unplaced
+    elif mt__push_in_suite && mt__push_all_fixture "$MT__PUSH_WHOLE"; then
+      # A suite whose every push stands in a folder its own variable names: none is judged.
+      return 1
     else
-      mt__route_push_unread "" "a folder that cannot be read before the script runs (a push of it stands behind a cd or a git -C to a folder that is a variable or a substitution, is not there yet, or is no repository, or it pushes in more than one repository), so no push of the script can be placed" "Run each push the script makes as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command."
+      # A suite that lacks one thing for its pass is told what (mt__push_suite_says).
+      says=""
+      if mt__push_suite_says && mt__push_all_fixture "$MT__PUSH_WHOLE"; then says=" $MT__SUITE_SAYS"; fi
+      mt__route_push_unread "" "a folder that cannot be read before the script runs (a push of it stands behind a cd or a git -C to a folder that is a variable or a substitution, is not there yet, or is no repository, or it pushes in more than one repository), so no push of the script can be placed" "Run each push the script makes as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command.$says"
     fi
     return 0
   fi
@@ -3848,7 +4561,13 @@ LOOP_INPUT
 # a merge behind `cd "$X"` would be judged as the pull request of a folder it does
 # not run in. Every gate refuses such a merge (mt_api_merge_untold). Only a merge that
 # names its repository itself is still answered, with the session's checkout: its
-# pull request is read by that name, wherever the merge runs.
+# pull request is read by that name, wherever the merge runs. A merge of a command
+# that changes folder some way the reading of a cd does not follow (pushd, `command
+# cd`, env -C, a function: mt__moves, claude-config#5300) is placed nowhere the same
+# way. One of those that names its repository is answered with the folder the cd in
+# force for it names, the session's checkout when there is none or it cannot be read
+# (MT_PLACE_NAMED_DIR): the form places no merge, so a named one is read from the
+# folder it would be read from without the form.
 #
 # This answers WHERE the merge runs. WHICH repository it is about can still be
 # named with --repo, which gh honours first: that is mt_repo_flag's question.
@@ -3864,11 +4583,17 @@ mt_repo_dir() {  # $1 = command, $2 = session cwd
   # (claude-config#1017), placed as every merge of the command is (mt__place).
   ps__read "$command" || :
   rec="$(ps__action_record "$command" mt_runs_merge)" || rec=""
-  if [ -z "$rec" ]; then mt_checkout_dir "$d"; return 0; fi
-  mt__place "$rec" "$d"
+  if [ -z "$rec" ]; then
+    # With nothing to read the command there is no record, and a merge beside a form found by its
+    # words is placed nowhere, as a record's would be.
+    if mt__crude_unplaced "$command"; then return 2; fi
+    mt_checkout_dir "$d"; return 0
+  fi
+  mt__place "$rec" "$d" "$command"
   if [ -z "$MT_PLACE_UNREAD" ]; then printf '%s' "$MT_PLACE_DIR"; return 0; fi
   if [ "$MT_PLACE_UNREAD" = cd ] && [ -n "$(mt_repo_flag "${rec#*$'\x1f'}" </dev/null)" ]; then
-    mt_checkout_dir "$d"; return 0
+    if [ -n "$MT_PLACE_NAMED_DIR" ]; then printf '%s' "$MT_PLACE_NAMED_DIR"; else mt_checkout_dir "$d"; fi
+    return 0
   fi
   return 2
 }
@@ -3944,13 +4669,22 @@ mt__typed_cd() {  # $1 = command, $2 = one record of it
 #         ps__record_dir, as a push's folder is read for the push route, and asked first because
 #         git -C places a push whatever cd is in force.
 #   cd    any other merge behind a cd that names no directory. gh has no option that names a
-#         folder, so the cd in force is all there is to read.
+#         folder, so the cd in force is all there is to read. And any other merge of a command
+#         that changes folder some way the reading of a cd does not follow (mt__moves,
+#         claude-config#5300): MT_PLACE_FORM then names the form, and is empty for a cd, and
+#         MT_PLACE_MAY is 1 where the form only can change folder (a sourced file, a command
+#         named by a variable), so that nothing says a change was meant.
 # Kept as one function so the folder a merge is judged in, the count of a command's merges and the
 # refusal of an unplaced one cannot disagree.
-mt__place() {  # $1 = one record, $2 = session cwd (a directory)
+#
+# The command is needed: a folder change is looked for in it, not in the record. A merge asked
+# about with no command is placed nowhere, with MT_PLACE_FORM the words of MT_PLACE_NO_COMMAND,
+# since a merge nothing looked beside is not a merge beside no folder change.
+MT_PLACE_NO_COMMAND='a merge whose command was not handed to the check'
+mt__place() {  # $1 = one record, $2 = session cwd (a directory), $3 = the command the record is of
   local rec="$1" d="$2" text rc
   text="${rec#*$'\x1f'}"
-  MT_PLACE_DIR=""; MT_PLACE_UNREAD=""
+  MT_PLACE_DIR=""; MT_PLACE_UNREAD=""; MT_PLACE_FORM=""; MT_PLACE_MAY=""; MT_PLACE_NAMED_DIR=""
   case "$text" in
     *push*)
       # A program still in a variable in front of the word push is taken for git, as the push
@@ -3966,8 +4700,237 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory)
         return 0
       fi ;;
   esac
+  if [ -z "${3:-}" ]; then
+    MT_PLACE_FORM="$MT_PLACE_NO_COMMAND"
+    MT_PLACE_NAMED_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || MT_PLACE_NAMED_DIR=""
+    MT_PLACE_UNREAD=cd
+    return 0
+  fi
+  mt__moves "$3"
+  if [ -n "$MT_MOVE_SHELL" ]; then MT_PLACE_FORM="$MT_MOVE_SHELL"; MT_PLACE_MAY="$MT_MOVE_SHELL_MAY"
+  elif [ -n "$MT_MOVE_NAMED" ] && [ "$MT_MOVE_NAMED" != $'\x1e'"$rec"$'\x1e' ]; then MT_PLACE_FORM="$MT_MOVE_NAMED_FORM"; MT_PLACE_MAY=1
+  else
+    case "$MT_MOVE_OWN" in
+      *$'\x1e'"$rec"$'\x1f'*)
+        MT_PLACE_FORM="${MT_MOVE_OWN#*$'\x1e'"$rec"$'\x1f'}"; MT_PLACE_FORM="${MT_PLACE_FORM%%$'\x1e'*}" ;;
+    esac
+  fi
+  if [ -n "$MT_PLACE_FORM" ]; then
+    # Where the cd in force would have placed it, kept for a merge that names its repository: a
+    # gate reads that pull request by its name, and reads the files beside it from the folder
+    # it always did, so a form sends no named merge to another checkout.
+    MT_PLACE_NAMED_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || MT_PLACE_NAMED_DIR=""
+    MT_PLACE_UNREAD=cd
+    return 0
+  fi
   MT_PLACE_DIR="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")" || { MT_PLACE_DIR=""; MT_PLACE_UNREAD=cd; }
   return 0
+}
+
+# The folder changes of a command that the reading of a cd does not follow (claude-config#5300),
+# from what the reader names for each of its commands (PS__R_MOVE, lib/shell-words.py
+# folder_moves). The reading follows a cd the shell itself runs and nothing else, so the cd in
+# force says nothing of where a command that changes folder any other way runs its merge: placed
+# by it, such a merge is judged as the pull request of a folder it may not run in.
+#   MT_MOVE_SHELL  the first form found that may move a shell of the command: pushd, popd, chdir,
+#                  a cd the reading does not follow (`command cd`), an eval holding a cd. With
+#                  none, the first step that runs a text no reading holds and so can change
+#                  folder (a sourced file, an alias the command defines, a trap, an eval of a
+#                  variable), as the command writes it, and MT_MOVE_SHELL_MAY is then 1: nothing
+#                  says a change of folder was meant, so the refusal offers no cd. With
+#                  none, a function the command defines beside any change of folder at all, a
+#                  plain cd included: a function's commands run in the folder each call is made
+#                  from, which no reading here follows. One of these ANYWHERE in the command
+#                  places none of its merges. Where the form stands is not read, because a loop
+#                  or a function runs a later line before an earlier one, and neither is whether
+#                  a later cd undoes it: a merge refused for a form that could not have reached
+#                  it is told how to be written, and one placed wrongly lands unjudged.
+#   MT_MOVE_OWN    each command a runner starts in another folder (`env -C`, `sudo -D`), as its
+#                  record, 0x1f and the runner with its option, 0x1e before and after each. It
+#                  moves that one command and no other.
+#   MT_MOVE_NAMED  each command whose own name is a variable or a substitution, as its record,
+#                  0x1e before and after each, a record once, and MT_MOVE_NAMED_FORM, what the
+#                  first is called. One may move the shell as a form above does, for every merge
+#                  of the command but itself: the merge asked about can be that very command
+#                  (`$GH pr merge 7`), which is no change of folder in front of itself.
+# Kept for the command it was read from, so the questions asked of one command walk its reading
+# once. To be called where the command's reading is held or can be made: it reads the command.
+#
+# With nothing to read the command (no python3, no reader's file, a reader that failed), the forms
+# are found by their words (mt__moves_crude) and MT_MOVE_CRUDE is 1: there are no records then, so
+# MT_MOVE_OWN and MT_MOVE_NAMED stay empty and mt__crude_unplaced answers in mt__place's stead.
+MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_SHELL_MAY=""; MT_MOVE_OWN=""; MT_MOVE_NAMED=""; MT_MOVE_NAMED_FORM=""; MT_MOVE_CRUDE=""
+mt__moves() {  # $1 = command
+  local key="$PATH"$'\x1f'"${PS_SHELL_WORDS-}"$'\x1f'"$1" cmd="$1" rc i end marks mark shell="" fn="" changes=0 own may=""
+  [ "$key" != "$MT_MOVE_KEY" ] || return 0
+  MT_MOVE_KEY=""; MT_MOVE_SHELL=""; MT_MOVE_SHELL_MAY=""; MT_MOVE_OWN=""; MT_MOVE_NAMED=""; MT_MOVE_NAMED_FORM=""; MT_MOVE_CRUDE=""
+  [ -n "$cmd" ] || return 0
+  set --
+  ps__read "$cmd"; rc=$?
+  if [ "$rc" -eq 1 ]; then mt__moves_crude "$cmd"; MT_MOVE_CRUDE=1; MT_MOVE_KEY="$key"; return 0; fi
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    case "${PS__R_CMD[$i]}" in cd|cd[[:space:]]*) changes=1 ;; esac
+    marks="${PS__R_MOVE[$i]-}"
+    while [ -n "$marks" ]; do
+      mark="${marks%%$'\x1d'*}"
+      case "$marks" in *$'\x1d'*) marks="${marks#*$'\x1d'}" ;; *) marks="" ;; esac
+      case "$mark" in
+        S:*) changes=1; [ -n "$shell" ] || shell="${mark#S:}" ;;
+        M:*) changes=1; [ -n "$may" ] || may="${mark#M:}" ;;
+        F:*) [ -n "$fn" ] || fn="${mark#F:}" ;;
+        V:*)
+          own=$'\x1e'"${PS__R_DIR[$i]}"$'\x1f'"${PS__R_TEXT[$i]}"$'\x1e'
+          case "$MT_MOVE_NAMED" in
+            *"$own"*) ;;
+            *) MT_MOVE_NAMED="$MT_MOVE_NAMED$own"; [ -n "$MT_MOVE_NAMED_FORM" ] || MT_MOVE_NAMED_FORM="${mark#V:}" ;;
+          esac ;;
+        R:*)
+          # A runner that starts a shell or an eval elsewhere moves every command of the string
+          # it hands over, and those are records of their own that carry no mark: it is read as
+          # a form that moves a shell, since which records are that string's is not kept.
+          if [ -n "${PS__R_WRAP[$i]-}" ]; then changes=1; [ -n "$shell" ] || shell="${mark#R:}"
+          else MT_MOVE_OWN="$MT_MOVE_OWN"$'\x1e'"${PS__R_DIR[$i]}"$'\x1f'"${PS__R_TEXT[$i]}"$'\x1f'"${mark#R:}"$'\x1e'; fi ;;
+      esac
+    done
+    i=$((i + 1))
+  done
+  if [ -n "$shell" ]; then MT_MOVE_SHELL="$shell"
+  elif [ -n "$may" ]; then MT_MOVE_SHELL="$may"; MT_MOVE_SHELL_MAY=1
+  elif [ -n "$fn" ] && [ "$changes" = 1 ]; then MT_MOVE_SHELL="the shell function $fn, in a command that changes folder"; fi
+  MT_MOVE_KEY="$key"
+}
+
+# The forms of mt__moves for a command nothing could read, found by their words in each piece of
+# the crude cut (ps__crude_cut): MT_MOVE_SHELL and MT_MOVE_SHELL_MAY, as mt__moves sets them. It
+# fails closed. A form's word counts anywhere in a piece, inside a quoted string too, and so does
+# a cd behind any other word of its piece, so this names every form the reading names that it can
+# see and more besides: `echo pushd` and `sudo cd` are named here and not there. A command named
+# by a variable is looked for at the front of each piece, past the assignments in front of it, and
+# again at the front of what stands behind each `$(`, backquote, `&` and `)` of a piece, where a
+# substitution, a job left running or a case's arm runs it. An assignment whose value opens a
+# quote it does not close cannot be read to its end here, and neither can what command, builtin,
+# exec or coproc is handed, so any later word of such a piece that opens on a variable is taken
+# for the command. One is named unless its piece holds the words pr and merge: such a merge is
+# refused as a merge through a variable before this is asked.
+mt__moves_crude() {  # $1 = command
+  local seg word plain w n runner said named loose quotes cut inner nl=$'\n' dq='"' sq="'"
+  local shell="" may="" fn="" changes=0
+  local -a words=() raw=()
+  cut="$(ps__crude_cut "$1")"
+  inner=${cut//\$\(/$nl}; inner=${inner//\`/$nl}; inner=${inner//&/$nl}; inner=${inner//)/$nl}
+  [ "$inner" = "$cut" ] || cut="$cut$nl$inner"
+  while IFS= read -r seg; do
+    # Past blanks, what opens a group, the words that only open or continue a compound command,
+    # a function's header, and the assignments in front of a command.
+    loose=""
+    while :; do
+      seg="${seg#"${seg%%[![:space:]]*}"}"
+      word="${seg%%[[:space:]]*}"
+      case "$word" in
+        '('*|'{'*|'!'*) seg="${seg#?}" ;;
+        if|then|else|elif|do|while|until|time) seg="${seg#"$word"}" ;;
+        function) fn=1; seg="${seg#function}"; seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg#"${seg%%[[:space:]]*}"}" ;;
+        [A-Za-z_]*'()'*) fn=1; seg="${seg#*'()'}" ;;
+        [A-Za-z_]*=*)
+          [[ "$word" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break
+          quotes="${word//[^$dq$sq]/}"
+          [ $(( ${#quotes} % 2 )) -eq 0 ] || loose=1
+          seg="${seg#"$word"}" ;;
+        *) break ;;
+      esac
+    done
+    [ -n "$seg" ] || continue
+    said="${seg:0:60}"; said="${said%"${said##*[![:space:]]}"}"
+    plain="$(printf '%s' "$seg" | tr -d '\\' | tr -c 'A-Za-z0-9_./$-' ' ')"
+    read -r -a words <<< "$plain"
+    [ "${#words[@]}" -gt 0 ] || continue
+    runner=""; n=0
+    for w in "${words[@]}"; do
+      n=$((n + 1))
+      case "$w" in
+        cd)
+          changes=1
+          if [ "$n" -gt 1 ] || [ "$word" != cd ]; then [ -n "$shell" ] || shell="a cd written a way no gate reads"; fi ;;
+        pushd|popd|chdir) changes=1; [ -n "$shell" ] || shell="$w" ;;
+        -execdir|-okdir) changes=1; [ -n "$shell" ] || shell="find -execdir" ;;
+        env|sudo) runner="$w" ;;
+        --chdir) [ -z "$runner" ] || { changes=1; [ -n "$shell" ] || shell="$runner --chdir"; } ;;
+        --*) ;;
+        -*C*) [ "$runner" != env ] || { changes=1; [ -n "$shell" ] || shell="env -C"; } ;;
+        -*D*) [ "$runner" != sudo ] || { changes=1; [ -n "$shell" ] || shell="sudo -D"; } ;;
+        eval) changes=1; [ -n "$may" ] || may="$said, an eval, which can change folder" ;;
+        source|.) changes=1; [ -n "$may" ] || may="$said, a sourced file, which can change folder" ;;
+        alias) changes=1; [ -n "$may" ] || may="$said, an alias defined here, which can change folder" ;;
+        trap) changes=1; [ -n "$may" ] || may="$said, a trap, which can change folder" ;;
+      esac
+    done
+    named=""
+    case "$word" in
+      */*) ;;
+      '$'*|'"$'*|'`'*|'"`'*) named="$word" ;;
+      command|builtin|exec|coproc) loose=1 ;;
+    esac
+    if [ -z "$named" ] && [ -n "$loose" ]; then
+      read -r -a raw <<< "$seg"
+      for w in ${raw[@]+"${raw[@]}"}; do
+        case "$w" in */*) ;; '$'*|'"$'*) named="$w"; break ;; esac
+      done
+    fi
+    if [ -n "$named" ]; then
+      case " $plain " in
+        *" pr merge "*|*" pr "*" merge "*) ;;
+        *) changes=1; [ -n "$may" ] || may="$named, a command named by a variable, which can change folder" ;;
+      esac
+    fi
+  done <<EOF
+$cut
+EOF
+  case "$1" in *'()'*|*'( )'*) fn=1 ;; esac
+  if [ -n "$shell" ]; then MT_MOVE_SHELL="$shell"
+  elif [ -n "$may" ]; then MT_MOVE_SHELL="$may"; MT_MOVE_SHELL_MAY=1
+  elif [ -n "$fn" ] && [ "$changes" = 1 ]; then MT_MOVE_SHELL="a shell function, in a command that changes folder"; fi
+}
+
+# Whether a command nothing could read merges beside a form mt__moves_crude finds, in a merge that
+# names no repository: 0 with MT_PLACE_FORM and MT_PLACE_MAY set, as mt__place sets them for a
+# merge it places nowhere, and 1 otherwise, a command that was read among them. With no reading
+# there are no records to place, so the merges are the pieces of the crude cut that read as one,
+# or the command whole where no piece does.
+mt__crude_unplaced() {  # $1 = command
+  local seg form may any=0
+  mt__moves "$1"
+  [ -n "$MT_MOVE_CRUDE" ] && [ -n "$MT_MOVE_SHELL" ] || return 1
+  form="$MT_MOVE_SHELL"; may="$MT_MOVE_SHELL_MAY"
+  while IFS= read -r seg; do
+    mt_runs_merge "$seg" </dev/null || continue
+    any=1
+    [ -z "$(mt_repo_flag "$seg" </dev/null)" ] || continue
+    MT_PLACE_FORM="$form"; MT_PLACE_MAY="$may"
+    return 0
+  done <<EOF
+$(ps__crude_cut "$1")
+EOF
+  [ "$any" = 0 ] && mt_runs_merge "$1" </dev/null && [ -z "$(mt_repo_flag "$1" </dev/null)" ] || return 1
+  MT_PLACE_FORM="$form"; MT_PLACE_MAY="$may"
+  return 0
+}
+
+# The sentence for a merge placed nowhere beside the form MT_PLACE_FORM names, printed. A step
+# that only can change folder (MT_PLACE_MAY) is no sign that a change was meant, so its ways on
+# are to name the repository or to run the step apart, never to write a cd. A merge placed
+# nowhere because no command was handed over (MT_PLACE_NO_COMMAND) is a fault of the caller, and
+# is said as one: no folder change was found, and no way of writing the command mends it.
+mt__form_why() {
+  if [ "$MT_PLACE_FORM" = "$MT_PLACE_NO_COMMAND" ]; then
+    printf 'this merge could not be checked for a change of folder, because the check was not handed the command the merge stands in, so which folder it runs in, and so which repository and which pull request it merges, cannot be read here. That is a fault in the merge gates and not in the command, so say so to Dan. A merge that names its repository is read by that name: gh pr merge <number> --repo <owner>/<name>.'
+    return 0
+  fi
+  if [ -n "$MT_PLACE_MAY" ]; then
+    printf 'this command merges beside a folder change no gate follows (%s), and the merge names no repository, so which folder the merge runs in, and so which repository and which pull request it merges, cannot be read here. The gates follow a plain cd and nothing else that changes folder, wherever in the command it stands. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Name the repository in the merge itself, which works whatever that step does: gh pr merge <number> --repo <owner>/<name>. Or run that step in a command of its own before the one that merges, where the merge needs nothing the step sets.' "$(mt__said_cd "$MT_PLACE_FORM")"
+    return 0
+  fi
+  printf 'this command merges beside a folder change no gate follows (%s), and the merge names no repository, so which folder the merge runs in, and so which repository and which pull request it merges, cannot be read here. The gates follow a plain cd and nothing else that changes folder, wherever in the command it stands. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Change folder with cd <path> && gh pr merge <number> in a command that holds no other change of folder, or name the repository in the merge itself: gh pr merge <number> --repo <owner>/<name>.' "$(mt__said_cd "$MT_PLACE_FORM")"
 }
 
 # The sentence for the first merge of the command that nothing can place and that names no
@@ -3983,19 +4946,26 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
   [ -n "$d" ] && [ -d "$d" ] || d=$PWD
   set --
   ps__read "$cmd"; rc=$?
-  [ "$rc" -ne 1 ] || return 1
-  # Only a command with a cd in force for one of its commands, or with a push, can hold one, and
-  # that is read from the reading already held, before any merge is asked about.
+  if [ "$rc" -eq 1 ]; then
+    # Nothing could read the command, so there is no record to place: a form found by its words
+    # refuses the merge all the same (mt__crude_unplaced).
+    mt__crude_unplaced "$cmd" || return 1
+    mt__form_why
+    return 0
+  fi
+  # Only a command with a cd in force for one of its commands, with a folder change the reading
+  # does not follow, or with a push, can hold one, and that is read from the reading already held,
+  # before any merge is asked about.
   i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
   while [ "$i" -lt "$end" ]; do
-    if [ -n "${PS__R_DIR[$i]}" ]; then any=1; break; fi
+    if [ -n "${PS__R_DIR[$i]}" ] || [ -n "${PS__R_MOVE[$i]-}" ]; then any=1; break; fi
     case "${PS__R_TEXT[$i]}" in *push*) any=1; break ;; esac
     i=$((i + 1))
   done
   [ "$any" = 1 ] || return 1
   recs="$(ps__action_records "$cmd" mt_runs_merge)" || return 1
   while IFS= read -r -d $'\x1e' rec; do
-    mt__place "$rec" "$d"
+    mt__place "$rec" "$d" "$cmd"
     case "$MT_PLACE_UNREAD" in
       push)
         mt__route_push_unplaced
@@ -4003,6 +4973,7 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
         return 0 ;;
       cd)
         [ -z "$(mt_repo_flag "${rec#*$'\x1f'}" </dev/null)" ] || continue
+        if [ -n "$MT_PLACE_FORM" ]; then mt__form_why; return 0; fi
         printf 'this command merges behind a cd that cannot be read before the command runs (cd %s: a folder that is a variable or a substitution, or is not there yet), and the merge names no repository, so which repository it merges in, and so which pull request, cannot be read here. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Write the folder out, as cd <path> && gh pr merge <number>, or name the repository in the merge itself: gh pr merge <number> --repo <owner>/<name>.' "$(mt__typed_cd "$cmd" "$rec")"
         return 0 ;;
     esac
@@ -4086,12 +5057,15 @@ MTEOF
 # command with several would be refused as merging several pull requests. Counted as one they are
 # refused as what they are, by mt_api_merge_untold, which asks mt__unplaced_why of the same
 # reading. Any other merge behind a cd that cannot be read is a target of its own, named by the cd
-# as written, unless it names its repository, which places it in the session's checkout.
+# as written, unless it names its repository, which places it in the session's checkout. A merge
+# beside a folder change no gate follows (claude-config#5300) is a target of its own the same way,
+# named by the form, unless it names its repository, which places it in the folder the cd in force
+# for it names, and in the session's checkout when there is none or it cannot be read.
 #
 # A command typed with a pair of braces and the command the shells make of it are one merge, listed
 # twice, and it is counted once, as the command made (ps__fold_built in lib/push-scope.sh).
 mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fourth field
-  local cmd="$1" d="${2:-}" recs rec rc where unread flag pr top key slug id seen=$'\n'
+  local cmd="$1" d="${2:-}" recs rec rc where unread form named flag pr top key slug id seen=$'\n'
   local -a hits=()
   [ -n "$d" ] && [ -d "$d" ] || d=$PWD
   # Read here first, so the subshell below and every question asked of each merge find the reading
@@ -4105,8 +5079,8 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
   ps__fold_built
   [ "${#hits[@]}" -gt 1 ] || return 1
   for rec in "${hits[@]}"; do
-    mt__place "$rec" "$d"
-    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; id=""
+    mt__place "$rec" "$d" "$cmd"
+    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; form="$MT_PLACE_FORM"; named="$MT_PLACE_NAMED_DIR"; id=""
     if [ "$unread" = push ]; then
       flag=""; pr=""; slug=""; key="$MT_UNPLACED_PUSH"
     else
@@ -4115,8 +5089,13 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
       if [ -n "$flag" ]; then
         key="$flag"; slug="$flag"
         # Named, so read by that name wherever it runs: from the session's checkout when its own
-        # cd cannot be read.
-        [ -z "$unread" ] || where="$(mt_checkout_dir "$d")"
+        # cd cannot be read, and from where its cd places it beside a form no gate follows.
+        [ -z "$unread" ] || where="${named:-$(mt_checkout_dir "$d")}"
+      elif [ "$unread" = cd ] && [ -n "$form" ]; then
+        # Named by the form no gate follows, and told apart by the cd in force as well: the
+        # form places neither, so nothing shows two such merges run in one folder.
+        slug=""; key="$MT_UNPLACED_DIR ($(mt__said_cd "$form"))"
+        id="$MT_UNPLACED_DIR"$'\x1f'"$form"$'\x1f'"${rec%%$'\x1f'*}"
       elif [ "$unread" = cd ]; then
         # Named by the cd as typed, and told apart by the folder the reading joined: two cds
         # typed alike after different cds before them are two folders.
@@ -4145,7 +5124,9 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
 
 # EVERY merge in the command, for a hook that acts after a merge rather than gating one
 # (pr-merge-quiz.sh, sync-main-to-dev.sh, claude-config#1082). One line per distinct target, as
-# "<directory it runs in>" TAB "<the --repo it names, or empty>" TAB "<pr number, or empty>": the
+# "<directory it runs in, or empty for a merge nothing could place: one behind a cd that cannot be
+# read or a folder change no gate follows, naming no repository>" TAB "<the --repo it names, or
+# empty>" TAB "<pr number, or empty>": the
 # same three things those hooks read for a single merge with mt_repo_dir, mt_repo_flag and
 # mt_pr_number, which is exactly what they still print for a command running one merge.
 #

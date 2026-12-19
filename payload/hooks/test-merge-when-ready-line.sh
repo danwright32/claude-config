@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests for lib/merge-when-ready.sh, sections 27 to 30: a conflict confined to README.md's mods table
-# rows, merging as an account that can merge, what one look costs while it waits in line, and a
-# waiting run leaving GitHub to the run holding it.
+# Tests for lib/merge-when-ready.sh, sections 27 to 31: a conflict confined to README.md's mods table
+# rows, merging as an account that can merge, what one look costs while it waits in line, a
+# waiting run leaving GitHub to the run holding it, and what it says of each answer the merge
+# line's sweep gives.
 #
 # The helper's checks are spread over the suites that source lib/merge-when-ready-harness.sh, each
 # dealt to a part by its own measured cost, so that none is a long pole held against
@@ -16,6 +17,9 @@
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the
 # one place every one of them takes it from. Nothing reaches the network or a real pull request (L2).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -617,6 +621,124 @@ sim_case(){
 sim_case "holder woken first" 7 $LINE_PRS
 # shellcheck disable=SC2086
 sim_case "holder woken last" $LINE_PRS 7
+
+# =================================================================================================
+# 31. Every answer the merge line's sweep can give is said as it should be and counted as an answer
+#     (claude-config#5002). With the line switched on, the helper runs lib/merge-ahead.sh sweep once
+#     a run and reads its answer: a clean one and a done one (said only when something was deleted,
+#     canceled or could not be read), unreadable for the GitHub allowance floor, for the notes lock
+#     another sweep held (claude-config#4976), or for anything else, a script that faults, and a
+#     line that is no answer it gives. Each of them but a fault ends the run of faults counted
+#     toward the breaker and lets the merge go on as recorded; a fault and a line that is no answer
+#     turn the line off for the run. The stand in for the script answers sweep from sw-sweep in the
+#     world and runs the real script for every other subcommand.
+# =================================================================================================
+SW_LEDGER="$MWR_LINE_DIR/acme/widget/merged.jsonl"
+SW_DIR="$WORKDIR/sweep-scripts"; mkdir -p "$SW_DIR"
+cat > "$SW_DIR/answers.sh" <<EOS
+#!/usr/bin/env bash
+if [ "\${1:-}" = sweep ] && [ -f "\$ST/sw-sweep" ]; then
+  [ "\$(cat "\$ST/sw-sweep")" != crash ] || exit 3
+  printf 'sweep: %s\n' "\$(cat "\$ST/sw-sweep")"; exit 0
+fi
+exec bash '$DIR/lib/merge-ahead.sh' "\$@"
+EOS
+sw_spool(){ cat "$CLAUDE_ISSUE_SPOOL_DIR"/*.jsonl 2>/dev/null; }
+# A fresh pull request in the same repository on this Mac, the line's state and the spool kept as
+# they are between two runs.
+sw_again(){
+  local keep="$WORKDIR/sw-keep"
+  rm -rf "$keep"; mkdir -p "$keep"
+  [ ! -d "$MWR_LINE_DIR" ] || mv "$MWR_LINE_DIR" "$keep/line"
+  [ ! -d "$CLAUDE_ISSUE_SPOOL_DIR" ] || mv "$CLAUDE_ISSUE_SPOOL_DIR" "$keep/spool"
+  fresh "$OLD" 0 "$GREEN"
+  [ ! -d "$keep/line" ] || mv "$keep/line" "$MWR_LINE_DIR"
+  [ ! -d "$keep/spool" ] || mv "$keep/spool" "$CLAUDE_ISSUE_SPOOL_DIR"
+}
+# sw_world <the answer sweep gives, or crash>: the switch on and the stand in answering sweep so.
+sw_world(){ printf '{"enabled": true}\n' > "$ST/switch"; printf '%s\n' "$1" > "$ST/sw-sweep"; }
+sw_run(){ out="$(MWR_LINE_SCRIPT="$SW_DIR/answers.sh" run 7 --squash)"; rc=$?; }
+sw_merged(){ grep -c "^pr merge 7 --repo acme/widget --squash" "$ST/gh-calls" 2>/dev/null || true; }
+sw_breaker(){ [ -e "$MWR_LINE_DIR/acme/widget/breaker" ] && echo yes || echo no; }
+# The run went on as it would with the line on and nothing the matter: the merge landed, it is
+# recorded in the ledger, and nothing was said of a fault or of a breaker.
+sw_answered(){   # sw_answered <the case>
+  check_eq "$1: the merge lands, once" "0|1" "$rc|$(sw_merged)"
+  check_eq "$1: the line stays on, so the merge is recorded in the ledger" "1" "$(grep -c . "$SW_LEDGER" 2>/dev/null)"
+  check_not "$1: no fault is said" "faulted" "$out"
+  check_eq "$1: no breaker is written" "no" "$(sw_breaker)"
+}
+
+# A sweep that could not take its notes lock says another sweep held the record, and is an answer.
+fresh "$OLD" 0 "$GREEN"; sw_world "unreadable notes-locked calls=1"; sw_run
+check "#5002 a sweep that could not take its notes lock says another sweep held the record of what was cleaned up" "The merge line's sweep in acme/widget stopped because another sweep on this Mac held its record of what was cleaned up, so the rest is left for a later sweep." "$out"
+check_not "#5002 and never says the branches could not be listed" "could not list the branches" "$out"
+check_not "#5002 and never says the allowance floor stopped it" "allowance floor" "$out"
+sw_answered "#5002 a sweep held by its notes lock"
+check_eq "#5002 a sweep held by its notes lock notes nothing in the issue spool" "" "$(sw_spool)"
+# Treated as answered: it ends the run of faults the sweep had, so the next fault is the first of a
+# new run and not the third that writes a breaker.
+fresh "$OLD" 0 "$GREEN"; sw_world crash; sw_run
+check "#5002 control: a first fault of the sweep is counted" "(fault 1 of 3 running in acme/widget)" "$out"
+sw_again; sw_world crash; sw_run
+check "#5002 control: a second fault of the sweep is counted" "(fault 2 of 3 running in acme/widget)" "$out"
+sw_again; sw_world "unreadable notes-locked calls=1"; sw_run
+check_not "#5002 a notes lock held past the wait is no fault of the script" "faulted" "$out"
+sw_again; sw_world crash; sw_run
+check "#5002 and it ended the run of faults: the next fault is the first of a new run" "(fault 1 of 3 running in acme/widget)" "$out"
+check_eq "#5002 so no breaker is written" "no" "$(sw_breaker)"
+# The same through the real script, this process holding the lock on its notes past the wait. The
+# real sweep takes that lock only once it has something to do, and answers clean before it with
+# nothing under merge-line/, so a branch there whose commit it cannot read gives it something. The
+# lock file is written before the run starts, by a process that stays up for all of it, so there is
+# nothing for the sweep to wait on but the lock itself.
+fresh "$OLD" 0 "$GREEN"; printf '{"enabled": true}\n' > "$ST/switch"
+printf '[{"ref":"refs/heads/merge-line/9-on-8"}]' > "$ST/line-refs"
+mkdir -p "$MWR_LINE_DIR/acme/widget"; printf '%s\n' "$$" > "$MWR_LINE_DIR/acme/widget/sweep-unsaid.lock"
+out="$(MERGE_AHEAD_LEDGER_LOCK_SECONDS=1 run 7 --squash)"; rc=$?
+check "#5002 the real sweep, its notes held by another process, is said as held by another sweep" "stopped because another sweep on this Mac held its record of what was cleaned up" "$out"
+check_eq "#5002 the real sweep leaves the lock with the process that held it" "$$" "$(cat "$MWR_LINE_DIR/acme/widget/sweep-unsaid.lock" 2>/dev/null)"
+check_eq "#5002 the real sweep deleted nothing while its notes were held" "0" "$(count gh-calls '-X DELETE')"
+sw_answered "#5002 the real sweep held by its notes lock"
+
+# A sweep stopped at the GitHub allowance floor is said as that, as merge-ahead.sh's say_unreadable
+# prints it, and is an answer.
+fresh "$OLD" 0 "$GREEN"; sw_world "unreadable allowance-floor calls=1"; sw_run
+check "#5002 a sweep stopped at the allowance floor says so, and that what it would clean up is left for a later sweep" "The merge line's sweep in acme/widget stopped at the GitHub allowance floor kept for merges, so what it would clean up is left for a later sweep." "$out"
+check_not "#5002 and never says the branches could not be listed" "could not list the branches" "$out"
+check_not "#5002 and never says another sweep held its record" "another sweep" "$out"
+sw_answered "#5002 a sweep stopped at the allowance floor"
+
+# A sweep that found nothing is clean and says nothing.
+fresh "$OLD" 0 "$GREEN"; sw_world "clean calls=1"; sw_run
+check_not "#5002 a clean sweep says nothing of itself" "sweep in acme/widget" "$out"
+sw_answered "#5002 a clean sweep"
+# A sweep that deleted one branch and canceled one run says each in the singular.
+fresh "$OLD" 0 "$GREEN"; sw_world "done deleted=1 canceled=1 kept=0 orphans=0 unread=0 calls=4"; sw_run
+check "#5002 one branch deleted and one run canceled are said in the singular" "The merge line's sweep in acme/widget deleted 1 branch under merge-line/ and canceled 1 run left behind." "$out"
+sw_answered "#5002 a sweep that deleted one branch"
+# Branches deleted with no record of them (orphans) count as deleted, and no run canceled is said as 0.
+fresh "$OLD" 0 "$GREEN"; sw_world "done deleted=0 canceled=0 kept=0 orphans=2 unread=0 calls=4"; sw_run
+check "#5002 orphan branches are counted among those deleted" "The merge line's sweep in acme/widget deleted 2 branches under merge-line/ and canceled 0 runs left behind." "$out"
+# One run it could not cancel is said in the singular, and noted in the issue spool.
+fresh "$OLD" 0 "$GREEN"; sw_world "done deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=1 calls=5"; sw_run
+check "#5002 one run the sweep could not cancel is said in the singular" "The merge line's sweep in acme/widget could not cancel 1 run under merge-line/, so it may still be running and its branch was left for the next sweep." "$out"
+check "#5002 and noted in the issue spool" "could not cancel 1 run under merge-line/" "$(sw_spool)"
+sw_answered "#5002 a sweep that could not cancel one run"
+# Branches or runs it could not read are said in the plural from two, and a sweep that did nothing
+# else says only that.
+fresh "$OLD" 0 "$GREEN"; sw_world "done deleted=0 canceled=0 kept=0 orphans=0 unread=3 calls=4"; sw_run
+check "#5002 three branches or runs the sweep could not read are said in the plural" "The merge line's sweep in acme/widget could not read 3 branches or runs under merge-line/, so they were left in place." "$out"
+check_not "#5002 and nothing is said as deleted when nothing was" "deleted" "$out"
+sw_answered "#5002 a sweep that could not read three branches"
+# Unreadable for a reason the helper does not name says the branches could not be listed, and is an answer.
+fresh "$OLD" 0 "$GREEN"; sw_world "unreadable api-error calls=1"; sw_run
+check "#5002 a sweep unreadable for any other reason is said as the branches not being listed" "The merge line could not list the branches under merge-line/ in acme/widget, so whether one was left behind is not known." "$out"
+sw_answered "#5002 a sweep unreadable for another reason"
+# A line that is none of its answers is a fault of the script: the line is off for the rest of the run.
+fresh "$OLD" 0 "$GREEN"; sw_world "no-such-answer calls=1"; sw_run
+check "#5002 a sweep that gives no answer it gives is said as a fault, with what it said" "The merge line's script faulted (sweep answered 'no-such-answer calls=1', which is not an answer it gives" "$out"
+check_eq "#5002 and the run merges without the line: the merge lands and nothing is recorded" "0|1|no" "$rc|$(sw_merged)|$([ -e "$SW_LEDGER" ] && echo yes || echo no)"
 
 echo
 mwr_harness_result

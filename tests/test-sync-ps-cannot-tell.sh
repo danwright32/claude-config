@@ -43,6 +43,10 @@
 # ins, and every seam that could reach the Mac's own files is pointed into WORK. No test waits on a
 # duration: each wait ends on the condition it is waiting for, with a bound only as a guard against
 # a run that never gets there (L290).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"

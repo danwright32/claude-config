@@ -222,6 +222,16 @@ def make():
             if ")" not in text and "]]" not in text and not BRACE_FOLLOWED.search(text) \
                     and ("function" not in text or not SEVERAL_NAMES.search(text)):
                 return None
+            # A text judged again (a function at each call, a script wherever it is sourced) is read
+            # once (claude-config#5387): what this gives depends on the text alone.
+            memo = self.__dict__.setdefault("forms_memo", {})  # {a command's text: form_bodies of it}
+            if text not in memo:
+                memo[text] = self.form_bodies_read(text)
+            got = memo[text]
+            return None if got is None else (got[0], list(got[1]))
+
+        def form_bodies_read(self, text):
+            """form_bodies of a text that may hold a form, read afresh."""
             spaced = self.sw.join_continuations(text)
             toks, places = self.form_tokens(spaced)
             if any(kind == "word" and unglued(raw) != raw for kind, raw in toks):

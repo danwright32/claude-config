@@ -3354,6 +3354,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L937. A script that runs only when it is the entry point must compare the REAL paths of the invoked file and of itself, because under a linked folder a plain resolved path differs and the script exits 0 having done nothing.** (bidspoke#5610, 2026-12-18)
+  NO CHECK: each project writes its own entry test, so no one shared scan can read them all
+  SHORT: A script that runs only as the entry point compares the REAL paths of argv[1] and itself, or a linked folder makes it exit 0 doing nothing.
 - **L934. A post meant for one person that tags them in a channel reaches them only if they are a member, and Slack accepts it either way, so check membership first or send it as a DM.** (slate#6317, 2026-12-17)
   NO CHECK: each project posts to Slack through its own code, so no one check can see a tag
   SHORT: A tag in a Slack channel reaches only members and posts fine either way, so check the person is in it or DM them.
@@ -4838,6 +4841,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#4893, 2026-12-09)
   NO CHECK: which cases a fault hits is domain knowledge no scan can read
 ## State and identity
+
+- **L939. When a link or token chooses which record a submission belongs to, check that the contact
+  details the person types match that record before writing them to it as its identity, because
+  links get forwarded and the typist can be someone else.**
+  (slate#6394, 2026-12-18)
+  NO CHECK: which fields form an identity differs per integration and write path, so each path needs its own test
+  SHORT: A link picks the record, not the person: check typed contact details match it before writing them as that record's identity.
 
 - **L919. When two fields on one record disagree about the question being answered, report the
   disagreement and ask whoever owns the answer; never pick the field that fits the expected story
@@ -7804,6 +7814,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L938. A hand write to one field of a record in a system with automation can change fields it never names, and field history tracks only some of them, so snapshot the whole record and every synced copy before the write and compare them after.**
+  (slate#6382, 2026-12-18)
+  NO CHECK: connector writes go through MCP tools whose record state no hook reads before and after
+  SHORT: A hand write to one field can fire automation that changes others: snapshot the whole record and its synced copies before, and compare after.
 - **L932. CI that pulls container images anonymously from Docker Hub fails when Hub refuses the runner; pull from a mirror with no sign-in and scan for it.**
   (slate#6278, 2026-12-16)
   NO CHECK: the one guard that holds it is in a private work repository this public file cannot name

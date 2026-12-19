@@ -50,7 +50,7 @@ lands on a stranger. So serve is collected LAST: the supervisor watches for it t
 collecting it, signals what is left of its group and waits for that, and only then collects it,
 whether or not the group was empty by then. Every signal this file sends to a child's group goes
 through signal_own, which sends nothing for a child already collected, and no supervisor signals a
-number read from the receipt. The egress monitor, which runs inside the supervisor, sends three
+number read from the run's record. The egress monitor, which runs inside the supervisor, sends three
 signals of its own that do not go through signal_own (egress.py: two in stop_stream, one in
 _end_beat_program); the notes above signal_own say what holds each. What cannot be signalled is
 said in the receipt's stop_detail and left.
@@ -64,8 +64,8 @@ removes it as its first act when it begins to end its children, in a stop and in
 before the project's stop command, which is often what ends the app, and before any signal.
 Removing a file works on a disk with no room left, where nothing new can be written. While the
 file is there, the supervisor was killed outright, or left having signalled nothing (the next
-paragraph), and `stop` goes by the receipt's numbers (the report stream's only where the process
-under it started when the receipt says, and the stream also ends by itself once its supervisor is
+paragraph), and `stop` goes by the numbers in the run's own record (the report stream's only where
+the process under it started when the record says, and the stream also ends by itself once its supervisor is
 gone). Once it is gone, the supervisor ended those groups itself or left, the numbers may be anybody's, and
 `stop` signals nothing: it records the run as `recovered` and unmeasured, stop_detail names the
 groups it did not signal, and `stop` exits 8 as `serve-unconfirmed` where one of them was serve's,
@@ -368,9 +368,8 @@ def tail(rdir, name, n=12):
 # record, written whole after every change and never read back except to be compared with it: one
 # that differs was rewritten by something else, and is refused by name (refused).
 
-RECEIPT, RECEIPT_WAS, RECEIPT_LOCK = "receipt.json", "receipt.was.json", "receipt.lock"
+RECEIPT, RECEIPT_WAS, RECEIPT_LOCK = egress.RECEIPT, egress.RECEIPT_WAS, egress.RECEIPT_LOCK
 AREAS, DRIVES, SUPERVISOR_LOCK, STOP_REASON = "areas.json", egress.DRIVES, "supervisor.lock", "stop-reason"
-BESIDE_MAX = 1 << 20  # more than this beside the run is not a receipt the harness wrote
 REFUSALS_KEPT = 20  # how many refusals of a rewritten receipt a record keeps
 
 
@@ -383,45 +382,6 @@ def run_id(rdir):
     return os.path.basename(os.path.normpath(rdir))
 
 
-def beside(rdir):
-    """What is in the receipt beside the run, as text, or None when nothing is there. Read to be
-    compared or quoted and for nothing else. Raises ValueError for anything but a file of a
-    receipt's size, and never waits on one: serve can leave a pipe under the name."""
-    try:
-        raw = egress.read_shown(rdir, RECEIPT, BESIDE_MAX + 1)
-    except FileNotFoundError:
-        return None
-    except OSError as e:
-        raise ValueError("it is not a file" if e.errno == errno.EINVAL else
-                         "it could not be opened as a file (%s)" % e.strerror)
-    if len(raw) > BESIDE_MAX:
-        raise ValueError("it is larger than any receipt the harness writes")
-    return raw.decode("utf-8", "replace")
-
-
-def differs(rdir, texts):
-    """How the receipt beside the run differs from the run's own record, in words, or None when it
-    is that record. `texts` is the record as it stands and as it stood one write before: a
-    supervisor killed between writing the record and copying it leaves the older copy beside the
-    run, which nothing rewrote."""
-    try:
-        there = beside(rdir)
-    except ValueError as e:
-        return str(e)
-    if there is None:
-        return "it is gone"
-    if there in texts:
-        return None
-    try:
-        said, own = json.loads(there), json.loads(texts[0])
-    except ValueError:
-        return "it is not JSON"
-    if not isinstance(said, dict):
-        return "it is not a receipt"
-    fields = sorted(k for k in set(said) | set(own) if k not in said or k not in own or said[k] != own[k])
-    return "it disagrees on %s" % ", ".join(fields) if fields else "it is written another way"
-
-
 def not_kept(rdir):
     """Refuse, by name, to go by a run that keeps no record of its own. Never returns.
 
@@ -429,7 +389,7 @@ def not_kept(rdir):
     which the app it served can rewrite. Nothing there is acted on: what it names is quoted, so a
     person can look before ending anything by hand."""
     try:
-        there = beside(rdir)
+        there = egress.beside(rdir)
         if there is None:
             v.fail("receipt-missing", "no receipt %s at %s" % (run_id(rdir), egress.shown(rdir, RECEIPT)))
         said = json.loads(there)
@@ -507,7 +467,7 @@ def update_receipt(rdir, first=False, **fields):
                     was = f.read()
             except FileNotFoundError:
                 was = own
-            how = differs(rdir, (own, was))
+            how = egress.differs(rdir, (own, was))
             if how:
                 refuse(rec, how)
             write_whole(kept(rdir, RECEIPT_WAS), own, 0o600)
@@ -642,10 +602,10 @@ def requested_reason(rdir, unrecorded="stop"):
 
 
 # ---------------------------------------------------------------------------------------------
-# whether a later `stop` may recover a run by the numbers in its receipt (the third #3807 review)
+# whether a later `stop` may recover a run by the numbers in its record (the third #3807 review)
 #
 # `stop`, finding the supervisor gone with no ending recorded, can only go by the two process group
-# numbers the receipt holds, and nothing pins those. That is sound for one case alone: a supervisor
+# numbers the run's record holds, and nothing pins those. That is sound for one case alone: a supervisor
 # killed outright before it began to end its children, whose serve is as a rule still running and
 # still has its number. A supervisor that began to end its groups itself, in a stop or a cut off,
 # and then died or left before it could record an ending (a full disk is enough) leaves the same two
@@ -799,7 +759,7 @@ def leave_unended(rdir, leave=None):
 
 
 def recovery_allowed(rdir):
-    """Whether `stop` may end this run's process groups by the numbers in its receipt: only while
+    """Whether `stop` may end this run's process groups by the numbers in its record: only while
     the supervisor's file is there and whole. A run started by a version of this file older than
     that file has none, and reads as no."""
     try:
@@ -866,7 +826,7 @@ def process_started(pid):
 # number came round about every 90 seconds. A signal sent to it then lands on whatever has it now.
 # So every signal this file sends to a child's group goes through signal_own, which sends while the
 # child is uncollected and not otherwise, and serve is collected in one place, collect, which a stop
-# calls LAST, after it has signalled serve's group and waited for it. A number read from the receipt
+# calls LAST, after it has signalled serve's group and waited for it. A number read from the run's record
 # pins nothing, and no supervisor signals one. Three signals a supervisor sends do NOT go through
 # signal_own: the egress monitor's own, in egress.py (stop_stream, twice, to the report stream's
 # group, and _end_beat_program, to the beat program's). Each follows a poll or a timed out wait on
@@ -1229,7 +1189,7 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     and the check is made on the value the receipt is about to hold (the sixth #3807 review).
 
     `stop`, finding the supervisor gone with no ending, has no child to hold. While recovery_allowed
-    it passes by_receipt, and it alone then signals the group numbers the receipt recorded, which
+    it passes by_receipt, and it alone then signals the group numbers the run's record holds, which
     nothing pins. Otherwise it passes neither, nothing is signalled, and serve_survivors is None
     where the receipt has a serve group: what ps shows under that number may be a stranger's. It
     holds no child, so it never leaves."""
@@ -1331,14 +1291,14 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
     Only a supervisor calls this: from the stop itself when a killed serve has not gone, or from
     the lifeline's thread when its caller is gone and the stop has not finished. It kills serve's
     group and the report stream's group, each only while the supervisor still holds that child
-    uncollected (see held), and never by a number read from the receipt or by matching a command
+    uncollected (see held), and never by a number read from the run's record or by matching a command
     (L1011). A group whose child was already collected is NOT signalled: the receipt's detail says
     so, and that anything left of it may still be running, and says the same of a group the stop
     had already dealt with and left survivors in, and of one the stop had killed without being able
     to list it. Serve is collected last, once its group has been signalled and waited for. It runs
     the project's stop command if the stop had not, and removes the worktree, or says in the detail
     that git could not be run to remove it (see worktree_gone). Before its first
-    signal it takes back the leave a later `stop` had to recover the run by the receipt's numbers
+    signal it takes back the leave a later `stop` had to recover the run by its record's numbers
     (see forbid_recovery), so a cut off that then cannot record its ending leaves no number to be
     signalled. A cut off that follows a stop in this process has that already, from the stop's own
     first act, and the disk is not asked again (see FORBIDDEN). When the system has never told this
@@ -1589,7 +1549,7 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 doc = json.load(f)
             rec = read_receipt(rdir)
             # Before the first child there is: from here until this supervisor begins to end its
-            # children itself, a `stop` that finds it gone may end them by the receipt's numbers.
+            # children itself, a `stop` that finds it gone may end them by its record's numbers.
             # And BEFORE THE LIFELINE'S THREAD IS STARTED (the sixth #3807 review): that thread is
             # the one other thread of a supervisor that ever asks for the file's removal, in a cut
             # off, and allow_recovery forgets a remembered removal and then writes. A removal
@@ -1623,13 +1583,12 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             # (the helper browser's UDP connect to port 443 off this machine, claude-config#3319).
             # The receipt records what the run ran under, for a reader of it. A drive call takes
             # neither its sandbox nor its ledger from here: the receipt is serve's to rewrite, so
-            # `drive` reads the monitor's own word in the run's own folder (egress.drive_wrap).
+            # `drive` reads the monitor's own word in the run's own folder (egress.drive_wrap), and
+            # the ledger is not recorded here at all.
             drive_wrap = None if unavailable else [monitor.sandbox, "-f", monitor.drive_profile]
             update_receipt(rdir, egress_sandbox=wrap, egress_drive_sandbox=drive_wrap,
                            egress_monitor_pgid=None if unavailable else monitor.proc.pid,
                            egress_monitor_started=None if unavailable else stream_started(monitor))
-            if not unavailable:
-                update_receipt(rdir, egress_ledger=monitor.ledger)
             if v.serves(doc):
                 log = os.fdopen(egress.open_shown(rdir, "serve.log"), "ab")
                 # One test connection right before serve is started and one right after: the heartbeat
@@ -1912,6 +1871,7 @@ def start(repo, sha, areas_csv):
         guides = {area["name"] + ".md": os.path.join(wt, area["guide"]) for area in doc["areas"] if area["name"] in wanted}
         for guide in guides.values():
             v.load_guide(guide)
+        egress.keep_guides(rdir, guides)
         egress.leave_guides(rdir, guides)
         r_fd, w_fd = os.pipe()
         opened.extend((r_fd, w_fd))
@@ -2098,7 +2058,7 @@ def stop(rid):
                 elif recovery_allowed(rdir):
                     # Killed outright before it began to end its children, or left because the
                     # system never told it the file was gone (see leave_unended), having signalled
-                    # nothing. By the numbers the receipt recorded: this process has no child to
+                    # nothing. By the numbers the run's record holds: this process has no child to
                     # hold, so nothing pins them (see held). The one path that signals such a number.
                     rec = do_stop(rdir, "recovered", detail="the supervisor was gone without stopping serve",
                                   by_receipt=True)
@@ -2107,7 +2067,7 @@ def stop(rid):
                     # left before it could record an ending; or a removal it had asked for and not
                     # seen answered landed after it left; or the run was started by a version of
                     # this file older than the supervisor's file. In each case nothing says the
-                    # receipt's numbers are still this run's, so none is signalled.
+                    # record's numbers are still this run's, so none is signalled.
                     rec = do_stop(rdir, "recovered", detail=left_unsignalled(rec), egress_why=EGRESS_LEFT)
     # Written once more, so that a receipt rewritten beside the run since its ending is found too.
     rec = update_receipt(rdir)
@@ -2131,7 +2091,7 @@ def stop(rid):
                                   + left + rewritten)
     if rec.get("serve_pgid") and rec.get("serve_survivors") is None:
         # The run has an ending, and serve's group was not signalled or could not be read when it
-        # was written: by a `stop` that could not go by the receipt's numbers, by a cut off that no
+        # was written: by a `stop` that could not go by its record's numbers, by a cut off that no
         # longer held serve or could not list its group, or by an ordinary stop whose ps failed or
         # could not be started, which killed the group unread. None is not "nothing left" (the
         # fourth #3807 review). A healthy stop records a list here, empty when all of serve went.
@@ -2148,8 +2108,11 @@ def stop(rid):
 
 
 def status(rid):
-    """Print the receipt beside the run, for a reader. It decides nothing here."""
-    print(json.dumps(v.load_receipt(rid), indent=2))
+    """Print the run's own record, never the receipt beside the run, which the app the run served
+    can write. Where that receipt is not the record, the record is still printed and the command
+    then refuses by name (v.load_record), so what was printed is not taken for a run in order."""
+    print(json.dumps(read_receipt(v.receipt_dir(rid)), indent=2))
+    v.load_record(rid)
     return 0
 
 

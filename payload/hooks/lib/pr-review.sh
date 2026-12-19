@@ -11,9 +11,10 @@
 # gate waits for it.
 #
 #   pr-review.sh start   --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
-#   pr-review.sh check   --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
+#   pr-review.sh check   --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push] [--within <seconds>]
 #   pr-review.sh restart --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
 #   pr-review.sh outcome --dir <repo> [--sha <head>]
+#   pr-review.sh skipped --dir <repo> [--sha <head>]
 #
 # start: begins a detached review of <base>..<head> and returns at once. <base> is the merge base
 #   of the head with --base-ref (default: origin's default branch). A ref on origin is FETCHED
@@ -27,6 +28,27 @@
 #   this very check), so a caller that waits (lib/merge-when-ready.sh) can tell the two apart
 #   without reading the words. stdout says why in every case. A caller that only asks "may this
 #   merge" treats any non zero as a refusal, as before. No review yet for this head starts one.
+# THE START IN THE BACKGROUND (claude-config#5410). check never does the start of a review itself.
+#   It writes the pending marker first (phase=starting), made only where none is, so two checks
+#   asking at once start one review, and hands the whole start (the base fetch, the pull request's
+#   reads, the diff, leaving files out, the groups) to a process of its own, detached as a reviewer
+#   is. A start done inside the check would die with any hook that stopped it for time before
+#   anything was written, so a start longer than a gate's limit would begin again and be stopped at
+#   the same point on every try. check then waits for the
+#   start only for --within seconds (0 does not wait), by default for as long as a review is given
+#   (PR_REVIEW_DEADLINE_SECONDS), and ends its wait at once if the start's process is gone. A start
+#   that answered inside the wait is answered by the same check, its refusals (too large, could not run, an
+#   empty diff) included; one that has not is refused as not finished (exit 3), and the next check
+#   finds it starting. A start whose process is gone, or that outran its deadline (stopped first), is
+#   taken down by the next check, which starts it again, as it would a start that died and left
+#   nothing, and says so, naming the file that keeps the dead start's words and error output. It is never
+#   recorded as abandoned, which the pull request gate does not hold. A start whose marker no longer
+#   names it starts no reviewer and writes no marker or record. The hand over to the reviewer and a
+#   check's takedown hold one file between them (ar_handover_take), so a start is never stopped
+#   between writing the reviewer's marker and launching it, and a handed over marker is never taken
+#   down as the start's. That file is taken back from a holder held up past AR_HANDOVER_HOLD_SECONDS
+#   (lib/ai-review-common.sh), and a holder it was
+#   taken from writes nothing to the marker and signals nothing.
 # --branch: the label the messages and the review file carry, which is the PULL REQUEST's head
 #   branch when the caller knows it (the merge gate reads headRefName). Without it, the checkout's
 #   branch is used only when the checkout stands on the reviewed head; otherwise the label is the
@@ -44,7 +66,13 @@
 #   claude-config#4358). It starts nothing, records nothing and decides nothing. One line, tab
 #   separated: none, running or finished; the finished review's status; the seconds it has run or
 #   took; its deadline in seconds while it runs. A field with nothing to say holds a dash, never
-#   nothing, since a reader splitting on tabs in a shell loses an empty field.
+#   nothing, since a reader splitting on tabs in a shell loses an empty field. Its first field is
+#   skipped in place of none where the push of this head skipped the review (below). A running line
+#   has a fifth field only where the start before this one was taken down as dead: the file that
+#   keeps why, what it said and its error output.
+# skipped: marks that the push of this head skipped the review (SKIP_PR_REVIEW=1), so that the pull
+#   request gate can say so when it finds no review (claude-config#5410). The mark is for words only:
+#   check never reads it, and nothing a gate allows depends on it.
 # --gate push: the push gate asking (pr-review-push-gate.sh, claude-config#599). Same verdicts, its
 #   own words, and a presented read key recorded where only pushes read it (see below).
 # A finished review is reused by check only when it covers the range asked about: with --base-ref,
@@ -185,6 +213,9 @@ PRR_PR_READ_BUDGET=15
 PRR_NET_BUDGET="${PR_REVIEW_NET_BUDGET:-15}"
 case "$PRR_NET_BUDGET" in ''|*[!0-9]*) PRR_NET_BUDGET=15 ;; esac
 PRR_SLEEP="${PR_REVIEW_SLEEP:-sleep}"
+# The pause between looks while a check waits for the start it handed off (#5410): a wait on the
+# start's own answer, so a test never waits on a clock (L524).
+PRR_START_SLEEP="${PR_REVIEW_START_SLEEP:-sleep}"
 PRR_SHOW_LINES=20
 PRR_LINE_CHARS=300
 PRR_OVERRIDE="SKIP_PR_REVIEW=1"
@@ -194,23 +225,25 @@ PRR_STEP_BACK_ROUNDS=3
 # The pull request's number, once answered_findings has read it, which a round is recorded under.
 prr_pr_number=""
 
-usage() { echo "usage: pr-review.sh start|check|restart|outcome --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]" >&2; exit 64; }
+usage() { echo "usage: pr-review.sh start|check|restart|outcome|skipped --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push] [--within <seconds>]" >&2; exit 64; }
 
 verb="${1:-}"; shift || true
-dir="."; sha=""; base_ref=""; branch_arg=""; gate="merge"; pr_arg=""
+dir="."; sha=""; base_ref=""; branch_arg=""; gate="merge"; pr_arg=""; within=""
 while [ $# -gt 0 ]; do
   case "$1" in
     # A flag given last has no value, and `shift 2` then fails WITHOUT shifting, which loops.
-    --dir|--sha|--base-ref|--branch|--gate|--pr)
+    --dir|--sha|--base-ref|--branch|--gate|--pr|--within)
       [ $# -ge 2 ] || { echo "pr-review.sh: $1 needs a value." >&2; usage; }
-      case "$1" in --dir) dir="$2" ;; --sha) sha="$2" ;; --base-ref) base_ref="$2" ;; --branch) branch_arg="$2" ;; --gate) gate="$2" ;; --pr) pr_arg="$2" ;; esac
+      case "$1" in --dir) dir="$2" ;; --sha) sha="$2" ;; --base-ref) base_ref="$2" ;; --branch) branch_arg="$2" ;; --gate) gate="$2" ;; --pr) pr_arg="$2" ;; --within) within="$2" ;; esac
       shift 2 ;;
     *) usage ;;
   esac
 done
 case "$pr_arg" in *[!0-9]*) echo "pr-review.sh: --pr takes the pull request's number, not $pr_arg." >&2; usage ;; esac
+case "$within" in *[!0-9]*) echo "pr-review.sh: --within takes whole seconds, not $within." >&2; usage ;; esac
 # _groups is internal: the detached process that runs a branch's groups and writes its review (#601).
-case "$verb" in start|check|restart|outcome|_groups) ;; *) usage ;; esac
+# So is _start: the detached process a check hands the start of a review to (#5410).
+case "$verb" in start|check|restart|outcome|skipped|_groups|_start) ;; *) usage ;; esac
 # --gate: which action is asking (claude-config#599). It changes the WORDS of check's answers and
 # where a presented read key is recorded, never the verdict: a push presenting the key records it in
 # <review>.push-acknowledged, which a later push reads and a merge does NOT, so the merge gate asks
@@ -242,6 +275,8 @@ push_acknowledged="$final.push-acknowledged"  # a push presented it; allows late
 leftout="$final.leftout"            # the files this review did not read, for its verdict (#583)
 embedded="$final.embedded"          # the embedded base64 it did not read, for its verdict (#2307)
 prread="$final.prread"              # what reading the pull request came to, for the ledger (#1168)
+startsaid="$final.startsaid"        # what a start a check handed off said, once it ended (#5410)
+skipmark="$final.skipped"           # the push of this head skipped the review: for words only (#5410)
 # A review in groups (#601) keeps each group's input and answer in a folder of its own RUN, named by
 # the run= its pending marker records, so a restarted review never reads an answer an earlier run's
 # reviewer left or was still writing (lessons review of #601). parts is that folder once known.
@@ -276,6 +311,7 @@ meta_of() {   # $1 = file, $2 = field
 
 # A review that could not begin still becomes a finished file, in its own words.
 record() {   # $1 = status, $2 = body, $3 = base or empty, $4 = how many groups, for a review in groups
+  start_lost && return 0
   local now; now="$(date +%s)"
   {
     printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nfinished=%s\nstatus=%s\nkind=pr\nbase=%s\n' \
@@ -1007,6 +1043,7 @@ narrow_start() {
   printf '%s' "$shown" | awk -v s="${since:0:7}" 'FILENAME == ARGV[1] { if ($0 != "") shown[$0] = 1; next }
     $0 != "" && !($0 in shown) { printf "%s\t(changed by this branch before %s and not since, so read by the earlier reviews: not shown below)\n", $0, s }' \
     /dev/stdin <(git -c core.quotepath=false diff --name-only "$mb" "$full_sha" 2>/dev/null) > "$marks" 2>/dev/null
+  start_lost && return 0
   {
     file_list "$marks"
     narrow_block
@@ -1023,10 +1060,11 @@ narrow_start() {
   fi
   fitted="$(ar_append_full_files "$diff_file" "$since" "$full_sha" $((PRR_MAX_BYTES - size)) "${narrow_specs[@]}")"
   in="${fitted%% *}"; out="${fitted#* }"; out="${out%% *}"
+  handover_begin || return 0
   started="$(date +%s)"
   printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\nsince=%s\ndir=%s\n' \
-    "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$since" "$top" > "$pending" 2>/dev/null \
-    || { rm -f "$diff_file"; record could-not-run "Could not write $pending."; echo "The lessons review could not run: could not write its state."; return 0; }
+    "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$since" "$top" | write_marker \
+    || { marker_unwritten "$?" && rm -f "$diff_file"; return 0; }
   touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
   # Started by a subshell that ends at once, so the reviewer is never this hook's child, and one that
   # fails fast cannot interrupt the line below (L1035, #1989).
@@ -1059,7 +1097,7 @@ narrow_said() {
 do_start() {
   # Inputs of reviews killed with their runner, before anything else (claude-config#1745).
   prr_sweep_inputs
-  if [ -e "$final" ] || [ -e "$pending" ]; then
+  if [ -e "$final" ] || { [ -e "$pending" ] && ! start_is_ours; }; then
     echo "The lessons review of $repo_label $branch at $short has already been run, or is still running."
     return 0
   fi
@@ -1114,6 +1152,7 @@ do_start() {
   if [ -n "$since" ] && narrow_start; then
     return 0
   fi
+  start_lost && return 0
   {
     file_list /dev/null
     history_text
@@ -1136,10 +1175,11 @@ do_start() {
     run_id="$(date +%s)-$$"
     parts="$(parts_for "$run_id")"
     if plan_groups; then
+      handover_begin || { rm -rf "$parts"; return 0; }
       started="$(date +%s)"
       printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\ndir=%s\ngroups=%s\nrun=%s\n' \
-        "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" "$groups_n" "$run_id" > "$pending" 2>/dev/null \
-        || { rm -rf "$parts"; record could-not-run "Could not write $pending."; echo "The lessons review could not run: could not write its state."; return 0; }
+        "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" "$groups_n" "$run_id" | write_marker \
+        || { marker_unwritten "$?"; rm -rf "$parts"; return 0; }
       touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
       # Detached, as one reviewer is: the process that runs every group at once, waits for them,
       # and writes the branch's review from their answers. Never this hook's child (#1989).
@@ -1167,10 +1207,11 @@ do_start() {
   in="${fitted%% *}"; out="${fitted#* }"; out="${out%% *}"
   note="diff plus the full text of $in of $((in + out)) changed files"
   [ "${#left_excl[@]}" -gt 0 ] && note="$note; the whole diff was $(ar_size_text "$whole_size"), over the $((PRR_MAX_BYTES / 1024)) KB cap, so the files named below were left out"
+  handover_begin || return 0
   started="$(date +%s)"
   printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\nmodel=%s\ndeadline=%s\nkind=pr\nbase=%s\ndir=%s\n' \
-    "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" > "$pending" 2>/dev/null \
-    || { rm -f "$diff_file"; record could-not-run "Could not write $pending."; echo "The lessons review could not run: could not write its state."; return 0; }
+    "$repo_label" "$repository" "$branch" "$full_sha" "$started" "$model" "$PRR_DEADLINE" "$mb" "$top" | write_marker \
+    || { marker_unwritten "$?" && rm -f "$diff_file"; return 0; }
   touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
   # Detached: no standard streams held, not waited for, and started by a subshell that ends at once,
   # so never this hook's child (L1035, #1989).
@@ -1180,6 +1221,219 @@ do_start() {
   narrow_said
   ar_left_out_note "$leftout"
   embedded_said
+}
+
+# THE START IN THE BACKGROUND (claude-config#5410; the header says why). A check claims the start
+# with a pending marker of phase=starting and hands it to `_start`, a process of its own, which runs
+# do_start under that marker and says what it said in $startsaid once it has ended.
+# A start goes on only while the marker still names it: one whose marker was taken down and begun
+# again by a later check starts no reviewer and writes no marker or record (start_lost). It looks
+# before each write of the review's input too, but one already writing that input finishes the write.
+start_is_ours() {
+  [ "${prr_starting:-0}" = 1 ] && [ "$(meta_of "$pending" phase)" = starting ] && [ "$(meta_of "$pending" starter)" = "$$" ]
+}
+start_lost() {   # also sets prr_lost, which ends the start without touching the later start's files
+  [ "${prr_handing:-0}" = 1 ] && return 1
+  [ "${prr_starting:-0}" = 1 ] && ! start_is_ours || return 1
+  prr_lost=1
+}
+
+# The start's side of the hand over (ar_handover_take): held from the last look at its own marker
+# through the reviewer's launch, and given back when the start ends (do_start_handed). A check that
+# holds it instead is taking the marker down, so the start is lost.
+handover_begin() {
+  [ "${prr_starting:-0}" = 1 ] || return 0
+  ar_handover_take "$pending" || { prr_lost=1; return 1; }
+  if start_lost; then ar_handover_give "$pending"; return 1; fi
+  prr_handing=1
+}
+
+starter_gone() { ar_start_gone "$pending"; }
+
+# Stops the start the marker names, and every process under it, only when that pid is provably that
+# start (its recorded start time), so a reused pid is never signaled.
+stop_start() {   # $1 = the starter judged; signaled only while this check still holds the hand over
+  local pid="$1"
+  [ -n "$pid" ] && [ "$(meta_of "$pending" starter)" = "$pid" ] && ar_start_is_live "$pending" || return 1
+  # shellcheck disable=SC2046
+  ar_handover_signal "$pending" $(ps -A -o pid=,ppid= 2>/dev/null | awk -v r="$pid" '
+    { par[$1] = $2; ids[NR] = $1 }
+    END { want[r] = 1; ch = 1
+          while (ch) { ch = 0; for (i in ids) { x = ids[i]; if (!(x in want) && (par[x] in want)) { want[x] = 1; ch = 1 } } }
+          for (x in want) if (x != r) print x }') "$pid"
+}
+
+# A start whose process is gone, or that has outrun its deadline (stopped first), is taken down, so
+# this check starts it again, as it would a start that died and left nothing. It is never recorded
+# as abandoned: an abandoned record is one the pull request gate does not hold. Both are decided
+# again with the hand over held: a start handing over to its reviewer is left to finish, and a marker
+# that is no longer the start judged (handed over, or begun again by another check) is left alone.
+# A check that cannot take the hand over (another check, the nudge or the start holds it) leaves the
+# marker as it is, and do_check answers it as still starting, never abandoned. A dead start's marker
+# left beside the head's record is removed.
+take_down_dead_start() {   # $1 = now
+  [ -e "$pending" ] || return 0
+  local line ph="" st="" dl="" judged="" jst="" arm
+  # One read of the marker decides, so no field comes from a marker written in between.
+  while IFS= read -r line; do
+    [ -n "$line" ] || break
+    case "$line" in
+      phase=*) ph="${line#phase=}" ;;
+      started=*) st="${line#started=}" ;;
+      deadline=*) dl="${line#deadline=}" ;;
+      starter=*) judged="${line#starter=}" ;;
+      starter_start=*) jst="${line#starter_start=}" ;;
+    esac
+  done 2>/dev/null < "$pending"
+  [ "$ph" = starting ] || return 0
+  case "$st" in ''|*[!0-9]*) st="$1" ;; esac
+  case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
+  if ar__proc_gone "$judged" "$jst"; then arm=gone
+  elif [ ! -e "$final" ] && [ $(($1 - st)) -gt $((dl + 60)) ]; then arm=deadline
+  else return 0
+  fi
+  ar_handover_take "$pending" || return 0
+  if [ "$arm" = gone ]; then
+    ar_settle_gone_start "$pending" "$judged" "The last start of this review stopped before it finished: its process was gone."
+  elif [ ! -e "$final" ] && ar_start_marker_of "$pending" "$judged"; then
+    if [ -z "$judged" ]; then
+      ar_take_down_start "$pending" "The last start of this review ran past its $(elapsed_text "$dl") deadline, so it was taken down. It never named its process, so none was signaled."
+    elif stop_start "$judged"; then
+      ar_take_down_start "$pending" "The last start of this review ran past its $(elapsed_text "$dl") deadline, so it was stopped and taken down."
+    else
+      ar_take_down_start "$pending" "The last start of this review ran past its $(elapsed_text "$dl") deadline, so it was taken down. Its process could not be proved to be that start, so it was not signaled; it starts no reviewer now."
+    fi
+  fi
+  ar_handover_give "$pending"
+  return 0
+}
+
+# The reviewer's marker is renamed into place, so a check reading it at the same moment reads the
+# start's marker or the reviewer's, never part of either. A start renames it only while it still holds
+# the hand over (ar_handover_put), so one whose hand over was taken back, or a part of it left running
+# after it was stopped, never writes it.
+write_marker() {   # stdin = the marker; exit 1 when not written, or the guard's own exit (2, 127)
+  local rc=1
+  cat > "$pending.w.$$" 2>/dev/null || { rm -f "$pending.w.$$" 2>/dev/null; return 1; }
+  if [ "${prr_handing:-0}" = 1 ]; then
+    ar_handover_put "$pending" "$pending.w.$$"; rc=$?
+    [ "$rc" = 0 ] && return 0
+  else
+    mv -f "$pending.w.$$" "$pending" 2>/dev/null && return 0
+  fi
+  rm -f "$pending.w.$$" 2>/dev/null; return "$rc"
+}
+# After write_marker failed. 0 when this start still owns the review's input (its caller removes
+# it), 1 when it is lost: its hand over was taken back, so the input now belongs to the start begun
+# after it. A guard that failed never ends in a record the pull request gate lets through: a lock
+# not taken within the guard's own wait (ar__handover_guarded) leaves the head starting, for the next
+# check to take down and start again, and no perl ends as a start failure the gate holds, naming
+# perl.
+marker_unwritten() {   # $1 = write_marker's exit
+  if [ "${prr_handing:-0}" = 1 ]; then
+    case "$1" in
+      127) start_needs_perl; return 0 ;;
+      2)
+        prr_lost=1
+        echo "The lessons review's start could not take the lock that guards its hand over to the reviewer within 10 s, so it started no reviewer and left this head starting; the next check starts it again."
+        return 0 ;;
+    esac
+    ar_handover_held "$pending" || { prr_lost=1; return 1; }
+  fi
+  record could-not-run "Could not write $pending."; echo "The lessons review could not run: could not write its state."
+  return 0
+}
+# No perl: nothing can guard the hand over, so the start ends as a failed start, which every check
+# and the pull request gate hold and name. With no perl no process can take its hand over back, so
+# its own marker is removed by a plain removal.
+start_needs_perl() {
+  printf '%s\n' "The last start of this review could not hand its head to the reviewer: perl, which guards that hand over, was not found on its PATH, so nothing was reviewed. Every start fails the same way until perl can be found." > "$final.startfail.tmp" 2>/dev/null \
+    && mv -f "$final.startfail.tmp" "$final.startfail" 2>/dev/null
+  ar_handover_held "$pending" && rm -f "$pending" 2>/dev/null
+  touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
+  prr_lost=1
+}
+
+# Claims the start and hands it off, then waits for it for --within seconds. Sets start_said to
+# what the start said, or that it is still preparing. Returns 1, starting nothing, when another
+# check's marker was there first, and 2 when no marker could be written at all.
+start_handed_off() {
+  start_said=""
+  # Written whole under a name of its own, then claimed with a link, which fails when another check's
+  # marker is there: a marker is never seen half written, nor two starts begun for one head.
+  local claim="$pending.claim.$$"
+  if ! printf 'repo=%s\nrepository=%s\nbranch=%s\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\ndir=%s\nphase=starting\n' \
+         "$repo_label" "$repository" "$branch" "${full_sha:-$sha}" "$(date +%s)" "$PRR_DEADLINE" "$top" > "$claim" 2>/dev/null; then
+    rm -f "$claim" 2>/dev/null
+    start_said="Its pending marker could not be written in $AR_STATE_DIR, so it was not started."
+    return 2
+  fi
+  if ! ln "$claim" "$pending" 2>/dev/null; then
+    rm -f "$claim" 2>/dev/null
+    [ -e "$pending" ] && return 1
+    start_said="Its pending marker could not be written in $AR_STATE_DIR, so it was not started."
+    return 2
+  fi
+  rm -f "$claim" 2>/dev/null
+  touch "$AR_STATE_DIR/.updated" 2>/dev/null || true
+  rm -f "$startsaid" "$startsaid.part" "$final.startlog"
+  local -a handed=(_start --dir "$top" --sha "${full_sha:-$sha}" --gate "$gate")
+  [ -n "$base_ref" ] && handed+=(--base-ref "$base_ref")
+  [ -n "$branch_arg" ] && handed+=(--branch "$branch_arg")
+  [ -n "$pr_arg" ] && handed+=(--pr "$pr_arg")
+  # Detached as a reviewer is (#1989): started by a subshell that ends at once, holding none of the
+  # caller's streams, with hangups ignored, so a hook stopped for time takes nothing of it along. Its
+  # error output is kept, for the check that finds it dead to name (ar_take_down_start).
+  ( nohup bash "$PRR_LIB/pr-review.sh" "${handed[@]}" </dev/null >"$startsaid.part" 2>"$final.startlog" & )
+  local t0="$SECONDS" limit="${within:-$PRR_DEADLINE}"
+  while [ ! -e "$startsaid" ] && [ $((SECONDS - t0)) -lt "$limit" ] && ! starter_gone; do
+    "$PRR_START_SLEEP" 0.1
+  done
+  if [ -e "$startsaid" ]; then
+    start_said="$(cat "$startsaid" 2>/dev/null)"
+  else
+    start_said="It is still preparing what the reviewer reads (the branch's diff, the files that need no reading, the groups of files)."
+  fi
+  return 0
+}
+
+# _start: the start a check handed off, run only while the marker that claimed it stands.
+do_start_handed() {
+  if [ -e "$pending" ] && [ "$(meta_of "$pending" phase)" = starting ]; then
+    local st
+    st="$(ar_proc_startc "$$")"
+    { printf 'starter=%s\nstarter_start=%s\n' "$$" "$st" >> "$pending"; } 2>/dev/null || true
+    prr_starting=1
+    do_start
+    ar_handover_give "$pending"   # held through a launch (handover_begin)
+    # A start that ended in a finished record, or in nothing at all, takes
+    # its marker down, holding the hand over so no check is taking it down and beginning again at the
+    # same moment; one that started a reviewer has written the reviewer's marker over it. A marker
+    # naming another start (this one was taken down and begun again) is that start's, and so are its
+    # words and the files of the start before it.
+    [ "${prr_lost:-0}" = 1 ] && return 0
+    if [ "$(meta_of "$pending" phase)" = starting ]; then
+      # A check holds it only for its look and a takedown, so it is asked for again for a moment.
+      local n=0
+      until ar_handover_take "$pending"; do
+        n=$((n + 1)); [ "$n" -lt 30 ] || return 0
+        "$PRR_START_SLEEP" 0.1
+      done
+      if [ "$(meta_of "$pending" phase)" != starting ] || [ "$(meta_of "$pending" starter)" != "$$" ]; then
+        ar_handover_give "$pending"; return 0
+      fi
+      ar_handover_drop "$pending"
+      ar_handover_give "$pending"
+    fi
+    rm -f "$final.startfail" "$final.startlog" 2>/dev/null
+  fi
+  mv -f "$startsaid.part" "$startsaid" 2>/dev/null || true
+}
+
+# The push of this head skipped the review (#5410): a mark for words, never read by check.
+do_skipped() {
+  [ -n "$full_sha" ] || return 0
+  { printf 'skipped=%s\nsha=%s\n' "$(date +%s)" "$full_sha" > "$skipmark.tmp" && mv -f "$skipmark.tmp" "$skipmark"; } 2>/dev/null || true
 }
 
 # One reviewer over one review input, waited for: the single review of a branch that fits, and
@@ -1842,6 +2096,7 @@ show_part() {   # $1 = fix | advisory
 
 do_check() {
   local now; now="$(date +%s)"
+  take_down_dead_start "$now"
   # A review in groups whose groups have all answered is written here too, should the process
   # waiting on them have died before it could (#601). Its groups are in its own run's folder.
   if [ ! -e "$final" ] && [ -e "$pending" ] && [ -n "$(meta_of "$pending" groups)" ]; then
@@ -1849,8 +2104,11 @@ do_check() {
     assemble_groups
   fi
   if [ ! -e "$final" ] && [ -e "$pending" ]; then
-    local st dl gn gdone=0 gmissing="" k
-    st="$(meta_of "$pending" started)"; dl="$(meta_of "$pending" deadline)"; gn="$(meta_of "$pending" groups)"
+    local st dl gn gdone=0 gmissing="" k mk ph
+    # One read of the marker decides, so a start writing the reviewer's marker in between never lends
+    # one field to the other's.
+    mk="$(cat "$pending" 2>/dev/null)"
+    st="$(ar__text_field "$mk" started)"; dl="$(ar__text_field "$mk" deadline)"; gn="$(ar__text_field "$mk" groups)"; ph="$(ar__text_field "$mk" phase)"
     case "$st" in ''|*[!0-9]*) st="$now" ;; esac
     case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
     case "$gn" in ''|*[!0-9]*) gn="" ;; esac
@@ -1868,6 +2126,17 @@ do_check() {
     fi
     if [ -e "$final" ]; then
       :
+    elif [ "$ph" = starting ]; then
+      # A start is never recorded abandoned here, a record the pull request gate does not hold: one
+      # past its deadline that is still standing was left by take_down_dead_start because another
+      # process held its hand over (another check, the nudge, or the start handing over), and the
+      # next check decides it.
+      if [ $((now - st)) -gt $((dl + 60)) ]; then
+        echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still starting in the background, past its $(elapsed_text "$dl") deadline, and another process is handing it over or taking it down at this moment. Run the $act again in a moment."
+      else
+        echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is still starting in the background, preparing what the reviewer reads ($(elapsed_text $((now - st))) of its $(elapsed_text "$dl") deadline). Run the $act again once it has finished."
+      fi
+      return 3
     elif [ $((now - st)) -gt $((dl + 60)) ]; then
       if [ -n "$gn" ] && [ -n "$gmissing" ]; then
         record abandoned "The review was started in $gn groups of files and never finished: $(elapsed_text $((now - st))) passed with no answer from $gmissing, which means a background runner died. The branch was not read." "$(meta_of "$pending" base)" "$gn"
@@ -1903,11 +2172,13 @@ do_check() {
         refresh_base_ref "$base_ref"
         need="$(git merge-base "$base_ref" "$full_sha" 2>/dev/null)"
         if [ -n "$need" ] && ! git merge-base --is-ancestor "$rbase" "$need" 2>/dev/null; then
-          local again_msg
+          local start_said=""
           rm -f "$final" "$acknowledged" "$push_acknowledged" "$final.readkey"* "$final.readkeys"* "$final.round" 2>/dev/null
-          again_msg="$(do_start)"
+          local handed=0
+          start_handed_off || handed=$?
+          [ "$handed" -eq 1 ] && start_said="Another check started it a moment ago."
           if [ -e "$pending" ]; then
-            echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short read from ${rbase:0:7}, which does not cover everything $base_ref brings in from ${need:0:7}, so it was started again over the whole range. $again_msg Run the $act again once it has finished."
+            echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short read from ${rbase:0:7}, which does not cover everything $base_ref brings in from ${need:0:7}, so it was started again over the whole range, in the background. $start_said Run the $act again once it has finished."
             return 3
           fi
         fi
@@ -1915,13 +2186,23 @@ do_check() {
     fi
   fi
   if [ ! -e "$final" ]; then
-    local started_msg
-    started_msg="$(do_start)"
-    if [ -e "$pending" ]; then
-      echo "Refusing to $act yet: no lessons review existed for $repo_label at $short, so one was started now. $started_msg Run the $act again once it has finished."
+    local start_said="" handed=0 failed_said=""
+    # A start taken down as dead (here or by the prompt nudge) is said as such, never as a first start.
+    [ -s "$final.startfail" ] && failed_said="$(head -n 1 "$final.startfail" 2>/dev/null) What it last wrote, and its error output, are kept in $final.startfail."
+    start_handed_off || handed=$?
+    if [ "$handed" -eq 1 ]; then
+      echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short is being started in the background by another check. Run the $act again once it has finished."
       return 3
     fi
-    [ -e "$final" ] || { echo "Refusing to $act: the lessons review could neither start nor record why. $started_msg"; remedy; return 1; }
+    if [ -e "$pending" ] && [ -n "$failed_said" ]; then
+      echo "Refusing to $act yet: the lessons review of $repo_label $branch at $short did not start. $failed_said It was started again now in the background. $start_said Run the $act again once it has finished."
+      return 3
+    fi
+    if [ -e "$pending" ]; then
+      echo "Refusing to $act yet: no lessons review existed for $repo_label at $short, so one was started now in the background. $start_said Run the $act again once it has finished."
+      return 3
+    fi
+    [ -e "$final" ] || { echo "Refusing to $act: the lessons review could neither start nor record why. $start_said"; remedy; return 1; }
   fi
   local status findings took
   status="$(meta_of "$final" status)"
@@ -2087,7 +2368,14 @@ do_outcome() {
     st="$(meta_of "$pending" started)"; dl="$(meta_of "$pending" deadline)"
     case "$st" in ''|*[!0-9]*) ;; *) span=$((now - st)) ;; esac
     case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
-    printf 'running\t-\t%s\t%s\n' "$span" "$dl"
+    # A fifth field only when the start before this one was taken down as dead: where it is kept.
+    if [ -s "$final.startfail" ]; then
+      printf 'running\t-\t%s\t%s\t%s\n' "$span" "$dl" "$final.startfail"
+    else
+      printf 'running\t-\t%s\t%s\n' "$span" "$dl"
+    fi
+  elif [ -e "$skipmark" ]; then
+    printf 'skipped\t-\t-\t-\n'
   else
     printf 'none\t-\t-\t-\n'
   fi
@@ -2096,11 +2384,13 @@ do_outcome() {
 case "$verb" in
   start) do_start ;;
   outcome) do_outcome ;;
+  skipped) do_skipped ;;
+  _start) do_start_handed ;;
   # Every verdict names what the review did not read (#583); a review still running is said by
   # its start line, which named them already.
   check) do_check; rc=$?; [ "$rc" -eq 3 ] || { ar_left_out_note "$leftout" "$(meta_of "$final" status)"; ar_embedded_note "$embedded" "$(meta_of "$final" status)"; pr_read_note; }; exit "$rc" ;;
   # A restart is asked for a fresh reading, so it never carries an earlier review (#1280 lessons review).
-  restart) rm -f "$final" "$pending" "$acknowledged" "$push_acknowledged" "$final.readkey"* "$final.readkeys"* "$final.round" "$leftout" "$embedded" "$prread"; rm -rf "$parts_root/$name".*; no_carry=1; do_start ;;
+  restart) rm -f "$final" "$pending" "$acknowledged" "$push_acknowledged" "$final.readkey"* "$final.readkeys"* "$final.round" "$leftout" "$embedded" "$prread" "$startsaid" "$startsaid.part" "$final.startfail" "$final.startlog" "$pending.handover"; rm -rf "$parts_root/$name".*; no_carry=1; do_start ;;
   _groups) do_groups ;;
 esac
 exit 0

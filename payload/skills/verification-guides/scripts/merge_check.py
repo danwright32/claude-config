@@ -73,8 +73,10 @@ CLI: merge_check.py verdict <bundle> [--final]
   attempted (claude-config#5284). A run is
   attempted for an area once the pull request's comments hold a well formed record for it that
   speaks for the head (made there, or at an older commit the pull request's own patch has left the
-  area alone since), or this machine holds a receipt run_session.py start wrote at the head naming
-  it. Exit 0 whenever it printed an answer, 2 on usage; a crash prints no JSON, and the hook
+  area alone since), or this machine keeps the record of a run run_session.py start made at the
+  head naming it, with the receipt beside that run still that record (#5370). A run at the head
+  that is refused (receipt-disagrees, run-not-kept) is no attempt, and the refusal names it and
+  why in place of saying no run was attempted. Exit 0 whenever it printed an answer, 2 on usage; a crash prints no JSON, and the hook
   refuses on that.
 
 CLI: merge_check.py modes-calls <bundle>   (claude-config#5317)
@@ -114,6 +116,9 @@ on the base branch, which no run record verifies, #3471), base-guide-kind-unknow
 files-incomplete, unowned-file,
 ambiguous-file, no-record, malformed-record, failing-record, record-not-base-guide,
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
+run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
+receipt-disagrees (the receipt beside a run is not the run's own record, #5370; a record still
+held to be written past the reader's limit is receipt-unreadable, quoting record-held),
 receipt-mismatch, receipt-not-stopped, record-not-rendered, record-edited, egress-unmeasured,
 egress-not-clean, stamp-missing, stamp-failed, stamp-mismatch, no-drive, merge-unpinned,
 merge-pinned-elsewhere. The screenshots check (#2516, screenshots.py) has its own, judged under
@@ -966,7 +971,7 @@ class _Verdict:
                " reads" % self.head[:7]
 
     def rerun(self):
-        """What to do about a receipt, or a log beside it, that cannot be read on this machine."""
+        """What to do about a run's record, or a log kept with it, that cannot be read on this machine."""
         return "Run this area again at %s on this machine: a new run writes a new receipt" % self.head[:7]
 
     def base_commit(self, q):
@@ -1162,12 +1167,16 @@ class _Verdict:
             self.add("receipt-other-machine", name, "%s was run on %s, and its receipt lives only there. Merge from %s,"
                      " or run the area again on this machine (%s)" % (at, rec["machine"], rec["machine"], this))
             return
+        # The run's own record, which the app the run served cannot write. The receipt beside the
+        # run is that app's to rewrite, so it is compared with the record and never judged.
         try:
-            r = v.load_receipt(rid, self.home)
+            r = v.load_record(rid, self.home)
         except v.VerificationError as e:
             kind, msg = e.problems[0]
             if kind == "receipt-missing":
                 self.add("receipt-missing", name, "receipt %s, named by its record, is not on this machine: %s" % (rid, msg))
+            elif kind in ("run-not-kept", "receipt-disagrees"):
+                self.add(kind, name, msg)
             else:
                 self.add("receipt-unreadable", name, "receipt %s could not be read (%s: %s). %s" % (rid, kind, msg, self.rerun()))
             return
@@ -1217,8 +1226,10 @@ class _Verdict:
     def judge_rendered(self, name, rec, rid, at):
         """Is the posted record exactly one record render wrote for this receipt (#1572)?
 
-        The receipt proves the run happened; only the fingerprint render left beside it proves the
-        results posted are the ones it rendered, so a comment edited by hand afterwards is refused.
+        The run's record proves the run happened; only the fingerprint render kept in the run's own
+        folder proves the results posted are the ones it rendered, so a comment edited by hand
+        afterwards is refused. A fingerprint beside the receipt, where the app the run served can
+        write one, proves nothing and is never opened.
         """
         try:
             rendered = v.load_rendered(rid, self.home)
@@ -1227,9 +1238,10 @@ class _Verdict:
                 rid, *e.problems[0], self.rerun()))
             return
         if name not in rendered:
-            self.add("record-not-rendered", name, "receipt %s holds no record render wrote for this area, so %s was not"
-                     " written by verification.py record render on this machine (or was rendered before render kept"
-                     " fingerprints). Render it with record render and post that comment unchanged" % (rid, at))
+            self.add("record-not-rendered", name, "the run of receipt %s keeps no fingerprint of a record render wrote"
+                     " for this area, so %s was not written by verification.py record render on this machine (or"
+                     " was rendered before render kept fingerprints in the run's own folder). Render it with record"
+                     " render and post that comment unchanged" % (rid, at))
         elif v.record_digest(rec) not in rendered[name]:
             self.add("record-edited", name, "%s is not any record verification.py record render wrote for it: the"
                      " comment was changed after it was rendered (a result, a note or a check's text). Post the"
@@ -1262,7 +1274,7 @@ class _Verdict:
             body = "%s would pass: %s has a passing verification run at its head." % (pr, scope)
         else:
             body = "%s would be refused in block mode:\n%s" % (pr, "\n".join(lines))
-        untold, owed, unpinned = self.run_owed(touched)
+        untold, owed, unpinned, left_out = self.run_owed(touched)
         tally = self.tally(passed) if self.record else "Not tallied: asked before the merge, not by it."
         says_warn = "%s on %s says mode warn" % (v.AREAS_PATH, self.where)
         override = "Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>."
@@ -1273,13 +1285,20 @@ class _Verdict:
             return self.answer(mode, passed, "refuse", text, touched)
         if owed:
             names = _named(owed)
-            text = "Refusing to merge %s: no verification run was attempted at this head for %s. Warn mode (%s) merges" \
+            # A run that was started at the head and is refused is no attempt, and is never the
+            # same as a head no run was started at: it is named, with why it does not count.
+            found = "no verification run was attempted at this head for %s" % names if not left_out else \
+                "a verification run was started at this head and is refused, so none counts as attempted there for" \
+                " %s. Refused, by the id that names this head: %s" % (
+                    names, "; ".join("run %s (%s: %s)" % one for one in left_out))
+            text = "Refusing to merge %s: %s. Warn mode (%s) merges" \
                    " on a run that failed, never on no run. Do the verification-guides skill's RUN step for %s" \
                    " (python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo %s --pr %s says" \
                    " what it needs), post the record it renders, and merge again. A run counts as attempted for an" \
                    " area once this pull request's comments hold a well formed record for it that speaks for this" \
-                   " head, or this machine holds a receipt run_session.py start wrote at this head naming it." \
-                   " %s\n%s\n%s" % (pr, names, says_warn, names, self.slug, self.number, body, tally, override)
+                   " head, or this machine keeps the record of a run run_session.py start made at this head naming" \
+                   " it, with the receipt beside that run still that record." \
+                   " %s\n%s\n%s" % (pr, found, says_warn, names, self.slug, self.number, body, tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         if unpinned:
             text = "Refusing to merge %s: it does not pin the head its verification run was judged at, so a later push" \
@@ -1292,21 +1311,25 @@ class _Verdict:
     def run_owed(self, touched):
         """What keeps a warn mode merge from going ahead: the problems that leave it unknown whether
         a run is needed (the ones `need` refuses to answer on, about the pull request as a whole),
-        the areas `need` asks a run for that none was attempted at the head of, and the problems of
-        a merge that does not pin the head judged, where a run verifies an area it touches."""
+        the areas `need` asks a run for that none was attempted at the head of, the problems of
+        a merge that does not pin the head judged, where a run verifies an area it touches, and,
+        where an area is owed a run, the runs at the head that were refused and so counted for
+        none, each as (receipt id, kind, message)."""
         untold = [p for p in self.problems if p["area"] is None and p["kind"] in NEED_STOPS]
         sorted_ = sort_areas(self.problems, touched)
         owed = [a for a in sorted_["run"] if a not in self.attempted]
+        left_out = []
         if owed:
             started = set()
-            for r in v.receipts_at(self.head, self.home):
+            records, left_out = v.runs_at(self.head, self.home)
+            for r in records:
                 started.update(a for a in r.get("areas") or [] if isinstance(a, str))
             owed = [a for a in owed if a not in started]
         # A run speaks for the head it was judged at. A merge that does not pin that head can land a
         # later push no run was attempted at, so where a run verifies an area it touches it is held
         # for the pin whatever its run found.
         unpinned = [p for p in self.problems if p["kind"] in PIN_KINDS] if sorted_["passing"] or sorted_["run"] else []
-        return untold, owed, unpinned
+        return untold, owed, unpinned, left_out if owed else []
 
     def tally(self, passed):
         try:

@@ -136,7 +136,7 @@ def shoot(receipt_id, side, areas, run=subprocess.run, home=None):
     """
     if side not in SIDES:
         v.fail("usage", "--side is base or head, not %r" % side)
-    rec = v.load_receipt(receipt_id, home)
+    rec = v.load_record(receipt_id, home)
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_session.py")
     failed = []
     for shot in [s for s in required_shots(areas, rec.get("areas", [])) if s["side"] == side]:
@@ -234,10 +234,11 @@ def _upload(gh, slug, files, message):
 
 
 def _receipt(receipt_id, home, receipts):
-    """A run's receipt: the caller's own when it hands them over, {receipt id: receipt}, and the
-    one beside the run otherwise. run_session.py hands over each run's own record, which the app
-    the run served cannot write; the receipt beside a run is that app's to rewrite."""
-    return receipts[receipt_id] if receipts is not None else v.load_receipt(receipt_id, home)
+    """A run's own record, which the app the run served cannot write: the caller's when it hands
+    them over, {receipt id: record}, as run_session.py does, and read from the run's own folder
+    otherwise (v.load_record). The receipt beside a run is that app's to rewrite and is never the
+    one gone by."""
+    return receipts[receipt_id] if receipts is not None else v.load_record(receipt_id, home)
 
 
 def publish(areas, slug, pr, base_rid, head_rid, gh=_gh, home=None, link=None, receipts=None):
@@ -473,7 +474,7 @@ def load_block_digests(receipt_id, home=None):
 
 def render_into_body(m, body, home=None):
     """The PR body with the manifest's block in it, its fingerprint kept in the head run's own folder."""
-    v.load_receipt(m["head_receipt"], home)
+    v.load_record(m["head_receipt"], home)
     block = render_block(m)
     remember_block(m["head_receipt"], block, home)
     return apply_block(body, block)

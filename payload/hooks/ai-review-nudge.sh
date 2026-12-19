@@ -30,9 +30,14 @@
 # the repository, the branch, the sha and how long the review took, then the review text as claude
 # wrote it. A review that ran out of time, errored or printed nothing is reported in its own words
 # once, so a review that could not run is never mistaken for a review that found nothing (L11,
-# L98). A review still `.pending` past its deadline plus a minute of grace, which means the runner
-# died without writing, is reported once as not finished and rewritten as a finished file saying
-# so, so it stops being pending and every session learns of it exactly once.
+# L98). A review still `.pending` past its deadline plus a minute of grace is settled by what it is:
+# - A pull request review still in its starting phase (lib/pr-review.sh) is never written as
+#   finished. Its marker is taken down once its start's process is proved gone, so the next check
+#   starts it again and names why; while that process runs, it is left for the next check.
+# - A pull request review read in groups is settled by lib/pr-review.sh check, and is written up
+#   here, as below, only when that check cannot settle it.
+# - Any other, whose runner died without writing, is rewritten as a finished file saying it did not
+#   finish, so it stops being pending and every session learns of it exactly once.
 #
 # CAPPED (claude-config#560). What this prints reaches the session as additionalContext, which the
 # platform cuts at 10,000 characters with nothing said, so a long review arrived as its first part
@@ -47,8 +52,10 @@
 # mostly built by agents, which never fire UserPromptSubmit. They were 2,008 of the 2,010 finished
 # files on 2026-10-12, and walking them is what timed the hook out. They are dropped by NAME, in the
 # one awk that lists what is unshown, so none costs a process. A pending one past its deadline is
-# still settled below, so its marker cannot keep every session off the fast path; and so is every
-# other repository's, by whichever session prompts first (claude-config#1095).
+# still settled below, as WHAT IT SAYS gives, so a dead one's marker cannot keep every session off
+# the fast path; and so is every other repository's, by whichever session prompts first
+# (claude-config#1095). A start whose process still runs keeps its marker until the next check
+# stops it and takes it down.
 #
 # Nothing below may start a process per FILE, nor per review before the budget has decided to show
 # it: the state directory holds every repository's reviews for 14 days (1,975 files on 2026-10-03),
@@ -221,8 +228,8 @@ elapsed_text() {   # $1 = seconds -> "1m 42s" or "42s"
   if [ "$s" -ge 60 ]; then printf '%dm %02ds' "$((s / 60))" "$((s % 60))"; else printf '%ds' "$s"; fi
 }
 
-read_meta() {   # $1 = file -> sets m_repo m_repository m_branch m_sha m_started m_finished m_status m_deadline m_dir m_groups
-  m_repo=""; m_repository=""; m_branch=""; m_sha=""; m_started=""; m_finished=""; m_status=""; m_deadline=""; m_dir=""; m_groups=""
+read_meta() {   # $1 = file -> sets m_repo m_repository m_branch m_sha m_started m_finished m_status m_deadline m_dir m_groups m_phase
+  m_repo=""; m_repository=""; m_branch=""; m_sha=""; m_started=""; m_finished=""; m_status=""; m_deadline=""; m_dir=""; m_groups=""; m_phase=""
   local line
   while IFS= read -r line; do
     [ -n "$line" ] || break
@@ -236,6 +243,7 @@ read_meta() {   # $1 = file -> sets m_repo m_repository m_branch m_sha m_started
       status=*) m_status="${line#status=}" ;;
       deadline=*) m_deadline="${line#deadline=}" ;;
       dir=*) m_dir="${line#dir=}" ;;
+      phase=*) m_phase="${line#phase=}" ;;
       groups=*) m_groups="${line#groups=}" ;;
     esac
   done < "$1"
@@ -262,9 +270,12 @@ body_bound() {   # $1 = finished review file -> sets bound
   done < "$1"
 }
 
-# A pending review past its deadline (plus a minute of grace for the runner's own kill) means the
-# runner died without writing. It is rewritten as a finished file in its own words, once, so it
-# joins the ordinary lifecycle below and stops being pending for everybody.
+# A pending review past its deadline (plus a minute of grace for the runner's own kill) is settled
+# as the header says. A pull request review's start is taken down once its process is proved gone,
+# or left for the next check while that process runs. A review in groups goes to lib/pr-review.sh
+# check first. Any other means the runner died without writing: it is rewritten as a finished file
+# in its own words, once, so it joins the ordinary lifecycle below and stops being pending for
+# everybody.
 #
 # Both loops are guarded by a count first: under the bash macOS ships (3.2) expanding an EMPTY array
 # with `set -u` on is an unbound variable error, and the first version of this hook died there on
@@ -290,6 +301,19 @@ body_bound() {   # $1 = finished review file -> sets bound
   esac
   if [ -z "$age" ] || [ "$age" -gt $((limit + 60)) ]; then
     final="${p%.pending}"
+    # A start of a pull request review (lib/pr-review.sh, #5410) is never recorded abandoned, which
+    # the pull request gate does not hold. One whose process is gone is taken down, so the next check
+    # starts it again; one still running, however old, is left for that check, which stops it first.
+    # It is looked at again with the hand over held, since a start that handed over to its reviewer
+    # and ended in the meantime reads as gone too (ar_handover_take).
+    if [ "$m_phase" = starting ]; then
+      judged="$(ar__marker_field "$p" starter)"
+      if ar__proc_gone "$judged" "$(ar__marker_field "$p" starter_start)" && ar_handover_take "$p"; then
+        ar_settle_gone_start "$p" "$judged" "The last start of this review stopped before it finished: its process was gone."
+        ar_handover_give "$p"
+      fi
+      continue
+    fi
     # A pull request review read in groups (#601) is settled by lib/pr-review.sh check, which knows
     # its groups: it writes the review up from answers that exist, or records it abandoned naming
     # the groups that never came. Only if that cannot run (its checkout gone) is it written up here.
@@ -373,12 +397,16 @@ IFS=$' \t\n'
 [ "$held" -gt 0 ] && printf '%s more finished review(s) are not shown, to stay under the hook output cap; they will be shown on the next prompt.\n' "$held"
 
 # Housekeeping. Another session's record is swept by its age; this session's own never is, since it
-# was read above and is appended to below. The last four names are a run's own scratch (#1430): a
-# review is written to <review>.txt.tmp and renamed in the same breath, and <name>.diff, .marks and
-# .code are inputs the run removes when it ends. Nothing reads any of them by name afterwards and no
-# run lives longer than its deadline (minutes), so one older than 14 days is what a review killed
-# mid write (a crash, a power loss) left behind, never a live run's file.
-find "$AR_STATE_DIR" -maxdepth 1 \( -name '*.txt' -o -name '*.txt.delivered' -o -name '*.txt.readkey*' -o -name '*.txt.acknowledged' -o -name '*.txt.push-acknowledged' -o -name '*.txt.leftout' -o -name '*.txt.embedded' -o -name '*.diff.embedded' -o -name '*.txt.prread' -o -name '*.txt.round' -o -name '*.txt.tmp' -o -name '*.diff' -o -name '*.diff.reviewer' -o -name '*.marks' -o -name '*.code' \) -type f -mtime +14 -exec rm -f {} + 2>/dev/null || true
+# was read above and is appended to below. A run's own scratch is in the list too (#1430): a review
+# is written to <review>.txt.tmp and renamed in the same breath, and <name>.diff (with the
+# .diff.reviewer beside it naming its reviewer), .marks and .code are inputs the run removes when it
+# ends. Nothing reads any of them by name
+# afterwards and no run lives longer than its deadline, so one older than the sweep's age is what a
+# review killed mid write (a crash, a power loss) left behind, never a live run's file. So are a pull
+# request review's start and skip mark (lib/pr-review.sh): the .startsaid, .startlog, .startfail and
+# .skipped files and the pending marker's claim, hand over and write files, which nothing reads once
+# its head is done.
+find "$AR_STATE_DIR" -maxdepth 1 \( -name '*.txt' -o -name '*.txt.delivered' -o -name '*.txt.readkey*' -o -name '*.txt.acknowledged' -o -name '*.txt.push-acknowledged' -o -name '*.txt.leftout' -o -name '*.txt.embedded' -o -name '*.diff.embedded' -o -name '*.txt.prread' -o -name '*.txt.round' -o -name '*.txt.tmp' -o -name '*.diff' -o -name '*.diff.reviewer' -o -name '*.marks' -o -name '*.code' -o -name '*.txt.startsaid' -o -name '*.txt.startsaid.part' -o -name '*.txt.startlog' -o -name '*.txt.startfail' -o -name '*.txt.startfail.tmp' -o -name '*.txt.skipped' -o -name '*.txt.skipped.tmp' -o -name '*.txt.pending.claim.*' -o -name '*.txt.pending.handover*' -o -name '*.txt.pending.w.*' \) -type f -mtime +14 -exec rm -f {} + 2>/dev/null || true
 sweep_session_records
 
 # Last, so a run killed at any point before it has recorded nothing (see the header): what was
