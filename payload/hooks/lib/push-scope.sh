@@ -807,9 +807,11 @@ ps__crude_cut() {   # $1 = command
 # answered yes (ps__runs_git_sub), and lib/merge-target.sh refuses it by name, saying what is
 # missing (mt__push_route_read).
 #
-# A command can run git where its text holds the word, cut by quotes or backslashes or not
-# (`g"i"t`), or holds a $, a backtick or a brace, which can make the word out of text that does
-# not hold it. The word is looked for where a path or a line could end in it: with no letter,
+# The rule looks for git in the text itself: the word, cut by quotes or backslashes or not
+# (`g"i"t`), or a $, a backtick or a brace, which can make the word out of text that does not
+# hold it. A command also runs git through a file it runs, whose text is not the command's:
+# lib/merge-target.sh reads those (mt__crude_names). A program named by a pattern
+# (`/usr/bin/g?t`) is found by no reading. The word is looked for where a path or a line could end in it: with no letter,
 # digit, _ . or - in front of it and no letter, digit or _ behind it, so .gitignore and
 # github.com name none.
 #
@@ -826,20 +828,24 @@ PS__CRUDE_ODD=$'*[!A-Za-z0-9_./:=,@+%^~;|& \n-]*'
 PS__CRUDE_ODD_RE=$'(^|[^&])&([^&]|$)|(^|[ \n;|&])='
 PS__CRUDE_NAME_RE=$'(^|[^A-Za-z0-9_.-])g["\'\\\\\n]*i["\'\\\\\n]*t([^A-Za-z0-9_]|$)'
 PS__CRUDE_FIRST_RE=$'^#![A-Za-z0-9_./ -]*(\n|$)'
-ps__crude_unread() {   # $1 = a command, or a script's text
-  local text="$1"
+PS__CRUDE_TEXT=""
+# Is the text other than plain? PS__CRUDE_TEXT is the text less a plain #! first line, which is
+# what every test of this kind judges.
+ps__crude_odd() {   # $1 = a command, or a script's text
+  PS__CRUDE_TEXT="$1"
   # The first line is matched from the text's start and cut by its length: a pattern that cuts at
   # a line break takes time that grows with the square of a long text holding none.
-  case "$text" in
-    '#!'*) if [[ "$text" =~ $PS__CRUDE_FIRST_RE ]]; then text="${text:${#BASH_REMATCH[0]}}"; fi ;;
+  case "$1" in
+    '#!'*) if [[ "$1" =~ $PS__CRUDE_FIRST_RE ]]; then PS__CRUDE_TEXT="${1:${#BASH_REMATCH[0]}}"; fi ;;
   esac
   # shellcheck disable=SC2254  # the pattern is meant to be one
-  case "$text" in
-    $PS__CRUDE_ODD) ;;
-    *) [[ "$text" =~ $PS__CRUDE_ODD_RE ]] || return 1 ;;
-  esac
-  case "$text" in *'$'*|*'`'*|*'{'*) return 0 ;; esac
-  [[ "$text" =~ $PS__CRUDE_NAME_RE ]]
+  case "$PS__CRUDE_TEXT" in $PS__CRUDE_ODD) return 0 ;; esac
+  [[ "$PS__CRUDE_TEXT" =~ $PS__CRUDE_ODD_RE ]]
+}
+ps__crude_unread() {   # $1 = a command, or a script's text
+  ps__crude_odd "$1" || return 1
+  case "$PS__CRUDE_TEXT" in *'$'*|*'`'*|*'{'*) return 0 ;; esac
+  [[ "$PS__CRUDE_TEXT" =~ $PS__CRUDE_NAME_RE ]]
 }
 
 # ---- the one reading of a command (claude-config#1017, #1040) ----

@@ -835,10 +835,15 @@ for c in './pushmain.sh' 'bash pushmain.sh' 'echo start && source ./pushmain.sh'
     *) fail "with no python3, a script that pushes a branch to main was not refused: $c: $out" ;;
   esac
 done
-for c in './pushown.sh' 'cat ./pushmain.sh'; do
-  out="$(nopy_answer "$FEAT" "$c")"
-  if [ "$out" = passed ]; then pass; else fail "with no python3, a script that pushes nothing to main was refused: $c: $out"; fi
-done
+out="$(nopy_answer "$FEAT" './pushown.sh')"
+if [ "$out" = passed ]; then pass; else fail "with no python3, a script that pushes nothing to main was refused: ./pushown.sh: $out"; fi
+# With no python3 nothing says which word of a command runs a file, so a command that only names
+# an executable file is read as running it, in a sentence that says the file was found by name.
+out="$(nopy_answer "$FEAT" 'cat ./pushmain.sh')"
+case "$out" in
+  "untold "*"script file"*"pushmain.sh, which pushes to main"*"The file was found by its name standing in the command: python3 is not on PATH"*) pass ;;
+  *) fail "with no python3, a command naming a script that pushes to main was let through, or refused in a sentence that does not say the file was found by its name: cat ./pushmain.sh: $out" ;;
+esac
 # pushvar.sh names main through a variable it sets. The reading with python3 does not fill a
 # script's variable in and passes it; with no python3 its text is not plain, so it is not read.
 out="$(nopy_answer "$FEAT" './pushvar.sh')"
