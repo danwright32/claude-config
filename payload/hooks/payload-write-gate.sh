@@ -4226,7 +4226,9 @@ def script_values(commands, path, wrapper, base):
 #
 # A READING THAT FAILS here is not one that found no write: the call is refused as untold is, in
 # the words of what could not be read. A script file run from a script file is handed words the
-# call does not hold, so those are asked for a payload path as the call is.
+# call does not hold, so those are asked for a payload path as the call is, with each name the
+# script files set written out (asked_beside). A failure anywhere else in the reading of script
+# files reaches the handler of that reading, which asks the commands of those files the same way.
 #
 # NOT READ, and let through, since the same word handed to the same thing in the call itself is
 # let through: an argument handed to eval, to a shell string, to a program file (python3
@@ -4490,6 +4492,26 @@ def arguments_judged(st, which):
         if st["up"] is not None:
             arguments_judged(st["up"][0], argument_placed(w, st["up"][0], st["up"][1]))
 
+SETS_PLAINLY = re.compile(r"(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|)]*)")
+NAMED_PLAINLY = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
+
+def asked_beside(texts):
+    """What untold asks for a payload path beside the call, of texts the call does not hold:
+    the texts, and the same with each name a text of them sets by NAME=word written out and the
+    quotes taken away, so that a path two names make between them is one word here. Read with
+    no reader, since it is asked where a reading failed, and only ever to refuse."""
+    whole = " ".join(texts)
+    stand_for = dict(SETS_PLAINLY.findall(whole))
+    out = whole
+    # A name set from a name is written out in turn, a few times at most.
+    for _ in range(3):
+        out = NAMED_PLAINLY.sub(lambda m: stand_for.get(m.group(1), m.group(0)), out)
+    return whole + " " + re.sub(r"[\"\x27\\]", "", out)
+
+def names_said(values):
+    """What the names of a script file stand for, each as the NAME=word asked_beside reads."""
+    return ["%s=%s" % (k, v) for k, v in (values or {}).items() if isinstance(v, str)]
+
 def handed_above(st, text=""):
     """The words a script file and each script file above it were handed, and what the names of
     the files that handed them stand for, or the text of such a file where that could not be
@@ -4497,10 +4519,10 @@ def handed_above(st, text=""):
     said = [text]
     while st is not None:
         said.extend(st["args"])
-        said.extend(v for v in (st["values"] or {}).values() if isinstance(v, str))
+        said.extend(names_said(st["values"]))
         said.append(st["lost"] or "")
         st = st["up"][0] if st["up"] is not None else None
-    return " ".join(said)
+    return asked_beside(said)
 
 def arguments_unread(base, st, text=""):
     """Refuse, as untold does, a call with a script file whose use of its arguments could not be
@@ -4959,6 +4981,8 @@ def start_call(text, start):
     SCRIPT_READS.append((text, start))
 
 READING_NOW[0] = "script files"
+# The commands of the reading under way, for its handler: none before the first is read.
+every = []
 try:
     for read_at, (script_cmd, from_dir) in enumerate(SCRIPT_READS):
         if read_at == OWN_READS:
@@ -5096,8 +5120,7 @@ try:
                                                              b, set_by.get(depth), lost.get(depth), takes)
                     except Exception:
                         arguments_unread(b, st, " ".join([text, lost.get(depth) or ""]
-                                                         + [v for v in (set_by.get(depth) or {}).values()
-                                                            if isinstance(v, str)]))
+                                                         + names_said(set_by.get(depth))))
             path = _sw.script_file(why) if wrapper else None
             head = ""
             by_shell = path is not None
@@ -5197,8 +5220,11 @@ try:
                     if t not in targets:
                         targets.append(t)
 except Exception:
+    # The commands of the script files read are words the call does not hold, and a script file
+    # may be all that names the payload path, as a word it hands on or a folder it moves to.
     untold("a command whose script files this gate could not read",
-           "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
+           "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd,
+           also=asked_beside([text for _, text, _, _, depth in every if depth]))
 # What the commands read again named, taken back out with the note of this reading.
 HELD_FOR_LAST = []
 if AGAIN_FROM[0] is not None:

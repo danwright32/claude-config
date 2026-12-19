@@ -27,8 +27,10 @@
 #      which argument cannot be told: each word that may be the one written is judged;
 #  10. a reading of the arguments that fails, in drafts of the gate made to fail at one step: the
 #      call is refused in the words of what could not be read, never let through, where the
-#      payload file is named by the call or only by a script file; and a step that cannot tell
-#      takes the reading that judges more.
+#      payload file is named by the call, only by a script file, or by two names of a script
+#      file between them; a failure anywhere else in the reading of script files is refused the
+#      same way by the handler of that reading; and a step that cannot tell takes the reading
+#      that judges more.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -158,6 +160,8 @@ script third.sh 'echo x > "$3"'
 # Script files that hand on words the call does not hold.
 script outer-none.sh "bash $N/w.sh \"\$@\" $P"
 script outer-value.sh "T=$P" "bash $N/w.sh \"\$T\""
+# The payload file joined from two names, neither of which holds the word payload.
+script outer-joined.sh "A=$D/pay" "B=load/hooks/x.sh" "bash $N/w.sh \"\$A\$B\""
 # A quote the shell closes past a backslash, in front of the argument, with and without a
 # quoted word behind it.
 script ansi.sh "rm -f \$'it\\'s' \"\$1\" 'a b'"
@@ -536,8 +540,8 @@ GATE="$KEPT_GATE"
 
 echo "10. a reading of the arguments that fails"
 
-# A draft of the gate whose reading fails at one step. What the fixed gate does there is what it
-# does when that step fails by itself.
+# A draft of the gate whose reading fails at one step. What the gate does with that draft's
+# failure is what it does when the step fails by itself.
 fails(){ # fails <row>
   refused "$1"
   says "$1: in the words of what it could not read" "could not read what a script file does with the words it is handed"
@@ -606,6 +610,46 @@ as_a_write "m15: the script file is not found among the words, so no word is cou
 GATE="$DRAFTS/a-set-word-with-no-end/payload-write-gate.sh"
 runbash "bash $N/set-beside.sh $P"
 as_a_write "m16: where a word a name is set to ends cannot be told, so the whole command is asked and the call of g16 is refused"
+# A failure anywhere else in the reading of script files goes to the handler of that whole
+# reading, which asks the commands of the script files for a payload path as it asks the call.
+draft a-step-of-the-loop-fails '            takes = (st, alone) if st is not None else None' '            takes = [][1]'
+draft a-redirection-is-not-told '        told = redirection_told(r, values)' '        told = [][1]'
+partway(){ # partway <row>
+  refused "$1"
+  says "$1: in the words of a reading that failed" "the reading of them failed partway"
+}
+GATE="$DRAFTS/a-step-of-the-loop-fails/payload-write-gate.sh"
+runbash "bash $N/outer-says.sh"
+partway "m17: a step of the loop fails, where only the script file that runs it names the payload file"
+runbash "bash $N/outer-value.sh"
+partway "m18: the same where a name of that script file holds the payload file"
+runbash "bash $N/outer-joined.sh"
+partway "m19: the same where two names of that script file make the payload file between them"
+runbash "bash $N/w.sh $E/out.txt"
+allowed "m20: the same beside no payload path refuses nothing"
+GATE="$DRAFTS/a-redirection-is-not-told/payload-write-gate.sh"
+runbash "bash $N/outer-says.sh"
+partway "m21: what a redirection of a script file writes cannot be told, where only a script file names the payload file"
+# The payload file made from two names, under a step that fails.
+GATE="$DRAFTS/a-write-cannot-be-judged/payload-write-gate.sh"
+runbash "bash $N/outer-joined.sh"
+fails "m22: the judging of a write fails, the payload file made from two names"
+GATE="$DRAFTS/the-values-cannot-be-worked-out/payload-write-gate.sh"
+runbash "bash $N/outer-joined.sh"
+fails "m23: what those two names stand for cannot be worked out"
+GATE="$DRAFTS/the-arguments-cannot-be-read/payload-write-gate.sh"
+runbash "bash $N/outer-joined.sh"
+fails "m24: the use the script file makes of its arguments cannot be read, the payload file made from two names"
+draft only-the-call-is-asked-of-the-loop '    if (re.search(NAMES_PAYLOAD, cmd) or re.search(NAMES_PAYLOAD, also)' '    if (re.search(NAMES_PAYLOAD, cmd) or False' a-step-of-the-loop-fails
+draft no-name-is-written-out '    return whole + " " + re.sub(' '    return whole' a-write-cannot-be-judged
+GATE="$DRAFTS/only-the-call-is-asked-of-the-loop/payload-write-gate.sh"
+runbash "bash $N/outer-says.sh"
+allowed "a draft whose loop asks only the call for a payload path lets m17 through"
+GATE="$DRAFTS/no-name-is-written-out/payload-write-gate.sh"
+runbash "bash $N/outer-joined.sh"
+allowed "a draft that writes no name out lets m22 through"
+runbash "bash $N/outer-says.sh"
+fails "the same draft still refuses m10, whose payload file is a word of the script file"
 GATE="$DRAFTS/the-reading-stops/payload-write-gate.sh"
 runbash "bash $N/w.sh $P"
 refused "m11: the step that reads the call ends partway"
@@ -622,6 +666,8 @@ runbash "bash $N/ansi.sh $P"
 as_a_write "n4: a quote closed past a backslash in front of the argument"
 runbash "bash $N/ansi-last.sh $P"
 as_a_write "n5: the same with no quoted word behind the argument"
+runbash "bash $N/outer-joined.sh"
+as_a_write "n6: a script file handed the payload file made from two names of the script file that runs it"
 draft a-backslash-closes-the-quote '            if value_at == i - 1:' '            if False:'
 draft the-call-alone-is-asked '    if (re.search(NAMES_PAYLOAD, cmd) or re.search(NAMES_PAYLOAD, also)' '    if (re.search(NAMES_PAYLOAD, cmd) or False' a-write-cannot-be-judged
 GATE="$DRAFTS/a-backslash-closes-the-quote/payload-write-gate.sh"
