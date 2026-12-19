@@ -291,7 +291,9 @@ const forRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 // `\` or a quote mark fits none of them, but for the spellings of the helper listed below.
 const GAP = '[ \\t]'
 const FOLDER = `(?:(?:~\\/)?[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/-]*|"[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/ -]*"|'[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/ -]*')`
-const FLAG = '[A-Za-z0-9_.\\/-][A-Za-z0-9_.\\/=-]*'
+const REPO = '[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+'
+// The pull request's number and the helper's own flags, but for the one naming a file it writes.
+const FLAG = `(?:[0-9]+|(?:--repo|-R)${GAP}+${REPO}|--repo=${REPO}|--squash|-s|--merge|-m|--rebase|-r|--delete-branch|-d|--first)`
 const helperLine = (home?: string): RegExp => {
   const folder = home?.replace(/\/+$/, '')
   const homes = ['~', '$HOME', '${HOME}', '"$HOME', '"${HOME}', ...(folder && /^[A-Za-z0-9_.\/-]+$/.test(folder) ? [folder, `"${folder}`] : [])]
@@ -311,8 +313,8 @@ const helperLine = (home?: string): RegExp => {
  *   folder's own path (`home`, when the caller knows it), run by itself or handed to bash, with
  *   at most rtk in front. A checkout's copy can be edited by the session about to run it, and a
  *   project's own .claude folder is a checkout;
- * - then its number and flags as plain words, and at most the two streams joined and the tail of
- *   them.
+ * - then the pull request's number and the helper's flags, but for the one naming a file it
+ *   writes, and at most the two streams joined and the tail of them.
  * So nothing in the line can set a variable, write a file, define a command or name another
  * program for the helper to run under: each of those can swap the gates the helper asks, the
  * programs it finds, or the folder `~` names. With no `raw`, as from a caller that does not know
@@ -627,7 +629,7 @@ export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string |
   if (needsPinnedForm(act, policy))
     return form
       ? undefined
-      : `a merge in ${policy.repo} deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags as plain words, nothing in front of bash but cd <folder> &&, nothing after the flags but 2>&1 or | tail -<lines>), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)`
+      : `a merge in ${policy.repo} deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags but --log, nothing in front of bash but cd <folder> &&, nothing after the flags but 2>&1 or | tail -<lines>), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)`
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys === true) return `a merge in ${policy.repo} deploys, so it is never merged overnight`
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys !== false)
     return `whether a merge in ${policy.repo} deploys is not recorded in ${REPO_LIST_FILE}, so it is never merged overnight`

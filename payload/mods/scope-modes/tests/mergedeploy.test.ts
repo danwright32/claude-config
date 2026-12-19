@@ -86,7 +86,7 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
   const SHA = 'a'.repeat(40)
   const INSTALLED = '~/.claude/hooks/lib/merge-when-ready.sh'
   const SOMEONE = `${'/Users'}/someone`
-  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags as plain words, nothing in front of bash but cd <folder> &&, nothing after the flags but 2>&1 or | tail -<lines>), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
+  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags but --log, nothing in front of bash but cd <folder> &&, nothing after the flags but 2>&1 or | tail -<lines>), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
   test('the installed merge helper and a typed admin merge are the two forms let through, each to the judge that holds it to its checks', () => {
     for (const run of [
       `bash ${INSTALLED} 12 --repo o/live --squash`,
@@ -99,7 +99,8 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
       `cd ${SOMEONE}/checkout; bash ${INSTALLED} 12 --repo o/live`,
       `cd ~/Apps/project && rtk bash ${INSTALLED} 12 --repo o/live`,
       `cd "${SOMEONE}/My Project" && bash ${INSTALLED} 12 --repo o/live`,
-      `/bin/bash ${INSTALLED} 12 --repo=o/live --first --log=/tmp/merge.log --squash --delete-branch`,
+      `/bin/bash ${INSTALLED} 12 --repo=o/live --first --squash --delete-branch`,
+      `bash ${INSTALLED} -R o/live -s -d 12`,
       `bash ${INSTALLED} 12 --repo o/live 2>&1 | tail -20`,
       `bash ${INSTALLED} 12 --repo o/live 2>&1|tail -n 20`,
     ])
@@ -186,6 +187,11 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
       // A redirect on the folder change can empty a gate the helper asks.
       `cd /tmp > ~/.claude/hooks/block-red-merge.sh; ${RUN}`,
       `cd /tmp >| ${INSTALLED}; ${RUN}`,
+      // So can the helper's own flag for a file to write, and a word that is no flag of its is not one to guess at.
+      `${RUN} --log=${INSTALLED}`,
+      `${RUN} --log /tmp/merge.log`,
+      `${RUN} --admin`,
+      `${RUN} HOME=/tmp/x`,
       // Anything else in front of the helper, after its flags or around it is outside the form, harmless or not.
       `timeout 900 ${RUN}`,
       `time ${RUN}`,
