@@ -16,6 +16,9 @@
 # starts are COUNTED, never timed (L224): every external command it could start is shimmed to log
 # its name. The two counts must be equal. A command run by absolute path bypasses the shims, which
 # is why each entry also names what it reads.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

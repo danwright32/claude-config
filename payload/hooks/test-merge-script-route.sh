@@ -36,6 +36,9 @@
 # the first filter missing, with nothing to cut a command into words (lib/shell-words.py taken
 # away), and with a library of the reader missing.
 
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."

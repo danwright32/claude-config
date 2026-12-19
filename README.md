@@ -1688,6 +1688,36 @@ pipeline and changes folder is followed one way, where bash and zsh differ. Goin
 anything follows the link's name: in `ln -s payload/hooks ../l5 2>/dev/null` the redirect is taken
 for the name.
 
+A folder change in front of a command does not move what the text of a script file names (#5388).
+A quoted path in a script file that makes a link is a guess: the text does not say what the script
+joins the word to, so the gate places it in the folder the file is run in. A `cd` in front of the
+same command moved that folder and nothing else, and a run refused where the session stood was
+let through behind it. Where a call changes folder before it runs a script file, and the name it
+runs is the same file from the folder the call starts in (a full path, most often), those guesses
+are now placed in the starting folder too, for a file an interpreter is given, a file run by its
+own name and each command of a shell script file. That goes down: to a string the file hands a
+shell, and to a script file it runs in turn by a name that is the same file from the folder that
+command would have stood in. A folder only the shell can work out (`cd "$(pwd -P)"`) may be the
+starting folder, and no write of a script file can be placed in it, so a command that runs a
+script file there, by a name that is a file from the starting folder, is read again as a call
+from the starting folder: the whole reading of script files, as the call with no `cd` gets, for
+at most eight such commands of one call. Only a command the call itself holds counts toward the
+eight, since the read of a script file covers the commands of that file. A folder a name of the
+call places (`T=<folder>; cd "$T"`) is no such folder: it is judged as the same `cd` with the
+folder written out. The refusal names this reading by a name of
+its own (`script files at start`), which the refusal log keeps. It only adds: every place read
+before is still read. A `pushd` in front was refused already, since the reading of script files
+does not move for one. Four things stay judged where the shell runs them, each pinned in the
+suite as let through: a write typed in the call after the `cd`; a write whose whole place the
+text of the script says, which lands in the folder moved to when that folder is known; a script
+file that moved itself to a folder written out in full, which is there either way; and a script
+file named by a relative path, where the `cd` decides which file is run. That is how a suite runs from
+a builder's worktree (`cd <worktree> && bash payload/hooks/test-x.sh`), and it is also the same
+file and text as a run by its full path, so a refusal can still be stepped around by moving to
+the script's folder and naming it relatively: a gate that reads one call cannot tell the two
+calls are one. `hooks/test-payload-write-gate-folder-change.sh` holds the cases, on stand in
+files.
+
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
 folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
 payload`, typed outside every checkout, was judged where the session was and went through with no
@@ -4495,9 +4525,166 @@ feature:main`, then `cd ..`, then `git push origin x` passed every gate, and so 
 `git push origin feature:main` behind a `cd` to a folder that is not there, which fails and
 leaves the push in the folder the script was run in). The cost is a script that pushes from a
 folder it works out (`cd "$(dirname "$0")"` and then a push, `git -C "$REPO" push`): run directly
-by a session it is now refused whatever it pushes, and that includes this repository's own suites
+by a session it is now refused whatever it pushes. That included this repository's own suites,
 whose throwaway repositories are pushed to by `git -C` to a variable
-(`bash payload/hooks/test-push-scope.sh`). A script that changes folder and pushes nothing, and
+(`bash payload/hooks/test-push-scope.sh`), until claude-config#4989: a builder could not run the
+suite of the code it had changed. A suite is now read apart. It is a file the repository's own
+runner runs: named `test-*.sh`, in a folder that holds a tracked `test-*.sh`, of a checkout that
+tracks `payload/hooks/run-all-tests.sh`, whose first line of code (the first line that is neither
+blank nor a comment) is exactly `export GIT_ALLOW_PROTOCOL=file`, and which names that variable on
+no other line, a comment included. With that variable set git itself refuses a push over https,
+ssh or the git protocol before it reaches the network, so such a suite can push to a repository on
+this machine and to no other (measured with git 2.51.1 on 2026-12-17: a push to a folder and to a
+`file://` address goes through, a push to an `https://`, `ssh://`, `user@host:path` or `git://`
+address ends with "transport ... not allowed" and the ssh program is never started). For such a
+file two things the reading cannot read are left unjudged where they were refused:
+a push whose folder begins with a variable of the file's
+own (`git -C "$W"`, or a push after `cd "$root/work"`), when every push of the file stands in
+one, and a subcommand of git that is all the arguments of the function it stands in
+(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace.
+Everything else of a suite is read as any script's is: a push whose folder can be read is judged
+by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
+folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
+variable beneath a folder written out (`/some/repo/$sub`), a folder written out that is not
+there, a pair of braces the shell expands, a trap and a merge. A `git -C` behind a `cd` to a
+variable counts as beneath that variable only as a folder written out with no step up
+(`git -C work`): `$HOME`, a substitution, `$BASH_SOURCE`, `$OLDPWD`, a brace or a `..` names a
+folder elsewhere, and the file is refused. A push of a suite that could undo
+the line is not left unjudged either: one that names `GIT_ALLOW_PROTOCOL` or a `protocol.` setting
+itself, or runs under `env -i` (measured: a push line that sets the variable itself, and one under
+`env -i`, are attempted over https; `-c protocol.allow=always` is not, and is refused all the
+same). The same is asked of the whole file, since the push need not be the command that undoes
+the line (a function that runs its arguments under `env -i`, an `env -i bash -c '...'`, an
+`exec -c`, a loop that unsets every `GIT_` name). The file's commands are read by the shared
+reader, quotes removed, wherever they stand (a function, a wrapper, a `bash -c` written out), and
+the suite has no pass where they hold: a second line of the file, or a second command once its
+quotes are read, that names `GIT_ALLOW` (`unset GIT_AL""LOW_PROTOCOL`, `export GIT_ALLOW_$P=x`);
+an `env` with an option other than `-u` and a plain name
+(`-i`, a lone dash, `-S`, `-u "$name"`), or with a word the shell fills in where its options stand
+(`env "$@" A=1 cmd`; a double dash or a `NAME=value` ends the options, so
+`env -- "$@" A=1 cmd` is read), or handed a `NAME=value` whose name the shell fills in; a variable
+set to `env` or `exec`, by `=`, by `+=` or as its default (`${E:=env}`); an `exec` with an option
+other than `-a`, or with a word the shell fills in behind it; an `unset` of a name the shell fills
+in; an `export`, `declare`, `typeset`, `local` or `readonly` of such a name, with a value or under
+`-n` or `+x`; a `declare`, `typeset` or `local` of such a name with no value, where the command is
+its own (an array is not exported, and a local hides the variable from its function); a `read`,
+`mapfile`, `readarray` or `getopts`, where the command is its own, or a `printf -v`, into such a
+name; a trap that holds one of those commands; a sum, in `(( ))`, `$(( ))`, `$[ ]` or a `let`,
+that sets such a name, with a subscript or an assignment behind it or stepped by `++` or `--`
+(measured on 2026-12-18 on bash 3.2.57: `(( ${n}LOW_PROTOCOL[1] = 1 ))` makes an array of the
+variable, bash exports no array, and git then tried https), while a sum that only reads a filled
+name is let be; a `declare`, `typeset` or `local` with `-i` among its own options, under which
+every value set to the name later is worked out as a sum, or with `-n` and a name given no value,
+which a later line can point at any name; a `hash -p`, after which a command's word is whatever
+program the line names, `env` included; or, in a command that runs git or names an alias or a
+pager, a word that is a command line of its own, as the value of a git alias or a pager is, and
+holds an `env` that empties the environment (`-c alias.far='!env -i git push ...'`). In any other
+command such a word is let be, as text a suite hands its own rows
+(`payload/hooks/test-payload-write-gate.sh` holds one). A name the shell fills in has a `$`, a
+backquote, a brace or a pattern character anywhere in it (a pattern of extglob, `@(`, `+(` or
+`!(`, included), and it is held to this only where it
+could be the variable's: what is written of it before the first such character opens
+`GIT_ALLOW_PROTOCOL` (`"${n}_X"` and `GIT_AL$x` are held to it, `ROW_$i` is not). The shared reader
+cuts a word at each blank inside a substitution, a sum or a list too, and those words are passed
+over as no names of a declaration only where the command's text holds no quote, backslash, `${`
+or `#`, so `local a=( "$x" )` and `local d=$(dirname "$1")` are refused with the pass, and
+`local at=$(( $1 - 2 ))` is not. More things take the pass from the file whole. A NUL byte,
+which the shell drops from a name, and a carriage return, form feed or vertical tab, which is
+white space to a search of the file and part of a word to the shell (a line that opens with one
+and a `#` is a comment to the search and a command to bash). A word, outside a whole line comment,
+that names a program for git to start in place of its own: `receive-pack`, `upload-pack`,
+`--exec`, a `receivepack` or `uploadpack` setting, `core.sshCommand`, `GIT_SSH`, an `ext::`
+address, or settings handed to git through its environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
+`GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`); measured, git with the line in force still starts
+the program a push to a folder names for the far side. git takes those three options shortened to
+any start that fits one option of the command alone (measured on 2026-12-18 on git 2.51.1:
+`push --rece=`, `push --receive=`, `push --exe=`, `fetch --upload-pa=` and `clone -u` each
+started the program named), so a word that is any start of one of them, from `--rec`, `--u` and
+`--e` on, takes the pass too, and so does a `clone` with `-u` among its words. A rewrite of an address, outside a whole
+line comment: `insteadOf` or `pushInsteadOf`, in any capitals, in a settings file the suite
+writes, behind a `-c` or handed to `git config`, since it can send an address git is given to
+another. A word that names `GIT_CONFIG`, outside a whole line comment, other than
+`GIT_CONFIG_GLOBAL=/dev/null` or `GIT_CONFIG_NOSYSTEM=1`, each written whole and with no quote:
+any other can hand git a settings file nothing here reads, and those two say only that git reads
+none. An include, which reaches such a file with no `GIT_CONFIG` word, by any route
+(`-c include.path=`, `git config include.path`, `includeIf`, an `[include]` section written into
+a file), and `--config-env`, which hands git a setting whose value no command shows (Dan's
+decision of 2026-12-18 on claude-config#4989; none of the 34 suites that keep the pass uses
+either). And a first line that opens with `#!` and is neither `#!/usr/bin/env bash` nor
+`#!/bin/bash`, however the file is run: such a line can run the file with something set that the
+file does not show (`#!/usr/bin/env -S BASH_ENV=<file> bash`). The shared reader hands back
+nothing of a file run by its path whose first line names no shell in its first two words, so a
+file named `test-*.sh` that is run by its path is read by this gate itself where that reader
+reads none, and its pushes are judged like any script's. The line also
+sets the variable only where the suite is what the shell starts with (measured:
+`BASH_ENV=<file> bash <suite>` and a function named `export` in front of a sourced suite leave it
+setting nothing), so the pass is given only to a plain run: `bash` and the file's path, or the
+path alone where the file's first line is exactly `#!/usr/bin/env bash` or `#!/bin/bash`, with no
+option to bash, no name set in front, nothing that runs it (`env`, `sh`, a `source`, a `bash -c`,
+another script), and beside it only commands of the harmless set and the readers (`cd`, `echo`, a
+pipe into `tail`), each word of them written out. So `bash <suite>; echo "exit=$?"` and
+`bash <other script> && bash <suite>` are refused: run the suite as a command of its own, which
+reports its exit code. A suite without the line, with the line anywhere but first (after a command, in a function
+or a condition), with the variable spelled another way (`GIT_ALLOW_PROTOCOL=file:https`, quoted,
+assigned and exported apart, indented, with a comment behind it) or named a second time (set
+again, unset, or in a comment) is read as any script is. So is a suite with the line whose push
+can be placed: the line is a command in front of that push, and the file is refused. The same
+text in a file that is no suite is refused as before.
+Counted on 2026-12-17 over the 600 tracked suites, each
+handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
+(141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
+folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
+the line as its first line of code. All 39 open with `#!/usr/bin/env bash`, and none holds one
+of the four bytes, a second naming of `GIT_ALLOW`, or a program word outside a comment. Five of
+the 39 have no pass all the same, and are refused when run alone, as they are without the line:
+four rewrite a GitHub address to a folder of their own with `insteadOf`
+(`payload/hooks/test-merge-when-ready-line.sh`, `payload/hooks/test-merge-when-ready-untested.sh`,
+`payload/hooks/test-pr-review-report.sh`, `tests/test-sleep-real-engine.sh`), three of those four
+also point `GIT_CONFIG_GLOBAL` at a settings file they write, and so does
+`payload/hooks/test-project-rules-behind.sh`. So 604 of the 610 suites tracked on 2026-12-18
+pass the gate, and those five are run through the runner. Five of
+the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
+and now write a double dash in front of them, so their options can be read. The one of the 40
+without the line is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
+for ssh, and under the line git refuses the ssh transport before it starts the stand in (measured:
+three rows fail with the line), so it stays refused when run alone and is run through the runner.
+A suite written
+later that pushes between its own repositories needs the line too, or its run alone is refused.
+Where the line is all such a suite lacks (every push of it stands behind its own variables, or
+the brace is the function form), the refusal ends with a sentence that names the line and says it
+comes before any push, at top level; a file that is no suite, a typed push, and a suite refused
+for anything the line would not lift are told nothing of it. A suite with the line that lacks
+one other thing is told that instead: that the command is no plain run of it, or what its
+commands hold that could put the variable aside. A suite without the line that names an ssh
+program for git (`GIT_SSH`, `GIT_SSH_COMMAND`, `core.sshCommand`) is told that a suite which
+needs one cannot carry the line, since git starts none under it.
+Not read: the list of what puts the variable aside is of commands written out, and is no proof.
+Text the shell builds as it runs is not read, so these can still put the variable aside and push
+anywhere: an `eval` whose text the shell builds (suites that use `eval` keep the pass, Dan's
+decision of 2026-12-17 on claude-config#4989; an `eval` whose text is written out is read as any
+command is); a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`); a command whose own
+name the shell fills in from pieces (`"$@"`, `"$tool" -i`); a
+name or a `NAME=value` the shell builds and hands on in a variable; what a file the suite
+sources, a script it writes and runs, or a program it runs does; a shell alias, and a program
+git starts from a setting the suite writes (a git alias, a pager, a hooks folder) by any words
+but an `env` that empties the environment; a sum outside `(( ))`, `$(( ))`, `$[ ]` and `let` (a
+subscript, the offset of a `${name:offset}`, an `-eq` inside `[[ ]]`); a settings file already on
+disk under a folder the suite names as `HOME` or `XDG_CONFIG_HOME`, which git reads and which can
+name a program or hold a rewrite (measured on 2026-12-18: with the line in force, `HOME` set to a
+folder whose `.gitconfig` names a `receivepack` made a push start that program). Neither name is
+refused, Dan's decision of 2026-12-18, since 14 of the 34 suites that keep the pass set `HOME` to
+a folder of their own, and claude-config#5391 follows it up; and what the session's own
+environment already holds when the suite starts (a `BASH_ENV`, an exported function named
+`export`). A file not named
+`test-*.sh`, run by its path, whose first line names no shell in its first two words
+(`#!/usr/bin/env -S NAME=value bash`) is read by no gate at all, as before: that is the shared
+reader's. None of these opens
+what the runner's unread run of the same file does not already open. A suite with the line in
+force that pushes behind a folder one of its own variables names, or through
+a function handed the word push, can reach a repository on this machine, a real checkout
+included, and no other. The runner's run of the same files (`bash payload/hooks/run-all-tests.sh
+payload/hooks`) is read by no gate, as before. A script
+that changes folder and pushes nothing, and
 one whose pushes all stand where they can be read, are judged as before. The default branch is
 origin's; in a repository
 with no origin it is that of its one remote, or with several remotes that of the remote the

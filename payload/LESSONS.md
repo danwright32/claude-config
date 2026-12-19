@@ -4842,6 +4842,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: which cases a fault hits is domain knowledge no scan can read
 ## State and identity
 
+- **L939. When a link or token chooses which record a submission belongs to, check that the contact
+  details the person types match that record before writing them to it as its identity, because
+  links get forwarded and the typist can be someone else.**
+  (slate#6394, 2026-12-18)
+  NO CHECK: which fields form an identity differs per integration and write path, so each path needs its own test
+  SHORT: A link picks the record, not the person: check typed contact details match it before writing them as that record's identity.
+
 - **L919. When two fields on one record disagree about the question being answered, report the
   disagreement and ask whoever owns the answer; never pick the field that fits the expected story
   and call the other stale, because the pick reads as a finding and every step built on it inherits

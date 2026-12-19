@@ -1270,8 +1270,9 @@ class CutOffTests(RunFixture):
         self.assertEqual(order.count("a test connection"), 2)
         rec = self.on_disk(rdir)
         self.assertEqual((rec["stopped_by"], rec["serve_exit"]), ("serve_exited", 0), rec)
-        # And a drive call is told where this run's monitor reads the test connections made around it.
-        self.assertEqual(rec["egress_ledger"], "/the/macs/ledger/of/this/run")
+        # A drive call takes its ledger from the monitor's own word in the run's folder, never from the
+        # receipt, so the receipt carries no ledger for anything to read.
+        self.assertNotIn("egress_ledger", rec)
 
     def test_the_monitor_is_told_which_process_serve_is_as_soon_as_serve_is_started(self):
         # The reader of the kernel's connection log ties a connection to the run by serve's pid
@@ -1310,7 +1311,6 @@ class CutOffTests(RunFixture):
         rdir, order = self.supervise_with(Monitor)
         self.assertEqual(order[:1], ["a process started"])
         self.assertNotIn("a test connection", order)
-        self.assertIsNone(self.on_disk(rdir).get("egress_ledger"))
 
     def test_a_cut_off_after_the_stop_left_survivors_says_their_group_was_not_signalled(self):
         # The stop had dealt with serve's group, found processes that outlived its SIGKILL, collected
@@ -1754,8 +1754,7 @@ class DriveCallTests(unittest.TestCase):
     def drive(self, **over):
         rec = dict(receipt_id=self.RID, areas=["invoices"], worktree=os.path.join(self.rdir, "worktree"),
                    stopped_at=None, egress_sandbox=["/stand/in/sandbox-exec", "-f", "/stand/in/egress.sb"],
-                   egress_drive_sandbox=self.wrap, egress_ledger="/the/macs/ledger/of/this/run",
-                   run_folder=os.path.join(self.ledgers, self.RID + ".run"))
+                   egress_drive_sandbox=self.wrap, run_folder=os.path.join(self.ledgers, self.RID + ".run"))
         rec.update(over)
 
         def helper(argv, **kwargs):
@@ -1791,7 +1790,7 @@ class DriveCallTests(unittest.TestCase):
 
     def test_a_run_whose_monitor_could_not_start_makes_none(self):
         # Its verdict is unmeasured already, and there is no sandbox to make one under.
-        self.drive(egress_sandbox=None, egress_drive_sandbox=None, egress_ledger=None)
+        self.drive(egress_sandbox=None, egress_drive_sandbox=None)
         self.assertEqual(self.order, ["the helper"])
         self.assertEqual(self.ran[0][0], "/bin/sh")
 
@@ -1800,7 +1799,7 @@ class DriveCallTests(unittest.TestCase):
 
     def test_a_record_that_names_no_sandbox_changes_nothing_a_drive_call_runs_under(self):
         self.live()
-        self.drive(egress_sandbox=None, egress_drive_sandbox=None, egress_ledger=None)
+        self.drive(egress_sandbox=None, egress_drive_sandbox=None)
         before, helper, after = self.order
         self.assertEqual(self.ran[0][:4], self.wrap + ["/bin/sh"], "the helper ran under no sandbox")
         self.assertEqual((before[0], after[0]), ("before", "after"))
@@ -1829,7 +1828,7 @@ class DriveCallTests(unittest.TestCase):
 
     def test_a_word_of_the_runs_that_cannot_be_read_is_refused_and_never_read_as_no_sandbox(self):
         self.live(text="{")
-        why = self.refused(egress_sandbox=None, egress_drive_sandbox=None, egress_ledger=None)
+        why = self.refused(egress_sandbox=None, egress_drive_sandbox=None)
         self.assertIn("drive.json", why)
 
 

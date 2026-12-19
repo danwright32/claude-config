@@ -5,6 +5,9 @@
 # is_source file classifier moved to lib/source-class.sh (shared with simplify-before-push.sh); its
 # cases live in test-source-class.sh and this suite no longer asserts on it directly (the end to end
 # runs exercise it through the real hook, which sources the lib itself).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
