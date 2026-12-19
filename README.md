@@ -18724,8 +18724,9 @@ kept in the record so a later green reading does not lift it, except a pull requ
 description carries, alone on a line, `Reverts owner/name#N` (as GitHub's Revert button writes it)
 or `Fixes the overnight deploy of #N`. The tool hook asks this last, once nothing else refuses the
 call, and the merge helper asks it again before each merge it sends. A record that cannot be read
-or written refuses the merge and says why; `docs/mods-design.md` has the whole rule. Dan's list, confirmed on
-2026-10-07, is in that file and summarised under "Sleep mode" below, without naming the
+or written refuses the merge and says why; `docs/mods-design.md` has the whole rule. Dan's list,
+confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
+below, without naming the
 repositories (#2112). One label may be set on a PR overnight (#3439, judged in
 `hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
 on PR labels refused `gh pr create ... --label changelog/technical` in a project where
