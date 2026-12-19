@@ -1426,11 +1426,26 @@ check "#852 a branch named by the caller is the label" "whole branch repo feat/s
 wait_final "$HEAD_SHA" || bad "#852 the named review finished"
 reset_state
 printf '{"number":7,"headRefOid":"%s","baseRefName":"main","headRefName":"feat/pr-head-name"}\n' "$HEAD_SHA" > "$FAKE_LOG/pr-view.json"
-out="$(FAKE_CLAUDE_OUT='No issues found.' fire_gate "gh pr merge 7 --squash")"; rc=$?
+# The reviewer is held until the gate has answered, so the review is still running when it is asked
+# on any machine: the merge gate waits for the start, and a reviewer that answers at once can finish
+# inside that wait, which is a finished review (the row after these).
+HOLD="$WORKDIR/hold-852"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" FAKE_CLAUDE_OUT='No issues found.' fire_gate "gh pr merge 7 --squash")"; rc=$?
 check_eq "#852 the gate still refuses while the review it started runs" "2" "$rc"
 check "#852 the gate labels the review with the pull request's own head branch" "feat/pr-head-name" "$out"
 check_not "#852 never with the branch the merging checkout is on" "other/session-work" "$out"
+: > "$HOLD"
 wait_final "$HEAD_SHA" || bad "#852 the gate's review finished"
+# The start's wait is made to end only once the review has finished, the order a fast runner takes.
+reset_state
+printf '{"number":7,"headRefOid":"%s","baseRefName":"main","headRefName":"feat/pr-head-name"}\n' "$HEAD_SHA" > "$FAKE_LOG/pr-view.json"
+printf '%s\n' '#!/bin/bash' 't0=$SECONDS' \
+  'until [ -e "$PRR_TEST_FINAL" ] && [ ! -e "$PRR_TEST_FINAL.pending" ]; do [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ] || exit 0; sleep 0.1; done' \
+  > "$WORKDIR/start-sleep-until-final"
+chmod +x "$WORKDIR/start-sleep-until-final"
+out="$(PRR_TEST_FINAL="$(final_of "$HEAD_SHA")" PR_REVIEW_START_SLEEP="$WORKDIR/start-sleep-until-final" FAKE_CLAUDE_OUT='No issues found.' fire_gate "gh pr merge 7 --squash")"; rc=$?
+check_eq "#5410 a review the merge gate started that finished clean inside its wait lets the merge through" "0" "$rc"
+check "#5410 and the gate says the review finished with 0 findings" "finished with 0 findings" "$out"
 G checkout -q feat/sync
 G branch -q -D other/session-work
 # The checkout's own branch is still the right label when it IS the head being reviewed.
