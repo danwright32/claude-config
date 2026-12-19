@@ -496,7 +496,7 @@ cd "$top" || usage "could not enter $top."
 # ones, and an undefined function fails only where it is reached (claude-config#4604).
 # test-merge-helper-sources.sh fails when the helper calls one this list does not name.
 for mr_fn in mt_check_verdicts mt_connect_said mt_gate_read_budget mt_gh_read_class mt_gh_transient mt_gh_went_wrong \
-  mt_pr_view mt_remote_slug mt_retry_read mt_signin_said mt_unfinished_runs mt_view_class; do
+  mt_pr_view mt_remote_slug mt_retry_read mt_signin_said mt_skipped_said mt_unfinished_runs mt_view_class; do
   declare -F "$mr_fn" >/dev/null || early "$MWR_LIB/merge-read.sh has no $mr_fn, which this helper calls, so it is older than the helper. Reinstall the hooks with claude-sync pull. Nothing was merged."
 done
 # shellcheck source=gh-poll.sh
@@ -972,8 +972,9 @@ signin_or_unread(){   # $1 = what was being read, $2 = what with_retries returne
 }
 read_pr(){   # sets view_env
   local rc
-  # reviewDecision and author are for approval_check (lib/merge-approval-dropped.sh, #4868).
-  view_env="$(mt_pr_view "$pr" "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url,reviewDecision,author" "$slug" "$slug")"
+  # reviewDecision and author are for approval_check (lib/merge-approval-dropped.sh, #4868), and
+  # isDraft for skipped_wait (#5018).
+  view_env="$(mt_pr_view "$pr" "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url,reviewDecision,author,isDraft" "$slug" "$slug")"
   mt_view_class "$view_env"; rc=$?
   read_err="$MT_VIEW_ERR"
   [ "$rc" -ne 0 ] && ghp_rate_limited "$read_err" && return 5
@@ -1659,6 +1660,26 @@ expected_runs(){
     say_once "none:$head" "Head ${head:0:7}: no check is expected beyond the $checks_total listed: $why, and no check $base's rules require is outstanding, so the merge gates decide."
   fi
   return 0
+}
+# A WORKFLOW THAT SKIPPED EVERY JOB (claude-config#5018). Its jobs are finished and none is open,
+# so the head would go to the gates, where block-red-merge.sh refuses it (mt_skipped_said in
+# lib/merge-read.sh holds why, and the words for the workflow, which are the gate's too). A run of
+# the workflow that runs its jobs supersedes the skipped one check by check, so the head is waited
+# on for that run until this run's deadline, whose stop names the workflow. A draft is stopped at
+# once instead: GitHub merges no draft, and where the jobs were skipped for being a draft's, no run
+# comes until it is marked ready. A head with a check that did not pass is left to the gates, which
+# stop on it at once. A read that fails stops, since not knowing whether anything tested the head
+# is not knowing it is green. Sets waiting, or leaves it empty for the gates.
+skipped_wait(){
+  local verdicts said
+  { verdicts="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" && said="$(printf '%s' "$verdicts" | mt_skipped_said 2>/dev/null)"; } \
+    || stop 1 "Stopped: could not read from #$pr's checks whether a workflow skipped every job on its head ${head:0:7}, so whether anything tested it is not known. Nothing was merged."
+  [ -n "$said" ] || return 0
+  [ "$(printf '%s' "$verdicts" | jq -r 'all(.[]; .result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))' 2>/dev/null)" = true ] || return 0
+  if [ "$(printf '%s' "$view" | jq -r '.isDraft == true' 2>/dev/null)" = true ]; then
+    stop 1 "Stopped: #$pr is a draft, and $said on its head ${head:0:7}, so none of that workflow has tested it. GitHub merges no draft, and a workflow that skips a draft's jobs runs them once the pull request is marked ready, where it is written to start on that: gh pr ready $pr --repo $slug , then run this again. Nothing was merged."
+  fi
+  waiting="a workflow that ran nothing: $said"
 }
 # A JOB THAT WAITED FOR A RUNNER (claude-config#2714). GitHub runs at most a fixed number of jobs at
 # once on its hosted runners for an account's plan (20 on the Free plan, "Total concurrent jobs" on
@@ -3502,6 +3523,7 @@ EOF_VIEW
       no_checks_wait
     else
       expected_runs || continue
+      [ -n "$waiting" ] || skipped_wait
     fi
     # Every run of the head has finished: say any of its jobs that waited for a runner.
     [ -n "$waiting" ] || { pool_note; tm_mark tm_green "$head"; ahead_after_update; }

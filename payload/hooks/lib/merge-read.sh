@@ -43,6 +43,8 @@
 #   mt_check_verdicts
 #                    one verdict per check of a pull request's rollup, from its
 #                      newest run (#382), for block-red-merge.sh and the helper (#4604)
+#   mt_skipped_said  the workflows every one of whose jobs was skipped on the head,
+#                      which tested nothing, said with their jobs (#5018)
 #   mt_unfinished_runs
 #                    the workflow runs GitHub has created for a commit that have
 #                      not finished, whose checks may not have registered yet (#1087)
@@ -679,9 +681,10 @@ mt_view_class() {  # $1 = the envelope mt_pr_view printed
 }
 
 # ONE VERDICT PER CHECK, taken from its NEWEST run (#382). Reads a pull request answer holding
-# statusCheckRollup on stdin and prints a JSON array of {name, result, url}: result is the upcased
-# conclusion (or state, for a status context), "" while pending, and url the check's details link,
-# "" when it has none. block-red-merge.sh judges a merge by it, and merge-when-ready.sh judges by it
+# statusCheckRollup on stdin and prints a JSON array of {name, result, url, workflow}: result is the
+# upcased conclusion (or state, for a status context), "" while pending, url the check's details
+# link, "" when it has none, and workflow the name of the Actions workflow the check is a job of,
+# "" for a check that is no workflow's (another app's, a commit status). block-red-merge.sh judges a merge by it, and merge-when-ready.sh judges by it
 # whether a head's run already has a failed job before updating it (claude-config#4604), so the two
 # can never disagree about which run of a check counts. A missing rollup prints [].
 #
@@ -728,7 +731,36 @@ mt_check_verdicts() {
       else (map(.started) | max) as $newest | map(select(.started == $newest))
       end)
   | flatten
-  | map({name, result, url})'
+  | map({name, result, url, workflow: .key[1]})'
+}
+
+# A WORKFLOW THAT SKIPPED EVERY JOB TESTED NOTHING (claude-config#5018). GitHub lists a job its own
+# condition skipped as SKIPPED and counts that as passing, a required check included ("A job that is
+# skipped will report its status as Success", docs.github.com, Using conditions to control job
+# execution). Beside jobs of the same workflow that ran, that is right: a job that deploys only from
+# main is skipped on every pull request. A workflow every one of whose jobs was skipped ran nothing
+# on the head, so a tree whose suites were skipped would read as green and merge untested.
+#
+# Reads mt_check_verdicts' answer on stdin, so a skipped run a later run of the same check
+# superseded does not count, and prints one phrase for the workflows that ran nothing, "<workflow>
+# skipped every job (<its jobs>)", joined with "; ", or nothing when there are none.
+# block-red-merge.sh refuses on it and merge-when-ready.sh waits on it, in these words, so the two
+# cannot disagree about which workflow ran nothing. Returns nonzero when the verdicts could not be
+# read, which a caller must not take for none.
+#
+# Judged a workflow at a time and never a check at a time: a skipped job beside jobs that ran is
+# an everyday state in some repositories, and refusing each one would refuse their every merge
+# (the README has the counts, under the merge helper). What it does not see: a skipped check that is no workflow's job passes
+# as before, and so does a workflow that skips its suites and still runs one job, so a workflow
+# that skips its work on a condition has to skip every job on it.
+mt_skipped_said() {
+  # Slurped, so that no input at all is an error too and never an answer of none.
+  jq -rs '
+    if length != 1 or (.[0] | type) != "array" then error("not a list of verdicts") else .[0] end
+    | [.[] | select((.workflow // "") != "")] | group_by(.workflow)
+    | map(select(all(.[]; .result == "SKIPPED"))
+          | "\(.[0].workflow) skipped every job (\(map(.name) | unique | join(", ")))")
+    | join("; ")'
 }
 
 # The workflow runs GitHub has created for a commit and not yet finished (claude-config#1087).

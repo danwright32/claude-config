@@ -879,6 +879,97 @@ if denied "$out"; then
 else pass; fi
 rm -rf "$dir"
 
+echo "block-red-merge: a workflow that skipped every job tested nothing (claude-config#5018)"
+
+# GitHub lists a job its own condition skipped as SKIPPED and counts it as passing, a required check
+# included. That is right for one job of a workflow whose other jobs ran. A workflow that skipped
+# every job ran nothing on the head, so reading it as green merges a tree nothing tested. The shape
+# is the one GitHub answered for claude-config #5040 on 2026-12-19: a skipped job is COMPLETED and
+# SKIPPED with a start time, and a skipped matrix job is listed under its unexpanded name.
+refused_skipped() { denied "$1" && holds "$1" "is not green: " && holds "$1" "skipped every job"; }
+PART_RAW='suites part ${{ matrix.part }}'
+SK_DEAL=$(run_json tests deal COMPLETED SKIPPED "$T1")
+SK_PARTS=$(run_json tests "$PART_RAW" COMPLETED SKIPPED "$T1")
+SK_SUITE=$(run_json tests suite COMPLETED SKIPPED "$T1")
+OTHER_GREEN=$(run_json "account limits app" app COMPLETED SUCCESS "$T1")
+
+# 1. The head's only workflow skipped every job: refused, naming the workflow and its jobs.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_skipped "$out"; then pass; else
+  fail "#5018 a pull request whose only workflow skipped every job was let through as green: $out"; fi
+if holds "$out" "tests skipped every job" && holds "$out" "deal" && holds "$out" "suite"; then pass; else
+  fail "#5018 the refusal does not name the workflow that ran nothing and its jobs: $out"; fi
+if holds "$out" "ALLOW_RED_MERGE=1"; then pass; else
+  fail "#5018 the refusal does not name the word that lifts a rule about the checks: $out"; fi
+rm -rf "$dir"
+
+# 2. Another workflow's green check does not answer for it, in either order of the list.
+for order in "$OTHER_GREEN,$SK_DEAL,$SK_PARTS,$SK_SUITE" "$SK_SUITE,$SK_PARTS,$SK_DEAL,$OTHER_GREEN"; do
+  dir=$(make_repo without-tool "$(rollup_of "$order")")
+  out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+  if refused_skipped "$out"; then pass; else
+    fail "#5018 a workflow that skipped every job was let through beside another workflow's green check: $out"; fi
+  if holds "$out" "account limits app skipped"; then
+    fail "#5018 the workflow that ran was named as one that skipped every job: $out"; else pass; fi
+  rm -rf "$dir"
+done
+
+# 3. Control: a workflow with jobs that ran and jobs that were skipped is green, as it was. This is
+#    #5040's own list, the one pull request of 300 read that day with a skipped check.
+dir=$(make_repo without-tool "$(rollup_of \
+  "$(run_json tests suite COMPLETED SUCCESS "$T1")" \
+  "$(run_json "suites at a shifted clock" "the shift on the runner, a year ahead" COMPLETED SUCCESS "$T1")" \
+  "$(run_json "suites at a shifted clock" "the shift on the runner, a day behind" COMPLETED SUCCESS "$T1")" \
+  "$(run_json "suites at a shifted clock" deal COMPLETED SKIPPED "$T1")" \
+  "$(run_json "suites at a shifted clock" 'suites part ${{ matrix.part }}, ${{ needs.deal.outputs.name }}' COMPLETED SKIPPED "$T1")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then
+  fail "#5018 control: a workflow with skipped jobs beside jobs that ran was refused: $out"; else pass; fi
+rm -rf "$dir"
+
+# 4. A later run of the same workflow that ran its jobs and passed is the verdict: the skipped run
+#    before it is superseded check by check, and the matrix job's unexpanded name, which no later
+#    run reports under, does not hold the workflow back.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE" \
+  "$(run_json tests deal COMPLETED SUCCESS "$T2")" "$(run_json tests "suites part 1" COMPLETED SUCCESS "$T2")" \
+  "$(run_json tests suite COMPLETED SUCCESS "$T2")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then
+  fail "#5018 a skipped run superseded by a run that passed was still refused: $out"; else pass; fi
+rm -rf "$dir"
+
+# 5. The later run still going is not green, in the words the gate has for a check still running.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE" \
+  "$(run_json tests deal IN_PROGRESS "" "$T2")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "deal=PENDING"; then pass; else
+  fail "#5018 a skipped run whose later run is still going was not refused as pending: $out"; fi
+rm -rf "$dir"
+
+# 6. A later run that failed is red, not a workflow that skipped.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE" \
+  "$(run_json tests deal COMPLETED SUCCESS "$T2")" "$(run_json tests suite COMPLETED FAILURE "$T2")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "suite=FAILURE"; then pass; else
+  fail "#5018 a skipped run whose later run failed was not refused on the failure: $out"; fi
+rm -rf "$dir"
+
+# 7. Control: a skipped check that belongs to no workflow (another app's) is read as it was. Only a
+#    workflow's jobs are counted, since only a workflow is known to have had work to run.
+dir=$(make_repo without-tool "$(rollup_of "$(run_json tests suite COMPLETED SUCCESS "$T1")" \
+  '{"__typename":"CheckRun","workflowName":"","name":"preview","status":"COMPLETED","conclusion":"SKIPPED","startedAt":"2026-09-14T17:20:00Z"}')")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then
+  fail "#5018 control: a skipped check of no workflow was refused: $out"; else pass; fi
+rm -rf "$dir"
+
+# 8. A rule about the checks, so the checks' own word lifts it, for a merge that pins its head.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE" | jq -c '. + {headRefName: "feat/x"}')")
+if denied "$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --squash --match-head-commit $HEAD_SHA")"; then
+  fail "#5018 the checks' override did not lift the rule about a workflow that skipped every job"; else pass; fi
+rm -rf "$dir"
+
 echo "block-red-merge: the pin goes on the gh invocation, not after a pipe (#382)"
 
 # The refusal used to build its suggestion as the whole command plus the flag, so a piped merge came

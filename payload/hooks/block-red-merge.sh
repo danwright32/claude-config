@@ -923,7 +923,21 @@ judge_rollup() {
 
   bad=$(printf '%s' "$verdicts" | jq -r '[.[] | select(.result | IN("SUCCESS","NEUTRAL","SKIPPED") | not)] | map("\(.name)=\(if .result == "" then "PENDING" else .result end)") | join(", ")')
 
-  [ -n "$bad" ] && check_deny "PR #$number is not green: $bad. Wait for it, or fix it. This gate exists because a red run was merged on 2026-07-28 by misreading the output. Deliberate override: ALLOW_RED_MERGE=1 <the same command>."
+  if [ -n "$bad" ]; then
+    check_deny "PR #$number is not green: $bad. Wait for it, or fix it. This gate exists because a red run was merged on 2026-07-28 by misreading the output. Deliberate override: ALLOW_RED_MERGE=1 <the same command>."
+    return 0
+  fi
+
+  # A WORKFLOW THAT SKIPPED EVERY JOB (claude-config#5018). SKIPPED passes above because a skipped
+  # job beside jobs of its workflow that ran is that workflow working as written. A workflow that
+  # ran none of its jobs tested nothing, and GitHub counts each of them as passing, so this is the
+  # one place such a head is refused (lib/merge-read.sh's mt_skipped_said holds the reasoning). A
+  # read of it that fails is not knowing, and refuses.
+  if ! ran_nothing=$(printf '%s' "$verdicts" | mt_skipped_said 2>/dev/null); then
+    check_deny "Refusing to merge PR #$number: could not read from its checks whether a workflow skipped every job on its head, so whether anything tested it is unknown. Ask again in a moment; if it repeats, reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>."
+    return 0
+  fi
+  [ -n "$ran_nothing" ] && check_deny "PR #$number is not green: $ran_nothing, and a workflow that ran none of its jobs tested nothing on this head. GitHub counts a skipped job as passing, which is right only beside jobs of the same workflow that ran. It needs a run of that workflow that runs them, and merge-when-ready.sh waits for one: a workflow that skips a draft's jobs runs them once the pull request is marked ready, where it is written to start on that. Deliberate override: ALLOW_RED_MERGE=1 <the same command>."
   return 0
 }
 judge_rollup
