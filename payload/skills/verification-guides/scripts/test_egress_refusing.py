@@ -630,15 +630,21 @@ class RealSandbox(unittest.TestCase):
         if self.m.proc is not None:
             self.m.proc.stdout.close()
 
+    def start_serve(self, connect, refused_ok=True):
+        env = dict(os.environ, FAKE_DIR=self.fake, FAKE_CONNECT=connect)
+        env.pop("FAKE_REFUSED_OK", None)
+        if refused_ok:
+            env["FAKE_REFUSED_OK"] = "1"
+        return subprocess.Popen([self.m.sandbox, "-f", self.m.profile, sys.executable, "-c", FAKE_SERVE],
+                                env=env, start_new_session=True, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
     def serve(self, connect):
         """Run the fixture serve under the monitor's profile and wait until it says it is ready."""
         fifo = os.path.join(self.fake, "ready.fifo")
         os.mkfifo(fifo)
         ready = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
         self.addCleanup(os.close, ready)
-        proc = subprocess.Popen([self.m.sandbox, "-f", self.m.profile, sys.executable, "-c", FAKE_SERVE],
-                                env=dict(os.environ, FAKE_DIR=self.fake, FAKE_CONNECT=connect),
-                                start_new_session=True, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        proc = self.start_serve(connect)
         self.addCleanup(self.stop, proc)
         deadline = time.monotonic() + SERVE_LIMIT_S
         said_ready = b""
@@ -674,6 +680,19 @@ class RealSandbox(unittest.TestCase):
         self.assertEqual(lines["fired"], 8)
         self.assertEqual(out["refusals"]["state"], "as-logged" if lines["seen"] == 8 else "unmeasured")
         self.assertFalse(os.path.exists(self.m.beat_program))
+
+    def test_the_fixture_serve_dies_on_a_refused_connect_unless_a_test_asks_it_to_survive(self):
+        # The measuring tests run the same serve and rely on a wrongly refused connect failing them.
+        self.assertIsNone(self.m.start())
+        proc = self.start_serve("outside", refused_ok=False)
+        self.addCleanup(self.stop, proc)
+        try:
+            proc.wait(timeout=SERVE_LIMIT_S)
+        except subprocess.TimeoutExpired:
+            self.fail("the fixture serve survived a refused connect it was not asked to survive")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(b"PermissionError", proc.stderr.read())
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "outside-refused")))
 
     def test_a_served_app_still_reaches_this_machine_and_a_local_socket(self):
         self.assertIsNone(self.m.start())
