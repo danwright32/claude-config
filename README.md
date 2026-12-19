@@ -4430,7 +4430,9 @@ so with a bar anywhere behind the push (straight behind it, or behind a group or
 it stands in) every command after the push is held to the two tables, and a `git fetch` there is
 refused, since it would run while the push does. A bar or an `&` inside a quoted word behind the
 push counts as one. With no python3 the commands behind the push are the pieces of the crude
-cut, so a quoted bar in a reader's pattern is refused there. The push itself is written `git push`, with `-C
+cut, which reads plain text only (claude-config#5347): a push with a quote, a redirection (`git
+push origin main 2>&1 | tail -3`), a lone `&`, a bracket or a variable anywhere in its command is
+refused there as one nothing could read, a quoted bar in a reader's pattern among them. The push itself is written `git push`, with `-C
 <folder>` and `rtk` in front if wanted and a plain `NAME=value` that git and the shell do not
 read; behind `env`, `timeout`, `bash -c` or `git -c` it is refused the same way. A script's push
 is held to the same rule: by what stands in front of it in the script, and by what stands beside
