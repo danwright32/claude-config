@@ -825,17 +825,13 @@ ps__crude_cut() {   # $1 = command
 PS__CRUDE_ODD=$'*[!A-Za-z0-9_./:=,@+%^~;|& \n-]*'
 PS__CRUDE_ODD_RE=$'(^|[^&])&([^&]|$)|(^|[ \n;|&])='
 PS__CRUDE_NAME_RE=$'(^|[^A-Za-z0-9_.-])g["\'\\\\\n]*i["\'\\\\\n]*t([^A-Za-z0-9_]|$)'
-PS__CRUDE_FIRST_ODD='*[!A-Za-z0-9_./ -]*'
+PS__CRUDE_FIRST_RE=$'^#![A-Za-z0-9_./ -]*(\n|$)'
 ps__crude_unread() {   # $1 = a command, or a script's text
-  local text="$1" first
+  local text="$1"
+  # The first line is matched from the text's start and cut by its length: a pattern that cuts at
+  # a line break takes time that grows with the square of a long text holding none.
   case "$text" in
-    '#!'*)
-      first="${text%%$'\n'*}"; first="${first#??}"
-      # shellcheck disable=SC2254  # the pattern is meant to be one
-      case "$first" in
-        $PS__CRUDE_FIRST_ODD) ;;
-        *) case "$text" in *$'\n'*) text="${text#*$'\n'}" ;; *) text="" ;; esac ;;
-      esac ;;
+    '#!'*) if [[ "$text" =~ $PS__CRUDE_FIRST_RE ]]; then text="${text:${#BASH_REMATCH[0]}}"; fi ;;
   esac
   # shellcheck disable=SC2254  # the pattern is meant to be one
   case "$text" in
