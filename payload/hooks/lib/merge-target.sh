@@ -3412,7 +3412,7 @@ mt__push_own_words() {  # $1 = a word, its quotes removed
 # separator, the file each piece runs taken from its first words, and the file judged by whether it
 # names a merge at all.
 mt__script_route_crude() {  # $1 = command
-  local seg tok file k row tool text run real valued rtk
+  local seg tok file k row tool text run real valued rtk pushes
   local -a toks=() files=()
   while IFS= read -r seg; do
     mt_split_assignments "$seg"
@@ -3491,13 +3491,17 @@ MTCRUDE
         return 0
       fi
       # Its pushes are read in the session's folder: this cut follows no cd in front of the script.
-      case "$text" in *push*)
+      # A script that writes the word push nowhere may still make it, from a pair of braces or a
+      # word written in pieces (ps__may_build), and is read the same.
+      pushes=0
+      case "$text" in *push*) pushes=1 ;; *) ! ps__may_build "$text" || pushes=1 ;; esac
+      if [ "$pushes" -eq 1 ]; then
         mt__push_script_beside "$1" 1
         # No reading says how the script is run, so no suite has its pass here (mt__push_in_suite).
         MT__PUSH_SUITE_RUN=""
         if mt__script_pushes "$file" "" "$text"; then MT__PUSH_BESIDE=""; return 0; fi
-        MT__PUSH_BESIDE="" ;;
-      esac
+        MT__PUSH_BESIDE=""
+      fi
     done
   done <<MTEOF
 $(ps__crude_cut "$1")
@@ -3916,6 +3920,13 @@ mt__push_reaches() {  # $1 = the default branch's short name
       case "$a" in *'$'*|*'`'*) MT__PUSH_REACH=unread; return 0 ;; esac
     done
   fi
+  # With nothing to read the command by, ps__push_words cuts a word at its } as the crude cut's
+  # own, so a pair of braces in a refspec no longer closes there. Each word is asked as written.
+  if [ "$MT__PUSH_EXACT" = 0 ]; then
+    for a in ${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"}; do
+      case "$a" in -*) ;; *'{'*) if [[ "$a" =~ $re ]]; then MT__PUSH_REACH=unread; return 0; fi ;; esac
+    done
+  fi
   if [ "${#PS__PW_SPECS[@]}" -eq 0 ]; then
     if [ "$PS__PW_WIDE" = --tags ] && [ "$PS__PW_SURE" = 1 ]; then MT__PUSH_QUIET=1; return 1; fi
     MT__PUSH_REACH=none; return 0
@@ -4081,13 +4092,18 @@ mt__push_set() {  # $1 = the push as written
 # later, or behind a subcommand of git written with a brace? What was found into MT__PUSH_FRONT,
 # and into MT__PUSH_HIDDEN_SAYS, where the brace is one a suite's pass covers and the file is a
 # suite without the pass, the sentence that says what it lacks (mt__push_suite_says).
+#
+# With nothing to read the command by there is a third: a git whose words in front of its
+# subcommand the crude cut parted or could not read, with the word push somewhere behind them.
+# The push may be that git's own, and no piece of the cut holds both.
 MT__PUSH_HIDDEN_SAYS=""
 mt__push_hidden() {  # $1 = command
-  local rc i end seg re='(^|[[:space:];&|(])trap[[:space:]]'
+  local rc i end seg wide=0 re='(^|[[:space:];&|(])trap[[:space:]]'
   MT__PUSH_FRONT=""; MT__PUSH_HIDDEN_SAYS=""
-  case "$1" in *trap*push*|*git*'{'*) ;; *) return 1 ;; esac
+  case "$1" in *trap*push*|*git*'{'*) wide=1 ;; *git*push*) ;; *) return 1 ;; esac
   ps__read "$1"; rc=$?
   if [ "$rc" -ne 1 ]; then
+    [ "$wide" -eq 1 ] || return 1
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
       case "${PS__R_CMD[$i]}" in
@@ -4113,18 +4129,22 @@ mt__push_hidden() {  # $1 = command
     done
     return 1
   fi
-  if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="the push written inside a trap, which the shell runs later, after whatever else the command does"; return 0; fi
-  re='(^|[[:space:];&|(])git[[:space:]]+\{'
-  if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
-  # The same behind git's own options, a piece of the crude cut at a time, by the crude reading's
-  # own finding of the subcommand (lib/push-scope.sh). No reading says which file is a suite run
-  # plainly, so no brace has a suite's pass here.
-  while IFS= read -r seg; do
-    case "$seg" in *git*'{'*) ;; *) continue ;; esac
-    if ps__crude_git_braced "$seg"; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
-  done <<MTEOF
-$(ps__crude_cut "$1")
-MTEOF
+  if [ "$wide" -eq 1 ]; then
+    if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="the push written inside a trap, which the shell runs later, after whatever else the command does"; return 0; fi
+    re='(^|[[:space:];&|(])git[[:space:]]+\{'
+    if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
+  fi
+  # The same behind git's own options, by the crude reading's own walk of git's words
+  # (lib/push-scope.sh ps__crude_git_sub), which also says where it could not read them. No reading
+  # says which file is a suite run plainly, so no brace has a suite's pass here.
+  if ps__crude_git_sub "$1" push hidden; then
+    case "$PS__CRUDE_HOW" in
+      braced) MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs" ;;
+      built) MT__PUSH_FRONT="the word git made by a pair of braces, which the shell fills in as it runs" ;;
+      *) MT__PUSH_FRONT="a git command whose words in front of its subcommand nothing here could read (a quote or a brace that does not close inside a word, a substitution, a backslash, a redirection cut from its file or a word too long, with python3 or lib/shell-words.py missing or failed)" ;;
+    esac
+    return 0
+  fi
   return 1
 }
 
@@ -4286,6 +4306,19 @@ mt__push_as_git() {  # $1 = a command, the names it sets already filled in
 }
 
 mt__push_route_read() {  # $1 = command
+  local rc
+  mt__push_route_read_one "$1" && return 0
+  # With nothing to read the command by, a looser text is asked as well (ps__crude_second): its
+  # continued lines put together, its quotes and backslashes off, and what opens or closes a
+  # substitution parted from the word it stands against. A word the crude cut leaves a quote on
+  # is no word it matches, so `git push origin "HEAD:main"` was no push to main there.
+  ps__read "$1"; rc=$?
+  [ "$rc" -eq 1 ] || return 1
+  ps__crude_second "$1" loose || return 1
+  mt__push_route_read_one "$PS__CRUDE_SECOND"
+}
+
+mt__push_route_read_one() {  # $1 = command
   local dir rd rc i end seg loop_input short says front="" kind=""
   # The command is held by name from here and no longer as an argument: bash 3.2 copies a
   # function's arguments for every function it calls, and the walk below calls several for each

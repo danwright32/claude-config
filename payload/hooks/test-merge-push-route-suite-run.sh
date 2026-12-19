@@ -1350,6 +1350,159 @@ EOF
 nopy_lost redirected "a script whose brace stands behind a redirection" <<'EOF'
 g() { git 2>/dev/null -C "$1" "${@:2}"; }
 EOF
+# The same where the line that runs git goes on past its end, where a value of one of git's options
+# holds what the crude cut parts a command at, and behind each way a redirection is written.
+both_ways continued refused "a script whose brace stands on the line a backslash continues" <<'EOF'
+g() { git -C "$1" \
+  "${@:2}"; }
+EOF
+both_ways continued-bare refused "a script whose brace stands alone on the line a backslash continues" <<'EOF'
+g() { git \
+  "${@}"; }
+EOF
+both_ways continued-pair refused "a script whose pair of braces stands on the line a backslash continues" <<'EOF'
+git -C . \
+  {push,fetch} origin HEAD:main
+EOF
+both_ways value-and refused "a script whose brace stands behind a folder that holds an and" <<'EOF'
+g() { git -C "$(cd "$1" && pwd)" "${@:2}"; }
+EOF
+both_ways value-or refused "a script whose brace stands behind a folder that holds an or and a semicolon" <<'EOF'
+g() { git -C "$(cd "$1" || exit; pwd)" "${@:2}"; }
+EOF
+both_ways value-pipe refused "a script whose brace stands behind a folder that holds a pipe" <<'EOF'
+g() { git -C "$(echo "$1" | cat)" "${@:2}"; }
+EOF
+both_ways setting-pipe refused "a script whose brace stands behind a setting that holds a pipe" <<'EOF'
+g() { git -c core.pager='less | cat' -C "$1" "${@:2}"; }
+EOF
+both_ways setting-semi refused "a script whose brace stands behind a setting that holds a semicolon" <<'EOF'
+g() { git -c alias.x='!a;b' -C "$1" "${@:2}"; }
+EOF
+both_ways default-semi refused "a script whose brace stands behind a folder whose own braces hold a semicolon" <<'EOF'
+g() { git -C ${D:-a;b} "${@:2}"; }
+EOF
+both_ways fd10 refused "a script whose brace stands behind a redirection of a descriptor of two digits" <<'EOF'
+g() { git 10>/dev/null -C "$1" "${@:2}"; }
+EOF
+both_ways both-apart refused "a script whose brace stands behind a redirection of both outputs written apart from its file" <<'EOF'
+g() { git >& /dev/null -C "$1" "${@:2}"; }
+EOF
+both_ways readwrite refused "a script whose brace stands behind a redirection that reads and writes" <<'EOF'
+g() { git <> /dev/null -C "$1" "${@:2}"; }
+EOF
+both_ways fd-readwrite refused "a script whose brace stands behind a numbered redirection that reads and writes" <<'EOF'
+g() { git 2<> /dev/null -C "$1" "${@:2}"; }
+EOF
+both_ways blank-brace refused "a script whose subcommand is a quoted word with a blank in front of its brace" <<'EOF'
+g() { git "a b${x}" origin; }
+EOF
+both_ways fd10-value passed "a script whose only brace is the folder git -C names behind a redirection of two digits" <<'EOF'
+git 10>/dev/null -C "${R}" status
+EOF
+# A file read whole, with no line added: what each reading says of it.
+LANDS='the commits of the branch'
+REFSPEC='a refspec the shell fills in as it runs'
+LOST='whose words in front of its subcommand nothing here could read'
+whole_ways() {  # $1 = a name for the file, $2 = what the reading with python3 says, $3 = what the fallback says, $4 = what, stdin = the file
+  local out
+  cat > "$SU/payload/hooks/whole-$1.sh"; chmod +x "$SU/payload/hooks/whole-$1.sh"
+  sentence "$SU" "bash payload/hooks/whole-$1.sh"
+  if holds "$SAID" "$2"; then pass; else fail "control: with python3, $4 is not refused in the words [$2]: [$SAID]"; fi
+  out="$(nopy_answer "$SU" "bash payload/hooks/whole-$1.sh")"
+  case "$out" in
+    "untold "*"$3"*) pass ;;
+    *) fail "with no python3, $4 was let through, or not refused in the words [$3], where the reading with python3 refuses it: $out" ;;
+  esac
+}
+typed_ways() {  # $1 = command, $2 = what the reading with python3 says, $3 = what the fallback says, $4 = what
+  local out
+  sentence "$SU" "$1"
+  if holds "$SAID" "$2"; then pass; else fail "control: with python3, $4 is not refused in the words [$2]: [$SAID]"; fi
+  out="$(nopy_answer "$SU" "$1")"
+  case "$out" in
+    "untold "*"$3"*) pass ;;
+    *) fail "with no python3, $4 was let through, or not refused in the words [$3], where the reading with python3 refuses it: $out" ;;
+  esac
+}
+# A script that never writes the word push: the call hands it over in two quoted pieces.
+whole_ways unsaid "$BRACED" "$BRACED" "a script whose function runs git with its arguments and whose call writes push in two quoted pieces" <<'EOF'
+g() { git -C "$1" "${@:2}"; }
+g . "pu""sh" origin HEAD:main
+EOF
+# A word written in pieces, which the shell puts together: git, its subcommand, or both.
+whole_ways split-sub "$LANDS" "$LANDS" "a script whose push to main writes the word push with a quote inside it" <<'EOF'
+git pu"s"h origin HEAD:main
+EOF
+whole_ways split-git "$LANDS" "$LANDS" "a script whose push to main writes the word git with a quote inside it" <<'EOF'
+gi"t" push origin HEAD:main
+EOF
+whole_ways split-both "$LANDS" "$LANDS" "a script whose push to main writes both git and push with a quote inside each" <<'EOF'
+gi"t" pu"s"h origin HEAD:main
+EOF
+typed_ways 'git pu"s"h origin HEAD:main' "$LANDS" "$LANDS" "a push to main typed with a quote inside the word push"
+typed_ways 'gi"t" pu"s"h origin HEAD:main' "$LANDS" "$LANDS" "a push to main typed with a quote inside both git and push"
+typed_ways 'git pu\sh origin HEAD:main' "$LANDS" "$LANDS" "a push to main typed with a backslash inside the word push"
+# A pair of braces: as the subcommand where the text holds no word push, and in a refspec.
+typed_ways 'git pu{sh,sh} origin HEAD:main' "$BRACED" "$BRACED" "a push typed with a pair of braces inside the word push"
+typed_ways 'git push origin HEAD:{main,x}' "$REFSPEC" "$REFSPEC" "a push typed with a pair of braces behind its refspec's colon"
+typed_ways 'git push origin {HEAD:main,feature}' "$REFSPEC" "$REFSPEC" "a push typed with a pair of braces for its refspec"
+typed_ways 'git push origin {HEAD,feature}:main' "$REFSPEC" "$REFSPEC" "a push typed with a pair of braces in front of its refspec's colon"
+whole_ways pair-refspec "$REFSPEC" "$REFSPEC" "a script whose push writes a pair of braces behind its refspec's colon" <<'EOF'
+git push origin HEAD:{main,x}
+EOF
+# A pair of braces that makes the word git itself, alone or with words of the command beside it.
+FILLED='text the shell fills in as it runs'
+BUILT='the word git made by a pair of braces'
+THROUGH='the push run through another program'
+typed_ways '{git,push,origin,HEAD:main}' "$FILLED" "$BUILT" "a push to main typed as one pair of braces"
+typed_ways '{git,-C,.} push origin HEAD:main' "$FILLED" "$BUILT" "a push to main typed behind a pair of braces that makes git and its folder"
+whole_ways pair-git "$FILLED" "$BUILT" "a script whose push to main is one pair of braces" <<'EOF'
+{git,push,origin,HEAD:main}
+EOF
+# Words wholly inside quotes, a line carried on, and a push inside another command's text.
+typed_ways 'git push origin "HEAD:main"' "$LANDS" "$LANDS" "a push to main typed with its refspec in quotes"
+typed_ways '"git" push origin HEAD:main' "$THROUGH" "$LANDS" "a push to main typed with the word git in quotes"
+typed_ways "\$'git' push origin HEAD:main" "$LANDS" "$LANDS" "a push to main typed with the word git in dollar quotes"
+typed_ways 'git \
+  push origin HEAD:main' "$THROUGH" "$LANDS" "a push to main typed with its line carried on behind the word git"
+typed_ways 'eval "git push origin HEAD:main"' "not of the harmless set (eval)" "$THROUGH" "a push to main handed to eval in quotes"
+typed_ways 'echo "$(git push origin HEAD:main)"' "$LANDS" "$THROUGH" "a push to main run inside a substitution"
+# A push whose folder holds what the crude cut parts a command at: the reading with python3
+# refuses it as a push nothing can place, and the fallback says it could not read git's words.
+typed_ways 'git -C "$(cd . && pwd)" push origin HEAD:main' "cannot be read before the command runs" "$LOST" "a push to main typed behind a folder that holds an and"
+whole_ways lost-push "cannot be read before the script runs" "$LOST" "a script whose push to main stands behind a folder that holds an and" <<'EOF'
+git -C "$(cd . && pwd)" push origin HEAD:main
+EOF
+# Controls: the fallback still lets through what holds no push it could not read.
+nopy_passes() {  # $1 = command, $2 = what
+  local out
+  sentence "$SU" "$1"
+  if [ -z "$SAID" ]; then pass; else fail "control: with python3, $2 is refused: [$SAID]"; fi
+  out="$(nopy_answer "$SU" "$1")"
+  if [ "$out" = passed ]; then pass; else fail "with no python3, $2 was refused where the reading with python3 lets it through: $out"; fi
+}
+nopy_passes 'git push origin feature' "a branch pushed to its own name"
+nopy_passes 'git {status,-s}' "a pair of braces that makes no push"
+nopy_passes 'git stash show stash@{0}; echo push' "a brace behind a subcommand written out, with the word push printed beside it"
+nopy_passes 'git -C "$(cd . && pwd)" status' "a folder that holds an and, with no push and no brace behind it"
+both_ways apart-value passed "a script whose only brace is the folder git -C names behind redirections written apart" <<'EOF'
+git >& /dev/null 2<> /dev/null -C "${R}" status
+EOF
+# Refused by the fallback alone, which refuses more than it can read: git's words could not be
+# followed, and the word push stands somewhere behind them, here in a line that prints it.
+cat > "$SU/payload/hooks/whole-lost-word.sh" <<'EOF'
+git -C "$(cd "$1" && pwd)" status
+echo "no push here"
+EOF
+chmod +x "$SU/payload/hooks/whole-lost-word.sh"
+sentence "$SU" 'bash payload/hooks/whole-lost-word.sh'
+if [ -z "$SAID" ]; then pass; else fail "control: with python3, a script with no push whose folder holds an and is refused: [$SAID]"; fi
+out="$(nopy_answer "$SU" 'bash payload/hooks/whole-lost-word.sh')"
+case "$out" in
+  "untold "*"$LOST"*) pass ;;
+  *) fail "with no python3, a script whose git could not be read word for word, with the word push behind it, was not refused as unread: $out" ;;
+esac
 
 echo "merge-push-route-suite-run: every merge gate the hooks block registers (#4989)"
 

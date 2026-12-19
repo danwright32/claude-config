@@ -752,7 +752,8 @@ ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
   # Most commands never mention it, and this runs before every Bash call, so they leave here
   # without starting anything. One that holds a pair of braces may still run it (ps__may_build):
   # the command the pair makes is then a record below whose text holds the subcommand. With no
-  # reader nothing writes a pair out, and the crude cut finds no segment that names it.
+  # reader the crude cut finds no segment that names it, and git's own words are walked for the
+  # one a pair in the subcommand's place makes (ps__runs_git_sub_crude).
   case "$cmd" in *"$sub"*) ;; *) ps__may_build "$cmd" || return 1 ;; esac
   # Split where the SHELL would, outside quotes and heredoc bodies (claude-config#532). The old
   # split cut on every separator in the text, so a push quoted inside an argument (an issue body, a
@@ -772,13 +773,25 @@ ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
     done
     return 1
   fi
-  local loop_input; loop_input="$(ps__crude_cut "$cmd")" || true
+  ps__runs_git_sub_crude "$cmd" "$sub" && return 0
+  # The shell reads another text than the one written where a line is continued or a word is
+  # written in pieces, so that text is asked as well (ps__crude_second).
+  ps__crude_second "$cmd" || return 1
+  ps__runs_git_sub_crude "$PS__CRUDE_SECOND" "$sub"
+}
+
+# ps__runs_git_sub with nothing to read the command by: a piece of the crude cut that names git
+# and the subcommand, or a git whose own words make the subcommand (ps__crude_git_sub).
+ps__runs_git_sub_crude() {   # $1 = command, $2 = the git subcommand
+  local cmd="$1" sub="$2" seg loop_input
+  set --
+  loop_input="$(ps__crude_cut "$cmd")" || true
   while IFS= read -r seg; do
     case "$seg" in *"$sub"*) ps_runs_git "$seg" "$sub" && return 0 ;; esac
   done <<LOOP_INPUT
 $loop_input
 LOOP_INPUT
-  return 1
+  ps__crude_git_sub "$cmd" "$sub" runs
 }
 
 # The cut every reader falls back to when nothing can read the command (no python3, no
@@ -1507,7 +1520,7 @@ ps__runs_tool() {   # $1 = one command, $2 = gh | git, $3 = the subcommand, $4 =
   read -r -a words <<< "$1"
   for w in ${words[@]+"${words[@]}"}; do
     w="${w#[(\{]}"; w="${w%%[)\}]*}"
-    ps__crude_names "$w" "$2" && tool=1
+    ps__crude_names "$w" "$2" && tool=1   # gh-reader: the crude reading, when there is no other
     if [ "$w" = "$3" ] && [ "$sub" = 0 ]; then
       sub=1
       if [ -z "${4:-}" ] || [ "$any_act" = 1 ]; then last=$k; fi
@@ -1524,76 +1537,233 @@ ps__runs_tool() {   # $1 = one command, $2 = gh | git, $3 = the subcommand, $4 =
   return 0
 }
 
-# The crude reading's one test of whether a word names the program, bare or by a path.
+# The crude reading's one test of whether a word names the program, bare or by a path. A hook
+# that calls it compares a word with the program's name, as one that writes the comparison out
+# does, and lib/word-position-scan.py reads a call of it as that.
 ps__crude_names() {   # $1 = one word, $2 = gh | git
-  [ "${1##*/}" = "$2" ]   # gh-reader: the crude reading, when there is no other
+  [ "${1##*/}" = "$2" ]
 }
 
-# With nothing to cut a command into words: does one piece of the crude cut run git with a
-# subcommand that holds a brace, which the shell fills in as it runs? The subcommand is found as
-# the shared reader finds it (lib/shell-words.py, GIT_VALUED): the first word behind git that is
-# no option of git's own, no value of one that takes a value, and no redirection. git is a word
-# that names it once what opens a group or a substitution or sends a command to the background in
-# front of it, and its quotes, are taken off.
+# ---- git's own words, with nothing to read a command by (claude-config#5347) ----
+# The crude cut parts a command at every separator and every blank, so the word a piece names
+# behind git is not always git's subcommand: options of git's own stand in front of it, one of
+# them with a value, and a redirection may. ps__crude_git_sub walks those words as the shared
+# reader does (lib/shell-words.py git_path), for the two questions that reader answers and the
+# crude cut could not: is git's subcommand a word the shell fills in as it runs, and does a pair
+# of braces in its place make the subcommand asked about.
 #
-# These words are cut at every blank, so a word written with a blank in quotes, or with an escaped
-# blank, is more words than the shell reads, and the word taken for the subcommand may be the end
-# of an option's value. Behind a word in front of the subcommand that holds an odd count of either
-# quote, ends in a backslash or is longer than PS__CRUDE_WORD_MAX, a brace in any later word of
-# the piece is taken for the subcommand's, which refuses more commands than run one. The length
-# is what keeps bash 3.2's pattern substitution, whose cost grows with the square of the word, off
-# a long word: a longer word that ends in git is taken for git unread.
+# What it cannot read it does not pass over. A word in front of the subcommand is read only where
+# it is whole (ps__crude_plain). Behind one that is not, git's subcommand may be any later word of
+# the text, so the walk is lost and answers for the whole text behind that word (ps__crude_behind),
+# which refuses more commands than run one.
+#
+# The words are those of ps__crude_pieces, which puts a line a backslash continues together with
+# the next before the cut. git is a word that names it once what opens a group or a substitution
+# or sends a command to the background in front of it, and its quotes, are taken off. No word
+# longer than PS__CRUDE_WORD_MAX is read: bash 3.2's pattern substitution costs the square of a
+# word's length, and a longer word that ends in git is taken for git unread.
 PS__CRUDE_WORD_MAX=256
-ps__crude_git_braced() {   # $1 = one piece of the crude cut
-  local -a w=()
-  local k=0 n word q lost step
-  case "$1" in *git*'{'*) ;; *) return 1 ;; esac
-  read -r -a w <<PSWORDS
-$1
-PSWORDS
-  n=${#w[@]}
-  while [ "$k" -lt "$n" ]; do
-    word="${w[$k]}"; k=$((k + 1))
-    case "$word" in *git|*git[\"\']) ;; *) continue ;; esac
-    if [ "${#word}" -le "$PS__CRUDE_WORD_MAX" ]; then
-      word="${word##*[\(\`\&]}"; word="${word//[\"\'\\]/}"
-      ps__crude_names "$word" git || continue
-    fi
-    lost=0
-    while [ "$k" -lt "$n" ] && [ "$lost" -eq 0 ]; do
-      word="${w[$k]}"
-      if [ "${#word}" -gt "$PS__CRUDE_WORD_MAX" ]; then lost=1; k=$((k + 1)); break; fi
-      # How many words stand in front of the subcommand here: an option and its value, an option
-      # alone, a redirection written apart from its file, or one written against it.
-      case "${word//[\"\']/}" in
-        -C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env) step=2 ;;
-        -?*) step=1 ;;
-        [0-9]'>'|[0-9]'>>'|[0-9]'<'|'>'|'>>'|'<'|'<<'|'<<-'|'<<<'|'&>'|'&>>'|'>|') step=2 ;;
-        [0-9]'>'*|[0-9]'<'*|'>'*|'<'*|'&>'*) step=1 ;;
-        *) break ;;
-      esac
-      while [ "$step" -gt 0 ] && [ "$k" -lt "$n" ]; do
-        word="${w[$k]}"
-        if [ "${#word}" -gt "$PS__CRUDE_WORD_MAX" ]; then lost=1
-        else
-          q="${word//[!\"]/}"; [ "$((${#q} % 2))" -eq 0 ] || lost=1
-          q="${word//[!\']/}"; [ "$((${#q} % 2))" -eq 0 ] || lost=1
-          case "$word" in *\\) lost=1 ;; esac
-        fi
-        k=$((k + 1)); step=$((step - 1))
-      done
-    done
-    if [ "$lost" -eq 1 ]; then
-      while [ "$k" -lt "$n" ]; do
-        case "${w[$k]}" in *'{'*) return 0 ;; esac
-        k=$((k + 1))
-      done
-      return 1
-    fi
-    [ "$k" -lt "$n" ] || return 1
-    case "${w[$k]}" in *'{'*) return 0 ;; esac
+# git's options that take the next word as their value: lib/shell-words.py GIT_VALUED, which
+# test-push-scope.sh holds this list to.
+PS__CRUDE_GIT_VALUED="-C -c --git-dir --work-tree --namespace --exec-path --config-env"
+PS__CRUDE_QUOTED=$'^([^"\']*)("([^"]*)"|\'([^\']*)\')(.*)$'
+# A redirection as lib/shell-words.py REDIRECT_WORD reads one: its file is what stands behind the
+# operator, or the next word where nothing does.
+PS__CRUDE_REDIRECT='^[0-9]*(<<<|<<-|<<|<>|<&|>&|>>|&>>|&>|<|>)(.*)$'
+PS__CRUDE_PAIR='\{[^{}[:space:]]*(,|\.\.)[^{}[:space:]]*\}'
+PS__CRUDE_ONE_PAIR='^([^{}]*)\{([^{}]*)\}([^{}]*)$'
+PS__CRUDE_JOIN=(-e ':a' -e '/(^|[^\\])(\\\\)*\\$/{' -e '$!N' -e 's/\\\n//' -e '$!ba' -e '}')
+PS__CRUDE_HOW=""; PS__CRUDE_PLAIN=""; PS__CRUDE_SECOND=""
+PS__CRUDE_OUT=()
+
+# The crude cut of a command whose continued lines are put together first, as the shell reads
+# them: an odd count of backslashes at a line's end takes the line break with it.
+ps__crude_pieces() {   # $1 = command
+  printf '%s\n' "$1" | LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/(&&|\|\||;|\|)/\n/g'
+}
+
+# One word of the crude cut as the shell reads it, its quotes off, into PS__CRUDE_PLAIN. 1 for a
+# word that is not whole or that this does not read: one too long, one holding a backslash, a
+# backtick, a parenthesis or `$[`, one whose braces do not pair, and one with a quote that does not
+# close in it. Such a word is a piece of a longer one, cut at a blank or a separator inside it.
+ps__crude_plain() {   # $1 = one word
+  local rest="$1" open shut
+  PS__CRUDE_PLAIN=""
+  [ "${#rest}" -le "$PS__CRUDE_WORD_MAX" ] || return 1
+  case "$rest" in *\\*|*'`'*|*'('*|*')'*|*'$['*) return 1 ;; esac
+  open="${rest//[!\{]/}"; shut="${rest//[!\}]/}"
+  [ "${#open}" -eq "${#shut}" ] || return 1
+  case "$rest" in *[\"\']*) ;; *) PS__CRUDE_PLAIN="$rest"; return 0 ;; esac
+  while [[ "$rest" =~ $PS__CRUDE_QUOTED ]]; do
+    PS__CRUDE_PLAIN+="${BASH_REMATCH[1]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}"; rest="${BASH_REMATCH[5]}"
   done
+  case "$rest" in *[\"\']*) return 1 ;; esac
+  PS__CRUDE_PLAIN+="$rest"
+}
+
+# A word holding one simple pair of braces written out as the shell writes it, each word it makes
+# into PS__CRUDE_OUT in order. 1 for a pair this does not write out: a range, a pair inside or
+# beside another, and one in a word that holds a quote, a backslash or a `$`.
+ps__crude_write_out() {   # $1 = one word
+  local pre alts post alt
+  PS__CRUDE_OUT=()
+  [ "${#1}" -le "$PS__CRUDE_WORD_MAX" ] || return 1
+  case "$1" in *'$'*|*'..'*|*[\"\'\\]*) return 1 ;; esac
+  [[ "$1" =~ $PS__CRUDE_ONE_PAIR ]] || return 1
+  pre="${BASH_REMATCH[1]}"; alts="${BASH_REMATCH[2]}"; post="${BASH_REMATCH[3]}"
+  case "$alts" in *,*) ;; *) return 1 ;; esac
+  while :; do
+    alt="${alts%%,*}"
+    [ -z "$pre$alt$post" ] || PS__CRUDE_OUT+=("$pre$alt$post")
+    case "$alts" in *,*) alts="${alts#*,}" ;; *) break ;; esac
+  done
+  return 0
+}
+
+# Behind a git whose words could not be read: may this text hold its subcommand? For the merge
+# gates (hidden) any brace may, and so may the word asked about; for the push questions (runs) the
+# word asked about and any pair of braces. How into PS__CRUDE_HOW.
+ps__crude_behind() {   # $1 = a word or a piece of the crude cut, $2 = the subcommand asked about, $3 = hidden | runs
+  if [ "$3" = hidden ]; then
+    case "$1" in
+      *'{'*) PS__CRUDE_HOW=braced; return 0 ;;
+      *"$2"*) PS__CRUDE_HOW=lost; return 0 ;;
+    esac
+    return 1
+  fi
+  case "$1" in *"$2"*) PS__CRUDE_HOW=named; return 0 ;; esac
+  if [[ "$1" =~ $PS__CRUDE_PAIR ]]; then PS__CRUDE_HOW=named; return 0; fi
   return 1
+}
+
+# The walk. 0 with how in PS__CRUDE_HOW:
+#   hidden  braced, where a git's subcommand holds a brace; built, where a simple pair of braces
+#           makes the word git itself; lost, where a git's words could not be read and the
+#           subcommand asked about stands somewhere behind them, with no brace there
+#   runs    named, where a git's subcommand is the one asked about once a simple pair of braces in
+#           front of it or in its place is written out and its quotes are off, where such a pair
+#           cannot be written out, and where a git's words could not be read and the subcommand
+#           or a pair stands somewhere behind them
+# 1 where no git of the text does. A text the cut itself could not be made of is lost.
+ps__crude_git_sub() {   # $1 = a command or a script's text, $2 = the subcommand asked about, $3 = hidden | runs
+  local sub="$2" mode="$3" pieces seg word plain n k valued made lost=0 had_f=0 rc=1
+  local -a w=()
+  local IFS=$' \t\n'
+  PS__CRUDE_HOW=""
+  case "$1" in *git*) ;; *) return 1 ;; esac
+  if ! pieces="$(ps__crude_pieces "$1")"; then PS__CRUDE_HOW=lost; return 0; fi
+  # Held by name from here: bash 3.2 copies a function's arguments for every function it calls.
+  set --
+  # The words are split at blanks alone, never matched against the files of the folder.
+  case "$-" in *f*) had_f=1 ;; esac
+  set -f
+  while IFS= read -r seg; do
+    if [ "$lost" -eq 1 ]; then
+      if ps__crude_behind "$seg" "$sub" "$mode"; then rc=0; break; fi
+      continue
+    fi
+    case "$seg" in *git*) ;; *) continue ;; esac
+    w=($seg); n=${#w[@]}; k=0; made=0
+    while [ "$k" -lt "$n" ]; do
+      word="${w[$k]}"
+      # A simple pair of braces that may make the word git is written out, and the words it makes
+      # are looked through like any others. made is where they end.
+      case "$word" in
+        *'{'*git*|*git*'}'*)
+          if ps__crude_write_out "$word" && [ "${#PS__CRUDE_OUT[@]}" -gt 0 ]; then
+            w=(${w[@]+"${w[@]:0:$k}"} "${PS__CRUDE_OUT[@]}" ${w[@]+"${w[@]:$((k + 1))}"}); n=${#w[@]}
+            made=$((k + ${#PS__CRUDE_OUT[@]})); word="${w[$k]}"
+          fi ;;
+      esac
+      k=$((k + 1))
+      case "$word" in *git|*git[\"\']) ;; *) continue ;; esac
+      if [ "${#word}" -le "$PS__CRUDE_WORD_MAX" ]; then
+        word="${word##*[\(\`\&]}"; word="${word//\$[\"\']/}"; word="${word//[\"\'\\]/}"
+        ps__crude_names "$word" git || continue   # gh-reader: the crude reading of git's own words, when there is no other
+      fi
+      # A git the pair made is one the merge gates cannot read a push behind.
+      if [ "$mode" = hidden ] && [ "$k" -le "$made" ]; then PS__CRUDE_HOW=built; rc=0; break 2; fi
+      # The words in front of the subcommand: an option, the value of one that takes a value, a
+      # redirection and its file. valued is 1 where the next word is such a value, 2 where it is
+      # a redirection's file.
+      valued=0
+      while [ "$k" -lt "$n" ]; do
+        word="${w[$k]}"
+        if [ "$mode" = runs ] && [[ "$word" =~ $PS__CRUDE_PAIR ]]; then
+          if ps__crude_write_out "$word"; then
+            w=(${w[@]+"${w[@]:0:$k}"} ${PS__CRUDE_OUT[@]+"${PS__CRUDE_OUT[@]}"} ${w[@]+"${w[@]:$((k + 1))}"}); n=${#w[@]}
+            continue
+          fi
+          PS__CRUDE_HOW=named; rc=0; break 3
+        fi
+        if ! ps__crude_plain "$word"; then lost=1; break; fi
+        plain="$PS__CRUDE_PLAIN"
+        if [ "$valued" -gt 0 ]; then valued=0; k=$((k + 1)); continue; fi
+        case "$plain" in
+          -?*)
+            case " $PS__CRUDE_GIT_VALUED " in *" $plain "*) valued=1 ;; esac
+            k=$((k + 1)); continue ;;
+        esac
+        if [[ "$plain" =~ $PS__CRUDE_REDIRECT ]]; then
+          [ -n "${BASH_REMATCH[2]}" ] || valued=2
+          k=$((k + 1)); continue
+        fi
+        # The subcommand, as written and with its quotes off.
+        if [ "$mode" = hidden ]; then
+          case "$word" in *'{'*) PS__CRUDE_HOW=braced; rc=0; break 3 ;; esac
+        else
+          plain="${plain%%&>*}"; plain="${plain%%[<>]*}"
+          if [ "$plain" = "$sub" ]; then PS__CRUDE_HOW=named; rc=0; break 3; fi
+        fi
+        break
+      done
+      # A redirection the cut parted from its file leaves the words behind it unread as well.
+      if [ "$valued" -eq 2 ] && [ "$k" -ge "$n" ]; then lost=1; fi
+      if [ "$lost" -eq 1 ]; then
+        while [ "$k" -lt "$n" ]; do
+          if ps__crude_behind "${w[$k]}" "$sub" "$mode"; then rc=0; break 3; fi
+          k=$((k + 1))
+        done
+        break
+      fi
+    done
+  done <<PSPIECES
+$pieces
+PSPIECES
+  [ "$had_f" -eq 1 ] || set +f
+  return "$rc"
+}
+
+# With nothing to read a command by, a second reading of it is made where the shell reads another
+# text than the one written: a line a backslash continues, which the crude cut parts in two, and
+# a word written in pieces (a quote or a backslash inside it, lib/brace-pair.sh), which no word of
+# the cut matches. The text for it into PS__CRUDE_SECOND, its continued lines put together and,
+# where a word is written in pieces, every quote and backslash off. 1 where the command needs
+# none, or none could be made.
+#
+# Asked for a loose one, the second text is made for any command that holds a quote, a backslash,
+# a backtick or a parenthesis, with the quotes and backslashes off and a blank in place of each
+# backtick and parenthesis: a word that is quoted whole, or that stands against what opens a
+# substitution, is then a word of the cut (`git push origin "HEAD:main"`, `x=$(git push)`). It
+# sees more commands than the first reading and is for a caller that asks both.
+ps__crude_second() {   # $1 = command, $2 = loose, or nothing
+  local how=""
+  PS__CRUDE_SECOND=""
+  case "$1" in *\\$'\n'*) how=join ;; esac
+  if [ "${2:-}" = loose ]; then
+    case "$1" in *[\"\'\\\`\(\)]*) how=loose ;; esac
+  elif declare -F bp_holds_split >/dev/null 2>&1; then
+    ! bp_holds_split "$1" command || how=plain
+  else
+    case "$1" in *[\"\'\\]*) how=plain ;; esac
+  fi
+  case "$how" in
+    join) PS__CRUDE_SECOND="$(printf '%s\n' "$1" | LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}")" || return 1 ;;
+    plain) PS__CRUDE_SECOND="$(printf '%s\n' "$1" | LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/\$(["'"'"'])/\1/g' -e 's/["'"'"'\\]//g')" || return 1 ;;
+    loose) PS__CRUDE_SECOND="$(printf '%s\n' "$1" | LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/\$(["'"'"'])/\1/g' -e 's/["'"'"'\\]//g' -e 's/[`()]/ /g')" || return 1 ;;
+    *) return 1 ;;
+  esac
+  [ -n "$PS__CRUDE_SECOND" ] && [ "$PS__CRUDE_SECOND" != "$1" ]
 }
 
 # ps_runs_gh and ps_runs_git for the command at record $2 of a reading this shell holds (ps__read,

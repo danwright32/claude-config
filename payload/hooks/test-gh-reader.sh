@@ -1634,13 +1634,21 @@ PY
 cat > "$F/marked.sh" <<'SH'
 [ "$t" = "git" ] || return 1   # gh-reader: smuggled past the scan
 SH
+# The crude reading's own test of a word against the program's name (lib/push-scope.sh
+# ps__crude_names) is the same comparison behind a function's name, so a hook that calls it reads
+# by word position as one that writes the comparison out does (claude-config#5347).
+cat > "$F/helper.sh" <<'SH'
+if ps__crude_names "${w[0]}" git && [ "${w[1]}" = push ]; then pushes=1; fi
+ps__crude_names "$t" "$tool" || return 1   # gh-reader: smuggled past the scan
+SH
 scan "$F"
 check_eq "a hook reading by word position fails the scan" "1" "$rc"
-for want in "position.sh:3:" "position.sh:4:" "lib/position.py:1:" "lib/position.py:3:" "lib/position.py:5:" "marked.sh:1: carries gh-reader: outside"; do
+for want in "position.sh:3:" "position.sh:4:" "lib/position.py:1:" "lib/position.py:3:" "lib/position.py:5:" "marked.sh:1: carries gh-reader: outside" \
+            "helper.sh:1: compares a word with the program's name" "helper.sh:2: carries gh-reader: outside"; do
   case "$out" in *"$want"*) ok ;; *) bad "the scan names $want: $out" ;; esac
 done
 case "$out" in *"position.sh:2:"*) bad "a comment naming the command is not a reading: $out" ;; *) ok ;; esac
-case "$out" in *"findings=6"*) ok ;; *) bad "exactly the six readings are flagged: $out" ;; esac
+case "$out" in *"findings=8"*) ok ;; *) bad "exactly the eight readings are flagged: $out" ;; esac
 
 # --- a redirection glued to a word or written among the words, and a function's body (#3252) ------
 # The shell ends a word at a redirection's operator and takes every redirection out of a command
