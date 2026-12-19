@@ -30,9 +30,14 @@
 # the repository, the branch, the sha and how long the review took, then the review text as claude
 # wrote it. A review that ran out of time, errored or printed nothing is reported in its own words
 # once, so a review that could not run is never mistaken for a review that found nothing (L11,
-# L98). A review still `.pending` past its deadline plus a minute of grace, which means the runner
-# died without writing, is reported once as not finished and rewritten as a finished file saying
-# so, so it stops being pending and every session learns of it exactly once.
+# L98). A review still `.pending` past its deadline plus a minute of grace is settled by what it is:
+# - A pull request review still in its starting phase (lib/pr-review.sh) is never written as
+#   finished. Its marker is taken down once its start's process is proved gone, so the next check
+#   starts it again and names why; while that process runs, it is left for the next check.
+# - A pull request review read in groups is settled by lib/pr-review.sh check, and is written up
+#   here, as below, only when that check cannot settle it.
+# - Any other, whose runner died without writing, is rewritten as a finished file saying it did not
+#   finish, so it stops being pending and every session learns of it exactly once.
 #
 # CAPPED (claude-config#560). What this prints reaches the session as additionalContext, which the
 # platform cuts at 10,000 characters with nothing said, so a long review arrived as its first part
@@ -47,8 +52,10 @@
 # mostly built by agents, which never fire UserPromptSubmit. They were 2,008 of the 2,010 finished
 # files on 2026-10-12, and walking them is what timed the hook out. They are dropped by NAME, in the
 # one awk that lists what is unshown, so none costs a process. A pending one past its deadline is
-# still settled below, so its marker cannot keep every session off the fast path; and so is every
-# other repository's, by whichever session prompts first (claude-config#1095).
+# still settled below, as WHAT IT SAYS gives, so a dead one's marker cannot keep every session off
+# the fast path; and so is every other repository's, by whichever session prompts first
+# (claude-config#1095). A start whose process still runs keeps its marker until the next check
+# stops it and takes it down.
 #
 # Nothing below may start a process per FILE, nor per review before the budget has decided to show
 # it: the state directory holds every repository's reviews for 14 days (1,975 files on 2026-10-03),
@@ -263,9 +270,12 @@ body_bound() {   # $1 = finished review file -> sets bound
   done < "$1"
 }
 
-# A pending review past its deadline (plus a minute of grace for the runner's own kill) means the
-# runner died without writing. It is rewritten as a finished file in its own words, once, so it
-# joins the ordinary lifecycle below and stops being pending for everybody.
+# A pending review past its deadline (plus a minute of grace for the runner's own kill) is settled
+# as the header says. A pull request review's start is taken down once its process is proved gone,
+# or left for the next check while that process runs. A review in groups goes to lib/pr-review.sh
+# check first. Any other means the runner died without writing: it is rewritten as a finished file
+# in its own words, once, so it joins the ordinary lifecycle below and stops being pending for
+# everybody.
 #
 # Both loops are guarded by a count first: under the bash macOS ships (3.2) expanding an EMPTY array
 # with `set -u` on is an unbound variable error, and the first version of this hook died there on
