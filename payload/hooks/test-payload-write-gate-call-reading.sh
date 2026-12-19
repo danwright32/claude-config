@@ -344,6 +344,20 @@ for rid in ("t01", "t10", "t11", "t12"):
 # The real writes of the corpus the gate let through before it read them (claude-config#5331).
 for rid in ("r47", "r48", "r49", "r50", "r56", "r57"):
     say(seen.get(rid) == "refused", "%s: a real write of the corpus the gate once let through is refused" % rid, str(seen.get(rid)))
+# A script file that writes to the path it is handed (claude-config#5400). The reading keeps a
+# shell that runs a file as typed, so what it answers there is the gate's own answer: the write
+# is refused by both, and the twin that only prints what it is handed is passed by both.
+HANDED = [
+    ("y01", "echo x > \"$1\"", "refused"),
+    ("y02", "cat \"$1\"", "passed"),
+]
+for name, body, want in HANDED:
+    cmd = "cat > %s/%s.sh <<'EOF'\n%s\nEOF\nbash %s/%s.sh \"%s/payload/hooks/x.sh\"" % (ELSE, name, body, ELSE, name, DEV)
+    v = cr.verdict(cmd, ask)
+    today = ask(cmd)
+    say(v["verdict"] == want and today == (2 if want == "refused" else 0),
+        "%s: a script file handed a payload file is %s by the reading and by the gate alike" % (name, want),
+        json.dumps({"gate": today, "class": v["class"], "why": v["why"], "answers": v["answers"], "verdict": v["verdict"]})[:600])
 
 print("5. the writes a call's words do not show (claude-config#5331)")
 DIFF = "--- a/pl/x.sh\n+++ b/pl/x.sh\n@@ -1 +1 @@\n-a\n+b\n"
