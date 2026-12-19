@@ -301,6 +301,7 @@ ahead_at_turn(){
     canceled) mah_ok at-turn; ahead_at=canceled; ahead_line="canceled:$why"
       case "$why" in
         outside-move) say "#$pr's ahead test was canceled: main moved to $(ahead_word sha "$ans" | cut -c 1-7), a merge outside the line." ;;
+        holder-not-merged) say "#$pr's ahead test was canceled: the pull request it was built on stopped without merging, so main is still at $(ahead_word sha "$ans" | cut -c 1-7)." ;;
         new-head-2) say "#$pr's ahead test was canceled: #$pr has a new head, $(ahead_word sha "$ans" | cut -c 1-7)." ;;
         run-canceled) say "#$pr's ahead test was canceled: its run was canceled." ;;
         *) say "#$pr's ahead test was canceled: it never started a run." ;;
