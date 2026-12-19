@@ -18739,10 +18739,11 @@ unless Dan writes it). There a merge that deploys runs overnight, and only in tw
 to a pinned head commit and its checks by something else: the merge helper installed in `~/.claude`
 (`hooks/lib/merge-when-ready.sh`, never a checkout's copy), and a typed `gh pr merge --admin`, which
 is judged as above with no `adminMerge` needed beside it. The helper counts only where the whole
-line, as written, has one shape: at most one `cd` to a folder written out, then the installed
-helper run by itself or handed to `bash` (with at most rtk in front), then the pull request's
-number and the helper's flags but `--log`, which names a file it writes, then at most `2>&1` and
-`| tail`. Its own gates are what hold the merge, and a
+line, as written, has one shape: at most one `cd` to a folder written out, joined by `&&`, then
+the installed helper run by itself or handed to `bash` (with at most rtk in front), then the pull
+request's number and the helper's flags but `--log`, which names a file it writes, then at most
+`2>&1`. A pipe is outside the shape, since the session is told the exit of the pipe's last
+program in place of the helper's. Its own gates are what hold the merge, and a
 variable set anywhere in the line, a file written, or another program in front can swap them, so a
 line holding anything else is no helper form, harmless or not. Nothing yet reads whether the deploy
 that merge starts succeeded, or stops the next merge after one that failed: that is the second
@@ -21169,11 +21170,13 @@ an open pull request, with every check the base branch requires passing on that 
 else failing or still running. A merge sent any other way is refused and told those two forms, and
 a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
 ~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
-with nothing in front of `bash` but `cd <folder> &&` and nothing after the flags but `2>&1` or
-`| tail -<lines>`. Sleep mode does not yet check that the deploy a merge starts succeeded, and does
-not yet stop further merges after one that failed (the second half of #4920), so until that lands
-a failed deploy overnight is caught only by the repository's own alerts. The setting is only for an
-entry
+with nothing in front of `bash` but `cd <folder> &&` and nothing after the flags but `2>&1`. The
+folder is written in letters, digits and `. _ - /`, with `~/` allowed at its start, or wholly in
+quotes, where spaces are allowed and `~` is not. A pipe such as `| tail` is refused, because it
+hides how the helper ended. Sleep mode does not yet check that the deploy a merge starts
+succeeded, and does not yet stop further merges after one that failed (the second half of #4920),
+so until that lands a failed deploy overnight is caught only by the repository's own alerts. The
+setting is only for an entry
 that says `"mergeDeploys": true`; anywhere else, or with any other value, it makes the whole file
 unreadable.
 

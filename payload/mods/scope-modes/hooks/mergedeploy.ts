@@ -286,9 +286,11 @@ const pushToDefault = (args: string[], where: Where): string | undefined => {
 export type PinnedForm = 'helper' | 'admin'
 const INSTALLED_HELPER = '/.claude/hooks/lib/merge-when-ready.sh'
 const forRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-// The pieces a helper line may be made of. Each is text neither shell expands, splits, assigns
-// from or redirects: a word holding `$`, a backquote, a bracket, a brace, `<`, `>`, `*`, `?`, `!`,
-// `\` or a quote mark fits none of them, but for the spellings of the helper listed below.
+// The pieces a helper line may be made of. None can assign a variable, redirect or run a command:
+// a word holding `$`, a backquote, a bracket, a brace, `<`, `>`, `*`, `?`, `!` or `\` fits none of
+// them, but for the spellings of the helper listed below. A shell rewrites two of them and only as
+// written here: a folder's leading `~/`, and a folder wholly in quotes, whose quotes hold nothing
+// but letters, digits, `_ . / -` and spaces.
 const GAP = '[ \\t]'
 const FOLDER = `(?:(?:~\\/)?[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/-]*|"[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/ -]*"|'[A-Za-z0-9_.\\/][A-Za-z0-9_.\\/ -]*')`
 const REPO = '[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+'
@@ -296,11 +298,11 @@ const REPO = '[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+'
 const FLAG = `(?:[0-9]+|(?:--repo|-R)${GAP}+${REPO}|--repo=${REPO}|--squash|-s|--merge|-m|--rebase|-r|--delete-branch|-d|--first)`
 const helperLine = (home?: string): RegExp => {
   const folder = home?.replace(/\/+$/, '')
-  const homes = ['~', '$HOME', '${HOME}', '"$HOME', '"${HOME}', ...(folder && /^[A-Za-z0-9_.\/-]+$/.test(folder) ? [folder, `"${folder}`] : [])]
+  const homes = ['~', '$HOME', '${HOME}', '"$HOME', '"${HOME}', ...(folder && /^\/[A-Za-z0-9_.\/-]+$/.test(folder) ? [folder, `"${folder}`] : [])]
   const helper = homes.map(h => forRegExp(`${h}${INSTALLED_HELPER}${h.startsWith('"') ? '"' : ''}`)).join('|')
   return new RegExp(
-    `^${GAP}*(?:cd${GAP}+${FOLDER}${GAP}*(?:&&|;)${GAP}*)?(?:rtk${GAP}+)?(?:(?:\\/bin\\/)?bash${GAP}+)?(?:${helper})` +
-      `(?:${GAP}+${FLAG})*(?:${GAP}+2>&1)?(?:${GAP}*\\|${GAP}*tail${GAP}+(?:-[0-9]+|-n${GAP}+[0-9]+))?${GAP}*$`,
+    `^${GAP}*(?:cd${GAP}+${FOLDER}${GAP}*&&${GAP}*)?(?:rtk${GAP}+)?(?:(?:\\/bin\\/)?bash${GAP}+)?(?:${helper})` +
+      `(?:${GAP}+${FLAG})*(?:${GAP}+2>&1)?${GAP}*\\n?$`,
   )
 }
 /**
@@ -308,13 +310,15 @@ const helperLine = (home?: string): RegExp => {
  * merge it sends to a pinned head and its checks, so the helper counts only where the whole line,
  * as written (`raw`), shows that those gates are the installed ones, run as installed. The line is
  * held to one shape, and anything outside it is no helper form, harmless or not:
- * - at most one change of folder first, to a folder written out;
+ * - at most one change of folder first, to a folder written out, joined by `&&` so the helper
+ *   runs only in that folder;
  * - then the copy installed in the home folder's .claude, spelled from `~`, `$HOME` or the home
  *   folder's own path (`home`, when the caller knows it), run by itself or handed to bash, with
  *   at most rtk in front. A checkout's copy can be edited by the session about to run it, and a
  *   project's own .claude folder is a checkout;
  * - then the pull request's number and the helper's flags, but for the one naming a file it
- *   writes, and at most the two streams joined and the tail of them.
+ *   writes, and at most the two streams joined. A pipe is outside the shape: the session is told
+ *   the exit of the pipe's last program, never the helper's.
  * So nothing in the line can set a variable, write a file, define a command or name another
  * program for the helper to run under: each of those can swap the gates the helper asks, the
  * programs it finds, or the folder `~` names. With no `raw`, as from a caller that does not know
@@ -629,7 +633,7 @@ export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string |
   if (needsPinnedForm(act, policy))
     return form
       ? undefined
-      : `a merge in ${policy.repo} deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags but --log, nothing in front of bash but cd <folder> &&, nothing after the flags but 2>&1 or | tail -<lines>), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)`
+      : `a merge in ${policy.repo} deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags but --log; nothing in front of bash but cd <folder> &&, the folder written in letters, digits and . _ - / with ~/ allowed at its start, or wholly in quotes where spaces are allowed and ~ is not; nothing after the flags but 2>&1, and no pipe, which hides how the helper ended), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)`
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys === true) return `a merge in ${policy.repo} deploys, so it is never merged overnight`
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys !== false)
     return `whether a merge in ${policy.repo} deploys is not recorded in ${REPO_LIST_FILE}, so it is never merged overnight`
