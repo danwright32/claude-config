@@ -366,13 +366,16 @@ file_list() {   # $1 = marks file
 }
 
 # "<bytes><TAB><path><TAB><kind><TAB><why>" rows -> the file list's mark for each, saying it is
-# not shown.
+# not shown. One awk for every row, never one per row: a branch of 2000 data files marks them all
+# up to three times (#5410). Sizes are said as ar_size_text says them.
 left_out_marks() {   # $1 = rows
-  local b p kind why
-  while IFS=$'\t' read -r b p kind why; do
-    [ -n "$p" ] || continue
-    printf '%s\tleft out of this review (%s, %s): its changes are not shown below\n' "$p" "$why" "$(ar_size_text "$b")"
-  done <<ROWS
+  awk -F '\t' "$AR_AWK_SIZE"'
+    $2 == "" { next }
+    {
+      why = $0; for (i = 1; i <= 3; i++) why = substr(why, index(why, "\t") + 1)
+      if (NF < 4) why = ""
+      printf "%s\tleft out of this review (%s, %s): its changes are not shown below\n", $2, why, ($1 ~ /^[0-9]+$/) ? size($1) : "an unknown size"
+    }' <<ROWS
 $1
 ROWS
 }
@@ -392,18 +395,14 @@ leave_out_proven() {
   local -a all_excl=() incl=()
   cands="$(ar_left_out_candidates "$mb" "$full_sha")"
   [ -n "$cands" ] || return 1
-  while IFS=$'\t' read -r p kind why; do
-    [ -n "$p" ] || continue
-    # Measured as ar_review_diff would show it: a generated file's changed lines only.
-    case "$kind" in
-      generated) b="$(git diff --no-color -U0 "$mb" "$full_sha" -- ":(literal)$p" 2>/dev/null | wc -c | tr -d '[:space:]')" ;;
-      *) b="$(git diff --no-color -U20 "$mb" "$full_sha" -- ":(literal)$p" 2>/dev/null | wc -c | tr -d '[:space:]')" ;;
-    esac
-    rows="$rows${b:-0}"$'\t'"$p"$'\t'"$kind"$'\t'"$why"$'\n'
-    all_excl+=(":(exclude,literal)$p")
-  done <<CANDS
-$cands
-CANDS
+  # Measured as ar_review_diff would show it (a generated file's changed lines only), from one pass
+  # of git rather than one per file (#5410).
+  rows="$(ar_left_out_sizes "$mb" "$full_sha" "$cands")"
+  while IFS=$'\t' read -r b p kind why; do
+    [ -n "$p" ] && all_excl+=(":(exclude,literal)$p")
+  done <<ROWS
+$rows
+ROWS
   rows="$(printf '%s' "$rows" | sort -t "$(printf '\t')" -k1,1n)"
   # A file marked generated but not proven (marked only by this branch) stays, at no context.
   ar_review_diff "$(ar_generated_paths "$mb" "$full_sha" "${all_excl[@]}")" "$mb" "$full_sha" "${all_excl[@]}" > "$code" 2>/dev/null

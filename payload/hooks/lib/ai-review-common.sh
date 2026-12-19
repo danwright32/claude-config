@@ -605,6 +605,88 @@ $names
 NAMES
 }
 
+# THE SIZE OF EACH CANDIDATE a review over its cap may leave out (claude-config#5410): exactly what
+# one `git diff -- :(literal)<path>` of that file alone prints, at no context for a generated file
+# and twenty lines otherwise, which is what decides the files put back. Measured from one git diff
+# per context plus one `--raw` listing, never one git per file: a branch of 2000 data files spent
+# most of its 35 s start on 2000 git processes. Each pass is cut back into files at the header git
+# starts every file with, in the order --raw lists them; a file whose type changes (a file made a
+# symlink) is printed as a delete and an add, two headers. Where that cut cannot be trusted, every
+# size is measured one file at a time instead: a git that failed; a path the pass printed that is
+# not a candidate, or that sits under one (a file made a folder of its name, whose diff also prints
+# the folder's files); a header count other than the one expected, or bytes outside every header (a
+# submodule shown as a log, an external diff, text that converts to no change).
+# Prints "<bytes><TAB><path><TAB><kind><TAB><why>" for each row of $3, in its order.
+ar_left_out_sizes() {   # $1 = base, $2 = head, $3 = rows from ar_left_out_candidates
+  local base="$1" head="$2" cands="$3" p kind why tmp ok=1 b20 b0
+  local -a all=() gen=() rest=()
+  while IFS=$'\t' read -r p kind why; do
+    [ -n "$p" ] || continue
+    all+=(":(literal)$p")
+    if [ "$kind" = generated ]; then gen+=(":(literal)$p"); else rest+=(":(literal)$p"); fi
+  done <<< "$cands"
+  [ "${#all[@]}" -gt 0 ] || return 0
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/ar-sizes.XXXXXX" 2>/dev/null)" || tmp=""
+  if [ -n "$tmp" ] && [ -d "$tmp" ]; then
+    printf '%s\n' "$cands" > "$tmp/cands"
+    : > "$tmp/u20"; : > "$tmp/u0"
+    git -c core.quotepath=false diff --raw --no-renames "$base" "$head" -- "${all[@]}" > "$tmp/raw" 2>/dev/null || ok=0
+    [ "$ok" = 0 ] || [ "${#rest[@]}" -eq 0 ] || git diff --no-color --no-renames -U20 "$base" "$head" -- "${rest[@]}" > "$tmp/u20" 2>/dev/null || ok=0
+    [ "$ok" = 0 ] || [ "${#gen[@]}" -eq 0 ] || git diff --no-color --no-renames -U0 "$base" "$head" -- "${gen[@]}" > "$tmp/u0" 2>/dev/null || ok=0
+    b20="$(wc -c < "$tmp/u20" | tr -d '[:space:]')"; b0="$(wc -c < "$tmp/u0" | tr -d '[:space:]')"
+    if [ "$ok" = 1 ] && LC_ALL=C awk -v cf="$tmp/cands" -v rf="$tmp/raw" -v f20="$tmp/u20" -v f0="$tmp/u0" -v b20="${b20:-x}" -v b0="${b0:-x}" '
+      function last_slash(s,   i, j) { j = 0; while ((i = index(substr(s, j + 1), "/")) > 0) j += i; return j }
+      FILENAME == cf {
+        t = index($0, "\t"); if ($0 == "" || t == 1) next
+        p = (t ? substr($0, 1, t - 1) : $0)
+        n++; path[n] = p; row[n] = $0; cand[p] = 1; size[p] = 0
+        grp[p] = (split($0, f, "\t") >= 2 && f[2] == "generated") ? "g" : "r"
+        next
+      }
+      FILENAME == rf {
+        t = index($0, "\t"); if (!t) { bad = 1; next }
+        p = substr($0, t + 1)
+        if (substr(p, 1, 1) == "\"" || !(p in cand)) { bad = 1; next }
+        for (q = p; (i = last_slash(q)) > 0; ) { q = substr(q, 1, i - 1); if (q in cand) bad = 1 }
+        split(substr($0, 2, t - 2), m, " ")
+        k = (m[1] != "000000" && m[2] != "000000" && substr(m[1], 1, 3) != substr(m[2], 1, 3)) ? 2 : 1
+        for (j = 0; j < k; j++) owner[grp[p], ++want[grp[p]]] = p
+        next
+      }
+      {
+        g = (FILENAME == f0) ? "g" : "r"
+        if (substr($0, 1, 11) == "diff --git ") {
+          if (++seen[g] > want[g]) { bad = 1; next }
+          cur[g] = owner[g, seen[g]]
+        } else if (!seen[g]) { bad = 1; next }
+        size[cur[g]] += length($0) + 1; got[g] += length($0) + 1
+      }
+      END {
+        if (bad || seen["r"] + 0 != want["r"] + 0 || seen["g"] + 0 != want["g"] + 0) exit 1
+        if (got["r"] + 0 != b20 || got["g"] + 0 != b0) exit 1
+        for (i = 1; i <= n; i++) printf "%d\t%s\n", size[path[i]], row[i]
+      }' "$tmp/cands" "$tmp/raw" "$tmp/u20" "$tmp/u0" > "$tmp/out" 2>/dev/null; then
+      cat "$tmp/out"; rm -rf "$tmp"; return 0
+    fi
+    rm -rf "$tmp"
+  fi
+  ar__left_out_sizes_each "$base" "$head" "$cands"
+}
+
+# The same sizes, one git diff per file: what ar_left_out_sizes falls back to where one pass cannot
+# be cut into files it can trust.
+ar__left_out_sizes_each() {   # $1 = base, $2 = head, $3 = rows from ar_left_out_candidates
+  local p kind why b
+  while IFS=$'\t' read -r p kind why; do
+    [ -n "$p" ] || continue
+    case "$kind" in
+      generated) b="$(git diff --no-color -U0 "$1" "$2" -- ":(literal)$p" 2>/dev/null | wc -c | tr -d '[:space:]')" ;;
+      *) b="$(git diff --no-color -U20 "$1" "$2" -- ":(literal)$p" 2>/dev/null | wc -c | tr -d '[:space:]')" ;;
+    esac
+    printf '%s\t%s\t%s\t%s\n' "${b:-0}" "$p" "$kind" "$why"
+  done <<< "$3"
+}
+
 # EMBEDDED BASE64 IS LEFT OUT of what a review reads (claude-config#2307). The branch behind #2088
 # was 6.2 MB of diff, almost all of it image data in saved design captures, and was refused whole
 # over content no reviewer can read. Reads stdin, writes stdout. With no argument stdin is a git diff:
