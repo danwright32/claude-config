@@ -1579,7 +1579,7 @@ PS__CRUDE_OUT=()
 # The crude cut of a command whose continued lines are put together first, as the shell reads
 # them: an odd count of backslashes at a line's end takes the line break with it.
 ps__crude_pieces() {   # $1 = command
-  printf '%s\n' "$1" | LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/(&&|\|\||;|\|)/\n/g'
+  LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/(&&|\|\||;|\|)/\n/g' <<< "$1"
 }
 
 # One word of the crude cut as the shell reads it, its quotes off, into PS__CRUDE_PLAIN. 1 for a
@@ -1758,9 +1758,9 @@ ps__crude_second() {   # $1 = command, $2 = loose, or nothing
     case "$1" in *[\"\'\\]*) how=plain ;; esac
   fi
   case "$how" in
-    join) PS__CRUDE_SECOND="$(printf '%s\n' "$1" | LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}")" || return 1 ;;
-    plain) PS__CRUDE_SECOND="$(printf '%s\n' "$1" | LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/\$(["'"'"'])/\1/g' -e 's/["'"'"'\\]//g')" || return 1 ;;
-    loose) PS__CRUDE_SECOND="$(printf '%s\n' "$1" | LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/\$(["'"'"'])/\1/g' -e 's/["'"'"'\\]//g' -e 's/[`()]/ /g')" || return 1 ;;
+    join) PS__CRUDE_SECOND="$(LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" <<< "$1")" || return 1 ;;
+    plain) PS__CRUDE_SECOND="$(LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/\$(["'"'"'])/\1/g' -e 's/["'"'"'\\]//g' <<< "$1")" || return 1 ;;
+    loose) PS__CRUDE_SECOND="$(LC_ALL=C sed -E "${PS__CRUDE_JOIN[@]}" -e 's/\$(["'"'"'])/\1/g' -e 's/["'"'"'\\]//g' -e 's/[`()]/ /g' <<< "$1")" || return 1 ;;
     *) return 1 ;;
   esac
   [ -n "$PS__CRUDE_SECOND" ] && [ "$PS__CRUDE_SECOND" != "$1" ]
