@@ -1694,6 +1694,33 @@ case "$out" in
   "untold "*) pass ;;
   *) fail "with a reader that fails, a push to main in plain words was let through: $out" ;;
 esac
+# The letters rules hold where the reader fails as where there is none, in that sentence's words.
+out="$(asked_with "$SU" 'gh pr mer"g"e 7 --squash' "$WORK/failing-words.py")"
+case "$out" in
+  "untold "*"could not be read: lib/shell-words.py, which reads a command's words, failed on it"*"whether it merges a pull request is not known"*) pass ;;
+  *) fail "with a reader that fails, a gh merge in pieces is not refused in words that say the reader failed: $out" ;;
+esac
+out="$(asked_with "$SU" 'nice bash scripts/send.sh' "$WORK/failing-words.py")"
+case "$out" in
+  "untold this command runs the script file "*"send.sh, which pushes to main"*"found by its name standing in the command: lib/shell-words.py, which reads a command's words, failed on it"*) pass ;;
+  *) fail "with a reader that fails, a script behind nice is not refused in words that say the reader failed: $out" ;;
+esac
+# The reader read the command and python3 then failed on the scripts it runs: the cut is reached
+# with a reader on hand, and the letters pass is asked there too. This python3 fails only where it
+# is handed its program with -c, which is how the walk over the scripts is run.
+mkdir -p "$WORK/py-step-fails"
+printf '%s\n' '#!/bin/sh' 'for a in "$@"; do [ "$a" = -c ] && exit 1; done' "exec $(command -v python3) \"\$@\"" > "$WORK/py-step-fails/python3"
+chmod +x "$WORK/py-step-fails/python3"
+out="$( cd "$SU" && PATH="$WORK/py-step-fails:$PATH"
+  if mt_is_pr_merge 'nice bash scripts/send.sh' "$SU" && mt_runs_merge 'nice bash scripts/send.sh' "$SU" && mt_api_merge_untold 'nice bash scripts/send.sh' && [ "$MT_API_ROUTE" = untold ]; then
+    printf 'untold %s' "$MT_API_WHY"
+  else printf passed; fi )"
+case "$out" in
+  "untold this command runs the script file "*"send.sh, which pushes to main"*"found by its name standing in the command: python3 failed while reading what the command runs"*"See that python3 runs"*) pass ;;
+  *) fail "with a python3 that fails on the scripts a command runs, a script behind nice is not refused in words that say so: $out" ;;
+esac
+out="$(asked_with "$SU" 'echo "summer evening grape"' "$PS_SHELL_WORDS")"
+if [ "$out" = passed ]; then pass; else fail "with python3, a quoted text that only holds the letters of a merge apart was refused: $out"; fi
 
 echo "merge-push-route-suite-run: every merge gate the hooks block registers (#4989)"
 

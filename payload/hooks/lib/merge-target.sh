@@ -3465,13 +3465,19 @@ mt__route_merge_unread() {  # $1 = the script file the text is, or nothing
   MT_ROUTE_KIND=rest
   MT_ROUTE_WHY="$MT__UNREAD_HEAD: $PS__NO_READ_WHY, and without that reader a command is read only where it is plain text. This one holds a quote, a backslash, a redirection, a brace, a \$ or another character the shell reads as more than text, and it names gh or a merge or can make the name, so whether it merges a pull request is not known and it is refused unread. $PS__NO_READ_FIX and run the command again."
 }
-# The reader is asked only for a command the cheap half of the test keeps, so a command python3
-# reads pays for no process here.
+# With a reader on hand the rule holds only for a command the reader failed on, which ps__read
+# records (PS__READ_FAILED). The reader is not asked here: a command nothing asked it about is
+# one python3 was never going to judge, and asking would cost every such command a process.
 mt__gh_unread_route() {  # $1 = command
   local rc
   mt__gh_unread "$1" 1 || return 1
-  ps__read "$1"; rc=$?
-  [ "$rc" -eq 1 ] && [ "$PS__READ_NONE" != empty ] || return 1
+  if command -v python3 >/dev/null 2>&1 && [ -f "$PS_SHELL_WORDS" ]; then
+    [ -n "$1" ] && [ "$PS__READ_FAILED" = "$1" ] || return 1
+    PS__READ_NONE=failed
+  else
+    ps__read "$1"; rc=$?
+    [ "$rc" -eq 1 ] && [ "$PS__READ_NONE" != empty ] || return 1
+  fi
   mt__gh_unread "$1" || return 1
   mt__route_merge_unread ""
 }
@@ -3587,7 +3593,7 @@ MTNAMES
 # separator, the file each piece runs taken from its first words, and the file judged by whether it
 # names a merge at all. What that leaves is read by its letters (mt__crude_names).
 mt__script_route_crude() {  # $1 = command
-  local seg tok file k row tool text run real valued rtk pushes rc
+  local seg tok file k row tool text run real valued rtk pushes rc none
   local -a toks=() files=()
   MT__CRUDE_SEEN=""
   while IFS= read -r seg; do
@@ -3682,11 +3688,19 @@ MTCRUDE
   done <<MTEOF
 $(ps__crude_cut "$1")
 MTEOF
-  # Only where no reader could be asked: a command the reader printed nothing for (all comment)
-  # and one it read before a later step failed are left to the cut above.
+  # A command the reader printed nothing for (all comment) is left to the cut above. One the
+  # reader read before a later step of python3 failed is read by its letters like the rest, and
+  # its refusal says that step failed.
   ps__read "$1"; rc=$?
-  [ "$rc" -eq 1 ] && [ "$PS__READ_NONE" != empty ] || return 1
-  mt__crude_names "$1" "$1" 0 ""
+  if [ "$rc" -eq 1 ]; then
+    [ "$PS__READ_NONE" != empty ] || return 1
+    mt__crude_names "$1" "$1" 0 ""
+    return
+  fi
+  none="$PS__READ_NONE"; PS__READ_NONE=step
+  mt__crude_names "$1" "$1" 0 ""; rc=$?
+  PS__READ_NONE="$none"
+  return "$rc"
 }
 
 # ---- a push that lands another branch on the default branch (claude-config#3772) ----

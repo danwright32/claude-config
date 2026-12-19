@@ -1212,9 +1212,11 @@ ps__held() {   # $1 = text
 # reading that can be trusted, 3 for one taken from the crude cut at every separator because a quote
 # or substitution never closed (its records are kept all the same), and 1 when nothing could read it:
 # no python3, no lib/shell-words.py, or a reader that failed or printed nothing for a command that is
-# not blank. Which of the four is left in PS__READ_NONE (python3, file, failed, empty). Never call
-# it in a command substitution where the answer matters: what it keeps would stay in the subshell.
-PS__READ_NONE=""
+# not blank. Which of the four is left in PS__READ_NONE (python3, file, failed, empty), and the
+# command the reader last failed on in PS__READ_FAILED, since a failed reading is not kept. Never
+# call it in a command substitution where the answer matters: what it keeps would stay in the
+# subshell.
+PS__READ_NONE=""; PS__READ_FAILED=""
 ps__read() {   # $1 = command
   local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" k out rc
   if [ "$env" != "$PS__M_ENV" ]; then ps__forget; PS__M_ENV="$env"; fi
@@ -1223,7 +1225,7 @@ ps__read() {   # $1 = command
   [ -f "$PS_SHELL_WORDS" ] || { PS__READ_NONE=file; return 1; }
   # The command goes in on stdin, never the environment, which a heredoc commit message can outgrow.
   out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read 2>/dev/null)"; rc=$?
-  case "$rc" in 0|3) ;; *) PS__READ_NONE=failed; return 1 ;; esac
+  case "$rc" in 0|3) ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac
   # A reader that printed nothing for a command holding words has not read it: answering "it runs
   # nothing" would stand every gate down on a reader's crash (L42, L490).
   if [ -z "$out" ]; then case "$1" in *[![:space:]]*) PS__READ_NONE=empty; return 1 ;; esac; fi
@@ -1247,6 +1249,10 @@ ps__no_read_why() {
     python3) PS__NO_READ_WHY="python3 is not on PATH"; PS__NO_READ_FIX="Install python3" ;;
     file) PS__NO_READ_WHY="$PS_SHELL_WORDS is missing"
       PS__NO_READ_FIX="Install the hooks again with claude-sync pull, which restores lib/shell-words.py," ;;
+    # Set by lib/merge-target.sh where the reader read the command and python3 then failed on
+    # the scripts it runs.
+    step) PS__NO_READ_WHY="python3 failed while reading what the command runs"
+      PS__NO_READ_FIX="See that python3 runs (python3 --version)" ;;
     *) PS__NO_READ_WHY="lib/shell-words.py, which reads a command's words, failed on it"
       PS__NO_READ_FIX="Write it in plain words, with none of those characters," ;;
   esac
