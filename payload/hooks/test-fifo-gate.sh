@@ -406,8 +406,8 @@ check_eq "#5053 a pipe made twice is let go at its removal, and both its keepers
 FIFO_GATE_FAILED=""
 # A renamed pipe still has a name, so its wait stands until the limit, when the keeper ends it
 # through its own name and leaves the other. That the rename let nothing go is read from the
-# keeper's log, which says limit, not removed; a window of seconds would race the 4 s limit on a
-# loaded Mac (#5396).
+# keeper's log, which says limit, not removed; a window of seconds would race the pipe's short
+# limit, which this code sets, on a loaded Mac (#5396).
 t0=$SECONDS
 FIFO_GATE_LOG="$WORKDIR/renamed.log" HANG_S=4 fifo_gate_make --unheld "$WORKDIR/u.renamed"
 keeper="$(keeper_of "$WORKDIR/u.renamed")"
