@@ -608,20 +608,27 @@ if [ -n "$MARK_ROOT" ] && [ -f "$MARK_ROOT/tests/test-mods-shared-parts.sh" ]; t
   mark_line="$(grep -E '^OPENING_CHECK_WHEN_CHANGED=' "$MARK_ROOT/tests/test-mods-shared-parts.sh" | head -n 1)"
   check "the real tests/test-mods-shared-parts.sh asks to run when payload/mods changes" 'OPENING_CHECK_WHEN_CHANGED="payload/mods/"' "$mark_line"
 fi
-# mk_marked <name>: main holds a suite carrying the mark, which fails if run, one whose mark is only
-# in a comment, which fails if run too, and a file under the folder; the branch is cut from main.
+# folder_suite <its mark line>: a suite that passes on main and fails, if run, where a file under
+# payload/mods, or beside it under a name that begins the same way, says forbidden, or where
+# payload/mods/one/old.ts is gone. It fails on the branch alone, so its failure is never main's.
+folder_suite(){ printf '%s\n' '#!/usr/bin/env bash' "$1" \
+  'here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"' \
+  'n=0' \
+  'grep -r -q -s forbidden "$here"/payload/mods* && { n=$((n + 1)); echo "FAIL: a mod says forbidden"; }' \
+  '[ -f "$here/payload/mods/one/old.ts" ] || { n=$((n + 1)); echo "FAIL: old.ts is gone"; }' \
+  'printf "SUITE-RESULT passed=1 failed=%s\n" "$n"' \
+  '[ "$n" -eq 0 ]'; }
+# mk_marked <name>: main holds a suite carrying the mark, one whose mark is only in a comment, and a
+# file under the folder; the branch is cut from main.
 mk_marked(){
   mk "$1"
-  # The mark goes above the body, whose last line is the suite's exit.
-  main_moves tests/test-parts.sh "$(printf '#!/usr/bin/env bash\n%s\n' "$mark_line"; suite_text | tail -n +2)"
-  main_moves tests/test-parts.sh.fails "1"
-  main_moves tests/test-commented.sh "$(printf '#!/usr/bin/env bash\n# %s\n' "$mark_line"; suite_text | tail -n +2)"
-  main_moves tests/test-commented.sh.fails "1"
+  main_moves tests/test-parts.sh "$(folder_suite "$mark_line")"
+  main_moves tests/test-commented.sh "$(folder_suite "# $mark_line")"
   main_moves payload/mods/one/old.ts "old"
   G fetch -q origin; G checkout -q -B feat/x origin/main
 }
 mk_marked markedchange
-mkdir -p "$REPO/payload/mods/one"; printf 'new\n' > "$REPO/payload/mods/one/register.ts"
+mkdir -p "$REPO/payload/mods/one"; printf 'forbidden\n' > "$REPO/payload/mods/one/register.ts"
 G add -A; G commit -q -m "change a mod"
 run
 check_eq "a change under the folder: the check exits 1" "1" "$RC"
@@ -637,7 +644,7 @@ check_eq "a deletion under the folder: the check exits 1" "1" "$RC"
 check "and names the marked suite as failed" "FAILED: tests/test-parts.sh:" "$OUT"
 
 mk_marked markedoutside
-printf 'more\n' >> "$REPO/notes.txt"; printf 'beside\n' > "$REPO/payload/mods-notes.txt"
+printf 'forbidden\n' >> "$REPO/notes.txt"; printf 'forbidden\n' > "$REPO/payload/mods-notes.txt"
 G add -A; G commit -q -m "change files outside the folder"
 run
 check_eq "a change outside the folder, one whose path only begins with its name included: the check exits 0" "0" "$RC"
