@@ -7545,6 +7545,15 @@ the background, does this, in order:
    merge of main and the base it holds now that names a file the branch changes, by the rule the
    merge helper reads (`lib/touched-suites.sh`), and every suite that runs a suite the branch
    changes, by its path or through a pattern of suite names that says more than `test-*.sh`.
+   Neither rule sees a suite that reads a whole folder without naming the file changed, so such
+   a suite says so on a line that begins with `OPENING_CHECK_WHEN_CHANGED=` and the folder, from
+   the root of the repository, one line for each folder, and it runs whenever the branch changes
+   or deletes a file under one of them (#5482). The 15 suites that check every mod under
+   `payload/mods` carry it, `tests/test-mods-shared-parts.sh` among them, which CI failed on a
+   head whose opening check had passed 69 of 69 suites; `tests/test-own-call-wait.sh` carries it
+   for `payload/hooks` and `payload/mods`. Together they were recorded at about 1,070 seconds on
+   this Mac, one after another, so a branch that changes a mod waits a few minutes longer at the
+   opening, and every other branch waits no longer.
    Measured on 2026-12-19, PR 5453's head (base 5dfd6ed5d before its merge of b166773) adds 9
    suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
    PR 5417's head adds the 2 drafts suites that run its changed suite through
