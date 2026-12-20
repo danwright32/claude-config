@@ -824,10 +824,21 @@ class EgressTests(RunFixture):
         if not egress["kernel"]["test_connections"]["logged"]:
             self.skipTest("UNMEASURED, not passed: the kernel's connection log was not read in this run: %s"
                           % egress["kernel"]["why"])
-        logged = [(e["whose"], e["process"], e["port"], e["protocol"], e["addresses"]) for e in self.events(rid, "kernel")]
-        self.assertIn(("run", "Python", 9, "tcp", ["192.0.2.1"]), logged)
+        # The kernel's log hides addresses, so a line is named by asking lsof about its socket once
+        # the line is read. Under load the connection can close first: the line then has no address,
+        # and the run must say so and still read not clean.
+        logged = [(e["protocol"], e["addresses"], e["name_error"]) for e in self.events(rid, "kernel")
+                  if (e["whose"], e["process"], e["port"]) == ("run", "Python", 9)]
+        tcp = [e for e in logged if e[0] == "tcp"]
+        self.assertTrue(tcp, self.events(rid, "kernel"))
         self.assertEqual(egress["verdict"], "not-clean", egress)
-        self.assertIn("192.0.2.1 port 9", egress["why"])
+        for protocol, addresses, name_error in tcp:
+            if addresses:
+                self.assertEqual(addresses, ["192.0.2.1"], logged)
+                self.assertIn("192.0.2.1 port 9", egress["why"])
+            else:
+                self.assertIsNone(name_error, logged)
+                self.assertIn("Python port 9 (TCP): closed before it could be read", egress["why"])
 
     def with_reports_dropped(self, which):
         """Have the monitor read the real stream with the sandbox's reports of `which` taken out."""
