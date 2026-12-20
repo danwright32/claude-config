@@ -58,6 +58,16 @@ else fail "lib/merge-approval-dropped.sh is not installed with the merge helper,
 if ( MWR_LIB="$HOOK_DIR/lib"; . "$HOOK_DIR/lib/merge-approval-dropped.sh" >/dev/null 2>&1 \
   && declare -F approval_arm >/dev/null && declare -F approval_check >/dev/null ); then pass
 else fail "lib/merge-approval-dropped.sh did not load, or lacks one of approval_arm and approval_check, which the merge helper calls"; fi
+# What sleep mode holds of a merge lives in its own file for the same reason (#4920), and the helper
+# stops early without it too: a helper that went on would send a merge sleep mode was never asked about.
+if [ -f "$WORK/lib/merge-sleep-mode.sh" ]; then pass
+else fail "lib/merge-sleep-mode.sh is not installed with the merge helper, so every merge stops early saying it is missing"; fi
+if ( MWR_LIB="$HOOK_DIR/lib"; . "$HOOK_DIR/lib/merge-sleep-mode.sh" >/dev/null 2>&1 \
+  && declare -F bypass_sleep >/dev/null && declare -F deploy_stop >/dev/null ); then pass
+else fail "lib/merge-sleep-mode.sh did not load, or lacks one of bypass_sleep and deploy_stop, which the merge helper calls"; fi
+if grep -q -E '^(bypass_sleep|deploy_stop|deploy_ask)\(\)' "$HOOK_DIR/lib/merge-when-ready.sh"; then
+  fail "lib/merge-when-ready.sh defines bypass_sleep, deploy_stop or deploy_ask itself, which lib/merge-sleep-mode.sh holds: one of the two copies is not the one that runs"
+else pass; fi
 
 echo "merge-helper-sources: every reading the helper asks for is in what it sources (#3772)"
 
