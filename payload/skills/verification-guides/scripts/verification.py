@@ -124,6 +124,13 @@ EGRESS_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 EGRESS_HOST = re.compile(r"^(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
                          r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\Z")
 EGRESS_VERDICTS = ("clean", "not-clean", "unmeasured")
+# The two ways a run's egress is judged, by the names a project gives one in areas.json's
+# egress.method and a receipt's egress field gives the one it was written under. The method that
+# measures reads what the run connected to and judges it against the lists above. The method that
+# refuses has the sandbox refuse every connection off this machine and measures nothing, so a
+# project that asks for it may list no host but this machine (claude-config#5393).
+EGRESS_MEASURE, EGRESS_REFUSE = "measure", "refuse"
+EGRESS_METHODS = (EGRESS_MEASURE, EGRESS_REFUSE)
 MODES = ("warn", "block")
 RESULTS = ("pass", "fail")
 BLAMES = ("code", "guide")
@@ -380,13 +387,28 @@ def parse_areas(text, root=None):
     if sets_up and "serve" not in cmds:
         p.append(("areas-setup-no-serve", "commands.setup runs before commands.serve, and this project gives no"
                   " commands.serve, so setup would never be run"))
+    method = egress_method(egress)
+    if method is None:
+        p.append(("areas-bad-egress-method", "egress.method %s is not a method: give %s, or leave it out for %s"
+                  % (json.dumps(egress["method"]), " or ".join(json.dumps(m) for m in EGRESS_METHODS),
+                     json.dumps(EGRESS_MEASURE))))
+    elif method == EGRESS_REFUSE:
+        for key, hosts in (("allow", allow), ("setup_allow", setup_allow)):
+            outside = [host for host in hosts if not names_this_machine(host)]
+            if outside:
+                p.append(("areas-refuse-outside-host", "egress.method is %s, which refuses every connection off this"
+                          " machine and can let no single host through (a sandbox profile can name this machine or"
+                          " every host, and no one host), and egress.%s lists %s. Take %s off the list, or leave"
+                          " egress.method out: the method that measures judges what was reached against the list"
+                          % (json.dumps(EGRESS_REFUSE), key, ", ".join(outside),
+                             "it" if len(outside) == 1 else "them")))
 
     if p:
         raise VerificationError(p)
     doc["timeouts"] = timeouts
     doc.setdefault("exempt", [])
     # setup_allow is there only for a project that sets up: one list for the app, one for setup.
-    doc["egress"] = dict({k: val for k, val in egress.items() if k != "setup_allow"}, allow=allow,
+    doc["egress"] = dict({k: val for k, val in egress.items() if k != "setup_allow"}, allow=allow, method=method,
                          **({"setup_allow": setup_allow} if sets_up else {}))
     doc["seeds"] = seeds
     # The screenshots block switch (claude-config#2516): present, and warn until it has been seen
@@ -395,6 +417,26 @@ def parse_areas(text, root=None):
     for area in doc["areas"]:
         area.setdefault("screens", [])
     return doc
+
+
+def egress_method(field):
+    """The method an egress field names, in areas.json or in a receipt: one of EGRESS_METHODS, or
+    None when what it names is no method. A field that names none is of the method that measures:
+    a project that never chose, and a receipt from before a run recorded its method."""
+    if not isinstance(field, dict) or "method" not in field:
+        return EGRESS_MEASURE
+    method = field["method"]
+    return method if isinstance(method, str) and method in EGRESS_METHODS else None
+
+
+def names_this_machine(host):
+    """Whether a listed host is this machine, by its name or as a loopback address. No lookup is made."""
+    if host in EGRESS_LOCAL_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _egress_hosts(p, egress, key, hosts):

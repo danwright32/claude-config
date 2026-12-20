@@ -1279,7 +1279,7 @@ ELSEWHERE = {
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
            "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
            "v.parse_guide", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
-           "shots.parse_block", "shots.ui_areas")
+           "v.egress_method", "v.names_this_machine", "shots.parse_block", "shots.ui_areas")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
 # one of these reaches a receipt folder by none of the names the scan follows.
 ONLY_IN = {
@@ -1323,8 +1323,11 @@ def scan(sources):
             function = node.name
             defs[name].setdefault(function, []).append(node)
         elif isinstance(node, ast.ClassDef):  # a call of a class is a call of its __init__
-            defs[name].setdefault(node.name, []).extend(
-                m for m in node.body if isinstance(m, ast.FunctionDef) and m.name == "__init__")
+            own = [m for m in node.body if isinstance(m, ast.FunctionDef) and m.name == "__init__"]
+            # A class that defines none is made by the one it inherits, where that is a class
+            # defined above it in the same file. Any other is left with none, and cannot be followed.
+            inherited = [d for base in node.bases if isinstance(base, ast.Name) for d in defs[name].get(base.id, ())]
+            defs[name].setdefault(node.name, []).extend(own or inherited)
         inside[node] = function
         for child in ast.iter_child_nodes(node):
             parent[child] = node
@@ -1712,6 +1715,22 @@ class NothingReadBackTests(unittest.TestCase):
                 self.assertTrue(read_back("def peek(rdir):\n    return %s\n" % call))
         self.assertEqual(read_back("def peek(rdir):\n    return run_id(rdir)\n"), [])
         self.assertEqual(read_back("def peek(rdir):\n    return egress.kept_folder(rdir)\n"), [])
+
+    def test_a_class_with_no_init_of_its_own_is_followed_into_the_one_it_inherits(self):
+        # The refusing monitor is such a class, and a supervisor hands it the receipt folder.
+        made = ("class Base:\n    def __init__(self, rdir):\n        %s\n\n"
+                "class Sub(Base):\n    pass\n\n"
+                "def peek(rdir):\n    return Sub(rdir)\n")
+        self.assertEqual(read_back(made % "self.kept = egress.kept_folder(rdir)"), [])
+        found = read_back(made % "self.text = open(os.path.join(rdir, 'receipt.json')).read()")
+        self.assertTrue([line for line in found if " in __init__," in line], found)
+        self.assertEqual([line for line in found if "cannot be followed" in line], [])
+
+    def test_a_class_whose_init_is_in_no_file_of_the_harness_cannot_be_followed_and_is_found(self):
+        for bases in ("", "(other.Base)", "(Elsewhere)"):
+            with self.subTest(bases=bases):
+                found = read_back("class Sub%s:\n    pass\n\ndef peek(rdir):\n    return Sub(rdir)\n" % bases)
+                self.assertTrue([line for line in found if "cannot be followed" in line], found)
 
 
 if __name__ == "__main__":
