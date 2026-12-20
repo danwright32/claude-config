@@ -164,7 +164,10 @@
 #      default branch GitHub did not name, or an approving review the base
 #      branch's rules require that the account merging may not bypass, or whose bypass could not be
 #      read, or that is not all a bypass would skip (claude-config#3534, see bypass_judge), or that
-#      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep), or that
+#      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep in
+#      lib/merge-sleep-mode.sh), or a merge sleep mode holds because an earlier deploy in this
+#      repository tonight failed or is not yet confirmed (claude-config#4920, see deploy_stop
+#      there), or an approving review that
 #      is missing from a pull request someone other than the account merging opened, or whose opener
 #      or merging account could not be read (claude-config#3571, see bypass_author), or an approval
 #      GitHub reads as REVIEW_REQUIRED at two looks since this run updated a pull request someone
@@ -515,6 +518,8 @@ interval="$POLL"
 . "$MWR_LIB/merge-untouched-red.sh" 2>/dev/null || early "$MWR_LIB/merge-untouched-red.sh is missing, so a red this pull request did not cause cannot be told apart. Nothing was merged."
 # shellcheck source=merge-approval-dropped.sh
 . "$MWR_LIB/merge-approval-dropped.sh" 2>/dev/null || early "$MWR_LIB/merge-approval-dropped.sh is missing, so an approval an update drops cannot be seen. Nothing was merged."
+# shellcheck source=merge-sleep-mode.sh
+. "$MWR_LIB/merge-sleep-mode.sh" 2>/dev/null || early "$MWR_LIB/merge-sleep-mode.sh is missing, so what sleep mode holds of a merge cannot be asked. Nothing was merged."
 # A DELIBERATE LOAD WINDOW is named beside every failure (claude-config#1618). On 2026-10-23 this
 # helper stopped five times on GitHub reads at a load average of 342 while a builder's load
 # reproduction ran, and nothing it said named that load. tools/load-window.sh records each window in
@@ -2084,55 +2089,6 @@ bypass_read(){
   return 0
 }
 policy_refused(){ case "$1" in *"the base branch policy prohibits the merge"*) return 0 ;; esac; return 1; }
-# SLEEP MODE OUTRANKS THE BYPASS (Dan, 2026-11-24: "Respect sleep mode first"). Overnight, sleep
-# mode allows a typed `gh pr merge --admin` only in a repository whose entry in its lists, as
-# settled at bedtime, is merge only and either says a merge there does not deploy and adminMerge
-# green-pinned, or says a merge there deploys and deployingMerge green-pinned
-# (mods/scope-modes/hooks/adminmerge.ts), and refuses it everywhere else. The bypass
-# merge here is sent inside this run, where no hook sees it, so it asks the same question itself,
-# twice, because a run started before bedtime can still be running after it. First as the last
-# thing bypass_judge does, so a night that refuses stops before the checks gate is asked for
-# nothing. Then again (`bypass_sleep again`) as the very last thing before the merge is sent, after
-# the checks gate: that gate reads GitHub under a budget of its own (MWR_GATE_READ_BUDGET_SECONDS),
-# so a sleep that began while it was asked would otherwise go unseen. The second ask is the one the
-# merge rests on, and says nothing when it allows, the first having said it.
-# Sleep mode is one record for the whole Mac and holds every session on it, so "on" here means
-# what it means there: this Mac's record reads as asleep now.
-# Nothing of the judgement is written here. lib/sleep-admin-merge.mjs, under node, hands the record
-# to the mod's own readSleep and adminMergeNightRefusal, the function the mod's judge of a typed
-# admin merge asks first, so the two cannot drift apart (L370). What this adds is only what to do
-# with each answer: `awake` (no record, one that has ended, one from another boot) and `allowed`
-# send the bypass merge; `refused` stops in sleep mode's words; a record that cannot be read, a
-# node that is missing or cannot run the mod's files, and any answer that is none of those stop
-# too, since none is permission and none is sleep mode being off (L42). No record at all is the
-# mod's first answer and is settled before node is started, so a Mac that is awake runs nothing new.
-# What the mod's judge also holds a typed admin merge to, and this does not ask of it: a squash, and
-# a base branch that requires at least one check. Here the merge method is the caller's, judged
-# against the ruleset above, and the checks are block-red-merge.sh's to judge, as for every merge.
-SLEEP_ENTRY="$MWR_LIB/sleep-admin-merge.mjs"
-BY_SLEEP_AGAIN=" Run the same command again once that can be read or sleep mode is off, or have it approved first."
-bypass_sleep(){   # bypass_sleep [again]: returns 0 when the bypass merge may be sent; every other outcome stops
-  local out rc verdict="" why="" flat
-  [ -n "$SLEEP_RECORD" ] \
-    || bypass_refuse "this run has no HOME folder to look for sleep mode's record under, so whether sleep mode allows a merge past that review in $slug tonight is not known, and $BY_UNREAD" "$BY_SLEEP_AGAIN"
-  [ -e "$SLEEP_RECORD" ] || return 0
-  out="$(node --experimental-strip-types --no-warnings "$SLEEP_ENTRY" "$SLEEP_RECORD" "$slug" "$(now)000" \
-    "$(sysctl -n kern.boottime 2>/dev/null)" "$(sysctl -n kern.bootsessionuuid 2>/dev/null)" 2>&1 </dev/null)"; rc=$?
-  if [ "$rc" -eq 0 ]; then
-    verdict="$(printf '%s' "$out" | jq -r 'if type == "object" then .verdict // "" | tostring else "" end' 2>/dev/null)" || verdict=""
-    why="$(printf '%s' "$out" | jq -r '.why // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:400]' 2>/dev/null)" || why=""
-  fi
-  case "$verdict" in
-    awake) return 0 ;;
-    allowed)
-      [ "${1:-}" = again ] || say "Sleep mode is on, and it allows a merge past an approving review in $slug tonight (adminMerge or deployingMerge on its entry in sleep mode's lists, as settled at bedtime)."
-      return 0 ;;
-    refused) bypass_refuse "sleep mode is on and does not allow a merge past that review in $slug tonight (sleep mode will not ${why:-say why})" " Have it approved, or run the same command again once sleep mode is off." ;;
-    unreadable) bypass_refuse "sleep mode's record on this Mac could not be read (${why:-it did not say why}), so whether it allows a merge past that review in $slug tonight is not known, and $BY_UNREAD" "$BY_SLEEP_AGAIN" ;;
-  esac
-  flat="${out//$'\n'/ }"
-  bypass_refuse "what sleep mode allows in $slug tonight could not be asked of the scope modes mod (node exited $rc: ${flat:0:300}), and $BY_UNREAD" "$BY_SLEEP_AGAIN"
-}
 # ONLY ITS OWN PULL REQUEST (claude-config#3571). A ruleset that asks for an approval and lets its
 # owner bypass it exists so that other people's pull requests wait for the owner's approval. Until
 # this, nothing here read who opened the pull request, so the bypass was sent for whatever pull
@@ -3609,6 +3565,9 @@ EOF_VIEW
   untested_step || continue
   [ -z "$ut_ran" ] || continue
   say_untested
+  # Sleep mode's stop after a failed overnight deploy, asked last: every gate above can take long
+  # enough for an earlier deploy there to fail meanwhile (claude-config#4920, see deploy_stop).
+  deploy_stop
   say "Head ${head:0:7} is green, up to date with $base and reviewed, and every merge gate allows it. Merging, pinned to that head."
   by_as=""
   tm_add tm_sent "$(now)"
@@ -3631,6 +3590,8 @@ EOF_VIEW
       # Sleep mode once more, the last thing before the send: the gate just asked read GitHub under
       # its own budget, and this Mac can have gone to sleep meanwhile (see bypass_sleep).
       bypass_sleep again
+      # And its stop after a failed overnight deploy, for the same reason (see deploy_stop).
+      deploy_stop again
       # Sent with the token GitHub was asked about (bypass_author), never one fetched again now:
       # the account compared with who opened the pull request is the account this merges as
       # (claude-config#3571). bypass_judge returns 0 only with that token in hand: bypass_author
