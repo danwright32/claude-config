@@ -789,6 +789,21 @@ else
   if [ "$suites_n" -gt 0 ]; then ok; else bad "#5000 the suites to judge were listed (lib/repo-files.sh gave none for $ROOT, so nothing was read)"; fi
   found="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT")"; rc=$?
   check_eq "#5000 no suite's own shell waits at a pipe with no limit, and #5036 no pipe is made outside the helper unlisted" "0|" "$rc|$found"
+  # The sleep queue suite's one pipe is the far HEAD its hung fetch reads, opened by git and by a
+  # writer, never by the suite's own shell, so only a keeper bounds a wait at it. The pipe has to
+  # wait as a plain one does, so it is unheld: made by the helper, and passed by its own entry.
+  SQ=payload/hooks/test-sleep-queue.sh
+  if [ ! -f "$ROOT/$SQ" ]; then
+    echo "SUITE-PART-UNMEASURED the sleep queue suite's pipe, because $ROOT/$SQ is not there"
+  else
+    awk -F '\t' -v f="$SQ" '$2 != f' "$DIR/lib/fifo-gate-exceptions.tsv" > "$WORKDIR/list-no-sleep-queue.tsv"
+    found="$(printf '%s\n' "$SQ" | python3 "$SCAN" --root "$ROOT" --list "$WORKDIR/list-no-sleep-queue.tsv")"; rc=$?
+    check_eq "#5376 the sleep queue suite makes one pipe, and the scan refuses it where the list has no entry for the suite" "1|1" "$rc|$(printf '%s\n' "$found" | grep -c .)"
+    check "#5376 and that pipe is made by the helper, unheld, so a keeper ends any wait at it" "$SQ:" "$(printf '%s\n' "$found" | grep -F 'an unheld pipe that')"
+    found="$(printf '%s\n' "$SQ" | python3 "$SCAN" --root "$ROOT")"; rc=$?
+    check_eq "#5376 the list's entry for the far HEAD passes it, and nothing else of the suite needs one" "0|" "$rc|$found"
+    check_eq "#5376 the list holds one entry for the sleep queue suite, an unheld one for HEAD" "unheld HEAD" "$(awk -F '\t' -v f="$SQ" '$2 == f { print $1, $3 }' "$DIR/lib/fifo-gate-exceptions.tsv")"
+  fi
 fi
 
 echo "passed: $pass, failed: $fail"
