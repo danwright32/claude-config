@@ -2421,8 +2421,9 @@ is still asked once at bedtime and closed if unanswered.
   in its own words, since nothing then shows the deploy is live), or GitHub could not be asked or
   answered something unreadable. Live: at least one listed check finished as `success` or
   `neutral` and every other did too or was skipped cleanly. Deployed nothing: every listed check
-  was skipped cleanly, which stops nothing and puts no row to Dan in the morning. A failure outranks the
-  rest, whatever else is still running. A pull request GitHub shows unmerged deployed nothing.
+  was skipped cleanly, which stops nothing and puts no row to Dan in the morning. A failure
+  outranks the rest, whatever else is still running. A pull request GitHub shows unmerged deployed
+  nothing.
   Before a merge is let through, every earlier entry of that repository tonight is judged. Live
   and deployed nothing are final: each is written beside the entries (`.ended.json`) and GitHub is
   not asked about that merge again. An unconfirmed one refuses the merge in words naming the pull
