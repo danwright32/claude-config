@@ -7247,6 +7247,130 @@ check "#4728 and says it waits, naming the holder as just starting" \
 kill "$IG_PULL" 2>/dev/null; wait "$IG_PULL" 2>/dev/null
 rm -rf "$IGLOCK" "$IGLOCK.next"
 
+section "== a run waiting for the lock never removes one another run has just taken (#5499) =="
+# Two ways two runs got into one clone at once, the sync send suite's two runs both opening a pull
+# request (#5499). A run that found the lock taken and then read no pid, because its holder let go
+# in between, took that for a dead holder and removed whatever lock folder was there by its next
+# look: the one a third run had just made and not yet written its pid into. And two runs taking over
+# one dead run's lock each removed it, the second removing the lock the first had just made in its
+# place. Stand ins hold each run at the step the race turns on, so the bad order is met every time,
+# and the waiting run's rm records any lock folder it removes that is neither its own nor the dead
+# run's while the other run is inside.
+RCH="$WORK/race-home"; RCR="$WORK/race-repo"; RCL="$WORK/race-lock"; RCW="$WORK/race-marks"
+RCY="$WORK/race-bin-waiter"; RCX="$WORK/race-bin-newcomer"; RC_LIMIT=$((HANG_S * 10))
+mkdir -p "$RCH/skills/r" "$RCR/payload" "$RCY" "$RCX"
+echo '{"hooks":{}}' > "$RCH/settings.json"; mkskill "$RCH/skills/r/SKILL.md" 'R'
+rcenv(){ echo "CLAUDE_HOME=$RCH SYNC_REPO=$RCR SYNC_LOCK=$RCL SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_HOSTNAME=mac-5499 SYNC_LOCK_WAIT=$HANG_S"; }
+# The waiting run. Its mkdir lets the holder go the moment it finds the lock taken (once, when the
+# case asks), and once it has seen the lock gone, holds its next try at the lock until the other run
+# has made it. Its cat holds its next read of the pid the same way. Its rm holds a takeover until the
+# other run has made the lock or been turned away from taking it over too.
+cat > "$RCY/mkdir" <<MK
+#!/usr/bin/env bash
+if [ "\${!#}" = "$RCL" ]; then
+  if [ -f "$RCW/y-saw-gone" ] && [ ! -f "$RCW/x-made" ]; then
+    : > "$RCW/y-waits"; n=0
+    while [ ! -f "$RCW/x-made" ] && [ "\$n" -lt $RC_LIMIT ]; do sleep 0.1; n=\$((n + 1)); done
+  fi
+  command -p mkdir "\$@" && exit 0
+  [ ! -f "$RCW/x-made" ] || : > "$RCW/y-waited"
+  if [ -f "$RCW/release-after-fail" ]; then command -p rm -f "$RCW/release-after-fail"; command -p rm -rf "$RCL"; fi
+  exit 1
+fi
+command -p mkdir "\$@"
+MK
+cat > "$RCY/cat" <<CT
+#!/usr/bin/env bash
+if [ "\$#" = 1 ] && [ "\$1" = "$RCL/pid" ]; then
+  if [ ! -d "$RCL" ] && [ -f "$RCW/watch-gone" ] && [ ! -f "$RCW/y-saw-gone" ]; then
+    : > "$RCW/y-saw-gone"
+  elif [ -f "$RCW/y-saw-gone" ] && [ ! -f "$RCW/x-made" ]; then
+    : > "$RCW/y-waits"; n=0
+    while [ ! -f "$RCW/x-made" ] && [ "\$n" -lt $RC_LIMIT ]; do sleep 0.1; n=\$((n + 1)); done
+  fi
+fi
+command -p cat "\$@"
+CT
+cat > "$RCY/rm" <<RMS
+#!/usr/bin/env bash
+if [ "\${!#}" = "$RCL" ]; then
+  if [ -f "$RCW/hold-takeover" ]; then
+    command -p rm -f "$RCW/hold-takeover"; : > "$RCW/y-at-rm"; n=0
+    while [ ! -f "$RCW/x-made" ] && [ ! -f "$RCW/x-tried" ] && [ "\$n" -lt $RC_LIMIT ]; do sleep 0.1; n=\$((n + 1)); done
+  fi
+  if [ -d "$RCL" ] && [ -f "$RCW/x-made" ]; then
+    p="\$(command -p cat "$RCL/pid" 2>/dev/null)"
+    [ "\$p" = "\$PPID" ] || printf 'removed the lock folder holding pid [%s], which the other run had just made\n' "\$p" >> "$RCW/removed-other"
+  fi
+fi
+command -p rm "\$@"
+RMS
+# The other run. It makes the lock only once the waiting run is held at the step the case is about,
+# then stays in the gap before its pid is written until the test lets it go. A takeover it is turned
+# away from is recorded, so the waiting run's held takeover can go on.
+cat > "$RCX/mkdir" <<MK
+#!/usr/bin/env bash
+if [ "\${!#}" = "$RCL" ]; then
+  n=0
+  while [ ! -f "$RCW/y-waits" ] && [ ! -f "$RCW/y-at-rm" ] && [ "\$n" -lt $RC_LIMIT ]; do sleep 0.1; n=\$((n + 1)); done
+  command -p mkdir "\$@" || exit \$?
+  : > "$RCW/x-made"; n=0
+  while [ ! -f "$RCW/x-go" ] && [ "\$n" -lt $RC_LIMIT ]; do sleep 0.1; n=\$((n + 1)); done
+  exit 0
+fi
+if [ "\${!#}" = "$RCL.break" ]; then command -p mkdir "\$@" && exit 0; : > "$RCW/x-tried"; exit 1; fi
+command -p mkdir "\$@"
+MK
+chmod +x "$RCY/mkdir" "$RCY/cat" "$RCY/rm" "$RCX/mkdir"
+
+# A holder lets go just after the waiting run found its lock taken, and a third run takes it then.
+rm -rf "$RCL" "$RCL.break" "$RCW"; mkdir -p "$RCW"
+sleep "$HANG_S" & RC_HOLDER=$!
+mkdir -p "$RCL"; printf '%s\n' "$RC_HOLDER" > "$RCL/pid"; printf 'mac-5499\n' > "$RCL/host"
+: > "$RCW/release-after-fail"; : > "$RCW/watch-gone"
+env $(rcenv) PATH="$RCY:$PATH" bash "$SCRIPT" push > "$WORK/race-a-waiter.out" 2>&1 & RC_Y=$!
+hang_wait '[ -f "$RCW/y-saw-gone" ]' || true
+check "(fixture) the waiting run found the lock taken, then found it let go" "[ -f '$RCW/y-saw-gone' ]" "$(cat "$WORK/race-a-waiter.out")"
+env $(rcenv) PATH="$RCX:$PATH" bash "$SCRIPT" push > "$WORK/race-a-other.out" 2>&1 & RC_X=$!
+hang_wait '[ -f "$RCW/removed-other" ] || [ -f "$RCW/y-waited" ]' || true
+check "(fixture) a third run took the lock in that moment and has not written its pid yet" "[ -f '$RCW/x-made' ]"
+check "#5499 a run that found the lock let go leaves alone the lock another run has just taken, and waits for it" \
+  "[ ! -f '$RCW/removed-other' ] && [ -f '$RCW/y-waited' ]" "$(cat "$RCW/removed-other" "$WORK/race-a-waiter.out" 2>/dev/null)"
+: > "$RCW/x-go"
+wait "$RC_X"; rc_rcx=$?; wait "$RC_Y"; rc_rcy=$?
+kill "$RC_HOLDER" 2>/dev/null; wait "$RC_HOLDER" 2>/dev/null
+check "#5499 and the two runs both finish, one after the other, leaving the lock free" \
+  "[ $rc_rcx -eq 0 ] && [ $rc_rcy -eq 0 ] && [ ! -d '$RCL' ]" "$(cat "$WORK/race-a-other.out" "$WORK/race-a-waiter.out")"
+
+# Two runs take over one dead run's lock: the first has judged it and is about to remove it when the
+# second comes to it.
+rm -rf "$RCL" "$RCL.break" "$RCW"; mkdir -p "$RCW"
+RC_DEAD="$(bash -c 'echo $$')"
+mkdir -p "$RCL"; printf '%s\n' "$RC_DEAD" > "$RCL/pid"; printf 'mac-5499\n' > "$RCL/host"
+: > "$RCW/hold-takeover"
+env $(rcenv) PATH="$RCY:$PATH" bash "$SCRIPT" push > "$WORK/race-b-first.out" 2>&1 & RC_Y=$!
+hang_wait '[ -f "$RCW/y-at-rm" ]' || true
+check "(fixture) the first run has judged the dead run's lock and is about to remove it" "[ -f '$RCW/y-at-rm' ]" "$(cat "$WORK/race-b-first.out")"
+env $(rcenv) PATH="$RCX:$PATH" bash "$SCRIPT" push > "$WORK/race-b-second.out" 2>&1 & RC_X=$!
+wait "$RC_Y"; rc_rcy=$?
+check "#5499 two runs taking over one dead run's lock never remove the lock the other has just taken" \
+  "[ ! -f '$RCW/removed-other' ]" "$(cat "$RCW/removed-other" "$WORK/race-b-first.out" 2>/dev/null)"
+: > "$RCW/x-go"
+wait "$RC_X"; rc_rcx=$?
+check "#5499 and the two runs taking over both finish, one after the other, leaving no lock and no takeover behind" \
+  "[ $rc_rcx -eq 0 ] && [ $rc_rcy -eq 0 ] && [ ! -d '$RCL' ] && [ ! -d '$RCL.break' ]" "$(cat "$WORK/race-b-second.out" "$WORK/race-b-first.out")"
+
+# Takeovers go one at a time through the lock's .break folder. One left by a run that ended inside
+# a takeover delays the next and never stops it for good: past SYNC_LOCK_ID_MAX_AGE it is removed.
+rm -rf "$RCL" "$RCL.break" "$RCW" "$RCR/payload/skills"
+mkdir -p "$RCL" "$RCL.break"; printf '%s\n' "$RC_DEAD" > "$RCL/pid"; printf 'mac-5499\n' > "$RCL/host"
+touch -t "$(date_minus_days_stamp 1)" "$RCL.break"
+out_rcb="$(env $(rcenv) SYNC_LOCK_WAIT=20 bash "$SCRIPT" push 2>&1)"; rc_rcb=$?
+check "#5499 a takeover left unfinished by a run that ended does not stop the dead run's lock being taken over" \
+  "[ $rc_rcb -eq 0 ] && [ -f '$RCR/payload/skills/r/SKILL.md' ] && [ ! -d '$RCL' ] && [ ! -d '$RCL.break' ]" "$out_rcb"
+check "#5499 and the run says it removed what that run left" "line_has \"\$out_rcb\" 'removed' '$RCL.break' 'ended while taking over'" "$out_rcb"
+rm -rf "$RCL" "$RCL.break" "$RCW"
+
 section "== a brief outage is logged, a sustained one alerts (#22) =="
 # An unreachable remote is now correctly told apart from a two-Mac conflict (#22's parent),
 # but it still raised a desktop alert on the FIRST occurrence. A laptop changing networks
