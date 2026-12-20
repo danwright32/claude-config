@@ -247,8 +247,14 @@ expect_allow "a record from an older commit whose later patch leaves the area al
 echo "require-verification-run: a merge of main after the run, where main changed a file the pull request changes (claude-config#3574)"
 MB_THEN="4444444444444444444444444444444444444444"
 MB_NOW="5555555555555555555555555555555555555555"
+# The gate's read budget is timed on its own clock (VR_CLOCK), so a mode read case never waits on
+# real time (#5475): clock-still holds it at 0 however busy the Mac is, and clock-trips reads 16, past
+# the 15 second budget, once the fake GitHub has been asked for CLOCK_TRIPS_AT.
+printf '#!/usr/bin/env bash\necho 0\n' > "$WORK/clock-still"
+printf '#!/usr/bin/env bash\nif grep -qF -- "$CLOCK_TRIPS_AT" "$FAKE/log" 2>/dev/null; then echo 16; else echo 0; fi\n' > "$WORK/clock-trips"
+chmod +x "$WORK/clock-still" "$WORK/clock-trips"
 setup '{"older": true, "merged": "clean"}'
-out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+out="$(VR_CLOCK="$WORK/clock-still" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_allow "#3574 the pull request's own patch is unchanged, so the record still describes the head" "$out"
 # What it costs: three compares more than the one every older record takes, each asked once.
 compares="$(grep -c "/compare/" "$FAKE/log")"
@@ -282,6 +288,13 @@ same_calls(){  # $1 = what, $2 = the path ; the hook's calls against the judge's
   if grep -q -e "--input" "$FAKE/log"; then fail "$1: a mode read was sent with its document in a file: $(grep -e "--input" "$FAKE/log" | cut -c1-200)"; else pass; fi
 }
 same_calls "#5317 the merged case" "src/invoices/list.ts"
+# The clock passes the budget once the last compare before the modes is answered: the mode read
+# that would start past it is refused, and never sent.
+setup '{"older": true, "merged": "clean"}'
+out="$(VR_CLOCK="$WORK/clock-trips" CLOCK_TRIPS_AT="compare/$MB_THEN...$MB_NOW" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5317 a mode read that would start past the read budget is refused" "$out" "the file modes: this hook's read budget of 15 seconds was spent"
+modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
+[ "$modes_asked" = 0 ] && pass || fail "#5317 a mode read past the read budget was sent $modes_asked times, wanted 0: $(cat "$FAKE/log")"
 setup '{"older": true, "merged": "own"}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "#3574 the pull request's own patch changed as well as the merge" "$out" "since then this pull request changed src/invoices/list.ts" "patch to it differs"
@@ -306,11 +319,18 @@ done
 # each one within merge_check.py's limit, every pair asked once, and their answers joined (#5317).
 LONG="src/invoices/$(printf 'a%.0s' $(seq 1 101000)).ts"
 setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\"}"
-out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+out="$(VR_CLOCK="$WORK/clock-still" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_allow "#5317 a mode read split in parts, every part answering an ordinary file" "$out"
 modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
 [ "$modes_asked" = 4 ] && pass || fail "#5317 the long path's modes were asked in $modes_asked reads, wanted one for each of the four commits"
 same_calls "#5317 the long path" "$LONG"
+# The clock passes the budget once the first part is answered: the next part is refused, and the
+# parts after it are never sent.
+setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\"}"
+out="$(VR_CLOCK="$WORK/clock-trips" CLOCK_TRIPS_AT="api graphql " run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5317 a part of a split mode read that would start past the read budget is refused" "$out" "the file modes: this hook's read budget of 15 seconds was spent"
+modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
+[ "$modes_asked" = 1 ] && pass || fail "#5317 the parts of a split mode read went on past the read budget: $modes_asked were sent, wanted 1"
 setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\", \"modes\": [33188, 33188, 33188, 33261]}"
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "#5317 a mode the pull request changed, read in the last of several parts" "$out" "change to its mode is not the one the run saw"
