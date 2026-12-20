@@ -19106,9 +19106,10 @@ where a check was `cancelled` and none failed is unconfirmed as a canceled deplo
 GitHub also skips a job when the job it needs was canceled and nothing then shows the deploy ran.
 Otherwise unconfirmed when any run of a check is still running, whichever run of that name is
 newer, when the newest finished run of it was `cancelled`, or none has reported (nothing then shows
-the deploy is live), and when GitHub could not be asked; live when at least one listed check finished
-as `success` or `neutral` and every other did too or was skipped cleanly. Where every listed check
-was skipped cleanly the merge deployed nothing, which stops nothing and puts no row to Dan in the morning.
+the deploy is live), and when GitHub could not be asked; live when at least one listed check
+finished as `success` or `neutral` and every other did too or was skipped cleanly. Where every
+listed check was skipped cleanly the merge deployed nothing, which stops nothing and puts no row
+to Dan in the morning.
 Both are final and kept in the record, so GitHub is not asked about that merge again.
 Another pull request let through in the last five minutes that GitHub does not show merged yet is a
 merge on its way, and holds the next one the same way as an unconfirmed deploy; the five minutes
@@ -21554,7 +21555,8 @@ an open pull request, with every check the base branch requires passing on that 
 else failing or still running. A merge sent any other way is refused and told those two forms, and
 a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
 ~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
-with nothing in front of it but `cd <folder> &&` and `rtk`, and nothing after the flags but `2>&1`. The
+with nothing in front of it but `cd <folder> &&` and `rtk`, and nothing after the flags but
+`2>&1`. The
 folder is written in letters, digits and `. _ - /`, with `~/` allowed at its start, or wholly in
 quotes, where spaces are allowed and `~` is not. A pipe such as `| tail` is refused, because it
 hides how the helper ended. The setting is only for an entry that says `"mergeDeploys": true`;
