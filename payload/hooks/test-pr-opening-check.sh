@@ -511,7 +511,7 @@ mk_readers readers
 run
 check_eq "the check exits 1" "1" "$RC"
 check "it runs the suite main changed beside the ones the push gate lists" "Running 3 whole repository suites" "$OUT"
-check "saying how many it picked, and why" "(2 the push gate lists, 1 more picked for what this branch changes: suites main changed that read it, and suites that run a suite it changes)" "$OUT"
+check "saying how many it picked, and why" "(2 the push gate lists, 1 more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)" "$OUT"
 check "it names the suite as failed, by its path" "FAILED: tests/test-widget-rows.sh:" "$OUT"
 check "and says the branch is not ready, naming it" "is not ready to open. 1 failed: tests/test-widget-rows.sh" "$OUT"
 check_not "main passes it with main's library, so main is not called red" "MAIN IS RED" "$OUT"
@@ -595,6 +595,69 @@ printf 'more\n' >> "$REPO/notes.txt"; G commit -q -am "more notes"
 run
 check_eq "the check exits 0" "0" "$RC"
 check "it ran the two suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+
+# ---------------------------------------------------------------------------
+echo "a suite marked to run when a folder changes is run when the branch changes or deletes a file under it, and only then (claude-config#5482)"
+# The shape of the head of 2026-12-19: tests/test-mods-shared-parts.sh reads every mod under
+# payload/mods without naming the file a branch changes, so neither the gate's listing nor a suite
+# naming the file picked it, and CI failed it after the pull request opened. The fixture's mark is
+# the real suite's own line where this runs in a checkout, so the line it carries is the one read.
+MARK_ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+mark_line='OPENING_CHECK_WHEN_CHANGED="payload/mods/"'
+if [ -n "$MARK_ROOT" ] && [ -f "$MARK_ROOT/tests/test-mods-shared-parts.sh" ]; then
+  mark_line="$(grep -m 1 -E '^OPENING_CHECK_WHEN_CHANGED=' "$MARK_ROOT/tests/test-mods-shared-parts.sh")"
+  check "the real tests/test-mods-shared-parts.sh asks to run when payload/mods changes" 'OPENING_CHECK_WHEN_CHANGED="payload/mods/"' "$mark_line"
+fi
+# folder_suite <its mark line>: a suite that passes on main and fails, if run, where a file under
+# payload/mods, or beside it under a name that begins the same way, says forbidden, or where
+# payload/mods/one/old.ts is gone. It fails on the branch alone, so its failure is never main's.
+folder_suite(){ printf '%s\n' '#!/usr/bin/env bash' "$1" \
+  'here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"' \
+  'n=0' \
+  'grep -r -q -s forbidden "$here"/payload/mods* && { n=$((n + 1)); echo "FAIL: a mod says forbidden"; }' \
+  '[ -f "$here/payload/mods/one/old.ts" ] || { n=$((n + 1)); echo "FAIL: old.ts is gone"; }' \
+  'printf "SUITE-RESULT passed=1 failed=%s\n" "$n"' \
+  '[ "$n" -eq 0 ]'; }
+# mk_marked <name>: main holds a suite carrying the mark, one whose mark is only in a comment, and a
+# file under the folder; the branch is cut from main.
+mk_marked(){
+  mk "$1"
+  main_moves tests/test-parts.sh "$(folder_suite "$mark_line")"
+  main_moves tests/test-commented.sh "$(folder_suite "# $mark_line")"
+  main_moves payload/mods/one/old.ts "old"
+  G fetch -q origin; G checkout -q -B feat/x origin/main
+}
+mk_marked markedchange
+mkdir -p "$REPO/payload/mods/one"; printf 'forbidden\n' > "$REPO/payload/mods/one/register.ts"
+G add -A; G commit -q -m "change a mod"
+run
+check_eq "a change under the folder: the check exits 1" "1" "$RC"
+check "it runs the marked suite beside the two listed" "Running 3 whole repository suites" "$OUT"
+check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)" "$OUT"
+check "and names the marked suite as failed, by its path" "FAILED: tests/test-parts.sh:" "$OUT"
+check_not "a mark in a comment is no mark" "test-commented.sh" "$OUT"
+
+mk_marked markeddelete
+G rm -q payload/mods/one/old.ts; G commit -q -m "delete a mod file"
+run
+check_eq "a deletion under the folder: the check exits 1" "1" "$RC"
+check "and names the marked suite as failed" "FAILED: tests/test-parts.sh:" "$OUT"
+
+mk_marked markedoutside
+printf 'forbidden\n' >> "$REPO/notes.txt"; printf 'forbidden\n' > "$REPO/payload/mods-notes.txt"
+G add -A; G commit -q -m "change files outside the folder"
+run
+check_eq "a change outside the folder, one whose path only begins with its name included: the check exits 0" "0" "$RC"
+check "it ran the two suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+check_not "and not the marked suite" "test-parts.sh" "$OUT"
+
+echo "a marked suite's folder is named as what chose it when the suites chosen cost too much (claude-config#5482)"
+mk_marked markedceiling
+mkdir -p "$REPO/payload/mods/one"; printf 'new\n' > "$REPO/payload/mods/one/register.ts"
+G add -A; G commit -q -m "change a mod"
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the check exits 1" "1" "$RC"
+check "naming the folder" "most of them for payload/mods/ (1)" "$OUT"
 
 # ---------------------------------------------------------------------------
 echo "a suite the push gate lists to run at the opening check only is run here (claude-config#5161)"

@@ -141,7 +141,7 @@ EXIT_BY_KIND = {
     "ready-timeout": 8, "serve-stopped": 8, "serve-survived": 8, "serve-unconfirmed": 8, "supervisor-failed": 8,
     "supervisor-hung": 8, "drive-failed": 8, "disk-full": 8, "start-error": 8, "start-cleanup-failed": 8,
     "egress-unavailable": 8, "run-not-kept": 8, "worktree-left": 8, "stop-command-not-run": 8,
-    "setup-failed": 8,
+    "setup-failed": 8, "left-running": 8,
 }
 
 

@@ -72,7 +72,8 @@ READINGS = {
     "script files": "the script file reading, a script file the command runs",
     "script files at start": "the script file reading taken again in a folder the call may still stand in: a folder "
                              "change in front of the command does not move what the text of a script file names, "
-                             "and a cd that may fail, one not joined to the command by &&, leaves the shell where it was",
+                             "and a cd that may fail, one not joined to the command by &&, leaves the shell where it was, "
+                             "and a pushd, a popd or a cd - moves the shell where the reading of cd alone does not follow",
     "more writes": "the reading of the writes a call's words do not show: through a name the call sets, or named by a diff",
     "unread text": "the reading of text the shared reader could not read",
     "real path": "the real path reading, where the system says a destination really is",
