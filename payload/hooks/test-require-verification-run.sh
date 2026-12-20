@@ -249,7 +249,8 @@ MB_THEN="4444444444444444444444444444444444444444"
 MB_NOW="5555555555555555555555555555555555555555"
 # The gate's read budget is timed on its own clock (VR_CLOCK), so a mode read case never waits on
 # real time (#5475): clock-still holds it at 0 however busy the Mac is, and clock-trips reads 16, past
-# the 15 second budget, once the fake GitHub has been asked for CLOCK_TRIPS_AT.
+# the budget the gate sets (15 seconds, chosen, not measured), once the fake GitHub has been asked for
+# CLOCK_TRIPS_AT.
 printf '#!/usr/bin/env bash\necho 0\n' > "$WORK/clock-still"
 printf '#!/usr/bin/env bash\nif grep -qF -- "$CLOCK_TRIPS_AT" "$FAKE/log" 2>/dev/null; then echo 16; else echo 0; fi\n' > "$WORK/clock-trips"
 chmod +x "$WORK/clock-still" "$WORK/clock-trips"
