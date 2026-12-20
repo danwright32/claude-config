@@ -12083,8 +12083,9 @@ main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when 
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
-(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944,
-long-lines-outside 0.826). The budget row's line is 0.900 and is not fitted. The budget row is
+(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944), and
+long-lines-outside 0.867, refit in #5428 when its limit became 1.25 of the cut timed beside it with
+no fixed seconds added, which had made a fast runner read a lower share of the same work. The budget row's line is 0.900 and is not fitted. The budget row is
 read against a yardstick (#4991): the scripts suite times the yardstick the cost cases use
 (`payload/hooks/lib/gate-yardstick.py`) by the wall clock, 4 samples before the judgement and 4
 after, and prints them with the seconds a sample takes on the personal MacBook. The row is the
