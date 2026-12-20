@@ -19,6 +19,9 @@
 # was cut into parts as well. A comment saying "above" or "below", or naming a case by its number,
 # means in whichever piece holds it. The daily run on the newest Claude Code runs the real tree's
 # parts, since they alone depend on which Claude Code is installed.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"

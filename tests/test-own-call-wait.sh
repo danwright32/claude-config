@@ -23,6 +23,11 @@
 # suites (test-*), fixtures, type declarations and the shared reader itself. There is no list of
 # files let off: a finding is fixed by asking the shared reader, or the rule here is made to tell
 # the two shapes apart.
+# Run at the opening check whenever a branch changes a file under payload/hooks or payload/mods,
+# which this suite reads whole without naming the file changed (lib/pr-opening-check.sh,
+# claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/hooks/"
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
