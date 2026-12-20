@@ -2403,30 +2403,74 @@ held_left() {  # $1 = a repo dir ; prints the pids its gh left running, and stop
   done
   printf '%s' "$left"
 }
+# On a loaded Mac the 2 seconds can be spent before the hook reaches its first read
+# (claude-config#5465): it then says gh was not asked, its own answer for a deadline already spent,
+# and lets the merge through with the same notice. Such a run cannot show gh held, so the rows that
+# judge the hold print a SUITE-PART-UNMEASURED line, never a pass, and the notice is judged against
+# what the hook said. Anything else, gh neither held nor said not asked, is judged as before and fails.
+BRM_SPENT="gh was not asked: the 2 seconds block-red-merge.sh gives its reads under ALLOW_RED_MERGE=1 were spent"
+spent_unasked() {  # $1 = a repo dir, $2 = the hook's stdout ; true when gh was never started and the hook said why
+  [ ! -s "$1/gh-held.pids" ] && holds "$2" "$BRM_SPENT"
+}
+judge_never_answers() {  # $1 = a repo dir, $2 = the hook's stdout, $3 = its exit code
+  local dir="$1" out="$2" rc="$3" left
+  if spent_unasked "$dir" "$out"; then
+    echo "SUITE-PART-UNMEASURED #4839 the hook waiting on a gh that never answers and asking it once only, because under load the 2 seconds the override gives its reads were spent before gh was asked, which the hook said (#5465)"
+    if [ "$rc" -eq 0 ] && unchecked "$out"; then pass; else
+      fail "#4839 under the override, with the time for its reads spent before gh was asked, the merge was not let through with a notice saying so (rc=$rc): $out"; fi
+  else
+    if [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
+      fail "#4839 under the override the hook waited on a gh that never answers (rc=$rc, gh ended by itself: $([ -e "$dir/gh-ended" ] && echo yes || echo no)): $out"; fi
+    if unchecked "$out" && says "$out" "did not answer"; then pass; else
+      fail "#4839 under the override a branch that could not be read in time was not let through with a notice saying so: $out"; fi
+    if [ "$(grep -c . "$dir/gh-held.pids" 2>/dev/null)" = 2 ]; then pass; else
+      fail "#4839 once the time for the override's reads was spent, gh was asked again: $(grep -c . "$dir/gh-held.pids" 2>/dev/null) pids, two to a call"; fi
+  fi
+  left="$(held_left "$dir")"
+  if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+}
 dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
 hang_gh "$dir"
 out="$(BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
-if [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
-  fail "#4839 under the override the hook waited on a gh that never answers (rc=$rc, gh ended by itself: $([ -e "$dir/gh-ended" ] && echo yes || echo no)): $out"; fi
-if unchecked "$out" && says "$out" "did not answer"; then pass; else
-  fail "#4839 under the override a branch that could not be read in time was not let through with a notice saying so: $out"; fi
-if [ "$(grep -c . "$dir/gh-held.pids" 2>/dev/null)" = 2 ]; then pass; else
-  fail "#4839 once the time for the override's reads was spent, gh was asked again: $(grep -c . "$dir/gh-held.pids" 2>/dev/null) pids, two to a call"; fi
-left="$(held_left "$dir")"
-if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+judge_never_answers "$dir" "$out" "$rc"
 rm -rf "$dir"
 # A merge through the GitHub API whose pull request GitHub never names ends inside the same time,
-# and is refused as a merge nothing can name.
+# and is refused as a merge nothing can name. Under load the time can be spent before gh is asked,
+# judged as above; the refusal is judged either way.
+judge_never_names() {  # $1 = a repo dir, $2 = the hook's stdout, $3 = its exit code
+  local dir="$1" out="$2" rc="$3" left
+  if spent_unasked "$dir" "$out"; then
+    echo "SUITE-PART-UNMEASURED #4839 the hook waiting on a gh that never names an API merge's pull request, because under load the 2 seconds the override gives its reads were spent before gh was asked, which the hook said (#5465)"
+  elif [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
+    fail "#4839 under the override the hook waited on a gh that never names an API merge's pull request (rc=$rc): $out"; fi
+  if [ "$rc" -eq 0 ] && denied "$out" && holds "$out" "GitHub could not say which pull request that is"; then pass; else
+    fail "#4839 under the override an API merge GitHub never named was not refused: $out"; fi
+  left="$(held_left "$dir")"
+  if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+}
 dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
 hang_gh "$dir"
 out="$(BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "ALLOW_RED_MERGE=1 $(GQL_MUT mergePullRequest "")" 2>/dev/null)"; rc=$?
-if [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
-  fail "#4839 under the override the hook waited on a gh that never names an API merge's pull request (rc=$rc): $out"; fi
-if denied "$out" && holds "$out" "GitHub could not say which pull request that is"; then pass; else
-  fail "#4839 under the override an API merge GitHub never named was not refused: $out"; fi
-left="$(held_left "$dir")"
-if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+judge_never_names "$dir" "$out" "$rc"
 rm -rf "$dir"
+# The branch those rows take under load, forced: the hook's clock started past the 2 seconds, as a
+# loaded Mac leaves it, takes the SUITE-PART-UNMEASURED line with no failure and no pass for the
+# hold, so the rows cannot go red on load and cannot read as measured either.
+forced_spent() {  # $1 = a label, $2 = the judge, $3 = the command
+  local dir out rc judged
+  dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+  hang_gh "$dir"
+  out="$(BASH_ENV="$(clock_at 2)" BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "$3" 2>/dev/null)"; rc=$?
+  "$2" "$dir" "$out" "$rc" > "$dir/judged"
+  judged="$(cat "$dir/judged")"
+  case "$judged" in
+    "SUITE-PART-UNMEASURED "*"were spent before gh was asked"*) case "$judged" in *FAIL*) fail "#5465 $1, forced to spend its time before gh was asked, failed: $judged" ;; *) pass ;; esac ;;
+    *) fail "#5465 $1, forced to spend its time before gh was asked, did not say it was unmeasured: $judged (hook said: $out)" ;;
+  esac
+  rm -rf "$dir"
+}
+forced_spent "a gh that never answers" judge_never_answers "$OVER"
+forced_spent "a gh that never names an API merge's pull request" judge_never_names "ALLOW_RED_MERGE=1 $(GQL_MUT mergePullRequest "")"
 # The time the override's reads are given when nothing sets it is 25 seconds (a setting, not
 # measured), inside the 30 the harness gives the hook. Read off the gate with its clock started far
 # past that: no call to gh is made, and the notice names the time that was spent.
