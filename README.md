@@ -6534,9 +6534,11 @@ of the helper's: that it is a squash, and that the base branch requires at least
 merge method is judged against the ruleset, and the checks by `block-red-merge.sh`, as above.
 
 The helper also asks sleep mode's stop after a failed overnight deploy (#4920, "Sleep mode" below
-and `deploy_stop` in the helper), as the last thing before each merge it sends, the plain one and
-the bypass one. Sleep mode's own check asks it of the command before the run starts, and a run can
-wait long enough after that for an earlier deploy in the repository to fail. Only a sleep record
+and `deploy_stop` in `hooks/lib/merge-sleep-mode.sh`, the file the helper sources for what sleep
+mode holds of a merge, kept apart so the helper stays within the size the merge guard reads a
+script to), as the last thing before each merge it sends, the plain one and the bypass one. Sleep
+mode's own check asks it of the command before the run starts, and a run can wait long enough
+after that for an earlier deploy in the repository to fail. Only a sleep record
 that names the repository on a `mergeOnly` entry saying `deployingMerge` starts anything: then
 `hooks/lib/sleep-deploys.mjs`, under node, hands the record and the night's folder of deploys to
 the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
