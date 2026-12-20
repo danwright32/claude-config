@@ -540,7 +540,7 @@ OS_STARTS = {"fork", "forkpty", "system", "popen"}
 # Each entry is (file, scope): scope is the function a finding is in, the name a module level line
 # assigns, or "*" for the whole file. Every entry must still match a finding, or it is stale.
 EXCEPTIONS = {
-    ("test_run_session.py", "REAL_POPEN"):
+    ("test_run_session_lifecycle.py", "REAL_POPEN"):
         "a pass through for run_session's own Popen while a test patches it: it starts the code under"
         " test's child, and hands it to children.adopt so the end check holds it",
 }
@@ -669,12 +669,16 @@ def end_check_of(tree, finder):
 
 
 def scan(folder, exceptions):
-    """Every way a test file in `folder` starts a process outside children.py. Returns the refusals,
-    each a line naming file, line and what it does, and the exceptions no finding needed."""
+    """Every way a test file in `folder`, or a fixture module the tests share (named *_fixture.py),
+    starts a process outside children.py. Returns the refusals, each a line naming file, line and
+    what it does, and the exceptions no finding needed."""
     refusals, used = [], set()
-    names = sorted(n for n in os.listdir(folder) if n.startswith("test_") and n.endswith(".py"))
-    if not names:
+    tests = sorted(n for n in os.listdir(folder) if n.startswith("test_") and n.endswith(".py"))
+    if not tests:
         return ["no test file found in %s, so nothing was scanned" % folder], []
+    fixtures = sorted(n for n in os.listdir(folder) if n.endswith("_fixture.py") and n not in tests)
+    names = fixtures + tests
+    fixtures_using = set()  # module names of the fixtures that import children
     for name in names:
         with open(os.path.join(folder, name), "rb") as f:
             tree = ast.parse(f.read(), filename=name)
@@ -687,10 +691,22 @@ def scan(folder, exceptions):
             else:
                 refusals.append("%s:%d (%s) %s; start it with children.start or children.started"
                                 % (name, line, scope, what))
-        uses = any(v == "children" or v.startswith("children.") for v in finder.names.values())
-        if uses and not end_check_of(tree, finder):
+        modules = {v.split(".")[0] for v in finder.names.values()}
+        if name in fixtures:
+            # A fixture runs no suite of its own: each test file built on it holds the check.
+            if "children" in modules:
+                fixtures_using.add(name[:-3])
+            continue
+        built_on = sorted(modules & fixtures_using)
+        if end_check_of(tree, finder):
+            continue
+        if "children" in modules:
             refusals.append("%s uses children but its tearDownModule is not children.end_of_suite, so a"
                             " child it leaves alive fails nothing" % name)
+        elif built_on:
+            refusals.append("%s builds on %s.py, which starts children through children.py, but its"
+                            " tearDownModule is not children.end_of_suite, so a child it leaves alive fails"
+                            " nothing" % (name, built_on[0]))
     stale = [k for k in exceptions if k not in used and k[0] in names]
     stale += [k for k in exceptions if k[0] not in names]
     return refusals, stale
@@ -803,6 +819,21 @@ class Scan(unittest.TestCase):
         self.assertIn("tearDownModule is not children.end_of_suite", refusals[0])
         text = "from children import start, end_of_suite\ntearDownModule = end_of_suite\n"
         self.assertEqual(scan(self.plant({"test_b.py": text}), {}), ([], []))
+
+    def test_a_fixture_module_the_tests_share_is_scanned_and_needs_no_check_of_its_own(self):
+        refusals, _ = scan(self.plant({"run_fixture.py": "import children\nimport subprocess\nsubprocess.Popen(['true'])\n",
+                                       "test_ok.py": "x = 1\n"}), {})
+        self.assertEqual(len(refusals), 1, refusals)
+        self.assertIn("run_fixture.py:3", refusals[0])
+
+    def test_a_test_file_built_on_a_fixture_that_uses_children_needs_the_check(self):
+        fixture = {"run_fixture.py": "import children\nSERVE = 'serve ' + children.mark()\n"}
+        for text in ("from run_fixture import SERVE\n", "import run_fixture as runs\n"):
+            refusals, _ = scan(self.plant(dict(fixture, **{"test_a.py": text})), {})
+            self.assertEqual(len(refusals), 1, refusals)
+            self.assertIn("test_a.py builds on run_fixture.py", refusals[0])
+        text = "import children\nfrom run_fixture import SERVE\ntearDownModule = children.end_of_suite\n"
+        self.assertEqual(scan(self.plant(dict(fixture, **{"test_b.py": text})), {}), ([], []))
 
 
 if __name__ == "__main__":

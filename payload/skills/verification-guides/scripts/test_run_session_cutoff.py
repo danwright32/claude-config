@@ -28,6 +28,10 @@ from run_fixture import (  # noqa: E402
     DISK_FULL, FAKE_SANDBOX, RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS, RunFixture,
     wait_group_empty,
 )
+import children  # noqa: E402
+
+# Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
+tearDownModule = children.end_of_suite
 
 
 TIED_CHILD = ("import signal, sys\n"
@@ -197,18 +201,12 @@ class CutOffTests(RunFixture):
                                                  " test left, which would have ended the test process"))
 
     def child(self, program=TIED_CHILD):
-        p = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             start_new_session=True)
-        self.addCleanup(self.end_child, p)
+        p = children.start(self, [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        # Runs before the stop children.start registered: a stand in ignores SIGTERM and ends when
+        # its input does, so it goes at once rather than at the stop's SIGKILL.
+        self.addCleanup(p.stdin.close)
         self.assertEqual(p.stdout.readline(), b"up\n", "the stand in process did not start")
         return p
-
-    def end_child(self, p):
-        if p.poll() is None:  # still this process's own child, so the pid is its and nobody else's
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-        p.stdin.close()
-        p.stdout.close()
 
     def rdir_on_disk(self):
         return os.path.join(self.home, "receipts", "20260101T000000Z-0000000-abcdef")

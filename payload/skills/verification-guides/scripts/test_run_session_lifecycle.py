@@ -28,6 +28,10 @@ from run_fixture import (  # noqa: E402
     DISK_FULL, FAKE_SANDBOX, HELD_FIRST, HERE, MEASURED, RECOVER_BY_RECEIPT, RunFixture, alive, git,
     live_members, stop_limit, wait_for_file, wait_gone,
 )
+import children  # noqa: E402
+
+# Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
+tearDownModule = children.end_of_suite
 
 
 # The real functions, taken before any test patches them, so an injected failure can let every
@@ -67,7 +71,17 @@ def copy_partly(dest, *args, **kwargs):
 def fail_supervisor_launch(argv, *args, **kwargs):
     if "_supervise" in argv:
         raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
-    return REAL_POPEN(argv, *args, **kwargs)
+    # What run_session starts through here no test cleanup stops, so the suite holds it: the end
+    # check fails on it, and stops it, if a test leaves it running.
+    return children.adopt(REAL_POPEN(argv, *args, **kwargs))
+
+
+class PassThroughTests(unittest.TestCase):
+    def test_a_child_started_through_the_pass_through_is_held_by_the_suite(self):
+        p = fail_supervisor_launch(
+            [sys.executable, "-c", "import time; time.sleep(30)", children.mark()])
+        self.addCleanup(children.REGISTRY.stop, p)
+        self.assertIn(p, [c.p for c in children.REGISTRY.children])
 
 
 def fail_receipt_folder(path, *args, **kwargs):
@@ -164,9 +178,8 @@ class ReportStreamTests(RunFixture):
         rdir = os.path.join(self.home, "receipts", rid)
         rec = self.receipt(rid)
         pgid, members = self.live_stream(rid)
-        stopping = subprocess.Popen(self.cli("stop", rid), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                    env=self.env())
-        self.addCleanup(stopping.communicate)
+        stopping = children.start(self, self.cli("stop", rid), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, env=self.env())
         self.assertIsNotNone(wait_for_file(os.path.join(self.fake, "stopper-held", "pid"), 120),
                              "the supervisor never ran the project's stop command")
         self.assertFalse(os.path.exists(run_session.kept(rdir, RECOVER_BY_RECEIPT)),
@@ -194,10 +207,9 @@ class ReportStreamTests(RunFixture):
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 120}}
         sha = self.commit()
-        starting = subprocess.Popen(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
-                                    pass_fds=self.tie[:1])
-        self.addCleanup(starting.communicate)
+        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
+                       pass_fds=self.tie[:1])
         said = wait_for_file(os.path.join(self.fake, "log-held", "pid"), 120)
         self.assertIsNotNone(said, "the supervisor never started its report stream")
         stream = int(said)
@@ -537,9 +549,8 @@ class SuiteStoppedAsAGroupTests(unittest.TestCase):
     def start_suite(self, *ties):
         """Start a suite that holds one run for each word in `ties`. Returns the suite and, for each
         run in that order, its receipt folder and its receipt as it stood once the run was up."""
-        suite = subprocess.Popen([sys.executable, "-B", "-c", SUITE, HERE] + list(ties), stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        self.addCleanup(self.end_suite, suite)
+        suite = children.start(self, [sys.executable, "-B", "-c", SUITE, HERE] + list(ties), stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         # The suite prints once its runs are up, or dies saying why. The wait for that has a limit,
         # so a start that hangs fails this test and can never hang it (the #3807 review).
         line, why = read_line(suite.stdout, SUITE_START_LIMIT_S)
@@ -565,14 +576,6 @@ class SuiteStoppedAsAGroupTests(unittest.TestCase):
         if suite.poll() is None:
             os.killpg(suite.pid, signal.SIGKILL)
         suite.wait()
-
-    def end_suite(self, suite):
-        self.kill_suite(suite)
-        for pipe in (suite.stdin, suite.stdout, suite.stderr):
-            try:
-                pipe.close()
-            except OSError:
-                pass  # its reader is gone: there is nothing left to flush to
 
     def stop_run(self, home, rid, rec):
         """Stop the run by its receipt (which signals only the supervisor whose lock is held), then

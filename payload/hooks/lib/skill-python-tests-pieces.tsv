@@ -14,6 +14,7 @@
 2	134	verification-guides/scripts/test_receipt_folder.py
 2	4	reel-plan/scripts/test_render_card.py
 2	4	verification-guides/scripts/test_shoot_native.py
+2	9	verification-guides/scripts/test_children.py
 2	2	verification-guides/scripts/test_egress_replay.py
 2	14	verification-guides/scripts/test_run_session_method.py
 2	1	audit-sessions/test_extract_friction.py
