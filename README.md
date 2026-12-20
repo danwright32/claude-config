@@ -2024,8 +2024,9 @@ for all of them. `claude-sync sync` typed by hand is not gated and still settles
 
 ### Every send goes through a sync pull request (#4675)
 
-main's ruleset requires the `suite` check, and only an administrator may push past it. The work
-MacBook's GitHub account has write and not admin, so from 2026-12-05 every direct push of its sync
+main's ruleset requires the `tested` commit status the tests workflow's fan in posts (it does so
+once `tools/main-requires-ci.sh apply` has run; "A draft pull request runs nothing", under Tests),
+and only an administrator may push past it. The work MacBook's GitHub account has write and not admin, so from 2026-12-05 every direct push of its sync
 commits was refused (`GH013: Repository rule violations found for refs/heads/main`), and its
 commits waited in its clone while `stuck` blamed a shared repo that moved, then said nothing.
 
@@ -2042,9 +2043,10 @@ Now both Macs send the same way, so the one path is the one used every day:
   exception is a pull request whose tests failed or that conflicts with main: once this clone has
   taken main in, the same content on the new main is pushed, so it is tested again.
 - Every mutating run (a sync, a send, a push, the change watcher's tick) asks GitHub what became of
-  it, at most once a minute (`SYNC_PR_ASK_EVERY=60`, in seconds, a setting). Passed means the check
-  main's ruleset requires, `suite`, read by name (`SYNC_PR_REQUIRED_CHECK`), never any check that
-  happened to finish first. Once it has passed the run merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
+  it, at most once a minute (`SYNC_PR_ASK_EVERY=60`, in seconds, a setting). Passed means the tests
+  workflow's fan in check, `suite`, read by name (`SYNC_PR_REQUIRED_CHECK`), whose pass is what
+  posts the `tested` status main's ruleset requires, and never any check that happened to finish
+  first. Once it has passed the run merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
   branch if GitHub's own setting has not. A merge commit keeps every sync commit under its own id and
   message, so the commits in this clone are on main afterwards; a squash or a rebase would not leave
   them so.
@@ -2082,7 +2084,8 @@ keeps being said while the commits are unsent, whatever a later run printed.
 The merge is never asked for from inside a Claude Code session (`CLAUDECODE` set), where gh is the
 session's guard and its merge gates may refuse a merge that is fine. Such a run says the pull request
 passed and leaves the merge to the change watcher, which runs from launchd with no guard on its PATH,
-so its merges are refused only by GitHub, whose ruleset requires the `suite` check.
+so its merges are refused only by GitHub, whose ruleset requires the `tested` commit status (once
+`tools/main-requires-ci.sh apply` has run).
 
 ### A head still being tested does not hold back a commit that passed
 

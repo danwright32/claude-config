@@ -117,7 +117,8 @@ and a tool update at once) and was the same before.
 
 ### Sending through a self merging pull request (#4675)
 
-main's ruleset requires the `suite` check, with only the admin role on its bypass list. The work
+main's ruleset requires the `tested` commit status the tests workflow's fan in posts (#5018; it does
+so once `tools/main-requires-ci.sh apply` has run), with only the admin role on its bypass list. The work
 MacBook's account has write, so every direct push of its sync commits was refused with GH013 from
 2026-12-05, and on 2026-12-08 seven commits were waiting in its clone. `stuck` called the refusal a
 shared repo that moved, and after a failed `sync` said nothing at all, because the skipped send
