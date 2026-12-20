@@ -1759,6 +1759,44 @@ say (`CDPATH`, a pattern, zsh given two words). The refusal names the same readi
 (`script files at start`), or says the call runs more script files after such a `cd`, or changes
 folder more times, than the gate follows.
 
+A `pushd`, a `popd` and a `cd -` move the shell where the shared reader does not follow (#5429).
+That reader follows `cd` alone, and a `cd -` only back to the folder a `cd` of the same call
+left. So after `pushd <folder>` it still gave the folder the shell was in, and `pushd <checkout>
+&& bash tests/tool.sh`, typed outside the checkout, was read as the file of that name where the
+session stood, which is another file than the shell runs, or none. The reading that follows a
+`cd` that may fail now follows these as well, in a call that holds one. Each way the shell may be
+keeps the folder it was in before its last move and the folders `pushd` left. A `pushd` to a
+folder goes there; a `popd`, and a `pushd` with no folder, go to the last folder of that list; a
+`pushd` or a `popd` by number (`popd +1`) may go to any folder of it, and a `popd` by number
+may also stay and leave the list one folder shorter; a `pushd -n`, which bash takes to put its
+folder on the list without going there, may do that or go; and a `cd -` goes back to the folder
+before the last move. A shell set to keep every `cd` on the list (zsh `autopushd`)
+goes back on a `popd` that a plain shell refuses, and zsh takes a `pushd` with no folder home
+where the list is empty, so each of those is followed too. A command that runs a script file is
+read again as a call of its own from each such folder, by the same count of eight and under the
+same name (`script files at start`) as after a `cd` that may fail, and a `pushd` that does not
+end its pipeline, is sent to the background or stands in brackets moves no shell the command
+after it runs in. It only adds: the folder the shared reader gives is still read, so `pushd
+<elsewhere> && bash tests/tool.sh` typed in the checkout is still refused where the checkout's
+file of that name would be, though the shell runs the other folder's. The same is true of the
+folder a `cd -` was read as before. It covers the commands of the call itself, a string it hands
+a shell included, and what a script file the call runs after the `pushd` runs in turn. A cd back
+by its other spellings goes where a `cd -` goes: `cd "$OLDPWD"`, `cd ~-`, and a `pushd` to
+either, and a folder named from one of them (`cd "$OLDPWD/tests"`, `cd ~-/..`) is that folder
+with the rest behind it. A `pushd` to a name the call sets once (`X=<checkout>; pushd "$X"`) is
+the folder the name holds, as a `cd` to it is. Inside the text of a script file the call runs,
+the reader follows `cd` and none of the others, so from the first `pushd`, `popd` or cd back of
+a file on, each script file that file runs is read again from every folder the file has stood in
+or pushed to, whatever joins the commands. A file moves this way only by a command of its own:
+`pushd` as a word a command hands on, in a string or in a here document, as a suite of tests
+holds it, is none. Every `cd` behind such a command leads on from each of those folders, and a
+file that reaches more than 64 of them and then runs a script file is refused as one with more
+folder changes than are followed. Not covered, and let through: a cd back in a string handed to
+a shell that goes back to a folder the call left before the string; a folder list the session's
+shell already held when the call began; and a write by a relative name that a script file makes
+itself after its own `pushd`, since only the script files it runs are read again.
+`hooks/test-payload-write-gate-folder-change.sh`, sections 10 and 11, holds the cases.
+
 A script file that writes to a path it is handed as an argument is refused when the path is a
 payload path (#5400). A script whose one line is `echo x > "$1"` names no place: the place is a
 word of the command that runs it, and the gate read the file and the command apart, so that
@@ -1767,10 +1805,34 @@ file the gate reads writes to an argument, that argument as the command hands it
 as a write, in the folder the command runs in. That holds for a file on disk and for one the
 call writes from a heredoc and then runs. A script writes to an argument where a command of it
 sends its output to a target that starts with one (`"$1"`, `"$@"`, `"${2:-x}"`, `"$1/x"`,
-`"./$1"`), or hands such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git
-command that writes). A name the script sets from an argument counts as one wherever it is used
-(`f=$1`, a loop over `"$@"`, the `OPTARG` of `getopts`), and a script file that hands its
-argument on to a script file the gate reads is judged by what that file does with it. A word
+`"./$1"`, and behind the folder the script stands in, `"$PWD"/"$1"` and `"$(pwd)/$1"`), or hands
+such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git command that
+writes). A name the script sets from an argument counts as one wherever it is used (`f=$1`, a
+loop over `"$@"`, the `OPTARG` of `getopts`, a name `read`, `mapfile` or `readarray` fills from a
+here string of it, an item of a list (`a[0]=$1`) and a name given it where it has no value
+(`${f:=$1}`)). A name `printf -v` sets counts where its value starts with the argument: the
+format starts with it (`"$1/%s"`), or starts with `%s` and the first word behind it does; a
+format that starts with letters (`"/tmp/%s.log"`) or a number puts the argument further in, and
+where the head of the value cannot be told every word behind the name is taken. A name filled
+from a file (`read f < "$1"`) holds what the file says and is no argument. A script file that
+hands its argument on to a script file the gate reads is judged by what that file does with it,
+and a file sourced with no words (`. lib.sh`, also with its output or errors sent away) has the
+words of the script that sources it, or of the function it is sourced in. A function the script
+calls is judged by the words it is called with: `put() { echo x > "$1"; }` called as `put "$1"`,
+as `put "$@"` or with a name set from an argument writes that argument, a function called by a
+function is followed the same way, and a `main "$@"` keeps each number the argument it was. A
+function that moves its words (`shift`) may write any word it was called with, and one the
+script never calls with an argument writes none. A word a function is called with is the word
+its place says under the rule for a command's words below, and a numbered argument outside
+quotes (`save $1 out.txt`) is one word too where the command handed it as plain letters and
+the file never names `IFS`. What the words of a function stand for is worked out in rounds, one
+for each function a call is followed into, and eight rounds settle a chain of eight. Past
+that nothing is dropped and no call is refused for it: each function the rounds have not
+settled is taken for one whose every word may be any argument of the script, so a write it
+makes to one of its words judges every argument, a function that only reads still judges none,
+and what the file does outside its functions is judged as in any file. A name the call sets
+once to a plain value and hands on (`T=<a payload file>; bash tool.sh "$T"`, also as
+`"${T:-word}"`) is the value it was set to. A word
 that only holds the argument further in lands somewhere else and is left: `"$work/seen-$1.txt"`
 and `/tmp/out/$1` are files under a folder of the script, as a target of a script that starts
 with a value is left when the rest of it is written out. A redirection that only reads (`<`, a
@@ -1780,7 +1842,9 @@ through, and refused the other way round. Every argument is judged where the wri
 all (`"$@"`, a loop over them) or the script moves them first (`shift`, `set --`), since which
 one a number then names is not worked out. A word of the command is counted as one argument
 only where it is plain letters, a string in single quotes, or a string in double quotes whose
-values are each `$NAME`, `${NAME}` or `$(cmd)`. Any other word is taken for one that may be no
+values are each `$NAME`, `${NAME}`, `$(cmd)`, a numbered one (`$1`) or one of `$*`, `$#`, `$?`,
+`$!`, `$$` and `$-`, each of which the shell makes one word. Any other word is taken for one that
+may be no
 word or several when the command runs: `$OUT` or `$(cmd)` outside quotes, a pattern, `"$@"`, and
 also `"${OUT:-x}"`, `"${TMPDIR%/}/o.txt"` and `"o[1].txt"`, which the shell does make one word.
 Such a word moves each word behind it, so a write to an argument at or behind it judges every
@@ -1791,13 +1855,26 @@ path as it asks the call, with each name those script files set written out, and
 anywhere else in the reading of script files asks the commands of those files the same way. A
 script that only reads what it is handed (`cat "$1"`, `grep`, `wc`, `diff`) is judged as before,
 and so is a script file that cannot be read, which was refused already when the command names a payload path beside it. Not read, and let
-through as before: an argument handed to `eval`, to a shell string, to a sourced file, to a
-program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how a wrapper script
-runs what it is given, and the same word handed to the same thing in the call itself is let
-through too; an argument under a folder only the run can work out (`"$root/$1"`); what a
-function does with the words it is called with (its `$1` is its own); a
+through as before: an argument handed to `eval`, to a shell string, to a file sourced with words
+of its own, to a program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how
+a wrapper script runs what it is given, and the same word handed to the same thing in the call
+itself is let through too; an argument under a folder only the run can work out (`"$root/$1"`); a
 script that changes folder to its argument and writes there by a relative name; a program the
-gate takes for no writer; and an argument of a Python script file (`sys.argv`).
+gate takes for no writer; an argument of a Python script file (`sys.argv`); a name the call sets
+in a loop (`for T in <a payload file>; do bash tool.sh "$T"; done`) or more than once; a script
+file the script names from its own place (`bash "$(dirname "$0")/tool.sh" "$1"`); a write
+with `>|`, which the shared reader cuts as a pipe; a function whose body opens with a subshell
+on the line of its head (`w(){ (cd /tmp && echo x > "$2"); }`); a function defined in a file the
+script sources; a name filled by `read` from a pipe, a here document or a process; and the
+argument behind a name that holds the folder the script stands in (`here=$(pwd)`, then
+`"$here/$1"`). Three readings refuse more than the script does. `sed -i -e` is taken to write
+the word after `-e` as it is when typed in the call, so a function such as `sed_inplace() { sed
+-i -e "$1" "$2"; }` called with an argument as its expression is refused, which is what
+`tools/prove-it-fails.sh` handed a payload file meets in the primary checkout while a watcher
+is live. A function that works through its words with `shift` in a loop (`case "$1" in --out)
+out="$2"; shift 2 ;;`) is one that moves them, so a write to any of them judges every argument,
+as the same loop at the top of a file does. And a function called with `"$@"` beside other
+words, or with `$*`, is called with words whose places cannot be told.
 `hooks/test-payload-write-gate-script-arguments.sh` holds the cases, on stand in files.
 
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
@@ -1947,8 +2024,9 @@ for all of them. `claude-sync sync` typed by hand is not gated and still settles
 
 ### Every send goes through a sync pull request (#4675)
 
-main's ruleset requires the `suite` check, and only an administrator may push past it. The work
-MacBook's GitHub account has write and not admin, so from 2026-12-05 every direct push of its sync
+main's ruleset requires the `tested` commit status the tests workflow's fan in posts (it does so
+once `tools/main-requires-ci.sh apply` has run; "A draft pull request runs nothing", under Tests),
+and only an administrator may push past it. The work MacBook's GitHub account has write and not admin, so from 2026-12-05 every direct push of its sync
 commits was refused (`GH013: Repository rule violations found for refs/heads/main`), and its
 commits waited in its clone while `stuck` blamed a shared repo that moved, then said nothing.
 
@@ -1965,9 +2043,10 @@ Now both Macs send the same way, so the one path is the one used every day:
   exception is a pull request whose tests failed or that conflicts with main: once this clone has
   taken main in, the same content on the new main is pushed, so it is tested again.
 - Every mutating run (a sync, a send, a push, the change watcher's tick) asks GitHub what became of
-  it, at most once a minute (`SYNC_PR_ASK_EVERY=60`, in seconds, a setting). Passed means the check
-  main's ruleset requires, `suite`, read by name (`SYNC_PR_REQUIRED_CHECK`), never any check that
-  happened to finish first. Once it has passed the run merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
+  it, at most once a minute (`SYNC_PR_ASK_EVERY=60`, in seconds, a setting). Passed means the tests
+  workflow's fan in check, `suite`, read by name (`SYNC_PR_REQUIRED_CHECK`), whose pass is what
+  posts the `tested` status main's ruleset requires, and never any check that happened to finish
+  first. Once it has passed the run merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
   branch if GitHub's own setting has not. A merge commit keeps every sync commit under its own id and
   message, so the commits in this clone are on main afterwards; a squash or a rebase would not leave
   them so.
@@ -2005,7 +2084,8 @@ keeps being said while the commits are unsent, whatever a later run printed.
 The merge is never asked for from inside a Claude Code session (`CLAUDECODE` set), where gh is the
 session's guard and its merge gates may refuse a merge that is fine. Such a run says the pull request
 passed and leaves the merge to the change watcher, which runs from launchd with no guard on its PATH,
-so its merges are refused only by GitHub, whose ruleset requires the `suite` check.
+so its merges are refused only by GitHub, whose ruleset requires the `tested` commit status (once
+`tools/main-requires-ci.sh apply` has run).
 
 ### A head still being tested does not hold back a commit that passed
 
@@ -3951,8 +4031,10 @@ hooks and then by the guard, and `merge-when-ready.sh`'s own merge is judged aga
 after the helper asked the same gates. What the guard cannot see is a gh run by its full path,
 the merge API called with curl inside a program, and a session with no guard on its PATH. Those
 are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
-turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
-because with nobody on its bypass list it also refused the commits `claude-sync` pushed straight
+turns off the ruleset that makes main require the `tested` commit status, which the tests
+workflow's fan in posts (a status and not the `suite` check, since a job skipped on a draft passes
+a rule that requires its check; "A draft pull request runs nothing", under Tests), and applying it
+is Dan's call, because with nobody on its bypass list it also refused the commits `claude-sync` pushed straight
 to main, until `claude-sync` sent through a sync pull request instead (#4675, "Every send goes
 through a sync pull request"). Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
 the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
@@ -4944,8 +5026,40 @@ the 331 and 13 of the 207 that python3 lets through: pushes to main
 python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
 `{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
 HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
-`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). No suite has its pass
-there, since nothing says how the file is run.
+`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). A suite run with no
+python3 gets no pass for the pushes of its own fixtures, since nothing then says how the file is
+run.
+A merge or a push handed to a program no gate reads is refused by name (claude-config#5432). The
+reader knows a fixed set of runners, and a list of them always misses the next one, so the rule
+reads the other way. Where the words of a merge (from a `gh`, `curl`, `wget` or `npm` on), of a
+push (from a `git` on) or of a script run (from a shell, another interpreter, `eval` or `source`
+on) stand behind a program the reader has no reading for (`op run --`, `arch -arm64`, `uv run
+--directory`, `pnpm -C <dir> exec`, `ssh host`, a function the command defines, a program named
+by a path such as `./tool` or `~/bin/tool`), those words are read as a command of their own, and
+one that merges, or that pushes at all, is refused in a sentence that names the program. A
+shell's name is a word of many commands that run no shell (`which bash`, `brew install bash`,
+`docker exec -it box sh`), so a shell counts as a script run only where it is handed something
+to run: a word behind it that is no option (its script file, the text of `-c`), or its input
+written on the command. The same holds for the string `su -c` runs, for `run merge`
+behind a package runner's own options, and, in a command as typed, for the word push handed to a
+function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
+short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
+`printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
+words are no command: `echo gh pr merge 7` is no merge, and neither is `/bin/echo gh pr merge 7`,
+the same program by its path in a folder the system or Homebrew installs programs in. It is a
+list of what runs nothing, so a program missing from it is refused, never let through, a file of
+that name anywhere else (`./echo`) is read as any other program, and a function or an alias of
+the same name in the command takes the name off it. A merge behind a runner whose count the
+reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
+file the words handed to a function the script itself defines are left unread, as they were:
+this repository's suites hand such words to their own helpers and are run by path. A function's
+name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
+program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
+itself, and `tool > git push` writes to a file named git. Where another reading refuses the
+same command for a push, its sentence is the one said (the folder a push cannot be placed in,
+what a suite's file lacks for its pass), and the handed push is the reason only where nothing
+else refuses.
+`test-merge-handed.sh` holds the cases and a row for every merge gate.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
@@ -6456,6 +6570,20 @@ nothing new and behaves as it did. Two things sleep mode holds a typed admin mer
 of the helper's: that it is a squash, and that the base branch requires at least one check. The
 merge method is judged against the ruleset, and the checks by `block-red-merge.sh`, as above.
 
+The helper also asks sleep mode's stop after a failed overnight deploy (#4920, "Sleep mode" below
+and `deploy_stop` in `hooks/lib/merge-sleep-mode.sh`, the file the helper sources for what sleep
+mode holds of a merge, kept apart so the helper stays within the size the merge guard reads a
+script to), as the last thing before each merge it sends, the plain one and the bypass one. Sleep
+mode's own check asks it of the command before the run starts, and a run can wait long enough
+after that for an earlier deploy in the repository to fail. Only a sleep record
+that names the repository on a `mergeOnly` entry saying `deployingMerge` starts anything: then
+`hooks/lib/sleep-deploys.mjs`, under node, hands the record and the night's folder of deploys to
+the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
+it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
+the same command may be sent again; so do a node that is missing or cannot run the mod's files and
+an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
+entry does not say `deployingMerge`, the helper runs nothing new.
+
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
 in `hooks/lib/merge-approval-dropped.sh`, and the looks at the first head seen after it read the
@@ -6508,7 +6636,9 @@ last commit is not the head that merged, is counted as could not be judged, neve
 whose ahead test ended with a tree CI accepted: a hit, and an observed match in a repository whose
 reuse is switched off, so the two together show what reuse saves or would save; the other outcomes
 are counted by name, and a window with no ahead test ended is unmeasured, never 0
-(claude-config#5126).
+(claude-config#5126). Its `declines` line counts, from the records alone, every run that ended in
+the window, merged or not, by each decline and cancel the merge line met for it
+(claude-config#5486).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
 `price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
@@ -6670,9 +6800,15 @@ main after its merge has finished (or a day after the merge when none is found).
 `merge-line/` that Mac has no record of is deleted only once its commit is older than a run's time in
 line, its deadline and the longest turn together, plus an hour. The missed run detector counts that
 Mac's own merges in the repository (its merged ledger) by what the line did for each, from the
-`line` field of each run's timing record (version 2): three running that the line should have tested
+`line` field of each run's timing record: three running that the line should have tested
 ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
-tally of every outcome, outside moves and correct declines by their own names. Suites:
+tally of every outcome, outside moves and correct declines by their own names. Since version 3 of
+the record (claude-config#5486), an ineligible decline's `line` names its first clause
+(`declined:ineligible:queue`), and `line_why` keeps every decline and cancel the run met, each once
+and with the line's whole reason, so a run that met the queue and then the approval clause keeps
+both. A version 2 record's bare `declined:ineligible` is still read as a decline, its clause not
+recorded. The gap report's `declines` line counts, per window, the runs that met each reason, merged
+or not, and says once how many records hold an ineligible decline with no clause. Suites:
 `hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
@@ -6802,8 +6938,11 @@ its work on a condition has to skip every job on it. What it refuses that may be
 whose only job is skipped on most pull requests (one that starts on a review and runs for a named
 reviewer or bot alone) reads as having tested nothing each time. A reader of the checks that only
 says or offers, and never merges, may still count such a head as green: to find them, search
-`payload` for where SKIPPED is counted with SUCCESS. GitHub's own rule on main
-(`tools/main-requires-ci.sh`) goes on counting a skipped `suite` as passing, so this is held on the Mac alone, by the gates a merge passes through here.
+`payload` for where SKIPPED is counted with SUCCESS. GitHub itself goes on counting a skipped job as
+passing, so in most repositories this is held on the Mac alone, by the gates a merge passes through
+here. In this one the rule `tools/main-requires-ci.sh` applies to main requires a commit status
+that no skipped job can stand for ("A draft pull request runs nothing", under Tests), so GitHub
+holds such a head too.
 
 Every outcome is named and none reads as clean by accident: finished with findings, finished clean,
 still running (with elapsed time), did not finish, failed, came back empty, answered in some other
@@ -14355,6 +14494,53 @@ each part's timings into the cache the next deal reads. A part refuses outright 
 not cover exactly the suites the tree holds, so a new suite can never be run by no job.
 `gh workflow run tests.yml --ref <branch>` runs a branch with no pull request open.
 
+A draft pull request runs nothing (claude-config#5018). Every job of `tests.yml` is skipped on a
+draft, and marking it ready starts the run that tests it (`ready_for_review` is among the
+workflow's pull request types). All three jobs are skipped and never only the parts, because the
+merge gates read a workflow that skipped some of its jobs as one that ran ("A workflow that
+skipped every job tested nothing", above).
+
+What main's rule requires is a commit status named `tested`, and not the `suite` check. GitHub
+reports a skipped job as passing under the job's own name, a required check included, so a draft's
+skipped `suite` would satisfy a rule that required it for as long as it stays the newest `suite` on
+the head, which once the draft is marked ready is until the new run's fan in job exists. The
+`suite` job posts the status as its last step, with the workflow's own token (`statuses: write`,
+granted to that job alone and the one write the file holds), on the head: for a pull request the
+branch's newest commit, not the merge commit GitHub tests. It says:
+
+- success only when the job's own steps, the deal and every part passed. A run that stood on an
+  earlier green run of its tree posts it too, and names that run.
+- failure when any of those failed, because GitHub reads the newest status of a name, and an
+  earlier pass on the same head would otherwise stand. A result of `cancelled` is a failure too.
+  GitHub gives that word both to a job it stopped at its own time limit and to a job of a canceled
+  run, and the fan in's steps run after both, so the step cannot tell them apart and takes the side
+  that holds a merge. A canceled run's failure lands on the head that run was for, which a newer
+  push has usually replaced.
+- nothing on a run whose deal was skipped, which measured nothing.
+
+A post GitHub refuses turns `suite` red, so a green `suite` always has its passing status, and
+what reads `suite` by name needs no second reading. A head whose jobs were skipped has no status,
+and GitHub holds its merge where the rule is applied. `tools/main-requires-ci.sh` requires the
+status by that name from GitHub Actions and, before it writes, that GitHub Actions has posted one
+on main's newest commit, since a required status nothing posts holds every pull request.
+`tests/test-main-requires-ci.sh` fails when the name the tool requires is not the one the fan in
+posts, is not posted by the fan in's last step, or is the name of a job. The merge gates on the Mac
+read the status as one more check of the head (`mt_check_verdicts`): a failure refuses the merge,
+and they never look for it by name.
+
+What the status does not cover. A pull request from a fork gets a read only token whatever the
+workflow asks for, so its `suite` is red at the last step and its head never carries the status. An
+account that can push a branch here can change the workflow on that branch to post the status
+without running a suite, as it could add a passing job named `suite` before. The status speaks for
+the head as it was tested against main at the time, and GitHub's rule does not ask for the branch
+to be up to date; the merge helper does. A run canceled on a head that already passed replaces the
+pass with a failure, so that head waits for a run to finish, which is the wrong side only where the
+run that replaced it for the same head finished first by standing on an earlier green run. A run
+canceled while its fan in is running posts nothing. A pull request whose newest run is older than
+the status has none until it runs again, and running the old run again does not post one, since a
+run again uses the workflow file it first ran with. And a repository administrator may go past the
+rule.
+
 How many parts is worked out on each run (claude-config#4355): as many as keep the largest part
 within `HOOK_TESTS_DEAL_PART_SECONDS` of measured suite time, never more than
 `HOOK_TESTS_DEAL_MAX_PARTS`, both set on the deal step with the measurements behind them. The deal's
@@ -14436,11 +14622,16 @@ A newer push to a pull request's branch cancels the older run, and main is never
 Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
 done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
 never overwritten, and every reader of either takes a run only when it ended green. The fan in
-still starts on a canceled run, and its first step fails there before anything is written.
+still starts on a canceled run, and its first step fails there. The one write outside the run is
+the `tested` commit status (claude-config#5018), a single request sent by the fan in's last step:
+a cancel lands before it or after it and never part way, a canceled run posts a failure on the
+head it was for, and a head left with no status is held by main's rule.
 `tests/test-ci-workflow.sh` refuses any workflow file that cancels and gains a write permission, a
 secret, a push, or a write through gh or an API (a `gh api` call handed a field or a body sends a
-POST with no `-X`), so the decision is made again when that changes. It reads the workflow files
-only, never a script a step runs.
+POST with no `-X`), so the decision is made again when that changes. It lets through that one
+status write only as a pair, one job granted `statuses: write` and one call that posts to the
+head's statuses, and refuses one without the other, a second of either, and any other write
+beside them. It reads the workflow files only, never a script a step runs.
 
 Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
 them rather than edited to fit one run. Read only, for one run:
@@ -19067,15 +19258,73 @@ request's number and the helper's flags but `--log`, which names a file it write
 `2>&1`. A pipe is outside the shape, since the session is told the exit of the pipe's last
 program in place of the helper's. Its own gates are what hold the merge, and a
 variable set anywhere in the line, a file written, or another program in front can swap them, so a
-line holding anything else is no helper form, harmless or not. Nothing yet reads whether the deploy
-that merge starts succeeded, or stops the next merge after one that failed: that is the second
-half of #4920. Every other way of merging there is refused in words that name those two forms
-(`pinnedFormOf` and `refusalOf` in
+line holding anything else is no helper form, harmless or not. Every other way of merging there is
+refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
 `hooks/mergedeploy.ts`, the helper's shape read by `plainHelperLine` in the mod's copy of mod-kit's
 `hooks/helperline.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
 as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
-true`, makes the whole file unreadable. Dan's list, confirmed on
-2026-10-07, is in that file and summarised under "Sleep mode" below, without naming the
+true`, makes the whole file unreadable. So does an entry that says `deployingMerge` without
+`"deployChecks": ["<check name>", ...]`, the names of the checks that are that repository's deploy
+(at least one, none blank), and one that says `deployChecks` without `deployingMerge`: a merge there
+runs overnight only where how its deploy ended can be read, and every check on the commit is never
+read in place of a list. To find the names, look at the check runs on a recent commit of the
+repository's default branch (`gh api repos/<owner>/<name>/commits/<branch>/check-runs`), and list
+only checks that always run on a push to that branch: one that runs on some pushes only never
+reports on the others, which holds the next merge. One a push skips takes no part in that merge,
+unless a check of the same workflow run failed, which is read as a failed deploy. The names
+are not checked at `/sleep`; a name the repository does not use shows at the second merge of the
+night, whose refusal names the check that has not reported. Each merge sleep mode lets through under
+`deployingMerge` is first written to the night's record, one folder for the whole Mac named by the
+sleep record's generation (`state/sleep/deploys/<generation>/`, one file a pull request, made by an
+operation of its own that never replaces a file), so a merge there has to name its pull request by
+number, and a call that makes more than one merge in such a repository is refused, saying to send
+one merge a call. Before the next merge in that repository, how each earlier one's deploy ended is
+read from GitHub (`deployOutcome` and `judgeDeployStop` in `hooks/deploynight.ts`), one question a
+listed check, over every run of that name on the merge commit: failed when any run of a listed
+check finished as `failure`, `timed_out`, `action_required` or `startup_failure`, whatever a newer
+run of it shows, and also when one was `skipped` in a workflow run where another check finished as
+`failure` or `timed_out`, since GitHub skips a job when a job it needs failed, so a pipeline that
+broke before its deploy job shows only the skip (the refusal and the morning say the check was
+skipped and which check failed beside it, never that it failed). A check skipped in a run whose
+checks all finished, none of them failed, timed out or `cancelled`, took no part in the merge: it
+neither fails, confirms nor holds the deploy. A skip whose run cannot be read (GitHub does not
+answer, or lists only part of the run), or whose run holds a check that has not finished and can
+yet fail, is unconfirmed and may be sent again, however long ago the merge was. A skip in a run
+where a check was `cancelled` and none failed is unconfirmed as a canceled deploy check is, since
+GitHub also skips a job when the job it needs was canceled and nothing then shows the deploy ran.
+Otherwise unconfirmed when any run of a check is still running, whichever run of that name is
+newer, when the newest finished run of it was `cancelled`, or none has reported (nothing then shows
+the deploy is live), and when GitHub could not be asked; live when at least one listed check
+finished as `success` or `neutral` and every other did too or was skipped cleanly. Where every
+listed check was skipped cleanly the merge deployed nothing, which stops nothing and puts no row
+to Dan in the morning.
+Both are final and kept in the record, so GitHub is not asked about that merge again.
+Another pull request let through in the last five minutes that GitHub does not show merged yet is a
+merge on its way, and holds the next one the same way as an unconfirmed deploy; the five minutes
+count from the last time that merge was let through, which each later ask of it writes beside its
+entry. An unconfirmed deploy refuses the merge in words that name the check and say the same
+command may be sent again. Where waiting will not change it (no run of the name, a canceled run, a
+list GitHub cut short), the refusal turns final three hours after the merge (`STALLED_MS`: a
+deploy job can wait hours for a runner and still go live, and calling the night over too early
+costs every later merge there, where waiting longer costs only another send) and says to leave the
+pull request open for the morning. A failed one refuses every later merge there for the rest of
+the night, kept in the record so a later green reading does not lift it. Past a failed or an
+unconfirmed deploy goes only a pull request for which both hold: its description carries, alone on
+a line and outside any HTML comment or code fence, `Reverts owner/name#N` (as GitHub's Revert
+button writes it) or `Fixes the overnight deploy of #N`, and GitHub shows it was opened after that
+merge landed (its `created_at` later than the merge's `merged_at`, both read from GitHub and never
+from the description). One opened at or before that merge is refused like any other merge, in
+words that give both times; where GitHub gives no opening time or cannot be asked when the merge
+landed, it is refused as one to send again. The record keeps which deploy a merge that got past
+one was let past and how,
+and its own deploy is then read like any other. The tool hook asks this last, once nothing else
+refuses the call, for the helper however it names its repository and for a typed admin merge, and
+the merge helper asks it again before each merge it sends. A repository's record that cannot be
+read or written refuses the merges of that repository only, a named revert or fix among them, and
+says why, while another repository is judged from its own files; `docs/mods-design.md` has the
+whole rule. Dan's list,
+confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
+below, without naming the
 repositories (#2112). One label may be set on a PR overnight (#3439, judged in
 `hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
 on PR labels refused `gh pr create ... --label changelog/technical` in a project where
@@ -21484,8 +21733,9 @@ anything else is unclear, the merge is refused and waits for the morning. Any ot
 value makes the whole file unreadable, so the night waits everywhere rather than guessing.
 
 A `mergeOnly` entry whose merge deploys can opt in to merging overnight anyway by adding
-`"deployingMerge": "green-pinned"`, as in `{ "repo": "owner/name", "mergeDeploys": true,
-"deployingMerge": "green-pinned" }`. No repository is opted in until you add that yourself, and like
+`"deployingMerge": "green-pinned"` and the names of the checks that are its deploy, as in
+`{ "repo": "owner/name", "mergeDeploys": true, "deployingMerge": "green-pinned", "deployChecks":
+["Deploy app"] }`. No repository is opted in until you add that yourself, and like
 every change to this file it counts from the next night, since the lists are settled at bedtime. A
 merge there then goes ahead overnight only through the merge helper installed in `~/.claude`, or as
 an admin merge held to the same rules as above: a squash pinned to the exact commit at the head of
@@ -21493,15 +21743,47 @@ an open pull request, with every check the base branch requires passing on that 
 else failing or still running. A merge sent any other way is refused and told those two forms, and
 a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
 ~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
-with nothing in front of `bash` but `cd <folder> &&` and nothing after the flags but `2>&1`. The
+with nothing in front of it but `cd <folder> &&` and `rtk`, and nothing after the flags but
+`2>&1`. The
 folder is written in letters, digits and `. _ - /`, with `~/` allowed at its start, or wholly in
 quotes, where spaces are allowed and `~` is not. A pipe such as `| tail` is refused, because it
-hides how the helper ended. Sleep mode does not yet check that the deploy a merge starts
-succeeded, and does not yet stop further merges after one that failed (the second half of #4920),
-so until that lands a failed deploy overnight is caught only by the repository's own alerts. The
-setting is only for an entry
-that says `"mergeDeploys": true`; anywhere else, or with any other value, it makes the whole file
-unreadable.
+hides how the helper ended. The setting is only for an entry that says `"mergeDeploys": true`;
+anywhere else, or with any other value, it makes the whole file unreadable.
+
+**One failed deploy stops the night's merges there** (#4920). In a repository opted in with
+`deployingMerge`, sleep mode writes down each merge it lets through and, before the next one,
+reads from GitHub how the earlier deploy ended. The deploy is the checks that repository's entry
+names under `deployChecks`, and no other check on the merge commit counts either way. While one of
+them is still running, was canceled or has not reported, or GitHub cannot say, the next merge is
+refused, told which check it is waiting on, and told to try the same command again later. If a
+check that will not finish by waiting (never started, or canceled) is still that way three hours
+after the merge, the session is told to leave its pull request for the morning. A merge sent within
+five minutes of another that GitHub does not show merged yet waits the same way, and a call that
+makes two merges there at once is refused outright: one merge a call. Once a deploy has failed,
+nothing more merges in that repository for the rest of the night, even if GitHub shows green later.
+A deploy check GitHub shows as skipped counts as a failed deploy only when another check failed in
+the same workflow run, because GitHub skips a deploy job when the build or test job before it
+failed; the refusal and the morning report say it was skipped and which check failed. Skipped in a
+run that finished with nothing failed or canceled, it took no part in that merge and stops
+nothing. While that run is still going the deploy is unconfirmed, and so is one whose run was
+canceled before its deploy job. There are two
+exceptions to the stop: a pull request that reverts the one whose deploy went wrong (GitHub's
+Revert button writes `Reverts owner/name#N` in its description), and one that carries the line
+`Fixes the overnight deploy of #N`. The line has to show in the description, on a line of its own,
+not inside a comment or a code block, and GitHub has to show the pull request was opened after the
+merge it names landed: the line added to one that was already open gets it nothing past that
+deploy. A revert or fix still has to pass its checks at a pinned head like any
+other merge, and the night's record says it was let past the failure and how. So a bad deploy can
+still be fixed overnight by a session, and nothing else piles on top of it. Sleep mode does not
+revert anything by itself. If the record of the night's deploys cannot be read or written for a
+repository, merges stop in that repository only, a revert or fix included, and the refusal says
+why; another repository carries on from its own record. The morning report starts with
+**Overnight deploys**:
+each merge that deployed, whether its deploy is live, failed or unconfirmed (read from GitHub at
+wake), what is still held after a failure and what was let past it. A failed or unconfirmed
+deploy, one whose check was skipped beside a check that failed, and
+a record of deploys that could not be read, are also the first things the morning asks Dan about.
+A night whose deploys all went live asks him nothing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's

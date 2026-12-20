@@ -1183,23 +1183,26 @@ echo "4. the table, asked of the gate as it runs"
 # changed, beside the same lib folder. A copy that did not come out changed in exactly the place
 # asked for proves nothing, so that is checked first.
 G4="$FIX/gates"
-variant(){ # variant <name> drop <kind of the row to take out>, or: variant <name> swap <text> <text to put in its place>
+variant(){ # variant <name> drop <kind of the row to take out>, or: variant <name> swap <text> <text to put in its place> [<text> <text>]
   mkdir -p "$G4/$1"
   ln -s "$DIR/lib" "$G4/$1/lib"
   python3 -c '
 import sys
-gate, copy, how, old, new = sys.argv[1:6]
+gate, copy, how = sys.argv[1:4]
 s = open(gate).read()
 if how == "drop":
+    old = sys.argv[4]
     t = "".join(l for l in s.splitlines(True) if not l.startswith("    {\"kind\": \"" + old + "\","))
     changed = s.count("\n") - t.count("\n") == 1
 else:
-    t = s.replace(old, new, 1)
-    changed = s.count(old) == 1 and t != s
+    t, changed = s, len(sys.argv) >= 6 and len(sys.argv) % 2 == 0
+    for old, new in zip(sys.argv[4::2], sys.argv[5::2]):
+        changed = changed and t.count(old) == 1 and old != new
+        t = t.replace(old, new, 1)
 open(copy, "w").write(t)
 sys.exit(0 if changed else 1)
-' "$HOOK" "$G4/$1/payload-write-gate.sh" "$2" "$3" "${4:-}" 2>/dev/null \
-    || not_run "the copy of the gate named $1 did not come out changed in the one place asked for"
+' "$HOOK" "$G4/$1/payload-write-gate.sh" "${@:2}" 2>/dev/null \
+    || not_run "the copy of the gate named $1 did not come out changed in each place asked for"
 }
 variant no-file-script drop "file script string"
 variant no-copied-read drop "copied and read"
@@ -1267,6 +1270,68 @@ GATE="$G4/draft-unjudged/payload-write-gate.sh"
 runbash "sed -i '' 's#x#/../payload/hooks/x.sh#' tests/a.sh"
 allowed "a draft that does not judge the expression as a file lets through one that names a payload file"
 unset GATE
+
+echo "4b. each condition another reading also refuses, asked alone (claude-config#5288)"
+# Four conditions of rows 2 and 3 refuse only commands another reading of the gate refuses as well,
+# so taking one out of the gate as it is changes no answer. Each is asked of a copy with that other
+# reading taken out, where the condition is all that refuses the command, and of a copy with the
+# condition taken out too, where the command must pass: if it does not, something else refuses it
+# as well and the row no longer measures its condition.
+ANY_READER=('kind = names_reader(words)' 'kind = "reads"')
+NO_COMPOUND=('if any(p["how"] == "case" or COMPOUND.match' 'if False and any(p["how"] == "case" or COMPOUND.match')
+ARROWS_IN_WORDS=('READER_WORD_RUNS = re.compile(r"[`();&|<>]|' 'READER_WORD_RUNS = re.compile(r"[`();&|]|')
+NO_REDIRECTION=('isinstance(w, _sw.Redirection) or ("$" in w' 'False or ("$" in w')
+# The shared reader stands in for one that does not see inside a substitution.
+NO_INNER=($'_sw.commands(cmd, heredocs=heredocs, parts=parts, spans=spans)\n        # The shell works out'
+          $'_sw.commands(cmd, heredocs=heredocs, parts=parts, spans=spans)\n        parts[:] = [dict(p, inner=[]) for p in parts if p["scope"] == (0,)]\n        # The shell works out')
+NO_SUBSTITUTION=('READER_WORD_RUNS = re.compile(r"[`();&|<>]|' 'READER_WORD_RUNS = re.compile(r"[;&|<>]|')
+FILLED_IN_AS_WRITTEN=('if j < 0 or NOT_AS_WRITTEN.search(text[i + 1:j]):' 'if j < 0:')
+NOT_SINGLE=('if not single or CONTROL.search(value):' 'if CONTROL.search(value):')
+variant lone-compound swap "${ANY_READER[@]}"
+variant no-compound swap "${ANY_READER[@]}" "${NO_COMPOUND[@]}"
+variant lone-redirection swap "${ARROWS_IN_WORDS[@]}"
+variant no-redirection swap "${ARROWS_IN_WORDS[@]}" "${NO_REDIRECTION[@]}"
+variant lone-substitution swap "${NO_INNER[@]}"
+variant no-substitution swap "${NO_INNER[@]}" "${NO_SUBSTITUTION[@]}"
+variant lone-single swap "${FILLED_IN_AS_WRITTEN[@]}"
+variant no-single swap "${FILLED_IN_AS_WRITTEN[@]}" "${NOT_SINGLE[@]}"
+alone(){ # alone <condition> <what is refused>: CMD asked of lone-<condition> and of no-<condition>
+  GATE="$G4/lone-$1/payload-write-gate.sh"
+  runbash "$CMD"
+  refused "$2"
+  GATE="$G4/no-$1/payload-write-gate.sh"
+  runbash "$CMD"
+  allowed "and with that condition out too it passes, so nothing else refuses it: $2"
+  unset GATE
+}
+for line in 'for i in 1 2; do tail -3 @ELSE@/n.sh; done' 'if true; then tail -3 @ELSE@/n.sh; fi'; do
+  cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+$line
+C
+  alone compound "with any command taken for a reader, a reader in a loop or a test: ${line//@ELSE@/<folder>}"
+done
+cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail -3 @ELSE@/n.sh >> ~/.zshrc
+C
+alone redirection "with < and > let into a reader's words, a reader whose output goes to a file zsh runs at start"
+cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail -3 @ELSE@/n.sh
+head -\`echo 1\` @ELSE@/a.txt
+C
+alone substitution "with no command seen inside a substitution, a reader whose words hold one in backquotes"
+cmd <<'C'
+sed -i '' "s#a#$W/payload/b#" @DEV@/tests/a.sh
+C
+alone single "with what the shell fills in inside double quotes read as written, an expression in double quotes"
 
 echo "5. what passed before still passes"
 cmd <<C

@@ -549,6 +549,22 @@ class Refusing(unittest.TestCase):
             self.assertEqual(out["verdict"], "unmeasured", out)
             self.assertIn(want, out["why"])
 
+    def test_a_setup_that_exited_0_whose_end_could_not_be_written_never_reads_clean(self):
+        m = self.monitor(setup_allow=[])
+        self.go(m)
+        written = m._event
+
+        def event(obj):
+            if obj["event"] == "setup-ended":
+                raise OSError("disk full")
+            return written(obj)
+        m._event = event
+        m.setup_started(3000)
+        m.setup_ended()
+        out = m.finish()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
+        self.assertIn("its end could not be written to egress.jsonl: OSError: disk full", out["why"])
+
     def test_a_project_with_no_setup_has_no_setup_in_its_field(self):
         self.go()
         self.assertNotIn("setup", self.m.finish())

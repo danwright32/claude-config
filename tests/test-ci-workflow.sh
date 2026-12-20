@@ -121,11 +121,25 @@ r="$(group_per_commit_on_main "$REAL")"
 # cancel, so a workflow that cancels may hold none of them, and adding one means deciding again.
 # Every workflow file is judged, since any of them may cancel. It reads the workflow file only: a
 # script a step runs is judged by whoever reviews that script.
+#
+# ONE WRITE IS DECIDED (#5018): a commit status on the head, sent as a single request. A cancel
+# lands before the request or after it and never part way, and a head left with no status is held
+# by main's rule, so a cancel leaves nothing half done. It is let through as a pair and once: one
+# job granted statuses: write, and one call that posts to the statuses of $SHA. One without the
+# other, a second of either, or any other write beside them, on the same line included, is
+# refused as before.
+STATUS_STEP="Say on the head whether every suite part passed"
+STATUS_POST='gh[[:space:]]+api[[:space:]]+-X[[:space:]]+POST[[:space:]]+"repos/\$REPO/statuses/\$SHA"'
 cancel_writes_nothing(){ # cancel_writes_nothing <workflow> -> ok, or what it could leave half done
-  local code v out=""
+  local code v out="" grants posts
   code="$(code_of "$1")"
   v="$(sed -n 's/^[[:space:]]*cancel-in-progress:[[:space:]]*//p' <<< "$code")"
   case "$v" in ''|false) echo ok; return ;; esac
+  grants="$(grep -cE '^[[:space:]]*statuses:[[:space:]]*write[[:space:]]*$' <<< "$code")"
+  posts="$(grep -oE "$STATUS_POST" <<< "$code" | grep -c .)"
+  if [ "$grants" -eq 1 ] && [ "$posts" -eq 1 ]; then
+    code="$(sed -E "/^[[:space:]]*statuses:[[:space:]]*write[[:space:]]*\$/d; s|$STATUS_POST| |" <<< "$code")"
+  fi
   grep -qE '^[[:space:]]*(permissions:[[:space:]]*write-all|[a-z-]+:[[:space:]]*write)[[:space:]]*$|[{,][[:space:]]*[a-z-]+:[[:space:]]*write[[:space:]]*[,}]|permissions:[[:space:]]*write-all' <<< "$code" && out="$out a job may write through its token;"
   grep -qE 'secrets\.' <<< "$code" && out="$out it reads a secret, which can write somewhere else;"
   grep -qE 'git[[:space:]]+push' <<< "$code" && out="$out a step pushes;"
@@ -175,6 +189,41 @@ printf 'concurrency:\n  group: g\n  cancel-in-progress: false\npermissions:\n  c
 [ -z "$bad" ] \
   && check "#4523 a canceling workflow that may write through its token, a secret, a push or gh is refused, and one that never cancels is not" ok \
   || check "#4523 a canceling workflow that may write through its token, a secret, a push or gh is refused, and one that never cancels is not" "${bad# }"
+# The one write that is decided, and everything a hair off it. Each fixture is a canceling workflow
+# of one or two jobs, written from the grant and the step's command.
+status_fixture(){ # status_fixture <file> <permission lines of job a, | between them> <command of job a> [permission lines of job b]
+  { printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n'
+    [ -z "$2" ] || { printf '    permissions:\n'; tr '|' '\n' <<< "$2" | sed 's/^/      /'; }
+    printf '    steps:\n      - run: %s\n' "$3"
+    [ -z "${4:-}" ] || { printf '  b:\n    permissions:\n'; tr '|' '\n' <<< "$4" | sed 's/^/      /'; printf '    steps:\n      - run: true\n'; }
+  } > "$1"
+}
+SP='gh api -X POST "repos/$REPO/statuses/$SHA" -f state=success -f context=tested'
+bad=""
+status_fixture "$TMPROOT/status-pair.yml" 'contents: read|statuses: write' "$SP"
+[ "$(cancel_writes_nothing "$TMPROOT/status-pair.yml")" = ok ] || bad="$bad the one grant with the one post to the head's statuses was refused: $(cancel_writes_nothing "$TMPROOT/status-pair.yml");"
+status_fixture "$TMPROOT/status-grant-only.yml" 'statuses: write' 'true'
+[ "$(cancel_writes_nothing "$TMPROOT/status-grant-only.yml")" != ok ] || bad="$bad a grant with no post passed;"
+status_fixture "$TMPROOT/status-post-only.yml" 'contents: read' "$SP"
+[ "$(cancel_writes_nothing "$TMPROOT/status-post-only.yml")" != ok ] || bad="$bad a post with no grant passed;"
+status_fixture "$TMPROOT/status-two-grants.yml" 'statuses: write' "$SP" 'statuses: write'
+[ "$(cancel_writes_nothing "$TMPROOT/status-two-grants.yml")" != ok ] || bad="$bad a second job granted the status write passed;"
+status_fixture "$TMPROOT/status-other-grant.yml" 'statuses: write|contents: write' "$SP"
+[ "$(cancel_writes_nothing "$TMPROOT/status-other-grant.yml")" != ok ] || bad="$bad another write permission beside the status one passed;"
+status_fixture "$TMPROOT/status-two-posts.yml" 'statuses: write' "$SP && $SP"
+[ "$(cancel_writes_nothing "$TMPROOT/status-two-posts.yml")" != ok ] || bad="$bad a second post passed;"
+status_fixture "$TMPROOT/status-and-issue.yml" 'statuses: write' "$SP && gh api -X POST repos/o/r/issues"
+[ "$(cancel_writes_nothing "$TMPROOT/status-and-issue.yml")" != ok ] || bad="$bad another write on the status post's own line passed;"
+status_fixture "$TMPROOT/status-and-comment.yml" 'statuses: write' "$SP && gh pr comment 1 --body x"
+[ "$(cancel_writes_nothing "$TMPROOT/status-and-comment.yml")" != ok ] || bad="$bad a comment through gh beside the status post passed;"
+status_fixture "$TMPROOT/status-elsewhere.yml" 'statuses: write' 'gh api -X POST "repos/$REPO/statuses/$OTHER" -f state=success'
+[ "$(cancel_writes_nothing "$TMPROOT/status-elsewhere.yml")" != ok ] || bad="$bad a status posted on another commit than the head passed;"
+sed -E "s|$STATUS_POST|gh api -X POST \"repos/\$REPO/issues\"|" "$REAL" > "$TMPROOT/status-real-issue.yml"
+cmp -s "$TMPROOT/status-real-issue.yml" "$REAL" && bad="$bad the control could not point the real workflow's post somewhere else;"
+[ "$(cancel_writes_nothing "$TMPROOT/status-real-issue.yml")" != ok ] || bad="$bad the real workflow posting to issues in place of the status passed;"
+[ -z "$bad" ] \
+  && check "#5018 the one write a canceling workflow may hold is one grant of statuses: write with one post to the head's statuses, and anything beside or short of the pair is refused" ok \
+  || check "#5018 the one write a canceling workflow may hold is one grant of statuses: write with one post to the head's statuses, and anything beside or short of the pair is refused" "${bad# }"
 
 # ---------------------------------------------------------------------------
 # #597: every action is pinned to a commit, on a supported runtime.
@@ -1042,10 +1091,11 @@ steps_of(){ # steps_of <workflow> <job>
     seen && /^        if:/ { c = $0; sub(/^        if:[[:space:]]*/, "", c); cond = c }
     END { out() }' <<< "$block"
 }
-# Every step of the parts and suite jobs is skipped on a reuse, except the three that must run on
-# both: the start recorder, the fan in's verdict, and the notice naming the reused run, which runs
-# ONLY on a reuse. A step added later without the condition would run against a tree never checked
-# out, or redo the work, so it is refused by name.
+# Every step of the parts and suite jobs is skipped on a reuse, except those that must run on
+# both, the start recorder, the fan in's verdict and the status main's rule requires (#5018: a
+# head whose run stood on an earlier one needs it as any head does), and the notice naming the
+# reused run, which runs ONLY on a reuse. A step added later without the condition would run
+# against a tree never checked out, or redo the work, so it is refused by name.
 REUSED="needs.deal.outputs.reused-run"
 reuse_gated(){ # reuse_gated <workflow> -> ok, or each step that is wrong
   local job label cond js out="" n=0
@@ -1054,7 +1104,7 @@ reuse_gated(){ # reuse_gated <workflow> -> ok, or each step that is wrong
       [ -n "$label$cond" ] || continue
       n=$((n + 1))
       case "$label" in
-        "Record when the job started"|"The deal and every part passed")
+        "Record when the job started"|"The deal and every part passed"|"$STATUS_STEP")
           case "$cond" in *"$REUSED"*) out="$out $job/$label is conditional on the reuse, but must run on both;" ;; esac ;;
         "Reused a green run of this exact tree")
           case "$cond" in *"$REUSED != ''"*) ;; *) out="$out $job/$label does not run only on a reuse ($cond);" ;; esac ;;
@@ -1315,17 +1365,24 @@ grep -qE 'actions:[[:space:]]*read' <<< "$(wf_job_block "$REAL" deal)" || miss="
   && check "#4523 the deal step hands the free runners read its token, this run, its event and the branch it cancels, with main never named" ok \
   || check "#4523 the deal step hands the free runners read its token, this run, its event and the branch it cancels, with main never named" "${miss# }"
 
-# A FULL green run records the tree it proved, last in the fan in so only a run whose every step
-# passed can upload it, and never from a run that itself reused (no chains of reuse).
+# A FULL green run records the tree it proved, after every step of the fan in but the status
+# main's rule requires (#5018), so only a run whose every other step passed can upload it, and
+# never from a run that itself reused (no chains of reuse). A run the status step turned red has
+# uploaded its record and is still never stood on: the helper takes only a run that ended in
+# success (tools/test-ci-reuse-green-tree.sh, "a red run runs the full suite").
 suite_steps="$(steps_of "$REAL" suite)"
-last="$(tail -1 <<< "$suite_steps")"
+last="$(grep -v -F -e "$STATUS_STEP"$'\t' <<< "$suite_steps" | tail -1)"
+before_end="$(awk '{ prev = cur; cur = $0 } END { print prev }' <<< "$suite_steps")"
+[ "$(grep -c -F -e "$STATUS_STEP"$'\t' <<< "$suite_steps")" = 1 ] && [ "$before_end" = "$last" ] \
+  && check "#5018 the one step after the tree's record is the status" ok \
+  || check "#5018 the one step after the tree's record is the status" "the fan in's last two steps are: $(tail -2 <<< "$suite_steps" | tr '\n' '|')"
 suite_code="$(wf_job_block "$REAL" suite)"
 case "$last" in
   "Record that this tree passed	"*"$REUSED == ''"*)
     grep -qE 'name:[[:space:]]*green-tree-\$\{\{ needs\.deal\.outputs\.tree \}\}' <<< "$suite_code" \
-      && check "#2690 the fan in's last step records the tree, only on a full run, under the name the helper looks for" ok \
-      || check "#2690 the fan in's last step records the tree, only on a full run, under the name the helper looks for" "no green-tree-<tree> artifact name" ;;
-  *) check "#2690 the fan in's last step records the tree, only on a full run, under the name the helper looks for" "last step is: $last" ;;
+      && check "#2690 the step just before the status post records the tree, only on a full run, under the name the helper looks for" ok \
+      || check "#2690 the step just before the status post records the tree, only on a full run, under the name the helper looks for" "no green-tree-<tree> artifact name" ;;
+  *) check "#2690 the step just before the status post records the tree, only on a full run, under the name the helper looks for" "last step is: $last" ;;
 esac
 grep -q 'green-tree-' "$DIR/../tools/ci-reuse-green-tree.sh" \
   && check "#2690 the helper looks for the same green-tree- name" ok \
@@ -2605,6 +2662,193 @@ for _wv in 'SUITE_WALL_SCALE: 2' 'SUITE_WALL_TIMEOUT: 2400'; do
     && check "#4987 refused: the pull request checks raising the wall limit with ${_wv%%:*}" ok \
     || check "#4987 refused: the pull request checks raising the wall limit with ${_wv%%:*}" "it passed"
 done
+
+# ---------------------------------------------------------------------------
+# #5018: a draft runs nothing, and the fan in says on the head whether the suites passed.
+# ---------------------------------------------------------------------------
+# GitHub counts a job its own condition skipped as passing, a required check included, so a rule
+# on main that required the `suite` check would be satisfied by a draft's skipped one. What main's
+# rule requires is therefore a commit status only the fan in posts (tools/main-requires-ci.sh, held
+# to this step's name for it by tests/test-main-requires-ci.sh): a head whose suites never ran
+# carries none, and GitHub holds it. Three things are held here. Every job is skipped on a draft,
+# since a workflow that skipped only some of its jobs reads to the merge gates as one that ran
+# (mt_skipped_said). The status is the fan in's last step and cannot fail quietly, so a green
+# `suite` and a passing status are one fact. And the step is RUN, with each ending a run can come
+# to, against a stand in gh. STATUS_STEP, the step's name, is set above with the canceling rule.
+NOT_DRAFT="github.event_name != 'pull_request' || !github.event.pull_request.draft"
+job_ids(){ # job_ids <workflow> -> each job's id, one a line
+  code_of "$1" | awk '/^jobs:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { sub(/^  /, ""); sub(/:.*/, ""); print }'
+}
+draft_runs_nothing(){ # draft_runs_nothing <workflow> -> ok, or each thing wrong
+  local out="" job cond n=0 types t
+  types="$(code_of "$1" | awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s && /^  pull_request:/ { p = 1; next } s && /^  [a-z_]+:/ { p = 0 } s && p && /^    types:/ { sub(/^    types:[[:space:]]*/, ""); print }')"
+  for t in opened synchronize reopened ready_for_review; do
+    grep -qE "[[ ]$t[],]" <<< "$types" || out="$out a pull request's run does not start on $t;"
+  done
+  while read -r job; do
+    [ -n "$job" ] || continue
+    n=$((n + 1))
+    cond="$(wf_job_block "$1" "$job" | sed -n 's/^    if:[[:space:]]*//p')"
+    case "$cond" in
+      "\${{ $NOT_DRAFT }}"|"\${{ always() && ($NOT_DRAFT) }}") ;;
+      *) out="$out the job $job runs on a draft (if: '$cond');" ;;
+    esac
+  done <<< "$(job_ids "$1")"
+  [ "$n" -ge 3 ] || out="$out only $n job(s) were read;"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+status_wired(){ # status_wired <workflow> -> ok, or each thing wrong
+  local out="" last lines perms want
+  last="$(steps_of "$1" suite | tail -1)"
+  [ "$last" = "$STATUS_STEP"$'\t''${{ !cancelled() }}' ] \
+    || out="$out the fan in's last step is not the status, run whenever the job was not canceled (it is: $last);"
+  lines="$(step_lines "$1" suite "$STATUS_STEP")"
+  grep -q 'continue-on-error' <<< "$lines" && out="$out a status that could not be posted would leave the fan in green;"
+  for want in 'JOB: ${{ job.status }}' 'DEAL: ${{ needs.deal.result }}' 'PARTS: ${{ needs.parts.result }}' \
+    'SHA: ${{ github.event.pull_request.head.sha || github.sha }}' 'GH_TOKEN: ${{ github.token }}' \
+    'REPO: ${{ github.repository }}' 'REUSED_RUN: ${{ needs.deal.outputs.reused-run }}' \
+    'RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'; do
+    grep -qF -- "$want" <<< "$lines" || out="$out no $want;"
+  done
+  grep -qE '^[[:space:]]+CONTEXT:[[:space:]]*[a-z][a-z /-]*[[:space:]]*$' <<< "$lines" || out="$out the status has no fixed name;"
+  perms="$(wf_job_block "$1" suite | awk '/^    permissions:/ { s = 1; next } s && /^    [a-z-]+:/ { s = 0 } s')"
+  grep -qE '^      statuses:[[:space:]]*write[[:space:]]*$' <<< "$perms" || out="$out the fan in may not write a commit status;"
+  [ "$(code_of "$1" | grep -cE '^[[:space:]]*[a-z-]+:[[:space:]]*write[[:space:]]*$')" = 1 ] \
+    || out="$out the file grants a write other than the fan in's one status write, or none;"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+# wf_refuses <name> <rule> <sed script that breaks a copy of tests.yml> <words the fault must hold>
+wf_refuses(){
+  local f="$TMPROOT/5018-broken.yml" got
+  sed -E "$3" "$REAL" > "$f"
+  if cmp -s "$f" "$REAL"; then check "$1" "the sed script changed nothing in tests.yml, so nothing was judged"; return; fi
+  got="$("$2" "$f")"
+  case "$got" in *"$4"*) check "$1" ok ;; *) check "$1" "expected a fault holding '$4', got: $got" ;; esac
+}
+check "#5018 every job of the tests workflow is skipped on a draft, and marking it ready starts the run" "$(draft_runs_nothing "$REAL")"
+wf_refuses "#5018 refused: a workflow that deals a draft's suites" draft_runs_nothing \
+  '/^  deal:/,/^    runs-on:/{/^    if:/d;}' "the job deal runs on a draft"
+wf_refuses "#5018 refused: a fan in that runs on a draft, where it would be red on every one" draft_runs_nothing \
+  's/^    if: \$\{\{ always\(\) && \(.*\) \}\}$/    if: ${{ always() }}/' "the job suite runs on a draft"
+wf_refuses "#5018 refused: a workflow no run of which starts when a draft is marked ready" draft_runs_nothing \
+  's/, ready_for_review\]/]/' "does not start on ready_for_review"
+check "#5018 the fan in's last step posts the status, with the one write the file grants, and cannot fail quietly" "$(status_wired "$REAL")"
+wf_refuses "#5018 refused: a status the fan in posts whatever became of the job" status_wired \
+  's/^        if: \$\{\{ !cancelled\(\) \}\}$/        if: ${{ always() }}/' "is not the status"
+wf_refuses "#5018 refused: a status on the commit GitHub merged for the run, which is not the head" status_wired \
+  's/(SHA:[[:space:]]*)\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/\1${{ github.sha }}/' "no SHA:"
+wf_refuses "#5018 refused: a status step with no word of the parts' own result" status_wired \
+  '/^          PARTS: \$\{\{ needs\.parts\.result \}\}$/d' "no PARTS:"
+wf_refuses "#5018 refused: a status step that may fail and leave the fan in green" status_wired \
+  's/^(          )JOB: \$\{\{ job\.status \}\}$/\1JOB: ${{ job.status }}\
+        continue-on-error: true/' "would leave the fan in green"
+wf_refuses "#5018 refused: a fan in with no leave to write a status" status_wired \
+  '/^      statuses: write$/d' "may not write a commit status"
+wf_refuses "#5018 refused: a second job given leave to write" status_wired \
+  's/^(      )actions: read$/\1actions: write/' "a write other than the fan in's one status write"
+
+# The step's body, RUN. A stand in gh records each call and fails when told to.
+st_lines="$(step_lines "$REAL" suite "$STATUS_STEP")"
+st_body="$(step_run_body "$REAL" suite "$STATUS_STEP")"
+st_ctx="$(sed -n 's/^[[:space:]]*CONTEXT:[[:space:]]*//p' <<< "$st_lines" | sed 's/[[:space:]]*$//')"
+ST="$TMPROOT/status-step"; mkdir -p "$ST/bin"
+ST_SHA="bbbb000000000000000000000000000000000002"
+cat > "$ST/bin/gh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$ST/calls"
+[ -z "\${FAKE_GH_FAIL:-}" ] || { echo "HTTP 403: Resource not accessible by integration (stand in)" >&2; exit 1; }
+printf '{"state":"posted"}\n'
+EOF
+chmod +x "$ST/bin/gh"
+status_run(){ # status_run <job> <deal> <parts> [reused run] [sha] -> st_rc, st_out, st_calls, and the calls in $ST/calls
+  : > "$ST/calls"
+  st_out="$(cd "$ST" && PATH="$ST/bin:$PATH" JOB="$1" DEAL="$2" PARTS="$3" REUSED_RUN="${4:-}" SHA="${5-$ST_SHA}" REPO=acme/widget GH_TOKEN=stand-in \
+    RUN_URL=https://github.com/acme/widget/actions/runs/4242 CONTEXT="$st_ctx" bash -e -c "$st_body" 2>&1)"; st_rc=$?
+  st_calls="$(grep -c . "$ST/calls")"
+}
+posted(){ # posted <state> -> whether the one call made posts that state, under the name, on the head
+  [ "$st_calls" -eq 1 ] && grep -qF -- "api -X POST repos/acme/widget/statuses/$ST_SHA " "$ST/calls" \
+    && grep -qF -- "-f state=$1 " "$ST/calls" && grep -qF -- "-f context=$st_ctx " "$ST/calls" \
+    && grep -qF -- "-f target_url=https://github.com/acme/widget/actions/runs/4242" "$ST/calls"
+}
+if [ -z "$st_body" ] || [ -z "$st_ctx" ]; then
+  check "#5018 the status step was found to run, under a fixed name" "no run body or no CONTEXT under '$STATUS_STEP'"
+else
+  status_run success success success
+  { [ "$st_rc" -eq 0 ] && posted success; } \
+    && check "#5018 a fan in whose every step passed, after the deal and every part did, posts a passing status on the head" ok \
+    || check "#5018 a fan in whose every step passed, after the deal and every part did, posts a passing status on the head" "rc=$st_rc calls=[$(cat "$ST/calls")] $st_out"
+  status_run success success success 4141
+  { [ "$st_rc" -eq 0 ] && posted success && grep -qF 'run 4141' "$ST/calls"; } \
+    && check "#5018 a run that stood on an earlier green run of its tree posts a passing status that names that run" ok \
+    || check "#5018 a run that stood on an earlier green run of its tree posts a passing status that names that run" "rc=$st_rc calls=[$(cat "$ST/calls")] $st_out"
+  bad=""
+  for trio in "failure|success|failure" "failure|failure|skipped" "failure|success|success" "failure|success|skipped" "failure|success|"; do
+    IFS='|' read -r sj sd sp <<< "$trio"
+    status_run "$sj" "$sd" "$sp"
+    { posted failure && [ "$st_rc" -eq 0 ]; } || bad="$bad job '$sj' deal '$sd' parts '$sp': rc=$st_rc calls=[$(cat "$ST/calls")];"
+  done
+  [ -z "$bad" ] \
+    && check "#5018 a failed part, a failed deal, a part that never ran or a fan in step that failed posts a failing status, which replaces an earlier pass on that head" ok \
+    || check "#5018 a failed part, a failed deal, a part that never ran or a fan in step that failed posts a failing status, which replaces an earlier pass on that head" "${bad# }"
+  # A pass is never posted on fewer than all three readings. The job's own word beside a part or
+  # a deal that did not pass cannot happen while the verdict step stands, and the step is red if
+  # it does, since a green fan in with no passing status is the one state that must not exist.
+  bad=""
+  for trio in "success|success|failure" "success|failure|success" "success|success|skipped" "success|skipped|skipped" "success||success" "|success|success" "weird|success|success" \
+    "success|success|cancelled" "success|cancelled|skipped" "cancelled|success|success"; do
+    IFS='|' read -r sj sd sp <<< "$trio"
+    status_run "$sj" "$sd" "$sp"
+    grep -qF -- "-f state=success" "$ST/calls" && bad="$bad job '$sj' deal '$sd' parts '$sp' posted a pass;"
+    [ "$st_rc" -ne 0 ] || bad="$bad job '$sj' deal '$sd' parts '$sp' left the step green;"
+  done
+  [ -z "$bad" ] \
+    && check "#5018 a pass is posted only on all three readings, the job's, the deal's and the parts', and a fan in that reads green without them is turned red" ok \
+    || check "#5018 a pass is posted only on all three readings, the job's, the deal's and the parts', and a fan in that reads green without them is turned red" "${bad# }"
+  # GitHub reports a job it stopped at its own time limit as cancelled, the word it uses for a job
+  # of a canceled run, and the fan in's steps run after both. Neither is told from the other
+  # here, and both post a failure: a part that ran out of time must not leave an earlier pass
+  # standing on the head, and a canceled run's failure lands on the head that run was for.
+  status_run failure success cancelled
+  { posted failure && [ "$st_rc" -eq 0 ] && grep -qF 'the parts cancelled' "$ST/calls"; } \
+    && check "#5018 a part GitHub stopped at its time limit, which reads as cancelled, posts a failing status that says so" ok \
+    || check "#5018 a part GitHub stopped at its time limit, which reads as cancelled, posts a failing status that says so" "rc=$st_rc calls=[$(cat "$ST/calls")] $st_out"
+  bad=""
+  for trio in "failure|cancelled|skipped" "failure|cancelled|cancelled" "failure|failure|cancelled"; do
+    IFS='|' read -r sj sd sp <<< "$trio"
+    status_run "$sj" "$sd" "$sp"
+    { posted failure && [ "$st_rc" -eq 0 ]; } || bad="$bad job '$sj' deal '$sd' parts '$sp': rc=$st_rc calls=[$(cat "$ST/calls")];"
+  done
+  [ -z "$bad" ] \
+    && check "#5018 a deal that reads as cancelled, with parts that never ran or were cancelled too, posts a failing status" ok \
+    || check "#5018 a deal that reads as cancelled, with parts that never ran or were cancelled too, posts a failing status" "${bad# }"
+  bad=""
+  for trio in "failure|skipped|skipped" "failure|skipped|"; do
+    IFS='|' read -r sj sd sp <<< "$trio"
+    status_run "$sj" "$sd" "$sp"
+    [ "$st_calls" -eq 0 ] || bad="$bad job '$sj' deal '$sd' parts '$sp' called gh [$(cat "$ST/calls")];"
+    grep -q 'No status' <<< "$st_out" || bad="$bad job '$sj' deal '$sd' parts '$sp' did not say it posts nothing;"
+  done
+  [ -z "$bad" ] \
+    && check "#5018 a run whose deal was skipped posts nothing and says so" ok \
+    || check "#5018 a run whose deal was skipped posts nothing and says so" "${bad# }"
+  FAKE_GH_FAIL=1 status_run success success success
+  { [ "$st_rc" -ne 0 ] && [ "$st_calls" -eq 1 ] && grep -q '::error title=' <<< "$st_out" && grep -q '403' <<< "$st_out"; } \
+    && check "#5018 a passing status GitHub refuses turns the fan in red and says what GitHub said, so a green suite always has its status" ok \
+    || check "#5018 a passing status GitHub refuses turns the fan in red and says what GitHub said, so a green suite always has its status" "rc=$st_rc calls=$st_calls $st_out"
+  FAKE_GH_FAIL=1 status_run failure success failure
+  { [ "$st_rc" -ne 0 ] && grep -q '403' <<< "$st_out"; } \
+    && check "#5018 a failing status GitHub refuses is said too" ok \
+    || check "#5018 a failing status GitHub refuses is said too" "rc=$st_rc $st_out"
+  bad=""
+  for sha in "" "refs/pull/7/merge" "BBBB000000000000000000000000000000000002" "bbbb0000"; do
+    status_run success success success "" "$sha"
+    { [ "$st_rc" -ne 0 ] && [ "$st_calls" -eq 0 ]; } || bad="$bad head '$sha': rc=$st_rc calls=$st_calls;"
+  done
+  [ -z "$bad" ] \
+    && check "#5018 a head that is not a whole commit id is posted on nowhere, and the fan in is red" ok \
+    || check "#5018 a head that is not a whole commit id is posted on nowhere, and the fan in is red" "${bad# }"
+fi
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
