@@ -5,6 +5,9 @@
 # so a tree the tool cannot find readers in never passes as nothing to check (L98). The last case
 # puts the registry's old contract back over a copy of the real mods and expects every real reader
 # named, which is what the tool said of the tree before #4476.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"

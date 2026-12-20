@@ -25,6 +25,9 @@
 #     for this suite to pass. Controls: a copy of the real file with the pushed object's fields
 #     reversed is still found and judged the same, and the loop with its brace and guard taken out
 #     is not found.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"

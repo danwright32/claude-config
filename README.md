@@ -1759,6 +1759,44 @@ say (`CDPATH`, a pattern, zsh given two words). The refusal names the same readi
 (`script files at start`), or says the call runs more script files after such a `cd`, or changes
 folder more times, than the gate follows.
 
+A `pushd`, a `popd` and a `cd -` move the shell where the shared reader does not follow (#5429).
+That reader follows `cd` alone, and a `cd -` only back to the folder a `cd` of the same call
+left. So after `pushd <folder>` it still gave the folder the shell was in, and `pushd <checkout>
+&& bash tests/tool.sh`, typed outside the checkout, was read as the file of that name where the
+session stood, which is another file than the shell runs, or none. The reading that follows a
+`cd` that may fail now follows these as well, in a call that holds one. Each way the shell may be
+keeps the folder it was in before its last move and the folders `pushd` left. A `pushd` to a
+folder goes there; a `popd`, and a `pushd` with no folder, go to the last folder of that list; a
+`pushd` or a `popd` by number (`popd +1`) may go to any folder of it, and a `popd` by number
+may also stay and leave the list one folder shorter; a `pushd -n`, which bash takes to put its
+folder on the list without going there, may do that or go; and a `cd -` goes back to the folder
+before the last move. A shell set to keep every `cd` on the list (zsh `autopushd`)
+goes back on a `popd` that a plain shell refuses, and zsh takes a `pushd` with no folder home
+where the list is empty, so each of those is followed too. A command that runs a script file is
+read again as a call of its own from each such folder, by the same count of eight and under the
+same name (`script files at start`) as after a `cd` that may fail, and a `pushd` that does not
+end its pipeline, is sent to the background or stands in brackets moves no shell the command
+after it runs in. It only adds: the folder the shared reader gives is still read, so `pushd
+<elsewhere> && bash tests/tool.sh` typed in the checkout is still refused where the checkout's
+file of that name would be, though the shell runs the other folder's. The same is true of the
+folder a `cd -` was read as before. It covers the commands of the call itself, a string it hands
+a shell included, and what a script file the call runs after the `pushd` runs in turn. A cd back
+by its other spellings goes where a `cd -` goes: `cd "$OLDPWD"`, `cd ~-`, and a `pushd` to
+either, and a folder named from one of them (`cd "$OLDPWD/tests"`, `cd ~-/..`) is that folder
+with the rest behind it. A `pushd` to a name the call sets once (`X=<checkout>; pushd "$X"`) is
+the folder the name holds, as a `cd` to it is. Inside the text of a script file the call runs,
+the reader follows `cd` and none of the others, so from the first `pushd`, `popd` or cd back of
+a file on, each script file that file runs is read again from every folder the file has stood in
+or pushed to, whatever joins the commands. A file moves this way only by a command of its own:
+`pushd` as a word a command hands on, in a string or in a here document, as a suite of tests
+holds it, is none. Every `cd` behind such a command leads on from each of those folders, and a
+file that reaches more than 64 of them and then runs a script file is refused as one with more
+folder changes than are followed. Not covered, and let through: a cd back in a string handed to
+a shell that goes back to a folder the call left before the string; a folder list the session's
+shell already held when the call began; and a write by a relative name that a script file makes
+itself after its own `pushd`, since only the script files it runs are read again.
+`hooks/test-payload-write-gate-folder-change.sh`, sections 10 and 11, holds the cases.
+
 A script file that writes to a path it is handed as an argument is refused when the path is a
 payload path (#5400). A script whose one line is `echo x > "$1"` names no place: the place is a
 word of the command that runs it, and the gate read the file and the command apart, so that
@@ -1767,10 +1805,34 @@ file the gate reads writes to an argument, that argument as the command hands it
 as a write, in the folder the command runs in. That holds for a file on disk and for one the
 call writes from a heredoc and then runs. A script writes to an argument where a command of it
 sends its output to a target that starts with one (`"$1"`, `"$@"`, `"${2:-x}"`, `"$1/x"`,
-`"./$1"`), or hands such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git
-command that writes). A name the script sets from an argument counts as one wherever it is used
-(`f=$1`, a loop over `"$@"`, the `OPTARG` of `getopts`), and a script file that hands its
-argument on to a script file the gate reads is judged by what that file does with it. A word
+`"./$1"`, and behind the folder the script stands in, `"$PWD"/"$1"` and `"$(pwd)/$1"`), or hands
+such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git command that
+writes). A name the script sets from an argument counts as one wherever it is used (`f=$1`, a
+loop over `"$@"`, the `OPTARG` of `getopts`, a name `read`, `mapfile` or `readarray` fills from a
+here string of it, an item of a list (`a[0]=$1`) and a name given it where it has no value
+(`${f:=$1}`)). A name `printf -v` sets counts where its value starts with the argument: the
+format starts with it (`"$1/%s"`), or starts with `%s` and the first word behind it does; a
+format that starts with letters (`"/tmp/%s.log"`) or a number puts the argument further in, and
+where the head of the value cannot be told every word behind the name is taken. A name filled
+from a file (`read f < "$1"`) holds what the file says and is no argument. A script file that
+hands its argument on to a script file the gate reads is judged by what that file does with it,
+and a file sourced with no words (`. lib.sh`, also with its output or errors sent away) has the
+words of the script that sources it, or of the function it is sourced in. A function the script
+calls is judged by the words it is called with: `put() { echo x > "$1"; }` called as `put "$1"`,
+as `put "$@"` or with a name set from an argument writes that argument, a function called by a
+function is followed the same way, and a `main "$@"` keeps each number the argument it was. A
+function that moves its words (`shift`) may write any word it was called with, and one the
+script never calls with an argument writes none. A word a function is called with is the word
+its place says under the rule for a command's words below, and a numbered argument outside
+quotes (`save $1 out.txt`) is one word too where the command handed it as plain letters and
+the file never names `IFS`. What the words of a function stand for is worked out in rounds, one
+for each function a call is followed into, and eight rounds settle a chain of eight. Past
+that nothing is dropped and no call is refused for it: each function the rounds have not
+settled is taken for one whose every word may be any argument of the script, so a write it
+makes to one of its words judges every argument, a function that only reads still judges none,
+and what the file does outside its functions is judged as in any file. A name the call sets
+once to a plain value and hands on (`T=<a payload file>; bash tool.sh "$T"`, also as
+`"${T:-word}"`) is the value it was set to. A word
 that only holds the argument further in lands somewhere else and is left: `"$work/seen-$1.txt"`
 and `/tmp/out/$1` are files under a folder of the script, as a target of a script that starts
 with a value is left when the rest of it is written out. A redirection that only reads (`<`, a
@@ -1780,7 +1842,9 @@ through, and refused the other way round. Every argument is judged where the wri
 all (`"$@"`, a loop over them) or the script moves them first (`shift`, `set --`), since which
 one a number then names is not worked out. A word of the command is counted as one argument
 only where it is plain letters, a string in single quotes, or a string in double quotes whose
-values are each `$NAME`, `${NAME}` or `$(cmd)`. Any other word is taken for one that may be no
+values are each `$NAME`, `${NAME}`, `$(cmd)`, a numbered one (`$1`) or one of `$*`, `$#`, `$?`,
+`$!`, `$$` and `$-`, each of which the shell makes one word. Any other word is taken for one that
+may be no
 word or several when the command runs: `$OUT` or `$(cmd)` outside quotes, a pattern, `"$@"`, and
 also `"${OUT:-x}"`, `"${TMPDIR%/}/o.txt"` and `"o[1].txt"`, which the shell does make one word.
 Such a word moves each word behind it, so a write to an argument at or behind it judges every
@@ -1791,13 +1855,26 @@ path as it asks the call, with each name those script files set written out, and
 anywhere else in the reading of script files asks the commands of those files the same way. A
 script that only reads what it is handed (`cat "$1"`, `grep`, `wc`, `diff`) is judged as before,
 and so is a script file that cannot be read, which was refused already when the command names a payload path beside it. Not read, and let
-through as before: an argument handed to `eval`, to a shell string, to a sourced file, to a
-program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how a wrapper script
-runs what it is given, and the same word handed to the same thing in the call itself is let
-through too; an argument under a folder only the run can work out (`"$root/$1"`); what a
-function does with the words it is called with (its `$1` is its own); a
+through as before: an argument handed to `eval`, to a shell string, to a file sourced with words
+of its own, to a program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how
+a wrapper script runs what it is given, and the same word handed to the same thing in the call
+itself is let through too; an argument under a folder only the run can work out (`"$root/$1"`); a
 script that changes folder to its argument and writes there by a relative name; a program the
-gate takes for no writer; and an argument of a Python script file (`sys.argv`).
+gate takes for no writer; an argument of a Python script file (`sys.argv`); a name the call sets
+in a loop (`for T in <a payload file>; do bash tool.sh "$T"; done`) or more than once; a script
+file the script names from its own place (`bash "$(dirname "$0")/tool.sh" "$1"`); a write
+with `>|`, which the shared reader cuts as a pipe; a function whose body opens with a subshell
+on the line of its head (`w(){ (cd /tmp && echo x > "$2"); }`); a function defined in a file the
+script sources; a name filled by `read` from a pipe, a here document or a process; and the
+argument behind a name that holds the folder the script stands in (`here=$(pwd)`, then
+`"$here/$1"`). Three readings refuse more than the script does. `sed -i -e` is taken to write
+the word after `-e` as it is when typed in the call, so a function such as `sed_inplace() { sed
+-i -e "$1" "$2"; }` called with an argument as its expression is refused, which is what
+`tools/prove-it-fails.sh` handed a payload file meets in the primary checkout while a watcher
+is live. A function that works through its words with `shift` in a loop (`case "$1" in --out)
+out="$2"; shift 2 ;;`) is one that moves them, so a write to any of them judges every argument,
+as the same loop at the top of a file does. And a function called with `"$@"` beside other
+words, or with `$*`, is called with words whose places cannot be told.
 `hooks/test-payload-write-gate-script-arguments.sh` holds the cases, on stand in files.
 
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
@@ -7541,6 +7618,15 @@ the background, does this, in order:
    merge of main and the base it holds now that names a file the branch changes, by the rule the
    merge helper reads (`lib/touched-suites.sh`), and every suite that runs a suite the branch
    changes, by its path or through a pattern of suite names that says more than `test-*.sh`.
+   Neither rule sees a suite that reads a whole folder without naming the file changed, so such
+   a suite says so on a line that begins with `OPENING_CHECK_WHEN_CHANGED=` and the folder, from
+   the root of the repository, one line for each folder, and it runs whenever the branch changes
+   or deletes a file under one of them (#5482). The 15 suites that check every mod under
+   `payload/mods` carry it, `tests/test-mods-shared-parts.sh` among them, which CI failed on a
+   head whose opening check had passed 69 of 69 suites; `tests/test-own-call-wait.sh` carries it
+   for `payload/hooks` and `payload/mods`. Together they were recorded at about 1,070 seconds on
+   this Mac, one after another, so a branch that changes a mod waits a few minutes longer at the
+   opening, and every other branch waits no longer.
    Measured on 2026-12-19, PR 5453's head (base 5dfd6ed5d before its merge of b166773) adds 9
    suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
    PR 5417's head adds the 2 drafts suites that run its changed suite through
