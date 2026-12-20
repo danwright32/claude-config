@@ -5021,8 +5021,40 @@ the 331 and 13 of the 207 that python3 lets through: pushes to main
 python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
 `{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
 HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
-`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). No suite has its pass
-there, since nothing says how the file is run.
+`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). A suite run with no
+python3 gets no pass for the pushes of its own fixtures, since nothing then says how the file is
+run.
+A merge or a push handed to a program no gate reads is refused by name (claude-config#5432). The
+reader knows a fixed set of runners, and a list of them always misses the next one, so the rule
+reads the other way. Where the words of a merge (from a `gh`, `curl`, `wget` or `npm` on), of a
+push (from a `git` on) or of a script run (from a shell, another interpreter, `eval` or `source`
+on) stand behind a program the reader has no reading for (`op run --`, `arch -arm64`, `uv run
+--directory`, `pnpm -C <dir> exec`, `ssh host`, a function the command defines, a program named
+by a path such as `./tool` or `~/bin/tool`), those words are read as a command of their own, and
+one that merges, or that pushes at all, is refused in a sentence that names the program. A
+shell's name is a word of many commands that run no shell (`which bash`, `brew install bash`,
+`docker exec -it box sh`), so a shell counts as a script run only where it is handed something
+to run: a word behind it that is no option (its script file, the text of `-c`), or its input
+written on the command. The same holds for the string `su -c` runs, for `run merge`
+behind a package runner's own options, and, in a command as typed, for the word push handed to a
+function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
+short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
+`printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
+words are no command: `echo gh pr merge 7` is no merge, and neither is `/bin/echo gh pr merge 7`,
+the same program by its path in a folder the system or Homebrew installs programs in. It is a
+list of what runs nothing, so a program missing from it is refused, never let through, a file of
+that name anywhere else (`./echo`) is read as any other program, and a function or an alias of
+the same name in the command takes the name off it. A merge behind a runner whose count the
+reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
+file the words handed to a function the script itself defines are left unread, as they were:
+this repository's suites hand such words to their own helpers and are run by path. A function's
+name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
+program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
+itself, and `tool > git push` writes to a file named git. Where another reading refuses the
+same command for a push, its sentence is the one said (the folder a push cannot be placed in,
+what a suite's file lacks for its pass), and the handed push is the reason only where nothing
+else refuses.
+`test-merge-handed.sh` holds the cases and a row for every merge gate.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until

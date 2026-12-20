@@ -466,9 +466,15 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=") if ADDS_NAME else SETS_OR_AD
 _PREFIX = r"\s*(?:(?:" + "|".join(re.escape(w) for w in sorted(RESERVED)) + r")\s+)*"
 CASE_HEAD = re.compile(_PREFIX + r"case\s+\S.*?\s+in(?=[\s(]|$)", re.S)
 CASE_END = re.compile(_PREFIX + r"esac(?=[\s;&|()<>]|$)")
+# The name in a function's header written `name()`, as bash 3.2.57 and zsh 5.9 take one: any word
+# that holds none of the characters that end a word, quote one, open an expansion or make an
+# assignment, and that does not open on the # of a comment (`m+`, `m@x`, `9m`, `a.b`). A narrower
+# pattern leaves `m+() ( gh pr merge 7 )` a program named m+() that no gate reads
+# (claude-config#5432). A brace is left out, as the header written with the keyword leaves it.
+FUNC_NAME = r"[^\s;&|<>(){}$`\"'\\=#][^\s;&|<>(){}$`\"'\\=]*"
 # A function's header, `name()` or `function name`, before the { of its body: a ( after that brace
 # opens a subshell, the body of `f(){ (` ... `) }` (claude-config#2538).
-FUNC_HEADER = re.compile(r"\s*(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))(?=\s*\{)")
+FUNC_HEADER = re.compile(r"\s*(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|" + FUNC_NAME + r"\s*\(\s*\))(?=\s*\{)")
 # What ends a command, as (how it ended, its width). Two characters are looked up before one, so
 # && is never read as a backgrounding & and || never as a pipe.
 SEPARATORS = {"&&": ("&&", 2), "||": ("||", 2), "|&": ("|", 2), ";;": (";", 2),
@@ -1746,6 +1752,11 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                     and not (before.rstrip()[-1:] != ")" and EMPTY_PARENS.match(s, i)))
             if body and nx != "(" and _SUB_BODIED[0] is not None:
                 _SUB_BODIED[0].append(before)
+            # A body whose brace opens on a subshell, `f() { ( git push ); }`, leaves its header
+            # on no record either: the record starts behind the (.
+            if (header and nx != "(" and _SUB_BODIED[0] is not None
+                    and all(w in RESERVED for w in before.split())):
+                _SUB_BODIED[0].append(header.group(0))
             # Right behind a brace that stands behind settings (f["inside"] is where its group
             # begins), a ( opens a subshell as at the start of any group: no shell runs such a
             # line, and the commands in it go on being read. The command as typed is kept, so
@@ -2632,7 +2643,7 @@ def tool_words(rest):
 # its first word that was a program named f(), so the first command of every function body was no
 # git and no gh to any gate, while the second was read. zsh also takes any one command as a body,
 # `f() git push`. command_rest passes the header over as it passes a reserved word over.
-FUNC_HEAD = re.compile(r"(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))\s*")
+FUNC_HEAD = re.compile(r"(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|" + FUNC_NAME + r"\s*\(\s*\))\s*")
 # A function's header and nothing after it, which is what stands before the ( of a body written as
 # a subshell, `f() ( git push )`: the shell runs that body's commands on each call, and read as a
 # plain ( ) they were one command named f() that no gate read (claude-config#3252).
@@ -5607,10 +5618,11 @@ def read(s):
     finally:
         headers, _SUB_BODIED[0] = _SUB_BODIED[0], None
     out = []
-    # A function whose body is a subshell leaves its header on no record, so it is named on the
-    # first one: what a caller asks is whether the command defines a function at all. A text that
-    # could only be cut crudely had no reading to meet the header, so it is looked for in the text
-    # as written, where one in a quoted string is found too.
+    # A function whose body is a subshell leaves its header on no record, so each one is named on
+    # the first record: a caller asks whether a later command calls a function the command
+    # defines, by its name. A text that could only be cut crudely had no reading to meet the
+    # header, so the first is looked for in the text as written, where one in a quoted string is
+    # found too.
     tail = []
 
     def commented(text):
@@ -5621,10 +5633,14 @@ def read(s):
         text = text.strip()
         return tail[0] is not None and bool(text) and s.find(text) >= tail[0]
 
-    bodied = next((function_named(h) for h in headers if not commented(h)), None)
-    if bodied is None and crude:
+    bodied = []
+    for h in headers:
+        name = None if commented(h) else function_named(h)
+        if name and name not in bodied:
+            bodied.append(name)
+    if not bodied and crude:
         written = FUNC_SUB_BODY.search(s)
-        bodied = _function_name(written.group(1)) if written else None
+        bodied = [_function_name(written.group(1))] if written else []
     for d, t, wrap, rest, assigns, field, _ in records:
         # A script run by its path or sourced holds no records of its own (claude-config#1623), so
         # it can be alone as any plain command can.
@@ -5639,7 +5655,7 @@ def read(s):
         if moves and commented(t):
             moves = ""
         if bodied and not out:
-            moves = "\x1d".join(m for m in (moves, "F:" + bodied) if m)
+            moves = "\x1d".join(([moves] if moves else []) + ["F:" + name for name in bodied])
         out.append("\x1c".join(fields + ((moves,) if moves else ())) + "\x1e")
     return "".join(out), 3 if crude else 0
 
