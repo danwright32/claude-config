@@ -187,12 +187,17 @@ case "$*" in
     if [ "$rvasked" = true ] && [ "${ra:-0}" -gt 0 ]; then printf '%s' "$(( ra - 1 ))" > "$ST/review-absent"; rvasked=false; fi
     rv="$(rd review-decision)"
     if [ "$rvasked" = true ] && nx="$(pop review-next)"; then rv="$nx"; fi
+    # draft makes the pull request a draft (claude-config#5018). gh prints isDraft only when the
+    # --json list names it, so an answer that was not asked for it leaves it out.
+    dr=false; [ -e "$ST/draft" ] && dr=true
+    drasked=false; case "$*" in *"--json "*isDraft*) drasked=true ;; esac
     jq -nc --arg h "$(rd head)" --arg s "$state" --arg ms "$ms" --argjson r "$(rd rollup)" --argjson l "${lb:-[]}" --argjson x "${cx:-false}" --arg fo "${fo:-acme}" --arg br "${br:-main}" --arg rv "$rv" \
       --argjson au "$au" --argjson asked "$asked" --arg body "$(rd body)" --arg hr "$(rd head-ref)" \
-      --arg mc "${mc:-4444444444444444444444444444444444444444}" --argjson mcasked "$mcasked" --argjson rvasked "$rvasked" \
+      --arg mc "${mc:-4444444444444444444444444444444444444444}" --argjson mcasked "$mcasked" --argjson rvasked "$rvasked" --argjson dr "$dr" --argjson drasked "$drasked" \
       '{number:7,state:$s,headRefOid:$h,headRefName:(if $hr == "" then "feat/x" else $hr end),baseRefName:$br,isCrossRepository:$x,headRepositoryOwner:{login:$fo},headRepository:{name:"widget"},statusCheckRollup:$r,mergeStateStatus:$ms,mergeable:"MERGEABLE",url:"https://github.com/acme/widget/pull/7",labels:$l,body:$body}
        + (if $asked then {author:$au} else {} end)
        + (if $rvasked then {reviewDecision:$rv} else {} end)
+       + (if $drasked then {isDraft:$dr} else {} end)
        + (if $mcasked then {mergeCommit: (if $s == "MERGED" and $mc != "none" then {oid: $mc} else null end),
                             mergedAt: (if $s == "MERGED" then "2026-12-09T03:15:20Z" else null end)} else {} end)'
     ;;
