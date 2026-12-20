@@ -977,6 +977,14 @@ out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
 if refused_red "$out" && holds "$out" "Doc links=PENDING"; then pass; else
   fail "#5018 a run still going was not waited on beside a skipped run stamped after it: $out"; fi
 rm -rf "$dir"
+# A run with no date still makes every run of its check count, a skipped one included, so leaving
+# skipped runs out never hides a failure that an undated run made count.
+dir=$(make_repo without-tool "$(rollup_of "$(run_json "Doc links" "Doc links" COMPLETED FAILURE "$STAMP_RAN")" \
+  "$(run_json "Doc links" "Doc links" COMPLETED SUCCESS "$STAMP_SKIP")" "$(run_json "Doc links" "Doc links" COMPLETED SKIPPED "")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "Doc links=FAILURE"; then pass; else
+  fail "#5018 an undated skipped run let a later pass hide a failure that every run counted for: $out"; fi
+rm -rf "$dir"
 dir=$(make_repo without-tool "$(rollup_of "$OTHER_GREEN" "$DOC_SKIP")")
 out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
 if refused_skipped "$out" && holds "$out" "Doc links skipped every job (Doc links)"; then pass; else
