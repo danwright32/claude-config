@@ -476,21 +476,67 @@ def record_target(checkout, home=None, env=None, library=None, run=subprocess.ru
 SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
 
 
+SCHEME = "[A-Za-z][A-Za-z0-9+.-]*"
+HELPER_ADDRESS = re.compile("(%s)::(.*)" % SCHEME, re.DOTALL)  # what git hands to a remote helper
+URL_ADDRESS = re.compile("(%s)://([^/?#]*)" % SCHEME)
+ESCAPE = re.compile("(%[0-9A-Fa-f]{2})")
+
+
+def carried(origin):
+    """The passwords and user names the origin address carries that no message may show, each as the
+    address writes it. The one user name left out is a plain ssh address's with no password, even an
+    empty one (`git` in ssh://git@host or git@host:path), since there the key is the secret and the
+    user name a common word that hiding would take out of every message. A plain ssh address has an
+    ssh scheme or is scp style (user@host:path), which git reads as ssh; one behind a helper
+    (`https::`, `ext::`) is not plain, and every word of an `ext::` command is read as an address.
+    What stands between a colon and the @ of a scp style address is taken for a password though git
+    reads none there, so that a mistyped address hides more and never less."""
+    helper = HELPER_ADDRESS.fullmatch(origin)
+    if not helper:
+        addresses = [origin]
+    elif helper.group(1).lower() == "ext":
+        addresses = helper.group(2).split()
+    else:
+        addresses = [helper.group(2)]
+    found = []
+    for address in addresses:
+        url = URL_ADDRESS.match(address)
+        if url:
+            scheme, (userinfo, at, _) = url.group(1).lower(), url.group(2).rpartition("@")
+        else:
+            scheme, (userinfo, at, _) = "ssh", address.partition("@")
+            if "/" in userinfo:  # an @ inside a path names no user
+                continue
+        if not at:
+            continue
+        user, colon, password = userinfo.lstrip("[").partition(":")
+        found.append(password)
+        if colon or helper or scheme not in SSH_SCHEMES:
+            found.append(user)
+    return [secret for secret in found if secret]
+
+
+def any_spelling(secret):
+    """A pattern for `secret` as the address writes it and percent decoded, with any of its
+    characters escaped or not and each escape in either case: git and the programs it runs print an
+    address's parts decoded or encoded again, and urlsplit style parsing alone sees one spelling.
+    The spelling as written is matched apart from the decoded one because an escape that decodes to
+    no UTF-8 has no character to stand for it."""
+    written = "".join("(?i:%s)" % part if ESCAPE.fullmatch(part) else re.escape(part) for part in ESCAPE.split(secret))
+    return "%s|%s" % (written, "".join(
+        "(?:%s|(?i:%s))" % (re.escape(c), "".join("%%%02x" % b for b in c.encode("utf-8", "replace")))
+        for c in urllib.parse.unquote(secret)))
+
+
 def unsaid(text, origin):
-    """`text` with the origin address taken out, and with it the password and the user name it
-    carries: an address can hold a token. The one user name left is an ssh address's with no
-    password, even an empty one (`git` in ssh://git@host), since there the key is the secret and the
-    user name a common word that hiding would take out of every message."""
-    try:
-        parts = urllib.parse.urlsplit(origin)
-        secrets = [origin, parts.password]
-        if parts.password is not None or parts.scheme.lower() not in SSH_SCHEMES:
-            secrets.append(parts.username)
-    except ValueError:
-        secrets = [origin]
-    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
-        text = text.replace(secret, "<its origin>" if secret == origin else "<hidden>")
-    return text
+    """`text` with the origin address taken out, and with it every spelling of the passwords and
+    user names it carries (see carried and any_spelling): an address can hold a token."""
+    if not origin:
+        return text
+    secrets = sorted(set(carried(origin)), key=lambda s: (-len(urllib.parse.unquote(s)), s))
+    # One pass over the text, so a later secret is never looked for inside an earlier one's stand in.
+    spelled = re.compile("|".join([re.escape(origin)] + [any_spelling(s) for s in secrets]))
+    return spelled.sub(lambda m: "<its origin>" if m.group(0) == origin else "<hidden>", text)
 
 
 def record_reading(plan, rec, say, env=None, parent=None, run=subprocess.run, library=None):

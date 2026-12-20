@@ -10,11 +10,13 @@ one here carries only what the reader relies on, its eventType.
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -767,7 +769,96 @@ class TheOriginUnsaid(unittest.TestCase):
             self.assertEqual(klm.unsaid("git exited 128", origin), "git exited 128", scheme)
 
 
-READINGS = "payload/skills/verification-guides/kernel-log-readings.json"
+# Invented, and none is a credential anywhere: one with no escape, ones whose escapes are written in
+# upper and in lower case, one with characters outside ASCII, one escaped twice, one with a percent
+# sign that starts no escape, one whose escapes decode to no UTF-8.
+FAKE_SECRETS = ("fake-t0ken-plain", "fake%40t0ken%2Fwith%3Aescapes", "fake%2ft0ken%3dlower", "f%C3%A4ke-t%c3%b6ken",
+                "fake%2540twice", "fake%t0ken%zz", "fake%FFbyte%fe")
+ESCAPE = re.compile("%[0-9A-Fa-f]{2}")
+REFUSED = "git clone exited 128: fatal: unable to access the remote, which refused %s at the door"
+
+
+def addresses_carrying_a_secret():
+    """(what the address is, the address with {} where the secret goes), for every address style and
+    every place in it a secret is hidden from."""
+    for scheme in ("https", "http", "ssh", "git+ssh", "ssh+git"):
+        yield scheme + ", as the password", scheme + "://fake-user:{}@example.invalid/o/r.git"
+        yield scheme + ", as the user name beside a password", scheme + "://{}:fake-pa55@example.invalid/o/r.git"
+    for scheme in ("https", "http"):
+        yield scheme + ", as the user name alone", scheme + "://{}@example.invalid/o/r.git"
+    yield "scp style, as the password", "fake-user:{}@example.invalid:o/r.git"
+    yield "scp style, as the user name beside a password", "{}:fake-pa55@example.invalid:o/r.git"
+    yield "https::, as the password", "https::https://fake-user:{}@example.invalid/o/r.git"
+    yield "https::, as the user name beside a password", "https::https://{}:fake-pa55@example.invalid/o/r.git"
+    yield "https::, as the user name alone", "https::https://{}@example.invalid/o/r.git"
+    yield "https::, as the user name alone before no scheme", "https::{}@example.invalid/o/r.git"
+    yield "ext::, as the user name of an ssh word", "ext::ssh {}@example.invalid %S o/r.git"
+    yield "ext::, as the password of an address word", "ext::fake-helper https://fake-user:{}@example.invalid/o/r.git"
+
+
+def spellings(secret):
+    """{what the spelling is: the secret spelled that way}, for every spelling this suite builds."""
+    decoded = urllib.parse.unquote(secret)
+    forms = {"as written": secret,
+             "percent decoded": decoded,
+             "re encoded, reserved characters escaped": urllib.parse.quote(decoded, safe=""),
+             "re encoded, every character escaped": "".join("%%%02X" % b for b in decoded.encode()),
+             "re encoded, every second character escaped": "".join(
+                 c if i % 2 else "".join("%%%02X" % b for b in c.encode()) for i, c in enumerate(decoded))}
+    for what, form in list(forms.items()):
+        forms[what + ", escapes in upper case"] = ESCAPE.sub(lambda m: m.group(0).upper(), form)
+        forms[what + ", escapes in lower case"] = ESCAPE.sub(lambda m: m.group(0).lower(), form)
+    return forms
+
+
+class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
+    """Generated. Each secret of FAKE_SECRETS is put into each address of addresses_carrying_a_secret
+    (https, http, ssh, git+ssh, ssh+git, scp style, https:: and ext::; as the password, as the user
+    name beside a password and, where the address is no plain ssh one, as the user name alone), and
+    a failure message then names it in each spelling of spellings: as the origin writes it, percent
+    decoded, re encoded with only the reserved characters escaped, with every character escaped and
+    with every second character escaped, each of those five also with its escapes in upper case and
+    in lower case.
+
+    Not covered, because unsaid does not hide it: a secret an ext:: command carries anywhere but in
+    a word that is an address (a flag's value), and a password holding an unescaped @."""
+
+    def test_no_spelling_of_a_secret_survives_in_a_failure_message_on_any_address(self):
+        ran = 0
+        for style, address in addresses_carrying_a_secret():
+            for secret in FAKE_SECRETS:
+                for spelling, form in spellings(secret).items():
+                    ran += 1
+                    with self.subTest(address=style, secret=secret, spelling=spelling):
+                        said = klm.unsaid(REFUSED % form, address.format(secret))
+                        self.assertNotIn(form, said)
+                        self.assertEqual(said, REFUSED % "<hidden>")
+        self.assertEqual(ran, 20 * len(FAKE_SECRETS) * 15)
+
+    def test_the_spellings_built_for_a_secret_with_escapes_differ_from_one_another(self):
+        forms = spellings("fake%40t0ken%2Fwith%3Aescapes")
+        self.assertEqual(forms["percent decoded"], "fake@t0ken/with:escapes")
+        self.assertEqual(forms["as written, escapes in lower case"], "fake%40t0ken%2fwith%3aescapes")
+        self.assertEqual(len(set(forms.values())), 7, sorted(set(forms.values())))
+
+    def test_a_plain_ssh_address_with_no_password_keeps_its_user_name_while_its_origin_is_hidden(self):
+        for origin in ("ssh://git@example.invalid/o/r.git", "git+ssh://git@example.invalid/o/r.git",
+                       "ssh+git://git@example.invalid/o/r.git", "git@example.invalid:o/r.git"):
+            said = klm.unsaid("git clone %s exited 128: fatal: git could not read" % origin, origin)
+            self.assertEqual(said, "git clone <its origin> exited 128: fatal: git could not read", origin)
+
+    def test_a_user_name_with_an_escape_is_kept_in_a_plain_ssh_address_with_no_password(self):
+        for origin in ("ssh://fake%2Duser@example.invalid/o/r.git", "fake%2Duser@example.invalid:o/r.git"):
+            said = klm.unsaid("fake-user and fake%2Duser were refused", origin)
+            self.assertEqual(said, "fake-user and fake%2Duser were refused", origin)
+
+    def test_a_message_naming_nothing_the_origin_carries_is_left_as_it_is(self):
+        for style, address in addresses_carrying_a_secret():
+            said = klm.unsaid("git exited 128: fatal: the remote end hung up", address.format(FAKE_SECRETS[1]))
+            self.assertEqual(said, "git exited 128: fatal: the remote end hung up", style)
+
+
+READINGS ="payload/skills/verification-guides/kernel-log-readings.json"
 
 
 def git(*args, env=None):
