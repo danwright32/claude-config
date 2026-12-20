@@ -4880,17 +4880,19 @@ const HELPER_MERGE = (pr: number) => `bash ~/.claude/hooks/lib/merge-when-ready.
 const deployFile = (pr: number, kind: 'entry' | 'failed' | 'ended' | 'held' | 'past' | 'through' = 'entry', past?: number) => `${DEPLOYS}/${fileOf('o/r', pr, kind, past)}`
 const deployFiles = (w: { files: Record<string, unknown> }) => Object.keys(w.files).filter(f => f.startsWith(`${DEPLOYS}/`)).sort()
 const earlierEntry = (pr: number) => ({ [deployFile(pr)]: JSON.stringify({ v: 1, repo: 'o/r', pr, at: T0 - MIN, session: 's7', checks: [DEPLOY_CHECK] }) })
-const openPull = (pr: number, body = ''): Record<string, string> => ({
-  [`gh api repos/o/r/pulls/${pr}`]: JSON.stringify({ state: 'open', draft: false, merged: false, body, head: { sha: ADMIN_SHA }, base: { ref: 'main' } }),
+// An open pull request, opened when GitHub says (null for an answer that gives no time): by
+// default after pull request 5 merged.
+const openPull = (pr: number, body = '', opened: number | null = T0 - 1000): Record<string, string> => ({
+  [`gh api repos/o/r/pulls/${pr}`]: JSON.stringify({ state: 'open', draft: false, merged: false, body, head: { sha: ADMIN_SHA }, base: { ref: 'main' }, ...(opened === null ? {} : { created_at: new Date(opened).toISOString() }) }),
 })
 const MERGE_SHA = 'c'.repeat(40)
 // What GitHub holds for pull request 5, merged earlier tonight: its deploy check, finished or still running.
 const earlierDeploy = (conclusion: string | null): Record<string, string> => ({
-  'gh api repos/o/r/pulls/5': JSON.stringify({ state: 'closed', merged: true, merge_commit_sha: MERGE_SHA, body: '' }),
+  'gh api repos/o/r/pulls/5': JSON.stringify({ state: 'closed', merged: true, merge_commit_sha: MERGE_SHA, merged_at: new Date(T0 - MIN / 2).toISOString(), body: '' }),
   [`gh api ${checkEndpoint('o/r', MERGE_SHA, DEPLOY_CHECK)}`]: JSON.stringify({ total_count: 1, check_runs: [{ id: 1, name: DEPLOY_CHECK, status: conclusion ? 'completed' : 'in_progress', conclusion }] }),
 })
 const FAILED_SAID =
-  'the deploy of PR #5, merged there earlier tonight, failed (its check Deploy app is failure on its merge commit cccccccccccc), so nothing more merges in o/r tonight except a pull request that reverts #5 or fixes it. A pull request that reverts #5 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#5", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #5". Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work.'
+  'the deploy of PR #5, merged there earlier tonight, failed (its check Deploy app is failure on its merge commit cccccccccccc), so nothing more merges in o/r tonight except a pull request that reverts #5 or fixes it. A pull request opened after #5 merged that reverts it or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#5", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #5". Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work.'
 const ON_ITS_WAY = (pr: number, earlier: number) =>
   new RegExp(`^Blocked overnight: this would merge PR #${pr} in o/r, and PR #${earlier} was let through there moments ago, at .+ ET on .+, and GitHub does not show it merged yet, so its deploy cannot be read\\. This refusal is not final: send the same command again in a few minutes\\.$`)
 
@@ -4962,6 +4964,30 @@ test('asleep, a failed overnight deploy refuses the next merge in that repositor
   expect(JSON.parse(w.files[deployFile(9, 'past', 5)] as string)).toMatchObject({ repo: 'o/r', pr: 9, session: 's1', past: 5, how: 'fix' })
 })
 
+test('asleep, the line on a pull request opened before the failed merge gets it nothing past that deploy, and the refusal says why (#4920)', withDeps, async ($, on) => {
+  const github = { ...adminGithub('success'), ...openPull(9, 'Fixes the overnight deploy of #5', T0 - 2 * MIN), ...earlierDeploy('failure') }
+  const { w, clock } = world(on, { files: { ...night(DEPLOY_NIGHT).files, ...earlierEntry(5) }, night: github })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(HELPER_MERGE(9)))).toMatch(
+    /^Blocked overnight: this would merge PR #9 in o\/r, and the deploy of PR #5, merged there earlier tonight, failed \(.+\), so nothing more merges in o\/r tonight except a pull request that reverts #5 or fixes it, and PR #9 does not get past it: its description says it fixes #5, but GitHub shows it was opened at .+ ET on .+ and #5 merged at .+ ET on .+, so it was not opened after the deploy it says it fixes\. A pull request opened after #5 merged /,
+  )
+  expect(deployFile(9) in w.files).toBe(false)
+  expect(deployFile(9, 'past', 5) in w.files).toBe(false)
+  expect(deployFile(9, 'held', 5) in w.files).toBe(true)
+})
+
+test('asleep, a named fix whose opening time GitHub does not give is refused as one to send again, and is not kept for the morning (#4920)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const github = { ...adminGithub('success'), ...openPull(9, 'Fixes the overnight deploy of #5', null), ...earlierDeploy('failure') }
+  const { w, clock } = world(on, { files: { ...night(DEPLOY_NIGHT).files, ...earlierEntry(5) }, night: github })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(HELPER_MERGE(9)))).toBe(
+    'Blocked overnight: this would merge PR #9 in o/r, and PR #9 says it fixes the deploy of PR #5, but when PR #9 was opened could not be read from GitHub (its answer gives no time it was opened at), so that it was opened after that deploy is not proven. This refusal is not final: send the same command again once GitHub shows that time.',
+  )
+  expect(s.writes.filter(x => x.key === 'wakeHeld' && (x.value as unknown[]).length > 0)).toEqual([])
+  expect(deployFiles(w).filter(f => f.includes('@9.'))).toEqual([])
+})
+
 test('asleep, a merge held after a failed overnight deploy and then let through as the fix of it is no longer kept for the morning, while one still held is (#4920)', withDeps, async ($, on) => {
   const s = stateWrites(on)
   const github = { ...adminGithub('success'), ...openPull(7), ...openPull(9), ...earlierDeploy('failure') }
@@ -4984,7 +5010,7 @@ test('asleep, a deploy still unconfirmed refuses the next merge in words that sa
   const { w, clock } = world(on, { files: { ...night(DEPLOY_NIGHT).files, ...earlierEntry(5) }, night: github })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe(
-    'Blocked overnight: this would merge PR #7 in o/r, and the deploy of PR #5, merged there earlier tonight, is still unconfirmed (its check Deploy app is in_progress on its merge commit cccccccccccc). This refusal is not final: send the same command again once that deploy has finished. A pull request that reverts #5 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#5", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #5".',
+    'Blocked overnight: this would merge PR #7 in o/r, and the deploy of PR #5, merged there earlier tonight, is still unconfirmed (its check Deploy app is in_progress on its merge commit cccccccccccc). This refusal is not final: send the same command again once that deploy has finished. A pull request opened after #5 merged that reverts it or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#5", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #5".',
   )
   expect(deployFiles(w)).toEqual([deployFile(5)])
   Object.assign(github, earlierDeploy('success'))

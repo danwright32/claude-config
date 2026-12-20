@@ -42,8 +42,9 @@ import { etWhen } from './sleep.ts'
 // change (no run of the name, a canceled one) refuses for the night once enough time has passed
 // since the merge. One failed refuses it for the rest of the night. Past a failed or an unconfirmed
 // deploy goes only a pull request that reverts it or names it as the failure it fixes, on a line of
-// its own in its body that a reader of the description sees, so a failed deploy can always be
-// repaired. A record that cannot be read or written refuses, and never reads as an empty night.
+// its own in its body that a reader of the description sees, and that GitHub shows was opened after
+// that merge, so a failed deploy can always be repaired by a pull request made to repair it. A
+// record that cannot be read or written refuses, and never reads as an empty night.
 //
 // Pure: the folder is reached through `DeployStore` and GitHub through `GhJson`, which register.ts
 // and hooks/lib/sleep-deploys.mjs each hand in, and the time is the asker's `now`.
@@ -409,7 +410,7 @@ const LEAVE = 'Leave the green PR open and write a note for the morning report s
 const STAYS = 'write a note for the morning report saying what is waiting and why, and carry on with other work.'
 const SOON = 'This refusal is not final: send the same command again in a few minutes.'
 const pastSaid = (repo: string, pr: number) =>
-  `A pull request that reverts #${pr} or fixes it says so in its body, on a line of its own, and may merge now: "${revertLine(repo, pr)}", as GitHub's Revert button writes it, or "${fixLine(pr)}".`
+  `A pull request opened after #${pr} merged that reverts it or fixes it says so in its body, on a line of its own, and may merge now: "${revertLine(repo, pr)}", as GitHub's Revert button writes it, or "${fixLine(pr)}".`
 
 // The last time a merge in the record was let through: its entry's, or a later ask's.
 const lastThrough = (night: Night, e: { repo: string; pr: number; at: number }): number =>
@@ -495,11 +496,39 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
       return ` That this merge was held could not be written for the morning report (${said(err)}).`
     }
   }
+  // Whether this pull request gets past the deploy of pull request `b`: by its line, and by GitHub
+  // showing it opened after `b` merged. The line is the session's to write, where neither time is,
+  // so a pull request already open when that merge landed is no revert or fix of its deploy.
+  const opened = typeof own.created_at === 'string' ? Date.parse(own.created_at) : Number.NaN
+  const proofOf = async (b: number): Promise<{ how: Past['how'] } | { not: string } | { stop: Stop }> => {
+    const how = getsPast(body, repo, b)
+    if (!how) return { not: '' }
+    const does = how === 'revert' ? 'reverts' : 'fixes'
+    const unproven = (when: string, why: string): { stop: Stop } => ({
+      stop: {
+        allow: false,
+        cause: 'unread',
+        again: true,
+        blocker: b,
+        why: `PR #${pr} says it ${does} the deploy of PR #${b}, but when ${when} could not be read from GitHub (${why}), so that it was opened after that deploy is not proven`,
+        next: 'This refusal is not final: send the same command again once GitHub shows that time.',
+      },
+    })
+    if (!Number.isFinite(opened)) return unproven(`PR #${pr} was opened`, 'its answer gives no time it was opened at')
+    const named = await api(prEndpoint(repo, b))
+    if ('why' in named) return unproven(`PR #${b} merged`, named.why)
+    const at = record(named.json)?.merged_at
+    const merged = typeof at === 'string' ? Date.parse(at) : Number.NaN
+    if (!Number.isFinite(merged)) return unproven(`PR #${b} merged`, 'its answer gives no time it merged at')
+    if (opened > merged) return { how }
+    return { not: `, and PR #${pr} does not get past it: its description says it ${does} #${b}, but GitHub shows it was opened at ${etWhen(opened)} and #${b} merged at ${etWhen(merged)}, so it was not opened after the deploy it says it ${does}` }
+  }
   const past: Past[] = []
   for (const b of failed) {
-    const how = getsPast(body, repo, b.pr)
-    if (how) {
-      past.push({ pr: b.pr, how })
+    const proof = await proofOf(b.pr)
+    if ('stop' in proof) return proof.stop
+    if ('how' in proof) {
+      past.push({ pr: b.pr, how: proof.how })
       continue
     }
     const unkept = await keepHeld(b.pr)
@@ -508,14 +537,15 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
       cause: 'failed',
       again: false,
       blocker: b.pr,
-      why: `the deploy of PR #${b.pr}, merged there earlier tonight, ${wentWrong(b)}, so nothing more merges in ${repo} tonight except a pull request that reverts #${b.pr} or fixes it`,
+      why: `the deploy of PR #${b.pr}, merged there earlier tonight, ${wentWrong(b)}, so nothing more merges in ${repo} tonight except a pull request that reverts #${b.pr} or fixes it${proof.not}`,
       next: `${pastSaid(repo, b.pr)} Any other pull request stays open: ${STAYS}${unwritten}${unkept}`,
     }
   }
   for (const b of unconfirmed) {
-    const how = getsPast(body, repo, b.pr)
-    if (how) {
-      past.push({ pr: b.pr, how })
+    const proof = await proofOf(b.pr)
+    if ('stop' in proof) return proof.stop
+    if ('how' in proof) {
+      past.push({ pr: b.pr, how: proof.how })
       continue
     }
     // Sending again helps only while the deploy can still finish.
@@ -526,7 +556,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
         cause: 'unconfirmed',
         again: false,
         blocker: b.pr,
-        why: `the deploy of PR #${b.pr} is still unconfirmed ${STALLED_MS / 3_600_000} hours or more after it merged there at ${etWhen(b.since)} (${b.why}), which waiting will not change`,
+        why: `the deploy of PR #${b.pr} is still unconfirmed ${STALLED_MS / 3_600_000} hours or more after it merged there at ${etWhen(b.since)} (${b.why}), which waiting will not change${proof.not}`,
         next: `This refusal is final for tonight: leave the green PR open and ${STAYS} ${pastSaid(repo, b.pr)}${unkept}`,
       }
     }
@@ -535,7 +565,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
       cause: 'unconfirmed',
       again: true,
       blocker: b.pr,
-      why: `the deploy of PR #${b.pr}, merged there earlier tonight, is still unconfirmed (${b.why})`,
+      why: `the deploy of PR #${b.pr}, merged there earlier tonight, is still unconfirmed (${b.why})${proof.not}`,
       next: `This refusal is not final: send the same command again once that deploy has finished. ${pastSaid(repo, b.pr)}`,
     }
   }

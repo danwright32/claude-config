@@ -31,6 +31,9 @@ import { readCommands } from './read.ts'
 const sha = (c: string) => c.repeat(40)
 const at12 = (c: string) => sha(c).slice(0, 12)
 const T = 1_791_360_000_000
+// When an earlier merge of these tests landed, and when a pull request asking was opened: after it.
+const LANDED = T - 330_000
+const OPENED = T - 60_000
 const NAME = 'Deploy app'
 const CHECKS = [NAME]
 const on = (c: string) => `its merge commit ${at12(c)}`
@@ -60,8 +63,11 @@ const mergedPr = (pr: number, c: string, deploy: unknown, repo = 'o/r', name = N
 })
 // The same answers with the time GitHub says the pull request merged at.
 const mergedAt = (answers: Answers, pr: number, at: number, repo = 'o/r'): Answers => ({ ...answers, [prEndpoint(repo, pr)]: { ...(answers[prEndpoint(repo, pr)] as Record<string, unknown>), merged_at: new Date(at).toISOString() } })
-// An open PR. GitHub names a merge commit for it too, its trial merge, which is no deploy.
-const openPr = (pr: number, body = '', repo = 'o/r'): Answers => ({ [prEndpoint(repo, pr)]: { state: 'open', merged: false, merge_commit_sha: sha('f'), body } })
+// An open PR, with the time GitHub says it was opened at (null for an answer that gives none).
+// GitHub names a merge commit for it too, its trial merge, which is no deploy.
+const openPr = (pr: number, body = '', repo = 'o/r', opened: number | string | null = OPENED): Answers => ({
+  [prEndpoint(repo, pr)]: { state: 'open', merged: false, merge_commit_sha: sha('f'), body, ...(opened === null ? {} : { created_at: typeof opened === 'number' ? new Date(opened).toISOString() : opened }) },
+})
 
 // The night's folder, in memory. `create` never replaces, as a hard link to a new name never does.
 // `beside`, where given, is written by another session the moment the first file is made here.
@@ -88,6 +94,8 @@ const folder = (files: Record<string, string> = {}, fails: { list?: string; read
   return { store, files, made }
 }
 const LONG_AGO = T - RECENT_MS - 60_000
+// The same answers for an earlier merge that landed just after it was let through.
+const landed = (answers: Answers, pr: number, repo = 'o/r'): Answers => mergedAt(answers, pr, LANDED, repo)
 // An entry let through long enough ago that only how its deploy ended can hold a merge.
 const entry = (pr: number, more: Record<string, unknown> = {}, repo = 'o/r') => ({ [fileOf(repo, pr, 'entry')]: JSON.stringify({ v: 1, repo, pr, at: LONG_AGO, session: 's1', checks: CHECKS, ...more }) })
 const failedMark = (pr: number, why: string, repo = 'o/r', more: Record<string, unknown> = {}) => ({ [fileOf(repo, pr, 'failed')]: JSON.stringify({ v: 1, repo, pr, at: T, why, ...more }) })
@@ -100,7 +108,7 @@ const CLEAN = { [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', 'success
 const BROKEN = { [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', 'failure')) }
 const skippedWhy = (c: string) => `its check Deploy app was skipped on ${on(c)}, in a run where the check Build failed`
 const cleanWhy = (c: string) => `its check Deploy app was skipped on ${on(c)} in a run where no check failed`
-const PAST_SAID = (pr: number) => `A pull request that reverts #${pr} or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#${pr}", as GitHub's Revert button writes it, or "Fixes the overnight deploy of #${pr}".`
+const PAST_SAID = (pr: number) => `A pull request opened after #${pr} merged that reverts it or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#${pr}", as GitHub's Revert button writes it, or "Fixes the overnight deploy of #${pr}".`
 const ask = (pr: number, repo = 'o/r') => ({ repo, pr, session: 's2', now: T, checks: CHECKS })
 const refused = (s: Stop) => {
   if (s.allow) throw new Error('let through')
@@ -507,7 +515,7 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
     const asked: string[] = []
     expect(refused(await judgeDeployStop(ask(13), f.store, apiOf({ ...mergedPr(10, 'a', PASSED), ...openPr(13) }, asked))).why).toBe(why)
     expect(asked).toEqual([prEndpoint('o/r', 13)])
-    expect(await judgeDeployStop(ask(14), f.store, apiOf(openPr(14, 'Reverts o/r#10')))).toEqual({ allow: true, recorded: true, past: [{ pr: 10, how: 'revert' }] })
+    expect(await judgeDeployStop(ask(14), f.store, apiOf({ ...landed(mergedPr(10, 'a', PASSED), 10), ...openPr(14, 'Reverts o/r#10') }))).toEqual({ allow: true, recorded: true, past: [{ pr: 10, how: 'revert' }] })
   })
 
   test('a live reading that cannot be kept still lets the merge through: it is only read again next time', async () => {
@@ -556,7 +564,7 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
     expect(s).toMatchObject({ cause: 'unconfirmed', again: true, blocker: 10 })
     expect(s.why).toBe(`the deploy of PR #10, merged there earlier tonight, is still unconfirmed (its check Deploy app is in_progress on ${on('a')})`)
     expect(s.next).toBe(
-      'This refusal is not final: send the same command again once that deploy has finished. A pull request that reverts #10 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#10", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #10".',
+      'This refusal is not final: send the same command again once that deploy has finished. A pull request opened after #10 merged that reverts it or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#10", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #10".',
     )
     // Nothing was let through, so nothing was written.
     expect(Object.keys(f.files)).toEqual([fileOf('o/r', 10, 'entry')])
@@ -570,7 +578,7 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
     expect(s).toMatchObject({ cause: 'failed', again: false, blocker: 10 })
     expect(s.why).toBe(`the deploy of PR #10, merged there earlier tonight, failed (its check Deploy app is failure on ${on('a')}), so nothing more merges in o/r tonight except a pull request that reverts #10 or fixes it`)
     expect(s.next).toBe(
-      'A pull request that reverts #10 or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#10", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #10". Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work.',
+      'A pull request opened after #10 merged that reverts it or fixes it says so in its body, on a line of its own, and may merge now: "Reverts o/r#10", as GitHub\'s Revert button writes it, or "Fixes the overnight deploy of #10". Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work.',
     )
     expect(fileOf('o/r', 12, 'entry') in f.files).toBe(false)
     expect(JSON.parse(f.files[fileOf('o/r', 10, 'failed')] as string)).toEqual({ v: 1, repo: 'o/r', pr: 10, at: T, why: `its check Deploy app is failure on ${on('a')}` })
@@ -617,7 +625,7 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
 
   test('a merge held after a failed deploy and then let through as a fix of it is no longer held', async () => {
     const f = folder(entry(10))
-    const failed = mergedPr(10, 'a', FAILED)
+    const failed = landed(mergedPr(10, 'a', FAILED), 10)
     refused(await judgeDeployStop(ask(12), f.store, apiOf({ ...failed, ...openPr(12) })))
     const row = `o/r: the deploy of PR #10, let through at ${etWhen(LONG_AGO)}, failed (its check Deploy app is failure on ${on('a')}).`
     expect((await nightReport(f.store, null))[0]?.text).toBe(`${row} Held after it: PR #12.`)
@@ -626,19 +634,26 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
     expect((await nightReport(f.store, null))[0]?.text).toBe(`${row} Let past it: PR #12 as a fix.`)
   })
 
-  test('a merge let through and then held at its last ask is still held, and is no longer once a later ask lets it through', async () => {
+  test('a merge let through and then held at its last ask is still held, and a line added to it then gets it no further: it was open before that deploy', async () => {
     const f = folder()
     const open = { ...openPr(12), ...openPr(13) }
     await judgeDeployStop(ask(12), f.store, apiOf(open))
     await judgeDeployStop({ ...ask(13), now: T + RECENT_MS }, f.store, apiOf(open))
     // PR 12 merged and its deploy failed before PR 13's run asked again.
-    const failed = { ...mergedPr(12, 'c', FAILED), ...openPr(13) }
+    const failed = { ...mergedAt(mergedPr(12, 'c', FAILED), 12, T + RECENT_MS + 30_000), ...openPr(13) }
     expect(refused(await judgeDeployStop({ ...ask(13), now: T + 2 * RECENT_MS }, f.store, apiOf(failed))).cause).toBe('failed')
     expect((await nightReport(f.store, null))[0]?.text).toContain(' Held after it: PR #13.')
-    expect(await judgeDeployStop({ ...ask(13), now: T + 3 * RECENT_MS }, f.store, apiOf({ ...failed, ...openPr(13, 'Reverts o/r#12') }))).toMatchObject({ allow: true })
+    const s = refused(await judgeDeployStop({ ...ask(13), now: T + 3 * RECENT_MS }, f.store, apiOf({ ...failed, ...openPr(13, 'Reverts o/r#12') })))
+    expect(s).toMatchObject({ cause: 'failed', again: false, blocker: 12 })
     const text = (await nightReport(f.store, null))[0]?.text
-    expect(text).not.toContain('Held after it')
-    expect(text).toContain(' Let past it: PR #13 as a revert.')
+    expect(text).toContain(' Held after it: PR #13.')
+    expect(text).not.toContain('Let past it')
+  })
+
+  test('a merge held behind a failed deploy that the record shows let through later is no longer held', async () => {
+    const held = { ...entry(10), ...failedMark(10, 'its check Deploy app is failure'), ...entry(13, { at: T }), ...heldMark(13, 10, { at: T + RECENT_MS }) }
+    expect((await nightReport(folder(held).store, null))[0]?.text).toContain(' Held after it: PR #13.')
+    expect((await nightReport(folder({ ...held, ...throughMark(13, T + 2 * RECENT_MS) }).store, null))[0]?.text).not.toContain('Held after it')
   })
 
   test('once a deploy has failed the stop holds for the rest of the night, whatever GitHub shows later', async () => {
@@ -662,7 +677,7 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
 
   test('past a failed deploy, a revert of that pull request or one naming it as the failure it fixes is let through, and the record says which deploy it named and how', async () => {
     const f = folder(entry(10))
-    const failed = mergedPr(10, 'a', FAILED)
+    const failed = landed(mergedPr(10, 'a', FAILED), 10)
     expect(await judgeDeployStop(ask(14), f.store, apiOf({ ...failed, ...openPr(14, 'Reverts o/r#10\r\n') }))).toEqual({ allow: true, recorded: true, past: [{ pr: 10, how: 'revert' }] })
     expect(JSON.parse(f.files[fileOf('o/r', 14, 'past', 10)] as string)).toEqual({ v: 1, repo: 'o/r', pr: 14, at: T, session: 's2', past: 10, how: 'revert' })
     // It is itself a merge whose deploy is then read like any other.
@@ -683,19 +698,96 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
       if (name === fileOf('o/r', 14, 'past', 10)) throw new Error('ENOSPC: no space left on device')
       return create(name, text)
     }
-    const s = refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...mergedPr(10, 'a', FAILED), ...openPr(14, 'Reverts o/r#10') })))
+    const s = refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...landed(mergedPr(10, 'a', FAILED), 10), ...openPr(14, 'Reverts o/r#10') })))
     expect(s).toMatchObject({ cause: 'record', again: false })
     expect(fileOf('o/r', 14, 'entry') in f.files).toBe(false)
   })
 
   test('past an unconfirmed deploy, a revert or a fix naming it is let through too', async () => {
     const f = folder(entry(10))
-    expect(await judgeDeployStop(ask(14), f.store, apiOf({ ...mergedPr(10, 'a', RUNNING), ...openPr(14, 'Fixes the overnight deploy of #10') }))).toEqual({ allow: true, recorded: true, past: [{ pr: 10, how: 'fix' }] })
+    expect(await judgeDeployStop(ask(14), f.store, apiOf({ ...landed(mergedPr(10, 'a', RUNNING), 10), ...openPr(14, 'Fixes the overnight deploy of #10') }))).toEqual({ allow: true, recorded: true, past: [{ pr: 10, how: 'fix' }] })
+  })
+
+  describe('a revert or a fix is proven by its line and by GitHub showing it opened after the merge it names', () => {
+    const FIX = 'Fixes the overnight deploy of #10'
+    const failed = landed(mergedPr(10, 'a', FAILED), 10)
+    const base = `the deploy of PR #10, merged there earlier tonight, failed (its check Deploy app is failure on ${on('a')}), so nothing more merges in o/r tonight except a pull request that reverts #10 or fixes it`
+    const notAfter = (how: string, opened: number, merged = LANDED) =>
+      `, and PR #14 does not get past it: its description says it ${how} #10, but GitHub shows it was opened at ${etWhen(opened)} and #10 merged at ${etWhen(merged)}, so it was not opened after the deploy it says it ${how}`
+
+    test('the line on a pull request opened after the failed merge lets it through, down to the instant after', async () => {
+      const f = folder(entry(10))
+      const asked: string[] = []
+      expect(await judgeDeployStop(ask(14), f.store, apiOf({ ...failed, ...openPr(14, FIX, 'o/r', LANDED + 1000) }, asked))).toEqual({ allow: true, recorded: true, past: [{ pr: 10, how: 'fix' }] })
+      // The time of the merge it names is asked of GitHub, after its deploy was read.
+      expect(asked.filter(a => a === prEndpoint('o/r', 10))).toHaveLength(2)
+    })
+
+    test('the line on a pull request opened before the failed merge is refused for the night, in words that say it was not opened after the deploy it says it fixes', async () => {
+      const f = folder(entry(10))
+      const s = refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...failed, ...openPr(14, FIX, 'o/r', LANDED - 3_600_000) })))
+      expect(s).toMatchObject({ cause: 'failed', again: false, blocker: 10 })
+      expect(s.why).toBe(`${base}${notAfter('fixes', LANDED - 3_600_000)}`)
+      expect(s.next).toBe(`${PAST_SAID(10)} Any other pull request stays open: write a note for the morning report saying what is waiting and why, and carry on with other work.`)
+      // Held for the morning like any other merge, and never written as one let past.
+      expect(fileOf('o/r', 14, 'held', 10) in f.files).toBe(true)
+      expect(fileOf('o/r', 14, 'past', 10) in f.files).toBe(false)
+      expect(fileOf('o/r', 14, 'entry') in f.files).toBe(false)
+      // A revert says the same of itself, and the instant of the merge is not after it.
+      const g = folder(entry(10))
+      expect(refused(await judgeDeployStop(ask(15), g.store, apiOf({ ...failed, ...openPr(15, 'Reverts o/r#10', 'o/r', LANDED) }))).why).toBe(`${base}${notAfter('reverts', LANDED).replace('PR #14', 'PR #15')}`)
+    })
+
+    test('a pull request opened after the failed merge that carries no line is refused', async () => {
+      const f = folder(entry(10))
+      const s = refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...failed, ...openPr(14, 'It mentions Fixes the overnight deploy of #10 in passing.', 'o/r', T - 1000) })))
+      expect(s).toMatchObject({ cause: 'failed', again: false, blocker: 10 })
+      expect(s.why).toBe(base)
+    })
+
+    test('a time written in the description proves nothing: only the one GitHub gives is read', async () => {
+      const f = folder(entry(10))
+      const body = `${FIX}\ncreated_at: ${new Date(T).toISOString()}\nOpened after #10 merged.`
+      expect(refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...failed, ...openPr(14, body, 'o/r', LANDED - 1000) }))).cause).toBe('failed')
+    })
+
+    test('when GitHub does not say when the pull request was opened it is refused as one to send again, and nothing is kept', async () => {
+      for (const opened of [null, 'soon', ''] as const) {
+        const f = folder(entry(10))
+        const s = refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...failed, ...openPr(14, FIX, 'o/r', opened) })))
+        expect(s).toMatchObject({ cause: 'unread', again: true, blocker: 10 })
+        expect(s.why).toBe("PR #14 says it fixes the deploy of PR #10, but when PR #14 was opened could not be read from GitHub (its answer gives no time it was opened at), so that it was opened after that deploy is not proven")
+        expect(s.next).toBe('This refusal is not final: send the same command again once GitHub shows that time.')
+        expect(Object.keys(f.files).filter(n => n.includes('@14.'))).toEqual([])
+      }
+    })
+
+    test('when GitHub does not say when the named merge landed it is refused as one to send again, and nothing is kept', async () => {
+      // The failure is on record, so GitHub is asked about the named merge only for its time.
+      const f = folder({ ...entry(10), ...failedMark(10, 'its check Deploy app is failure') })
+      const down = refused(await judgeDeployStop(ask(14), f.store, apiOf({ [prEndpoint('o/r', 10)]: { fails: 'HTTP 502: Bad Gateway' }, ...openPr(14, FIX) })))
+      expect(down).toMatchObject({ cause: 'unread', again: true, blocker: 10 })
+      expect(down.why).toBe('PR #14 says it fixes the deploy of PR #10, but when PR #10 merged could not be read from GitHub (HTTP 502: Bad Gateway), so that it was opened after that deploy is not proven')
+      expect(down.next).toBe('This refusal is not final: send the same command again once GitHub shows that time.')
+      const bare = refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...mergedPr(10, 'a', FAILED), ...openPr(14, 'Reverts o/r#10') })))
+      expect(bare).toMatchObject({ cause: 'unread', again: true, blocker: 10 })
+      expect(bare.why).toBe('PR #14 says it reverts the deploy of PR #10, but when PR #10 merged could not be read from GitHub (its answer gives no time it merged at), so that it was opened after that deploy is not proven')
+      expect(Object.keys(f.files).filter(n => n.includes('@14.'))).toEqual([])
+    })
+
+    test('past an unconfirmed deploy the same proof is asked: opened before its merge, the line gets nothing past it and the merge may still be sent again', async () => {
+      const f = folder(entry(10))
+      const running = landed(mergedPr(10, 'a', RUNNING), 10)
+      const s = refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...running, ...openPr(14, FIX, 'o/r', LANDED - 1000) })))
+      expect(s).toMatchObject({ cause: 'unconfirmed', again: true, blocker: 10 })
+      expect(s.why).toBe(`the deploy of PR #10, merged there earlier tonight, is still unconfirmed (its check Deploy app is in_progress on ${on('a')})${notAfter('fixes', LANDED - 1000)}`)
+      expect(Object.keys(f.files).filter(n => n.includes('@14.'))).toEqual([])
+    })
   })
 
   test('with two deploys in the way, a pull request gets past only by naming each, and the failed one is said first', async () => {
     const f = folder({ ...entry(10, { at: LONG_AGO - 30_000 }), ...entry(11) })
-    const github = { ...mergedPr(10, 'a', RUNNING), ...mergedPr(11, 'b', FAILED) }
+    const github = { ...landed(mergedPr(10, 'a', RUNNING), 10), ...landed(mergedPr(11, 'b', FAILED), 11) }
     expect(refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...github, ...openPr(14) }))).blocker).toBe(11)
     expect(refused(await judgeDeployStop(ask(14), f.store, apiOf({ ...github, ...openPr(14, 'Fixes the overnight deploy of #11') })))).toMatchObject({ cause: 'unconfirmed', blocker: 10, again: true })
     expect(await judgeDeployStop(ask(14), f.store, apiOf({ ...github, ...openPr(14, 'Reverts o/r#11\nFixes the overnight deploy of #10') }))).toEqual({
