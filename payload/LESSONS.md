@@ -9316,6 +9316,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L941. A limit that bounds a total across a burst must keep its count where every spender reads and writes it, because a counter that starts at zero inside each call gives every step, retry or concurrent request its own whole allowance, so the limit holds only when one caller acts alone.**
+  (slate#6486, 2026-12-20)
+  NO CHECK: whether a counter must be shared is intent that no static scan can read
+  SHORT: A limit on a total must count where every spender sees it: a counter started inside each call hands every step or concurrent request a whole allowance.
 - **L926. Rerunning a CI deploy run deploys that run's own commit, not the branch's newest, so a rerun after a later deploy succeeded rolls production back; to retry a deploy, dispatch a fresh run on the branch instead.**
   (claude-config#5210, 2026-12-15)
   NO CHECK: a hook can hold it but is not built yet, filed as claude-config#5210
