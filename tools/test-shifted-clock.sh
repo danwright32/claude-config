@@ -222,12 +222,12 @@ has "... and the real clock rerun runs with the suite's own limits, not the rais
 # run-all-tests.sh takes the settings that belong to its own run out of the environment before any
 # suite starts, so the rerun does too: a suite that starts the runner on a fixture tree would
 # otherwise refuse the part it inherits, on any clock, and be named as failing there too.
-printf '#!/usr/bin/env bash\ncase "${FAKETIME:-}" in ""|+0) ;; *) exit 1 ;; esac\nfor v in HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE HOOK_TESTS_UNMEASURED_FILE; do [ -z "${!v:-}" ] || { echo "FAIL: inherited $v"; exit 1; }; done\nexit 0\n' > "$R/b/test-parted.sh"
+printf '#!/usr/bin/env bash\ncase "${FAKETIME:-}" in ""|+0) ;; *) exit 1 ;; esac\nfor v in HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE HOOK_TESTS_UNMEASURED_FILE HOOK_TESTS_ROOT HOOK_TESTS_SLOT; do [ -z "${!v:-}" ] || { echo "FAIL: inherited $v"; exit 1; }; done\nexit 0\n' > "$R/b/test-parted.sh"
 git -C "$R" add -A
 PARTED="$WORK/parted.sh"
 printf '#!/usr/bin/env bash\necho "1 of 1 SUITES FAILED: test-parted.sh"\nexit 1\n' > "$PARTED"
 : > "$WORK/summary"
-run "${base[@]}" SHIFTED_CLOCK_RUNNER="$PARTED" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=18 HOOK_TESTS_DEALT="$WORK/deal.tsv" HOOK_TESTS_BEGUN_FILE="$WORK/begun" HOOK_TESTS_UNMEASURED_FILE="$WORK/unmeasured"
+run "${base[@]}" SHIFTED_CLOCK_RUNNER="$PARTED" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=18 HOOK_TESTS_DEALT="$WORK/deal.tsv" HOOK_TESTS_BEGUN_FILE="$WORK/begun" HOOK_TESTS_UNMEASURED_FILE="$WORK/unmeasured" HOOK_TESTS_ROOT="$R" HOOK_TESTS_SLOT=0
 has "a dealt part's suite that passes at the real clock without the part's settings is tied to the date" "test-parted.sh (b/test-parted.sh): fails with the clock a year ahead and passes at the real clock" "$(cat "$WORK/summary")"
 : > "$WORK/summary"
 out="$(env "${base[@]}" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=18 HOOK_TESTS_DEALT="$WORK/deal.tsv" bash "$TOOL" suites b/test-parted.sh 2>&1)"

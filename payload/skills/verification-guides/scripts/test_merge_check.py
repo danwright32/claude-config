@@ -271,6 +271,48 @@ class Judging(unittest.TestCase):
         self.f.receipt(RID, HEAD, egress={"verdict": "dirty", "why": "reached api.stripe.com"})
         self.assertEqual(kinds(self.f.judge()), ["egress-not-clean"])
 
+    # -- the method a run's egress was judged by (claude-config#5393) --
+
+    def judged(self, **egress):
+        self.f.receipt(RID, HEAD, egress=egress)
+        return self.f.judge()
+
+    def test_a_receipt_that_names_no_method_is_read_as_one_that_measured(self):
+        # A receipt from before a run recorded its method. Each verdict reads as it always did, in
+        # the words a receipt that says it measured gets.
+        self.assertEqual(kinds(self.judged(verdict="clean", why="nothing was reached")), [])
+        for verdict, kind in (("unmeasured", "egress-unmeasured"), ("not-clean", "egress-not-clean")):
+            old = self.judged(verdict=verdict, why="said")
+            named = self.judged(verdict=verdict, why="said", method="measure")
+            self.assertEqual((kinds(old), kinds(named)), ([kind], [kind]))
+            self.assertEqual([p["message"] for p in old["problems"]], [p["message"] for p in named["problems"]])
+        self.assertIn("where the egress monitor can measure the whole run",
+                      self.judged(verdict="unmeasured", why="said")["text"])
+
+    def test_a_clean_receipt_of_either_method_passes(self):
+        for method in ("measure", "refuse"):
+            out = self.judged(verdict="clean", why="said", method=method)
+            self.assertEqual((kinds(out), out["passed"]), ([], True), method)
+
+    def test_an_unmeasured_receipt_of_the_method_that_refuses_is_refused_in_that_methods_words(self):
+        out = self.judged(verdict="unmeasured", why="the canary was let through", method="refuse")
+        self.assertEqual((kinds(out), out["decision"]), (["egress-unmeasured"], "refuse"))
+        said = [p["message"] for p in out["problems"]][0]
+        self.assertIn("the canary was let through", said)
+        self.assertIn("refuse", said)
+        self.assertNotIn("can measure the whole run", said)
+
+    def test_a_receipt_of_the_method_that_refuses_with_any_other_verdict_is_not_clean(self):
+        self.assertEqual(kinds(self.judged(verdict="not-clean", why="said", method="refuse")), ["egress-not-clean"])
+
+    def test_a_receipt_naming_a_method_that_is_no_method_reads_unmeasured_whatever_its_verdict(self):
+        for unknown in ("block", "Refuse", "", None, 7, ["refuse"]):
+            for verdict in ("clean", "unmeasured", "not-clean"):
+                out = self.judged(verdict=verdict, why="said", method=unknown)
+                self.assertEqual((kinds(out), out["decision"]), (["egress-unmeasured"], "refuse"), (unknown, verdict))
+                self.assertIn("egress method", out["text"])
+                self.assertIn(json.dumps(unknown), out["text"])
+
     def test_no_stamp_command_is_its_own_message(self):
         self.f.receipt(RID, HEAD, build_stamp=None, build_stamp_source="none")
         out = self.f.judge()

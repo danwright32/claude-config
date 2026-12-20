@@ -742,6 +742,22 @@ class SetupStep(unittest.TestCase):
         self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
         self.assertIn("disk full", out["why"])
 
+    def test_a_setup_whose_end_alone_could_not_be_written_never_reads_clean_beside_a_whole_listing(self):
+        # Setup reached only its own host and the listing was taken, held nothing and was written:
+        # the line for setup's end is all that is missing.
+        m = self.m
+        written = m._event
+
+        def event(obj):
+            if obj["event"] == "setup-ended":
+                raise OSError("disk full")
+            return written(obj)
+        m._event = event
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
+        self.assertEqual(out["setup"]["open_connections"]["state"], "taken", out)
+        self.assertIn("its end could not be written to egress.jsonl: OSError: disk full", out["why"])
+
     def test_the_app_reaching_the_host_setup_may_reach_is_not_clean_beside_a_setup_that_reached_it(self):
         out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0), report(400, 443, self.m.tag, at=1020.0)],
                           {300: [REGISTRY], 400: [REGISTRY]}).judge()
@@ -2586,7 +2602,7 @@ class TheRunsOwnFolder(unittest.TestCase):
         self.assertIsNone(egress.drive_wrap(RID), "it said so before it was live")
         self.assertIsNone(self.start())
         self.assertEqual(egress.drive_wrap(RID),
-                         {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger})
+                         {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger, "beats": True})
 
     def test_a_monitor_that_could_not_start_says_nothing_for_its_drive_calls(self):
         with mock.patch.object(egress.sys, "platform", "linux"):
@@ -2667,7 +2683,7 @@ class TheRunsOwnFolder(unittest.TestCase):
         self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
         self.addCleanup(self.m.stop_stream)
         self.assertIsNone(self.start())
-        self.assertEqual(egress.drive_wrap(RID), {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger})
+        self.assertEqual(egress.drive_wrap(RID), dict(sandbox=[self.m.sandbox, "-f", self.m.drive_profile], ledger=self.m.ledger, beats=True))
 
     def test_the_beat_program_is_removed_from_the_runs_own_folder(self):
         os.makedirs(self.folder)
@@ -2977,6 +2993,65 @@ class Ipv6Routes(unittest.TestCase):
             self.assertNotEqual(route["interface"], "lo0", route)
 
 
+class Ipv6GatewayRoute(unittest.TestCase):
+    """Which routes beyond a Mac's network the kernel's connection log was measured through, and on
+    which macOS version (claude-config#5445)."""
+
+    def route(self, line=None):
+        (found,) = egress.ipv6_routes_beyond(ROUTES_HOME + (ROUTE_BY_A_ROUTER if line is None else line))
+        return found
+
+    def test_the_lines_macos_27_2_wrote_for_a_tcp_and_a_udp_connect_through_the_gateway_route_read_as_ipv6_connects_on_en0(self):
+        for protocol, line, port in (("tcp", GATEWAY_TCP6_LINE, 15204), ("udp", GATEWAY_UDP6_LINE, 15203)):
+            got = egress.kernel_line(line)
+            self.assertEqual((got["line"], got["protocol"], got["family"], got["port"], got["interface"], got["error"],
+                              got["process"], got["pid"]),
+                             ("connect", protocol, 6, port, "en0", 0, "Python", 65496))
+
+    def test_on_macos_27_2_where_6_of_6_readings_had_both_lines_the_route_they_left_by_is_measured(self):
+        self.assertEqual(self.route(), {"destination": "fd00:9abc:def0:1::/64", "gateway": "fe80::f6aa:bbff:fecc:dd52%en0",
+                                        "flags": "UGc", "interface": "en0"})
+        self.assertTrue(egress.ipv6_route_measured(self.route(), MACOS_MEASURED_THROUGH_A_GATEWAY))
+
+    def test_on_every_other_macos_version_the_same_route_is_unmeasured(self):
+        for macos in (MACOS_NOT_MEASURED_THROUGH_A_GATEWAY, "27.1", "27.2.1", "27.20", "27", "7.2", "28.0"):
+            self.assertFalse(egress.ipv6_route_measured(self.route(), macos), macos)
+
+    def test_where_the_macos_version_could_not_be_read_the_route_is_unmeasured(self):
+        for macos in (None, "", 27.2, ["27.2"]):
+            self.assertFalse(egress.ipv6_route_measured(self.route(), macos), repr(macos))
+
+    def test_a_route_of_any_other_kind_is_unmeasured_on_macos_27_2(self):
+        # None of these is a line captured from a Mac: each is the measured route with one thing
+        # changed, or a route the tests above already hold.
+        for line in ("default                                 fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "default                                 fe80::%utun0                            UGcg                utun0\n",
+                     "::/0                                    fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en5           UGc                   en5\n",
+                     "fd00:9abc:def0:1::/64                   fe80::%utun4                            UGc                 utun4\n",
+                     "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGSc                  en0\n",
+                     "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGHc                  en0\n",
+                     "fd00:9abc:def0:1::1                     fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A private prefix of another length, and one address written as a prefix.
+                     "fd00:9abc:def0::/48                     fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "fd00:9abc:def0:1::/65                   fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "fd00::1/128                             fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A prefix of public addresses, of the measured length and of others.
+                     "2001:db8:77:1::/64                      fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "2606:4700::/32                          fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "2000::/3                                fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A default route written as its two halves.
+                     "::/1                                    fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "8000::/1                                fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # The measured prefix through a gateway that is not a link local address.
+                     "fd00:9abc:def0:1::/64                   2001:db8::1                             UGc                   en0\n",
+                     "fd00:9abc:def0:1::/64                   fd00:1234:5678:1::1                     UGc                   en0\n",
+                     "fd00:9abc:def0:1::/64                   link#15                                 UGc                   en0\n",
+                     "2001:db8:77::/48                        link#15                                 US                    en0\n"):
+            with self.subTest(route=" ".join(line.split())):
+                self.assertFalse(egress.ipv6_route_measured(self.route(line), MACOS_MEASURED_THROUGH_A_GATEWAY))
+
+
 class FakeTable:
     """A process table written by hand: pid -> (parent, group, name), and the pids under no sandbox.
     The run's own processes are always under one; launchd never is. `starts` says when a process
@@ -3035,6 +3110,21 @@ ff02::%en0/32                           link#15                                 
 # through a router on en0. A connect to 2001:db8::1 has no route there, so asking about that one
 # address read this Mac as having no IPv6 beyond its own network.
 ROUTE_BY_A_ROUTER = "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n"
+# What the kernel's connection log held on that Mac, macOS 27.2 (build 26B8125), of a TCP connect
+# and a UDP connect to an unused address in that prefix, which no other route there covers
+# (claude-config#5445). These are the lines of the first of six readings, as the stream gave them.
+# All six had both lines, and none had a line for a TCP connect to an address with no route, made
+# beside them. Only these two lines are as they were read: the route above is that Mac's with its
+# addresses changed, and the log itself writes no address.
+GATEWAY_TCP6_LINE = ("tcp connect outgoing: [<IPv6-redacted>:61081<-><IPv6-redacted>:15204] interface: en0 (skipped: 23796)\n"
+                     "so_gencnt: 707253608 t_state: SYN_SENT process: Python:65496 SYN in/out: 0/1 bytes in/out: 0/0"
+                     " pkts in/out: 0/0 rtt: 0.0 ms rttvar: 250.0 ms base_rtt: 0 ms error: 0 so_error: 0 svc/tc: 0"
+                     " flow: 0xb0c7f08a")
+GATEWAY_UDP6_LINE = ("udp connect: [<IPv6-redacted>:65189<-><IPv6-redacted>:15203] interface: en0 (skipped: 30439)\n"
+                     "so_gencnt: 707253607 so_state: 0x0002 process: Python:65496 bytes in/out: 0/0 pkts in/out: 0/0"
+                     " error: 0 so_error: 0 svc/tc: 0 flow: 0x8b686cc2")
+MACOS_MEASURED_THROUGH_A_GATEWAY = "27.2"
+MACOS_NOT_MEASURED_THROUGH_A_GATEWAY = "26.6.2"  # the other Mac's, which has no such reading
 ME = 100  # the supervisor in these tables
 SERVE = 200
 BEATS = 4242  # the beat program
@@ -3058,6 +3148,7 @@ class KernelFixture(unittest.TestCase):
         self.now = [1000.0]
         self.settings = dict(MEASURED_SETTINGS)
         self.routes6, self.routes_read = ROUTES_HOME, 0
+        self.reading = dict(MEASURED_READING)
         self.names = {}
         self.exact = {}
         self.begin_reader()
@@ -3069,7 +3160,7 @@ class KernelFixture(unittest.TestCase):
         self.table.procs = dict(BASE)
         self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
                                                routes6=self.routes, clock=lambda: self.now[0], me=ME,
-                                               reading=lambda: dict(MEASURED_READING))
+                                               reading=lambda: dict(self.reading))
         self.k.begin()
         self.k.attached = True
         self.spawn(BEATS, ME, name="egress-beat")
@@ -3761,15 +3852,22 @@ class KernelRule(KernelFixture):
         out = self.judged(self.withheld() + [kernel_connect(260, 443, protocol="tcp")])
         self.unmeasured(out, "node (pid 260) port 443")
 
+    def on_macos(self, version):
+        """The same run on a Mac of another macOS version, with a reading of its own."""
+        self.reading["macos"] = version
+        self.begin_reader()
+
     def test_a_route_for_ipv6_off_this_network_is_unmeasured(self):
-        # The kernel's log was never measured for IPv6 through a gateway. This route was there at
-        # the end of the run, for one network's prefix and not for every address.
+        # On a macOS version whose log was never measured for IPv6 through a gateway. This route
+        # was there at the end of the run, for one network's prefix and not for every address.
+        self.on_macos(MACOS_NOT_MEASURED_THROUGH_A_GATEWAY)
         self.read(self.withheld())
         self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
         self.k.close()
         self.unmeasured(self.m.judge(), "IPv6", "fd00:9abc:def0:1::/64 through fe80::f6aa:bbff:fecc:dd52%en0 on en0")
 
     def test_a_route_for_ipv6_that_was_there_only_between_two_test_connections_is_unmeasured(self):
+        self.on_macos(MACOS_NOT_MEASURED_THROUGH_A_GATEWAY)
         self.read(self.withheld())
         self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
         self.k.round()
@@ -3778,8 +3876,54 @@ class KernelRule(KernelFixture):
         self.k.close()
         self.unmeasured(self.m.judge(), "IPv6", "fd00:9abc:def0:1::/64")
 
+    def test_on_macos_27_2_the_gateway_route_its_log_was_measured_through_lets_the_log_stand_in(self):
+        # The route was there at the end of the run.
+        self.assertEqual(self.reading["macos"], MACOS_MEASURED_THROUGH_A_GATEWAY)
+        self.read(self.withheld())
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertTrue(out["kernel"]["stood_in"])
+        self.assertIsNone(out["kernel"]["why"])
+
+    def test_on_macos_27_2_that_route_there_only_between_two_test_connections_lets_the_log_stand_in(self):
+        self.read(self.withheld())
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.k.round()
+        self.routes6 = ROUTES_HOME
+        self.k.round()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertTrue(out["kernel"]["stood_in"])
+
+    def test_where_the_macos_version_could_not_be_read_that_route_is_unmeasured(self):
+        self.on_macos(None)
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.unmeasured(self.judged(self.withheld()), "IPv6", "fd00:9abc:def0:1::/64")
+
+    def test_where_the_reading_came_back_as_no_record_that_route_is_unmeasured_and_the_look_does_not_raise(self):
+        for nothing in (None, ["a list"], MACOS_MEASURED_THROUGH_A_GATEWAY, {"gap": None}):
+            k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
+                                              routes6=lambda: ROUTES_HOME + ROUTE_BY_A_ROUTER,
+                                              clock=lambda: self.now[0], me=ME, reading=lambda: nothing)
+            k.begin()
+            self.assertIn("fd00:9abc:def0:1::/64 through", k.routed or "", repr(nothing))
+
+    def test_on_macos_27_2_a_default_route_through_a_gateway_beside_the_measured_one_is_unmeasured(self):
+        # Not a line captured from a Mac: the measured route's gateway, for every address.
+        self.read(self.withheld())
+        self.routes6 = (ROUTES_HOME + ROUTE_BY_A_ROUTER +
+                        "default                                 fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n")
+        self.k.close()
+        out = self.m.judge()
+        self.unmeasured(out, "IPv6", "default through fe80::f6aa:bbff:fecc:dd52%en0 on en0")
+        self.assertNotIn("fd00:9abc:def0:1::/64", out["why"])
+
     def test_a_route_for_ipv6_there_from_the_start_stops_the_log_standing_in_and_its_findings_stand(self):
         # The reader still reads: what the log shows of the run is judged on every Mac.
+        self.reading["macos"] = MACOS_NOT_MEASURED_THROUGH_A_GATEWAY
         self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
         self.begin_reader()
         self.assertIsNotNone(self.k.procs, "the reader did not begin")
@@ -4150,7 +4294,7 @@ class KernelSetup(KernelFixture):
         out = self.m.judge()
         self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
 
-    def test_a_log_that_was_not_whole_takes_no_excuse_from_setup_where_nothing_was_left_open(self):
+    def test_a_log_that_was_not_whole_leaves_setup_its_excuse_where_nothing_was_left_open(self):
         # Every test connection is reported, so nothing asks the log to stand in, and the kernel
         # skipped a line. What decides setup's excuse is the listing of open connections alone.
         self.names[(181, 443)] = [REGISTRY]

@@ -26,10 +26,17 @@ run-name: ${{ format('{0}', inputs.ahead) == 'true' && format('ahead {0}', githu
 # The `ahead` input marks a run the merge line starts on a merge-line/ branch to test a tree before
 # its pull request reaches it (claude-config#4771). The run's name above and the record its fan in
 # leaves both say so, which is how such a run is told from any other run by hand.
+#
+# A DRAFT PULL REQUEST RUNS NOTHING (claude-config#5018): every job below is skipped on one, and
+# the run that tests it starts when it is marked ready, which is why ready_for_review is listed
+# beside the three a pull request's run starts on when no types are named. A job GitHub skips
+# reports as passing under its own name, so what main's rule requires is not a job's check: it is
+# the commit status the fan in's last step posts, and a head whose suites never ran carries none.
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       ahead:
@@ -85,6 +92,11 @@ jobs:
   # some hours, suites ran past their limits and the minutes ran out (#3582).
   # hooks/repo-visibility-notice.sh says so at session start.
   deal:
+    # Skipped on a draft, as every job of this file is: the merge gates read a workflow that
+    # skipped only some of its jobs as one that ran (mt_skipped_said in hooks/lib/merge-read.sh),
+    # so a job left running on a draft would make an untested head read as tested.
+    # tests/test-ci-workflow.sh holds each job to the condition.
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-26.04
     # Every job here exceeds the suite's own thirty minute ceiling, which test-claude-sync.sh holds
     # for every job in the file (#210). The deal itself takes seconds.
@@ -442,6 +454,7 @@ jobs:
 
   parts:
     needs: deal
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: suites part ${{ matrix.part }}
     strategy:
       # Every part runs to the end however another does, so one red part still reports the rest.
@@ -991,21 +1004,29 @@ jobs:
           bash tests/audit-changed-sections.sh "$base"
 
   # THE FAN IN, and the name every merge waits on (claude-config#2463, L305). block-red-merge.sh and
-  # merge-when-ready.sh read every check in the rollup rather than one by name, and main has no
-  # branch protection naming a check, but `suite` is the name the history and every reader knows,
-  # so it stays the one verdict: green only when the deal and every part were green. `always()`
-  # makes it run when a part failed, so a red part is a red `suite` rather than a skipped one,
-  # which a reader of the rollup could take for nothing to report.
+  # merge-when-ready.sh read every check in the rollup rather than one by name, but `suite` is the
+  # name the history and every reader knows, so it stays the one verdict: green only when the deal
+  # and every part were green. `always()` makes it run when a part failed, so a red part is a red
+  # `suite` rather than a skipped one, which a reader of the rollup could take for nothing to
+  # report. On a draft it is skipped with the jobs it waits on, where it would otherwise be red on
+  # every one.
+  #
+  # Its last step posts the commit status main's rule requires (tools/main-requires-ci.sh), so a
+  # green `suite` and a passing status are one fact, and a skipped `suite` has no status at all.
   suite:
     needs: [deal, parts]
-    if: ${{ always() }}
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 35
     # Read only access to the Actions API, for this run's own jobs and how long each waited for a
-    # runner (claude-config#4355), the workflow's contents: read token being unable to.
+    # runner (claude-config#4355), the workflow's contents: read token being unable to. And leave
+    # to write a commit status, for the last step alone: the one write this file grants. A pull
+    # request from a fork gets a read only token whatever is asked for here, so its head can never
+    # carry the status.
     permissions:
       contents: read
       actions: read
+      statuses: write
     steps:
       # First, as in the parts job, where the runner reads it (claude-config#1901).
       - name: Record when the job started
@@ -1225,9 +1246,9 @@ jobs:
           path: ~/.cache/claude-config-untested
           key: claude-config-untested-main-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # LAST, so only a full run whose every step passed records its tree for a later run to stand on
-      # (claude-config#2690), and never a run that itself reused, so a reuse always points at a run
-      # that ran the suites. The record holds the commit this run tested (for a pull request, the
+      # AFTER EVERY STEP BUT THE STATUS POST, so only a full run whose every other step passed
+      # records its tree for a later run to stand on (claude-config#2690), and never a run that
+      # itself reused, so a reuse always points at a run that ran the suites. The record holds the commit this run tested (for a pull request, the
       # merge commit GitHub made), which the helper reads back from GitHub by its sha before trusting
       # it. The name is the tree, the one key a later run can look up. Kept a week: the merge line
       # it serves is hours long, and a missing record only means a full run.
@@ -1268,3 +1289,75 @@ jobs:
           path: ${{ runner.temp }}/green-tree/tested.txt
           retention-days: 7
           if-no-files-found: error
+
+      # WHAT MAIN'S RULE REQUIRES (claude-config#5018). GitHub reports a job its own condition
+      # skipped as passing, so a rule requiring the `suite` check is satisfied by a draft's skipped
+      # one. The rule requires this commit status instead, which only this step posts, on the head:
+      # for a pull request the branch's own newest commit, never the merge commit GitHub made for
+      # the run. It runs on a reuse too, where the pass is the earlier run's and says so.
+      #
+      # LAST, and red when GitHub refuses the post, so the status passes exactly when `suite` is
+      # green. A pass takes all three readings: this job's own steps, the deal and the parts. A
+      # failure is posted too, because GitHub reads the newest status of a name and an earlier pass
+      # on the same head would otherwise stand. A run whose deal was skipped measured nothing and
+      # posts nothing. The tree's record above is uploaded before this, and a run this step turned
+      # red is never stood on: tools/ci-reuse-green-tree.sh takes only a run that ended in success.
+      #
+      # A RESULT OF cancelled POSTS A FAILURE. GitHub gives that one word to a job it stopped at
+      # its own timeout-minutes and to a job of a canceled run, and this job's steps run after
+      # both: `always()` starts the job in a canceled run, and `cancelled()` is false inside a job
+      # that started after the cancel. So the two cannot be told apart here, and the side that
+      # holds a merge is taken: a part that ran out of time must not leave an earlier pass standing.
+      # A canceled run's failure lands on the head that run was for, which a new push has already
+      # replaced; on a head that is still the newest it holds the merge until a run finishes, as
+      # the red `suite` of that run already did.
+      #
+      # A superseded run of this workflow is canceled, and this is the one write that survives that
+      # decision: it is a single request, so a cancel lands before it or after it and never part
+      # way, and a head left with no status is held by the rule. The step's own condition keeps it
+      # from starting once this job itself is being canceled.
+      - name: Say on the head whether every suite part passed
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CONTEXT: tested
+          JOB: ${{ job.status }}
+          DEAL: ${{ needs.deal.result }}
+          PARTS: ${{ needs.parts.result }}
+          REUSED_RUN: ${{ needs.deal.outputs.reused-run }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$JOB:$DEAL:$PARTS" in
+            success:success:success) state=success ;;
+            *:skipped:*) state="" ;;
+            *) state=failure ;;
+          esac
+          if [ -z "$state" ]; then
+            echo "No status is posted: this run dealt no suites (the fan in ${JOB:-unknown}, the deal ${DEAL:-unknown}, the parts ${PARTS:-unknown}), so it says nothing about $SHA."
+            if [ "$JOB" = success ]; then
+              echo "::error title=The fan in read as passing with no suites behind it::The deal ended as ${DEAL:-unknown} and the parts as ${PARTS:-unknown}, so no status was posted, and a green fan in without one would read as tested."
+              exit 1
+            fi
+            exit 0
+          fi
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=The status main requires was not posted::The head read as '$SHA', which is not a whole commit id, so there is no commit to post on."
+            exit 1
+          fi
+          if [ "$state" = success ]; then
+            said="Every suite part passed in this run."
+            [ -z "$REUSED_RUN" ] || said="This tree already passed in run $REUSED_RUN, so no suite ran again."
+          else
+            said="Not every suite part passed: the deal ${DEAL:-unknown}, the parts ${PARTS:-unknown}, the fan in ${JOB:-unknown}."
+          fi
+          if ! err="$(gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$state" -f context="$CONTEXT" -f description="$said" -f target_url="$RUN_URL" 2>&1 > /dev/null)"; then
+            echo "::error title=The status main requires was not posted::GitHub refused the $state status named $CONTEXT on $SHA: ${err:0:300} Main's rule holds a head with no passing one. A pull request from a fork gets a read only token, so its branch has to be pushed to this repository."
+            exit 1
+          fi
+          echo "Posted the status $CONTEXT as $state on $SHA: $said"
+          if [ "$state" != success ] && [ "$JOB" != failure ]; then
+            echo "::error title=The fan in read as passing beside a job that did not::The fan in's own steps ended as ${JOB:-unknown}, the deal as ${DEAL:-unknown} and the parts as ${PARTS:-unknown}. A failing status was posted, and this step fails so the fan in is red with it."
+            exit 1
+          fi

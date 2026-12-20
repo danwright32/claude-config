@@ -35,7 +35,7 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `commands.stamp` | Optional. Prints the commit the SERVED build reports (a `/__build` route, a footer). Recorded as the receipt's `build_stamp`; the merge check wants it to equal the head SHA. |
 | `commands.native_shot` | Required when any screen is native, else absent. Runs the offscreen test that photographs one native screen, from the checkout root, with the shot named in `VERIFICATION_SHOT_*` (below). |
 | `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end), `setup_s` 600 (how long `commands.setup` may run before it is ended and the run with it). |
-| `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...]}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. |
+| `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...], "method": "measure"}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. `method` is how the run's egress is judged: `measure`, which is what a project that names none gets, or `refuse` (The egress method, below). Any other value is refused (`areas-bad-egress-method`), and so is `refuse` with a host on either list that is not this machine (`areas-refuse-outside-host`, naming the host). |
 | `areas` | A list of `{"name", "guide", "owns", "screens"}`: a lower case hyphenated name, the guide's repository path, the glob patterns of the files the area owns, and optionally the screens its pull requests are pictured at (below). |
 | `exempt` | A list of `{"glob", "why"}`: files no area verifies, each with its reason. |
 | `seeds` | Optional `{<name>: {"synthetic": true or false, "why": <one line>}}`: the data each screen is shot with. `synthetic` true declares it made up, the only data a PUBLIC repository may show pictures of. |
@@ -195,6 +195,49 @@ repeated reports, so `reports` is a lower bound. `egress.jsonl` beside the recei
 own log of every report and every refusal as it arrived, and of every canary and test connection
 as it was made.
 
+**The egress method.** `egress.method` in `areas.json` says how a run's egress is judged, and
+every receipt names the method it ran under, in `egress.method`. `measure` is everything above,
+and it is what a project that names no method gets. `refuse` is for a Mac whose log withholds
+sandbox reports, where a run that measures reads `unmeasured` nearly every time (#5393). Under
+`refuse` serve, setup and every drive call run under one profile that refuses every connection to
+an address that is not this machine's, and nothing is measured:
+
+- `clean` means the block was proved on before anything of the project was run and again at the
+  end of the run. The proof is a canary under the run's own profile file: each of its connects off
+  this machine (UDP and TCP, to an IPv4 and an IPv6 address reserved for documentation) was
+  refused by the sandbox, and its connect to this machine went through. `egress.proof` holds each
+  run of the canary.
+- `clean` does not mean the app tried nothing. A refused connection reads `clean`, because it was
+  stopped before it left this Mac. The receipt says `method: refuse`, so a reader of a `clean`
+  knows which of the two meanings it has.
+- The verdict is `clean` or `unmeasured`, never `not-clean`. `unmeasured` gives the reason: the
+  profile could not be written or applied, the canary could not run, one of its connects off this
+  machine was let through or failed for another reason, its connect to this machine failed, setup
+  did not run to its end, or the log showed a connection let through under the run's profile.
+- `egress.refused` lists the refused attempts this Mac's log carried, which is how a project finds
+  the host its app needs. The list decides nothing and is never whole: `egress.refusals.state`
+  says `as-logged` or `unmeasured`, and neither says that nothing was tried.
+- `refuse` cannot list outside hosts. A sandbox profile can name this machine or every host, and
+  no single host, so no host can be let through. A file that says `refuse` with a host on
+  `egress.allow` or `egress.setup_allow` that is not this machine is refused when it is read
+  (`areas-refuse-outside-host`, naming the host). A project whose app or setup must reach an
+  outside host uses `measure`.
+- Not covered: a name lookup, which goes through a system service over a local socket, and work
+  handed to a program that was not started under the profile.
+- A stop ends what the run started outside its process groups under `refuse` as it does under
+  `measure`, by the same rule: the monitor reads the process table for the whole run, and a list
+  the stop could not read, or a process it could not end, turns a `clean` into `unmeasured` with
+  that reason.
+- A drive call makes no test connection under `refuse`. Before its helper starts it writes which
+  process it runs in to this Mac's ledger of test connections, in a line no run counts as a
+  connection, so what the drive helper starts is tied to the run and no other run on this Mac
+  waits for a report of it. A call that cannot write that line fails (`drive-failed`) and runs no
+  helper.
+
+The merge check reads a receipt by its method. A receipt that names none is from before runs
+recorded one and is read as `measure`, as it always was. A receipt that names a method the check
+does not know is `egress-unmeasured`, whatever its verdict says.
+
 **Setup.** A project whose app needs something fetched before it can be built (a dependency
 install) gives that as `commands.setup`, with the hosts it fetches from on `egress.setup_allow`.
 A package registry belongs on `setup_allow`, never on `egress.allow`: on `allow` the served app
@@ -257,12 +300,15 @@ could reach it for the whole run and still read `clean`. What a run does with se
   gone, once a test connection the monitor then made has been reported or two seconds later
   (the event's `settled` says which), and serve is started only after it: the kernel stamps the
   one line it folds a burst of reports into a few milliseconds after the connections.
-- A `stop` asked for while setup runs ends setup and the run, with nothing served.
-- A setup that exits with anything but 0, runs past `timeouts.setup_s`, or is still running when
-  a stop is asked for is ended, and serve is not started: `start` exits 8 with `setup-failed`
-  and the last of `setup.log`, the receipt's `stopped_by` is `setup_failed`, the project's stop
-  command still runs, and `egress` reads `unmeasured`, since nothing of the served app was
-  measured.
+- A setup that exits with anything but 0 or runs past `timeouts.setup_s` is ended, and serve is
+  not started: `start` exits 8 with `setup-failed` and the last of `setup.log`, the receipt's
+  `stopped_by` is `setup_failed`, and the project's stop command still runs.
+- A `stop` asked for while setup runs ends setup and the run the same way, with nothing served,
+  and the receipt's `stopped_by` is the stop's own reason (`stop`, or `caller_gone` where the
+  run's lifeline ended), never `setup_failed`. `start` then exits 8 as `supervisor-failed`.
+- Either way `egress` reads `unmeasured`, since nothing of the served app was measured, except
+  where setup was seen to reach a host outside its own list: that run reads `not-clean`, as
+  above, whatever else is missing.
 - The limits are serve's: a connection setup closed before `lsof` could read where it went is
   never clean, whichever of the monitor's two readers missed it. On a machine with no reporting
   sandbox setup runs under no profile, as serve does there, and the run is `unmeasured` already.
@@ -581,14 +627,23 @@ line and the same request to this Mac's own address left one. Nothing in a run t
 whether serve made such a request, so where the log stood in, the reason says what the reading
 found of NSURLSession, and a served app that uses it can read `clean` beside a request nobody
 saw. The log was measured on
-macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network. IPv6 through
-a gateway could not be measured there, so on a Mac that has a route for IPv6 beyond its own
-network the log stands in for nothing. The monitor reads the Mac's IPv6 routing table
+macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network, and on
+2026-12-19 for IPv6 through one kind of gateway route: a TCP connect and a UDP connect to an
+unused address in a private /64 routed through a link local gateway on `en0` each left a line in
+six readings of six (#5445). No other route for IPv6 beyond a Mac's own network was measured, and that one on
+no other macOS version, so on a Mac that has a route the log was not measured through the log
+stands in for nothing. The monitor reads the Mac's IPv6 routing table
 (`netstat -rn -f inet6`) when the reader begins, after each test connection of the heartbeat and
 at the end (#5267). A route counts unless it is one found on a Mac with no IPv6 beyond its
 network: one tied to a single interface, as a tunnel's default route is, the loopback's, a link
 local or multicast one, this Mac's own address, a neighbor on its network, or the prefix of the
-network it is on. So a route through a gateway counts, for every address or for one prefix. A
+network it is on. So a route through a gateway counts, for every address or for one prefix,
+with one exception, which is only the kind that was measured: on macOS 27.2 exactly, a route for
+a private /64 (a prefix inside `fc00::/7`) through a gateway with a link local address
+(`fe80::/10`), on `en0`, with the flags `UGc`. A prefix of any other length or of public
+addresses, a default route written whole or as two halves, and any other gateway, interface or
+flags still count. So does that same route on every other macOS version, 27.2.1 and later
+included, and where the version cannot be read. A
 route seen at any one look counts for the whole run, and so does a table that could not be read
 or was in a shape never measured. What the log shows of the run's own connections is judged on
 such a Mac all the same. The receipt records it as `egress.kernel`: `state`

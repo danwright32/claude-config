@@ -341,6 +341,59 @@ class AreasTests(unittest.TestCase):
         err = self.refused(areas_doc(egress={"setup_allow": ["registry.example.org"]}), "areas-setup-allow-no-setup")
         self.assertIn("commands.setup", str(err))
 
+    def test_a_project_that_names_no_egress_method_measures(self):
+        self.assertEqual(self.load(areas_doc())["egress"]["method"], "measure")
+        self.assertEqual(self.load(areas_doc(egress={"allow": ["db.example.supabase.co"]}))["egress"]["method"],
+                         "measure")
+
+    def test_a_project_may_name_either_egress_method(self):
+        self.assertEqual(self.load(areas_doc(egress={"method": "measure", "allow": ["db.example.supabase.co"]}))
+                         ["egress"]["method"], "measure")
+        self.assertEqual(self.load(areas_doc(egress={"method": "refuse"}))["egress"]["method"], "refuse")
+        self.assertEqual(self.load(self.with_setup(egress={"method": "refuse"}))["egress"]["method"], "refuse")
+
+    def test_an_egress_method_that_is_no_method_is_refused_by_name(self):
+        for bad in ("block", "Refuse", "refuse ", "", None, 1, True, ["refuse"], {"refuse": True}):
+            err = self.refused(areas_doc(egress={"method": bad}), "areas-bad-egress-method")
+            self.assertIn("egress.method", str(err))
+            self.assertIn("measure", str(err))
+            self.assertIn("refuse", str(err))
+
+    def test_refuse_with_a_listed_outside_host_is_refused_and_the_host_is_named(self):
+        err = self.refused(areas_doc(egress={"method": "refuse", "allow": ["localhost", "db.example.supabase.co",
+                                                                           "10.0.0.5"]}),
+                           "areas-refuse-outside-host")
+        said = "\n".join(p[1] for p in err.problems if p[0] == "areas-refuse-outside-host")
+        self.assertIn("egress.allow", said)
+        self.assertIn("db.example.supabase.co", said)
+        self.assertIn("10.0.0.5", said)
+        self.assertNotIn("localhost", said)
+
+    def test_refuse_with_an_outside_host_for_setup_is_refused_and_the_host_is_named(self):
+        err = self.refused(self.with_setup(egress={"method": "refuse", "setup_allow": ["registry.example.org"]}),
+                           "areas-refuse-outside-host")
+        said = "\n".join(p[1] for p in err.problems if p[0] == "areas-refuse-outside-host")
+        self.assertIn("egress.setup_allow", said)
+        self.assertIn("registry.example.org", said)
+
+    def test_refuse_may_list_hosts_that_are_this_machine(self):
+        areas = self.load(self.with_setup(egress={"method": "refuse", "allow": ["localhost", "127.0.0.2", "::1"],
+                                                  "setup_allow": ["127.0.0.1"]}))
+        self.assertEqual(areas["egress"]["method"], "refuse")
+        self.assertEqual(areas["egress"]["allow"], ["127.0.0.1", "localhost", "::1", "127.0.0.2"])
+
+    def test_a_method_that_is_no_method_is_not_also_judged_as_refuse(self):
+        err = self.refused(areas_doc(egress={"method": "block", "allow": ["db.example.supabase.co"]}),
+                           "areas-bad-egress-method")
+        self.assertNotIn("areas-refuse-outside-host", kinds_of(err))
+
+    def test_an_egress_field_says_its_method_and_one_from_before_the_setting_was_measured(self):
+        self.assertEqual(v.egress_method({"verdict": "clean"}), "measure")
+        self.assertEqual(v.egress_method({"verdict": "clean", "method": "measure"}), "measure")
+        self.assertEqual(v.egress_method({"verdict": "clean", "method": "refuse"}), "refuse")
+        for unknown in ("block", "Refuse", "", None, 1, True, ["refuse"], {"refuse": 1}):
+            self.assertIsNone(v.egress_method({"verdict": "clean", "method": unknown}), unknown)
+
     def test_a_setup_command_is_a_command_like_any_other(self):
         doc = areas_doc()
         doc["commands"]["setup"] = "  "

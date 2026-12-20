@@ -2,7 +2,8 @@
 # Every send goes through a sync pull request that merges itself once its tests pass, and a send
 # that has not landed is reported (claude-config#4675).
 #
-# main's ruleset requires the suite check and only the admin role may bypass it, so a Mac whose
+# main's ruleset requires the tested commit status, which only the tests workflow's fan in posts,
+# and only the admin role may bypass it, so a Mac whose
 # GitHub account has write and not admin had every direct push of a sync commit refused with GH013,
 # while `claude-sync stuck` blamed a shared repo that moved, and then said nothing at all.
 #
@@ -17,7 +18,7 @@
 #   5. A second send while the pull request is open adds to it.
 #   6. A pull request whose tests failed is reported, by the run and by stuck and the session notice,
 #      and nothing is lost.
-#   7. Once its required suite check passes (another check passing first is not enough) the next run
+#   7. Once the fan in's check, suite, passes (another check passing first is not enough) the next run
 #      merges it with a merge commit, keeping every commit and its message, and deletes its branch;
 #      a run inside a Claude session leaves the merge to the watcher and records nothing as stuck.
 #   8. A pull request still open past two hours is reported by stuck and the session notice.

@@ -6805,8 +6805,9 @@ push_shared_branch(){   # $1 = the commit to put on the shared branch  $2 = the 
 
 # ---------- every send goes through a sync pull request (claude-config#4675) ----------
 #
-# main's ruleset requires the suite check, and only an administrator may push past it, so a direct
-# push of a sync commit is refused from any account that is not one (GH013). Both Macs therefore send
+# main's ruleset requires the tested commit status, which only the tests workflow's fan in posts,
+# and only an administrator may push past it, so a direct push of a sync commit is refused from
+# any account that is not one (GH013). Both Macs therefore send
 # the same way, so the one path is the one exercised every day: push_shared_branch puts this Mac's
 # commits on its own branch, sync/<host>, and opens one pull request for it against main. The next
 # run that finds the pull request's tests passed merges it (sync_pr_advance), with a merge commit, so
@@ -7158,7 +7159,8 @@ sync_pr_advance(){
     sync_pr_tell
     return 0
   fi
-  # Only the check main's rules require is a verdict: another one passing first is not.
+  # Only the fan in's check is a verdict, since its pass is what posts the status main's rules
+  # require: another check passing first is not.
   ci="$(remote_ci_state "$oid" "${SYNC_PR_REQUIRED_CHECK:-suite}")"
   case "$ci" in
     green)
