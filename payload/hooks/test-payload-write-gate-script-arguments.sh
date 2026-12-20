@@ -30,7 +30,18 @@
 #      payload file is named by the call, only by a script file, or by two names of a script
 #      file between them; a failure anywhere else in the reading of script files is refused the
 #      same way by the handler of that reading; and a step that cannot tell takes the reading
-#      that judges more.
+#      that judges more;
+#  11. more ways a script comes to write what it is handed: in a name the call sets and hands
+#      on, through a name the script fills by read, mapfile, printf -v, an item of a list or
+#      ${NAME:=word}, behind the folder it stands in written as a word of its own, through a
+#      function it calls with the argument, and from a file it sources with no words; each
+#      with twins that stay let through and drafts of the gate;
+#  12. functions that call one another more deeply than the rounds that settle them, where what
+#      the file does at its top is still judged and a file that only reads is still let through;
+#      and forms beside those of section 11: a function on one line with a bare for, a file
+#      sourced with a redirection or inside a called function, a name of the call behind a
+#      default, the value printf -v gives a name, and an argument outside quotes handed to a
+#      function.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -680,6 +691,325 @@ runbash "bash $N/outer-says.sh"
 allowed "a draft that asks only the call for a payload path lets m10 through"
 runbash "bash $N/w.sh $P"
 fails "the same draft still refuses m9, whose call names the payload file"
+GATE="$KEPT_GATE"
+
+echo "11. more ways a script comes to write what it is handed"
+
+# A name the call sets, handed on: the word the script writes is the value of the name.
+runbash "T=$P; bash $N/w.sh \"\$T\""
+as_a_write "p1: the payload file in a name the call sets, handed on in quotes"
+runbash "T=$P; bash $N/w.sh \$T"
+as_a_write "p2: the same name handed on outside quotes"
+runbash "T=payload/hooks/x.sh && bash $N/w.sh \"\$T\""
+as_a_write "p3: a path from the folder the session stands in, in a name the call sets"
+runbash "R=$D/payload; bash $N/w.sh \"\$R/hooks/x.sh\""
+as_a_write "p4: a name the call sets at the head of the word handed on"
+runbash "T=$P; bash $N/second.sh $E/a \"\$T\""
+as_a_write "p5: the name handed as the second argument to a script that writes its second"
+runbash "T=$E/a; bash $N/w.sh \"\$T\""
+allowed "twin: a name the call sets to a file outside payload"
+runbash "T=$P; bash $N/r.sh \"\$T\""
+allowed "twin: a script that only reads the name the call sets"
+runbash "T=$P; bash $N/swap.sh $E/a \"\$T\""
+allowed "twin: a script that writes its first argument, handed the name as its second"
+
+# A name the script sets from an argument some other way than NAME=word.
+script read-name.sh 'read -r f <<< "$1"' 'echo x > "$f"'
+script printf-name.sh 'printf -v f "%s" "$1"' 'echo x > "$f"'
+script array-name.sh 'a[0]=$1' 'echo x > "${a[0]}"'
+script default-name.sh ': "${f:=$1}"' 'echo x > "$f"'
+script mapfile-name.sh 'mapfile -t fs <<< "$1"' 'echo x > "${fs[0]}"'
+runbash "bash $N/read-name.sh $P"
+as_a_write "q1: a name read from a here string of the argument"
+runbash "bash $N/printf-name.sh $P"
+as_a_write "q2: a name printf sets from the argument"
+runbash "bash $N/array-name.sh $P"
+as_a_write "q3: an item of a list set from the argument"
+runbash "bash $N/default-name.sh $P"
+as_a_write "q4: a name given the argument where it has no value"
+runbash "bash $N/mapfile-name.sh $P"
+as_a_write "q5: a list read from a here string of the argument"
+script read-content.sh 'read -r first < "$1"' "echo \"\$first\" > $E/o.txt"
+script read-line.sh 'while read -r line; do echo "$line"; done < "$1"'
+script read-own.sh "read -r f <<< $E/o.txt" 'cat "$1" > "$f"'
+script printf-own.sh "printf -v f %s $E/o.txt" 'cat "$1" > "$f"'
+script default-own.sh ": \"\${f:=$E/o.txt}\"" 'cat "$1" > "$f"'
+script array-own.sh "a[0]=$E/o.txt" 'cat "$1" > "${a[0]}"'
+for s in read-content read-line read-own printf-own default-own array-own; do
+  runbash "bash $N/$s.sh $P"
+  allowed "twin: $s.sh, which reads the payload file it is handed and writes elsewhere"
+done
+
+# The argument behind the folder the script stands in, written as a word of its own.
+script pwd-word.sh 'echo x > "$PWD"/"$1"'
+script pwd-sub.sh 'echo x > "$(pwd)/$1"'
+script pwd-own.sh 'echo x > "$(pwd)/seen-$1.txt"'
+runbash "bash $N/pwd-word.sh payload/hooks/x.sh"
+as_a_write "r1: the argument behind \$PWD in quotes of its own"
+runbash "bash $N/pwd-sub.sh payload/hooks/x.sh"
+as_a_write "r2: the argument behind the output of pwd"
+runbash "bash $N/pwd-own.sh x.sh" "$D/payload/hooks"
+allowed "twin: the argument inside a name behind the output of pwd is no place the word starts with"
+
+# A function the script calls with what it was handed: its \$1 is the word of the call.
+script fn-args.sh 'put() { echo x > "$1"; }' 'put "$1"'
+script fn-all.sh 'put() { echo x > "$1"; }' 'put "$@"'
+script fn-main.sh 'main() {' '  local out="$1"' '  echo x > "$out"' '}' 'main "$@"'
+script fn-second.sh 'conv() { sed s/a/b/ "$1" > "$2"; }' "conv $E/a \"\$1\""
+script fn-chain.sh 'put() { cp /dev/null "$1"; }' 'main() { put "$2"; }' 'main "$@"'
+script fn-named.sh 'out=$1' 'put() { echo x > "$1"; }' 'put "$out"'
+script fn-shift.sh 'put() { shift; echo x > "$1"; }' "put $E/a \"\$1\""
+runbash "bash $N/fn-args.sh $P"
+as_a_write "s1: a function that writes its first word, called with the argument"
+runbash "bash $N/fn-all.sh $P"
+as_a_write "s2: the same function called with every argument"
+runbash "bash $N/fn-main.sh $P"
+as_a_write "s3: a main function handed every argument, which names its first and writes it"
+runbash "bash $N/fn-second.sh $P"
+as_a_write "s4: a function that writes its second word, called with the argument as its second"
+runbash "bash $N/fn-chain.sh $E/a $P"
+as_a_write "s5: a function called by a function, handed the second argument"
+runbash "bash $N/fn-named.sh $P"
+as_a_write "s6: a function called with a name the script set from the argument"
+runbash "bash $N/fn-shift.sh $P"
+as_a_write "s7: a function that shifts its words before it writes the first"
+script fn-reads.sh 'show() { cat "$1"; }' 'show "$1"'
+script fn-other.sh 'conv() { sed s/a/b/ "$1" > "$2"; }' "conv \"\$1\" $E/o.txt"
+script fn-uncalled.sh 'put() { echo x > "$1"; }' 'cat "$1"'
+script fn-main-reads.sh 'main() {' '  local in="$1"' "  wc -l < \"\$in\" > $E/n.txt" '}' 'main "$@"'
+for s in fn-reads fn-other fn-uncalled fn-main-reads function function-two function-three; do
+  runbash "bash $N/$s.sh $P"
+  allowed "twin: $s.sh, whose functions write no word the payload file is"
+done
+
+# A file sourced with no words has the words of the script that sources it.
+script src-none.sh ". $N/w.sh"
+script src-own.sh ". $N/w.sh $E/a"
+script src-reads.sh ". $N/r.sh"
+runbash "bash $N/src-none.sh $P"
+as_a_write "t1: a script that sources, with no words, a file that writes its first argument"
+runbash "bash $N/src-own.sh $P"
+allowed "twin: the same file sourced with a word of its own"
+runbash "bash $N/src-reads.sh $P"
+allowed "twin: a file that only reads, sourced with no words"
+
+# Twins the drafts below are caught by: a name filled from what the file says, and a main
+# function that writes its first word and reads its second.
+script read-target.sh 'read -r first < "$1"' 'echo x > "$first"'
+script fn-main-swap.sh 'main() { sed s/a/b/ "$2" > "$1"; }' 'main "$@"'
+runbash "bash $N/read-target.sh $P"
+allowed "twin: a name read from the payload file, which holds what the file says and not its place"
+runbash "bash $N/fn-main-swap.sh $E/a $P"
+allowed "twin: a main function that writes its first word, with the payload file as its second"
+runbash "bash $N/fn-main-swap.sh $P $E/a"
+as_a_write "s8: the same main function with the payload file as its first word"
+script src-own-reads.sh 'cat "$1"' ". $N/w.sh $E/a"
+runbash "bash $N/src-own-reads.sh $P"
+allowed "twin: a script that reads its argument and sources the file with a word of its own"
+
+# Drafts of the gate for this section, each one line different.
+draft no-name-of-the-call '                                                                 set_by.get(depth) if depth else CALL_VALUES,' '                                                                 set_by.get(depth),'
+draft no-other-way-to-set-a-name '    sets += [(name, value, i)' '    pass'
+draft a-file-read-is-its-name 'READ_SET = re.compile(' 'READ_SET = re.compile(r"(?:^|[\s;&|({])(?:read|mapfile|readarray)\s([^<>;&|]*)<<?<?\s*")'
+draft pwd-only-inside-the-word 'HEAD_SKIPPED = re.compile(' 'HEAD_SKIPPED = re.compile(r"(?:[\s\"]|\./|\$PWD/|\$\{PWD\}/)*")'
+draft a-function-keeps-its-words '    elif own:' '    elif False:'
+draft any-word-of-a-function '                out |= own["by"].get(n, set())' '                out |= all_of(own)'
+draft main-is-any-function '        if len(words) == 1 and words[0] == ' '        if False:'
+draft a-shift-in-a-function-moves-nothing '            if own["moved"] or not number:' '            if not number:'
+draft sourced-words-are-its-own '                        if st is not None and alone is True and not given[0]' '                        if False:'
+draft sourced-with-words-all-the-same '                        if st is not None and alone is True and not given[0]' '                        if st is not None and alone is True and wrapper.rsplit("/", 1)[-1] in SOURCES:'
+GATE="$DRAFTS/no-name-of-the-call/payload-write-gate.sh"
+runbash "T=$P; bash $N/w.sh \"\$T\""
+allowed "a draft that writes out no name of the call lets p1 through"
+runbash "bash $N/w.sh $P"
+refused "the same draft still refuses b2"
+GATE="$DRAFTS/no-other-way-to-set-a-name/payload-write-gate.sh"
+for s in read-name printf-name array-name default-name mapfile-name; do
+  runbash "bash $N/$s.sh $P"
+  allowed "a draft that reads a name set by NAME=word alone lets $s.sh through"
+done
+GATE="$DRAFTS/a-file-read-is-its-name/payload-write-gate.sh"
+runbash "bash $N/read-target.sh $P"
+refused "a draft that takes a name read from a file for the name of the file refuses a twin"
+GATE="$DRAFTS/pwd-only-inside-the-word/payload-write-gate.sh"
+runbash "bash $N/pwd-word.sh payload/hooks/x.sh"
+allowed "a draft that passes over the folder the script stands in only inside one word lets r1 through"
+runbash "bash $N/pwd-sub.sh payload/hooks/x.sh"
+allowed "the same draft lets r2 through"
+GATE="$DRAFTS/a-function-keeps-its-words/payload-write-gate.sh"
+for s in fn-args fn-all fn-main fn-second fn-named fn-shift; do
+  runbash "bash $N/$s.sh $P"
+  allowed "a draft that takes the words of every function for its own lets $s.sh through"
+done
+GATE="$DRAFTS/any-word-of-a-function/payload-write-gate.sh"
+runbash "bash $N/fn-other.sh $P"
+refused "a draft that takes any word of a function for the one it writes refuses a twin: fn-other.sh"
+GATE="$DRAFTS/main-is-any-function/payload-write-gate.sh"
+runbash "bash $N/fn-main-swap.sh $E/a $P"
+refused "a draft that does not take a function handed every argument for the script refuses a twin"
+GATE="$DRAFTS/a-shift-in-a-function-moves-nothing/payload-write-gate.sh"
+runbash "bash $N/fn-shift.sh $P"
+allowed "a draft that reads no shift in a function lets s7 through"
+GATE="$DRAFTS/sourced-words-are-its-own/payload-write-gate.sh"
+runbash "bash $N/src-none.sh $P"
+allowed "a draft that hands a sourced file no words of the script that sources it lets t1 through"
+GATE="$DRAFTS/sourced-with-words-all-the-same/payload-write-gate.sh"
+runbash "bash $N/src-own-reads.sh $P"
+refused "a draft that hands them on to a file sourced with words of its own refuses a twin"
+GATE="$KEPT_GATE"
+
+echo "12. functions past the rounds that are followed, and forms beside the ones of section 11"
+
+# Functions that call one another more deeply than the rounds that settle them: what the file
+# does at its top is still judged, by where the word really lands, and a file that only reads
+# is still let through. A function the rounds did not settle may write any argument.
+ln -s "$D/payload/hooks" "$E/lnk"
+deep(){ # deep <name> <how many functions> <the body of the last one> <a line at the top, or nothing>
+  { printf 'f%s(){ %s; }\n' "$2" "$3"
+    k=$(($2 - 1))
+    while [ "$k" -ge 1 ]; do printf 'f%s(){ f%s "$1"; }\n' "$k" "$((k + 1))"; k=$((k - 1)); done
+    printf 'f1 "$1"\n'
+    [ -z "${4:-}" ] || printf '%s\n' "$4"; } > "$N/$1"
+}
+deep deep9-topwrite.sh 9 'cat "$1" > /dev/null' 'echo x > "$1"'
+deep deep9-rm.sh 9 'cat "$1" > /dev/null' 'rm -f "$1"'
+deep deep9-read.sh 9 'cat "$1" > /dev/null'
+deep deep10-fnwrite.sh 10 'echo x > "$1"'
+{ printf 'g12(){ :; }\n'; for k in 11 10 9 8 7 6 5 4 3 2 1; do printf 'g%s(){ g%s; }\n' "$k" "$((k + 1))"; done
+  printf 'g1\n'; } > "$N/deep12-none.sh"
+{ cat "$N/deep12-none.sh"; printf 'echo x > "$1"\n'; } > "$N/deep12-topwrite.sh"
+{ cat "$N/deep12-none.sh"; printf 'cat "$1"\n'; } > "$N/deep12-read.sh"
+script rotate-topwrite.sh 'a(){ b "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "$1"; }' \
+  'b(){ a "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "$1"; }' 'a "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9"' 'echo x > "$1"'
+runbash "bash $N/deep9-topwrite.sh $E/lnk/x.sh"
+refused "v1: functions nine deep, a write at the top, the payload file through a link"
+says "v1: in the words of a write" "REFUSED a write to"
+runbash "bash $N/deep9-topwrite.sh $D/pay*/hooks/x.sh"
+refused "v2: the same with the payload file named by a pattern"
+says "v2: in the words of a write" "REFUSED a write to"
+runbash "bash $N/deep9-topwrite.sh $P"
+as_a_write "v3: the same with the payload file written out"
+runbash "bash $N/deep9-rm.sh $E/lnk/x.sh"
+refused "v4: functions nine deep, the file removed at the top, through a link"
+runbash "bash $N/deep12-topwrite.sh $E/lnk/x.sh"
+refused "v5: twelve functions that hand nothing on, a write at the top, through a link"
+runbash "bash $N/rotate-topwrite.sh $E/lnk/x.sh"
+refused "v6: two functions that hand each other their words turned by one, a write at the top"
+runbash "cd $E/lnk && bash $N/deep9-topwrite.sh x.sh"
+refused "v7: functions nine deep, run from the link with the file by its name alone"
+runbash "bash $N/deep10-fnwrite.sh $P"
+as_a_write "v8: functions ten deep, the last of which writes its word"
+runbash "bash $N/deep9-read.sh $P"
+allowed "twin: functions nine deep that only read, handed the payload file"
+runbash "bash $N/deep12-read.sh $P"
+allowed "twin: twelve functions that hand nothing on, then a read of the payload file"
+runbash "bash $N/deep9-read.sh $E/a" "$D/payload"
+allowed "twin: functions nine deep that only read, run from inside the payload folder"
+runbash "bash $N/deep9-read.sh $E/a && cat payload/LESSONS.md"
+allowed "twin: the same beside a read of a payload file in the call"
+
+# Forms beside the ones of section 11.
+script for-one.sh 'w(){ for f; do echo x > "$f"; done; }' 'w a "$1"'
+script for-one-reads.sh 'w(){ for f; do cat "$f"; done; }' 'w a "$1"'
+script src-redirected.sh ". $N/w.sh 2>/dev/null"
+script src-redirected-reads.sh ". $N/r.sh 2>/dev/null"
+script src-in-fn.sh "load(){ . $N/w.sh; }" 'load "$1"'
+script src-in-fn-none.sh "load(){ . $N/w.sh; }" 'load'
+script src-in-fn-other.sh "load(){ . $N/w.sh; }" "load $E/a" 'cat "$1"'
+script src-in-fn-reads.sh "load(){ . $N/r.sh; }" 'load "$1"'
+runbash "bash $N/for-one.sh $P"
+as_a_write "w1: a function on one line that goes over its words with a bare for"
+runbash "bash $N/src-redirected.sh $P"
+as_a_write "w2: a file sourced with no words and its errors sent away"
+runbash "bash $N/src-in-fn.sh $P"
+as_a_write "w3: a file sourced with no words inside a function called with the argument"
+runbash "T=$P; bash $N/w.sh \"\${T:-$E/none}\""
+as_a_write "w4: a name the call sets, handed on with a word for when it has no value"
+for s in for-one-reads src-redirected-reads src-in-fn-none src-in-fn-other src-in-fn-reads; do
+  runbash "bash $N/$s.sh $P"
+  allowed "twin: $s.sh, which writes no word the payload file is"
+done
+runbash "T=$E/a; bash $N/w.sh \"\${T:-$E/none}\""
+allowed "twin: a name the call sets to a file outside payload, handed on the same way"
+runbash "T=$P; bash $N/r.sh \"\${T:-$E/none}\""
+allowed "twin: a script that only reads the name handed on the same way"
+
+# A name printf -v sets holds a place an argument names only where its value starts with one,
+# and a numbered argument outside quotes that was handed as one plain word is one word.
+script printf-under.sh "printf -v out \"$E/%s.log\" \"\$(basename \"\$1\")\"" 'echo x > "$out"'
+script printf-single.sh "printf -v out '$E/%s.log' \"\$1\"" 'echo x > "$out"'
+script printf-number.sh 'printf -v out "%d-%s" 3 "$1"' 'echo x > "$out"'
+script printf-single-head.sh "printf -v out '%s' \"\$1\"" 'echo x > "$out"'
+script printf-format.sh 'printf -v out "$1/%s" y.sh' 'echo x > "$out"'
+script printf-padded.sh 'printf -v out "%-1s" "$1"' 'echo x > "$out"'
+script save-bare.sh 'save(){ cat "$1" > "$2"; }' "save \$1 $E/saved.txt"
+script save-bare-writes.sh 'save(){ cat "$2" > "$1"; }' "save \$1 $E/saved.txt"
+script save-bare-second.sh 'save(){ cat "$1" > "$2"; }' "save $E/a \$1"
+script save-ifs.sh 'IFS=/' 'save(){ cat "$1" > "$2"; }' "save \$1 $E/saved.txt"
+script keep-first.sh 'keep(){ cat "$2" > "$1"; }' "keep $E/o.txt \$*"
+script keep-after.sh 'keep(){ cat "$1" > "$2"; }' "keep \$* $E/o.txt"
+for s in printf-under printf-single printf-number save-bare keep-first; do
+  runbash "bash $N/$s.sh $P"
+  allowed "twin: $s.sh, which reads the payload file it is handed and writes elsewhere"
+done
+runbash "bash $N/printf-single-head.sh $P"
+as_a_write "x1: a name printf sets from the argument, its format in single quotes"
+runbash "bash $N/printf-format.sh $D/payload/hooks"
+as_a_write "x2: the argument at the head of the format of printf"
+runbash "bash $N/printf-padded.sh $P"
+as_a_write "x3: a format whose first value cannot be told, where every word is taken"
+runbash "bash $N/save-bare-writes.sh $P"
+as_a_write "x4: a function that writes its first word, called with the argument outside quotes"
+runbash "bash $N/save-bare-second.sh $P"
+as_a_write "x5: a function that writes its second word, called with the argument as its second"
+runbash "bash $N/save-ifs.sh $P"
+as_a_write "x6: the argument outside quotes in a file that sets IFS, where it may be several words"
+runbash "bash $N/save-bare.sh $D/payload/hooks/x.s?"
+refused "x7: the argument outside quotes handed as a pattern, which may be several words"
+runbash "bash $N/keep-after.sh $P"
+as_a_write "x8: a function that writes a word behind one that may be none or several"
+
+# Drafts of the gate for this section, each one line different.
+draft gives-up-at-the-limit '            limits += 1' '            raise ValueError("a draft")'
+draft settles-nothing-at-the-limit '            late = again if limits' '            return st'
+draft printf-takes-every-word '            value = head_of(unquoted_text(form))' '            value = unquoted_text(rest)'
+draft a-bare-argument-is-never-one-word '    return n <= st["counted"] and bool(PLAIN_WORD' '    return False'
+draft a-body-on-the-line-of-its-head-is-not-read '    return bare[head.end():].lstrip().lstrip("{").lstrip() if head else t' '    return t'
+draft sourced-with-a-redirection-is-not-bare 'SOURCES_BARE = r"' 'SOURCES_BARE = r"(?:^|[\s;&|({])(?:\.|source)\s+\S+\s*\Z"'
+draft sourced-in-a-function-has-no-words '                        elif (st is not None and alone and alone is not True and all_of(alone)' '                        elif (False'
+draft a-default-hides-the-name '            w = DEFAULTED.sub(' '            pass'
+draft an-unsure-word-moves-the-ones-in-front '                loose = counted if loose is None else min(loose, counted)' '                loose = 0'
+GATE="$DRAFTS/gives-up-at-the-limit/payload-write-gate.sh"
+runbash "bash $N/deep9-topwrite.sh $E/lnk/x.sh"
+allowed "a draft that gives up at the limit lets v1 through"
+runbash "bash $N/deep9-read.sh $P"
+refused "the same draft refuses a twin that only reads"
+GATE="$DRAFTS/settles-nothing-at-the-limit/payload-write-gate.sh"
+runbash "bash $N/deep10-fnwrite.sh $P"
+allowed "a draft that leaves a function unsettled at the limit lets v8 through"
+runbash "bash $N/deep9-topwrite.sh $E/lnk/x.sh"
+refused "the same draft still refuses v1"
+GATE="$DRAFTS/printf-takes-every-word/payload-write-gate.sh"
+runbash "bash $N/printf-under.sh $P"
+refused "a draft that takes every word behind the name of printf refuses a twin"
+GATE="$DRAFTS/a-bare-argument-is-never-one-word/payload-write-gate.sh"
+runbash "bash $N/save-bare.sh $P"
+refused "a draft that takes a bare argument for several words refuses a twin"
+GATE="$DRAFTS/a-body-on-the-line-of-its-head-is-not-read/payload-write-gate.sh"
+runbash "bash $N/for-one.sh $P"
+allowed "a draft that reads no command on the line of a function's head lets w1 through"
+GATE="$DRAFTS/sourced-with-a-redirection-is-not-bare/payload-write-gate.sh"
+runbash "bash $N/src-redirected.sh $P"
+allowed "a draft that takes a redirection for a word lets w2 through"
+GATE="$DRAFTS/sourced-in-a-function-has-no-words/payload-write-gate.sh"
+runbash "bash $N/src-in-fn.sh $P"
+allowed "a draft that hands a file sourced in a function no words lets w3 through"
+GATE="$DRAFTS/an-unsure-word-moves-the-ones-in-front/payload-write-gate.sh"
+runbash "bash $N/keep-first.sh $P"
+refused "a draft that takes a word in front of an unsure one for any word refuses a twin"
+GATE="$DRAFTS/a-default-hides-the-name/payload-write-gate.sh"
+runbash "T=$P; bash $N/w.sh \"\${T:-$E/none}\""
+allowed "a draft that reads no name behind a default lets w4 through"
 GATE="$KEPT_GATE"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
