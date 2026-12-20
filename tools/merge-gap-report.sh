@@ -45,7 +45,7 @@
 #
 # Each window prints one line (merges, gaps, waiting gaps, the share of gaps under 20 minutes, the
 # median waiting gap, merges with no record, calls) and a line per part (median, p75, how many gaps
-# measured it, nearest rank). Then four lines about the window's runs and merges, each with its own
+# measured it, nearest rank). Then a line each about the window's runs and merges, each with its own
 # calls:
 #
 #   reuse     of the window's green pull request runs that carry the step tests.yml runs only when a
