@@ -29,7 +29,8 @@
 # or the whole wait reached HOOK_TESTS_SLOT_WAIT (claude-config#2012, #2835).
 #
 # Environment:
-#   HOOK_TESTS_ROOT           read this repo instead of the one above this script
+#   HOOK_TESTS_ROOT           read this repo instead of the one above this script; never handed on
+#                             to the suites it runs (claude-config#5509)
 #   HOOK_TESTS_LIST_ONLY=1    print the directories it would read, run nothing
 #   HOOK_TESTS_FAIL_DETAIL_MAX  lines of a failing suite's output to print (default 40); each place
 #                             it cuts a message adds one line saying how many were not shown
@@ -75,7 +76,8 @@
 #                             only a whole run (no directories, no HOOK_TESTS_ROOT, not inside
 #                             another run, not CI) queues (claude-config#2012, lib/full-run-slot.sh),
 #                             and a folder run holding half the tree's suites or more, never fewer
-#                             than 3, on the same terms (claude-config#2034)
+#                             than 3, on the same terms (claude-config#2034). Never handed on to the
+#                             suites it runs (claude-config#5509)
 #   HOOK_TESTS_SLOT_DIR       where that queue lives (default ${CLAUDE_HOME:-~/.claude}/state/full-run-slot)
 #   HOOK_TESTS_SLOT_STILL     seconds the line for the slot may stand still (no run ahead finishing
 #                             or leaving) before a waiting run refuses (default 3600, #2835)
@@ -403,6 +405,11 @@ fi
 # need it now: discovery (further down) and the timing record (#144), which keys a suite on its
 # path INSIDE this repo.
 root="${HOOK_TESTS_ROOT:-}"
+# Kept apart from root, which falls back below, for the slot decision, and the slot setting with it:
+# both leave the environment before any suite starts (suite_isolation_unset_run_own,
+# claude-config#5509).
+root_named="$root"
+slot_named="${HOOK_TESTS_SLOT:-}"
 [ -n "$root" ] || root="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
 # The gh calls the suites make, held against the bulk read scan (lib/gh-call-record-run.sh, #4946).
 GHR_CHECK=""
@@ -1500,14 +1507,14 @@ ran="${#suites[@]}"
 # A suite run on its own and SECTION_ONLY never wait, so a focused check is never held behind a full
 # run. HOOK_TESTS_SLOT=1 takes the slot for any run and 0 for none, for one run; unset decides as
 # above.
-case "${HOOK_TESTS_SLOT:-}" in
+case "$slot_named" in
   ''|0|1) ;;
-  *) echo "run-all-tests: HOOK_TESTS_SLOT='$HOOK_TESTS_SLOT' is neither 0 nor 1. Refusing rather than guessing whether this run queues for the Mac's full suite slot." >&2; exit 1 ;;
+  *) echo "run-all-tests: HOOK_TESTS_SLOT='$slot_named' is neither 0 nor 1. Refusing rather than guessing whether this run queues for the Mac's full suite slot." >&2; exit 1 ;;
 esac
-_take_slot="${HOOK_TESTS_SLOT:-}"
+_take_slot="$slot_named"
 if [ -z "$_take_slot" ]; then
   _take_slot=0
-  if [ -z "${HOOK_TESTS_ROOT:-}" ] && [ "$_started_inside_a_run" != "1" ] && [ "${CI:-}" != "true" ]; then
+  if [ -z "$root_named" ] && [ "$_started_inside_a_run" != "1" ] && [ "${CI:-}" != "true" ]; then
     if [ "$#" -eq 0 ]; then
       _take_slot=1
     elif [ "$_folder_run_in_tree" -ge "$FOLDER_RUN_SLOT_FLOOR" ]; then

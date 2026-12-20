@@ -599,6 +599,24 @@ part_run "$FX/deal.tsv" 2 2
   && check "#2463 a part runs exactly the suites dealt to it, and none of them sees which part it is in" ok \
   || check "#2463 a part runs exactly the suites dealt to it, and none of them sees which part it is in" "rc=$part_rc: $(tail -3 <<< "$part_out" | tr '\n' ' ')"
 
+# The tree a run is named (HOOK_TESTS_ROOT) and its slot choice (HOOK_TESTS_SLOT) are the run's own
+# too (claude-config#5509): a suite inheriting them hands them to every runner it starts on a
+# fixture, which then judges the fixture as if it sat in the outer run's checkout.
+RTX="$TMPROOT/named-tree"
+mkdir -p "$RTX/t"
+printf '#!/usr/bin/env bash\nprintf "saw [%%s]\\n" "${HOOK_TESTS_ROOT:-}" > "%s"\nprintf "saw [%%s]\\n" "${HOOK_TESTS_SLOT:-}" > "%s"\necho "SUITE-RESULT passed=1 failed=0"\n' "$RTX/saw.txt" "$RTX/saw-slot.txt" > "$RTX/t/test-root.sh"
+git -C "$RTX" init -q && git -C "$RTX" add t
+rtx_out="$(HOOK_TESTS_ROOT="$RTX" HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_SLOT=0 bash "$RUNNER" 2>&1)"; rtx_rc=$?
+{ [ "$rtx_rc" -eq 0 ] && grep -qE 'ok +test-root\.sh' <<< "$rtx_out" && [ -f "$RTX/saw.txt" ]; } \
+  && check "#5509 (control) a run named a tree in HOOK_TESTS_ROOT runs that tree's suites" ok \
+  || check "#5509 (control) a run named a tree in HOOK_TESTS_ROOT runs that tree's suites" "rc=$rtx_rc: $(tail -3 <<< "$rtx_out" | tr '\n' ' ')"
+[ "$(cat "$RTX/saw.txt" 2>/dev/null)" = "saw []" ] \
+  && check "#5509 and no suite it runs is handed that tree" ok \
+  || check "#5509 and no suite it runs is handed that tree" "the suite saw: $(cat "$RTX/saw.txt" 2>&1)"
+[ "$(cat "$RTX/saw-slot.txt" 2>/dev/null)" = "saw []" ] \
+  && check "#5509 and no suite it runs is handed the run's slot choice (HOOK_TESTS_SLOT)" ok \
+  || check "#5509 and no suite it runs is handed the run's slot choice (HOOK_TESTS_SLOT)" "the suite saw: $(cat "$RTX/saw-slot.txt" 2>&1)"
+
 # THE GUARD THAT MATTERS MOST: a suite in no part. Added to the tree after the deal was made, it
 # is in no line of it, and every part refuses rather than running without it.
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$FX/t/test-e.sh"

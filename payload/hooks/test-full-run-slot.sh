@@ -263,6 +263,13 @@ rm -f "$T/mark5c"
 fx_run "$T/out5c" HOOK_TESTS_SLOT_POLL=0.1 HOOK_TESTS_SLOT_WAIT=5 HOOK_TESTS_SLOT=0 SLOT_MARK="$T/mark5c"; rc5c=$?
 { [ "$rc5c" -eq 0 ] && [ -f "$T/mark5c" ]; } && check "#2012 HOOK_TESTS_SLOT=0 turns the slot off for one run" ok \
   || check "#2012 HOOK_TESTS_SLOT=0 turns the slot off for one run" "exit=$rc5c out=$(cat "$T/out5c")"
+# A run named a tree in HOOK_TESTS_ROOT reads a tree of somebody's choosing, never this Mac's whole
+# run, so it does not queue. The runner takes the name out of its suites' environment before it
+# decides about the slot (claude-config#5509), so this holds only while it decides on what it read.
+rm -f "$T/mark5e"
+fx_run "$T/out5e" HOOK_TESTS_SLOT_POLL=0.1 HOOK_TESTS_SLOT_WAIT=5 HOOK_TESTS_ROOT="$FX" SLOT_MARK="$T/mark5e"; rc5e=$?
+{ [ "$rc5e" -eq 0 ] && [ -f "$T/mark5e" ]; } && check "#5509 a whole run named a tree in HOOK_TESTS_ROOT runs at once while a full run holds the slot" ok \
+  || check "#5509 a whole run named a tree in HOOK_TESTS_ROOT runs at once while a full run holds the slot" "exit=$rc5e out=$(cat "$T/out5e")"
 # A run started from inside the run holding the slot (a suite running the runner on a fixture, with
 # the marker wiped) must not queue behind its own ancestor, which would wait until it refused.
 clear_slot
@@ -442,6 +449,12 @@ rm -f "$T/mark11h"
 fx2_run "$T/out11h" HOOK_TESTS_SLOT_WAIT=0 HOOK_TESTS_SLOT=0 SLOT_MARK="$T/mark11h" -- "$FX2/payload/hooks"; rc=$?
 ran_free "$rc" "$T/mark11h" && check "#2034 HOOK_TESTS_SLOT=0 lets a large folder run skip the slot" ok \
   || check "#2034 HOOK_TESTS_SLOT=0 lets a large folder run skip the slot" "exit=$rc out=$(cat "$T/out11h")"
+# A run a suite starts inside another run is handed HOOK_TESTS_RUNNING but no longer the outer run's
+# HOOK_TESTS_SLOT=0 (claude-config#5509), so the marker alone must keep it out of the queue.
+rm -f "$T/mark11n"
+fx2_run "$T/out11n" HOOK_TESTS_SLOT_WAIT=0 HOOK_TESTS_RUNNING=1 SLOT_MARK="$T/mark11n" -- "$FX2/payload/hooks"; rc=$?
+ran_free "$rc" "$T/mark11n" && check "#5509 a large folder run started inside another run, with no slot setting of its own, does not wait" ok \
+  || check "#5509 a large folder run started inside another run, with no slot setting of its own, does not wait" "exit=$rc out=$(cat "$T/out11n")"
 
 # Beneath the holder: a large folder run started inside the run that holds the slot.
 clear_slot
