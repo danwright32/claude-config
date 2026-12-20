@@ -23,6 +23,18 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The one pipe here (the far HEAD of the fetch that hangs) is made by lib/fifo-gate.sh, whose keeper
+# ends any wait left at it by the hang ceiling lib/hang-wait.sh gives.
+. "$DIR/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's pipe would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+. "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 LIB="$DIR/lib/sleep-queue.sh"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
@@ -616,22 +628,28 @@ check_eq "a separate git folder puts the worktree beside the checkout" "$WORK/se
 # within 40s whatever happens (its pace, count and limit are settings, not measurements).
 git clone -q --bare "$DEMO" "$WORK/hangsrc.git"
 git clone -q "$WORK/hangsrc.git" "$WORK/hangrepo"
-rm "$WORK/hangsrc.git/HEAD"; mkfifo "$WORK/hangsrc.git/HEAD"
-perl -MPOSIX -e '$SIG{PIPE} = "IGNORE"; alarm 40; my ($fifo, $p) = @ARGV;
-  sub put { open(my $o, ">", "$p.$_[0]") or POSIX::_exit(1); print $o "$_[1]\n"; close $o }
-  open(my $f, ">", $fifo) or POSIX::_exit(1);
-  put("started", time); put("pid", $$);
-  select((select($f), $| = 1)[0]);
-  for (1 .. 150) { print $f "x" or do { put("end", "gone"); POSIX::_exit(0) }; select(undef, undef, undef, 0.2) }
-  put("end", "still reading"); POSIX::_exit(0)' "$WORK/hangsrc.git/HEAD" "$WORK/hang" & writer=$!
-out="$(SLEEP_DEADLINE_FROM="$WORK/hang.pid" SLEEP_FETCH_TIMEOUT=2 sleep_worktree "$WORK/hangrepo" 33 2>&1)"; rc=$?
-t1=$(date +%s)
-check_eq "a hung fetch gives the issue back" 2 "$rc"
-check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
-check_eq "and returns well inside the hang" yes "$(inside_hang "$WORK/hang" "$t1")"
-check_eq "the far side of the hung fetch really ran" yes "$([ -s "$WORK/hang.started" ] && echo yes || echo "no, nothing opened the far HEAD")"
-wait "$writer"
-check_eq "and is stopped with it, not left running" gone "$(cat "$WORK/hang.end" 2>/dev/null)"
+# The pipe is unheld: the writer's open has to wait for the far side's, which is how the writer
+# knows the far side started, and a held pipe would let it through at once.
+rm "$WORK/hangsrc.git/HEAD"
+if fifo_gate_make --unheld "$WORK/hangsrc.git/HEAD"; then
+  perl -MPOSIX -e '$SIG{PIPE} = "IGNORE"; alarm 40; my ($fifo, $p) = @ARGV;
+    sub put { open(my $o, ">", "$p.$_[0]") or POSIX::_exit(1); print $o "$_[1]\n"; close $o }
+    open(my $f, ">", $fifo) or POSIX::_exit(1);
+    put("started", time); put("pid", $$);
+    select((select($f), $| = 1)[0]);
+    for (1 .. 150) { print $f "x" or do { put("end", "gone"); POSIX::_exit(0) }; select(undef, undef, undef, 0.2) }
+    put("end", "still reading"); POSIX::_exit(0)' "$WORK/hangsrc.git/HEAD" "$WORK/hang" & writer=$!
+  out="$(SLEEP_DEADLINE_FROM="$WORK/hang.pid" SLEEP_FETCH_TIMEOUT=2 sleep_worktree "$WORK/hangrepo" 33 2>&1)"; rc=$?
+  t1=$(date +%s)
+  check_eq "a hung fetch gives the issue back" 2 "$rc"
+  check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
+  check_eq "and returns well inside the hang" yes "$(inside_hang "$WORK/hang" "$t1")"
+  check_eq "the far side of the hung fetch really ran" yes "$([ -s "$WORK/hang.started" ] && echo yes || echo "no, nothing opened the far HEAD")"
+  wait "$writer"
+  check_eq "and is stopped with it, not left running" gone "$(cat "$WORK/hang.end" 2>/dev/null)"
+else
+  fail=$((fail + 1)); echo "FAIL: no pipe could be made for the far HEAD, so a fetch that hangs was not tested"
+fi
 git init -q --bare "$WORK/bare.git"
 out="$(sleep_worktree "$WORK/bare.git" 32 2>&1)"; rc=$?
 check_eq "a bare repository is refused for good" 1 "$rc"
