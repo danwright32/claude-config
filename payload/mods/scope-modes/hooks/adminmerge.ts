@@ -1,5 +1,5 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { ADMIN_MERGE, DEPLOYING_MERGE, policyOf } from './mergedeploy.ts'
+import { ADMIN_MERGE, deploysPinned, policyOf } from './mergedeploy.ts'
 
 // Sleep mode (#2125): the one admin merge allowed overnight. In a repository whose main branch needs
 // an approval only Dan can give, every merge is by admin, and an admin merge skips no check as long
@@ -82,15 +82,17 @@ export const pinnedOf = (g: ModKitGh): { pr: number; sha: string } | { refuse: s
 export const adminEndpoints = (repo: string, pr: number, sha: string, base: string): string[] => {
   const b = encodeURIComponent(base)
   return [
-    `repos/${repo}/pulls/${pr}`,
+    prEndpoint(repo, pr),
     `repos/${repo}/rules/branches/${b}?per_page=100`,
     `repos/${repo}/branches/${b}`,
     `repos/${repo}/commits/${sha}/check-runs?per_page=100`,
     `repos/${repo}/commits/${sha}/status?per_page=100`,
   ]
 }
+/** Where GitHub is asked about one PR. */
+export const prEndpoint = (repo: string, pr: number): string => `repos/${repo}/pulls/${pr}`
 
-const record = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+export const record = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every(s => typeof s === 'string') ? (v as string[]) : null)
 
 // The contexts a ruleset requires, or null when the answer cannot be read in full.
@@ -182,7 +184,7 @@ export const adminMergeNightRefusal = (night: unknown, repo: string): string | u
   if (policy.kind !== 'merge-only') return off
   // Where a merge deploys, the entry's deployingMerge is the whole opt in (#4920): it already says
   // a pinned, green merge may run there, so no adminMerge is asked for beside it.
-  if (policy.mergeDeploys === true && policy.deployingMerge === DEPLOYING_MERGE) return undefined
+  if (deploysPinned(policy)) return undefined
   if (policy.mergeDeploys === true) return `${what}, where a merge deploys, so it is never merged overnight`
   if (policy.mergeDeploys !== false) return `${what}, where whether a merge deploys is not recorded, so it is never merged overnight`
   if (policy.adminMerge !== ADMIN_MERGE) return off
@@ -214,7 +216,7 @@ export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string,
     return 'why' in a ? { refuse: `${pr}, which GitHub could not be asked about (${a.why})` } : a
   }
 
-  const head = await ask(`repos/${repo}/pulls/${p.pr}`)
+  const head = await ask(prEndpoint(repo, p.pr))
   if ('refuse' in head) return head.refuse
   const o = record(head.json)
   const sha = record(o?.head)?.sha

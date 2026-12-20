@@ -469,6 +469,41 @@ world; breaks "$(pulls_ep 1)"
 out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
 check "#5126 with no list of merges the ahead count is unmeasured" "ahead: window $S..$U UNMEASURED: GitHub did not answer for the closed pull requests" "$out"
 
+# =================================================================================================
+# The declines line (#5486): every run whose record ended in the window, merged or not, counted by
+# each decline and cancel it met. A version 3 record keeps them all in line_why; an older one has
+# only its line value, and a bare declined:ineligible there names no clause.
+# =================================================================================================
+# why_rec <pr> <outcome> <ended offset> <line> [line_why as JSON]: a record with no line_why without the fifth.
+why_rec(){
+  jq -nc --argjson n "$1" --arg o "$2" --argjson e "$(ep "$3")" --arg l "$4" --arg w "${5:-}" \
+    '{v: (if $w == "" then 2 else 3 end), repo: "acme/widget", pr: $n, outcome: $o, exit: 0, head: "h\($n)", started: ($e - 50), ended: $e,
+      turn_joined: [], turn_taken: [], updates: [], settle_waits: [], checks_green: [], review_done: [], merge_sent: [], line: $l}
+     + (if $w == "" then {} else {line_why: ($w | fromjson)} end)' >> "$MWR_TIMINGS_DIR/acme/widget.jsonl"
+}
+world
+why_rec 1 merged 5 "declined:ineligible"
+why_rec 5 stopped 300 "declined:ineligible:approval" '[{"line":"declined:ineligible:queue","why":"ineligible queue:both all=queue:both"},{"line":"declined:ineligible:approval","why":"ineligible approval:2 all=approval:2"}]'
+why_rec 3 merged 4995 "attempted" '[{"line":"declined:ineligible:queue","why":"ineligible queue:1 all=queue:1"}]'
+why_rec 6 stopped 700 "canceled:outside-move" '[{"line":"canceled:outside-move","why":"prev=outside-move:a1"},{"line":"canceled:outside-move","why":"outside-move sha=a2"}]'
+why_rec 7 stopped 800 "declined:brake-tripped"
+why_rec 8 merged -900000 "declined:ineligible"
+why_rec 9 stopped -900000 "declined:conflict" '[{"line":"declined:conflict","why":"conflict"}]'
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#5486 declines are counted by reason over every run that ended in the window, merged or not, each run once a reason" \
+  "declines: window $S..$U runs=7, of which 5 met a decline or cancel; runs by reason: canceled:outside-move=1, declined:brake-tripped=1, declined:ineligible:approval=1, declined:ineligible:clause-not-recorded=1, declined:ineligible:queue=2, calls=0" "$out"
+check "#5486 the old records whose ineligible decline names no clause are counted once, over the whole file" \
+  "timing records: 2 hold declined:ineligible with no clause, written before version 3, so which clause declined them cannot be told" "$out"
+check_eq "#5486 said once" "1" "$(printf '%s\n' "$out" | grep -c 'with no clause, written before version 3')"
+check_eq "#5486 and the report still exits 0" "0" "$rc"
+world
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#5486 runs that met no decline or cancel say so" "declines: window $S..$U runs=2, of which none met a decline or cancel, calls=0" "$out"
+check_not "#5486 and with no old ineligible decline nothing is said of one" "with no clause, written before version 3" "$out"
+world; rm -f "$MWR_TIMINGS_DIR/acme/widget.jsonl"
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#5486 a window no record ended in is unmeasured, never 0" "declines: window $S..$U unmeasured: no timing record ended in the window, calls=0" "$out"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

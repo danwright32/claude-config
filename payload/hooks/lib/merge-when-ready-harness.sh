@@ -294,6 +294,9 @@ case "$*" in
   "api repos/acme/widget/pulls/"*)
     fail_read pull
     n="$(printf '%s\n' "$*" | sed -nE 's#.*pulls/([0-9]+).*#\1#p')"
+    # A pull request a case wrote out in full is answered as written: merged or not, its merge
+    # commit and its description, which the night's record of deploys reads (claude-config#4920).
+    [ -s "$ST/pull-$n.json" ] && { cat "$ST/pull-$n.json"; exit 0; }
     b=main; grep -qx "$n" "$ST/stacked" 2>/dev/null && b=feat/x
     printf '{"number":%s,"base":{"ref":"%s"}}\n' "$n" "$b"
     ;;
@@ -548,6 +551,22 @@ case "$*" in
     # A merge that landed with nothing to complain about exits 0, as gh does. Without this the test
     # above was the script's last command, so every merge exited 1 (claude-config#2687).
     exit 0
+    ;;
+  # What reported on a merge commit (claude-config#4920): its check runs and its statuses, each as a
+  # case wrote it, or nothing having reported where it wrote none.
+  "api repos/acme/widget/commits/"*"/check-runs"*)
+    fail_read commit-checks
+    if [ -s "$ST/commit-check-runs" ]; then cat "$ST/commit-check-runs"; else printf '{"total_count":0,"check_runs":[]}\n'; fi
+    ;;
+  "api repos/acme/widget/commits/"*"/status"*)
+    fail_read commit-checks
+    if [ -s "$ST/commit-status" ]; then cat "$ST/commit-status"; else printf '{"state":"pending","total_count":0,"statuses":[]}\n'; fi
+    ;;
+  # The checks of one workflow run, read beside a skipped deploy check (claude-config#4920): as a
+  # case wrote them, or a run listing none where it wrote none.
+  "api repos/acme/widget/check-suites/"*"/check-runs"*)
+    fail_read suite-checks
+    if [ -s "$ST/suite-check-runs" ]; then cat "$ST/suite-check-runs"; else printf '{"total_count":0,"check_runs":[]}\n'; fi
     ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
 esac
