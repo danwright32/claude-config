@@ -1793,10 +1793,21 @@ file the gate reads writes to an argument, that argument as the command hands it
 as a write, in the folder the command runs in. That holds for a file on disk and for one the
 call writes from a heredoc and then runs. A script writes to an argument where a command of it
 sends its output to a target that starts with one (`"$1"`, `"$@"`, `"${2:-x}"`, `"$1/x"`,
-`"./$1"`), or hands such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git
-command that writes). A name the script sets from an argument counts as one wherever it is used
-(`f=$1`, a loop over `"$@"`, the `OPTARG` of `getopts`), and a script file that hands its
-argument on to a script file the gate reads is judged by what that file does with it. A word
+`"./$1"`, and behind the folder the script stands in, `"$PWD"/"$1"` and `"$(pwd)/$1"`), or hands
+such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git command that
+writes). A name the script sets from an argument counts as one wherever it is used (`f=$1`, a
+loop over `"$@"`, the `OPTARG` of `getopts`, and since the second phase a name `read`, `mapfile`
+or `readarray` fills from a here string of it, the name `printf -v` sets, an item of a list
+(`a[0]=$1`) and a name given it where it has no value (`${f:=$1}`)). A name filled from a file
+(`read f < "$1"`) holds what the file says and is no argument. A script file that hands its
+argument on to a script file the gate reads is judged by what that file does with it, and a file
+sourced with no words (`. lib.sh`) has the words of the script that sources it. A function the
+script calls is judged by the words it is called with: `put() { echo x > "$1"; }` called as
+`put "$1"`, as `put "$@"` or with a name set from an argument writes that argument, a function
+called by a function is followed the same way, and a `main "$@"` keeps each number the argument
+it was. A function that moves its words (`shift`) may write any word it was called with, and one
+the script never calls with an argument writes none. A name the call sets once to a plain value
+and hands on (`T=<a payload file>; bash tool.sh "$T"`) is the value it was set to. A word
 that only holds the argument further in lands somewhere else and is left: `"$work/seen-$1.txt"`
 and `/tmp/out/$1` are files under a folder of the script, as a target of a script that starts
 with a value is left when the rest of it is written out. A redirection that only reads (`<`, a
@@ -1806,7 +1817,9 @@ through, and refused the other way round. Every argument is judged where the wri
 all (`"$@"`, a loop over them) or the script moves them first (`shift`, `set --`), since which
 one a number then names is not worked out. A word of the command is counted as one argument
 only where it is plain letters, a string in single quotes, or a string in double quotes whose
-values are each `$NAME`, `${NAME}` or `$(cmd)`. Any other word is taken for one that may be no
+values are each `$NAME`, `${NAME}`, `$(cmd)`, a numbered one (`$1`) or one of `$*`, `$#`, `$?`,
+`$!`, `$$` and `$-`, each of which the shell makes one word. Any other word is taken for one that
+may be no
 word or several when the command runs: `$OUT` or `$(cmd)` outside quotes, a pattern, `"$@"`, and
 also `"${OUT:-x}"`, `"${TMPDIR%/}/o.txt"` and `"o[1].txt"`, which the shell does make one word.
 Such a word moves each word behind it, so a write to an argument at or behind it judges every
@@ -1817,13 +1830,19 @@ path as it asks the call, with each name those script files set written out, and
 anywhere else in the reading of script files asks the commands of those files the same way. A
 script that only reads what it is handed (`cat "$1"`, `grep`, `wc`, `diff`) is judged as before,
 and so is a script file that cannot be read, which was refused already when the command names a payload path beside it. Not read, and let
-through as before: an argument handed to `eval`, to a shell string, to a sourced file, to a
-program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how a wrapper script
-runs what it is given, and the same word handed to the same thing in the call itself is let
-through too; an argument under a folder only the run can work out (`"$root/$1"`); what a
-function does with the words it is called with (its `$1` is its own); a
+through as before: an argument handed to `eval`, to a shell string, to a file sourced with words
+of its own, to a program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how
+a wrapper script runs what it is given, and the same word handed to the same thing in the call
+itself is let through too; an argument under a folder only the run can work out (`"$root/$1"`); a
 script that changes folder to its argument and writes there by a relative name; a program the
-gate takes for no writer; and an argument of a Python script file (`sys.argv`).
+gate takes for no writer; an argument of a Python script file (`sys.argv`); a name the call sets
+in a loop (`for T in <a payload file>; do bash tool.sh "$T"; done`) or more than once; a script
+file the script names from its own place (`bash "$(dirname "$0")/tool.sh" "$1"`); and a write
+with `>|`, which the shared reader cuts as a pipe. One reading refuses more than the script
+does: `sed -i -e` is taken to write the word after `-e` as it is when typed in the call, so a
+function such as `sed_inplace() { sed -i -e "$1" "$2"; }` called with an argument as its
+expression is refused, which is what `tools/prove-it-fails.sh` handed a payload file now meets
+in the primary checkout while a watcher is live.
 `hooks/test-payload-write-gate-script-arguments.sh` holds the cases, on stand in files.
 
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the

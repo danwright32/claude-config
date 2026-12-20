@@ -4252,7 +4252,11 @@ EVERY_ONE = r"\s*for\s+(" + SCRIPT_NAME + r")\s*\Z"
 EVERY = "*"
 MOVES_THEM = re.compile(r"(?:^|[\s;&|({])(?:shift(?:\s|\Z)|set\s+--)")
 GETS_OPTIONS = r"(?:^|[\s;&|({])getopts\s"
-NAMES_ONE = re.compile(ARGUMENT.pattern + "|" + EVERY_ONE + "|" + GETS_OPTIONS)
+# A file sourced with no words has the words of the script that sources it, so a script whose
+# one command sources such a file names its arguments as well.
+SOURCES = (".", "source")
+SOURCES_BARE = r"(?:^|[\s;&|({])(?:\.|source)\s+\S+\s*\Z"
+NAMES_ONE = re.compile(ARGUMENT.pattern + "|" + EVERY_ONE + "|" + GETS_OPTIONS + "|" + SOURCES_BARE)
 # A redirection that only reads: a file, a here document or string, a copied descriptor.
 TAKES_INPUT = re.compile(r"(?:\{" + SCRIPT_NAME + r"\}|[0-9]*)<(?!>)")
 
@@ -4294,14 +4298,35 @@ def unquoted_text(raw):
         i += 1
     return "".join(out)
 
+def all_of(own):
+    """Every argument of its script file a command may name by $@: all of them where it stands in
+    no function, those a function is called with where it stands in one the script calls
+    (called_as), none in a function nothing is known to call."""
+    if own is True:
+        return {EVERY}
+    if not own:
+        return set()
+    return set().union(own["rest"], *own["by"].values()) | ({EVERY} if own["same"] else set())
+
 def named_in(live, st, own):
     """Which arguments of its script file a text holds, with what single quotes hold already
-    taken out: their numbers, or EVERY for $@ and the like and for a script that moves them."""
+    taken out: their numbers, or EVERY for $@ and the like and for a script that moves them.
+    own is True for a text that stands in no function, False in a function nothing is known to
+    call, and in a function the script calls what its words stand for (called_as)."""
     out = set()
-    if own:
+    if own is True:
         for m in ARGUMENT.finditer(live):
             number = re.search(r"[0-9]+", m.group(0))
             out.add(int(number.group(0)) if number else EVERY)
+    elif own:
+        # In the body of a function the script calls: the words it is called with (called_as).
+        for m in ARGUMENT.finditer(live):
+            number = re.search(r"[0-9]+", m.group(0))
+            if own["moved"] or not number:
+                out |= all_of(own)
+            else:
+                n = int(number.group(0))
+                out |= own["by"].get(n, set()) | own["rest"] | ({n} if own["same"] else set())
     if st["named"]:
         for m in st["named"].finditer(live):
             out |= st["names"][m.group(1)]
@@ -4317,7 +4342,7 @@ def arguments_named(text, st, own=True):
 # starts with such a value is left by the reading of its redirections too. So an argument is the
 # place a word names only at the head of the word: in the first value it holds, with nothing in
 # front of that but a quote, ./ or the folder the script stands in.
-HEAD_SKIPPED = re.compile(r"(?:[\s\"]|\./|\$PWD/|\$\{PWD\}/)*")
+HEAD_SKIPPED = re.compile(r"(?:[\s\"]|\./|(?:\$PWD|\$\{PWD\}|\$\(\s*pwd(?:\s+-[LP])?\s*\)|`pwd`)\"?/)*")
 PLAIN_VALUE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#!])")
 CLOSED_BY = {"{": "}", "(": ")"}
 # The name of an option written against its value (--out=$1, of=$1), and the sign of an output
@@ -4407,6 +4432,89 @@ def set_from(text, m):
     after = _sw.past_word(rest)
     return text if after is None else head_of(rest[:len(rest) - len(after)])
 
+# A NAME SET FROM AN ARGUMENT SOME OTHER WAY THAN NAME=word, AND A FUNCTION CALLED WITH ONE
+# (claude-config#5400). A script that reads its argument into a name (read, mapfile, printf -v,
+# an item of a list, ${NAME:=word}) and writes the name writes the argument, and so does one
+# whose function writes its own first word and is called with the argument. Each was let through:
+# the names were read from NAME=word alone, and the words of a function were taken for its own.
+ITEM_SET = re.compile(r"(?:^|[\s;&|({])(" + SCRIPT_NAME + r")\[[^\]\s]*\]\+?=")
+DEFAULT_SET = re.compile(r"\$\{(" + SCRIPT_NAME + r"):?=")
+PRINTF_SET = re.compile(r"(?:^|[\s;&|({])printf\s+-v\s+(" + SCRIPT_NAME + r")\s")
+READ_SET = re.compile(r"(?:^|[\s;&|({])(?:read|mapfile|readarray)\s([^<>;&|]*)<<<\s*")
+READ_NAME = re.compile(r"(?:^|\s)(" + SCRIPT_NAME + r")(?=\s|\Z)")
+FUNCTION_NAMED = re.compile(r"\s*(?:function\s+)?([^\s(){}]+)")
+ROUNDS_MAX = 8
+
+def first_word_head(rest):
+    """The head of the first word of rest (head_of), or all of rest where its end cannot be told."""
+    tail = _sw.past_word(rest)
+    return rest if tail is None else head_of(rest[:len(rest) - len(tail)])
+
+def set_otherwise(t):
+    """(a name, the text that says whether it is set from an argument) for each name a command
+    sets some other way than NAME=word, t with what single quotes hold taken out: an item of a
+    list, a name given a value where it has none, the name printf -v sets, and each name read,
+    mapfile or readarray fills from a here string. The head of the word for each, as set_from
+    takes it, and for printf every word behind the name. A name filled from a file (read f <
+    "$1") holds what the file says, which is no argument."""
+    out = []
+    for m in ITEM_SET.finditer(t):
+        out.append((m.group(1), first_word_head(t[m.end():])))
+    for m in DEFAULT_SET.finditer(t):
+        end, depth = len(t), 1
+        for j in range(m.end(), len(t)):
+            depth += (t[j] == "{") - (t[j] == "}")
+            if not depth:
+                end = j
+                break
+        out.append((m.group(1), head_of(t[m.end():end])))
+    for m in PRINTF_SET.finditer(t):
+        out.append((m.group(1), t[m.end():]))
+    for m in READ_SET.finditer(t):
+        value = first_word_head(t[m.end():])
+        out.extend((name, value) for name in READ_NAME.findall(m.group(1)))
+    return out
+
+def called_from(commands, within):
+    """{the name of a function of the file: [(which command calls it, the words it is called
+    with, how many of them are the word their place says)]}, for each command whose first word
+    is the name of a function the file holds the body of, outside that body. within: the name
+    of the function each command stands in, or None."""
+    known = set(inside for inside in within if inside)
+    out = {}
+    for i, text in enumerate(commands if known else ()):
+        bare = text.lstrip()
+        head = FUNCTION_HEAD.match(bare)
+        if head:
+            bare = bare[head.end():].lstrip().lstrip("{")
+        bare = _sw.command_rest(_sw.spaced(bare))[0]
+        first = bare.split(None, 1)[0] if bare.strip() else ""
+        if first in known and within[i] != first:
+            out.setdefault(first, []).append((i,) + tuple(words_handed(bare, first)))
+    return out
+
+def called_as(sites, st, own, moved):
+    """What the words of a function stand for, from the commands that call it (called_from):
+    {"by": the arguments of the script file its word of each number lands at, "rest": those any
+    other word of it may be, "same": whether it is called with "$@" where that is every argument
+    of the script, so that each number is the same argument, "moved": whether its body moves
+    its words}. False where no call of it stands where the arguments of the script are told."""
+    by, rest, same, known = {}, set(), False, False
+    for i, words, counted in sites:
+        if own[i] is False:
+            continue
+        known = True
+        if len(words) == 1 and words[0] == "\"$@\"" and (own[i] is True or own[i]["same"]):
+            same = True
+            continue
+        for k, w in enumerate(words):
+            placed = argument_placed(w, st, own[i])
+            if k < counted:
+                by.setdefault(k + 1, set()).update(placed)
+            else:
+                rest |= placed
+    return {"by": by, "rest": rest, "same": same, "moved": moved} if known else False
+
 def script_arguments(commands, args, counted, base, values, lost, up):
     """What judging a write to an argument needs of one shell script file. commands: the text of
     each command of the file. args: the words it is handed, read in base, with values what the
@@ -4420,23 +4528,30 @@ def script_arguments(commands, args, counted, base, values, lost, up):
     if not args or not any(NAMES_ONE.search(t) for t in commands):
         return None
     depth, bodies, waits, own = 0, [], False, []
+    # The name of the function each command stands in the body of, or None, and the names of
+    # the functions whose bodies are open.
+    within, heads, opened = [], [], None
     for text in commands:
         spread = _sw.spaced(text)
         rest = _sw.command_rest(spread)[0]
         front = spread[:len(spread) - len(rest)] if rest and spread.endswith(rest) else ("" if rest else spread)
         if _sw.FUNC_BODY_OPENS.match(text):
             waits = True
+            opened = FUNCTION_NAMED.match(text)
         # A brace that opens a group or a body: a word of its own, or written against the ().
         for _ in re.findall(r"(?:^|[\s)])\{(?=\s|\Z)", front):
             depth += 1
             if waits:
                 bodies.append(depth)
+                heads.append(opened.group(1) if opened else "")
                 waits = False
         # The command that opens a body and the one that closes it are both inside it.
         inside_one = bool(bodies)
+        within.append(heads[-1] if inside_one and heads and heads[-1] else None)
         if rest.lstrip().startswith("}"):
             if bodies and bodies[-1] == depth:
                 bodies.pop()
+                del heads[-1:]
             depth = max(depth - 1, 0)
         own.append(not inside_one)
     texts = [unquoted_text(t) for t in commands]
@@ -4444,24 +4559,41 @@ def script_arguments(commands, args, counted, base, values, lost, up):
     st = {"args": args, "counted": counted, "base": base, "values": values, "lost": lost, "up": up, "own": own,
           "at": 0, "judged": set(), "named": None, "names": names,
           "moved": any(alone and MOVES_THEM.search(t) for t, alone in zip(texts, own))}
-    for t, alone in zip(texts, own):
-        every_one = re.match(EVERY_ONE, t)
-        if alone and every_one:
-            names[every_one.group(1)] = {EVERY}
-        if alone and re.search(GETS_OPTIONS, t):
-            names["OPTARG"] = {EVERY}
-    sets = [(m.group(1) or m.group(2), set_from(t, m), alone)
-            for t, alone in zip(texts, own) for m in SETS_A_NAME.finditer(t)]
+    sets = [(m.group(1) or m.group(2), set_from(t, m), i)
+            for i, t in enumerate(texts) for m in SETS_A_NAME.finditer(t)]
+    sets += [(name, value, i) for i, t in enumerate(texts) for name, value in set_otherwise(t)]
+    calls = called_from(commands, within)
+    moves = set(inside for inside, t in zip(within, texts) if inside and MOVES_THEM.search(t))
+    # The names are worked out, then what the words of each function the script calls stand for
+    # (called_as), which a name may change in turn: a few times over, until neither changes.
+    rounds = 0
     while True:
+        for t, alone in zip(texts, own):
+            every_one = re.match(EVERY_ONE, t)
+            if alone and every_one:
+                names.setdefault(every_one.group(1), set()).update(all_of(alone))
+            if alone and re.search(GETS_OPTIONS, t):
+                names.setdefault("OPTARG", set()).update(all_of(alone))
         st["named"] = re.compile(r"\$\{?[#!]?(" + "|".join(sorted(names)) + r")(?![A-Za-z0-9_])") if names else None
         grew = False
-        for name, value, alone in sets:
-            hit = named_in(value, st, alone)
+        for name, value, i in sets:
+            hit = named_in(value, st, own[i])
             if hit and not hit <= names.get(name, set()):
                 names.setdefault(name, set()).update(hit)
                 grew = True
-        if not grew:
+        if grew:
+            continue
+        again = False
+        for called, sites in calls.items():
+            stand = called_as(sites, st, own, called in moves)
+            for i, inside in enumerate(within):
+                if inside == called and own[i] != stand:
+                    own[i], again = stand, True
+        if not again:
             return st
+        rounds += 1
+        if rounds > ROUNDS_MAX:
+            raise ValueError("functions that call one another more deeply than are followed")
 
 def hands_argument(text, st, own):
     """Which arguments of its script file a command of the file hands to a program that writes
@@ -4889,6 +5021,9 @@ if MAY_SET_A_NAME.search(cmd) or ("<<" in cmd and ("patch" in cmd or "apply" in 
 # first and with the cd written out after, so what the first reading names (a script file it
 # cannot place, refused beside a payload path) is still named: the second only adds.
 SCRIPT_CMD = cmd
+# What each name the call sets once stands for, for a word a command of the call hands a script
+# file that writes it (claude-config#5400): T=<payload file>; bash w.sh "$T".
+CALL_VALUES = dict((k, v) for k, v in ((MORE or {}).get("values") or {}).items() if isinstance(v, str)) or None
 if MORE and MORE.get("values") and "$" in cmd:
     def cd_written_out(m):
         v = MORE["values"].get(m.group(3) or m.group(4))
@@ -5650,8 +5785,16 @@ try:
                         set_by[depth + 1] = None
                         lost[depth + 1] = " ".join(inside)
                     try:
-                        handed[depth + 1] = script_arguments(inside, *words_handed(text, _sw.script_file(why)),
-                                                             b, set_by.get(depth), lost.get(depth), takes)
+                        given = words_handed(text, _sw.script_file(why))
+                        if st is not None and alone is True and not given[0] and wrapper.rsplit("/", 1)[-1] in SOURCES:
+                            # A file sourced with no words has the words of the file that sources it.
+                            handed[depth + 1] = script_arguments(inside, st["args"], 0 if st["moved"] else st["counted"],
+                                                                 st["base"], st["values"], st["lost"], st["up"])
+                        else:
+                            # A word a command of the call hands on may hold a name the call set.
+                            handed[depth + 1] = script_arguments(inside, given[0], given[1], b,
+                                                                 set_by.get(depth) if depth else CALL_VALUES,
+                                                                 lost.get(depth), takes)
                     except Exception:
                         arguments_unread(b, st, " ".join([text, lost.get(depth) or ""]
                                                          + names_said(set_by.get(depth))))
