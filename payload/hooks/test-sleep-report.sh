@@ -1516,10 +1516,15 @@ check_eq "a merge whose every listed check was skipped where no check failed is 
 check_eq "and hands the morning no row, saying nothing needs a look (#4920)" "|1" "$(deploy_needs g87)|$(printf '%s\n' "$r" | grep -c '^Nothing needs a look\.$')"
 
 # A record that cannot be read is said, loudly, in the same place, and put to Dan: never an empty night (L10).
+# It is that repository's alone: another repository's deploy beside it is still read and reported.
 deploy_night g83; deploy_let g83 5 60; printf 'not a record' > "$WORK/g83/.claude/state/sleep/deploys/g83/acme@widget@6.entry.json"
+printf '{"v":1,"repo":"acme/gadget","pr":9,"at":%s,"session":"aaaa1111","checks":["Deploy app"]}' "$((SINCE + 60000 * 30))" > "$WORK/g83/.claude/state/sleep/deploys/g83/acme@gadget@9.entry.json"
+printf '{"number":9,"merged":true,"merge_commit_sha":"%s","body":""}' "$DN_SHA9" > "$FAKE/gh-api-repos_acme_gadget_pulls_9"
+printf '{"total_count":1,"check_runs":[{"id":1,"name":"Deploy app","status":"completed","conclusion":"success","check_suite":{"id":62}}]}' > "$FAKE/gh-api-repos_acme_gadget_commits_${DN_SHA9}_check-runs_check_name_Deploy%20app_per_page_100"
 r="$(deploy_render g83 --final)"
-DN_UNREAD="The record of tonight's deploys could not be read (acme@widget@6.entry.json is not JSON), so which merges deployed overnight and how each ended is not known."
-check_eq "a record of the night's deploys that cannot be read is said where the deploys would be (#4920)" "$DN_UNREAD" "$(section_rows "$r" "Overnight deploys")"
+DN_UNREAD="The record of tonight's deploys in acme/widget could not be read (acme@widget@6.entry.json is not JSON), so which merges deployed there overnight and how each ended is not known."
+DN_BESIDE="acme/gadget: the deploy of PR #9, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA9:0:12})."
+check_eq "one repository's record of the night's deploys that cannot be read is said where the deploys would be, and another repository's deploy is still reported (#4920)" "$(printf '%s\n%s' "$DN_UNREAD" "$DN_BESIDE")" "$(section_rows "$r" "Overnight deploys")"
 check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_UNREAD" "$(deploy_needs g83)"
 
 # Nor is a reading that could not be run: node missing or too old to run the mod's files.

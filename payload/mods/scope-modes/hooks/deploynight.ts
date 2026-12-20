@@ -44,7 +44,8 @@ import { etWhen } from './sleep.ts'
 // deploy goes only a pull request that reverts it or names it as the failure it fixes, on a line of
 // its own in its body that a reader of the description sees, and that GitHub shows was opened after
 // that merge, so a failed deploy can always be repaired by a pull request made to repair it. A
-// record that cannot be read or written refuses, and never reads as an empty night.
+// repository's record that cannot be read or written refuses the merges of that repository, and
+// never reads as an empty night; another repository is judged from its own files alone.
 //
 // Pure: the folder is reached through `DeployStore` and GitHub through `GhJson`, which register.ts
 // and hooks/lib/sleep-deploys.mjs each hand in, and the time is the asker's `now`.
@@ -100,16 +101,36 @@ const isPr = (n: unknown): n is number => typeof n === 'number' && Number.isSafe
 const isAt = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 const isChecks = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(s => typeof s === 'string' && s.trim() !== '')
 
-/** The whole night as recorded, or why it cannot be read. A folder not made yet is a night with no merge in it. */
-export const readNight = async (store: DeployStore): Promise<Night | { why: string }> => {
-  let names: string[]
+// The repository a record's file says it belongs to, by the name fileOf gives it. Read in lower
+// case, so a name spelled in another case is still that repository's to answer for.
+const repoOfName = (name: string): string | undefined => {
+  const m = /^([\w.-]+)@([\w.-]+)@/.exec(name.toLowerCase())
+  return m ? `${m[1]}/${m[2]}` : undefined
+}
+
+// The names of the night's records, or why its folder cannot be listed.
+const listRecords = async (store: DeployStore): Promise<string[] | { why: string }> => {
   try {
-    names = await store.list()
+    return (await store.list()).filter(name => KIND.test(name)).sort()
   } catch (err) {
     return { why: `its folder could not be listed (${said(err)})` }
   }
+}
+
+/**
+ * The night as recorded, or why it cannot be read: the whole of it, or with `repo` the records of
+ * that one repository, read without any other's, so a record that cannot be read stops only the
+ * repository it belongs to. A folder not made yet is a night with no merge in it.
+ */
+export const readNight = async (store: DeployStore, repo?: string): Promise<Night | { why: string }> => {
+  const names = await listRecords(store)
+  if (!Array.isArray(names)) return names
+  return readRecords(store, repo === undefined ? names : names.filter(name => repoOfName(name) === repo.toLowerCase()))
+}
+
+const readRecords = async (store: DeployStore, names: string[]): Promise<Night | { why: string }> => {
   const night: Night = { entries: [], failed: [], ended: [], held: [], past: [], through: [] }
-  for (const name of [...names].sort()) {
+  for (const name of names) {
     const kind = KIND.exec(name)?.[1]?.replace(/-\d+$/, '') as Kind | undefined
     if (!kind) continue
     let text: string | null
@@ -434,7 +455,7 @@ const wentWrong = (f: { why: string; skipped?: true }): string => (f.skipped ? `
 export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJson): Promise<Stop> => {
   const { repo, pr, checks } = ask
   if (!checks.length) return { allow: false, cause: 'record', again: false, why: `no deploy check is listed for ${repo}, so how a deploy there ended could not be read`, next: LEAVE }
-  const night = await readNight(store)
+  const night = await readNight(store, repo)
   if ('why' in night) return { allow: false, cause: 'record', again: false, why: `the record of tonight's deploys could not be read (${night.why}), so whether an earlier deploy in ${repo} failed is not known`, next: LEAVE }
 
   const mine = await api(prEndpoint(repo, pr))
@@ -603,7 +624,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
   // once more: another pull request let through there now, by an entry or a later ask, that was
   // not there before is a merge let through at the same moment, and each of the two is refused and
   // may be sent again.
-  const after = await readNight(store)
+  const after = await readNight(store, repo)
   if ('why' in after) return { allow: false, cause: 'record', again: false, why: `the record of tonight's deploys could not be read back (${after.why}), so whether another merge in ${repo} was let through at the same moment is not known`, next: LEAVE }
   const throughOthers = (n: Night) => [...n.entries, ...n.through].filter(t => sameRepo(t.repo, repo) && t.pr !== pr)
   const seen = new Set(throughOthers(night).map(t => `${t.pr}@${t.at}`))
@@ -649,6 +670,8 @@ export const prOfPinned = (command: Cmd, form: PinnedForm, repo: string): { pr: 
 }
 
 const RANK = { failed: 0, unconfirmed: 1, live: 2, skipped: 3, unmerged: 4, unread: 5 } as const
+// A record that could not be read leads the rows: what it hides may be worse than any row under it.
+const UNREAD_RECORD = -1
 
 /** One line of the morning report's lead. `look` marks one Dan is asked about in the morning: a failed or unconfirmed deploy, or a record that could not be read. */
 export type ReportRow = { text: string; look: boolean }
@@ -661,10 +684,24 @@ export type ReportRow = { text: string; look: boolean }
  * and a record that cannot be read is one row saying so.
  */
 export const nightReport = async (store: DeployStore, api: GhJson | null): Promise<ReportRow[]> => {
-  const night = await readNight(store)
-  if ('why' in night) return [{ look: true, text: `The record of tonight's deploys could not be read (${night.why}), so which merges deployed overnight and how each ended is not known.` }]
+  const names = await listRecords(store)
+  if (!Array.isArray(names)) return [{ look: true, text: `The record of tonight's deploys could not be read (${names.why}), so which merges deployed overnight and how each ended is not known.` }]
   const rows: { rank: number; repo: string; pr: number; row: ReportRow }[] = []
-  for (const e of night.entries) {
+  // Each repository's records are read apart, as the stop reads them, so one that cannot be read
+  // is said for that repository and the rest of the night is still reported.
+  const byRepo = new Map<string, string[]>()
+  for (const name of names) {
+    const repo = repoOfName(name)
+    if (repo) byRepo.set(repo, [...(byRepo.get(repo) ?? []), name])
+    else rows.push({ rank: UNREAD_RECORD, repo: '', pr: 0, row: { look: true, text: `The record of tonight's deploys holds ${name}, which names no repository, so it was not read.` } })
+  }
+  const nights: Night[] = []
+  for (const [repo, own] of byRepo) {
+    const night = await readRecords(store, own)
+    if ('why' in night) rows.push({ rank: UNREAD_RECORD, repo, pr: 0, row: { look: true, text: `The record of tonight's deploys in ${repo} could not be read (${night.why}), so which merges deployed there overnight and how each ended is not known.` } })
+    else nights.push(night)
+  }
+  for (const { night, e } of nights.flatMap(night => night.entries.map(e => ({ night, e })))) {
     const mark = night.failed.find(f => sameRepo(f.repo, e.repo) && f.pr === e.pr)
     const done = night.ended.find(d => sameRepo(d.repo, e.repo) && d.pr === e.pr)
     const outcome: Outcome | { kind: 'unread' } = mark ? { kind: 'failed', why: mark.why, ...(mark.skipped ? { skipped: true as const } : {}) } : done ? { kind: done.how, why: done.why } : api ? await deployOutcome(e.repo, e.pr, e.checks, api) : { kind: 'unread' }

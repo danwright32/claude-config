@@ -840,6 +840,79 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
     expect(s.why).toBe("this merge could not be written to the record of tonight's deploys (ENOSPC: no space left on device), so it was not let through")
   })
 
+  describe('a record that cannot be read or written stops only its own repository', () => {
+    const BAD = fileOf('o/a', 10, 'entry')
+    const unread = (why: string) => `the record of tonight's deploys could not be read (${why}), so whether an earlier deploy in o/a failed is not known`
+    // Repository o/b beside it: one merge let through earlier, whose deploy passed.
+    const beside = { ...entry(20, {}, 'o/b') }
+    const github = { ...mergedPr(20, 'b', PASSED, 'o/b'), ...openPr(21, '', 'o/b') }
+
+    test("one repository's record that cannot be read refuses its merges, a named fix among them, and another repository is judged from its own", async () => {
+      const bad: [string, string, string][] = [
+        [BAD, '{', `${BAD} is not JSON`],
+        [fileOf('o/a', 10, 'failed'), '{"v":1}', `${fileOf('o/a', 10, 'failed')} is not a record this reader knows`],
+        [fileOf('o/a', 11, 'held', 10), Object.values(entry(11, {}, 'o/b'))[0] as string, `${fileOf('o/a', 11, 'held', 10)} is not a record this reader knows`],
+        // A name spelled in another case is still that repository's, never one passed over.
+        ['O@A@10.entry.json', Object.values(entry(10, {}, 'o/a'))[0] as string, 'O@A@10.entry.json holds the record of another pull request'],
+      ]
+      for (const [name, text, why] of bad) {
+        const f = folder({ [name]: text, ...beside })
+        const asked: string[] = []
+        const plain = refused(await judgeDeployStop(ask(12, 'o/a'), f.store, apiOf(openPr(12, '', 'o/a'), asked)))
+        expect(plain).toMatchObject({ cause: 'record', again: false })
+        expect(plain.why).toBe(unread(why))
+        const fix = refused(await judgeDeployStop(ask(13, 'o/a'), f.store, apiOf(openPr(13, 'Fixes the overnight deploy of #10', 'o/a'), asked)))
+        expect(fix).toMatchObject({ cause: 'record', again: false })
+        expect(fix.why).toBe(unread(why))
+        expect(asked).toEqual([])
+        expect(await judgeDeployStop(ask(21, 'o/b'), f.store, apiOf(github))).toEqual(LET)
+        expect(Object.keys(f.files).sort()).toEqual([name, fileOf('o/b', 20, 'entry'), fileOf('o/b', 20, 'ended'), fileOf('o/b', 21, 'entry')].sort())
+      }
+    })
+
+    test("a file of one repository that goes bad while another's merge is written does not refuse that merge", async () => {
+      const f = folder({ ...beside }, {}, { [BAD]: '{' })
+      expect(await judgeDeployStop(ask(21, 'o/b'), f.store, apiOf(github))).toEqual(LET)
+      expect(refused(await judgeDeployStop(ask(12, 'o/a'), f.store, apiOf(openPr(12, '', 'o/a')))).why).toBe(unread(`${BAD} is not JSON`))
+    })
+
+    test("one repository's record that cannot be written refuses its merges, a named fix among them, and another repository's merge is written and let through", async () => {
+      const f = folder({ ...entry(10, {}, 'o/a'), ...beside })
+      const create = f.store.create
+      f.store.create = async (name, text) => {
+        if (name.startsWith('o@a@')) throw new Error('EACCES: permission denied')
+        return create(name, text)
+      }
+      const unwritten = "this merge could not be written to the record of tonight's deploys (EACCES: permission denied), so it was not let through"
+      const passed = { ...mergedPr(10, 'a', PASSED, 'o/a'), ...openPr(12, '', 'o/a') }
+      expect(refused(await judgeDeployStop(ask(12, 'o/a'), f.store, apiOf(passed)))).toMatchObject({ cause: 'record', again: false, why: unwritten })
+      const failed = { ...landed(mergedPr(10, 'a', FAILED, 'o/a'), 10, 'o/a'), ...openPr(13, 'Fixes the overnight deploy of #10', 'o/a') }
+      expect(refused(await judgeDeployStop(ask(13, 'o/a'), f.store, apiOf(failed)))).toMatchObject({ cause: 'record', again: false, why: unwritten })
+      expect(await judgeDeployStop(ask(21, 'o/b'), f.store, apiOf(github))).toEqual(LET)
+      expect(Object.keys(f.files).filter(n => n.startsWith('o@a@'))).toEqual([fileOf('o/a', 10, 'entry')])
+    })
+
+    test('with both records readable each repository is judged from its own, as before', async () => {
+      const f = folder({ ...entry(10, {}, 'o/a'), ...beside })
+      const s = refused(await judgeDeployStop(ask(12, 'o/a'), f.store, apiOf({ ...mergedPr(10, 'a', FAILED, 'o/a'), ...openPr(12, '', 'o/a') })))
+      expect(s).toMatchObject({ cause: 'failed', again: false, blocker: 10 })
+      expect(await judgeDeployStop(ask(21, 'o/b'), f.store, apiOf(github))).toEqual(LET)
+    })
+
+    test('a folder that cannot be listed is every repository\'s record unread, so each is refused', async () => {
+      const f = folder({ ...beside }, { list: 'EACCES: permission denied' })
+      expect(refused(await judgeDeployStop(ask(12, 'o/a'), f.store, apiOf(openPr(12, '', 'o/a')))).cause).toBe('record')
+      expect(refused(await judgeDeployStop(ask(21, 'o/b'), f.store, apiOf(github))).cause).toBe('record')
+    })
+
+    test("readNight asked for one repository reads that repository's records and no other's", async () => {
+      const f = folder({ [BAD]: '{', ...beside })
+      expect(await readNight(f.store, 'o/a')).toEqual({ why: `${BAD} is not JSON` })
+      expect(await readNight(f.store, 'O/B')).toMatchObject({ entries: [{ repo: 'o/b', pr: 20 }] })
+      expect(await readNight(f.store)).toEqual({ why: `${BAD} is not JSON` })
+    })
+  })
+
   test('a pull request GitHub cannot be asked about is refused until GitHub answers, and one already merged merges nothing, so it is let through unrecorded', async () => {
     const f = folder()
     const s = refused(await judgeDeployStop(ask(12), f.store, apiOf({ [prEndpoint('o/r', 12)]: { fails: 'HTTP 502' } })))
@@ -998,5 +1071,20 @@ describe("the morning report's lead", () => {
     expect(await nightReport(folder({}, { list: 'EACCES: permission denied' }).store, apiOf({}))).toEqual([
       { look: true, text: "The record of tonight's deploys could not be read (its folder could not be listed (EACCES: permission denied)), so which merges deployed overnight and how each ended is not known." },
     ])
+  })
+
+  test("one repository's record that cannot be read is named first and put to Dan, and the other repositories' deploys are still reported", async () => {
+    const bad = fileOf('o/a', 10, 'entry')
+    const files = { [bad]: '{', ...entry(11, {}, 'o/a'), ...entry(20, {}, 'o/b'), [fileOf('o/b', 20, 'ended')]: JSON.stringify({ v: 1, repo: 'o/b', pr: 20, at: T, how: 'live', why: 'its check Deploy app passed' }) }
+    expect(await nightReport(folder(files).store, null)).toEqual([
+      { look: true, text: `The record of tonight's deploys in o/a could not be read (${bad} is not JSON), so which merges deployed there overnight and how each ended is not known.` },
+      { look: false, text: `o/b: the deploy of PR #20, let through at ${etWhen(LONG_AGO)}, is live (its check Deploy app passed).` },
+    ])
+  })
+
+  test('a record file that names no repository is said and put to Dan, and stops no repository', async () => {
+    const files = { 'stray.entry.json': '{', ...entry(20, {}, 'o/b') }
+    expect((await nightReport(folder(files).store, null))[0]).toEqual({ look: true, text: "The record of tonight's deploys holds stray.entry.json, which names no repository, so it was not read." })
+    expect(await judgeDeployStop(ask(21, 'o/b'), folder(files).store, apiOf({ ...mergedPr(20, 'b', PASSED, 'o/b'), ...openPr(21, '', 'o/b') }))).toEqual(LET)
   })
 })
