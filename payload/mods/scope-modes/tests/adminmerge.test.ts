@@ -107,6 +107,26 @@ describe('the repository must opt in, and its night must let it merge', () => {
       expect(asked).toEqual([])
     }
   })
+  test('where a merge deploys and the entry says deployingMerge, the lists allow it and GitHub decides: green merges, one check still running does not (#4920)', async () => {
+    const DEPLOYS = nightWith({ repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned' })
+    expect(adminMergeNightRefusal(DEPLOYS, 'o/r')).toBeUndefined()
+    const asked: string[] = []
+    expect(await judge(PINNED, green(), DEPLOYS, asked)).toBeUndefined()
+    expect(asked).toContain(`repos/o/r/commits/${SHA}/check-runs?per_page=100`)
+    const running = green()
+    running[`repos/o/r/commits/${SHA}/check-runs?per_page=100`] = {
+      total_count: 2,
+      check_runs: [
+        { name: 'test', status: 'in_progress', conclusion: null },
+        { name: 'lint', status: 'completed', conclusion: 'success' },
+      ],
+    }
+    expect(await judge(PINNED, running, DEPLOYS)).toBe('admin merge PR #846 in o/r, whose required check test is in_progress on its head commit')
+    expect(await judge('gh pr merge 846 --admin --squash', green(), DEPLOYS)).toBe('admin merge a PR without --match-head-commit naming its full head commit')
+    // Only the exact value opts in, and it needs no adminMerge beside it.
+    expect(adminMergeNightRefusal(nightWith({ repo: 'o/r', mergeDeploys: true, deployingMerge: 'always' }), 'o/r')).toBe('admin merge a PR in o/r, where a merge deploys, so it is never merged overnight')
+    expect(adminMergeNightRefusal(nightWith({ repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned' }, { waitOwners: ['O'] }), 'o/r')).toMatch(/^admin merge a PR in o\/r, and every repository owned by O waits overnight/)
+  })
 })
 
 describe('GitHub must show the pinned commit green', () => {
