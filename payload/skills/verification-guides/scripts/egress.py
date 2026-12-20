@@ -260,11 +260,12 @@ HTTP(S)_PROXY is ignored by Node's fetch (node 22 reached 1.1.1.1 directly with 
 port) and by any raw socket; a sandbox profile cannot name a host other than `*` or `localhost`,
 so it cannot enforce an allow list itself; and packet capture needs root (/dev/bpf* is root only).
 
-A second method is in this file and nothing selects it (claude-config#3576 phase 2, #5393):
-RefusingMonitor, which measures nothing and has the sandbox refuse every connection off this
-machine, proved by a canary at each end of the run. Everything above is the method that
-measures, and none of it is changed by the second. Which method a run uses is chosen by nothing
-here: no setting names RefusingMonitor (claude-config#3576, phase 3).
+A second method is in this file (claude-config#3576 phase 2, #5393): RefusingMonitor, which
+measures nothing and has the sandbox refuse every connection off this machine, proved by a canary
+at each end of the run. Everything above is the method that measures, and none of it is changed by
+the second. Which method a run uses is the project's choice, egress.method in its areas.json
+(`measure` unless it says `refuse`), and is chosen in one place, run_session.egress_monitor. Every
+egress field names the method it was written under (`method`).
 
 Env, for tests: VERIFICATION_EGRESS_SANDBOX (default /usr/bin/sandbox-exec) and
 VERIFICATION_EGRESS_LOG (default /usr/bin/log), the two tools a monitor cannot start without, and
@@ -305,6 +306,7 @@ LOG = "/usr/bin/log"
 LSOF = "/usr/sbin/lsof"
 OPEN_SOCKETS_MAX_S = 10  # the one listing of every open connection, taken when setup has ended
 MONITOR = "sandbox-exec reports read with log stream, named with lsof"
+MEASURE = v.EGRESS_MEASURE  # this method's name in a receipt's egress field
 CANARY_RETRY_S = 1.0  # how long one canary is waited for before another is fired: never a fixed wait
 STREAM_STOP_S = 10
 CANARY_RUN_MAX_S = 30  # one canary process, which a loaded Mac can take seconds to start
@@ -3682,7 +3684,7 @@ class Monitor:
         # Only a project that sets up has the key, so a run of any other reads as it always did.
         setup = {} if self.setup_allow is None else {"setup": self.setup_field()}
         return {**setup,
-                "verdict": verdict, "why": why, "monitor": MONITOR, "allowed_hosts": self.allow,
+                "verdict": verdict, "why": why, "method": MEASURE, "monitor": MONITOR, "allowed_hosts": self.allow,
                 "allowed_unresolved": self.unresolved, "measured_from": self.started_at,
                 "measured_to": v.utc_now() if verdict != "unmeasured" else None,
                 "destinations": list(destinations), "unnamed": list(unnamed), "refused": list(refused),
@@ -4098,16 +4100,25 @@ def refused_entries(refusals, by_the_rule):
 
 # -- the second method: refuse, and measure nothing (claude-config#3576 phase 2, #5393) ------------
 #
-# No setting selects this method (claude-config#3576, phase 3), and NothingSelectsIt in
-# test_egress_refusing.py fails when another script names it. Under it a connection off this
-# machine is refused rather than measured, so it never reaches the outside to be named not-clean.
+# A project selects this method with egress.method in its areas.json, and run_session.egress_monitor
+# is the one place that acts on it. Under it a connection off this machine is refused rather than
+# measured, so it never reaches the outside to be named not-clean.
 #
 # Why a second method. macOS does not write the first 8 sandbox reports a minute from programs
 # Apple did not sign (claude-config#5393), a refusal's line included, so on such a Mac a run that
 # measures reads `unmeasured` nearly every time. Enforcement held in every measurement where the
 # log did not. So this method rests on the sandbox's refusal and on nothing the log shows.
-REFUSE = "refuse"  # the method's name in a receipt's egress field
+REFUSE = v.EGRESS_REFUSE  # the method's name in a receipt's egress field
 REFUSING_MONITOR = "sandbox-exec refusing every connection off this machine, proved by a canary at each end of the run"
+MONITOR_OF = {MEASURE: MONITOR, REFUSE: REFUSING_MONITOR}
+
+
+def unmeasured(why, method=MEASURE):
+    """The egress field of a run that no monitor gave a verdict for: unmeasured, with why, under
+    the method the run was started under. Its monitor is the one of that method, and none where
+    `method` is no method: the name is kept as it was found, and nothing is claimed for it."""
+    return {"verdict": "unmeasured", "why": why, "method": method,
+            "monitor": MONITOR_OF.get(v.egress_method({"method": method}))}
 # What the canary tries, as bash names a connection: UDP and TCP, to one IPv4 and one IPv6 address
 # kept for documentation, which no host answers, and then a UDP connect to this machine, which
 # sends no packet. UDP goes first: where the profile refuses nothing a UDP connect succeeds at
@@ -4125,16 +4136,6 @@ REFUSE_CANARY = ('echo $$; for t in "$@"; do { :; } 3<>"/dev/$t" && { echo "== $
 REFUSAL_WORDS = "connect: Operation not permitted"
 REFUSE_CANARY_ENV = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}  # the words above are read, so they are never translated
 REFUSE_CANARY_SAID = re.compile(r"^== (\S+) ([01])\Z")
-
-
-def names_this_machine(host):
-    """Whether a listed host is this machine, by its name or as a loopback address. No lookup is made."""
-    if host in v.EGRESS_LOCAL_HOSTS:
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def refuse_canary_reading(returncode, stdout, stderr):
@@ -4239,7 +4240,7 @@ class RefusingMonitor(Monitor):
                               % self.sandbox)
         listed = []
         for host in self.allow + (self.setup_allow or []):
-            if not names_this_machine(host) and host not in listed:
+            if not v.names_this_machine(host) and host not in listed:
                 listed.append(host)
         if listed:
             raise Unavailable("the method that refuses lets no listed host through, since a sandbox profile can name"

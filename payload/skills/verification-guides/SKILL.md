@@ -35,7 +35,7 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `commands.stamp` | Optional. Prints the commit the SERVED build reports (a `/__build` route, a footer). Recorded as the receipt's `build_stamp`; the merge check wants it to equal the head SHA. |
 | `commands.native_shot` | Required when any screen is native, else absent. Runs the offscreen test that photographs one native screen, from the checkout root, with the shot named in `VERIFICATION_SHOT_*` (below). |
 | `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end), `setup_s` 600 (how long `commands.setup` may run before it is ended and the run with it). |
-| `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...]}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. |
+| `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...], "method": "measure"}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. `method` is how the run's egress is judged: `measure`, which is what a project that names none gets, or `refuse` (The egress method, below). Any other value is refused (`areas-bad-egress-method`), and so is `refuse` with a host on either list that is not this machine (`areas-refuse-outside-host`, naming the host). |
 | `areas` | A list of `{"name", "guide", "owns", "screens"}`: a lower case hyphenated name, the guide's repository path, the glob patterns of the files the area owns, and optionally the screens its pull requests are pictured at (below). |
 | `exempt` | A list of `{"glob", "why"}`: files no area verifies, each with its reason. |
 | `seeds` | Optional `{<name>: {"synthetic": true or false, "why": <one line>}}`: the data each screen is shot with. `synthetic` true declares it made up, the only data a PUBLIC repository may show pictures of. |
@@ -194,6 +194,44 @@ own macOS sandbox fails under this one, which shows as serve stopping, and the k
 repeated reports, so `reports` is a lower bound. `egress.jsonl` beside the receipt is the monitor's
 own log of every report and every refusal as it arrived, and of every canary and test connection
 as it was made.
+
+**The egress method.** `egress.method` in `areas.json` says how a run's egress is judged, and
+every receipt names the method it ran under, in `egress.method`. `measure` is everything above,
+and it is what a project that names no method gets. `refuse` is for a Mac whose log withholds
+sandbox reports, where a run that measures reads `unmeasured` nearly every time (#5393). Under
+`refuse` serve, setup and every drive call run under one profile that refuses every connection to
+an address that is not this machine's, and nothing is measured:
+
+- `clean` means the block was proved on before anything of the project was run and again at the
+  end of the run. The proof is a canary under the run's own profile file: each of its connects off
+  this machine (UDP and TCP, to an IPv4 and an IPv6 address reserved for documentation) was
+  refused by the sandbox, and its connect to this machine went through. `egress.proof` holds each
+  run of the canary.
+- `clean` does not mean the app tried nothing. A refused connection reads `clean`, because it was
+  stopped before it left this Mac. The receipt says `method: refuse`, so a reader of a `clean`
+  knows which of the two meanings it has.
+- The verdict is `clean` or `unmeasured`, never `not-clean`. `unmeasured` gives the reason: the
+  profile could not be written or applied, the canary could not run, one of its connects off this
+  machine was let through or failed for another reason, its connect to this machine failed, setup
+  did not run to its end, or the log showed a connection let through under the run's profile.
+- `egress.refused` lists the refused attempts this Mac's log carried, which is how a project finds
+  the host its app needs. The list decides nothing and is never whole: `egress.refusals.state`
+  says `as-logged` or `unmeasured`, and neither says that nothing was tried.
+- `refuse` cannot list outside hosts. A sandbox profile can name this machine or every host, and
+  no single host, so no host can be let through. A file that says `refuse` with a host on
+  `egress.allow` or `egress.setup_allow` that is not this machine is refused when it is read
+  (`areas-refuse-outside-host`, naming the host). A project whose app or setup must reach an
+  outside host uses `measure`.
+- Not covered: a name lookup, which goes through a system service over a local socket, and work
+  handed to a program that was not started under the profile.
+- A run under `refuse` does not read `clean` yet (#5393). A stop lists what the run started
+  outside its process groups from the monitor's reading of the process table, which the refusing
+  monitor does not take, so every stop finds that list unread and records `unmeasured` with that
+  reason, though `egress.proof` shows the block proved at both ends.
+
+The merge check reads a receipt by its method. A receipt that names none is from before runs
+recorded one and is read as `measure`, as it always was. A receipt that names a method the check
+does not know is `egress-unmeasured`, whatever its verdict says.
 
 **Setup.** A project whose app needs something fetched before it can be built (a dependency
 install) gives that as `commands.setup`, with the hosts it fetches from on `egress.setup_allow`.

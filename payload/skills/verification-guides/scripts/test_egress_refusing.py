@@ -2,7 +2,8 @@
 """Tests for the egress monitor's second method (claude-config#3576 phase 2, #5393): a profile that
 refuses every connection off this machine, proved by a canary at each end of the run.
 
-Nothing selects the method yet, so every monitor here is made by hand. The first classes stand in
+Every monitor here is made by hand: a project's choice of the method (`egress.method` in
+areas.json) is tested where it is read and where a run acts on it. The first classes stand in
 for everything the monitor runs and so run anywhere; RealSandbox runs the real profile, the real
 canary and the fixture serve under macOS's sandbox, and connects to nothing but this Mac and
 addresses reserved for documentation (192.0.2.0/24, 2001:db8::/32).
@@ -595,28 +596,41 @@ class Refusing(unittest.TestCase):
         self.assertEqual(seen, {"clean", "unmeasured"})
 
 
-class NothingSelectsIt(unittest.TestCase):
-    """No script of the skill but egress.py names the refusing method, so no run can use it until
-    a setting chooses it. Delete this class when that setting ships (claude-config#3576, phase 3)."""
+class EachMethodSaysItsName(unittest.TestCase):
+    """Every egress field names the method it was written under (claude-config#5393), by the names
+    a project gives in areas.json, and the measuring monitor is otherwise made and judged as it was
+    before the second method could be chosen."""
 
-    def test_no_other_script_of_the_skill_names_the_method(self):
-        named = []
-        for name in sorted(os.listdir(HERE)):
-            if not name.endswith(".py") or name in ("egress.py", os.path.basename(__file__)):
-                continue
-            with open(os.path.join(HERE, name), errors="replace") as f:
-                text = f.read()
-            named += [name for word in ("RefusingMonitor", "refuse_all_profile_text") if word in text]
-        self.assertEqual(named, [])
+    def test_the_two_names_are_the_ones_a_project_may_give(self):
+        self.assertEqual((egress.MEASURE, egress.REFUSE), ("measure", "refuse"))
+        self.assertEqual(v.EGRESS_METHODS, (egress.MEASURE, egress.REFUSE))
 
-    def test_the_measuring_monitor_is_made_and_judged_as_before(self):
+    def test_the_measuring_monitor_says_measure_and_is_made_and_judged_as_before(self):
         with tempfile.TemporaryDirectory() as tmp:
             m = egress.Monitor(tmp, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
             out = m.field("unmeasured", "said")
-        self.assertNotIn("method", out)
+        self.assertEqual(out["method"], "measure")
         self.assertNotIn("proof", out)
         self.assertEqual(out["monitor"], "sandbox-exec reports read with log stream, named with lsof")
         self.assertNotEqual(m.profile, m.drive_profile)
+
+    def test_the_refusing_monitor_says_refuse_before_it_has_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = egress.RefusingMonitor(tmp, RID, list(v.EGRESS_LOCAL_HOSTS), 30).field("unmeasured", "said")
+        self.assertEqual((out["method"], out["monitor"]), ("refuse", egress.REFUSING_MONITOR))
+
+    def test_a_field_no_monitor_wrote_names_the_method_and_the_monitor_of_that_method(self):
+        self.assertEqual(egress.unmeasured("said"),
+                         {"verdict": "unmeasured", "why": "said", "method": "measure", "monitor": egress.MONITOR})
+        self.assertEqual(egress.unmeasured("said", "measure"), egress.unmeasured("said"))
+        self.assertEqual(egress.unmeasured("said", "refuse"),
+                         {"verdict": "unmeasured", "why": "said", "method": "refuse",
+                          "monitor": egress.REFUSING_MONITOR})
+
+    def test_a_field_written_for_a_method_that_is_no_method_keeps_the_name_and_claims_no_monitor(self):
+        for unknown in ("block", None, ["refuse"]):
+            self.assertEqual(egress.unmeasured("said", unknown),
+                             {"verdict": "unmeasured", "why": "said", "method": unknown, "monitor": None})
 
 
 @MEASURED

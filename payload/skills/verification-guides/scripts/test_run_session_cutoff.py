@@ -213,9 +213,10 @@ class CutOffTests(RunFixture):
     def rdir_on_disk(self):
         return os.path.join(self.home, "receipts", "20260101T000000Z-0000000-abcdef")
 
-    def a_run_on_disk(self, stop_command=None, serve_command=None, recoverable=False, **over):
+    def a_run_on_disk(self, stop_command=None, serve_command=None, recoverable=False, egress_method=None, **over):
         """A receipt folder and the run's own folder as a supervisor leaves them in the middle of a
-        run. Returns the receipt folder's path.
+        run. Returns the receipt folder's path. `egress_method` is the egress.method the run's copy
+        of areas.json names; with none it names no method, as a copy from before the setting.
 
         `recoverable` puts in the run's own folder the file a supervisor keeps there from before it
         starts its first child until it begins to end its children itself: the state of a run whose
@@ -228,7 +229,8 @@ class CutOffTests(RunFixture):
         if serve_command:
             commands["serve"] = serve_command
         with open(run_session.kept(rdir, "areas.json"), "w") as f:
-            json.dump({"commands": commands, "egress": {"allow": []},
+            json.dump({"commands": commands,
+                       "egress": dict({"allow": []}, **({"method": egress_method} if egress_method else {})),
                        "timeouts": {"stop_s": 1, "egress_s": 1, "max_run_s": 3600}}, f)
         rec = dict(schema=v.RECEIPT_SCHEMA, receipt_id=os.path.basename(rdir), repo=self.repo, worktree=wt,
                    stopped_at=None, stopped_by=None, stop_detail=None, serve_pid=None, serve_pgid=None,
@@ -1301,12 +1303,15 @@ class CutOffTests(RunFixture):
         # And the supervisor read how serve ended off the handle it kept, and said it in its log.
         self.assertIn("serve (process %s) ended with 0" % rec["serve_pid"], self.said.getvalue())
 
-    def supervise_with(self, Monitor):
+    def supervise_with(self, Monitor, Refusing=None, egress_method=None):
         """A whole supervisor in this process, over a serve that exits at once, with `Monitor` as its
         egress monitor. Returns what happened, in order: each start of a process, and whatever the
-        monitor adds."""
-        rdir = self.a_run_on_disk(serve_command="exit 0")
+        monitor adds. `Refusing` stands in for the monitor of the method that refuses, and
+        `egress_method` is the method the run's copy of areas.json names."""
+        rdir = self.a_run_on_disk(serve_command="exit 0", egress_method=egress_method)
         order = Monitor.order = []
+        if Refusing is not None:
+            Refusing.order = order
 
         class Popen(subprocess.Popen):
             def __init__(inner, *args, **kwargs):
@@ -1317,9 +1322,92 @@ class CutOffTests(RunFixture):
         self.addCleanup(os.close, r)
         for s in run_session.STOP_SIGNALS:
             self.addCleanup(signal.signal, s, signal.getsignal(s))
-        with mock.patch.object(run_session.egress, "Monitor", Monitor), mock.patch.object(subprocess, "Popen", Popen):
+        with mock.patch.object(run_session.egress, "Monitor", Monitor), \
+                mock.patch.object(run_session.egress, "RefusingMonitor",
+                                  Refusing or run_session.egress.RefusingMonitor), \
+                mock.patch.object(subprocess, "Popen", Popen):
             self.assertEqual(run_session.supervise(rdir, -1, w), 0)
         return rdir, order
+
+    # -- the project's egress.method chooses the monitor (claude-config#5393) --
+
+    def monitor_made_for(self, egress_method):
+        """A whole supervisor over a run whose copy of areas.json names `egress_method`. Returns
+        each monitor it made, as (which stand in, the arguments it was made with), the order of
+        what happened, and the receipt."""
+        made = []
+
+        class Measuring(MonitorThatCannotStart):
+            def __init__(inner, *args, **kwargs):
+                made.append(("the one that measures", args, kwargs))
+                super().__init__()
+
+        class Refusing(MonitorThatCannotStart):
+            def __init__(inner, *args, **kwargs):
+                made.append(("the one that refuses", args, kwargs))
+                super().__init__()
+
+        rdir, order = self.supervise_with(Measuring, Refusing, egress_method=egress_method)
+        return made, order, self.on_disk(rdir)
+
+    def assert_made_as_a_monitor_is(self, made, rec):
+        """The run's folder and name, the app's hosts and the limit: what either monitor is made with."""
+        _, args, kwargs = made
+        self.assertEqual((args[0], args[1:], kwargs),
+                         (self.rdir_on_disk(), (rec["receipt_id"], [], 1), {"setup_allow": None}))
+
+    def test_a_project_that_says_refuse_is_run_by_the_refusing_monitor_and_no_other(self):
+        made, _, rec = self.monitor_made_for("refuse")
+        self.assertEqual([which for which, _, _ in made], ["the one that refuses"])
+        self.assert_made_as_a_monitor_is(made[0], rec)
+
+    def test_a_project_that_says_measure_is_run_by_the_measuring_monitor_and_no_other(self):
+        made, _, rec = self.monitor_made_for("measure")
+        self.assertEqual([which for which, _, _ in made], ["the one that measures"])
+        self.assert_made_as_a_monitor_is(made[0], rec)
+
+    def test_a_project_that_names_no_method_is_run_by_the_measuring_monitor(self):
+        made, _, rec = self.monitor_made_for(None)
+        self.assertEqual([which for which, _, _ in made], ["the one that measures"])
+        self.assert_made_as_a_monitor_is(made[0], rec)
+
+    def test_a_copy_of_areas_json_naming_a_method_that_is_no_method_runs_nothing_of_the_project(self):
+        # `start` refuses such a file, so only a copy changed after it was written names one. No
+        # monitor is made, and so nothing of the project is run under none.
+        made, _, rec = self.monitor_made_for("block")
+        self.assertEqual((made, rec["serve_pid"], self.stops_ran()), ([], None, 0))
+        self.assertEqual(rec["stopped_by"], run_session.NOT_MEASURABLE, rec)
+        self.assertIn("'block'", rec["stop_detail"])
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured")
+
+    def assert_unmeasured_under(self, rec, method, monitor):
+        self.assertEqual((rec["egress"]["verdict"], rec["egress"]["method"], rec["egress"]["monitor"]),
+                         ("unmeasured", method, monitor))
+
+    def test_a_stop_with_no_monitor_records_the_method_the_run_was_started_under(self):
+        rdir = self.a_run_on_disk(egress={"verdict": "unmeasured", "why": run_session.EGRESS_WHY, "method": "refuse"})
+        self.assert_unmeasured_under(run_session.do_stop(rdir, "stop"), "refuse", run_session.egress.REFUSING_MONITOR)
+
+    def test_a_stop_of_a_run_started_before_runs_recorded_a_method_records_the_one_that_measures(self):
+        rec = run_session.do_stop(self.a_run_on_disk(), "stop")
+        self.assert_unmeasured_under(rec, "measure", run_session.egress.MONITOR)
+
+    def test_a_cut_off_records_the_method_the_run_was_started_under(self):
+        rdir = self.a_run_on_disk(egress={"verdict": "unmeasured", "why": run_session.EGRESS_WHY, "method": "refuse"})
+        rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished")
+        self.assert_unmeasured_under(rec, "refuse", run_session.egress.REFUSING_MONITOR)
+
+    def test_a_cut_off_of_a_run_started_before_runs_recorded_a_method_records_the_one_that_measures(self):
+        rec = run_session.cut_off(self.a_run_on_disk(), "caller_gone", "its caller was gone and the stop had not finished")
+        self.assert_unmeasured_under(rec, "measure", run_session.egress.MONITOR)
+
+    def test_what_a_monitor_says_of_its_method_is_what_the_receipt_keeps(self):
+        class Monitor(MonitorThatSaysClean):
+            def finish(inner):
+                return dict(super().finish(), method="refuse")
+
+        rec = run_session.do_stop(self.a_run_on_disk(), "stop", monitor=Monitor())
+        self.assertEqual((rec["egress"]["verdict"], rec["egress"]["method"]), ("clean", "refuse"))
 
     def test_a_test_connection_is_made_right_before_serve_is_started_and_right_after(self):
         # The heartbeat makes one about every second, and serve's first connections can all fall
