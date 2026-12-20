@@ -6599,7 +6599,9 @@ last commit is not the head that merged, is counted as could not be judged, neve
 whose ahead test ended with a tree CI accepted: a hit, and an observed match in a repository whose
 reuse is switched off, so the two together show what reuse saves or would save; the other outcomes
 are counted by name, and a window with no ahead test ended is unmeasured, never 0
-(claude-config#5126).
+(claude-config#5126). Its `declines` line counts, from the records alone, every run that ended in
+the window, merged or not, by each decline and cancel the merge line met for it
+(claude-config#5486).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
 `price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
@@ -6761,9 +6763,15 @@ main after its merge has finished (or a day after the merge when none is found).
 `merge-line/` that Mac has no record of is deleted only once its commit is older than a run's time in
 line, its deadline and the longest turn together, plus an hour. The missed run detector counts that
 Mac's own merges in the repository (its merged ledger) by what the line did for each, from the
-`line` field of each run's timing record (version 2): three running that the line should have tested
+`line` field of each run's timing record: three running that the line should have tested
 ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
-tally of every outcome, outside moves and correct declines by their own names. Suites:
+tally of every outcome, outside moves and correct declines by their own names. Since version 3 of
+the record (claude-config#5486), an ineligible decline's `line` names its first clause
+(`declined:ineligible:queue`), and `line_why` keeps every decline and cancel the run met, each once
+and with the line's whole reason, so a run that met the queue and then the approval clause keeps
+both. A version 2 record's bare `declined:ineligible` is still read as a decline, its clause not
+recorded. The gap report's `declines` line counts, per window, the runs that met each reason, merged
+or not, and says once how many records hold an ineligible decline with no clause. Suites:
 `hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
