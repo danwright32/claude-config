@@ -64,6 +64,27 @@ signals of its own that do not go through signal_own (egress.py: two in stop_str
 _end_beat_program); the notes above signal_own say what holds each. What cannot be signalled is
 said in the receipt's stop_detail and left.
 
+What the run started outside those groups is ended with it (claude-config#5444). A program that
+serve, setup or a drive call starts in a session of its own, as a build daemon is, is in no group
+a supervisor leads, so ending the groups does not reach it. The monitor's reader of the process
+table sees each process as it appears and ties it to the run by the parent it had then
+(egress.Kernel.still_running). A stop, once serve's group is dealt with, asks each one still there
+to end, kills what has not gone stop_s later, lists again and kills what is new in the list until
+a list holds nothing new (LIST_TURNS times at most), and records what it ended (`also_ended`) and
+what was still there after the kill (`left_running`, each with why). A cut off kills them without
+asking. `left_running_unread` says why wherever the list was not a whole one: it could not be made
+or made again, what was new in it could not be read, or the run was still starting processes at
+the last list. `left_running` then still names every process known to be running, and is null
+only where none is known. A run that left one running, or whose list was not whole, never records
+the monitor's "clean", and `stop` exits 8 as `left-running` whenever `left_running` names a
+process. Such a process is nobody's child here, so no handle pins its number:
+each of these signals goes to one process and never to a group, and only while the process under
+the number is the one that started when it did (signal_started). Three things are not ended,
+because nothing ties them to the run: a process first seen once its parent had gone (the table is
+looked at every egress.PROCESS_POLL_S, and once more right before setup's group and before serve
+are ended), what the project's ready, stamp and stop commands start, and what launchd starts for
+any of them.
+
 `stop`, finding the supervisor gone with no ending recorded, is the exception: it has no child to
 hold, so a number it signals from the run's record is pinned by nothing. It signals one only for a
 supervisor that never began to end its children itself (the third #3807 review). The supervisor
@@ -178,8 +199,6 @@ Exit codes are verification.py's: 0 ok, 2 usage, 3 not found, 4 refused, 5 busy,
 
 import argparse
 import contextlib
-import ctypes
-import ctypes.util
 import errno
 import fcntl
 import hashlib
@@ -191,7 +210,6 @@ import select
 import shutil
 import signal
 import stat
-import struct
 import subprocess
 import sys
 import threading
@@ -271,6 +289,26 @@ FORBIDDEN = set()
 EGRESS_UNREAD = ("the stop could not read what was left of serve's process group (%s), so serve's group was not"
                  " seen to its end, and a reading that found nothing outside the allowed hosts is not taken as a"
                  " measurement of the whole run")
+# What a stop records in place of a monitor's "clean" when a process the run started was still
+# running after the stop had killed it, or when what the run started could not be listed
+# (claude-config#5444): such a process goes on under the run's profile with nothing watching it.
+EGRESS_LEFT_RUNNING = ("the stop could not end every process the run started (%s), so the run was not watched to the"
+                       " end of everything it started, and a reading that found nothing outside the allowed hosts is"
+                       " not taken as a measurement of the whole run")
+EGRESS_UNLISTED = ("the stop could not list what the run started outside its process groups (%s), so nothing shows"
+                   " that all of it had ended, and a reading that found nothing outside the allowed hosts is not taken"
+                   " as a measurement of the whole run")
+# Why a stop with no monitor lists nothing of what the run started: the list is the monitor's.
+NOT_WATCHED = ("this stop had no monitor to ask: the list of what a run started is kept by the monitor its supervisor"
+               " runs, and that supervisor was gone or never had one")
+# What the stops of this process have ended of what a run started outside its process groups, by
+# receipt folder, so that a cut off which follows a stop records what the stop ended with its own.
+ALSO_ENDED = {}
+LEFT_NAMED = 20  # how many processes left running a reason or a refusal names
+# How many times a stop lists what the run started and ends what is new in the list. A process
+# started while the stop was ending the others is in no earlier list, so the stop lists again, and
+# a run that starts one at every list cannot keep the stop for ever.
+LIST_TURNS = 3
 
 
 class StopRequested(BaseException):
@@ -563,11 +601,13 @@ def wait_for_supervisor(rdir, timeout_s):
 
 def stop_wait_s(timeouts):
     """How long `stop` and `start` wait for a supervisor's stop: the project's stop command and
-    serve's group, each up to stop_s, plus settling egress (the end canary and the report stream),
-    with room besides. It is not the longest a working stop can take: one that has to kill serve
-    and then its group takes longer (see stop_longest_s). `stop` then says supervisor-hung while
-    the supervisor goes on and finishes, a gap older than the cut off and not closed by it."""
-    return (timeouts["stop_s"] * 2 + 30
+    serve's group, each up to stop_s, what the run started outside its groups, asked (stop_s) and
+    then each list of it killed (COLLECT_S a turn, see end_started), plus settling egress (the end
+    canary and the report stream), with room besides. It is not the longest a working stop can
+    take: one that has to kill serve and then its group takes longer (see stop_longest_s). `stop`
+    then says supervisor-hung while the supervisor goes on and finishes, a gap older than the cut
+    off and not closed by it."""
+    return (timeouts["stop_s"] * 3 + COLLECT_S * LIST_TURNS + 30
             + egress.finish_budget_s(timeouts.get("egress_s", v.TIMEOUT_DEFAULTS["egress_s"])))
 
 
@@ -826,20 +866,9 @@ def signal_group(pgid, sig):
 def process_started(pid):
     """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
     process has that pid. A pid with its start time names one process for good: the system hands
-    a freed number to a new process with a later start time. Raises OSError when it cannot be read."""
-    if sys.platform != "darwin":
-        raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS")
-    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-    mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
-    info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
-    size = ctypes.c_size_t(len(info))
-    if libc.sysctl(mib, 4, info, ctypes.byref(size), None, 0) != 0:
-        e = ctypes.get_errno()
-        raise OSError(e, os.strerror(e))
-    if size.value == 0:
-        return None
-    sec, usec = struct.unpack_from("qi", info.raw, 0)  # kp_proc.p_starttime, a struct timeval, is first
-    return "%d.%06d" % (sec, usec)
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read.
+    The monitor's reader of the process table knows serve by the same reading (egress.py)."""
+    return egress.process_started(pid)
 
 
 # A NUMBER IS SIGNALLED ONLY WHILE SOMETHING THIS PROCESS HOLDS PINS IT TO ITS OWN CHILD (the second
@@ -996,6 +1025,172 @@ def wait_gone(pgid, timeout_s):
             return True
         nap(GONE_POLL_S)
     return not live_members(pgid)
+
+
+# WHAT A RUN STARTED OUTSIDE ITS PROCESS GROUPS (claude-config#5444). A process that serve, setup or
+# a drive call started in a session of its own is in none of the groups above, and no child of this
+# process pins its number. What says it is the run's is the monitor's record of the process table
+# (egress.Kernel.still_running), and what pins its number is the time it started, which the kernel
+# keeps: a freed number goes to a process that started later. So each signal below goes to ONE
+# process, never a group, and only while the process under the number is the one that started when
+# the number was pinned.
+
+
+def look_now(monitor):
+    """Have the monitor read the whole process table now, so that what is there is tied to its
+    parent before a signal from here ends the parent. Never raises: a look that cannot be taken
+    costs a tie, and the list a stop asks for afterwards says so when the table cannot be read."""
+    look = getattr(monitor, "look", None)
+    if look is None:
+        return
+    try:
+        look()
+    except Exception as e:
+        say("verification: the process table could not be looked at: %s: %s" % (type(e).__name__, e))
+
+
+def signal_started(pid, started, sig):
+    """Signal the one process `pid`, only while it is the process that started at `started` (see
+    process_started). Returns whether the signal was sent: False when no process has the number,
+    another has it now, its start cannot be read, or the system refused the signal. The read and
+    the signal are a few instructions apart, with nothing to hold the number between them."""
+    try:
+        if process_started(pid) != started:
+            return False
+        os.kill(pid, sig)
+    except OSError:
+        return False
+    return True
+
+
+def still_there(pinned):
+    """Which of `pinned`, a start time by pid, are still running: there, not exited and waiting to
+    be collected, and the process that started then. Raises as live_members does when ps fails."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,stat="], capture_output=True, text=True, errors="replace")
+    if out.returncode != 0:
+        v.fail("ps-failed", "ps could not list processes: %s" % out.stderr.strip())
+    running = set()
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].isdigit() and not parts[1].startswith("Z"):
+            running.add(int(parts[0]))
+    return [pid for pid, started in pinned.items() if pid in running and process_started(pid) == started]
+
+
+def wait_ended(pinned, there, limit_s):
+    """Wait up to limit_s for each of `there` to go. Returns the ones still running then."""
+    deadline = time.monotonic() + limit_s
+    while there and time.monotonic() < deadline:
+        nap(GONE_POLL_S)
+        there = still_there({pid: pinned[pid] for pid in there})
+    return there
+
+
+def pin_started(monitor):
+    """What the monitor lists as started by the run and still in the process table, each pinned by
+    the time it started. Returns (start time by pid, record entry by pid, the entries of those
+    whose start could not be read, None), or (None, None, None, why) when no list could be made.
+
+    A number whose process started after the table first showed it is another program's by now,
+    and is left out, as is one no process has any longer."""
+    lister = getattr(monitor, "still_running", None)
+    if lister is None:
+        return None, None, None, NOT_WATCHED
+    try:
+        listed = lister()
+    except Exception as e:
+        return None, None, None, ("%s" % e if isinstance(e, egress.Unavailable) else "%s: %s" % (type(e).__name__, e))
+    pinned, entries, unread = {}, {}, []
+    for rec, whose in listed:
+        pid = rec["pid"]
+        entry = {"pid": pid, "process": rec.get("name") or "a process with no name", "whose": whose}
+        try:
+            started = process_started(pid)
+        except OSError as e:
+            unread.append(dict(entry, why="when it started could not be read, so nothing pinned its number and it"
+                                          " was not signalled: %s" % e))
+            continue
+        if started is None or float(started) > rec["seen"] + egress.TIE_EARLY_S:
+            continue
+        pinned[pid], entries[pid] = started, entry
+    return pinned, entries, unread, None
+
+
+def kill_started(monitor):
+    """SIGKILL each process the run started outside its groups, waiting for none of them and
+    recording nothing: for a supervisor on its way out with no time left."""
+    pinned = pin_started(monitor)[0]
+    for pid, started in (pinned or {}).items():
+        signal_started(pid, started, signal.SIGKILL)
+
+
+def end_started(rdir, monitor, grace_s, kill_only=False):
+    """End every process the run started outside its process groups that is still running.
+
+    Each is asked to end (SIGTERM) and given grace_s, then killed and given COLLECT_S; with
+    kill_only it is killed at once. A process started while that went on is in no list made
+    before it, so the list is made again after each kill, and what is new in it is killed at once,
+    until a list holds nothing new. A list is made LIST_TURNS times and no more: where the last
+    one still held new processes, those are killed and waited for like the others, nothing is
+    listed after them, and the answer is that the list was not a whole one.
+
+    Returns (ended, left, unread): `ended`, an entry for each process a stop of this run
+    signalled and saw gone, this one's and any earlier one's in this process; `left`, an entry
+    with its reason for each process known to be still running at the end; and `unread`, None
+    where the list was a whole one, and otherwise why it was not: what the run started could not
+    be listed, could not be read once it was signalled, or was still growing. A process known to
+    be still running is in `left` whatever `unread` says. `left` is None only where the list was
+    not whole and no process is known to be still running: that is not an empty list, which says
+    all of them ended. Never raises."""
+    if rdir not in ALSO_ENDED:
+        ALSO_ENDED[rdir] = []
+    ended, left, dealt, found = ALSO_ENDED[rdir], [], set(), []
+
+    def not_whole(why):
+        return ended, left or None, why
+
+    for turn in range(LIST_TURNS):
+        pinned, entries, unread, why = pin_started(monitor)
+        if pinned is None:
+            return not_whole(why if turn == 0 else "what the run started could not be listed again once the stop had"
+                             " ended what it first listed: %s" % why)
+        left.extend(e for e in unread if e["pid"] not in [known["pid"] for known in left])
+        new = {pid: started for pid, started in pinned.items() if (pid, started) not in dealt}
+        dealt.update(new.items())
+        sent, killed = set(), set()
+        try:
+            there = still_there(new) if new else []
+            if not there:
+                return ended, left, None
+            found = [entries[pid] for pid in there]
+            if turn == 0 and not kill_only:
+                sent.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGTERM))
+                there = wait_ended(new, there, grace_s)
+            killed.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGKILL))
+            there = wait_ended(new, there, COLLECT_S)
+        except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
+            for pid, started in new.items():
+                signal_started(pid, started, signal.SIGKILL)
+            return not_whole("which of the processes the run started (%s) were still running could not be read, so"
+                             " each was killed unread: %s%s"
+                             % (named([entries[pid] for pid in new]),
+                                "" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e))
+        for pid in new:
+            if pid in there:
+                left.append(dict(entries[pid], why="it was killed and had not gone %ss later" % COLLECT_S
+                                 if pid in killed else
+                                 "the kill could not be sent to it, and it had not gone %ss later" % COLLECT_S))
+            elif pid in sent | killed and entries[pid] not in ended:
+                ended.append(entries[pid])
+    return not_whole("the run was still starting processes while the stop ended them: each of %d lists held new ones,"
+                     " the last of them %s, and nothing was listed after those were killed"
+                     % (LIST_TURNS, named(found)))
+
+
+def named(entries):
+    """The processes of `entries` as words, each by its name and number."""
+    said = ", ".join("%s (process %s)" % (e["process"], e["pid"]) for e in entries[:LEFT_NAMED])
+    return said + (" and %d more" % (len(entries) - LEFT_NAMED) if len(entries) > LEFT_NAMED else "")
 
 
 def command_wrap(rdir, rec):
@@ -1216,10 +1411,19 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     it passes by_receipt, and it alone then signals the group numbers the run's record holds, which
     nothing pins. Otherwise it passes neither, nothing is signalled, and serve_survivors is None
     where the receipt has a serve group: what ps shows under that number may be a stranger's. It
-    holds no child, so it never leaves."""
+    holds no child, so it never leaves.
+
+    Once serve and its group are dealt with, and before the monitor is settled, what the run
+    started outside its process groups is ended (end_started; claude-config#5444). The ending
+    names each process ended that way in also_ended and each one known to be still running in
+    left_running. Where the list was not a whole one, left_running_unread says why (a stop
+    without the supervisor's monitor has no list at all), and left_running is None unless a
+    process is known to be still running. Neither a process left running nor a list that was not
+    whole is ever recorded beside "clean" (see EGRESS_LEFT_RUNNING)."""
     if not by_receipt and not forbid_recovery(rdir) and holds_a_child(proc, monitor):
         return leave_unended(rdir, leave)
     rec = read_receipt(rdir)
+    look_now(monitor)
     stop_exit, detail, stop_s = project_stop(rdir, rec, detail)
     wt = rec["worktree"]
     serve_exit, survivors = None, []
@@ -1278,6 +1482,9 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
         survivors = live_members(pgid)
     elif rec.get("serve_pgid"):
         survivors = None  # not signalled and not read: nothing here holds that number
+    # Before the monitor is settled: the list is the monitor's, and its end canary is fired only
+    # once everything the run started has been ended.
+    also_ended, left_running, unlisted = end_started(rdir, None if by_receipt else monitor, stop_s)
     egress_field = finish_egress(rdir, rec, monitor, egress_why or EGRESS_RECOVERED, by_receipt=by_receipt)
     if survivors is None and egress_field.get("verdict") == "clean":
         # Tested on the very value the receipt is about to hold, so None never stands beside
@@ -1287,10 +1494,18 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
         # is not clean, or one already unmeasured, stands with its own words.
         egress_field = dict(egress_field, verdict="unmeasured", measured_to=None,
                             why=EGRESS_UNREAD % (proc.pid if proc is not None else rec.get("serve_pgid")))
+    if (left_running or unlisted is not None) and egress_field.get("verdict") == "clean":
+        # The same rule for what the run started outside its groups: a process still running, or a
+        # list that was not a whole one, never stands beside "clean". A verdict that is not clean,
+        # or one already unmeasured, stands with its own words.
+        egress_field = dict(egress_field, verdict="unmeasured", measured_to=None,
+                            why="; and ".join(([EGRESS_LEFT_RUNNING % named(left_running)] if left_running else [])
+                                              + ([EGRESS_UNLISTED % unlisted] if unlisted is not None else [])))
     removed, detail = worktree_gone(rec["repo"], wt, detail)
     return record_ending(rdir, stopped_by=reason, stop_detail=detail,
                          serve_exit=serve_exit, stop_command_exit=stop_exit, worktree_removed=removed,
-                         serve_survivors=survivors, egress=egress_field)
+                         serve_survivors=survivors, egress=egress_field, also_ended=also_ended,
+                         left_running=left_running, left_running_unread=unlisted)
 
 
 def end_held(rdir, proc, monitor):
@@ -1325,7 +1540,9 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
     (L1011). A group whose child was already collected is NOT signalled: the receipt's detail says
     so, and that anything left of it may still be running, and says the same of a group the stop
     had already dealt with and left survivors in, and of one the stop had killed without being able
-    to list it. Serve is collected last, once its group has been signalled and waited for. It runs
+    to list it. Serve is collected last, once its group has been signalled and waited for. What the
+    run started outside its process groups is killed too, each process by its own number while its
+    start time pins it (end_started), and recorded as a stop records it. It runs
     the project's stop command if the stop had not, and removes the worktree, or says in the detail
     that git could not be run to remove it (see worktree_gone). Before its first
     signal it takes back the leave a later `stop` had to recover the run by its record's numbers
@@ -1345,6 +1562,7 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
             return rec
         say("verification: cutting the run off: %s" % why)
         stream = getattr(monitor, "proc", None)
+        look_now(monitor)
         sent = end_held(rdir, proc, monitor)
         if sent is None:
             return leave_unended(rdir, leave)
@@ -1388,6 +1606,7 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
             detail += ("; not signalled: %s. The supervisor no longer held an uncollected child whose number that"
                        " was, so the number may by now be another program's. Anything left of the run under it"
                        " may still be running" % " and ".join(unsent))
+        also_ended, left_running, unlisted = end_started(rdir, monitor, 0, kill_only=True)
         egress_why = EGRESS_CUT_OFF % why
         left = remove_beat_program(rec)
         if left:
@@ -1396,7 +1615,8 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
         return update_receipt(rdir, stopped_at=v.utc_now(), stopped_by=reason, stop_detail=detail,
                               serve_exit=serve_exit, stop_command_exit=stop_exit, worktree_removed=removed,
                               serve_survivors=survivors,
-                              egress={"verdict": "unmeasured", "why": egress_why, "monitor": egress.MONITOR})
+                              egress={"verdict": "unmeasured", "why": egress_why, "monitor": egress.MONITOR},
+                              also_ended=also_ended, left_running=left_running, left_running_unread=unlisted)
 
 
 def leave_now():
@@ -1434,7 +1654,10 @@ def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, 
     set after one read given DISK_WAIT_S (stop_s, the default when the read has not answered), and
     `out` is the removal, at most two log lines and the flush in `leave`, each given DISK_WAIT_S,
     and signals, which touch no file. So at most four such waits follow the limit, and a disk that
-    hangs delays the end by seconds and cannot prevent it. Up to six more come BEFORE the limit is
+    hangs delays the end by seconds and cannot prevent it. One more wait of DISK_WAIT_S follows
+    them: the kill of what the run started outside its process groups (kill_started), which asks
+    the monitor for its list, which reads the ledger of test connections from disk, and reads the
+    process table. Up to six more come BEFORE the limit is
     set, on the lifeline's thread: three before the stop is even asked for (a log line, the write
     of the reason, and a second line when that write failed), two before the cut off (the read of
     the reason and a line when it cannot be read), and the read of stop_s here; one more line each
@@ -1450,6 +1673,7 @@ def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, 
     def out():
         if end_held(rdir, proc, monitor) is None:
             return leave_unended(rdir, leave)
+        within(DISK_WAIT_S, kill_started, monitor)
         leave()
 
     timer = None
@@ -1558,7 +1782,10 @@ def run_setup(rdir, rec, doc, monitor, asked):
     taken out of the run's record before that signal, so a later `stop` never goes by the number
     of a group this supervisor had begun to end; a supervisor killed between the two leaves the
     group unsignaled. Only after the group has gone is the monitor told setup has ended: nothing
-    of setup's group is left to connect after the moment the monitor takes for setup's end."""
+    of setup's group is left to connect after the moment the monitor takes for setup's end.
+
+    What setup started in a session of its own is not in that group and is not ended here: it
+    runs on beside serve and is ended when the run ends (end_started)."""
     wrap = [] if monitor is None else [monitor.sandbox, "-f", monitor.setup_profile]
     limit_s = doc["timeouts"]["setup_s"]
     with os.fdopen(egress.open_shown(rdir, "setup.log"), "ab") as log:
@@ -1594,6 +1821,9 @@ def run_setup(rdir, rec, doc, monitor, asked):
         try:
             update_receipt(rdir, setup_pgid=None)
         finally:
+            # What setup started in a session of its own is tied to it by its parent, and a
+            # process first seen once its parent has gone is tied to nothing.
+            look_now(monitor)
             signaled = signal_own(child, signal.SIGKILL)
     left_running = bool(signaled) and gone  # its command had exited, and something was still in its group
     if not gone and not exited(child, KILLED_WAIT_S):
@@ -2152,7 +2382,7 @@ def drive(rid, area, args):
 
 def summary(rec):
     keys = ("receipt_id", "head_sha", "stopped_at", "stopped_by", "stop_detail", "serve_exit",
-            "stop_command_exit", "worktree_removed", "serve_survivors")
+            "stop_command_exit", "worktree_removed", "serve_survivors", "left_running")
     return json.dumps({k: rec.get(k) for k in keys})
 
 
@@ -2225,6 +2455,16 @@ def stop(rid):
             " run, so whatever it ends may still be running. stop_detail says why: %s. Run the project's stop command"
             " (commands.stop in its areas.json) by hand, once you have read what it does"
             % (rec.get("stopped_by"), rec.get("stop_detail"))))
+    # A process the run started outside its groups that the stop could not end is still running.
+    if rec.get("left_running"):
+        left.insert(0, (
+            "left-running", "the run is recorded as ended (%s), and the stop could not end every process the run had"
+            " started outside its process groups: %s. Each was still running when the stop gave up on it%s. Look at"
+            " each by its number before ending anything by hand: a number may by now be another program's"
+            % (rec.get("stopped_by"), "; ".join("%s (process %s): %s" % (e.get("process"), e.get("pid"), e.get("why"))
+                                              for e in rec["left_running"][:LEFT_NAMED]),
+               ", and there may be more, since its list of them was not a whole one (%s)"
+               % rec["left_running_unread"] if rec.get("left_running_unread") else "")))
     if rec.get("serve_survivors"):
         raise v.VerificationError([("serve-survived", "serve processes %s outlived the stop" % rec["serve_survivors"])]
                                   + left + rewritten)

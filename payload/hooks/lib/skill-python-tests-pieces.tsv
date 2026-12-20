@@ -19,6 +19,7 @@
 2	1	reel-plan/scripts/test_push_to_notes.py
 3	78	verification-guides/scripts/test_run_session.py
 3	19	verification-guides/scripts/test_verification.py
+3	19	verification-guides/scripts/test_run_session_left.py
 3	16	verification-guides/scripts/test_merge_check.py
 3	13	architecture-pass/test_measure.py
 3	10	verification-guides/scripts/test_egress.py
