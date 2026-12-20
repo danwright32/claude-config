@@ -358,6 +358,15 @@ for name, body, want in HANDED:
     say(v["verdict"] == want and today == (2 if want == "refused" else 0),
         "%s: a script file handed a payload file is %s by the reading and by the gate alike" % (name, want),
         json.dumps({"gate": today, "class": v["class"], "why": v["why"], "answers": v["answers"], "verdict": v["verdict"]})[:600])
+# The same where the call hands the payload file on in a name it sets: the word the script file
+# writes is the value of the name, and no word of the command that runs it names payload.
+for name, body, want in [("y03", "echo x > \"$1\"", "refused"), ("y04", "cat \"$1\"", "passed")]:
+    cmd = "cat > %s/%s.sh <<'EOF'\n%s\nEOF\nT=%s/payload/hooks/x.sh; bash %s/%s.sh \"$T\"" % (ELSE, name, body, DEV, ELSE, name)
+    v = cr.verdict(cmd, ask)
+    today = ask(cmd)
+    say(v["verdict"] == want and today == (2 if want == "refused" else 0),
+        "%s: a script file handed a payload file in a name the call sets is %s by the reading and by the gate alike" % (name, want),
+        json.dumps({"gate": today, "class": v["class"], "why": v["why"], "answers": v["answers"], "verdict": v["verdict"]})[:600])
 
 print("5. the writes a call's words do not show (claude-config#5331)")
 DIFF = "--- a/pl/x.sh\n+++ b/pl/x.sh\n@@ -1 +1 @@\n-a\n+b\n"
@@ -834,7 +843,7 @@ done < "$OUT"
 # A traceback partway leaves the checks before it counted, so the run is judged by how it ended
 # and how many checks it made, not by whether any passed. The rows that do not hang on the gate's
 # answer to a corpus row always run; the corpus adds two for each real write both let through.
-FIXED_CHECKS=360
+FIXED_CHECKS=362
 [ "$RAN" = "$((pass + fail))" ] || { fail=$((fail + 1)); echo "FAIL the checks did not all report (said ${RAN:-nothing})"; }
 [ "$PYRC" -eq 0 ] || { fail=$((fail + 1)); echo "FAIL the checks ended with exit $PYRC"; }
 [ "$pass" -gt 0 ] && [ "${RAN:-0}" -ge "$FIXED_CHECKS" ] || { fail=$((fail + 1)); echo "FAIL only ${RAN:-0} checks ran, fewer than the $FIXED_CHECKS every run makes"; }
