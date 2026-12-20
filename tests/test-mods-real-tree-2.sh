@@ -3,6 +3,9 @@
 # part are held by tools/check-mods.sh to what Claude Code itself accepts, with the real binary where
 # there is one, and UNMEASURED where there is not (L411). tests/test-mods.sh says why the real tree
 # is checked in parts.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"

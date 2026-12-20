@@ -8,6 +8,9 @@
 # Every fixture names its own managed and user settings files, so only the second half of section
 # 12 (payload/mods against this machine's own settings) reads this machine's, and no case writes
 # anywhere but its own scratch folder.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
