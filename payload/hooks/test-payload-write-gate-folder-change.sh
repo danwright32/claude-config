@@ -32,7 +32,13 @@
 #  10. a pushd, a popd and a cd - in front of a script file run by a relative name
 #      (claude-config#5429): the shared reader follows cd alone, so the script file is read
 #      again from each folder one of these may leave the shell in, beside the folder that
-#      reader gives, with twins that stay let through and drafts of the gate for these rows.
+#      reader gives, with twins that stay let through and drafts of the gate for these rows;
+#  11. the same for a pushd to a name the call sets, for a pushd, a popd and a cd back in the
+#      text of a script file the call runs, and for a cd back written as a cd or a pushd to
+#      $OLDPWD or to ~-, or to a folder named from one of them, for a pushd that only lists
+#      its folder (-n) and for a popd that drops an entry by number, each with twins and
+#      drafts; a script file that only names pushd in the words it hands on, as a suite of
+#      tests does, stays let through.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -917,6 +923,8 @@ runbash "cd $D && cd $E && popd && bash tests/writes.sh" "$E"
 same_refusal "v3: a popd after two cds, in a shell that keeps every cd on its list"
 runbash "pushd $D && pushd $E && pushd $N && popd +0 && bash tests/writes.sh" "$E"
 same_refusal "v4: a popd by number, read as any folder of the list"
+runbash "pushd $D && pushd $E && popd +0 && bash tests/writes.sh" "$N"
+same_refusal "v5: a popd of the first entry by its number, which goes to the next"
 
 # A cd - goes back to the folder the shell was in before its last move.
 runbash "pushd $D && cd $E && cd - && bash tests/writes.sh" "$E"
@@ -988,7 +996,7 @@ draft no-pushd-followed '            shift = stack_change(BEHIND_A_WORD.sub("", 
 draft pushd-in-a-pipeline-moves '            shift = stack_change(BEHIND_A_WORD.sub("", body, 1)) if tracked and target is None and not still else None' '            shift = stack_change(BEHIND_A_WORD.sub("", body, 1)) if tracked and target is None else None'
 draft no-popd '        to(pile[-1], None if left is None else rest, None if kept is None else rest, went)' '        pass'
 draft no-list-kept-by-cd '    return Stood(str(at), str(at), at.left, longer(at.kept, at), at.made) if isinstance(at, Stood) else at' '    return Stood(str(at), str(at), at.left, at.kept, at.made) if isinstance(at, Stood) else at'
-draft no-cd-back '                    new.append((Stood(at.back, str(at), at.left, longer(at.kept, at)), went, False))' '                    pass'
+draft no-cd-back '                    new.append((Stood(back, str(at), at.left, longer(at.kept, at)), went, False))' '                    pass'
 draft no-cd-back-after-a-pushd '    to = at.back if target == "-" and at.made and at.back is not None else goes(at, target)' '    to = goes(at, target)'
 draft pushd-ended-either-way '            moved, stopped = ((1, 0) if flags["not"] else (0, 1)) if told else (EITHER, EITHER)' '            moved, stopped = EITHER, EITHER'
 draft every-way-stays '    if not at.made:' '    if True:'
@@ -1028,8 +1036,181 @@ GATE="$DRAFTS/no-pushd-in-the-wider-reading/payload-write-gate.sh"
 runbash "pushd $FIX; cd x1; cd x2; cd x3; cd dev; bash tests/writes.sh" "$E"
 allowed "a draft whose wider reading takes no pushd lets y1 through"
 GATE="$DRAFTS/no-list-by-number/payload-write-gate.sh"
-runbash "pushd $D && pushd $E && pushd $N && popd +0 && bash tests/writes.sh" "$E"
-allowed "a draft that reads no popd by number lets v4 through"
+runbash "pushd $D && pushd $E && popd +0 && bash tests/writes.sh" "$N"
+allowed "a draft that reads no popd by number lets v5 through"
+GATE="$KEPT_GATE"
+
+echo "11. a pushd to a name the call sets, a pushd inside a script file, and a cd back by its other spellings"
+
+# A pushd to a name the call sets once is the folder the name holds, as a cd to it is.
+runbash "X=$D; cd \"\$X\" && bash tests/writes.sh" "$E"
+refused "z1: a cd to a name the call sets, refused before this change and still"
+runbash "X=$D; pushd \"\$X\" && bash tests/writes.sh" "$E"
+same_refusal "z2: a pushd to a name the call sets"
+runbash "X=$D; pushd \$X && bash tests/writes.sh" "$E"
+same_refusal "z3: the same name outside quotes"
+runbash "X=$D; pushd \"\${X}\" && bash tests/writes.sh" "$E"
+same_refusal "z4: the same name in braces"
+runbash "X=$E; pushd \"\$X\" && bash tests/writes.sh" "$E"
+allowed "twin: a pushd to a name the call sets to a folder with no such script file"
+
+# A pushd, a popd and a cd back in the text of a script file the call runs: the script file it
+# then runs by a relative name is the one in the folder its shell stands in.
+printf '%s\n' "cd $D && bash tests/writes.sh" > "$N/inner-cd.sh"
+printf '%s\n' "pushd $D && bash tests/writes.sh" > "$N/inner-pushd.sh"
+printf '%s\n' "pushd $D" "bash tests/writes.sh" "popd" > "$N/inner-pushd-lines.sh"
+printf '%s\n' "pushd $D" "pushd $E" "popd" "bash tests/writes.sh" > "$N/inner-popd.sh"
+printf '%s\n' "cd $D" "cd $E" "cd -" "bash tests/writes.sh" > "$N/inner-back.sh"
+printf '%s\n' "cd $D" "cd $E" 'cd "$OLDPWD"' "bash tests/writes.sh" > "$N/inner-oldpwd.sh"
+printf '%s\n' "cd $D" "cd $E" "cd ~-" "bash tests/writes.sh" > "$N/inner-tilde.sh"
+printf '%s\n' "pushd $E && bash tests/writes.sh" > "$N/inner-pushd-twin.sh"
+printf '%s\n' "pushd $D >/dev/null" "ls" "popd >/dev/null" > "$N/inner-pushd-reads.sh"
+runbash "bash $N/inner-cd.sh" "$E"
+refused "z5: a cd inside a script file, refused before this change and still"
+runbash "bash $N/inner-pushd.sh" "$E"
+same_refusal "z6: a pushd inside a script file, then a script file by a relative name"
+runbash "bash $N/inner-pushd-lines.sh" "$E"
+same_refusal "z7: the same on lines of their own, with its popd behind"
+runbash "bash $N/inner-popd.sh" "$E"
+same_refusal "z8: two pushds and a popd inside a script file"
+runbash "bash $N/inner-back.sh" "$FIX"
+refused "z9: a cd - inside a script file, refused before this change and still"
+runbash "bash $N/inner-oldpwd.sh" "$FIX"
+same_refusal "z10: a cd to \$OLDPWD inside a script file"
+runbash "bash $N/inner-tilde.sh" "$FIX"
+same_refusal "z11: a cd to ~- inside a script file"
+runbash "bash $N/inner-pushd-twin.sh" "$E"
+allowed "twin: a pushd inside a script file to a folder with no such script file"
+runbash "bash $N/inner-pushd-reads.sh" "$E"
+allowed "twin: a script file that only lists the folder it pushes to"
+# A word a command of a script file hands on is no pushd of the file: a suite of tests names
+# these words in strings, as bare words and in here documents, and is read as a file with no
+# pushd is.
+{
+  printf '%s\n' "note 'a pushd in front'" "note pushd 'popd && x'" 'for n in HOME PWD OLDPWD; do :; done'
+  printf '%s\n' "note <<'EOF'" 'pushd "$X" && cd -' "EOF"
+  for k in 1 2 3 4 5 6 7 8; do printf '%s\n' "note 'first && cd rel$k && last'"; done
+} > "$N/inner-says.sh"
+{ cat "$N/inner-says.sh"; printf '%s\n' "pushd $D" "bash tests/writes.sh"; } > "$N/inner-says-then-pushd.sh"
+printf '%s\n' "bash tests/writes.sh" >> "$N/inner-says.sh"
+runbash "bash $N/inner-says.sh" "$E"
+allowed "twin: a script file that names pushd and cd only in words it hands on"
+runbash "bash $N/inner-says-then-pushd.sh" "$E"
+same_refusal "z26: the same words, then a pushd of the file's own"
+# The same held to what would cost a refusal: a file that goes on by eight cds, each to a folder
+# under the last, is one with more folders than are followed once it is taken for a file that
+# moved by pushd, and so is a file with a pushd whose strings are taken for cds.
+{
+  printf '%s\n' "note pushd popd" 'for n in HOME PWD OLDPWD; do :; done'
+  for k in 1 2 3 4 5 6 7 8; do printf '%s\n' "cd rel$k"; done
+  printf '%s\n' "bash tests/writes.sh"
+} > "$N/inner-names-then-cds.sh"
+{
+  printf '%s\n' "pushd $N"
+  for k in 1 2 3 4 5 6 7 8; do printf '%s\n' "note 'first && cd rel$k && last'"; done
+  printf '%s\n' "bash tests/writes.sh"
+} > "$N/inner-pushd-then-says.sh"
+runbash "bash $N/inner-names-then-cds.sh" "$E"
+allowed "twin: a script file that names pushd as a bare word, then changes folder eight times"
+runbash "bash $N/inner-pushd-then-says.sh" "$E"
+allowed "twin: a script file with a pushd elsewhere whose strings then say cd eight times"
+
+# The folder before the last move by its other spellings goes where a cd - goes.
+runbash "cd $D && cd $E && cd - && bash tests/writes.sh" "$FIX"
+refused "z12: a cd -, refused before this change and still"
+runbash "cd $D && cd $E && cd \"\$OLDPWD\" && bash tests/writes.sh" "$FIX"
+same_refusal "z13: a cd to \$OLDPWD in quotes"
+runbash "cd $D && cd $E && cd \$OLDPWD && bash tests/writes.sh" "$FIX"
+same_refusal "z14: a cd to \$OLDPWD outside quotes"
+runbash "cd $D && cd $E && cd \"\${OLDPWD}\" && bash tests/writes.sh" "$FIX"
+same_refusal "z15: a cd to \$OLDPWD in braces"
+runbash "cd $D && cd $E && cd ~- && bash tests/writes.sh" "$FIX"
+same_refusal "z16: a cd to ~-"
+runbash "cd $D && cd $E && pushd ~- && bash tests/writes.sh" "$FIX"
+same_refusal "z17: a pushd to ~-"
+runbash "cd $D && cd $E && pushd \"\$OLDPWD\" && bash tests/writes.sh" "$FIX"
+same_refusal "z18: a pushd to \$OLDPWD"
+runbash "pushd $D && cd $E && cd \"\$OLDPWD\" && bash tests/writes.sh" "$FIX"
+same_refusal "z19: a cd to \$OLDPWD after a pushd and a cd"
+runbash "cd $E && cd $N && cd \"\$OLDPWD\" && bash tests/writes.sh" "$FIX"
+allowed "twin: a cd to \$OLDPWD back to a folder with no such script file"
+runbash "cd $E && cd $N && cd ~- && bash tests/writes.sh" "$FIX"
+allowed "twin: a cd to ~- back to a folder with no such script file"
+runbash "cd $E && cd $N && pushd ~- && bash tests/writes.sh" "$FIX"
+allowed "twin: a pushd to ~- back to a folder with no such script file"
+
+# A folder named from the one before the last move is that folder with the rest behind it.
+printf '%s\n' "cd $D/tests" "cd $E" 'cd "$OLDPWD/.."' "bash tests/writes.sh" > "$N/inner-under.sh"
+runbash "cd $D/tests && cd $E && cd \"\$OLDPWD/..\" && bash tests/writes.sh" "$FIX"
+same_refusal "z20: a cd to the folder above \$OLDPWD"
+runbash "cd $D/tests && cd $E && cd ~-/.. && bash tests/writes.sh" "$FIX"
+same_refusal "z21: a cd to the folder above ~-"
+runbash "cd $D/tests && cd $E && pushd \"\$OLDPWD\"/.. && bash tests/writes.sh" "$FIX"
+same_refusal "z22: a pushd to the folder above \$OLDPWD"
+runbash "bash $N/inner-under.sh" "$FIX"
+same_refusal "z23: a cd to the folder above \$OLDPWD inside a script file"
+runbash "cd $D && cd $E && cd \"\$OLDPWD/tests\" && bash tests/writes.sh" "$FIX"
+allowed "twin: a cd to a folder under \$OLDPWD with no such script file"
+
+# What bash does with the folder list where it differs from a plain pushd and popd: -n puts the
+# folder on the list and stays, so the popd behind it goes there, and a popd by number may drop
+# an entry and stay, so a plain popd behind it finds the list one shorter.
+runbash "pushd -n $D; popd && bash tests/writes.sh" "$E"
+same_refusal "z24: a pushd that only lists a folder, then a popd to it"
+runbash "pushd -n $N; popd && bash tests/writes.sh" "$E"
+allowed "twin: a pushd that only lists a folder with no such script file"
+runbash "pushd $D && popd -0; popd; popd || true; bash tests/writes.sh" "$E"
+same_refusal "z25: a popd that drops an entry by number, then two that find the list empty"
+runbash "pushd $N && popd -0; popd; popd || true; bash tests/writes.sh" "$E"
+allowed "twin: the same from a folder with no such script file"
+
+# Drafts of the gate for this section, each one line different.
+draft pushd-to-a-name-as-typed '    SCRIPT_CMD = re.sub(r"((?:^|[\s;&|(])(?:cd|pushd)\s+' '    SCRIPT_CMD = re.sub(r"((?:^|[\s;&|(])cd\s+(?:--\s+)?)(\"?)\$(?:\{(" + SCRIPT_NAME + r")\}|(" + SCRIPT_NAME + r"))(?![A-Za-z0-9_\[:])",'
+draft no-pushd-inside-a-file '            if in_file:' '            if False:'
+draft no-other-spelling-of-back '            spelled = tracked and target is not None' '            spelled = False'
+draft no-pushd-back '        if BACK_SPELLED.match(dest) and at.back is not None:' '        if False:'
+draft back-with-nothing-behind-it '    return os.path.normpath(os.path.join(back, under)) if under else back' '    return back'
+draft a-string-that-says-cd-is-a-cd '                seen = raw if is_own else outside_strings(raw)' '                seen = raw'
+draft a-word-handed-on-is-a-pushd '                           and (depth in stacked or moves_the_list(text)))' '                           and (depth in stacked or STACK_WORDS.search(text)))'
+draft a-pushd-always-goes '        if listed:' '        if False:'
+draft a-drop-by-number-keeps-the-list '        for short in shorter(at) if what == "popd" else ():' '        for short in ():'
+GATE="$DRAFTS/pushd-to-a-name-as-typed/payload-write-gate.sh"
+runbash "X=$D; pushd \"\$X\" && bash tests/writes.sh" "$E"
+allowed "a draft that writes a name out for cd alone lets z2 through"
+runbash "X=$D; cd \"\$X\" && bash tests/writes.sh" "$E"
+refused "the same draft still refuses z1"
+GATE="$DRAFTS/no-pushd-inside-a-file/payload-write-gate.sh"
+runbash "bash $N/inner-pushd-lines.sh" "$E"
+allowed "a draft that follows no pushd inside a script file lets z7 through"
+GATE="$DRAFTS/no-other-spelling-of-back/payload-write-gate.sh"
+runbash "cd $D && cd $E && cd \"\$OLDPWD\" && bash tests/writes.sh" "$FIX"
+allowed "a draft that reads cd - alone as a cd back lets z13 through"
+runbash "cd $D && cd $E && cd ~- && bash tests/writes.sh" "$FIX"
+allowed "the same draft lets z16 through"
+runbash "cd $D && cd $E && cd - && bash tests/writes.sh" "$FIX"
+refused "the same draft still refuses z12"
+GATE="$DRAFTS/no-pushd-back/payload-write-gate.sh"
+runbash "cd $D && cd $E && pushd ~- && bash tests/writes.sh" "$FIX"
+allowed "a draft that takes a pushd to ~- for a folder of that name lets z17 through"
+GATE="$DRAFTS/back-with-nothing-behind-it/payload-write-gate.sh"
+runbash "cd $D/tests && cd $E && cd \"\$OLDPWD/..\" && bash tests/writes.sh" "$FIX"
+allowed "a draft that takes a folder named from \$OLDPWD for \$OLDPWD lets z20 through"
+runbash "cd $D && cd $E && cd \"\$OLDPWD/tests\" && bash tests/writes.sh" "$FIX"
+refused "the same draft refuses the twin of z20"
+GATE="$DRAFTS/a-word-handed-on-is-a-pushd/payload-write-gate.sh"
+runbash "bash $N/inner-names-then-cds.sh" "$E"
+refused "a draft that takes the word pushd anywhere for a pushd refuses the twin with eight cds"
+says "the same draft: for more folder changes than are followed" "after more folder changes than this gate follows"
+GATE="$DRAFTS/a-string-that-says-cd-is-a-cd/payload-write-gate.sh"
+runbash "bash $N/inner-pushd-then-says.sh" "$E"
+refused "a draft that takes a cd a string says for a cd of the file refuses the twin with eight strings"
+says "the same draft, the twin with eight strings: for more folder changes than are followed" "after more folder changes than this gate follows"
+GATE="$DRAFTS/a-pushd-always-goes/payload-write-gate.sh"
+runbash "pushd -n $D; popd && bash tests/writes.sh" "$E"
+allowed "a draft that takes every pushd to go to its folder lets z24 through"
+GATE="$DRAFTS/a-drop-by-number-keeps-the-list/payload-write-gate.sh"
+runbash "pushd $D && popd -0; popd; popd || true; bash tests/writes.sh" "$E"
+allowed "a draft whose popd by number leaves the list as long lets z25 through"
 GATE="$KEPT_GATE"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
