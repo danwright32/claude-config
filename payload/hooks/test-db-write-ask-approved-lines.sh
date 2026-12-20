@@ -485,8 +485,8 @@ else
   # A commit adding one line with a picker and one without is asked about for the one without
   # only, and the notice beside the question says the save of the other failed.
   #
-  # The hook gives one call 6 seconds, shared by its git runs and the picker check, and on a loaded
-  # Mac they can be spent before the check answers (claude-config#5465). The hook then says so and
+  # The hook gives one call 6 seconds (its COMMIT_SECONDS, a setting, not measured), shared by its
+  # git runs and the picker check, and on a loaded Mac they can be spent before the check answers (claude-config#5465). The hook then says so and
   # takes no answer from his picker, so it asks about both lines: its own answer for a deadline
   # spent, which leaves these two rows nothing to see. Such a run prints a SUITE-PART-UNMEASURED
   # line, never a pass. The check's own limit is set to the suite's hang ceiling above, so a wait

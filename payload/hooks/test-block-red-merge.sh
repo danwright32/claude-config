@@ -2403,8 +2403,8 @@ held_left() {  # $1 = a repo dir ; prints the pids its gh left running, and stop
   done
   printf '%s' "$left"
 }
-# On a loaded Mac the 2 seconds can be spent before the hook reaches its first read
-# (claude-config#5465): it then says gh was not asked, its own answer for a deadline already spent,
+# On a loaded Mac the 2 seconds (the suite's setting, not measured) can be spent before the hook
+# reaches its first read (claude-config#5465): it then says gh was not asked, its own answer for a deadline already spent,
 # and lets the merge through with the same notice. Such a run cannot show gh held, so the rows that
 # judge the hold print a SUITE-PART-UNMEASURED line, never a pass, and the notice is judged against
 # what the hook said. Anything else, gh neither held nor said not asked, is judged as before and fails.
@@ -2453,8 +2453,8 @@ hang_gh "$dir"
 out="$(BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "ALLOW_RED_MERGE=1 $(GQL_MUT mergePullRequest "")" 2>/dev/null)"; rc=$?
 judge_never_names "$dir" "$out" "$rc"
 rm -rf "$dir"
-# The branch those rows take under load, forced: the hook's clock started past the 2 seconds, as a
-# loaded Mac leaves it, takes the SUITE-PART-UNMEASURED line with no failure and no pass for the
+# The branch those rows take under load, forced: the hook's clock started past the 2 seconds (a
+# setting, not measured), as a loaded Mac leaves it, takes the SUITE-PART-UNMEASURED line with no failure and no pass for the
 # hold, so the rows cannot go red on load and cannot read as measured either.
 forced_spent() {  # $1 = a label, $2 = the judge, $3 = the command
   local dir out rc judged
