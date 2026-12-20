@@ -234,8 +234,8 @@ const readSuite = async (repo: string, suite: number, api: GhJson): Promise<Besi
     if (broke) failed ??= `the check ${r.name} ${broke}`
     if (r.conclusion === 'cancelled') canceled ??= `the check ${r.name} was canceled`
   }
-  // A failure listed is a failure though the list was cut short, and so is a check still going,
-  // which can yet fail. Neither listed says nothing of the checks left off.
+  // A failure listed is a failure though the list was cut short, and a check listed as still going
+  // can yet fail. A list cut short that shows neither says nothing of the checks left off.
   if (failed) return { failed }
   if (going) return { going }
   if (o.total_count > o.check_runs.length) return { why: 'GitHub did not list every check of that run' }
