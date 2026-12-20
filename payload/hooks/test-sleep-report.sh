@@ -1458,7 +1458,7 @@ printf '{"v":1,"repo":"acme/widget","pr":7,"at":%s,"session":"aaaa1111","past":5
 printf '{"v":1,"repo":"acme/widget","pr":9,"at":%s,"session":"aaaa1111","past":5,"how":"fix"}' "$((SINCE + 6000000))" > "$WORK/g80/.claude/state/sleep/deploys/g80/acme@widget@9.past-5.json"
 DN_FAILED="acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12}). Held after it: PR #7. Let past it: PR #9 as a fix."
 r="$(deploy_render g80 --final)"
-check_eq "the night's deploys lead the report, before what needs a look (#4920)" "## Overnight deploys|## Needs a look" "$(printf '%s\n' "$r" | grep '^## ' | head -2 | tr '\n' '|' | sed 's/|$//')"
+check_eq "the night's deploys lead the report, before what needs a look (#4920)" "## Overnight deploys|## Needs a look" "$(printf '%s\n' "$r" | grep '^## ' | sed -n '1,2p' | tr '\n' '|' | sed 's/|$//')"
 check_eq "each merge that deploys is a row saying how its deploy ended, the failed one first with what was held after it and let past it (#4920)" \
   "$DN_FAILED|acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA6:0:12}).|acme/widget: the deploy of PR #9, let through at 1:22 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA9:0:12}). It was let past the deploy of PR #5 as a fix.|acme/widget: PR #8 was let through at 1:12 AM ET on Thu Oct 8 and GitHub shows it unmerged, so it deployed nothing." \
   "$(section_rows "$r" "Overnight deploys" | tr '\n' '|' | sed 's/|$//')"
@@ -1471,7 +1471,7 @@ deploy_night g84; deploy_let g84 5 60; deploy_gh 5 "$DN_SHA5" failure
 echo '{"v":1,"kind":"save","at":'"$((SINCE + 900000))"',"by":"aaaa1111","files":["~/.claude/CLAUDE.md"],"rule":"Always ask first.","generation":"g84"}' >> "$WORK/g84/.claude/state/sleep/notes/g84.jsonl"
 r="$(deploy_render g84 --final)"
 check_eq "a failed overnight deploy is put to Dan ahead of the other rows (#4920)" "2 look|||acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12})." \
-  "$(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | wc -l | tr -d ' ') $(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | head -1)"
+  "$(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | wc -l | tr -d ' ') $(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | sed -n '1p')"
 
 # Before wake nothing is asked of GitHub: each row says its deploy is read at wake, and none is put to Dan.
 deploy_night g81; deploy_let g81 5 60; before="$(deploy_api_calls)"
