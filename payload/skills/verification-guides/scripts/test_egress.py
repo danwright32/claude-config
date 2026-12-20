@@ -742,6 +742,22 @@ class SetupStep(unittest.TestCase):
         self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
         self.assertIn("disk full", out["why"])
 
+    def test_a_setup_whose_end_alone_could_not_be_written_never_reads_clean_beside_a_whole_listing(self):
+        # Setup reached only its own host and the listing was taken, held nothing and was written:
+        # the line for setup's end is all that is missing.
+        m = self.m
+        written = m._event
+
+        def event(obj):
+            if obj["event"] == "setup-ended":
+                raise OSError("disk full")
+            return written(obj)
+        m._event = event
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
+        self.assertEqual(out["setup"]["open_connections"]["state"], "taken", out)
+        self.assertIn("its end could not be written to egress.jsonl: OSError: disk full", out["why"])
+
     def test_the_app_reaching_the_host_setup_may_reach_is_not_clean_beside_a_setup_that_reached_it(self):
         out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0), report(400, 443, self.m.tag, at=1020.0)],
                           {300: [REGISTRY], 400: [REGISTRY]}).judge()
@@ -4150,7 +4166,7 @@ class KernelSetup(KernelFixture):
         out = self.m.judge()
         self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
 
-    def test_a_log_that_was_not_whole_takes_no_excuse_from_setup_where_nothing_was_left_open(self):
+    def test_a_log_that_was_not_whole_leaves_setup_its_excuse_where_nothing_was_left_open(self):
         # Every test connection is reported, so nothing asks the log to stand in, and the kernel
         # skipped a line. What decides setup's excuse is the listing of open connections alone.
         self.names[(181, 443)] = [REGISTRY]

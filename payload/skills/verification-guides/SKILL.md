@@ -257,12 +257,15 @@ could reach it for the whole run and still read `clean`. What a run does with se
   gone, once a test connection the monitor then made has been reported or two seconds later
   (the event's `settled` says which), and serve is started only after it: the kernel stamps the
   one line it folds a burst of reports into a few milliseconds after the connections.
-- A `stop` asked for while setup runs ends setup and the run, with nothing served.
-- A setup that exits with anything but 0, runs past `timeouts.setup_s`, or is still running when
-  a stop is asked for is ended, and serve is not started: `start` exits 8 with `setup-failed`
-  and the last of `setup.log`, the receipt's `stopped_by` is `setup_failed`, the project's stop
-  command still runs, and `egress` reads `unmeasured`, since nothing of the served app was
-  measured.
+- A setup that exits with anything but 0 or runs past `timeouts.setup_s` is ended, and serve is
+  not started: `start` exits 8 with `setup-failed` and the last of `setup.log`, the receipt's
+  `stopped_by` is `setup_failed`, and the project's stop command still runs.
+- A `stop` asked for while setup runs ends setup and the run the same way, with nothing served,
+  and the receipt's `stopped_by` is the stop's own reason (`stop`, or `caller_gone` where the
+  run's lifeline ended), never `setup_failed`. `start` then exits 8 as `supervisor-failed`.
+- Either way `egress` reads `unmeasured`, since nothing of the served app was measured, except
+  where setup was seen to reach a host outside its own list: that run reads `not-clean`, as
+  above, whatever else is missing.
 - The limits are serve's: a connection setup closed before `lsof` could read where it went is
   never clean, whichever of the monitor's two readers missed it. On a machine with no reporting
   sandbox setup runs under no profile, as serve does there, and the run is `unmeasured` already.
