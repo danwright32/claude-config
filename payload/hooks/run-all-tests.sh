@@ -29,7 +29,8 @@
 # or the whole wait reached HOOK_TESTS_SLOT_WAIT (claude-config#2012, #2835).
 #
 # Environment:
-#   HOOK_TESTS_ROOT           read this repo instead of the one above this script
+#   HOOK_TESTS_ROOT           read this repo instead of the one above this script; never handed on
+#                             to the suites it runs (claude-config#5509)
 #   HOOK_TESTS_LIST_ONLY=1    print the directories it would read, run nothing
 #   HOOK_TESTS_FAIL_DETAIL_MAX  lines of a failing suite's output to print (default 40); each place
 #                             it cuts a message adds one line saying how many were not shown
@@ -403,6 +404,9 @@ fi
 # need it now: discovery (further down) and the timing record (#144), which keys a suite on its
 # path INSIDE this repo.
 root="${HOOK_TESTS_ROOT:-}"
+# Kept apart from root, which falls back below, for the slot decision: the setting itself leaves the
+# environment before any suite starts (suite_isolation_unset_run_own, claude-config#5509).
+root_named="$root"
 [ -n "$root" ] || root="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
 # The gh calls the suites make, held against the bulk read scan (lib/gh-call-record-run.sh, #4946).
 GHR_CHECK=""
@@ -1507,7 +1511,7 @@ esac
 _take_slot="${HOOK_TESTS_SLOT:-}"
 if [ -z "$_take_slot" ]; then
   _take_slot=0
-  if [ -z "${HOOK_TESTS_ROOT:-}" ] && [ "$_started_inside_a_run" != "1" ] && [ "${CI:-}" != "true" ]; then
+  if [ -z "$root_named" ] && [ "$_started_inside_a_run" != "1" ] && [ "${CI:-}" != "true" ]; then
     if [ "$#" -eq 0 ]; then
       _take_slot=1
     elif [ "$_folder_run_in_tree" -ge "$FOLDER_RUN_SLOT_FLOOR" ]; then

@@ -263,6 +263,13 @@ rm -f "$T/mark5c"
 fx_run "$T/out5c" HOOK_TESTS_SLOT_POLL=0.1 HOOK_TESTS_SLOT_WAIT=5 HOOK_TESTS_SLOT=0 SLOT_MARK="$T/mark5c"; rc5c=$?
 { [ "$rc5c" -eq 0 ] && [ -f "$T/mark5c" ]; } && check "#2012 HOOK_TESTS_SLOT=0 turns the slot off for one run" ok \
   || check "#2012 HOOK_TESTS_SLOT=0 turns the slot off for one run" "exit=$rc5c out=$(cat "$T/out5c")"
+# A run named a tree in HOOK_TESTS_ROOT reads a tree of somebody's choosing, never this Mac's whole
+# run, so it does not queue. The runner takes the name out of its suites' environment before it
+# decides about the slot (claude-config#5509), so this holds only while it decides on what it read.
+rm -f "$T/mark5e"
+fx_run "$T/out5e" HOOK_TESTS_SLOT_POLL=0.1 HOOK_TESTS_SLOT_WAIT=5 HOOK_TESTS_ROOT="$FX" SLOT_MARK="$T/mark5e"; rc5e=$?
+{ [ "$rc5e" -eq 0 ] && [ -f "$T/mark5e" ]; } && check "#5509 a whole run named a tree in HOOK_TESTS_ROOT runs at once while a full run holds the slot" ok \
+  || check "#5509 a whole run named a tree in HOOK_TESTS_ROOT runs at once while a full run holds the slot" "exit=$rc5e out=$(cat "$T/out5e")"
 # A run started from inside the run holding the slot (a suite running the runner on a fixture, with
 # the marker wiped) must not queue behind its own ancestor, which would wait until it refused.
 clear_slot
