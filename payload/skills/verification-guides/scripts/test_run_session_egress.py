@@ -746,9 +746,14 @@ class EgressTests(RunFixture):
             self.assertTrue(self.withheld(egress), egress)
             self.assert_only_what_was_seen_on_a_mac_that_withheld(rid, sha, egress, [("Python", 9)])
             if egress["kernel"]["state"] == "measured":
-                self.assertEqual([k["outside"] for k in egress["kernel"]["unreported"]], [["192.0.2.1"]], egress)
-                self.assertIn("192.0.2.1 port 9", egress["why"])
-                self.assertIn("192.0.2.1", self.merge_verdict(rid, sha)["text"])
+                # Or no address, where the connection closed before lsof could name it.
+                outside = [k["outside"] for k in egress["kernel"]["unreported"]]
+                if outside == [[]]:
+                    self.assertIn("Python port 9 (TCP): closed before it could be read", egress["why"])
+                else:
+                    self.assertEqual(outside, [["192.0.2.1"]], egress)
+                    self.assertIn("192.0.2.1 port 9", egress["why"])
+                    self.assertIn("192.0.2.1", self.merge_verdict(rid, sha)["text"])
             return
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn("192.0.2.1", egress["why"])
@@ -859,14 +864,21 @@ class EgressTests(RunFixture):
             self.skipTest("UNMEASURED, not passed: the kernel's connection log was not read in this run: %s"
                           % egress["kernel"]["why"])
         self.assertEqual(egress["verdict"], "not-clean", egress)
-        self.assertIn("outside egress.allow that no sandbox report named", egress["why"])
-        self.assertIn("192.0.2.1 port 9 (Python)", egress["why"])
         found = [(k["process"], k["port"], k["protocol"], k["outside"]) for k in egress["kernel"]["unreported"]]
-        self.assertEqual(found, [("Python", 9, "tcp", ["192.0.2.1"])], egress)
+        # As above, the connection may have closed before lsof could name it; then the line has no
+        # address, and the run still reads not clean and says why.
+        named = found == [("Python", 9, "tcp", ["192.0.2.1"])]
+        if named:
+            self.assertIn("outside egress.allow that no sandbox report named", egress["why"])
+            self.assertIn("192.0.2.1 port 9 (Python)", egress["why"])
+        else:
+            self.assertEqual(found, [("Python", 9, "tcp", [])], egress)
+            self.assertIn("Python port 9 (TCP): closed before it could be read", egress["why"])
         out = self.merge_verdict(rid, sha)
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
-        self.assertIn("192.0.2.1", out["text"])
+        if named:
+            self.assertIn("192.0.2.1", out["text"])
 
     @MEASURED
     def test_a_run_with_a_lost_report_and_a_whole_kernel_log_reads_clean_and_says_on_whose_word(self):
