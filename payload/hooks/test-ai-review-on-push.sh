@@ -1781,6 +1781,28 @@ GW worktree remove --force "$WT_AGENT" 2>/dev/null
 misses="$(python3 "$DIR/lib/ai-review-placement.py" --state-dir "$AI_REVIEW_STATE_DIR" --misses 2>&1)"
 check "#2236 with the worktree gone, its quote miss is listed with the repository" "${wt_final[0]##*/} (example/repo) src/a.ts:1: " "$misses"
 
+# The start of a pull request review and its hand over live in lib/ar-review-start.sh, which only the
+# files that call them load (claude-config#5536): ai-review-common.sh is sourced by many hooks, and
+# the Slack drafts gate walks each function it holds again in every one of them. The start library's
+# functions are read from the library, and its callers from each hook's own lines, never from a list
+# here (L96).
+start_fns="$(bash -c '. "$1" && declare -F' _ "$DIR/lib/ar-review-start.sh" 2>/dev/null | awk '{ print $3 }')"
+common_fns="$(bash -c '. "$1" && declare -F' _ "$DIR/lib/ai-review-common.sh" 2>/dev/null | awk '{ print $3 }')"
+if [ -z "$start_fns" ] || [ -z "$common_fns" ]; then
+  bad "#5536 lib/ar-review-start.sh and lib/ai-review-common.sh each load and define functions"
+else
+  both=""
+  for fn in $start_fns; do
+    case $'\n'"$common_fns"$'\n' in *$'\n'"$fn"$'\n'*) both="$both $fn" ;; esac
+  done
+  check_eq "#5536 ai-review-common.sh defines none of the review start functions, so a hook that never starts a review does not load them" "" "$both"
+  start_re="$(printf '%s\n' "$start_fns" | paste -s -d '|' -)"
+  callers="$(cd "$DIR" && grep -l -E "^[^#]*(^|[^A-Za-z0-9_])($start_re)([^A-Za-z0-9_]|\$)" -- *.sh lib/*.sh | grep -v -x -E 'test-.*|lib/ar-review-start\.sh' | paste -s -d ' ' -)"
+  loaders="$(cd "$DIR" && grep -l -E '^[^#]*\. .*/ar-review-start\.sh' -- *.sh lib/*.sh | grep -v -x -E 'test-.*' | paste -s -d ' ' -)"
+  check "#5536 the review start code has callers, so the comparison below read something" "lib/pr-review.sh" "$callers"
+  check_eq "#5536 only the files that call the review start code load lib/ar-review-start.sh" "$callers" "$loaders"
+fi
+
 echo
 echo "passed: $pass, failed: $fail"
 echo "SUITE-RESULT passed=$pass failed=$fail"

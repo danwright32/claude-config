@@ -47,7 +47,7 @@
 #   check's takedown hold one file between them (ar_handover_take), so a start is never stopped
 #   between writing the reviewer's marker and launching it, and a handed over marker is never taken
 #   down as the start's. That file is taken back from a holder held up past AR_HANDOVER_HOLD_SECONDS
-#   (lib/ai-review-common.sh), and a holder it was
+#   (lib/ar-review-start.sh), and a holder it was
 #   taken from writes nothing to the marker and signals nothing.
 # --branch: the label the messages and the review file carry, which is the PULL REQUEST's head
 #   branch when the caller knows it (the merge gate reads headRefName). Without it, the checkout's
@@ -173,6 +173,13 @@ PRR_LIB="$(cd "${PRR_LIB:-/}" && pwd)"
 # shellcheck source=ai-review-common.sh
 . "$PRR_LIB/ai-review-common.sh" 2>/dev/null || {
   echo "The lessons review could not run: $PRR_LIB/ai-review-common.sh is missing, so the review state cannot be read. Nothing was reviewed. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the merge command>."
+  exit 1
+}
+# The start of a review and its hand over to the reviewer, kept out of ai-review-common.sh, which
+# many hooks load that start no review (claude-config#5536).
+# shellcheck source=ar-review-start.sh
+. "$PRR_LIB/ar-review-start.sh" 2>/dev/null || {
+  echo "The lessons review could not run: $PRR_LIB/ar-review-start.sh is missing, so a review cannot be started or handed over. Nothing was reviewed. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the merge command>."
   exit 1
 }
 
