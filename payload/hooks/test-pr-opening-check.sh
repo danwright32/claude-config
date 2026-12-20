@@ -605,7 +605,7 @@ echo "a suite marked to run when a folder changes is run when the branch changes
 MARK_ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
 mark_line='OPENING_CHECK_WHEN_CHANGED="payload/mods/"'
 if [ -n "$MARK_ROOT" ] && [ -f "$MARK_ROOT/tests/test-mods-shared-parts.sh" ]; then
-  mark_line="$(grep -E '^OPENING_CHECK_WHEN_CHANGED=' "$MARK_ROOT/tests/test-mods-shared-parts.sh" | head -n 1)"
+  mark_line="$(grep -m 1 -E '^OPENING_CHECK_WHEN_CHANGED=' "$MARK_ROOT/tests/test-mods-shared-parts.sh")"
   check "the real tests/test-mods-shared-parts.sh asks to run when payload/mods changes" 'OPENING_CHECK_WHEN_CHANGED="payload/mods/"' "$mark_line"
 fi
 # folder_suite <its mark line>: a suite that passes on main and fails, if run, where a file under
