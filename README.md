@@ -3951,8 +3951,10 @@ hooks and then by the guard, and `merge-when-ready.sh`'s own merge is judged aga
 after the helper asked the same gates. What the guard cannot see is a gh run by its full path,
 the merge API called with curl inside a program, and a session with no guard on its PATH. Those
 are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
-turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
-because with nobody on its bypass list it also refused the commits `claude-sync` pushed straight
+turns off the ruleset that makes main require the `tested` commit status, which the tests
+workflow's fan in posts (a status and not the `suite` check, since a job skipped on a draft passes
+a rule that requires its check; "A draft pull request runs nothing", under Tests), and applying it
+is Dan's call, because with nobody on its bypass list it also refused the commits `claude-sync` pushed straight
 to main, until `claude-sync` sent through a sync pull request instead (#4675, "Every send goes
 through a sync pull request"). Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
 the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
@@ -6802,8 +6804,11 @@ its work on a condition has to skip every job on it. What it refuses that may be
 whose only job is skipped on most pull requests (one that starts on a review and runs for a named
 reviewer or bot alone) reads as having tested nothing each time. A reader of the checks that only
 says or offers, and never merges, may still count such a head as green: to find them, search
-`payload` for where SKIPPED is counted with SUCCESS. GitHub's own rule on main
-(`tools/main-requires-ci.sh`) goes on counting a skipped `suite` as passing, so this is held on the Mac alone, by the gates a merge passes through here.
+`payload` for where SKIPPED is counted with SUCCESS. GitHub itself goes on counting a skipped job as
+passing, so in most repositories this is held on the Mac alone, by the gates a merge passes through
+here. In this one the rule `tools/main-requires-ci.sh` applies to main requires a commit status
+that no skipped job can stand for ("A draft pull request runs nothing", under Tests), so GitHub
+holds such a head too.
 
 Every outcome is named and none reads as clean by accident: finished with findings, finished clean,
 still running (with elapsed time), did not finish, failed, came back empty, answered in some other
@@ -14346,6 +14351,46 @@ each part's timings into the cache the next deal reads. A part refuses outright 
 not cover exactly the suites the tree holds, so a new suite can never be run by no job.
 `gh workflow run tests.yml --ref <branch>` runs a branch with no pull request open.
 
+A draft pull request runs nothing (claude-config#5018). Every job of `tests.yml` is skipped on a
+draft, and marking it ready starts the run that tests it (`ready_for_review` is among the
+workflow's pull request types). All three jobs are skipped and never only the parts, because the
+merge gates read a workflow that skipped some of its jobs as one that ran ("A workflow that
+skipped every job tested nothing", above).
+
+What main's rule requires is a commit status named `tested`, and not the `suite` check. GitHub
+reports a skipped job as passing under the job's own name, a required check included, so a draft's
+skipped `suite` would satisfy a rule that required it for as long as it stays the newest `suite` on
+the head, which once the draft is marked ready is until the new run's fan in job exists. The
+`suite` job posts the status as its last step, with the workflow's own token (`statuses: write`,
+granted to that job alone and the one write the file holds), on the head: for a pull request the
+branch's newest commit, not the merge commit GitHub tests. It says:
+
+- success only when the job's own steps, the deal and every part passed. A run that stood on an
+  earlier green run of its tree posts it too, and names that run.
+- failure when any of those failed, because GitHub reads the newest status of a name, and an
+  earlier pass on the same head would otherwise stand.
+- nothing on a canceled run, or on a run whose deal was skipped: neither measured the head.
+
+A post GitHub refuses turns `suite` red, so a green `suite` always has its passing status, and
+what reads `suite` by name needs no second reading. A head whose jobs were skipped has no status,
+and GitHub holds its merge where the rule is applied. `tools/main-requires-ci.sh` requires the
+status by that name from GitHub Actions and, before it writes, that GitHub Actions has posted one
+on main's newest commit, since a required status nothing posts holds every pull request.
+`tests/test-main-requires-ci.sh` fails when the name the tool requires is not the one the fan in
+posts, is not posted by the fan in's last step, or is the name of a job. The merge gates on the Mac
+read the status as one more check of the head (`mt_check_verdicts`): a failure refuses the merge,
+and they never look for it by name.
+
+What the status does not cover. A pull request from a fork gets a read only token whatever the
+workflow asks for, so its `suite` is red at the last step and its head never carries the status. An
+account that can push a branch here can change the workflow on that branch to post the status
+without running a suite, as it could add a passing job named `suite` before. The status speaks for
+the head as it was tested against main at the time, and GitHub's rule does not ask for the branch
+to be up to date; the merge helper does. A run canceled by hand leaves an earlier pass on the same
+head standing, which that head earned. A pull request whose newest run is older than the status
+has none until it runs again, and running the old run again does not post one, since a run again
+uses the workflow file it first ran with. And a repository administrator may go past the rule.
+
 How many parts is worked out on each run (claude-config#4355): as many as keep the largest part
 within `HOOK_TESTS_DEAL_PART_SECONDS` of measured suite time, never more than
 `HOOK_TESTS_DEAL_MAX_PARTS`, both set on the deal step with the measurements behind them. The deal's
@@ -14427,11 +14472,16 @@ A newer push to a pull request's branch cancels the older run, and main is never
 Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
 done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
 never overwritten, and every reader of either takes a run only when it ended green. The fan in
-still starts on a canceled run, and its first step fails there before anything is written.
+still starts on a canceled run, and its first step fails there before anything is written. The one
+write outside the run is the `tested` commit status (claude-config#5018), a single request sent by
+the fan in's last step: a cancel lands before it or after it and never part way, the step posts
+nothing when the run was canceled, and a head left with no status is held by main's rule.
 `tests/test-ci-workflow.sh` refuses any workflow file that cancels and gains a write permission, a
 secret, a push, or a write through gh or an API (a `gh api` call handed a field or a body sends a
-POST with no `-X`), so the decision is made again when that changes. It reads the workflow files
-only, never a script a step runs.
+POST with no `-X`), so the decision is made again when that changes. It lets through that one
+status write only as a pair, one job granted `statuses: write` and one call that posts to the
+head's statuses, and refuses one without the other, a second of either, and any other write
+beside them. It reads the workflow files only, never a script a step runs.
 
 Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
 them rather than edited to fit one run. Read only, for one run:

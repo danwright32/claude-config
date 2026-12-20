@@ -8,14 +8,15 @@
 # every call with the body it was sent, and answers as GitHub's REST API does for the calls the
 # tool makes. The suite holds: a call that names no action, or no choice about the bypass list,
 # writes nothing; show only reads; apply creates the ruleset once and updates that one ever after,
-# so running it twice leaves one ruleset; what it sends names main, the fan in job of the tests
-# workflow and the app that reports it; it reads back what is live and fails when that is not what
-# it sent; it reads the rules in force again when that listing trails the write, and fails only
-# when the rule never appears there; it refuses before writing when the check does not report on
-# main, when two rulesets carry its name, or when GitHub cannot be read; off turns the rule off
-# and keeps the ruleset, and fails when the rule goes on being listed as in force; and the check
-# the tool requires is the tests workflow's fan in job, which
-# runs on every pull request.
+# so running it twice leaves one ruleset; what it sends names main, the commit status the tests
+# workflow's fan in posts and the app that posts it; it reads back what is live and fails when
+# that is not what it sent; it reads the rules in force again when that listing trails the write,
+# and fails only when the rule never appears there; it refuses before writing when GitHub Actions
+# has posted no such status on main's newest commit, when two rulesets carry its name, or when
+# GitHub cannot be read; off turns the rule off and keeps the ruleset, and fails when the rule
+# goes on being listed as in force; and the status the tool requires is the one the fan in of the
+# tests workflow posts, under a name no job of that workflow carries, on a workflow that runs on
+# every pull request.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
@@ -88,9 +89,11 @@ case "\$method \$path" in
     # that many times first.
     elif [ "\$(grep -c . "$WORK/inforce-reads")" -le "\${FAKE_INFORCE_STALE:-0}" ]; then jq -c '[.[] | .id as \$id | .rules[] | . + {ruleset_id: \$id, ruleset_source_type: "Repository"}]' "$STORE"
     else jq -c '[.[] | select(.enforcement == "active") | .id as \$id | .rules[] | . + {ruleset_id: \$id, ruleset_source_type: "Repository"}]' "$STORE"; fi ;;
-  "GET repos/acme/widget/commits/main/check-runs"*)
-    if [ -n "\${FAKE_NO_SUITE:-}" ]; then printf '%s\n' '{"total_count":1,"check_runs":[{"name":"deal","app":{"id":15368,"slug":"github-actions"}}]}'
-    else printf '%s\n' '{"total_count":2,"check_runs":[{"name":"deal","app":{"id":15368,"slug":"github-actions"}},{"name":"suite","app":{"id":15368,"slug":"github-actions"}}]}'; fi ;;
+  "GET repos/acme/widget/commits/main/statuses"*)
+    # Newest first, as GitHub lists a commit's statuses. FAKE_NO_STATUS: the commit carries only
+    # another status. FAKE_STATUS_BY: who posted the newest status of the name the tool requires.
+    if [ -n "\${FAKE_NO_STATUS:-}" ]; then printf '%s\n' '[{"context":"deploy/preview","state":"success","creator":{"login":"github-actions[bot]"}}]'
+    else jq -c -n --arg by "\${FAKE_STATUS_BY:-github-actions[bot]}" '[{context:"tested",state:"failure",creator:{login:\$by}},{context:"deploy/preview",state:"success",creator:{login:"someone"}},{context:"tested",state:"success",creator:{login:"github-actions[bot]"}}]'; fi ;;
   "GET repos/acme/widget/branches/main")
     printf '%s\n' '{"name":"main","protected":false,"protection":{"enabled":false}}' ;;
   *) echo "HTTP 404: the stand in gh has no answer for \$method \$path" >&2; exit 1 ;;
@@ -115,6 +118,10 @@ echo "main-requires-ci: a call that chooses nothing writes nothing (#4485)"
 reset
 tool
 if [ "$rc" -eq 2 ] && [ ! -s "$CALLS" ] && holds "$out" "apply"; then ok; else no "no arguments: expected the usage, exit 2 and no call to GitHub: rc=$rc calls=[$(cat "$CALLS")] $out"; fi
+# The usage is the tool's own header, printed by line number, so a header that grows has to move
+# the range with it: its first and last lines are both read here.
+if holds "$out" "main-requires-ci.sh: the GitHub ruleset" && holds "$out" "Exit codes:" && [ "$(tail -1 <<<"$out")" = "# guess about)." ]; then ok
+else no "the usage does not run from the header's first line to its last (the exit codes), so part of it is cut off or code is printed after it: last line [$(tail -1 <<<"$out")]"; fi
 tool apply --bypass none
 if [ "$rc" -eq 2 ] && [ "$(writes)" -eq 0 ] && holds "$out" "--repo"; then ok; else no "apply with no --repo: expected exit 2 and no write: rc=$rc $out"; fi
 reset
@@ -145,11 +152,12 @@ sent() { printf '%s' "$body" | jq -r "$1" 2>/dev/null; }
 if [ "$(sent '.target')" = branch ] && [ "$(sent '.enforcement')" = active ] && [ "$(sent '.conditions.ref_name.include | join(",")')" = "refs/heads/main" ] && [ "$(sent '.conditions.ref_name.exclude | length')" = 0 ]; then ok
 else no "the ruleset sent is not an active branch ruleset on refs/heads/main alone: $body"; fi
 if [ "$(sent '.rules | length')" = 1 ] && [ "$(sent '.rules[0].type')" = required_status_checks ] \
-   && [ "$(sent '.rules[0].parameters.required_status_checks | map(.context + ":" + (.integration_id | tostring)) | join(",")')" = "suite:15368" ]; then ok
-else no "the ruleset sent does not require exactly the check suite from GitHub Actions (app 15368): $body"; fi
+   && [ "$(sent '.rules[0].parameters.required_status_checks | map(.context + ":" + (.integration_id | tostring)) | join(",")')" = "tested:15368" ]; then ok
+else no "the ruleset sent does not require exactly the status tested from GitHub Actions (app 15368): $body"; fi
 if [ "$(sent '.rules[0].parameters.strict_required_status_checks_policy')" = false ]; then ok; else no "the ruleset sent asks GitHub to hold branches up to date, which nobody chose: $body"; fi
 if [ "$(sent '.bypass_actors | length')" = 0 ]; then ok; else no "--bypass none sent a bypass list that is not empty: $body"; fi
-if holds "$out" "suite" && holds "$out" "active" && holds "$out" "nobody"; then ok; else no "apply does not print the live ruleset it read back (the check, its enforcement, who may bypass): $out"; fi
+if holds "$out" "requires: tested from app 15368" && holds "$out" "active" && holds "$out" "nobody"; then ok; else no "apply does not print the live ruleset it read back (the status, its enforcement, who may bypass): $out"; fi
+if grep -q -e "commits/main/statuses" "$CALLS" && ! grep -q -e "check-runs" "$CALLS"; then ok; else no "apply did not read the statuses on main's newest commit, or still read its check runs, which a skipped job passes: $(cat "$CALLS")"; fi
 name="$(sent '.name')"
 
 : > "$CALLS"
@@ -186,8 +194,14 @@ if [ "$rc" -eq 0 ] && [ ! -e "$WORK/slept" ]; then ok; else no "control: with th
 
 echo "main-requires-ci: apply refuses before it writes (#4485)"
 reset
-FAKE_NO_SUITE=1 tool apply --repo acme/widget --bypass none
-if [ "$rc" -eq 2 ] && [ "$(writes)" -eq 0 ] && holds "$out" "suite"; then ok; else no "the check does not report on main: expected exit 2 and no write: rc=$rc writes=$(writes) $out"; fi
+FAKE_NO_STATUS=1 tool apply --repo acme/widget --bypass none
+if [ "$rc" -eq 2 ] && [ "$(writes)" -eq 0 ] && holds "$out" "tested" && holds "$out" "holds every pull request"; then ok; else no "no status of the name on main's newest commit: expected exit 2, no write and the reason: rc=$rc writes=$(writes) $out"; fi
+reset
+FAKE_STATUS_BY=octocat tool apply --repo acme/widget --bypass none
+if [ "$rc" -eq 2 ] && [ "$(writes)" -eq 0 ] && holds "$out" "octocat"; then ok; else no "the newest status of the name was posted by an account and not by GitHub Actions, which the rule would never accept: expected exit 2, no write and who posted it: rc=$rc writes=$(writes) $out"; fi
+reset
+tool apply --repo acme/widget --bypass none
+if [ "$rc" -eq 0 ] && [ "$(posts)" -eq 1 ]; then ok; else no "control: a status of the name whose newest posting is a failure from GitHub Actions has reported, so apply goes ahead: rc=$rc $out"; fi
 reset
 printf '%s\n' "[{\"id\":7,\"name\":\"$name\",\"target\":\"branch\",\"enforcement\":\"active\",\"rules\":[]},{\"id\":8,\"name\":\"$name\",\"target\":\"branch\",\"enforcement\":\"disabled\",\"rules\":[]}]" > "$STORE"
 tool apply --repo acme/widget --bypass none
@@ -230,14 +244,32 @@ rm -f "$WORK/inforce-reads" "$WORK/slept"
 tool off --repo acme/widget
 if [ "$rc" -eq 0 ] && [ ! -e "$WORK/slept" ]; then ok; else no "control: with the rule gone on the first read off waited, or failed: rc=$rc [$(cat "$WORK/slept" 2>/dev/null)]"; fi
 
-echo "main-requires-ci: the check it requires is the tests workflow's fan in job (#4485)"
+echo "main-requires-ci: the status it requires is the one the tests workflow's fan in posts (#5018)"
 WORKFLOW="$ROOT/.github/workflows/tests.yml"
 check="$(sed -n 's/^CHECK=//p' "$TOOL" 2>/dev/null | tr -d "\"'")"
-if [ -n "$check" ]; then ok; else no "the tool does not set CHECK plainly, so the check it requires could not be read"; fi
-job="$(awk -v job="  $check:" '$0 == job { on = 1; next } on && /^  [A-Za-z_-]+:$/ { on = 0 } on { print }' "$WORKFLOW" 2>/dev/null)"
-if holds "$job" "needs: [deal, parts]" && holds "$job" 'if: ${{ always() }}'; then ok
-else no "the job named $check in .github/workflows/tests.yml is not the fan in (it does not need the deal and the parts, or does not always run), so requiring it would not require the suites: [${job:0:200}]"; fi
-if grep -q -E '^    name:' <<<"$job"; then no "the job $check now carries a name of its own, so its check is reported under that name and not as $check"; else ok; fi
+if [ -n "$check" ]; then ok; else no "the tool does not set CHECK plainly, so the status it requires could not be read"; fi
+code="$(sed 's/[[:space:]]#.*$//; s/^#.*$//' "$WORKFLOW" 2>/dev/null)"
+job="$(awk '$0 == "  suite:" { on = 1; next } on && /^  [A-Za-z0-9_-]+:$/ { on = 0 } on { print }' <<<"$code")"
+if holds "$job" "needs: [deal, parts]" && holds "$job" 'if: ${{ always() && '; then ok
+else no "the job suite in .github/workflows/tests.yml is not the fan in (it does not need the deal and the parts, or does not run whatever they did), so a status it posts would not speak for the suites: [${job:0:200}]"; fi
+# The name the fan in posts under, read from the one step of the whole file that sets one.
+posted_as="$(sed -n 's/^[[:space:]]*CONTEXT:[[:space:]]*//p' <<<"$code" | sed 's/[[:space:]]*$//')"
+in_fanin="$(sed -n 's/^[[:space:]]*CONTEXT:[[:space:]]*//p' <<<"$job" | sed 's/[[:space:]]*$//')"
+if [ -n "$check" ] && [ "$posted_as" = "$check" ] && [ "$in_fanin" = "$check" ]; then ok
+else no "the status the tool requires ($check) is not the one name the tests workflow posts a status under, from its fan in (the file posts under [$posted_as], the fan in under [$in_fanin]), so main would require a status nothing posts and hold every pull request"; fi
+# It is the fan in's last step: a step after it that failed would leave a pass standing on a head
+# whose fan in is red.
+last_step="$(grep -n -E '^      - ' <<<"$job" | tail -1 | cut -d: -f1)"
+ctx_line="$(grep -n -E '^[[:space:]]*CONTEXT:' <<<"$job" | tail -1 | cut -d: -f1)"
+if [ -n "$last_step" ] && [ -n "$ctx_line" ] && [ "$ctx_line" -gt "$last_step" ]; then ok
+else no "the step that posts the status is not the fan in's last, so a step after it could fail and leave a passing status on a head whose fan in is red"; fi
+# A job GitHub skips reports as passing under the job's own name. The status must share a name with
+# no job, or the skipped job of a draft would satisfy the rule the status exists to hold.
+names="$(awk '/^jobs:[[:space:]]*$/ { on = 1; next } on && /^[^[:space:]]/ { on = 0 } on && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { sub(/^  /, ""); sub(/:.*/, ""); print } on && /^    name:/ { sub(/^    name:[[:space:]]*/, ""); print }' <<<"$code")"
+if [ "$(grep -c . <<<"$names")" -ge 3 ] && ! grep -q -i -x -F -e "$check" <<<"$names"; then ok
+else no "a job of the tests workflow is named $check, as the status is (or its jobs could not be read), so a job a draft skipped would pass main's rule: [$(tr '\n' ' ' <<<"$names")]"; fi
+if grep -q -x -F -e suite <<<"$names" && [ "$check" != suite ]; then ok
+else no "control: the reading of job names did not find the fan in job suite, or the tool still requires the check of that name, which a skipped job passes"; fi
 triggers_of() { awk '/^on:/ { on = 1 } /^concurrency:/ { on = 0 } on' "$1" 2>/dev/null; }
 filters_paths() { grep -q -E '^ +paths(-ignore)?:' <<<"$(triggers_of "$1")"; }
 printf 'name: filtered\non:\n  pull_request:\n    paths:\n      - "app/**"\njobs: {}\n' > "$WORK/filtered.yml"

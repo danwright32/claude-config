@@ -7,7 +7,12 @@
 # merge sent to GitHub by a route they never see (a gh run by its full path inside a program, the
 # merge API called with curl, a session running somewhere else) is refused only where GitHub
 # itself refuses it. This tool turns that on: one ruleset on refs/heads/main with one rule, that
-# the check named below has passed on the commit.
+# the commit status named below says success on the commit.
+#
+# A status and not a job's check (claude-config#5018): GitHub reports a job its own condition
+# skipped as passing, a required check included, and the tests workflow skips every job on a draft
+# pull request. A draft's skipped fan in would satisfy a rule that required its check. The status
+# is posted only by the fan in's last step, so a head whose suites never ran carries none.
 #
 # Usage:
 #   tools/main-requires-ci.sh show  --repo <owner>/<name>
@@ -28,9 +33,10 @@
 #           fails when GitHub goes on listing the rule as in force on main after that.
 #
 # What a caller can rely on: an action missing, or apply without --repo and --bypass, writes
-# nothing. apply refuses before writing when the check has not reported on main's newest commit,
-# since a required check that never reports holds every pull request for ever, and when more than
-# one ruleset carries its name. A read GitHub does not answer is a failure, never "no rule".
+# nothing. apply refuses before writing when GitHub Actions has not posted the status on main's
+# newest commit, since a required status nothing posts holds every pull request for ever, and when
+# more than one ruleset carries its name. A read GitHub does not answer is a failure, never "no
+# rule".
 #
 # Exit codes: 0 done and read back; 1 GitHub refused or failed, or the read back differs from what
 # was sent; 2 refused before anything was written (usage, a missing tool, a state it will not
@@ -38,12 +44,16 @@
 
 set -uo pipefail
 
-# The fan in job of .github/workflows/tests.yml, green only when the deal and every part were.
-# Its check is reported under the job's own name, by GitHub Actions, whose app id pins the source
-# so a status of the same name posted by anything else does not satisfy the rule.
-# tests/test-main-requires-ci.sh holds the name to that job.
-CHECK=suite
+# The commit status the fan in job of .github/workflows/tests.yml posts as its last step: success
+# only when the deal, every part and the fan in's own steps passed, and absent from a head whose
+# jobs were skipped. It is posted with the workflow's own token, so it comes from GitHub Actions,
+# whose app id pins the source: a status of the same name posted by anything else does not satisfy
+# the rule. tests/test-main-requires-ci.sh holds the name to the one that step posts under, and to
+# no job's name.
+CHECK=tested
 CHECK_APP_ID=15368
+# The account GitHub shows as the poster of a status made with a workflow's own token.
+CHECK_POSTER="github-actions[bot]"
 RULESET_NAME="main requires green CI"
 BRANCH=main
 # The id GitHub gives the repository admin role in a bypass list.
@@ -55,7 +65,7 @@ ADMIN_ROLE_ID=5
 INFORCE_TRIES=5
 INFORCE_WAIT=3
 
-usage() { sed -n '3,37p' "$0" >&2; exit 2; }
+usage() { sed -n '3,43p' "$0" >&2; exit 2; }
 refuse() { printf 'main-requires-ci: %s\n' "$1" >&2; exit 2; }
 failed() { printf 'main-requires-ci: %s\n' "$1" >&2; exit 1; }
 
@@ -199,10 +209,12 @@ case "$action" in
     show ;;
 
   apply)
-    runs="$(read_api "the checks on $BRANCH's newest commit" "repos/$repo/commits/$BRANCH/check-runs?per_page=100")" || exit 1
-    reported="$(printf '%s' "$runs" | jq -r --arg check "$CHECK" --argjson app "$CHECK_APP_ID" '[.check_runs[] | select(.name == $check and .app.id == $app)] | length')" \
-      || failed "the checks GitHub sent for $BRANCH could not be read as JSON."
-    [ "${reported:-0}" -ge 1 ] || refuse "no check named $CHECK from GitHub Actions (app $CHECK_APP_ID) has reported on $BRANCH's newest commit in $repo. A required check that never reports holds every pull request for ever, so nothing was written. Check the fan in job's name in .github/workflows/tests.yml against CHECK in this file."
+    # Newest first, so the first status of the name is the one GitHub reads for the commit.
+    posted="$(read_api "the statuses on $BRANCH's newest commit" "repos/$repo/commits/$BRANCH/statuses?per_page=100")" || exit 1
+    poster="$(printf '%s' "$posted" | jq -r --arg check "$CHECK" 'if type != "array" then error("not a list") else ([.[] | select((.context // "" | ascii_downcase) == ($check | ascii_downcase))] | first | if . == null then "" else (.creator.login // "nobody GitHub names") end) end')" \
+      || failed "the statuses GitHub sent for $BRANCH could not be read as JSON."
+    [ -n "$poster" ] || refuse "no status named $CHECK has been posted on $BRANCH's newest commit in $repo. A required status that nothing posts holds every pull request for ever, so nothing was written. Wait for the tests workflow's run on that commit to finish, then check the name its fan in posts under in .github/workflows/tests.yml against CHECK in this file."
+    [ "$poster" = "$CHECK_POSTER" ] || refuse "the newest status named $CHECK on $BRANCH's newest commit in $repo was posted by $poster, not by $CHECK_POSTER, and the rule takes it from GitHub Actions (app $CHECK_APP_ID) alone, so it holds every pull request for ever. Nothing was written."
     ids="$(named_ids)" || exit 1
     count="$(printf '%s\n' "$ids" | grep -c .)"
     [ "$count" -le 1 ] || refuse "$count rulesets in $repo are named \"$RULESET_NAME\" (ids $(printf '%s' "$ids" | tr '\n' ' ')), and this tool keeps one. Nothing was written. Remove the extra one in the repository's settings, under Rules, then run this again."

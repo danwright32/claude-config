@@ -155,8 +155,10 @@ as one commit, which its own run on main tests.
 turning it on is a repository setting this change does not make. So every mutating run asks GitHub
 what became of the pull request (`sync_pr_advance`, at most once a minute) and merges it at the head
 whose tests passed (`--match-head-commit`), and the change watcher's timer ticks on every wake while
-one is open. Passed means the check main's ruleset requires, `suite`, read by name
+one is open. Passed means the tests workflow's fan in check, `suite`, read by name
 (`SYNC_PR_REQUIRED_CHECK`), never any check run: `deal` finishes long before `suite` has a verdict.
+What main's ruleset requires is the `tested` commit status that job posts as its last step, so a
+green `suite` is a head the ruleset lets through (#5018).
 A pull request GitHub reports as conflicting is recorded as `conflict` at once, since GitHub runs no
 checks on one it cannot merge. One a person closed is said, and its commits go out in a new one. Asking is not done by `stuck`, which takes no lock and asks nothing of the network, so
 what it reports is what the last run found.
@@ -2359,7 +2361,9 @@ helper's run and its own stop sentence, and the helper may not source what loads
 (#3772), so the two share the gate files and the listing its suite holds it to, and not the asking
 code. What no guard on PATH can see (gh by its full path, curl to the merge
 API inside a program, a session elsewhere) is GitHub's to refuse, through a ruleset on main
-requiring the `suite` check (`tools/main-requires-ci.sh`). That rule also refuses a commit pushed
+requiring the `tested` commit status the tests workflow's fan in posts
+(`tools/main-requires-ci.sh`; a status and not the `suite` check, which a job skipped on a draft
+passes, #5018). That rule also refuses a commit pushed
 straight to main, which is how `claude-sync` published (46 of the 348 commits on main in the two
 weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
 Dan's decision. Once it was applied, with only the admin role on the list, `claude-sync` sends
