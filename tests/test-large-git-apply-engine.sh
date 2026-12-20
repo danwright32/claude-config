@@ -31,6 +31,9 @@
 # It says SUITE-PART-UNMEASURED, never a pass, when it cannot measure: CI (no Claude Code there), no
 # claude, python3 or git, or a session that does not finish within its deadline.
 # LARGE_APPLY_CLAUDE names the claude to run (default the one on PATH); LARGE_APPLY_REAL_ENGINE=0 skips.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

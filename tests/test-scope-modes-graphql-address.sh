@@ -27,6 +27,9 @@
 #
 # Each spelling planted below is seen named by its file and line, and a mod whose home line is gone
 # is counted as that, where the scan would otherwise guard nothing.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
