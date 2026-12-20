@@ -449,6 +449,12 @@ rm -f "$T/mark11h"
 fx2_run "$T/out11h" HOOK_TESTS_SLOT_WAIT=0 HOOK_TESTS_SLOT=0 SLOT_MARK="$T/mark11h" -- "$FX2/payload/hooks"; rc=$?
 ran_free "$rc" "$T/mark11h" && check "#2034 HOOK_TESTS_SLOT=0 lets a large folder run skip the slot" ok \
   || check "#2034 HOOK_TESTS_SLOT=0 lets a large folder run skip the slot" "exit=$rc out=$(cat "$T/out11h")"
+# A run a suite starts inside another run is handed HOOK_TESTS_RUNNING but no longer the outer run's
+# HOOK_TESTS_SLOT=0 (claude-config#5509), so the marker alone must keep it out of the queue.
+rm -f "$T/mark11n"
+fx2_run "$T/out11n" HOOK_TESTS_SLOT_WAIT=0 HOOK_TESTS_RUNNING=1 SLOT_MARK="$T/mark11n" -- "$FX2/payload/hooks"; rc=$?
+ran_free "$rc" "$T/mark11n" && check "#5509 a large folder run started inside another run, with no slot setting of its own, does not wait" ok \
+  || check "#5509 a large folder run started inside another run, with no slot setting of its own, does not wait" "exit=$rc out=$(cat "$T/out11n")"
 
 # Beneath the holder: a large folder run started inside the run that holds the slot.
 clear_slot
