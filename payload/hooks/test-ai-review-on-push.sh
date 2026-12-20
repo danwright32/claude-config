@@ -1797,9 +1797,11 @@ else
   done
   check_eq "#5536 ai-review-common.sh defines none of the review start functions, so a hook that never starts a review does not load them" "" "$both"
   start_re="$(printf '%s\n' "$start_fns" | paste -s -d '|' -)"
-  callers="$(cd "$DIR" && grep -l -E "^[^#]*(^|[^A-Za-z0-9_])($start_re)([^A-Za-z0-9_]|\$)" -- *.sh lib/*.sh | grep -v -x -E 'test-.*|lib/ar-review-start\.sh' | paste -s -d ' ' -)"
-  loaders="$(cd "$DIR" && grep -l -E '^[^#]*\. .*/ar-review-start\.sh' -- *.sh lib/*.sh | grep -v -x -E 'test-.*' | paste -s -d ' ' -)"
-  check "#5536 the review start code has callers, so the comparison below read something" "lib/pr-review.sh" "$callers"
+  # Every shell file of the config, hooks, skills and mods alike, read from the folder above the
+  # hooks, which is payload/ in a checkout and ~/.claude once installed. Suites are left out.
+  callers="$(cd "$DIR/.." && grep -r -l -E --include='*.sh' --exclude-dir=node_modules "^[^#]*(^|[^A-Za-z0-9_])($start_re)([^A-Za-z0-9_]|\$)" -- agents audits commands hooks mods skills 2>/dev/null | grep -v -E '(^|/)test-[^/]*$' | grep -v -x 'hooks/lib/ar-review-start\.sh' | LC_ALL=C sort | paste -s -d ' ' -)"
+  loaders="$(cd "$DIR/.." && grep -r -l -E --include='*.sh' --exclude-dir=node_modules '^[^#]*\. .*/ar-review-start\.sh' -- agents audits commands hooks mods skills 2>/dev/null | grep -v -E '(^|/)test-[^/]*$' | LC_ALL=C sort | paste -s -d ' ' -)"
+  check "#5536 the review start code has callers, so the comparison below read something" "hooks/lib/pr-review.sh" "$callers"
   check_eq "#5536 only the files that call the review start code load lib/ar-review-start.sh" "$callers" "$loaders"
 fi
 

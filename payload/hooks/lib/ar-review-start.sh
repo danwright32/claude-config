@@ -6,8 +6,8 @@
 # gone (lib/pr-review.sh, ai-review-nudge.sh), each after lib/ai-review-common.sh, whose
 # AR_STATE_DIR it writes under. It is kept apart from that library because many hooks source the
 # library, and the Slack drafts gate walks every function the library holds again in each of them
-# (claude-config#5536). test-pr-review.sh fails when a file calls a function of this one without
-# sourcing it, or sources it without calling one.
+# (claude-config#5536). test-ai-review-on-push.sh fails when a file calls a function of this one
+# without sourcing it, or sources it without calling one.
 #
 # Environment:
 #   AR_HANDOVER_HOLD_SECONDS  how long a hand over may be held before it is taken back (default 120)
