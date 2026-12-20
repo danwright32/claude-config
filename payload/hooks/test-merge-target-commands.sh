@@ -801,10 +801,11 @@ unread_move "command \$P x; $MERGE 7" "$root/plain" "\$P, a command named by a v
   "#5300 with no reader, a merge behind a command named by a variable behind command"
 unread_move "\`tool\` x; $MERGE 7" "$root/plain" "\`tool\`, a command named by a variable, $MAY_MOVE" \
   "control: with no reader, a merge behind a command named by a backquoted substitution"
-# Three of these controls are refused with no reader all the same, as commands nothing could read:
-# a $ beside the letters sh (--squash) can make the name of a file a shell runs, and one beside
-# the letters push (pushd) can make the name git. The reading of a folder change still finds
-# nothing in them to refuse, which is what the control is for, so each is held to both.
+# A control whose text holds a $ beside the letters sh or push is refused with no reader all the
+# same, as a command nothing could read: a $ beside the letters sh (--squash) can make the name of
+# a file a shell runs, and one beside the letters push (pushd) can make the name git. The reading
+# of a folder change still finds nothing in such a control to refuse, which is what the control is
+# for, so each is held to both.
 unread_only() {  # $1 = command, $2 = what
   if mt_api_merge_untold "$1" && [[ "$MT_API_WHY" == "this command could not be read: "* ]]; then pass
   else fail "$2: not refused as a command nothing could read (said [$MT_API_WHY])"; fi
@@ -1001,7 +1002,9 @@ if mt_api_merge_untold "gh -R https://github.com/acme/widget pr merge 7"; then f
 # The table holds the plain spellings; these are the ones about whether the setting REACHES gh.
 eq "$(mt_repo_flag "GH_REPO=acme/widget gh pr merge 7 --squash")" "acme/widget" "#4873 GH_REPO in front names the repository of a merge that names none"
 eq "$(mt_pr_number "GH_REPO=acme/widget gh pr merge 7 --squash")" "7" "#4873 and the merge still names its number"
-eq "$(mt_repo_flag "GH_TOKEN=\$(gh auth token -u x; true) GH_REPO=acme/widget gh pr merge 7")" "acme/widget" "#4873 GH_REPO is read beside a setting whose value is a substitution"
+# Single quoted: a word reader that ends the outer double quote at the one opening this string
+# cuts the string into words of the command, and a merge among them is refused as handed to eq.
+eq "$(mt_repo_flag 'GH_TOKEN=$(gh auth token -u x; true) GH_REPO=acme/widget gh pr merge 7')" "acme/widget" "#4873 GH_REPO is read beside a setting whose value is a substitution"
 eq "$(mt_repo_flag "GH_REPO=github.com/Acme/Widget.git gh pr merge 7")" "Acme/Widget" "#4873 GH_REPO is read in each spelling gh takes for a repository"
 eq "$(mt_repo_flag "if true; then GH_REPO=acme/widget gh pr merge 7; fi")" "acme/widget" "#4873 GH_REPO is read on a merge inside a compound command"
 eq "$(mt_repo_flag "bash -c 'GH_REPO=acme/widget gh pr merge 7'")" "acme/widget" "#4873 GH_REPO is read on a merge a shell is handed as a string"

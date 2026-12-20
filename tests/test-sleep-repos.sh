@@ -30,6 +30,11 @@ pass=0; fail=0
 check(){   # $1 = name  $2 = "ok" or the evidence of failure
   if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
 }
+# A fault the validator must name. Its answer is never handed to check as it is: "ok" from a
+# validator that missed the fault would count as a pass.
+caught(){   # $1 = name  $2 = the words that name the fault  $3 = what the validator answered
+  case "$3" in *"$2"*) check "$1" ok ;; *) check "$1" "not caught, it answered: $3" ;; esac
+}
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "FAIL: python3 is not installed, so the lists could not be read"
@@ -43,7 +48,8 @@ trap 'rm -rf "$WORK"' EXIT
 # The reader's rules, as readRepoLists applies them: a record, v >= 1, both lists, every entry
 # owner/name, mergeDeploys true or false when given, adminMerge (on a mergeOnly entry, when given)
 # only "green-pinned" (#2125), deployingMerge (when given) only "green-pinned" and only beside
-# mergeDeploys true (#4920), waitOwners (when given) a list of owner names,
+# mergeDeploys true (#4920), deployChecks beside every deployingMerge and nowhere else, a list of
+# at least one check name and none of them blank, waitOwners (when given) a list of owner names,
 # no repository on both lists, and (stricter than the reader, which waits on it) no entry under an
 # owner that waits, so a file never carries a conflict.
 shape_of(){   # $1 = a lists file -> "ok" or what is wrong
@@ -67,6 +73,11 @@ for e in j["mergeOnly"]:
     if "adminMerge" in e and e["adminMerge"] != "green-pinned": print("bad adminMerge on %s" % e["repo"]); sys.exit(0)
     if "deployingMerge" in e and e["deployingMerge"] != "green-pinned": print("bad deployingMerge on %s" % e["repo"]); sys.exit(0)
     if "deployingMerge" in e and e.get("mergeDeploys") is not True: print("deployingMerge without mergeDeploys true on %s" % e["repo"]); sys.exit(0)
+    if "deployingMerge" in e and "deployChecks" not in e: print("deployingMerge without deployChecks on %s" % e["repo"]); sys.exit(0)
+    if "deployChecks" in e and "deployingMerge" not in e: print("deployChecks without deployingMerge on %s" % e["repo"]); sys.exit(0)
+    if "deployChecks" in e:
+        c = e["deployChecks"]
+        if not isinstance(c, list) or not c or not all(isinstance(n, str) and n.strip() for n in c): print("bad deployChecks on %s" % e["repo"]); sys.exit(0)
 w = j.get("waitOwners", [])
 if not isinstance(w, list): print("waitOwners is not a list"); sys.exit(0)
 for e in w:
@@ -123,7 +134,7 @@ cat > "$FIX" <<'JSON'
   "mergeOnly": [
     { "repo": "Acme-Corp/bidboard", "mergeDeploys": true },
     { "repo": "Acme-Corp/storefront", "mergeDeploys": true },
-    { "repo": "Acme-Corp/pinned-app", "mergeDeploys": true, "deployingMerge": "green-pinned" }
+    { "repo": "Acme-Corp/pinned-app", "mergeDeploys": true, "deployingMerge": "green-pinned", "deployChecks": ["Deploy app"] }
   ],
   "mayDeploy": ["danwright32/claude-config", "Acme-Corp/enrollment-board", "nursedexapp/nursedex"]
 }
@@ -135,37 +146,48 @@ check "every repository of an owner that waits waits, in any case, listed or not
 BAD="$WORK/bad.json"
 printf '{"v":1,"mergeOnly":[{"repo":"o/x"}],"mayDeploy":["O/X"]}\n' > "$BAD"
 out="$(shape_of "$BAD")"
-case "$out" in *"on both lists: o/x"*) check "a repository on both lists is caught" ok ;; *) check "a repository on both lists is caught" "$out" ;; esac
+caught "a repository on both lists is caught" "on both lists: o/x" "$out"
 printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":false,"adminMerge":"always"}],"mayDeploy":[]}\n' > "$BAD"
 out="$(shape_of "$BAD")"
-case "$out" in *"bad adminMerge on o/x"*) check "an adminMerge other than green-pinned is caught (#2125)" ok ;; *) check "an adminMerge other than green-pinned is caught (#2125)" "$out" ;; esac
+caught "an adminMerge other than green-pinned is caught (#2125)" "bad adminMerge on o/x" "$out"
 printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":false,"adminMerge":"green-pinned"}],"mayDeploy":[]}\n' > "$BAD"
 check "an adminMerge of green-pinned on a mergeOnly entry reads (#2125)" "$(shape_of "$BAD")"
 printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":true,"deployingMerge":"always"}],"mayDeploy":[]}\n' > "$BAD"
 out="$(shape_of "$BAD")"
-case "$out" in *"bad deployingMerge on o/x"*) check "a deployingMerge other than green-pinned is caught (#4920)" ok ;; *) check "a deployingMerge other than green-pinned is caught (#4920)" "$out" ;; esac
+caught "a deployingMerge other than green-pinned is caught (#4920)" "bad deployingMerge on o/x" "$out"
 printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":false,"deployingMerge":"green-pinned"}],"mayDeploy":[]}\n' > "$BAD"
 out="$(shape_of "$BAD")"
-case "$out" in *"deployingMerge without mergeDeploys true on o/x"*) check "a deployingMerge where a merge does not deploy is caught (#4920)" ok ;; *) check "a deployingMerge where a merge does not deploy is caught (#4920)" "$out" ;; esac
+caught "a deployingMerge where a merge does not deploy is caught (#4920)" "deployingMerge without mergeDeploys true on o/x" "$out"
+printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":true,"deployingMerge":"green-pinned","deployChecks":["Deploy app"]}],"mayDeploy":[]}\n' > "$BAD"
+check "a deployingMerge of green-pinned beside mergeDeploys true and its deploy checks reads (#4920)" "$(shape_of "$BAD")"
 printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":true,"deployingMerge":"green-pinned"}],"mayDeploy":[]}\n' > "$BAD"
-check "a deployingMerge of green-pinned beside mergeDeploys true reads (#4920)" "$(shape_of "$BAD")"
+out="$(shape_of "$BAD")"
+caught "a deployingMerge that lists no deploy checks is caught (#4920)" "deployingMerge without deployChecks on o/x" "$out"
+for checks in '[]' '[""]' '["Deploy app"," "]' '"Deploy app"' '["Deploy app",7]' 'null'; do
+  printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":true,"deployingMerge":"green-pinned","deployChecks":%s}],"mayDeploy":[]}\n' "$checks" > "$BAD"
+  out="$(shape_of "$BAD")"
+  caught "deployChecks that is not a list of check names is caught: $checks (#4920)" "bad deployChecks on o/x" "$out"
+done
+printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":true,"deployChecks":["Deploy app"]}],"mayDeploy":[]}\n' > "$BAD"
+out="$(shape_of "$BAD")"
+caught "deployChecks on an entry that does not say deployingMerge is caught (#4920)" "deployChecks without deployingMerge on o/x" "$out"
 printf '{"v":1,' > "$BAD"
 out="$(shape_of "$BAD")"
-case "$out" in *"does not parse"*) check "a file that does not parse is caught" ok ;; *) check "a file that does not parse is caught" "$out" ;; esac
+caught "a file that does not parse is caught" "does not parse" "$out"
 python3 - "$FIX" "$BAD" <<'PY'
 import json, sys
 j = json.load(open(sys.argv[1])); j["mayDeploy"].append("studio-partner/website")
 json.dump(j, open(sys.argv[2], "w"))
 PY
 out="$(shape_of "$BAD")"
-case "$out" in *"listed under an owner that waits: studio-partner/website"*) check "a mayDeploy entry under an owner that waits is caught" ok ;; *) check "a mayDeploy entry under an owner that waits is caught" "$out" ;; esac
+caught "a mayDeploy entry under an owner that waits is caught" "listed under an owner that waits: studio-partner/website" "$out"
 python3 - "$FIX" "$BAD" <<'PY'
 import json, sys
 j = json.load(open(sys.argv[1])); j.pop("waitOwners", None)
 json.dump(j, open(sys.argv[2], "w"))
 PY
 out="$(effect_of "$BAD")"
-case "$out" in *"a-repo-made-next-year is asked, not wait"*) check "a file without the owner rule is caught" ok ;; *) check "a file without the owner rule is caught" "$out" ;; esac
+caught "a file without the owner rule is caught" "a-repo-made-next-year is asked, not wait" "$out"
 
 # ---------------------------------------------------------------- 3. this Mac's own file
 MINE="${SLEEP_REPOS_FILE:-$HOME/.claude/mods/sleep-repos.local.json}"

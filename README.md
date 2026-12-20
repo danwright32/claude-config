@@ -5026,8 +5026,40 @@ the 331 and 13 of the 207 that python3 lets through: pushes to main
 python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
 `{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
 HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
-`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). No suite has its pass
-there, since nothing says how the file is run.
+`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). A suite run with no
+python3 gets no pass for the pushes of its own fixtures, since nothing then says how the file is
+run.
+A merge or a push handed to a program no gate reads is refused by name (claude-config#5432). The
+reader knows a fixed set of runners, and a list of them always misses the next one, so the rule
+reads the other way. Where the words of a merge (from a `gh`, `curl`, `wget` or `npm` on), of a
+push (from a `git` on) or of a script run (from a shell, another interpreter, `eval` or `source`
+on) stand behind a program the reader has no reading for (`op run --`, `arch -arm64`, `uv run
+--directory`, `pnpm -C <dir> exec`, `ssh host`, a function the command defines, a program named
+by a path such as `./tool` or `~/bin/tool`), those words are read as a command of their own, and
+one that merges, or that pushes at all, is refused in a sentence that names the program. A
+shell's name is a word of many commands that run no shell (`which bash`, `brew install bash`,
+`docker exec -it box sh`), so a shell counts as a script run only where it is handed something
+to run: a word behind it that is no option (its script file, the text of `-c`), or its input
+written on the command. The same holds for the string `su -c` runs, for `run merge`
+behind a package runner's own options, and, in a command as typed, for the word push handed to a
+function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
+short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
+`printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
+words are no command: `echo gh pr merge 7` is no merge, and neither is `/bin/echo gh pr merge 7`,
+the same program by its path in a folder the system or Homebrew installs programs in. It is a
+list of what runs nothing, so a program missing from it is refused, never let through, a file of
+that name anywhere else (`./echo`) is read as any other program, and a function or an alias of
+the same name in the command takes the name off it. A merge behind a runner whose count the
+reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
+file the words handed to a function the script itself defines are left unread, as they were:
+this repository's suites hand such words to their own helpers and are run by path. A function's
+name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
+program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
+itself, and `tool > git push` writes to a file named git. Where another reading refuses the
+same command for a push, its sentence is the one said (the folder a push cannot be placed in,
+what a suite's file lacks for its pass), and the handed push is the reason only where nothing
+else refuses.
+`test-merge-handed.sh` holds the cases and a row for every merge gate.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
@@ -6538,6 +6570,20 @@ nothing new and behaves as it did. Two things sleep mode holds a typed admin mer
 of the helper's: that it is a squash, and that the base branch requires at least one check. The
 merge method is judged against the ruleset, and the checks by `block-red-merge.sh`, as above.
 
+The helper also asks sleep mode's stop after a failed overnight deploy (#4920, "Sleep mode" below
+and `deploy_stop` in `hooks/lib/merge-sleep-mode.sh`, the file the helper sources for what sleep
+mode holds of a merge, kept apart so the helper stays within the size the merge guard reads a
+script to), as the last thing before each merge it sends, the plain one and the bypass one. Sleep
+mode's own check asks it of the command before the run starts, and a run can wait long enough
+after that for an earlier deploy in the repository to fail. Only a sleep record
+that names the repository on a `mergeOnly` entry saying `deployingMerge` starts anything: then
+`hooks/lib/sleep-deploys.mjs`, under node, hands the record and the night's folder of deploys to
+the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
+it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
+the same command may be sent again; so do a node that is missing or cannot run the mod's files and
+an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
+entry does not say `deployingMerge`, the helper runs nothing new.
+
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
 in `hooks/lib/merge-approval-dropped.sh`, and the looks at the first head seen after it read the
@@ -6590,7 +6636,9 @@ last commit is not the head that merged, is counted as could not be judged, neve
 whose ahead test ended with a tree CI accepted: a hit, and an observed match in a repository whose
 reuse is switched off, so the two together show what reuse saves or would save; the other outcomes
 are counted by name, and a window with no ahead test ended is unmeasured, never 0
-(claude-config#5126).
+(claude-config#5126). Its `declines` line counts, from the records alone, every run that ended in
+the window, merged or not, by each decline and cancel the merge line met for it
+(claude-config#5486).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
 `price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
@@ -6752,9 +6800,15 @@ main after its merge has finished (or a day after the merge when none is found).
 `merge-line/` that Mac has no record of is deleted only once its commit is older than a run's time in
 line, its deadline and the longest turn together, plus an hour. The missed run detector counts that
 Mac's own merges in the repository (its merged ledger) by what the line did for each, from the
-`line` field of each run's timing record (version 2): three running that the line should have tested
+`line` field of each run's timing record: three running that the line should have tested
 ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
-tally of every outcome, outside moves and correct declines by their own names. Suites:
+tally of every outcome, outside moves and correct declines by their own names. Since version 3 of
+the record (claude-config#5486), an ineligible decline's `line` names its first clause
+(`declined:ineligible:queue`), and `line_why` keeps every decline and cancel the run met, each once
+and with the line's whole reason, so a run that met the queue and then the approval clause keeps
+both. A version 2 record's bare `declined:ineligible` is still read as a decline, its clause not
+recorded. The gap report's `declines` line counts, per window, the runs that met each reason, merged
+or not, and says once how many records hold an ineligible decline with no clause. Suites:
 `hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
@@ -19204,15 +19258,73 @@ request's number and the helper's flags but `--log`, which names a file it write
 `2>&1`. A pipe is outside the shape, since the session is told the exit of the pipe's last
 program in place of the helper's. Its own gates are what hold the merge, and a
 variable set anywhere in the line, a file written, or another program in front can swap them, so a
-line holding anything else is no helper form, harmless or not. Nothing yet reads whether the deploy
-that merge starts succeeded, or stops the next merge after one that failed: that is the second
-half of #4920. Every other way of merging there is refused in words that name those two forms
-(`pinnedFormOf` and `refusalOf` in
+line holding anything else is no helper form, harmless or not. Every other way of merging there is
+refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
 `hooks/mergedeploy.ts`, the helper's shape read by `plainHelperLine` in the mod's copy of mod-kit's
 `hooks/helperline.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
 as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
-true`, makes the whole file unreadable. Dan's list, confirmed on
-2026-10-07, is in that file and summarised under "Sleep mode" below, without naming the
+true`, makes the whole file unreadable. So does an entry that says `deployingMerge` without
+`"deployChecks": ["<check name>", ...]`, the names of the checks that are that repository's deploy
+(at least one, none blank), and one that says `deployChecks` without `deployingMerge`: a merge there
+runs overnight only where how its deploy ended can be read, and every check on the commit is never
+read in place of a list. To find the names, look at the check runs on a recent commit of the
+repository's default branch (`gh api repos/<owner>/<name>/commits/<branch>/check-runs`), and list
+only checks that always run on a push to that branch: one that runs on some pushes only never
+reports on the others, which holds the next merge. One a push skips takes no part in that merge,
+unless a check of the same workflow run failed, which is read as a failed deploy. The names
+are not checked at `/sleep`; a name the repository does not use shows at the second merge of the
+night, whose refusal names the check that has not reported. Each merge sleep mode lets through under
+`deployingMerge` is first written to the night's record, one folder for the whole Mac named by the
+sleep record's generation (`state/sleep/deploys/<generation>/`, one file a pull request, made by an
+operation of its own that never replaces a file), so a merge there has to name its pull request by
+number, and a call that makes more than one merge in such a repository is refused, saying to send
+one merge a call. Before the next merge in that repository, how each earlier one's deploy ended is
+read from GitHub (`deployOutcome` and `judgeDeployStop` in `hooks/deploynight.ts`), one question a
+listed check, over every run of that name on the merge commit: failed when any run of a listed
+check finished as `failure`, `timed_out`, `action_required` or `startup_failure`, whatever a newer
+run of it shows, and also when one was `skipped` in a workflow run where another check finished as
+`failure` or `timed_out`, since GitHub skips a job when a job it needs failed, so a pipeline that
+broke before its deploy job shows only the skip (the refusal and the morning say the check was
+skipped and which check failed beside it, never that it failed). A check skipped in a run whose
+checks all finished, none of them failed, timed out or `cancelled`, took no part in the merge: it
+neither fails, confirms nor holds the deploy. A skip whose run cannot be read (GitHub does not
+answer, or lists only part of the run), or whose run holds a check that has not finished and can
+yet fail, is unconfirmed and may be sent again, however long ago the merge was. A skip in a run
+where a check was `cancelled` and none failed is unconfirmed as a canceled deploy check is, since
+GitHub also skips a job when the job it needs was canceled and nothing then shows the deploy ran.
+Otherwise unconfirmed when any run of a check is still running, whichever run of that name is
+newer, when the newest finished run of it was `cancelled`, or none has reported (nothing then shows
+the deploy is live), and when GitHub could not be asked; live when at least one listed check
+finished as `success` or `neutral` and every other did too or was skipped cleanly. Where every
+listed check was skipped cleanly the merge deployed nothing, which stops nothing and puts no row
+to Dan in the morning.
+Both are final and kept in the record, so GitHub is not asked about that merge again.
+Another pull request let through in the last five minutes that GitHub does not show merged yet is a
+merge on its way, and holds the next one the same way as an unconfirmed deploy; the five minutes
+count from the last time that merge was let through, which each later ask of it writes beside its
+entry. An unconfirmed deploy refuses the merge in words that name the check and say the same
+command may be sent again. Where waiting will not change it (no run of the name, a canceled run, a
+list GitHub cut short), the refusal turns final three hours after the merge (`STALLED_MS`: a
+deploy job can wait hours for a runner and still go live, and calling the night over too early
+costs every later merge there, where waiting longer costs only another send) and says to leave the
+pull request open for the morning. A failed one refuses every later merge there for the rest of
+the night, kept in the record so a later green reading does not lift it. Past a failed or an
+unconfirmed deploy goes only a pull request for which both hold: its description carries, alone on
+a line and outside any HTML comment or code fence, `Reverts owner/name#N` (as GitHub's Revert
+button writes it) or `Fixes the overnight deploy of #N`, and GitHub shows it was opened after that
+merge landed (its `created_at` later than the merge's `merged_at`, both read from GitHub and never
+from the description). One opened at or before that merge is refused like any other merge, in
+words that give both times; where GitHub gives no opening time or cannot be asked when the merge
+landed, it is refused as one to send again. The record keeps which deploy a merge that got past
+one was let past and how,
+and its own deploy is then read like any other. The tool hook asks this last, once nothing else
+refuses the call, for the helper however it names its repository and for a typed admin merge, and
+the merge helper asks it again before each merge it sends. A repository's record that cannot be
+read or written refuses the merges of that repository only, a named revert or fix among them, and
+says why, while another repository is judged from its own files; `docs/mods-design.md` has the
+whole rule. Dan's list,
+confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
+below, without naming the
 repositories (#2112). One label may be set on a PR overnight (#3439, judged in
 `hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
 on PR labels refused `gh pr create ... --label changelog/technical` in a project where
@@ -21621,8 +21733,9 @@ anything else is unclear, the merge is refused and waits for the morning. Any ot
 value makes the whole file unreadable, so the night waits everywhere rather than guessing.
 
 A `mergeOnly` entry whose merge deploys can opt in to merging overnight anyway by adding
-`"deployingMerge": "green-pinned"`, as in `{ "repo": "owner/name", "mergeDeploys": true,
-"deployingMerge": "green-pinned" }`. No repository is opted in until you add that yourself, and like
+`"deployingMerge": "green-pinned"` and the names of the checks that are its deploy, as in
+`{ "repo": "owner/name", "mergeDeploys": true, "deployingMerge": "green-pinned", "deployChecks":
+["Deploy app"] }`. No repository is opted in until you add that yourself, and like
 every change to this file it counts from the next night, since the lists are settled at bedtime. A
 merge there then goes ahead overnight only through the merge helper installed in `~/.claude`, or as
 an admin merge held to the same rules as above: a squash pinned to the exact commit at the head of
@@ -21630,15 +21743,47 @@ an open pull request, with every check the base branch requires passing on that 
 else failing or still running. A merge sent any other way is refused and told those two forms, and
 a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
 ~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
-with nothing in front of `bash` but `cd <folder> &&` and nothing after the flags but `2>&1`. The
+with nothing in front of it but `cd <folder> &&` and `rtk`, and nothing after the flags but
+`2>&1`. The
 folder is written in letters, digits and `. _ - /`, with `~/` allowed at its start, or wholly in
 quotes, where spaces are allowed and `~` is not. A pipe such as `| tail` is refused, because it
-hides how the helper ended. Sleep mode does not yet check that the deploy a merge starts
-succeeded, and does not yet stop further merges after one that failed (the second half of #4920),
-so until that lands a failed deploy overnight is caught only by the repository's own alerts. The
-setting is only for an entry
-that says `"mergeDeploys": true`; anywhere else, or with any other value, it makes the whole file
-unreadable.
+hides how the helper ended. The setting is only for an entry that says `"mergeDeploys": true`;
+anywhere else, or with any other value, it makes the whole file unreadable.
+
+**One failed deploy stops the night's merges there** (#4920). In a repository opted in with
+`deployingMerge`, sleep mode writes down each merge it lets through and, before the next one,
+reads from GitHub how the earlier deploy ended. The deploy is the checks that repository's entry
+names under `deployChecks`, and no other check on the merge commit counts either way. While one of
+them is still running, was canceled or has not reported, or GitHub cannot say, the next merge is
+refused, told which check it is waiting on, and told to try the same command again later. If a
+check that will not finish by waiting (never started, or canceled) is still that way three hours
+after the merge, the session is told to leave its pull request for the morning. A merge sent within
+five minutes of another that GitHub does not show merged yet waits the same way, and a call that
+makes two merges there at once is refused outright: one merge a call. Once a deploy has failed,
+nothing more merges in that repository for the rest of the night, even if GitHub shows green later.
+A deploy check GitHub shows as skipped counts as a failed deploy only when another check failed in
+the same workflow run, because GitHub skips a deploy job when the build or test job before it
+failed; the refusal and the morning report say it was skipped and which check failed. Skipped in a
+run that finished with nothing failed or canceled, it took no part in that merge and stops
+nothing. While that run is still going the deploy is unconfirmed, and so is one whose run was
+canceled before its deploy job. There are two
+exceptions to the stop: a pull request that reverts the one whose deploy went wrong (GitHub's
+Revert button writes `Reverts owner/name#N` in its description), and one that carries the line
+`Fixes the overnight deploy of #N`. The line has to show in the description, on a line of its own,
+not inside a comment or a code block, and GitHub has to show the pull request was opened after the
+merge it names landed: the line added to one that was already open gets it nothing past that
+deploy. A revert or fix still has to pass its checks at a pinned head like any
+other merge, and the night's record says it was let past the failure and how. So a bad deploy can
+still be fixed overnight by a session, and nothing else piles on top of it. Sleep mode does not
+revert anything by itself. If the record of the night's deploys cannot be read or written for a
+repository, merges stop in that repository only, a revert or fix included, and the refusal says
+why; another repository carries on from its own record. The morning report starts with
+**Overnight deploys**:
+each merge that deployed, whether its deploy is live, failed or unconfirmed (read from GitHub at
+wake), what is still held after a failure and what was let past it. A failed or unconfirmed
+deploy, one whose check was skipped beside a check that failed, and
+a record of deploys that could not be read, are also the first things the morning asks Dan about.
+A night whose deploys all went live asks him nothing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's
