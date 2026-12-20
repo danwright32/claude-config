@@ -5213,6 +5213,103 @@ def led(f, s, at, end, how, flags):
             m = head
         at = m.end()
 
+# A PUSHD, A POPD AND A CD - MOVE THE SHELL WHERE THE SHARED READER DOES NOT FOLLOW IT
+# (claude-config#5429).
+#
+# The shared reader follows cd alone, and a cd - only to the folder a cd of the same call left.
+# So after `pushd <folder>` it still gives the folder the shell was in, and a script file run by
+# a relative name was read as the file of that name there, which is another file than the shell
+# runs, or none. stays() follows these too, in a call that holds one: each way the shell may be
+# keeps the folder it was in before its last move (back), the folders pushd left (left) and the
+# folders a shell that keeps every cd on that list would have (kept, zsh autopushd). A pushd to
+# a folder goes there, a popd and a pushd with no folder go to the last folder of the list, in a
+# plain shell and in one that keeps every cd, a pushd or a popd by number may go to any folder
+# of the list, and a cd - goes back.
+#
+# It only adds. A way the shell could be before this reading (made False) goes on past a pushd
+# or a popd as it did, where it was and ended either way, and past a cd - to the folder only
+# the shell knows as well as back: the ways this reading makes stand beside it. A way made by a
+# pushd or a popd (made True) is followed as the shell goes, since nothing was read there before.
+STACK_WORDS = re.compile(r"pushd|popd|(?:^|[\s;&|({!])cd(?:\s+-[A-Za-z@]+)*\s+-(?=[\s;&|)}]|\Z)")
+LOOSE_PUSHD = re.compile(r"(?:\A|[\s;{(!])(pushd(?:\s.*)?)\Z", re.S)
+OPTION_WORD = re.compile(r"(?:^|\s)[-+]\S")
+
+class Stood(str):
+    """A folder a shell may stand in, with what a pushd, a popd or a cd - needs of that shell.
+    Two are the same only where all of it is the same; beside a plain word it is its folder."""
+    def __new__(cls, at, back=None, left=(), kept=(), made=False):
+        s = str.__new__(cls, at)
+        s.back, s.left, s.kept, s.made = back, left, kept, made
+        return s
+    def all_of_it(self):
+        return (str(self), self.back, self.left, self.kept, self.made)
+    def __eq__(self, other):
+        return self.all_of_it() == other.all_of_it() if isinstance(other, Stood) else str.__eq__(self, other)
+    def __ne__(self, other):
+        return not self.__eq__(other)
+    __hash__ = str.__hash__
+
+def longer(pile, at):
+    """A list of folders with at put on it, or None for the list of a shell this way is not."""
+    return None if pile is None else pile + (str(at),)
+
+def stood_in(was, d):
+    """The folder the shared reader gives, for the way it follows, with what that way held."""
+    return Stood(d, was.back, was.left, was.kept, was.made) if isinstance(was, Stood) else d
+
+def leaving(at):
+    """The folder a cd the shared reader follows leaves, for the way that reader follows: the
+    reader gives the folder moved to with the next command (stood_in)."""
+    return Stood(str(at), str(at), at.left, longer(at.kept, at), at.made) if isinstance(at, Stood) else at
+
+def gone(at, target):
+    """goes(), with what a cd leaves a shell holding where that is followed. A cd - goes back
+    in a way a pushd or a popd made."""
+    if not isinstance(at, Stood):
+        return goes(at, target)
+    to = at.back if target == "-" and at.made and at.back is not None else goes(at, target)
+    return Stood(to, str(at), at.left, longer(at.kept, at), at.made)
+
+def shifted(at, way, change, went, failed):
+    """The ways a shell that stands in at may be after a pushd or a popd (change, as
+    stack_change gives it), each (its folder, how the command ended, whether the shared reader
+    follows it). went and failed are how one that moved and one that did not ended."""
+    if not isinstance(at, Stood):
+        at = Stood(at)
+    what, dest = change
+    here, out = str(at), []
+    if not at.made:
+        out.append((at, EITHER, way))
+    def to(folder, left, kept, ended):
+        out.append((Stood(folder, here, left, kept, True), ended, False))
+    if dest is not None and STACK_ENTRY.match(dest):
+        for folder in apart(list(at.left or ()) + list(at.kept or ())):
+            to(folder, longer(at.left, at), longer(at.kept, at), EITHER)
+        if at.made:
+            out.append((at, EITHER, False))
+        return out
+    if what == "pushd" and dest is not None:
+        to(goes(at, dest), longer(at.left, at), longer(at.kept, at), went)
+        if at.made:
+            out.append((at, failed, False))
+        return out
+    if at.left is None or at.kept is None or at.left == at.kept:
+        piles = [(at.left, at.kept)]
+    else:
+        piles = [(at.left, None), (None, at.kept)]
+    for left, kept in piles:
+        pile = left if left is not None else kept
+        if what == "pushd" and HOME:
+            # zsh goes home where the list is empty, or where it is set to (pushdtohome).
+            to(HOME, longer(left, at), longer(kept, at), EITHER)
+        if not pile:
+            if at.made:
+                out.append((Stood(here, at.back, left, kept, True), failed, False))
+            continue
+        rest = pile[:-1] + ((here,) if what == "pushd" else ())
+        to(pile[-1], None if left is None else rest, None if kept is None else rest, went)
+    return out
+
 def stays(text, start, depth=0, out=None, also=()):
     """{(depth, folder, command): [the other folders the shell may stand in as it reaches it]},
     one list for each time lib/shell-words.py gives that command in that folder at that depth,
@@ -5229,6 +5326,9 @@ def stays(text, start, depth=0, out=None, also=()):
     frames, looked = {}, 0
     shell = lambda worlds: {"worlds": worlds, "prev": None, "blocks": [], "function": False, "led": None}
     first = [(start, EITHER, True)] + [(o, EITHER, False) for o in also]
+    tracked = bool(STACK_WORDS.search(text))
+    if tracked:
+        first = [(Stood(w[0]), w[1], w[2]) for w in first]
     for k, ((d, t), p) in enumerate(zip(found, parts)):
         scope = p["scope"]
         gap = text[parts[k - 1]["end"]:p["start"]] if k else text[:p["start"]]
@@ -5288,7 +5388,7 @@ def stays(text, start, depth=0, out=None, also=()):
                         timed = True
                     elif w in OPENS or w in TURNS:
                         turn(f, w, timed=timed)
-        f["worlds"] = apart([(d if w[2] else w[0], w[1], w[2]) for w in f["worlds"]])
+        f["worlds"] = apart([(stood_in(w[0], d) if w[2] else w[0], w[1], w[2]) for w in f["worlds"]])
         flags = {"not": False, "apart": False, "timed": False}
         at, was_led = 0, f["led"]
         f["led"] = None
@@ -5310,8 +5410,8 @@ def stays(text, start, depth=0, out=None, also=()):
             last = p["how"] != "|" and bool(blocks) and blocks[-1]["kind"] == "pipe"
             runs, passes = parted(f)
             for at, _, _ in runs:
-                if at != d and at not in others:
-                    others.append(at)
+                if at != d and str(at) not in others:
+                    others.append(str(at))
             # A cd before the last of a pipeline, or sent to the background, moves nothing in
             # any shell. The shared reader follows one that ends a pipeline, as zsh runs it.
             still = p["how"] in ("|", "&") or flags["apart"]
@@ -5326,23 +5426,32 @@ def stays(text, start, depth=0, out=None, also=()):
             sure = plain and not last and not unsure and not aside
             went, failed = ((1, 0) if flags["not"] else (0, 1)) if sure else (EITHER, EITHER)
             leaves = not last and not unsure and not still and not aside and not flags["not"] and bool(LEAVES_SHELL.match(body))
+            # A pushd or a popd, in a call whose folder lists are followed (claude-config#5429).
+            shift = stack_change(BEHIND_A_WORD.sub("", body, 1)) if tracked and target is None and not still else None
+            told = shift is not None and not last and not unsure and not aside and not OPTION_WORD.search(body)
+            moved, stopped = ((1, 0) if flags["not"] else (0, 1)) if told else (EITHER, EITHER)
             new = []
             for at, status, way in runs:
-                if target is None:
+                if shift is not None:
+                    new.extend(shifted(at, way, shift, moved, stopped))
+                elif target is None:
                     if not (leaves and not way):
                         new.append((at, EITHER, way))
                 elif way and followed is not None:
-                    new.append((at, went, True))
+                    new.append((leaving(at), went, True))
                     new.append((at, failed, False))
                     if target.startswith("~") and not os.path.expanduser(target).startswith("/"):
-                        new.append((goes(at, target), went, False))
+                        new.append((gone(at, target), went, False))
                 elif way:
                     # A cd the shared reader does not follow: its way stays where the shell may go.
                     new.append((at, failed, True))
-                    new.append((goes(at, target), went, False))
+                    new.append((gone(at, target), went, False))
                 else:
-                    new.append((goes(at, target), went, False))
+                    new.append((gone(at, target), went, False))
                     new.append((at, failed, False))
+                if target == "-" and isinstance(at, Stood) and at.back is not None and not at.made:
+                    # Back to the folder before the last move, beside what was read before.
+                    new.append((Stood(at.back, str(at), at.left, longer(at.kept, at)), went, False))
             if unsure:
                 # An arm of a case, the body of a function: the command may not have run.
                 new = [(w[0], EITHER, w[2]) for w in new] + [(at, EITHER, False) for at, _, _ in runs]
@@ -5439,6 +5548,14 @@ try:
                 to = _sw.cd_target(moves.group(1)) if moves else None
                 if to is not None:
                     here.extend(x for x in apart([goes(x, to) for x in here]) if x not in here)
+                pushes = LOOSE_PUSHD.search(text.strip())
+                pushes = stack_change(pushes.group(1)) if pushes else None
+                if pushes and pushes[1] is not None and not STACK_ENTRY.match(pushes[1]):
+                    # A pushd leads where a cd to its folder does. A popd and a cd - go back to
+                    # a folder the shell stood in, and every one of those is here already.
+                    here.extend(x for x in apart([goes(x, pushes[1]) for x in here]) if x not in here)
+                elif pushes and HOME and HOME not in here:
+                    here.append(HOME)
                 if len(here) > SPOTS_MAX:
                     del here[SPOTS_MAX:]
                     spots_cut.add(depth)
@@ -5772,7 +5889,8 @@ if MORE_AGAIN[0]:
 # file does there was not read. That is refused whatever the call names: the script file itself
 # may be all that names the payload path.
 STAY_WAY = ("Join each cd to the command after it by &&, so a script file runs only in the folder the cd names, "
-            "or run the script files in calls of their own.")
+            "or run the script files in calls of their own. A pushd, a popd and a cd - are followed the same way, "
+            "and each folder one may leave the shell in counts.")
 if MORE_STAYS[0]:
     targets.append(UNTOLD + "a command that runs more than %d script files after a cd that may fail" % FILES_MAX + "\t"
                    + "payload-write-gate.sh could not tell what all of them do: a cd that is not joined to the "

@@ -28,7 +28,11 @@
 #      it read in that folder alone, whatever stands around the script file (a loop, a test, a
 #      group in braces, a pipeline); what is read again for this is counted apart from what
 #      section 7 reads again, and a call with more than is read again or followed is refused;
-#   9. drafts of the gate, each one line different, which these rows catch.
+#   9. drafts of the gate, each one line different, which these rows catch;
+#  10. a pushd, a popd and a cd - in front of a script file run by a relative name
+#      (claude-config#5429): the shared reader follows cd alone, so the script file is read
+#      again from each folder one of these may leave the shell in, beside the folder that
+#      reader gives, with twins that stay let through and drafts of the gate for these rows.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -863,6 +867,169 @@ allowed "a draft that takes a cd behind time to move the session shell lets q24 
 GATE="$DRAFTS/group-behind-time-in-the-session-shell/payload-write-gate.sh"
 runbash "time { echo ready; cd $E; } && python3 tests/probe.py $E/out"
 allowed "a draft that takes a group behind time to run in the session shell lets q25 through"
+GATE="$KEPT_GATE"
+
+echo "10. a pushd, a popd and a cd - in front of a script file run by a relative name"
+
+# The shared reader follows cd alone, so after a pushd it still has the folder the shell was in.
+# The shell stands in the folder pushd names, and a relative name is the file there.
+runbash "pushd $D && bash tests/writes.sh" "$E"
+same_refusal "u1: a pushd into the checkout, then its shell script file by a relative name"
+runbash "pushd $D && python3 tests/probe.py $E/out" "$E"
+same_refusal "u2: the same for a script file an interpreter is given"
+runbash "cd $D && bash tests/writes.sh" "$E"
+refused "u3: the same behind a cd, refused before this change and still"
+runbash "pushd $D >/dev/null && bash tests/writes.sh" "$E"
+same_refusal "u4: the pushd with its output sent away"
+runbash "pushd $D; bash tests/writes.sh; popd" "$E"
+same_refusal "u5: a pushd and its popd around the command"
+runbash "pushd $D"$'\n'"bash tests/writes.sh" "$E"
+same_refusal "u6: the pushd on a line of its own"
+runbash "builtin pushd $D && bash tests/writes.sh" "$E"
+same_refusal "u7: a pushd behind builtin"
+runbash "pushd -q $D && bash tests/writes.sh" "$E"
+same_refusal "u8: a pushd with an option in front of the folder"
+runbash "pushd $D && { bash tests/writes.sh; }" "$E"
+same_refusal "u9: the command in braces after the pushd"
+runbash "pushd $D && bash tests/writes.sh | tail -3" "$E"
+same_refusal "u10: the command at the head of a pipeline after the pushd"
+runbash "(pushd $D && bash tests/writes.sh)" "$E"
+same_refusal "u11: the pushd and the command in brackets"
+runbash "bash -c \"pushd $D && bash tests/writes.sh\"" "$E"
+same_refusal "u12: the pushd and the command in a string handed to a shell"
+runbash "cd $E && pushd $D && bash tests/writes.sh" "$N"
+same_refusal "u13: a cd, then a pushd"
+runbash "pushd $FIX && cd dev && bash tests/writes.sh" "$E"
+same_refusal "u14: a pushd, then a cd beneath the folder it moved to"
+runbash "pushd $D || exit 1; bash tests/writes.sh" "$E"
+same_refusal "u15: a pushd that ends the shell where it fails"
+runbash "pushd $D && bash tests/writes.sh" "$FIX/wt"
+same_refusal "u16: a pushd into the checkout from a session standing in a builder's worktree"
+runbash "pushd $FIX; pushd dev; bash tests/writes.sh" "$E"
+same_refusal "u17: two pushds, the second beneath the first"
+
+# A popd goes back to where its pushd was made, and a pushd with no folder swaps the two.
+runbash "pushd $D; pushd $E; popd; bash tests/writes.sh" "$E"
+same_refusal "v1: a popd back to the folder the first pushd moved to"
+runbash "pushd $D && pushd $E && pushd && bash tests/writes.sh" "$E"
+same_refusal "v2: a pushd with no folder, which swaps back"
+runbash "cd $D && cd $E && popd && bash tests/writes.sh" "$E"
+same_refusal "v3: a popd after two cds, in a shell that keeps every cd on its list"
+runbash "pushd $D && pushd $E && pushd $N && popd +0 && bash tests/writes.sh" "$E"
+same_refusal "v4: a popd by number, read as any folder of the list"
+
+# A cd - goes back to the folder the shell was in before its last move.
+runbash "pushd $D && cd $E && cd - && bash tests/writes.sh" "$E"
+same_refusal "w1: a cd - after a pushd and a cd, back to the folder pushd moved to"
+runbash "cd $D; cd $E; cd $M; cd -; bash tests/writes.sh" "$N"
+same_refusal "w2: a cd - after a cd that failed, back to the folder before the last cd that worked"
+runbash "pushd $D && pushd $E && cd - && bash tests/writes.sh" "$E"
+same_refusal "w3: a cd - after two pushds"
+
+# Refused before this change, each still refused: where the session stands is read as before.
+runbash "pushd $E && bash tests/writes.sh"
+refused "x1: a pushd away from the checkout, still read where the session stands as well"
+runbash "cd $D && pushd $E && bash tests/writes.sh" "$N"
+refused "x2: a cd into the checkout and a pushd away, still read where the cd names as well"
+runbash "cd $M; pushd $E && bash tests/writes.sh"
+refused "x3: a cd that fails and a pushd away, still read where the shell was as well"
+runbash "cd $E && cd - && bash tests/writes.sh"
+refused "x4: a cd - the shared reader follows"
+runbash "cd $E; cd -; bash tests/writes.sh"
+refused "x5: a cd - where the cd before it may have failed"
+
+# Twins that stay let through.
+runbash "pushd $N && python3 probe.py $E/out" "$E"
+allowed "twin: a script named by a relative path after a pushd to its own folder, outside every checkout"
+runbash "pushd $FIX/wt && python3 tests/probe.py $E/out" "$E"
+allowed "twin: a script of a builder's worktree run by its relative name after a pushd into the worktree"
+runbash "pushd $FIX/wt && bash tests/probe.sh $E" "$E"
+allowed "twin: the same for a shell script file of the worktree"
+runbash "pushd $D && popd && bash tests/writes.sh" "$E"
+allowed "twin: a pushd and its popd in front, which leave the shell where it was"
+runbash "pushd $D && cd $E && bash tests/writes.sh" "$N"
+allowed "twin: a cd away after the pushd"
+runbash "(pushd $D); bash tests/writes.sh" "$E"
+allowed "twin: a pushd in brackets, which moves a shell of its own"
+runbash "pushd $D | cat; bash tests/writes.sh" "$E"
+allowed "twin: a pushd that does not end its pipeline, which moves no shell"
+runbash "pushd $D & bash tests/writes.sh" "$E"
+allowed "twin: a pushd sent to the background"
+runbash "pushd $M && bash tests/writes.sh" "$E"
+allowed "twin: a pushd to a folder that is not there"
+runbash "pushd $D && python3 tests/plain.py $E/out" "$E"
+allowed "twin: the checkout's harness with no payload path in it, after a pushd"
+runbash "pushd $D && cd $E && cd - && python3 tests/plain.py $E/out" "$E"
+allowed "twin: the same after a cd - back to the checkout"
+runbash "echo pushd $D && bash tests/writes.sh" "$E"
+allowed "twin: the word pushd printed, which moves nothing"
+runbash "pushd $D && pushd $E && bash tests/writes.sh" "$N"
+allowed "twin: a pushd away after the pushd into the checkout"
+runbash "pushd $D && bash tests/writes.sh" "$E"
+refused "the call of u1 again, before a hold"
+printf '%s %s host session=%s my work\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" "$SID" > "$HOLD"
+runbash "pushd $D && bash tests/writes.sh" "$E"
+allowed "twin: the call of u1 under this session's hold"
+rm -f "$HOLD"
+
+# What the command after the pushd runs in turn, and a call with more ways than are followed.
+printf 'bash tests/writes.sh\n' > "$N/outer-rel.sh"
+runbash "pushd $D && bash -c \"bash tests/writes.sh\"" "$E"
+same_refusal "u18: a pushd in front of a string handed to a shell"
+runbash "pushd $D && bash $N/outer-rel.sh" "$E"
+same_refusal "u19: a pushd in front of a script file that runs the checkout's script file by a relative name"
+runbash "cd $D; cd $M; cd $E && cd - && bash tests/writes.sh" "$N"
+same_refusal "w4: a cd - back to the folder a cd left that the shared reader took to have moved on"
+runbash "pushd $FIX; cd x1; cd x2; cd x3; cd dev; bash tests/writes.sh" "$E"
+same_refusal "y1: a pushd in a call with more ways than are followed one by one"
+
+# Drafts of the gate for this section, each one line different.
+draft no-pushd-followed '            shift = stack_change(BEHIND_A_WORD.sub("", body, 1)) if tracked and target is None and not still else None' '            shift = None'
+draft pushd-in-a-pipeline-moves '            shift = stack_change(BEHIND_A_WORD.sub("", body, 1)) if tracked and target is None and not still else None' '            shift = stack_change(BEHIND_A_WORD.sub("", body, 1)) if tracked and target is None else None'
+draft no-popd '        to(pile[-1], None if left is None else rest, None if kept is None else rest, went)' '        pass'
+draft no-list-kept-by-cd '    return Stood(str(at), str(at), at.left, longer(at.kept, at), at.made) if isinstance(at, Stood) else at' '    return Stood(str(at), str(at), at.left, at.kept, at.made) if isinstance(at, Stood) else at'
+draft no-cd-back '                    new.append((Stood(at.back, str(at), at.left, longer(at.kept, at)), went, False))' '                    pass'
+draft no-cd-back-after-a-pushd '    to = at.back if target == "-" and at.made and at.back is not None else goes(at, target)' '    to = goes(at, target)'
+draft pushd-ended-either-way '            moved, stopped = ((1, 0) if flags["not"] else (0, 1)) if told else (EITHER, EITHER)' '            moved, stopped = EITHER, EITHER'
+draft every-way-stays '    if not at.made:' '    if True:'
+draft no-pushd-in-the-wider-reading '                    here.extend(x for x in apart([goes(x, pushes[1]) for x in here]) if x not in here)' '                    pass'
+draft no-list-by-number '            to(folder, longer(at.left, at), longer(at.kept, at), EITHER)' '            pass'
+GATE="$DRAFTS/no-pushd-followed/payload-write-gate.sh"
+runbash "pushd $D && bash tests/writes.sh" "$E"
+allowed "a draft that follows no pushd lets u1 through"
+runbash "pushd $D; pushd $E; popd; bash tests/writes.sh" "$E"
+allowed "the same draft lets v1 through"
+runbash "cd $D && bash tests/writes.sh" "$E"
+refused "the same draft still refuses u3"
+GATE="$DRAFTS/pushd-in-a-pipeline-moves/payload-write-gate.sh"
+runbash "pushd $D | cat; bash tests/writes.sh" "$E"
+refused "a draft that takes a pushd inside a pipeline to move the shell refuses a twin"
+GATE="$DRAFTS/no-popd/payload-write-gate.sh"
+runbash "pushd $D; pushd $E; popd; bash tests/writes.sh" "$E"
+allowed "a draft that follows no popd lets v1 through"
+runbash "pushd $D && pushd $E && pushd && bash tests/writes.sh" "$E"
+allowed "the same draft lets v2 through"
+GATE="$DRAFTS/no-list-kept-by-cd/payload-write-gate.sh"
+runbash "cd $D && cd $E && popd && bash tests/writes.sh" "$E"
+allowed "a draft that keeps no list for a shell that keeps every cd lets v3 through"
+GATE="$DRAFTS/no-cd-back/payload-write-gate.sh"
+runbash "cd $D; cd $M; cd $E && cd - && bash tests/writes.sh" "$N"
+allowed "a draft that takes a cd - only where it was read before lets w4 through"
+GATE="$DRAFTS/no-cd-back-after-a-pushd/payload-write-gate.sh"
+runbash "pushd $D && cd $E && cd - && bash tests/writes.sh" "$E"
+allowed "a draft that takes no cd - back after a pushd lets w1 through"
+GATE="$DRAFTS/pushd-ended-either-way/payload-write-gate.sh"
+runbash "pushd $D && pushd $E && bash tests/writes.sh" "$N"
+refused "a draft that takes a pushd to have ended either way refuses a twin: a pushd away after the pushd"
+GATE="$DRAFTS/every-way-stays/payload-write-gate.sh"
+runbash "pushd $D && popd && bash tests/writes.sh" "$E"
+refused "a draft that leaves a shell where a pushd took it past its popd refuses a twin"
+GATE="$DRAFTS/no-pushd-in-the-wider-reading/payload-write-gate.sh"
+runbash "pushd $FIX; cd x1; cd x2; cd x3; cd dev; bash tests/writes.sh" "$E"
+allowed "a draft whose wider reading takes no pushd lets y1 through"
+GATE="$DRAFTS/no-list-by-number/payload-write-gate.sh"
+runbash "pushd $D && pushd $E && pushd $N && popd +0 && bash tests/writes.sh" "$E"
+allowed "a draft that reads no popd by number lets v4 through"
 GATE="$KEPT_GATE"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in

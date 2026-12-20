@@ -1759,6 +1759,32 @@ say (`CDPATH`, a pattern, zsh given two words). The refusal names the same readi
 (`script files at start`), or says the call runs more script files after such a `cd`, or changes
 folder more times, than the gate follows.
 
+A `pushd`, a `popd` and a `cd -` move the shell where the shared reader does not follow (#5429).
+That reader follows `cd` alone, and a `cd -` only back to the folder a `cd` of the same call
+left. So after `pushd <folder>` it still gave the folder the shell was in, and `pushd <checkout>
+&& bash tests/tool.sh`, typed outside the checkout, was read as the file of that name where the
+session stood, which is another file than the shell runs, or none. The reading that follows a
+`cd` that may fail now follows these as well, in a call that holds one. Each way the shell may be
+keeps the folder it was in before its last move and the folders `pushd` left. A `pushd` to a
+folder goes there; a `popd`, and a `pushd` with no folder, go to the last folder of that list; a
+`pushd` or a `popd` by number (`popd +1`) may go to any folder of it; and a `cd -` goes back to
+the folder before the last move. A shell set to keep every `cd` on the list (zsh `autopushd`)
+goes back on a `popd` that a plain shell refuses, and zsh takes a `pushd` with no folder home
+where the list is empty, so each of those is followed too. A command that runs a script file is
+read again as a call of its own from each such folder, by the same count of eight and under the
+same name (`script files at start`) as after a `cd` that may fail, and a `pushd` that does not
+end its pipeline, is sent to the background or stands in brackets moves no shell the command
+after it runs in. It only adds: the folder the shared reader gives is still read, so `pushd
+<elsewhere> && bash tests/tool.sh` typed in the checkout is still refused where the checkout's
+file of that name would be, though the shell runs the other folder's. The same is true of the
+folder a `cd -` was read as before. It covers the commands of the call itself, a string it hands
+a shell included, and what a script file the call runs after the `pushd` runs in turn. Not
+covered, and let through as before: a `pushd`, a `popd` or a `cd -` inside the text of a script
+file the call runs (`bash tool.sh`, where `tool.sh` holds `pushd <checkout> && bash
+tests/tool.sh`), a `cd -` in a string handed to a shell that goes back to a folder the call left
+before the string, and a folder list the session's shell already held when the call began.
+`hooks/test-payload-write-gate-folder-change.sh`, section 10, holds the cases.
+
 A script file that writes to a path it is handed as an argument is refused when the path is a
 payload path (#5400). A script whose one line is `echo x > "$1"` names no place: the place is a
 word of the command that runs it, and the gate read the file and the command apart, so that
