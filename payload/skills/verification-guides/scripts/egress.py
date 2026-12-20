@@ -1275,9 +1275,10 @@ def resolve(hosts):
 #   * The kernel writes at most 1,000 lines a minute for each protocol, for the whole Mac, and
 #     counts the rest in every line and in net.inet.<protocol>.log.rate_exceeded_total.
 #   * IPv6 was measured to addresses on the local network and, on macOS 27.2, through one kind
-#     of gateway route: a TCP connect and a UDP connect to an unused address in a prefix routed
-#     through a gateway on en0 (flags UGc) each left a line naming IPv6 and en0, in six readings
-#     of six, where a TCP connect with no route left none (claude-config#5445). A Mac with any
+#     of gateway route: a TCP connect and a UDP connect to an unused address in a /64 of private
+#     addresses routed through a link local gateway on en0 (flags UGc) each left a line naming
+#     IPv6 and en0, in six readings of six, where a TCP connect with no route left none
+#     (claude-config#5445). A Mac with any
 #     other route for IPv6 beyond its own network, or that route on another macOS version, is a
 #     case never measured, and the log stands in for nothing there (ipv6_route_measured).
 #     The routes are read from the routing table (ipv6_routes_beyond) when the reader begins,
@@ -1327,6 +1328,7 @@ IPV6_UNMEASURED = ("this Mac has a route for IPv6 beyond its own network, and th
 # The macOS versions on which a TCP connect and a UDP connect that left by a gateway route for one
 # prefix were each in the kernel's connection log, every time one was made (claude-config#5445).
 IPV6_GATEWAY_MEASURED = ("27.2",)
+IPV6_PRIVATE = ipaddress.IPv6Network("fc00::/7")  # unique local addresses, the kind the measured prefix was
 KERNEL_STOOD_IN = (". Sandbox reports were lost in this run (%s), so that reading alone proves nothing. The kernel's own"
                    " connection log stood in for them: it was read for the whole run with no line skipped, and it shows"
                    " no TCP connection and no connected UDP socket off this machine by serve or the drive helper beyond"
@@ -1479,18 +1481,23 @@ def ipv6_routes_beyond(table):
 def ipv6_route_measured(route, macos):
     """Whether the kernel's connection log was measured, on the macOS version `macos`, to record a
     connect that leaves by a route like `route`, one of ipv6_routes_beyond's. Only the kind of
-    route that was measured is: one prefix through a gateway on en0, with the flags UGc. A default
-    route, any other interface or flags, any other macOS version and a version that could not be
-    read are all unmeasured: the cost of saying so wrongly is a run without the log standing in,
-    where the cost of the other mistake is a run that reads clean on a log that could not see."""
+    route that was measured is: a /64 of private addresses (inside fc00::/7) through a gateway
+    with a link local address, on en0, with the flags UGc. A default route, whole or in halves,
+    a prefix of any other length or of public addresses, any other gateway, interface or flags,
+    any other macOS version (the match is exact, so 27.2.1 is another) and a version that could
+    not be read are all unmeasured: the cost of saying so wrongly is a run without the log
+    standing in, where the cost of the other mistake is a run that reads clean on a log that
+    could not see."""
     if not isinstance(macos, str) or macos not in IPV6_GATEWAY_MEASURED:
         return False
     if route["flags"] != "UGc" or route["interface"] != "en0" or "/" not in route["destination"]:
         return False
     try:
-        return ipaddress.IPv6Network(route["destination"], strict=False).prefixlen > 0
+        prefix = ipaddress.IPv6Network(route["destination"])
+        gateway = ipaddress.IPv6Address(route["gateway"].split("%", 1)[0])
     except ValueError:
         return False
+    return prefix.prefixlen == 64 and prefix.subnet_of(IPV6_PRIVATE) and gateway.is_link_local
 
 
 def own_address(ip):

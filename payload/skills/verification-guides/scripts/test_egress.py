@@ -3016,8 +3016,24 @@ class Ipv6GatewayRoute(unittest.TestCase):
                      "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGSc                  en0\n",
                      "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGHc                  en0\n",
                      "fd00:9abc:def0:1::1                     fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A private prefix of another length, and one address written as a prefix.
+                     "fd00:9abc:def0::/48                     fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "fd00:9abc:def0:1::/65                   fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "fd00::1/128                             fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A prefix of public addresses, of the measured length and of others.
+                     "2001:db8:77:1::/64                      fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "2606:4700::/32                          fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "2000::/3                                fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A default route written as its two halves.
+                     "::/1                                    fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "8000::/1                                fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # The measured prefix through a gateway that is not a link local address.
+                     "fd00:9abc:def0:1::/64                   2001:db8::1                             UGc                   en0\n",
+                     "fd00:9abc:def0:1::/64                   fd00:1234:5678:1::1                     UGc                   en0\n",
+                     "fd00:9abc:def0:1::/64                   link#15                                 UGc                   en0\n",
                      "2001:db8:77::/48                        link#15                                 US                    en0\n"):
-            self.assertFalse(egress.ipv6_route_measured(self.route(line), MACOS_MEASURED_THROUGH_A_GATEWAY), line)
+            with self.subTest(route=" ".join(line.split())):
+                self.assertFalse(egress.ipv6_route_measured(self.route(line), MACOS_MEASURED_THROUGH_A_GATEWAY))
 
 
 class FakeTable:
@@ -3078,7 +3094,8 @@ ROUTE_BY_A_ROUTER = "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fec
 # and a UDP connect to an unused address in that prefix, which no other route there covers
 # (claude-config#5445). These are the lines of the first of six readings, as the stream gave them.
 # All six had both lines, and none had a line for a TCP connect to an address with no route, made
-# beside them.
+# beside them. Only these two lines are as they were read: the route above is that Mac's with its
+# addresses changed, and the log itself writes no address.
 GATEWAY_TCP6_LINE = ("tcp connect outgoing: [<IPv6-redacted>:61081<-><IPv6-redacted>:15204] interface: en0 (skipped: 23796)\n"
                      "so_gencnt: 707253608 t_state: SYN_SENT process: Python:65496 SYN in/out: 0/1 bytes in/out: 0/0"
                      " pkts in/out: 0/0 rtt: 0.0 ms rttvar: 250.0 ms base_rtt: 0 ms error: 0 so_error: 0 svc/tc: 0"
