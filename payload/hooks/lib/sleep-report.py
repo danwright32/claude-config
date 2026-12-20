@@ -1055,12 +1055,15 @@ def save_said(n):
     return "%s, to %s" % (rule, files)
 
 
-def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None, morning=None):
+def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None, morning=None, deploys=None):
     """The report. `session`, since #1287, is the one session it covers: `notes` are then its own
     with the whole Mac's kinds, and `all_notes` every note, read for which sessions went quiet.
     `needs`, when given, is a list each row of Needs a look and Parked and failed is added to, as
     the morning reads them (#1665): a Parked and failed row with the session, repository and folder
-    of the note it came from. `morning` is what last_morning read of the morning before (#4561)."""
+    of the note it came from. `morning` is what last_morning read of the morning before (#4561).
+    `deploys` is what deploy_rows read of the night's merges that deploy (#4920), the whole Mac's:
+    each row its text and whether it is one Dan is asked about. Those go to `needs` ahead of every
+    other row."""
     every = notes if all_notes is None else all_notes
     since = record["since"]
     end_at, end_note = night_end(record, notes, now)
@@ -1112,7 +1115,17 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         out.extend(tail)
         out.append("")
 
-    # What needs a look comes first (L609), and on a good night says so (L610).
+    # A merge that deployed overnight is live for customers before anyone reads this, so how each
+    # deploy ended leads the report (#4920). A night with no such merge has no such section. The
+    # rows that ask something of Dan lead what the morning puts to him too, which is where he reads
+    # the night (#4613); they are rows of this section alone, so each is on the page once.
+    deploy_look = [d["text"] for d in deploys or [] if d["look"]]
+    if deploys:
+        section("Overnight deploys", [d["text"] for d in deploys])
+    if needs is not None:
+        needs.extend({"section": "look", "text": t} for t in deploy_look)
+
+    # What needs a look comes next (L609), and on a good night says so (L610).
     look = []
     if final:
         for w in workers:
@@ -1177,7 +1190,7 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         look.append(morning_row)
     checked = [text_of(n) for n in notes if n["kind"] == "checked"]
     if final or look or checked or morning_line:
-        section("Needs a look", look, "Nothing needs a look.")
+        section("Needs a look", look, "Nothing else needs a look." if deploy_look else "Nothing needs a look.")
         # What the check read and left out as healthy (#2766): a sentence, never a row put to Dan.
         if checked:
             out.extend([checked[-1], ""])
@@ -1428,7 +1441,7 @@ def lapsed_claim_rows(now):
     return rows
 
 
-def github_done(record, notes, now):
+def github_done(record, notes, now, total_s=GH_TOTAL_S):
     since = record["since"]
     until, end_note = night_end(record, notes, now)
     # How a merge after the bound is said: the night's end when a note says it, else only the bound.
@@ -1437,7 +1450,7 @@ def github_done(record, notes, now):
     done, flags = [], []
     noted_prs = {(n.get("repo"), n.get("pr")) for n in notes if n.get("pr") is not None}
     noted_issues = {(n.get("repo"), n.get("issue")) for n in notes if n.get("issue") is not None}
-    deadline = time.monotonic() + GH_TOTAL_S
+    deadline = time.monotonic() + total_s
     # A done note GitHub cannot check (no repo it can be asked about, or neither a PR nor an issue)
     # is shown as noted and said as unchecked, never dropped.
     for n in notes:
@@ -1644,15 +1657,61 @@ class RenderLock:
         return False
 
 
+# The night's merges that deploy (#4920). The scope modes mod keeps one folder a night of each merge
+# it let through where a merge deploys, and lib/sleep-deploys.mjs reads it with the mod's own
+# nightReport, so no rule of it is written here. At wake it may read GitHub for this long, out of
+# the one budget every read of GitHub at wake shares, and node gets a little longer to start.
+DEPLOYS_ENTRY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sleep-deploys.mjs")
+DEPLOYS_GH_S = 20
+DEPLOYS_START_S = 8
+DEPLOYS_UNREAD = "The record of tonight's deploys could not be read (%s), so which merges deployed overnight and how each ended is not known."
+
+
+def deploy_rows(notes_file, record, final):
+    """The rows the report leads with: each merge sleep mode let through where a merge deploys, and
+    how its deploy ended, read from GitHub only at wake. Each is {"text", "look"}, `look` true for
+    one Dan is asked about. A night with no such merge has no folder and no rows; a folder that
+    cannot be read is one row saying so and asking for a look, never an empty night (L10)."""
+    def unread(why):
+        return [{"text": DEPLOYS_UNREAD % why, "look": True}]
+
+    folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(notes_file))), "deploys",
+                          re.sub(r"[^\w.-]", "_", record["generation"], flags=re.A))
+    if not os.path.lexists(folder):
+        return []
+    budget = min(DEPLOYS_GH_S, GH_TOTAL_S) if final else 0
+    words = ["node", "--experimental-strip-types", "--no-warnings", DEPLOYS_ENTRY, "report", folder]
+    words += ["final", str(budget * 1000)] if final else ["stored"]
+    try:
+        p = subprocess.run(words, capture_output=True, text=True, timeout=budget + DEPLOYS_START_S, errors="replace", stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return unread("node did not answer within %d seconds" % (budget + DEPLOYS_START_S))
+    except OSError as e:
+        return unread("node could not be run: %s" % (e.strerror or e))
+    if p.returncode != 0:
+        said = " ".join((p.stderr or p.stdout or "").split())[:300]
+        return unread("node exited %d%s" % (p.returncode, ": %s" % said if said else ""))
+    try:
+        rows = json.loads(p.stdout)
+    except ValueError:
+        rows = None
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("text"), str) and isinstance(r.get("look"), bool) for r in rows):
+        return unread("node answered something that is not a list of rows")
+    return [{"text": r["text"], "look": r["look"]} for r in rows]
+
+
 def render(record_path, record, final):
     path = notes_path(record_path, record)
     github = {"done": [], "flags": []}
+    # GitHub's reads take up to GH_TOTAL_S in all, the deploys' first, so they run before the lock,
+    # never holding every other render behind them.
+    began = time.monotonic()
+    deploys = deploy_rows(path, record, final)
     if final:
-        # GitHub's reads take up to GH_TOTAL_S, so they run before the lock, never holding every
-        # other render behind them; done is read from GitHub, the notes again under the lock.
-        github = github_done(record, read_notes(path)[0], now_ms())
+        # done is read from GitHub, the notes again under the lock.
+        github = github_done(record, read_notes(path)[0], now_ms(), max(0, GH_TOTAL_S - int(time.monotonic() - began)))
     with RenderLock(path[:-len(".jsonl")] + ".render.lock"):
-        return _render_locked(path, record, final, github)
+        return _render_locked(path, record, final, github, deploys)
 
 
 def _notes_size(path):
@@ -1665,12 +1724,12 @@ def _notes_size(path):
 RERENDERS = 5
 
 
-def _render_locked(path, record, final, github):
+def _render_locked(path, record, final, github, deploys):
     # Rendered again while the notes have grown since they were read, so a note whose own render
     # gave up waiting for this one is in the report all the same (#909); a few times at most.
     for _ in range(RERENDERS):
         size = _notes_size(path)
-        dest = _render_once(path, record, final, github)
+        dest = _render_once(path, record, final, github, deploys)
         if _notes_size(path) == size:
             break
     return dest
@@ -1832,7 +1891,7 @@ def _write_needs(path, record, rows, final, now):
     _write(needs_path(path), json.dumps(body, ensure_ascii=False) + "\n", "what the report says needs Dan")
 
 
-def _render_once(path, record, final, github):
+def _render_once(path, record, final, github, deploys):
     notes, bad = read_notes(path)
     now = now_ms()
     dests = session_reports(path, record)
@@ -1845,17 +1904,17 @@ def _render_once(path, record, final, github):
         for sid, dest in dests.items():
             mine = [n for n in notes if n.get("by") == sid or n["kind"] in MAC_WIDE]
             repos = {n["repo"] for n in notes if n.get("by") == sid and isinstance(n.get("repo"), str)}
-            texts[dest] = build(record, mine, bad, final, now, scoped(github, repos), session=sid, all_notes=notes, morning=morning)
+            texts[dest] = build(record, mine, bad, final, now, scoped(github, repos), session=sid, all_notes=notes, morning=morning, deploys=deploys)
         # What needs Dan is the whole night's, once, never once per report (#1665), from the whole
         # night's report, which the morning reads (#4613).
-        night = build(record, notes, bad, final, now, github, needs=needs, morning=morning)
+        night = build(record, notes, bad, final, now, github, needs=needs, morning=morning, deploys=deploys)
         _pause()
         for dest, text in texts.items():
             _write(dest, text)
         _write(night_report_path(path), night, "the whole night's report")
         _write_needs(path, record, needs, final, now)
         return "\n".join(texts) if texts else "no session has a report for this night yet"
-    text = build(record, notes, bad, final, now, github, needs=needs, morning=morning)
+    text = build(record, notes, bad, final, now, github, needs=needs, morning=morning, deploys=deploys)
     _pause()
     dest = placed(reports_folder(path, record), record["report"])
     _write(dest, text)

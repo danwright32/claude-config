@@ -348,6 +348,16 @@ check_eq "#4772 correct declines, outside moves and the first of a stretch are n
 check "#4772 and are tallied by their clause" "declined:not-own=1" "$MAH_TALLY"
 check "#4772 outside moves by their own name" "canceled:outside-move=1" "$MAH_TALLY"
 check_eq "#4772 the note's mark goes once a merge breaks the run" "no" "$(there "$D/missed.noted")"
+# Version 3 records (claude-config#5486) name the clause of an ineligible decline and keep every
+# reason in line_why; a version 2 record's bare declined:ineligible is still a decline, its clause unknown.
+reset; rm -f "$TF"; mkdir -p "$D"
+merged_line 1; timing 1 unhandled
+merged_line 2; timing 2 "declined:ineligible"
+merged_line 3; printf '{"v":3,"pr":3,"head":"h3","outcome":"merged","line":"declined:ineligible:queue","line_why":[{"line":"declined:ineligible:queue","why":"ineligible queue:both all=queue:both"}]}\n' >> "$TF"
+merged_line 4; printf '{"v":3,"pr":4,"head":"h4","outcome":"merged","line":"unhandled","line_why":[]}\n' >> "$TF"
+mah_missed "$TF" 3
+check_eq "#5486 a decline of either version ends a run of misses, and a version 3 miss is still one" "1" "$MAH_MISSED"
+check_eq "#5486 and each is tallied by what it names" "declined:ineligible=1,declined:ineligible:queue=1,unhandled=2" "$MAH_TALLY"
 # A merge whose record predates the line's outcome field ends a run, and is not counted as a miss.
 reset; rm -f "$TF"; mkdir -p "$D"
 merged_line 1; printf '{"v":1,"pr":1,"head":"h1","outcome":"merged"}\n' >> "$TF"

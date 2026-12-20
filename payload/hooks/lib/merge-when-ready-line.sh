@@ -128,9 +128,11 @@ ahead_record_merge(){
 # of the line's script through ahead_call, made only with ahead_on, so a repository switched off asks
 # GitHub nothing more. ahead_line is what the line did for this run, written into its timing record
 # for the missed run detector: off, not-next (never next behind a run holding the turn), unhandled
-# (next behind one with no answer from the line yet), declined:<why>, attempted, canceled:<why>,
-# fault, or what after-update found.
-ahead_line=off; ahead_ticked=""; ahead_stop=""; ahead_tick_key=""; ahead_said=""
+# (next behind one with no answer from the line yet), declined:<why> (an ineligible one as
+# declined:ineligible:<its first clause>), attempted, canceled:<why>, fault, or what after-update
+# found. ahead_whys keeps every decline and cancel the run met, each once and in the order met, as
+# "<line value><tab><the line's whole reason>" a line: the record's line_why (claude-config#5486).
+ahead_line=off; ahead_whys=""; ahead_ticked=""; ahead_stop=""; ahead_tick_key=""; ahead_said=""
 ahead_at=""; ahead_at_tip=""; ahead_rec_from=""; ahead_after_for=""; ahead_look=""
 # A run of misses this long is said and noted. The wait on a test still running at the turn is
 # bounded by how long the repository's recent ahead runs took (at-turn's took), or by its recent check
@@ -148,9 +150,35 @@ AHEAD_WAIT_CEILING=3600
 # three and an hour; a consumed tree whose push to main is never found is kept a day after its merge.
 AHEAD_ORPHAN_AGE=$(( LINE + DEADLINE + TURN_HOLD + 3600 ))
 AHEAD_RETENTION=86400
-ahead_once(){   # ahead_once <key> <line>: said once a run for each key; 1 when it was said before
+ahead_first(){   # ahead_first <key>: 0 the first time a run gives the key, 1 every time after
   case $'\n'"$ahead_said" in *$'\n'"$1"$'\n'*) return 1 ;; esac
-  ahead_said="$ahead_said$1"$'\n'; say "$2"; return 0
+  ahead_said="$ahead_said$1"$'\n'; return 0
+}
+ahead_once(){   # ahead_once <key> <line>: said once a run for each key; 1 when it was said before
+  ahead_first "$1" || return 1
+  say "$2"; return 0
+}
+# How many of the owner's runs are stale changes from one look to the next and is no reason of its
+# own, so two reasons that differ only in it are one reason, kept and said as first met.
+ahead_why_add(){   # ahead_why_add <line value> <whole reason>
+  local w="${2//$'\t'/ }"
+  w="${w//$'\n'/ }"
+  ahead_first "why:$1 ${w% stale-queued=*}" || return 0
+  ahead_whys="$ahead_whys$1"$'\t'"$w"$'\n'
+}
+# The line value of a decline ($1, the reason the tick gave), in ahead_line: declined:<its first
+# word>, and an ineligible decline's first clause after it without whose it is (1, 2 or both), as
+# merge-ahead.sh names the clause: declined:ineligible:queue, declined:ineligible:missing:queue.applied.
+ahead_decline_line(){
+  local w c
+  read -r w c _ <<<"$1"
+  case "$w:$c" in
+    ineligible:|ineligible:all=*) ahead_line="declined:$w" ;;
+    ineligible:*)
+      case "$c" in *:1|*:2|*:both) c="${c%:*}" ;; esac
+      ahead_line="declined:ineligible:$c" ;;
+    *) ahead_line="declined:$w" ;;
+  esac
 }
 ahead_word(){   # ahead_word <name> <answer>: the value of <name>=, up to the next space
   local w=" $2 "
@@ -195,7 +223,10 @@ ahead_maybe_tick(){   # $1 = 1 at a look at GitHub
     started|running|passed|failed|canceled)
       mah_ok tick; ahead_ticked=1
       case "$ahead_line" in unhandled|declined:*) ahead_line=attempted ;; esac
-      [ -z "$prev" ] || [ "$prev" = none ] || ahead_once "prev:$prev" "The ahead test before it was canceled: $(ahead_prev_said "$prev")." || true
+      if [ -n "$prev" ] && [ "$prev" != none ]; then
+        ahead_why_add "canceled:${prev%%:*}" "prev=$prev"
+        ahead_once "prev:$prev" "The ahead test before it was canceled: $(ahead_prev_said "$prev")." || true
+      fi
       [ -z "$(ahead_word resent "$ans")" ] || ahead_once "resent:$branch$id" "The merge line's start of $(ahead_word resent "$ans") for #$pr's ahead test was recorded but never started a run, so it was sent again." || true
       case "$verdict" in
         started) ahead_once "started:$branch" "Testing #$pr ahead of its turn, on top of #$TURN_HEAD_PR on top of main: built $branch on GitHub and started its checks there." ;;
@@ -209,17 +240,19 @@ ahead_maybe_tick(){   # $1 = 1 at a look at GitHub
             ahead_spool "The ahead test of $slug#$pr on top of #$TURN_HEAD_PR failed: $job (the fault may be in either pull request), run $url. #$pr kept its place in line and its own checks decide; nothing was said on either pull request."
           fi ;;
       esac ;;
-    conflict) mah_ok tick; ahead_line="declined:conflict"
+    conflict) mah_ok tick; ahead_line="declined:conflict"; ahead_why_add "$ahead_line" conflict
       ahead_once conflict "#$pr and #$TURN_HEAD_PR cannot be merged together, so #$pr is not tested ahead of its turn on top of it." || true ;;
     wait) mah_ok tick ;;
-    off) mah_ok tick; ahead_line="declined:$why"; why="${ans#off }"
-      if ahead_once "off:$ahead_line" "#$pr is not tested ahead of its turn on top of #$TURN_HEAD_PR (the merge line's reason: ${why% calls=*})."; then
-        case "$why" in
-          brake-unreadable*|brake-unpriced*)
-            ahead_spool "The merge line in $slug did not test #$pr ahead of its turn: its spending brake could not count what the line has spent (${why% calls=*}), so no ahead test starts until it can." ;;
-        esac
-      fi
-      ! ahead_lasting "${ahead_line#declined:}" || ahead_stop=1 ;;
+    # Each distinct reason is said and kept once; the brake's is noted once a run whatever its count.
+    off) mah_ok tick; why="${ans#off }"; why="${why% calls=*}"
+      ahead_decline_line "$why"; ahead_why_add "$ahead_line" "$why"
+      ahead_once "off:${why% stale-queued=*}" "#$pr is not tested ahead of its turn on top of #$TURN_HEAD_PR (the merge line's reason: $why)." || true
+      case "$why" in
+        brake-unreadable*|brake-unpriced*)
+          ! ahead_first "spool:${why%% *}" \
+            || ahead_spool "The merge line in $slug did not test #$pr ahead of its turn: its spending brake could not count what the line has spent ($why), so no ahead test starts until it can." ;;
+      esac
+      ! ahead_lasting "${why%% *}" || ahead_stop=1 ;;
     unreadable) mah_ok tick
       ahead_once "unreadable:$why" "The merge line could not read what it needs to test #$pr ahead of its turn (${ans% calls=*}), so it asks again at the next look." || true ;;
     *) ahead_unread tick ;;
@@ -275,7 +308,7 @@ ahead_record_wait(){   # $1 = run, $2 = url, $3 = record, $4 = tree
 # waited on a test still running or on its reuse record, so the caller looks again; 1 when the run
 # goes on.
 ahead_at_turn(){
-  local ans verdict why url id el
+  local ans verdict why url id el whole
   [ -n "$ahead_on" ] && [ -n "$ahead_ticked" ] || return 1
   case "$ahead_at" in ''|running|record) ;; *) return 1 ;; esac
   ahead_call at-turn --repo "$slug" --pr "$pr" --now "$(now)" || { ahead_at=fault; return 1; }
@@ -298,7 +331,7 @@ ahead_at_turn(){
       return 0 ;;
     failed) mah_ok at-turn; ahead_at=failed
       say "#$pr's ahead test failed: ${ans#* job=} (the fault may be in either pull request). It is updated as usual, and its own checks decide." ;;
-    canceled) mah_ok at-turn; ahead_at=canceled; ahead_line="canceled:$why"
+    canceled) mah_ok at-turn; ahead_at=canceled; ahead_line="canceled:$why"; whole="${ans#canceled }"; ahead_why_add "$ahead_line" "${whole% calls=*}"
       case "$why" in
         outside-move) say "#$pr's ahead test was canceled: main moved to $(ahead_word sha "$ans" | cut -c 1-7), a merge outside the line." ;;
         holder-not-merged) say "#$pr's ahead test was canceled: the pull request it was built on stopped without merging, so main is still at $(ahead_word sha "$ans" | cut -c 1-7)." ;;
