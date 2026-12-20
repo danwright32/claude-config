@@ -28,12 +28,12 @@ export const kit: { name: string; register: Register } = {
         ...built,
         modkit: {
           blocked: async (b: unknown) => built.ui.log('CARD ' + JSON.stringify(b)),
-          commands: async ({ command }: { command: string }) => read(command),
+          pipeline: async ({ command }: { command: string }) => read(command).map(words => ({ words })),
           // The kit's other members, which these tests never reach: each refuses by name if one ever is.
           card: async () => { throw new Error("mod-kit's card is not stood in by these tests") },
           writes: async () => { throw new Error("mod-kit's writes is not stood in by these tests") },
           git: async () => { throw new Error("mod-kit's git is not stood in by these tests") },
-          pipeline: async () => { throw new Error("mod-kit's pipeline is not stood in by these tests") },
+          commands: async () => { throw new Error("mod-kit's commands is not stood in by these tests") },
           workingTree: async () => { throw new Error("mod-kit's workingTree is not stood in by these tests") },
           repo: async () => { throw new Error("mod-kit's repo is not stood in by these tests") },
           gh: async () => { throw new Error("mod-kit's gh is not stood in by these tests") },

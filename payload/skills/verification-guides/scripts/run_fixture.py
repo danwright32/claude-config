@@ -60,7 +60,7 @@ None yet.
 """
 
 FAKE_SERVE = r'''
-import os, signal, socket, sys
+import os, signal, socket, subprocess, sys
 d = os.environ["FAKE_DIR"]
 with open(os.path.join(d, "serve.pid"), "w") as f:
     f.write(str(os.getpid()))
@@ -68,7 +68,9 @@ signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
 held = []
 # FAKE_CONNECT: "local" reaches this machine only, by TCP over 127.0.0.1 and UDP over ::1;
 # "outside" opens a TCP connection to 192.0.2.1 (TEST-NET-1, reserved for documentation, so no
-# real host ever answers) and holds it open while serve runs.
+# real host ever answers) and holds it open while serve runs. A refused connection ends serve before
+# it is ready, so a measuring test fails on it; only with FAKE_REFUSED_OK set does serve say so in
+# `outside-refused` and serve on, as an app whose call out failed does.
 if os.environ.get("FAKE_CONNECT") == "local":
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.bind(("127.0.0.1", 0))
@@ -84,11 +86,64 @@ elif os.environ.get("FAKE_CONNECT") == "outside":
         s.connect((os.environ.get("FAKE_OUTSIDE", "192.0.2.1"), 9))
     except BlockingIOError:
         pass
+    except PermissionError as e:
+        if not os.environ.get("FAKE_REFUSED_OK"):
+            raise
+        with open(os.path.join(d, "outside-refused"), "w") as f:
+            f.write(str(e))
     held.append(s)
+if os.environ.get("FAKE_SERVE_LEAVES"):
+    # A helper in a session of its own (FAKE_LEFT), there before serve says it is ready.
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_left.py"),
+                    "leave", "serve-left"])
 with open(os.path.join(d, "ready.fifo"), "w") as f:
     f.write("ready")
 while True:
     signal.pause()
+'''
+
+# What the fake project leaves running outside its process groups (claude-config#5444).
+#   leave <name>  starts the helper below in a session of its own, and returns once the helper has
+#                 said which process it is and the run's monitor has made one more test connection.
+#                 The monitor makes about one a second and looks at the process table many times
+#                 in between, so the helper was seen there while the process that started it still
+#                 was: a helper first seen after that process had gone has launchd for its parent,
+#                 and nothing ties it to a run.
+#   stay <name>   the helper: says which process, group and session it is in FAKE_DIR/<name>, and
+#                 stays.
+# The helper ends when the test's folder is gone, which is the end of its test, and at a limit, so
+# one that nothing ended does not outlive its test long.
+FAKE_LEFT = r'''
+import glob, os, subprocess, sys, time
+d = os.environ["FAKE_DIR"]
+what, name = sys.argv[1], sys.argv[2]
+said = os.path.join(d, name)
+STAY_LIMIT_S, SEEN_LIMIT_S = 300, 30
+
+def beats():
+    made = 0
+    for path in glob.glob(os.path.join(os.environ["VERIFICATION_HOME"], "receipts", "*", "egress.jsonl")):
+        try:
+            with open(path, errors="replace") as f:
+                made += sum(1 for line in f if '"event": "beat-fired"' in line)
+        except OSError:
+            pass
+    return made
+
+if what == "stay":
+    with open(said + ".tmp", "w") as f:
+        f.write("%d %d %d" % (os.getpid(), os.getpgid(0), os.getsid(0)))
+    os.rename(said + ".tmp", said)
+    deadline = time.monotonic() + STAY_LIMIT_S
+    while os.path.isdir(d) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    sys.exit(0)
+before = beats()
+subprocess.Popen([sys.executable, os.path.abspath(__file__), "stay", name], start_new_session=True,
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+deadline = time.monotonic() + SEEN_LIMIT_S
+while time.monotonic() < deadline and not (os.path.exists(said) and beats() > before):
+    time.sleep(0.05)
 '''
 
 # The fake project's setup command (claude-config#5343). It says where it ran and whether serve had
@@ -102,6 +157,8 @@ while True:
 #           only then reaches the host
 #   keep    a process in a session of its own that connects to the host while setup runs, says
 #           which process, group and session it is, and holds the connection until the run stops
+#   stay    a process in a session of its own that says which process it is, in setup-stayed, and
+#           stays until something ends it (FAKE_LEFT)
 #   held    waits for the lock the test holds (RunFixture.hold), having said which process it is
 #   hang    never ends
 #   fail    exits 3
@@ -198,6 +255,9 @@ if "keep" in how:
     deadline = time.monotonic() + REACH_LIMIT_S + 10
     while not os.path.exists(os.path.join(d, "setup-kept")) and time.monotonic() < deadline:
         time.sleep(0.05)
+if "stay" in how:
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_left.py"),
+                    "leave", "setup-stayed"])
 if "held" in how:
     said = os.path.join(d, "setup.pid")
     with open(said + ".tmp", "w") as f:
@@ -427,6 +487,7 @@ class RunFixture(unittest.TestCase):
             ".claude/verification/guides/invoices.md": GUIDE,
             "scripts/fake_serve.py": FAKE_SERVE,
             "scripts/fake_setup.py": FAKE_SETUP,
+            "scripts/fake_left.py": FAKE_LEFT,
             "scripts/drive.sh": DRIVE,
             "scripts/drive_browser.py": DRIVE_BROWSER,
         }

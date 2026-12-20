@@ -4829,7 +4829,7 @@ any other can hand git a settings file nothing here reads, and those two say onl
 none. An include, which reaches such a file with no `GIT_CONFIG` word, by any route
 (`-c include.path=`, `git config include.path`, `includeIf`, an `[include]` section written into
 a file), and `--config-env`, which hands git a setting whose value no command shows (Dan's
-decision of 2026-12-18 on claude-config#4989; none of the 34 suites that keep the pass uses
+decision of 2026-12-18 on claude-config#4989; none of the 35 suites that keep the pass uses
 either). And a first line that opens with `#!` and is neither `#!/usr/bin/env bash` nor
 `#!/bin/bash`, however the file is run: such a line can run the file with something set that the
 file does not show (`#!/usr/bin/env -S BASH_ENV=<file> bash`). The shared reader hands back
@@ -4853,21 +4853,24 @@ text in a file that is no suite is refused as before.
 Counted on 2026-12-17 over the 600 tracked suites, each
 handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
 (141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
-folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
-the line as its first line of code. All 39 open with `#!/usr/bin/env bash`, and none holds one
+folder or takes as a function's argument) and 3 for the function form. All 40 carry
+the line as their first line of code. All 40 open with `#!/usr/bin/env bash`, and none holds one
 of the four bytes, a second naming of `GIT_ALLOW`, or a program word outside a comment. Five of
-the 39 have no pass all the same, and are refused when run alone, as they are without the line:
+the 40 have no pass all the same, and are refused when run alone, as they are without the line:
 four rewrite a GitHub address to a folder of their own with `insteadOf`
 (`payload/hooks/test-merge-when-ready-line.sh`, `payload/hooks/test-merge-when-ready-untested.sh`,
 `payload/hooks/test-pr-review-report.sh`, `tests/test-sleep-real-engine.sh`), three of those four
 also point `GIT_CONFIG_GLOBAL` at a settings file they write, and so does
-`payload/hooks/test-project-rules-behind.sh`. So 604 of the 610 suites tracked on 2026-12-18
+`payload/hooks/test-project-rules-behind.sh`. So 619 of the 624 suites tracked on 2026-12-19
 pass the gate, and those five are run through the runner. Five of
-the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
-and now write a double dash in front of them, so their options can be read. The one of the 40
-without the line is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
-for ssh, and under the line git refuses the ssh transport before it starts the stand in (measured:
-three rows fail with the line), so it stays refused when run alone and is run through the runner.
+the 40 hand `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
+and write a double dash in front of them, so their options can be read. One of the 40,
+`payload/hooks/test-sleep-queue.sh`, tests a fetch that hangs. Under the line git starts no
+stand in for ssh, so that fetch hangs in git's own upload-pack on a local repository whose HEAD
+is a FIFO. Its origin is a folder whose path reads as the GitHub repository, so it needs no
+`insteadOf`. The rows that check a fetch goes through the ssh program `sleep_worktree` names
+are in `payload/hooks/test-sleep-queue-ssh.sh`, which must never carry the line and pushes
+nothing, so its run alone is not refused either.
 A suite written
 later that pushes between its own repositories needs the line too, or its run alone is refused.
 Where the line is all such a suite lacks (every push of it stands behind its own variables, or
@@ -4892,7 +4895,7 @@ subscript, the offset of a `${name:offset}`, an `-eq` inside `[[ ]]`); a setting
 disk under a folder the suite names as `HOME` or `XDG_CONFIG_HOME`, which git reads and which can
 name a program or hold a rewrite (measured on 2026-12-18: with the line in force, `HOME` set to a
 folder whose `.gitconfig` names a `receivepack` made a push start that program). Neither name is
-refused, Dan's decision of 2026-12-18, since 14 of the 34 suites that keep the pass set `HOME` to
+refused, Dan's decision of 2026-12-18, since 15 of the 35 suites that keep the pass set `HOME` to
 a folder of their own, and claude-config#5391 follows it up; and what the session's own
 environment already holds when the suite starts (a `BASH_ENV`, an exported function named
 `export`). A file not named
@@ -6250,7 +6253,8 @@ deadline, whose stop names it, since a first run has come as late as 43 minutes 
 is said with why ("none of the 3 file(s) this pull request changes match its paths filter"), and with
 nothing expected at all the helper says so and the gates decide. A read it cannot make stops the run
 rather than merging. CI outside GitHub Actions is waited for only where the base's rules require it.
-`block-red-merge.sh` is unchanged and does not wait for these, so a merge typed by hand is not covered.
+`block-red-merge.sh` does not wait for these, so a merge typed by hand is not covered.
+A workflow whose run did come and skipped every job is another matter, read by both (#5018, below).
 A job that waited for a runner is said (claude-config#2714): GitHub
 runs at most 20 jobs at once on the Free plan's hosted runners (docs.github.com/en/actions/reference/limits),
 and on 2026-11-10 that pool was full twice and 15 jobs waited over a minute, up to 6.6 minutes, which
@@ -6838,6 +6842,46 @@ helper and `block-red-merge.sh` therefore also read the workflow runs GitHub has
 commit: the helper waits while any has not finished, and the gate refuses, naming the runs. No
 repository's check names are written anywhere; a run that has not finished is enough.
 
+A workflow that skipped every job tested nothing (claude-config#5018). GitHub lists a job its own
+`if:` skipped as SKIPPED and counts it as passing, a required check included ("A job that is skipped
+will report its status as Success. It will not prevent a pull request from merging, even if it is a
+required check", docs.github.com, "Using conditions to control job execution", read 2026-12-19). So
+a head whose suites were skipped, a draft's where a workflow skips them, read as green to both. Both
+now read a workflow every one of whose jobs was skipped on the head as not green, each check judged
+by its newest run, through one function (`mt_skipped_said` in `hooks/lib/merge-read.sh`). The gate
+refuses, naming the workflow and its jobs, a matrix job under the unexpanded name GitHub lists it by
+("tests skipped every job (deal, suite, suites part ${{ matrix.part }})"). The helper waits for a
+run of that workflow that runs them for as long as it waits on a head with no checks
+(`MWR_NO_CHECKS_GRACE_SECONDS`, 600 seconds, counted from the first look that found the workflow so),
+then stops and names the workflow: nothing shows a run coming, and its turn on the merge line is not
+held for the rest of its deadline. A run GitHub has created is waited on as any unfinished run is. It
+stops at once on a draft, naming `gh pr ready`, since GitHub merges no draft. A skipped job that
+GitHub's answer names no workflow for cannot be placed, so the rule cannot tell whether its workflow
+ran anything: the gate refuses and the helper stops, each naming the checks, unless the check's
+details link shows it is another app's. `ALLOW_RED_MERGE=1`
+lifts it, as it lifts every rule about the checks. It is judged a workflow at a time, never a check
+at a time: of 675 merged pull requests read on 2026-12-19 (claude-config's last 300, the last 100 of
+ovation, overture and PostRoll, and all 36 of downbeat's and 39 of backstage's), 101 had a skipped
+job beside jobs of its workflow that ran (each of PostRoll's 100, and claude-config #5040), which a
+rule about one skipped check would have refused, and none had a workflow whose every job was
+skipped. Another 377, in 17 repositories of the other two accounts, were read the same day: 101
+more of the first kind, and one whose workflow skipped its only job while the pull request was a
+draft and ran it on the same head once it was marked ready. That one showed that a skipped run's
+start time cannot order it against a run that ran: in all 305 skipped checks read, GitHub stamped
+the start at or after the completion, later in 132 of them and by up to 2,250 seconds, and there the
+draft's skipped job was stamped 3 seconds after the start of the run that passed. So a skipped run
+never answers for a run of the same check that ran, whichever is stamped later (`mt_check_verdicts`):
+the run that ran is the verdict, pass or fail, and one still going is waited on. What the rule does
+not see:
+another app's skipped check passes as before, two workflows of one name are read as one, and a
+workflow that skips its suites and still runs one job reads as having run, so a workflow that skips
+its work on a condition has to skip every job on it. What it refuses that may be meant: a workflow
+whose only job is skipped on most pull requests (one that starts on a review and runs for a named
+reviewer or bot alone) reads as having tested nothing each time. A reader of the checks that only
+says or offers, and never merges, may still count such a head as green: to find them, search
+`payload` for where SKIPPED is counted with SUCCESS. GitHub's own rule on main
+(`tools/main-requires-ci.sh`) goes on counting a skipped `suite` as passing, so this is held on the Mac alone, by the gates a merge passes through here.
+
 Every outcome is named and none reads as clean by accident: finished with findings, finished clean,
 still running (with elapsed time), did not finish, failed, came back empty, answered in some other
 shape (`unparsed`), abandoned, could not run (no claude, no python3, no base), too large, and an
@@ -7038,7 +7082,7 @@ for row:
 
 | Hook | Word | What it lifts |
 |---|---|---|
-| `block-red-merge.sh` | `ALLOW_RED_MERGE=1` | The rules about the checks: one red or unfinished, none where some were due, a workflow run still to finish, a pull request it could not read. |
+| `block-red-merge.sh` | `ALLOW_RED_MERGE=1` | The check rules: one red or unfinished, none where some were due, a workflow that skipped every job, a run yet to finish, an unreadable pull request. |
 | `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
@@ -7566,6 +7610,15 @@ the background, does this, in order:
    merge of main and the base it holds now that names a file the branch changes, by the rule the
    merge helper reads (`lib/touched-suites.sh`), and every suite that runs a suite the branch
    changes, by its path or through a pattern of suite names that says more than `test-*.sh`.
+   Neither rule sees a suite that reads a whole folder without naming the file changed, so such
+   a suite says so on a line that begins with `OPENING_CHECK_WHEN_CHANGED=` and the folder, from
+   the root of the repository, one line for each folder, and it runs whenever the branch changes
+   or deletes a file under one of them (#5482). The 15 suites that check every mod under
+   `payload/mods` carry it, `tests/test-mods-shared-parts.sh` among them, which CI failed on a
+   head whose opening check had passed 69 of 69 suites; `tests/test-own-call-wait.sh` carries it
+   for `payload/hooks` and `payload/mods`. Together they were recorded at about 1,070 seconds on
+   this Mac, one after another, so a branch that changes a mod waits a few minutes longer at the
+   opening, and every other branch waits no longer.
    Measured on 2026-12-19, PR 5453's head (base 5dfd6ed5d before its merge of b166773) adds 9
    suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
    PR 5417's head adds the 2 drafts suites that run its changed suite through
@@ -12119,8 +12172,9 @@ main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when 
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
-(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944,
-long-lines-outside 0.826). The budget row's line is 0.900 and is not fitted. The budget row is
+(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944), and
+long-lines-outside 0.867, refit in #5428 when its limit became 1.25 of the cut timed beside it with
+no fixed seconds added, which had made a fast runner read a lower share of the same work. The budget row's line is 0.900 and is not fitted. The budget row is
 read against a yardstick (#4991): the scripts suite times the yardstick the cost cases use
 (`payload/hooks/lib/gate-yardstick.py`) by the wall clock, 4 samples before the judgement and 4
 after, and prints them with the seconds a sample takes on the personal MacBook. The row is the

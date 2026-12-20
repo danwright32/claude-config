@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -148,7 +149,15 @@ def hand_off(entry, argv, commands, render=False):
         os.execv(sys.executable, [sys.executable, copy] + argv)
     else:
         sys.stdout.flush()
-        sys.exit(subprocess.run([sys.executable, copy] + argv, input=data).returncode)
+        code = subprocess.run([sys.executable, copy] + argv, input=data).returncode
+        if code < 0:  # the copy was killed: end by the same signal, so the caller sees the kill
+            try:
+                signal.signal(-code, signal.SIG_DFL)
+            except (OSError, ValueError):
+                pass
+            os.kill(os.getpid(), -code)
+            code = 128 - code
+        sys.exit(code)
 
 
 def own_copy(entry, receipt_id):

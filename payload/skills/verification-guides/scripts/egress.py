@@ -259,6 +259,12 @@ HTTP(S)_PROXY is ignored by Node's fetch (node 22 reached 1.1.1.1 directly with 
 port) and by any raw socket; a sandbox profile cannot name a host other than `*` or `localhost`,
 so it cannot enforce an allow list itself; and packet capture needs root (/dev/bpf* is root only).
 
+A second method is in this file and nothing selects it (claude-config#3576 phase 2, #5393):
+RefusingMonitor, which measures nothing and has the sandbox refuse every connection off this
+machine, proved by a canary at each end of the run. Everything above is the method that
+measures, and none of it is changed by the second. Which method a run uses is chosen by nothing
+here: no setting names RefusingMonitor (claude-config#3576, phase 3).
+
 Env, for tests: VERIFICATION_EGRESS_SANDBOX (default /usr/bin/sandbox-exec) and
 VERIFICATION_EGRESS_LOG (default /usr/bin/log), the two tools a monitor cannot start without, and
 VERIFICATION_EGRESS_CODESIGN (default /usr/bin/codesign), which signs the beat program. And
@@ -283,6 +289,7 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -606,6 +613,23 @@ def canary_profile_text(tag, ledger=None):
 def refusing_profile_text(path_regex, tag, ledger=None):
     """Serve's profile, the refusal for the processes `path_regex` names, then this machine again."""
     return profile_text(tag, ledger) + refusal_rule(path_regex, tag) + THIS_MACHINE
+
+
+def refuse_all_profile_text(tag, ledger=None):
+    """The one profile of the method that refuses (RefusingMonitor): every connection to an address
+    that is not this machine's is refused, whatever the program, the protocol and the port, and
+    the refusal is logged under `tag` + REFUSED. A later rule wins, so the line for this machine
+    goes last. Nothing asks for a report, and a socket that is no internet socket, a local one
+    included, is left alone. With the rules about files every profile carries (closed_text).
+
+    Measured on macOS 27.2 for a Homebrew python, Apple's python and an ad hoc signed
+    copy of bash: UDP connects, TCP connects and unconnected sends over IPv4 and IPv6 each failed
+    at once with a permission error, and loopback over both, a local socket and a lookup of
+    `localhost` worked. What a compiled profile does cannot be read off its text (refusal_rule),
+    so every run proves this one with a canary under the very file serve runs under."""
+    return (command_profile_text(ledger)
+            + '(deny network-outbound (remote ip "*:*") (with message "%s%s"))\n' % (tag, REFUSED)
+            + THIS_MACHINE)
 
 
 # One round of canaries is three processes, each under a profile of its own shape and tag:
@@ -1318,10 +1342,15 @@ def kernel_predicate():
     return 'process == "kernel" AND (%s)' % " OR ".join('eventMessage BEGINSWITH "%s"' % said for said in KERNEL_SAYS)
 
 
+def sandbox_predicate(tag):
+    """What a stream asks `log` for to be shown this run's sandbox lines, reports and refusals."""
+    return 'sender == "Sandbox" AND eventMessage CONTAINS "%s"' % tag
+
+
 def stream_predicate(tag):
     """What the monitor's one stream asks `log` for: this run's sandbox reports, and the kernel's
     connection lines of every process, since a line cannot be asked for by the run it belongs to."""
-    return '(sender == "Sandbox" AND eventMessage CONTAINS "%s") OR (%s)' % (tag, kernel_predicate())
+    return '(%s) OR (%s)' % (sandbox_predicate(tag), kernel_predicate())
 
 
 def kernel_line(message):
@@ -1453,6 +1482,25 @@ def own_address(ip):
         return False
 
 
+def process_started(pid):
+    """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
+    process has that pid. A pid with its start time names one process for good: the system hands
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read."""
+    if sys.platform != "darwin":
+        raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS")
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
+    info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
+    size = ctypes.c_size_t(len(info))
+    if libc.sysctl(mib, 4, info, ctypes.byref(size), None, 0) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
+    if size.value == 0:
+        return None
+    sec, usec = struct.unpack_from("qi", info.raw, 0)  # kp_proc.p_starttime, a struct timeval, is first
+    return "%d.%06d" % (sec, usec)
+
+
 class ProcessTable:
     """This Mac's process table, read through libproc, which answers for every user's processes
     without root, and whether a process is under a sandbox."""
@@ -1491,6 +1539,10 @@ class ProcessTable:
             return None
         return short.parent, short.group, short.name.decode(errors="replace")
 
+    def started(self, pid):
+        """When the process `pid` started (process_started), or None when no process has it."""
+        return process_started(pid)
+
     def unboxed(self, pid):
         """True only for a process that is alive and under no sandbox. Measured: 0 for a process under
         none, 1 for one under any of the monitor's profiles, a child left behind in a session of
@@ -1508,7 +1560,15 @@ class Processes:
     def __init__(self, table, clock=time.time):
         self.table, self.clock = table, clock
         self.lock = threading.Lock()
+        # Held for one whole look at the table, from listing it to recording what the list showed.
+        # A stop looks from its own thread (Kernel.look), and of two looks that crossed the older
+        # list would be recorded last and mark what started in between as gone.
+        self.looking = threading.Lock()
         self.recs = {}  # pid -> the records of the processes seen under it, newest last
+        # The pids whose records each say when their process started (look, with `pin`). One
+        # process can be recorded twice, and a number comes round to another process: the start
+        # time says which record is of which.
+        self.pinned = set()
         self.live = set()
         self.count = 0
         self.failure = None
@@ -1521,15 +1581,21 @@ class Processes:
 
     def poll(self, first=False):
         try:
-            now = self.table.pids()
-            with self.lock:
-                at = self.clock()
-                for pid in self.live - now:
-                    self._gone(pid, at)
-                for pid in now - self.live:
-                    self._note(pid, at, first)
+            with self.looking:
+                now = self.table.pids()
+                with self.lock:
+                    at = self.clock()
+                    for pid in self.live - now:
+                        self._gone(pid, at)
+                    for pid in now - self.live:
+                        self._note(pid, at, first)
         except Exception as e:
             self._failed(e)
+
+    def living(self):
+        """The record of every process that was there at the last look."""
+        with self.lock:
+            return [self.recs[pid][-1] for pid in sorted(self.live) if self.recs.get(pid)]
 
     def _gone(self, pid, at):
         self.live.discard(pid)
@@ -1544,23 +1610,40 @@ class Processes:
         if self.count >= PROCESSES_KEPT:
             raise OSError("more than %d processes started during the run" % PROCESSES_KEPT)
         rec = {"pid": pid, "parent": info[0], "group": info[1], "name": info[2], "seen": at, "gone": None, "pre": pre}
+        if pid in self.pinned:
+            rec["started"] = self.table.started(pid)
         self.recs.setdefault(pid, []).append(rec)
         self.live.add(pid)
         self.count += 1
         return rec
 
-    def look(self, pid):
+    def look(self, pid, pin=False):
         """Look at one pid now, between two looks at the whole table: a process not seen yet is
-        recorded, and one that has gone is marked gone."""
+        recorded, and one that has gone is marked gone. With `pin`, the record of the process
+        there now and every later record under this pid says when its process started, and that
+        time for the process there now is returned: None when no process is there."""
         try:
             with self.lock:
+                if pin:
+                    self.pinned.add(pid)
                 alive = self.table.info(pid) is not None
                 if alive and pid not in self.live:
                     self._note(pid, self.clock())
                 elif not alive and pid in self.live:
                     self._gone(pid, self.clock())
+                if pin and pid in self.live:
+                    rec = self.recs[pid][-1]
+                    if "started" not in rec:
+                        rec["started"] = self.table.started(pid)
+                    return rec["started"]
         except Exception as e:
             self._failed(e)
+        return None
+
+    def of(self, pid, started):
+        """Every record under `pid` of the process that started at `started`."""
+        with self.lock:
+            return [rec for rec in self.recs.get(pid, ()) if rec.get("started") == started]
 
     def at(self, pid, when):
         """The record of the process that held `pid` at `when`, or None when no process seen under
@@ -1644,6 +1727,9 @@ class Kernel:
         self.setup_pid, self.setup_over = None, None
         self.lock = threading.Lock()  # the ledger is read, and `said` written, by the reader and by the monitor
         self.harness = set()  # the pids of drive calls' harnesses, read from the ledger (see _roots)
+        # What says which process a number named, for a tie something is ended by (_kind, `sure`):
+        # when each harness wrote its pid, and when serve started, read when the reader was told of it.
+        self.harness_at, self.serve_began = {}, None
         # The pids of the monitor's own short programs, each with when it said so: a canary, and a
         # drive call's test connection. Such a program is often gone before the process table is
         # looked at, so its line is known by the pid it wrote down and by when.
@@ -1673,6 +1759,10 @@ class Kernel:
                 self.table = ProcessTable()
             except OSError as e:
                 raise Unavailable("the process table could not be read: %s" % e)
+        # Before the log's settings are judged: what the run starts is watched for in the process
+        # table on a Mac whose log cannot stand in too (still_running, claude-config#5444).
+        self.procs = Processes(self.table, self.clock)
+        self.procs.poll(first=True)
         self.before = self.settings()
         why = settings_gap(self.before)
         if why:
@@ -1680,8 +1770,6 @@ class Kernel:
         # A route for IPv6 off this network stops the log standing in and nothing else: the
         # reader still reads, since what the log shows of the run is judged on every Mac.
         self.round()
-        self.procs = Processes(self.table, self.clock)
-        self.procs.poll(first=True)
         if self.procs.failure:
             raise Unavailable(self.procs.failure)
         if not self.table.unboxed(LAUNCHD):
@@ -1691,10 +1779,15 @@ class Kernel:
 
     def start(self):
         """Begin, then make connections of this reader's own until the stream shows one. Never
-        raises and never fails the monitor: what went wrong is why the log stands in for nothing."""
+        raises and never fails the monitor: what went wrong is why the log stands in for nothing.
+        The process table is looked at from here on wherever it could be read at all, whatever
+        else went wrong."""
         try:
-            self.begin()
-            self.procs.start()
+            try:
+                self.begin()
+            finally:
+                if self.procs is not None and not self.procs.failure:
+                    self.procs.start()
             self._attach()
         except Unavailable as e:
             self._fail(str(e))
@@ -1761,7 +1854,7 @@ class Kernel:
     def serve(self, pid):
         self.serve_pid = pid
         if self.procs is not None:
-            self.procs.look(pid)
+            self.serve_began = self.procs.look(pid, pin=True)
 
     def setup(self, pid):
         """Setup's own process. The supervisor starts it as it starts a canary, so until it is told
@@ -1773,6 +1866,43 @@ class Kernel:
     def setup_end(self):
         """Setup is over, now: a line one of its processes writes after this is judged as the app's."""
         self.setup_over = self.clock()
+
+    def look(self):
+        """Look at the whole process table now, between two of the looks taken every
+        PROCESS_POLL_S. A process is tied to the run by the parent it had when it was first seen,
+        so this is asked for right before something of the run is ended: what that started since
+        the last look is recorded while its parent is still there. Never raises."""
+        if self.procs is not None:
+            self.procs.poll()
+
+    def still_running(self):
+        """The processes the run started that are there now (claude-config#5444), each as its record
+        and whose it is, `run` or `setup`: serve, setup's command, whatever either or a drive call
+        started, at any depth and in any process group or session. A stop ends these once the
+        run's process groups are dealt with. Raises Unavailable where the process table was not
+        read for the whole run: a list made from a table with a gap in it would read as complete.
+
+        Whose a process is comes from the rule a line of the log is tied by (_kind), so the same
+        processes are left out: one first seen once its parent had gone, which has launchd for its
+        parent by then (a helper whose starter exits within PROCESS_POLL_S of starting it), one
+        launchd started for the run, and one whose line of parents cannot be followed. None of
+        those is known to be the run's, so none is listed, and none is ended by anything that
+        goes by this. And here the rule is asked to be `sure`: a process is ended by this list,
+        so a number that named serve or a drive call's harness ties nothing once another process
+        has it."""
+        if self.procs is None:
+            raise Unavailable(self.failure or "the process table was not being read in this run")
+        self.procs.poll()
+        if self.procs.failure:
+            raise Unavailable(self.procs.failure)
+        self._roots()
+        found = []
+        for rec in self.procs.living():
+            if not rec["pre"]:
+                whose = self._kind(rec, 0, sure=True)[0]
+                if whose in ("run", "setup"):
+                    found.append((rec, whose))
+        return found
 
     def own(self, pid, at=None):
         """A program of the monitor's own said its pid at `at` (now, unless given)."""
@@ -1927,6 +2057,7 @@ class Kernel:
                 if not m:
                     continue
                 self.harness.add(int(m.group(2)))
+                self.harness_at.setdefault(int(m.group(2)), []).append(at)
                 if m.group(3):
                     if isinstance(ev.get("pid"), int):
                         self.said.setdefault(ev["pid"], []).append(at)
@@ -1955,11 +2086,51 @@ class Kernel:
         a new process, so one first seen later is another process with the same number."""
         return self.setup_over is None or rec["seen"] <= self.setup_over
 
-    def _kind(self, rec, hops):
+    def _is_serve(self, rec, sure):
+        """Whether a record is serve's own. By its number, which is serve's for as long as the
+        supervisor has not collected serve; `sure` takes only a record of the process that
+        started when serve did, since once serve is collected the number can be another
+        process's. Serve is not known by the one record it had when the reader was told of it:
+        a look at the whole table that crossed that moment marks serve gone, and the next look
+        records it again."""
+        if rec["pre"] or rec["pid"] != self.serve_pid:
+            return False
+        return not sure or (self.serve_began is not None and rec.get("started") == self.serve_began)
+
+    def _in_serves_group(self, rec, sure):
+        """Whether a record's process group is serve's. `sure` takes it only for a process first
+        seen while a record of serve itself was still there: a group seen later under the same
+        number can be one another process leads."""
+        if self.serve_pid is None or rec["group"] != self.serve_pid:
+            return False
+        if not sure:
+            return True
+        serves = self.procs.of(self.serve_pid, self.serve_began) if self.serve_began is not None else []
+        return bool(serves) and (any(leader["gone"] is None for leader in serves)
+                                 or rec["seen"] <= max(leader["gone"] for leader in serves) + TIE_EARLY_S)
+
+    def _is_harness(self, rec, sure):
+        """Whether a record is a drive call's harness. By its number, which the harness wrote into
+        the ledger; `sure` takes it only where one of those writes was made while this record's
+        process was there, since a harness ends with its call and its number comes round again."""
+        if rec["pre"] or rec["pid"] not in self.harness:
+            return False
+        if not sure:
+            return True
+        with self.lock:
+            wrote = list(self.harness_at.get(rec["pid"], ()))
+        return any(rec["seen"] - TIE_LATE_S <= t and (rec["gone"] is None or t <= rec["gone"] + TIE_LATE_S)
+                   for t in wrote)
+
+    def _kind(self, rec, hops, sure=False):
+        """Whose the process of a record is, and why not where it cannot be told. A line of the
+        log is judged by this as it stands. With `sure`, a number that named serve or a harness
+        is taken only for the process it named then (still_running): a line wrongly tied to the
+        run makes the run read worse, and a process wrongly tied to it would be ended."""
         if rec is None:
             return None, "its process was gone before it was ever seen"
         pid = rec["pid"]
-        if not rec["pre"] and pid == self.serve_pid:
+        if self._is_serve(rec, sure):
             return "run", None
         if not rec["pre"] and pid == self.setup_pid and self._in_setups_time(rec):
             return "setup", None
@@ -1967,7 +2138,7 @@ class Kernel:
             return "own", None
         if rec["pre"]:
             return "other", None
-        if self.serve_pid is not None and rec["group"] == self.serve_pid:
+        if self._in_serves_group(rec, sure):
             return "run", None
         if self.setup_pid is not None and rec["group"] == self.setup_pid and self._in_setups_time(rec):
             return "setup", None
@@ -1980,7 +2151,7 @@ class Kernel:
         parent = self.procs.at(rec["parent"], rec["seen"])
         if parent is None:
             return None, "its parent was gone before it was ever seen"
-        if parent["pid"] in self.harness and not parent["pre"]:
+        if self._is_harness(parent, sure):
             return "run", None
         if parent["pid"] == self.me:
             return "own", None  # the monitor's canaries and its other children: serve was known above
@@ -1998,7 +2169,7 @@ class Kernel:
                 return None, ("a process in its line of parents started during the run with launchd as its parent,"
                               " as one serve had launchd start would have")
             return None, "its line of parents could not be followed to a process that was there before the run"
-        return self._kind(parent, hops + 1)
+        return self._kind(parent, hops + 1, sure)
 
     @staticmethod
     def _by_launchd(rec):
@@ -2438,6 +2609,23 @@ class Monitor:
         except OSError:
             pass
 
+    def _open_stream(self, predicate):
+        """Start the report stream on `predicate`, and the reader of it, and return the stream's
+        process. Raises Unavailable when it could not be started."""
+        if not os.access(self.log, os.X_OK):  # the watcher would say so too, but only once it had started
+            raise Unavailable("the report stream %s could not start: it is not a program on this machine" % self.log)
+        try:
+            # Under STREAM_WATCHER, whose input is a pipe this process alone holds the write end of.
+            self.proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", STREAM_WATCHER, str(STREAM_STOP_S),
+                                          self.log, "stream", "--style", "ndjson", "--predicate", predicate],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as e:
+            raise Unavailable("the report stream %s could not start: %s" % (self.log, e))
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+        return self.proc
+
     def _start(self):
         if sys.platform != "darwin":
             raise Unavailable("this machine runs %s, and the egress monitor is macOS's sandbox-exec, so nothing"
@@ -2461,20 +2649,7 @@ class Monitor:
             # what it reports is what serve's does, and only the tag says whose a report is.
             self._write_profile(self.setup_profile, profile_text(self.setup_tag, self.ledger_dir))
             self.setup_allowed_ips, self.setup_unresolved = resolve(self.setup_allow)
-        predicate = stream_predicate(self.tag)
-        if not os.access(self.log, os.X_OK):  # the watcher would say so too, but only once it had started
-            raise Unavailable("the report stream %s could not start: it is not a program on this machine" % self.log)
-        try:
-            # Under STREAM_WATCHER, whose input is a pipe this process alone holds the write end of.
-            proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", STREAM_WATCHER, str(STREAM_STOP_S),
-                                     self.log, "stream", "--style", "ndjson", "--predicate", predicate],
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, start_new_session=True)
-        except OSError as e:
-            raise Unavailable("the report stream %s could not start: %s" % (self.log, e))
-        self.proc = proc
-        self.thread = threading.Thread(target=self._read, daemon=True)
-        self.thread.start()
+        proc = self._open_stream(stream_predicate(self.tag))
         if not self._attached():
             raise Unavailable("the report stream showed no report at all within %ss, not even of the attach canary"
                               " the monitor fires first, so it cannot be shown to see this run's connections%s"
@@ -2975,6 +3150,16 @@ class Monitor:
         """Serve's own process, which leads its process group: the reader of the kernel's connection
         log ties a line to the run by it."""
         self.kernel.serve(pid)
+
+    def look(self):
+        """Look at the whole process table now, right before something of the run is ended
+        (Kernel.look). Never raises."""
+        self.kernel.look()
+
+    def still_running(self):
+        """The processes the run started that are there now, for the stop to end (Kernel.still_running).
+        Raises Unavailable where the process table was not read for the whole run."""
+        return self.kernel.still_running()
 
     def setup_started(self, pid):
         """Setup's own process, which leads its process group, and the moment it was started: the
@@ -3487,17 +3672,7 @@ class Monitor:
         more to check it against, and an entry that is not is never clean."""
         with self.cond:
             refusals = list(self.refusals)
-        out = {}
-        for r in refusals:
-            mismatch = bool(r.get("mismatch"))
-            e = out.setdefault((r["process"], r["port"], mismatch), {
-                "process": r["process"], "port": r["port"], "reports": 0, "pids": [],
-                "by_the_rule": not mismatch and r["process"] == HELPER_BROWSER and r["port"] == REFUSED_PORT,
-                "mismatch": mismatch})
-            e["reports"] += r["count"]
-            if r["pid"] not in e["pids"]:
-                e["pids"].append(r["pid"])
-        return sorted(out.values(), key=lambda e: (e["process"], e["port"], e["mismatch"]))
+        return refused_entries(refusals, lambda r: r["process"] == HELPER_BROWSER and r["port"] == REFUSED_PORT)
 
     def canaries(self):
         """What the canaries asked this Mac to report and what came back, counted by connection: the
@@ -3865,3 +4040,404 @@ LEFT_BY_SETUP = ", by a process setup left running"
 
 def plural(n):
     return "%d report%s" % (n, "" if n == 1 else "s")
+
+
+def refused_entries(refusals, by_the_rule):
+    """The `refused` record of a receipt from the refusals a reader kept: one entry per process
+    name, port and `mismatch`, with its lines counted and its pids. `by_the_rule(refusal)` says
+    whether a refusal under the refusal's own message is one the method's rule produces."""
+    out = {}
+    for r in refusals:
+        mismatch = bool(r.get("mismatch"))
+        e = out.setdefault((r["process"], r["port"], mismatch), {
+            "process": r["process"], "port": r["port"], "reports": 0, "pids": [],
+            "by_the_rule": not mismatch and by_the_rule(r), "mismatch": mismatch})
+        e["reports"] += r["count"]
+        if r["pid"] not in e["pids"]:
+            e["pids"].append(r["pid"])
+    return sorted(out.values(), key=lambda e: (e["process"], e["port"], e["mismatch"]))
+
+
+# -- the second method: refuse, and measure nothing (claude-config#3576 phase 2, #5393) ------------
+#
+# No setting selects this method (claude-config#3576, phase 3), and NothingSelectsIt in
+# test_egress_refusing.py fails when another script names it. Under it a connection off this
+# machine is refused rather than measured, so it never reaches the outside to be named not-clean.
+#
+# Why a second method. macOS does not write the first 8 sandbox reports a minute from programs
+# Apple did not sign (claude-config#5393), a refusal's line included, so on such a Mac a run that
+# measures reads `unmeasured` nearly every time. Enforcement held in every measurement where the
+# log did not. So this method rests on the sandbox's refusal and on nothing the log shows.
+REFUSE = "refuse"  # the method's name in a receipt's egress field
+REFUSING_MONITOR = "sandbox-exec refusing every connection off this machine, proved by a canary at each end of the run"
+# What the canary tries, as bash names a connection: UDP and TCP, to one IPv4 and one IPv6 address
+# kept for documentation, which no host answers, and then a UDP connect to this machine, which
+# sends no packet. UDP goes first: where the profile refuses nothing a UDP connect succeeds at
+# once and ends the canary, and a TCP connect to an address nobody answers would wait.
+REFUSE_CANARY_PORT = 9
+REFUSE_CANARY_OUTSIDE = tuple("%s/%s/%d" % (protocol, address, REFUSE_CANARY_PORT)
+                              for protocol in ("udp", "tcp") for address in ("192.0.2.1", "2001:db8::1"))
+REFUSE_CANARY_HERE = "udp/127.0.0.1/%d" % REFUSE_CANARY_PORT
+# It says which process it is, then of each connect whether it succeeded, after whatever bash said
+# of the failure, and stops at the first that succeeded.
+REFUSE_CANARY = ('echo $$; for t in "$@"; do { :; } 3<>"/dev/$t" && { echo "== $t 0" >&2; exit 0; }; '
+                 'echo "== $t 1" >&2; done')
+# Bash exits 1 for every connect that failed, so only these words tell the sandbox's refusal from
+# no route or a closed port (measured on macOS 26.6.2 and 27.2).
+REFUSAL_WORDS = "connect: Operation not permitted"
+REFUSE_CANARY_ENV = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}  # the words above are read, so they are never translated
+REFUSE_CANARY_SAID = re.compile(r"^== (\S+) ([01])\Z")
+
+
+def names_this_machine(host):
+    """Whether a listed host is this machine, by its name or as a loopback address. No lookup is made."""
+    if host in v.EGRESS_LOCAL_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def refuse_canary_reading(returncode, stdout, stderr):
+    """What one run of the canary came to: {"pid": the process it said it was, "connects": what
+    each connect it tried came to, up to the first that proves nothing, "why": why the run does
+    not prove the block, in words, or None when it does}. It proves the block only when every
+    connect off this machine failed with the sandbox's own words and the one to this machine
+    succeeded."""
+    out = (stdout or "").split()
+    pid = int(out[0]) if out and out[0].isdigit() else None
+    if returncode != 0:
+        return {"pid": pid, "connects": [],
+                "why": "it ended badly (%s) and said: %s" % (exit_words(returncode),
+                                                           " ".join((stderr or stdout or "").split())[-300:] or "nothing")}
+    told, lines = {}, []
+    for line in (stderr or "").splitlines():
+        m = REFUSE_CANARY_SAID.match(line)
+        if m:
+            told.setdefault(m.group(1), (m.group(2) == "0", " ".join(" ".join(lines).split())[-200:]))
+            lines = []
+        else:
+            lines.append(line)
+    connects, why = [], None
+    for target in REFUSE_CANARY_OUTSIDE + (REFUSE_CANARY_HERE,):
+        here = target == REFUSE_CANARY_HERE
+        if target not in told:
+            connects.append({"to": target, "outcome": "unsaid", "said": None})
+            why = "it said nothing of its connect to %s" % target
+            break
+        succeeded, words = told[target]
+        if here:
+            outcome = "reached" if succeeded else "failed"
+            if not succeeded:
+                why = ("its connect to this machine (%s) failed, saying: %s. So the profile refuses more than what"
+                       " leaves this Mac" % (target, words or "nothing"))
+        elif succeeded:
+            outcome = "let-through"
+            why = ("its connect off this machine to %s was let through, so the profile does not refuse every"
+                   " connection that leaves this Mac" % target)
+        elif REFUSAL_WORDS in words:
+            outcome = "refused"
+        else:
+            outcome = "failed"
+            why = ("its connect off this machine to %s failed for another reason than the sandbox's refusal, saying:"
+                   " %s. So nothing shows the sandbox is what stopped it" % (target, words or "nothing"))
+        connects.append({"to": target, "outcome": outcome, "said": words or None})
+        if why:
+            break
+    if why is None and pid is None:
+        why = "it did not say which process it was, so it did not run as it is written to"
+    return {"pid": pid, "connects": connects, "why": why}
+
+
+class RefusingMonitor(Monitor):
+    """The method that refuses: serve, setup and every drive call run under ONE profile
+    (refuse_all_profile_text), which refuses every connection to an address that is not this
+    machine's. Loopback and local sockets work as under no sandbox. A drop in for Monitor: the
+    supervisor would start, tell and finish it the same way, and `profile`, `drive_profile` and
+    `setup_profile` are the one file.
+
+    The verdict is `clean` or `unmeasured`, never `not-clean`:
+      * `clean` means the block was proved on before anything of the project was run and again at
+        the end of the run, so nothing run under it could connect to any host but this Mac. The
+        proof is a canary, the run's ad hoc signed copy of bash (the beat program of the method
+        that measures), under the very profile file: each connect of REFUSE_CANARY_OUTSIDE must
+        fail with the sandbox's own words, which the canary sees itself, and the connect to this
+        machine must succeed. A sandbox is inherited and cannot be taken off, so what was started
+        under the file between the two proofs ran under what they proved.
+      * `unmeasured`, with the reason: the profile could not be written or applied, the canary
+        could not be made or run, a connect off this machine was let through or failed for
+        another reason, the connect to this machine failed, a setup did not run to its end, or
+        the log showed a connection let through under this run's profile.
+    A host cannot be let through: a profile can name this machine or every host and no single one.
+    So a list that names any host but this machine keeps the monitor from starting.
+
+    What the log carries decides nothing. The stream is read by Monitor's reader, and each line of
+    a refused connection is kept as it is under the method that measures (`refused`, apart from
+    the canary's own). It is a list of what was tried, for the project to find the host an app
+    needs, and it is never whole: the log withholds a refusal's line like any report. So a missing
+    line is the list not measured, never nothing having been refused. The canary's own refused
+    connects must each leave a line; where one did not arrive the list says so (`refusals`).
+
+    Not started here: the heartbeat, the attach canary, the rounds of measuring canaries, the
+    reader of the kernel's connection log, and the one refusal for the helper browser, which the
+    general refusal covers. Not covered: a name lookup, which goes through a system service over a
+    local socket, and work handed to a program that was not started under the profile."""
+
+    # Made as a Monitor is, by Monitor's own __init__, so what is handed the receipt folder is the
+    # one function the scan of test_receipt_folder.py already follows.
+    proofs = ()  # each run of the canary, as it is written into the record
+    settle_s = SETTLE_S  # how long a line of the canary's still outstanding at the end is waited for
+
+    def _start(self):
+        # One profile for all three, said before anything can fail: nothing reads them of a
+        # monitor that did not start.
+        self.drive_profile = self.setup_profile = self.profile
+        if sys.platform != "darwin":
+            raise Unavailable("this machine runs %s, and the block is macOS's sandbox-exec, so nothing here can refuse"
+                              " what the served app connects to" % sys.platform)
+        if not os.access(self.sandbox, os.X_OK):
+            raise Unavailable("%s is not on this machine, so the served app cannot run under the refusing sandbox"
+                              % self.sandbox)
+        listed = []
+        for host in self.allow + (self.setup_allow or []):
+            if not names_this_machine(host) and host not in listed:
+                listed.append(host)
+        if listed:
+            raise Unavailable("the method that refuses lets no listed host through, since a sandbox profile can name"
+                              " this machine or every host and no single one, and egress.allow or egress.setup_allow"
+                              " lists %s" % ", ".join(listed))
+        try:
+            os.makedirs(self.ledger_dir, mode=0o700, exist_ok=True)
+        except OSError as e:
+            raise Unavailable("the folder of this Mac's ledger of test connections, %s, could not be made, so no"
+                              " profile can keep what the served app runs from writing there: %s" % (self.ledger_dir, e))
+        self._prune_ledgers()
+        self._write_profile(self.profile, refuse_all_profile_text(self.tag, self.ledger_dir))
+        self._make_beat_program()
+        # The record's first line is written before the stream's reader is started. The reader
+        # writes a line for each refusal, and of two opens that each make the record at the same
+        # moment macOS fails one, saying the file is not there (measured on macOS 27.2).
+        self._event({"event": "starting", "at": v.utc_now(), "method": REFUSE})
+        # Before the first canary, so the lines of its refused connects can be read. Nothing waits
+        # for the stream to attach: a line it misses is the list not measured, as any other is.
+        self._open_stream(sandbox_predicate(self.tag))
+        self._prove("start")
+        self._say_drive_wrap()
+        self.started_at = v.utc_now()
+        self._event({"event": "started", "at": self.started_at, "method": REFUSE})
+
+    def _prove(self, when):
+        """Run the canary under the run's own profile file and write what it came to into the
+        record. Raises Unavailable, with the reason, when it did not prove the block."""
+        rec = {"event": "refuse-canary", "when": when, "at": v.utc_now(), "pid": None, "connects": [], "why": None}
+        try:
+            r = subprocess.run([self.sandbox, "-f", self.profile, self.beat_program, "-c", REFUSE_CANARY, "canary"]
+                               + list(REFUSE_CANARY_OUTSIDE) + [REFUSE_CANARY_HERE], capture_output=True, text=True,
+                               timeout=CANARY_RUN_MAX_S, errors="replace", env=dict(REFUSE_CANARY_ENV))
+        except OSError as e:
+            rec["why"] = "the canary could not run under %s: %s" % (self.sandbox, e)
+        except subprocess.TimeoutExpired:
+            rec["why"] = ("the canary could not run under %s to its end: it was stopped after %ss"
+                          % (self.sandbox, CANARY_RUN_MAX_S))
+        else:
+            got = refuse_canary_reading(r.returncode, r.stdout, r.stderr)
+            rec.update(pid=got["pid"], connects=got["connects"],
+                       why=got["why"] and "the canary did not prove the block: " + got["why"])
+        rec["proved"] = rec["why"] is None
+        with self.cond:
+            self.proofs = self.proofs + (rec,)
+        self._event(rec)
+        if rec["why"]:
+            raise Unavailable(rec["why"])
+
+    # -- what the supervisor tells a monitor -------------------------------------------------------
+
+    def beat_now(self):
+        """Nothing: this method makes no test connection, since no verdict of it rests on a report."""
+
+    def serve_started(self, pid):
+        """Nothing: no reader here ties a line to serve's process."""
+
+    def setup_started(self, pid):
+        """Setup's own process and the moment it was started, for the record."""
+        self.setup = {"pid": pid, "started_at": v.utc_now(), "ended": None, "ended_at": None, "failure": None,
+                      "open": None, "open_failure": None}
+
+    def setup_ended(self, failure=None):
+        """Setup is over. `failure` is why it did not run to its end, in words, or None. It ran
+        under the one profile, so no moment is compared with any report. Never raises."""
+        if self.setup is None:
+            return
+        self.setup.update(ended=self.clock(), ended_at=v.utc_now(), failure=failure)
+        try:
+            self._event({"event": "setup-ended", "at": self.setup["ended_at"], "pid": self.setup["pid"],
+                         "started_at": self.setup["started_at"], "failure": failure})
+        except Exception as e:
+            said = "its end could not be written to egress.jsonl: %s: %s" % (type(e).__name__, e)
+            self.setup["failure"] = said if failure is None else "%s; %s" % (failure, said)
+
+    def setup_field(self):
+        """What the receipt records of setup: whether it ran to its end. No host judges it and no
+        listing of open connections is taken, since it could reach nothing but this Mac."""
+        whole = super().setup_field()
+        return {key: whole[key] for key in ("state", "why", "pid", "started_at", "ended_at")}
+
+    # -- finishing ---------------------------------------------------------------------------------
+
+    def finish(self):
+        """Prove the block again, stop the stream and return the receipt's egress field. Never
+        raises, and always stops the stream and removes the canary's program."""
+        try:
+            if self.failure:
+                return self.field("unmeasured", self.failure)
+            if self.started_at is None:
+                return self.field("unmeasured", "the run stopped before the block had been proved to be on")
+            try:
+                self._prove("end")
+            except Unavailable as e:
+                return self.field("unmeasured", "the block was proved on before anything of the project was run, and"
+                                  " could not be proved to be on still at the end of the run: %s" % e)
+            self._settle_refusals()
+            self.stop_stream()
+            return self.judge()
+        except Exception as e:
+            return self.field("unmeasured", "the egress monitor failed while finishing: %s: %s" % (type(e).__name__, e))
+        finally:
+            self.stop_stream()
+            self._end_beat_program()
+
+    def _settle_refusals(self):
+        """Wait for the lines the canary's own refused connects must leave in the log, and no longer
+        than settle_s: a line that is merely late must not read as withheld. The reader wakes
+        nobody for a refusal, so the count is looked at again every LEDGER_POLL_S."""
+        deadline = time.monotonic() + self.settle_s
+        with self.cond:
+            while not self.stream_ended:
+                fired, seen, _ = self._canary_split()
+                left = deadline - time.monotonic()
+                if seen >= fired or left <= 0:
+                    return
+                self.cond.wait(timeout=min(left, LEDGER_POLL_S))
+
+    # -- the list of what was refused ----------------------------------------------------------------
+
+    def _canary_split(self):
+        """The refusals read, with the canary's own taken out: how many lines its refused connects
+        must have left, how many of those arrived, and every other refusal. A line is the
+        canary's by its program's name, its port and a pid a canary said, and for no more lines
+        than that canary had connects refused: a pid is used again, so anything past that is
+        some other program's attempt and stays in the list."""
+        with self.cond:
+            refusals = [dict(r) for r in self.refusals]
+            due = {}
+            for p in self.proofs:
+                if p["pid"] is not None:
+                    due[p["pid"]] = due.get(p["pid"], 0) + sum(1 for c in p["connects"] if c["outcome"] == "refused")
+        fired, name, others = sum(due.values()), os.path.basename(self.beat_program), []
+        for r in refusals:
+            mine = 0
+            if not r.get("mismatch") and r["process"] == name and r["port"] == REFUSE_CANARY_PORT:
+                mine = min(r["count"], due.get(r["pid"], 0))
+                if mine:
+                    due[r["pid"]] -= mine
+            if r["count"] > mine:
+                others.append(dict(r, count=r["count"] - mine))
+        return fired, fired - sum(due.values()), others
+
+    def refused(self):
+        """What this Mac's log carried of the connections the sandbox refused what ran under the
+        profile, the canary's own left out: Monitor's record, in which every refusal under the
+        refusal's message is by the rule. Never a whole list (refusal_log)."""
+        return refused_entries(self._canary_split()[2], lambda r: True)
+
+    def refusal_log(self):
+        """How far the list of refusals can be relied on: {"state", "why", "canary_lines"}. It is
+        `unmeasured` where a line the canary's own refused connects must have left never arrived,
+        the stream ended before the run did, or the reader stopped on an error: lines were lost,
+        so an attempt may be missing. Otherwise it is `as-logged`: what the log carried and no
+        more, since a line withheld between the two canaries would not show. Neither state says
+        that nothing was tried."""
+        fired, seen, _ = self._canary_split()
+        short = []
+        lost = self.unread()
+        if lost:
+            short.append(lost)
+        if self.stream_exit and self.stream_exit["early"]:
+            short.append("the stream of this Mac's log ended by itself (%s) before the run did"
+                         % exit_words(self.stream_exit["exit"]))
+        if not fired:
+            short.append("no canary was refused a connect, so nothing shows that this Mac's log carries a refusal")
+        elif seen < fired:
+            short.append("%d of the %d lines that the canary's own refused connects must have left in this Mac's log"
+                         " never arrived" % (fired - seen, fired))
+        why = "; and ".join(short) or ("every one of the %d lines that the canary's own refused connects must have left"
+                                       " in this Mac's log arrived" % fired)
+        return {"state": "unmeasured" if short else "as-logged", "why": why, "canary_lines": {"fired": fired, "seen": seen}}
+
+    def _refusals_said(self):
+        """The list of refusals and how far it can be relied on, in the words of a reason."""
+        entries, log = self.refused(), self.refusal_log()
+        if entries:
+            said = ". This Mac's log carried these refused attempts: " + "; ".join(
+                "%s port %d (%s)" % (e["process"], e["port"], plural(e["reports"])) for e in entries)
+        else:
+            said = ". This Mac's log carried no refused attempt of theirs"
+        if log["state"] == "unmeasured":
+            return said + (". That list is not measured: %s. So an attempt may be missing from it, and it is never a"
+                           " reading that nothing was tried" % log["why"])
+        return said + (". That list is what the log carried and no more (%s): a line withheld between the two canaries"
+                       " would not show, so it is not a measurement that nothing %swas tried"
+                       % (log["why"], "more " if entries else ""))
+
+    # -- the verdict -------------------------------------------------------------------------------
+
+    def field(self, verdict, why, let_through=()):
+        with self.cond:
+            proofs = [{key: val for key, val in p.items() if key != "event"} for p in self.proofs]
+        # Only a project that sets up has the key, as under the method that measures.
+        setup = {} if self.setup_allow is None else {"setup": self.setup_field()}
+        return {**setup,
+                "verdict": verdict, "why": why, "method": REFUSE, "monitor": REFUSING_MONITOR,
+                "allowed_hosts": self.allow, "measured_from": self.started_at,
+                "measured_to": v.utc_now() if verdict != "unmeasured" else None,
+                # Each run of the canary, so a run can be judged again later from its receipt alone.
+                "proof": proofs,
+                "refused": self.refused(), "refusals": self.refusal_log(),
+                "let_through": list(let_through), "stream": self.stream_exit}
+
+    def judge(self):
+        """The verdict of a run whose block was proved at both ends: `clean`, unless a setup did
+        not run to its end or the log showed a connection LET THROUGH under this run's profile.
+        No rule of the profile lets one off this machine through, so such a line is the block
+        seen not to hold, and the run is `unmeasured` beside it. A refusal decides nothing,
+        however many there were and whether or not any line of one arrived."""
+        with self.cond:
+            reports = [dict(r) for r in self.reports]
+        let = {}
+        for r in reports:
+            e = let.setdefault((r["process"], r["port"]), {"process": r["process"], "port": r["port"], "reports": 0,
+                                                           "pids": [], "addresses": []})
+            e["reports"] += r["count"]
+            if r["pid"] not in e["pids"]:
+                e["pids"].append(r["pid"])
+            e["addresses"] = sorted(set(e["addresses"]) | set(r.get("addresses") or ()))
+        let = sorted(let.values(), key=lambda e: (e["process"], e["port"]))
+        if let:
+            return self.field("unmeasured", "this Mac's log shows a connection let through under this run's profile,"
+                              " which is written to refuse every connection off this machine, so the block cannot be"
+                              " shown to have held: " + "; ".join(
+                                  "%s port %d (%s%s)" % (e["process"], e["port"], plural(e["reports"]),
+                                                         ", to " + ", ".join(e["addresses"]) if e["addresses"] else "")
+                                  for e in let) + self._refusals_said(), let)
+        unset = self.setup_gap()
+        if unset:
+            return self.field("unmeasured", unset + self._refusals_said())
+        who = "serve, setup and the drive helper" if self.setup_allow is not None else "serve and the drive helper"
+        return self.field("clean", "the sandbox refused every connection to an address that is not this machine's for"
+                          " the whole run, so %s could reach no host but this Mac. The run's canary, a program not signed"
+                          " by Apple under the very profile they ran under, proved it before anything of the project was"
+                          " run and again at the end of the run: each time it was refused a connect off this machine over"
+                          " UDP and over TCP, to an IPv4 and to an IPv6 address, and was let through to this machine. A"
+                          " name lookup goes through a system service over a local socket, which the profile leaves"
+                          " alone, so lookups are not covered%s" % (who, self._refusals_said()))

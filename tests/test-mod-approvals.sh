@@ -15,6 +15,9 @@
 # must one holding either word only where it cannot become a value. Then the real payload is read,
 # and must find the three statements known on 2026-11-25, so a reader that reads nothing cannot
 # pass as nothing found (L98).
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"

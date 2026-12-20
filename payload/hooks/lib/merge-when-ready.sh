@@ -234,9 +234,9 @@
 # MWR_NO_CHECKS_GRACE_SECONDS (600: how long a fresh head with no checks reported and no workflow
 # run created yet is waited on, from the first look at it, before the checks gate is asked whether
 # the repository runs any; sized from GitHub's measured delay creating a run, claude-config#3254, see
-# no_checks_wait), MWR_CHECKS_LIST_SECONDS (300: how long a head whose run has finished, with no
-# checks listed on the pull request, is waited on before the gates are asked; a setting, not a
-# measurement),
+# no_checks_wait and skipped_wait), MWR_CHECKS_LIST_SECONDS (300: how long a head whose run has
+# finished, with no checks listed on the pull request, is waited on before the gates are asked; a
+# setting, not a measurement),
 # MWR_HEARTBEAT_SECONDS (120: how often a wait that has not changed is said again, with how long it
 # has lasted, see wait_a_look), MWR_HEAD_LAG_SECONDS (120: how long GitHub's head for the pull request
 # may lag its branch's tip before the base is set again to resync it, and how long after that before
@@ -496,7 +496,7 @@ cd "$top" || usage "could not enter $top."
 # ones, and an undefined function fails only where it is reached (claude-config#4604).
 # test-merge-helper-sources.sh fails when the helper calls one this list does not name.
 for mr_fn in mt_check_verdicts mt_connect_said mt_gate_read_budget mt_gh_read_class mt_gh_transient mt_gh_went_wrong \
-  mt_pr_view mt_remote_slug mt_retry_read mt_signin_said mt_unfinished_runs mt_view_class; do
+  mt_pr_view mt_remote_slug mt_retry_read mt_signin_said mt_skipped_said mt_unfinished_runs mt_view_class; do
   declare -F "$mr_fn" >/dev/null || early "$MWR_LIB/merge-read.sh has no $mr_fn, which this helper calls, so it is older than the helper. Reinstall the hooks with claude-sync pull. Nothing was merged."
 done
 # shellcheck source=gh-poll.sh
@@ -972,8 +972,9 @@ signin_or_unread(){   # $1 = what was being read, $2 = what with_retries returne
 }
 read_pr(){   # sets view_env
   local rc
-  # reviewDecision and author are for approval_check (lib/merge-approval-dropped.sh, #4868).
-  view_env="$(mt_pr_view "$pr" "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url,reviewDecision,author" "$slug" "$slug")"
+  # reviewDecision and author are for approval_check (lib/merge-approval-dropped.sh, #4868), and
+  # isDraft for skipped_wait (#5018).
+  view_env="$(mt_pr_view "$pr" "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url,reviewDecision,author,isDraft" "$slug" "$slug")"
   mt_view_class "$view_env"; rc=$?
   read_err="$MT_VIEW_ERR"
   [ "$rc" -ne 0 ] && ghp_rate_limited "$read_err" && return 5
@@ -1659,6 +1660,27 @@ expected_runs(){
     say_once "none:$head" "Head ${head:0:7}: no check is expected beyond the $checks_total listed: $why, and no check $base's rules require is outstanding, so the merge gates decide."
   fi
   return 0
+}
+# A WORKFLOW THAT SKIPPED EVERY JOB (claude-config#5018); lib/merge-read.sh's mt_skipped_said has
+# why. Nothing shows a run coming, as in no_checks_wait, so it gets GRACE from the first look that
+# found it so, then a stop. A draft gets no run until marked ready, so it stops at once.
+skip_for=""; skip_since=0
+skipped_wait(){
+  local v said rc h="${head:0:7}" e="Nothing was merged." unread
+  unread="Stopped: could not read from #$pr's checks whether a workflow skipped every job on its head $h. $e"
+  v="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" || stop 1 "$unread"
+  [ "$(printf '%s' "$v" | jq -r 'all(.[]; .result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))' 2>/dev/null)" = true ] || return 0
+  said="$(printf '%s' "$v" | mt_skipped_said 2>/dev/null)"; rc=$?
+  [ "$rc" -ne 3 ] || stop 1 "Stopped: on #$pr's head $h, GitHub's answer names no workflow for the skipped $said, so whether that workflow ran any job could not be read. $e"
+  [ "$rc" -eq 0 ] || stop 1 "$unread"
+  [ -n "$said" ] || return 0
+  [ "$(printf '%s' "$view" | jq -r .isDraft 2>/dev/null)" != true ] \
+    || stop 1 "Stopped: #$pr is a draft, and $said on its head $h, so none of it has tested this head. A workflow that skips a draft's jobs runs them once it is marked ready: gh pr ready $pr --repo $slug , then run this again. $e"
+  [ "$skip_for" = "$head" ] || { skip_for="$head"; now_get; skip_since="$now_r"; }
+  now_get
+  [ $(( now_r - skip_since )) -lt "$GRACE" ] \
+    || stop 1 "Stopped: $said on #$pr's head $h, and no run of that workflow that runs its jobs came in $(mins "$GRACE"), so none of it has tested this head. Get a run that runs them, then run this again. $e"
+  waiting="a workflow that ran nothing: $said (waiting up to $(mins "$GRACE") for a run of it that runs its jobs)"
 }
 # A JOB THAT WAITED FOR A RUNNER (claude-config#2714). GitHub runs at most a fixed number of jobs at
 # once on its hosted runners for an account's plan (20 on the Free plan, "Total concurrent jobs" on
@@ -3503,6 +3525,7 @@ EOF_VIEW
       no_checks_wait
     else
       expected_runs || continue
+      [ -n "$waiting" ] || skipped_wait
     fi
     # Every run of the head has finished: say any of its jobs that waited for a runner.
     [ -n "$waiting" ] || { pool_note; tm_mark tm_green "$head"; ahead_after_update; }

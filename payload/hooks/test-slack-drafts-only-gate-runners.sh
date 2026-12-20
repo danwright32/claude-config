@@ -586,13 +586,26 @@ def medians(calls):
             took[i].append(time.process_time() - t0)
     return [statistics.median(t) for t in took], got
 wrong = []
+# The walk over main's runs reads sh_binds_outside as a share of this limit (#4370), and main's runs
+# land on runners whose cut takes 0.013 to 0.035 s for the same work. So the limit must scale with
+# the cut and nothing else: the same work done k times faster must read the same share (#5428). A
+# fixed margin in seconds is a larger part of a fast runner's limit, so its share reads lower. Over
+# 141 runs of main sh_binds_outside read 0.93 to 1.18 of the cut, so 1.25 leaves no run past it.
+def outside_limit_of(cut):
+    return cut * 1.25
+for k in (0.25, 4.0):
+    if abs(outside_limit_of(0.03 * k) - k * outside_limit_of(0.03)) > 1e-9:
+        wrong.append("the outside limit does not scale with its cut: %.4f s at a cut of %.4f s but %.4f s at %.4f s,"
+                     " so a faster runner reads a different share of it for the same work"
+                     % (outside_limit_of(0.03), 0.03, outside_limit_of(0.03 * k), 0.03 * k))
+        break
 s = 'fz() { local Yq=quiet.sh; echo "' + "Yq=1 " * 1500 + '"; bash "$DIR/$Yq"; }\nfz\n'
 at = s.index("local")
 spans = [(at, s.index(";", at))]
 j = gate.Judge(gate.load_reader())
 (cut, outside), (_, got) = medians([lambda: gate.Judge.sh_binds("Yq", gate.sh_cut_sorted(s, spans)),
                                     lambda: j.sh_binds_outside("Yq", s, spans)])
-outside_limit = cut * 1.25 + 0.01
+outside_limit = outside_limit_of(cut)
 if got is not False or outside > outside_limit:
     wrong.append("sh_binds_outside answered %r in %.3f s where sh_binds over the cut text took %.3f s" % (got, outside, cut))
 line = "echo " + "for format reads export " * 700 + "; read Yz\n"
@@ -625,8 +638,9 @@ if got[0] is None or got[0].start() != m.start() or got[2] != -1 or got[3] is no
 print("; ".join(wrong) or "ok")
 # Each limit is printed beside its reading: tools/gate-cost-rows.py reads both, and the walk over
 # main's runs holds the share of the limit over main's last runs (#4370). It reads nothing after the
-# second limit.
-print("long lines (#4427): sh_binds_outside %.3f s against %.3f s cutting and asking, limit %.3f s; sh_binds %.3f s"
+# second limit. The outside figures take four places: a cut of 0.013 s printed to three is rounded
+# by up to 4 percent, and its share with it (#5428).
+print("long lines (#4427): sh_binds_outside %.4f s against %.4f s cutting and asking, limit %.4f s; sh_binds %.3f s"
       " against %.3f s searching, limit %.3f s; medians of %d readings; inside sh_binds (#4816): sh_quote_open"
       " %.4f s, sh_command_at %.4f s, sh_quoted_word_at %.4f s"
       % (outside, cut, outside_limit, binds, search, binds_limit, ROUNDS, quote_open, command_at, quoted_word),
