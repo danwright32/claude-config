@@ -220,9 +220,8 @@ exit 0
 EOF
 chmod +x "$WORK/bin/"*
 
-# The repository the night works in, as test-sleep-queue.sh builds it: origin reads as GitHub, so
-# its slug is danwright32/sleepdemo, and is rewritten to a local bare repository for every fetch
-# and push.
+# The repository the night works in: origin reads as GitHub, so its slug is danwright32/sleepdemo,
+# and is rewritten to a local bare repository for every fetch and push.
 git -c init.defaultBranch=main init -q --bare "$WORK/sleepdemo.git"
 git -c init.defaultBranch=main init -q "$WORK/seed"
 git -C "$WORK/seed" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first

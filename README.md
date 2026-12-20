@@ -4752,7 +4752,7 @@ any other can hand git a settings file nothing here reads, and those two say onl
 none. An include, which reaches such a file with no `GIT_CONFIG` word, by any route
 (`-c include.path=`, `git config include.path`, `includeIf`, an `[include]` section written into
 a file), and `--config-env`, which hands git a setting whose value no command shows (Dan's
-decision of 2026-12-18 on claude-config#4989; none of the 34 suites that keep the pass uses
+decision of 2026-12-18 on claude-config#4989; none of the 35 suites that keep the pass uses
 either). And a first line that opens with `#!` and is neither `#!/usr/bin/env bash` nor
 `#!/bin/bash`, however the file is run: such a line can run the file with something set that the
 file does not show (`#!/usr/bin/env -S BASH_ENV=<file> bash`). The shared reader hands back
@@ -4776,21 +4776,24 @@ text in a file that is no suite is refused as before.
 Counted on 2026-12-17 over the 600 tracked suites, each
 handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
 (141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
-folder or takes as a function's argument) and 3 for the function form. 39 of the 40 now carry
-the line as its first line of code. All 39 open with `#!/usr/bin/env bash`, and none holds one
+folder or takes as a function's argument) and 3 for the function form. All 40 carry
+the line as their first line of code. All 40 open with `#!/usr/bin/env bash`, and none holds one
 of the four bytes, a second naming of `GIT_ALLOW`, or a program word outside a comment. Five of
-the 39 have no pass all the same, and are refused when run alone, as they are without the line:
+the 40 have no pass all the same, and are refused when run alone, as they are without the line:
 four rewrite a GitHub address to a folder of their own with `insteadOf`
 (`payload/hooks/test-merge-when-ready-line.sh`, `payload/hooks/test-merge-when-ready-untested.sh`,
 `payload/hooks/test-pr-review-report.sh`, `tests/test-sleep-real-engine.sh`), three of those four
 also point `GIT_CONFIG_GLOBAL` at a settings file they write, and so does
-`payload/hooks/test-project-rules-behind.sh`. So 604 of the 610 suites tracked on 2026-12-18
+`payload/hooks/test-project-rules-behind.sh`. So 619 of the 624 suites tracked on 2026-12-19
 pass the gate, and those five are run through the runner. Five of
-the 39 handed `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
-and now write a double dash in front of them, so their options can be read. The one of the 40
-without the line is `payload/hooks/test-sleep-queue.sh`: its rows for a fetch that hangs give git a stand in
-for ssh, and under the line git refuses the ssh transport before it starts the stand in (measured:
-three rows fail with the line), so it stays refused when run alone and is run through the runner.
+the 40 hand `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
+and write a double dash in front of them, so their options can be read. One of the 40,
+`payload/hooks/test-sleep-queue.sh`, tests a fetch that hangs. Under the line git starts no
+stand in for ssh, so that fetch hangs in git's own upload-pack on a local repository whose HEAD
+is a FIFO. Its origin is a folder whose path reads as the GitHub repository, so it needs no
+`insteadOf`. The rows that check a fetch goes through the ssh program `sleep_worktree` names
+are in `payload/hooks/test-sleep-queue-ssh.sh`, which must never carry the line and pushes
+nothing, so its run alone is not refused either.
 A suite written
 later that pushes between its own repositories needs the line too, or its run alone is refused.
 Where the line is all such a suite lacks (every push of it stands behind its own variables, or
@@ -4815,7 +4818,7 @@ subscript, the offset of a `${name:offset}`, an `-eq` inside `[[ ]]`); a setting
 disk under a folder the suite names as `HOME` or `XDG_CONFIG_HOME`, which git reads and which can
 name a program or hold a rewrite (measured on 2026-12-18: with the line in force, `HOME` set to a
 folder whose `.gitconfig` names a `receivepack` made a push start that program). Neither name is
-refused, Dan's decision of 2026-12-18, since 14 of the 34 suites that keep the pass set `HOME` to
+refused, Dan's decision of 2026-12-18, since 15 of the 35 suites that keep the pass set `HOME` to
 a folder of their own, and claude-config#5391 follows it up; and what the session's own
 environment already holds when the suite starts (a `BASH_ENV`, an exported function named
 `export`). A file not named
