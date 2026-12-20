@@ -671,6 +671,7 @@ class SetupStep(unittest.TestCase):
             return written(obj)
         m._event = event
         out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
+        self.assertIsNone(m.setup["open"], out)
         self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "setup", "unchecked")]), out)
         self.assertEqual(out["setup"]["open_connections"]["state"], "failed", out)
         self.assertIn("could not be written to egress.jsonl: OSError: disk full", out["why"])
@@ -739,6 +740,19 @@ class SetupStep(unittest.TestCase):
         with mock.patch.object(self.m, "_event", side_effect=OSError("disk full")):
             self.m.setup_ended()
         out = self.m.judge()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
+        self.assertIn("disk full", out["why"])
+
+    def test_a_setup_whose_end_event_alone_could_not_be_written_never_reads_clean(self):
+        m = self.m
+        written = m._event
+
+        def event(obj):
+            if obj["event"] == "setup-ended":
+                raise OSError("disk full")
+            return written(obj)
+        m._event = event
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
         self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
         self.assertIn("disk full", out["why"])
 
@@ -4150,7 +4164,7 @@ class KernelSetup(KernelFixture):
         out = self.m.judge()
         self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
 
-    def test_a_log_that_was_not_whole_takes_no_excuse_from_setup_where_nothing_was_left_open(self):
+    def test_a_log_that_was_not_whole_still_uses_setups_listing_when_nothing_was_left_open(self):
         # Every test connection is reported, so nothing asks the log to stand in, and the kernel
         # skipped a line. What decides setup's excuse is the listing of open connections alone.
         self.names[(181, 443)] = [REGISTRY]

@@ -31,9 +31,11 @@ project's stop command and removing the worktree. Its receipt records `url`, `se
 A project may give a setup command (commands.setup, claude-config#5343): what must be fetched
 before the app can be built. The supervisor runs it in the worktree, to its end, before serve is
 started, under the egress monitor's profile for setup, and `start` waits for it. Whatever it left
-running in its process group is killed before serve is started. A setup that fails, runs past
-timeouts.setup_s, or is still running when a stop is asked for ends the run with nothing served
-(`setup_failed`), and that run's egress reads unmeasured.
+running in its process group is killed before serve is started. A setup that fails or runs past
+timeouts.setup_s ends the run with nothing served (`setup_failed`), and a stop asked for while
+setup runs ends the run with the stop's own reason (`stop` or `caller_gone`); in either case the
+run's egress reads `unmeasured`, unless setup reached a host outside its list, in which case it
+reads `not-clean`.
 
 Serve is stopped on EVERY path, which is why a supervisor and not the caller owns it. The
 supervisor is a detached process that started serve in a process group of its own, holds a lock

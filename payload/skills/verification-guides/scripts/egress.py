@@ -1688,8 +1688,7 @@ class Kernel:
     and their descendants are setup's (claude-config#5343): a connection of theirs made after
     setup was over is judged as the run's, and one made no later than that as the monitor judges
     a report of one, against setup's own hosts unless the listing of open connections taken at
-    setup's end withdraws them for its address (judged, Monitor._judge_reports). The log's close
-    lines decide nothing here. A monitor's own short programs (a canary, the test
+    setup's end withdraws them for its address (judged, Monitor._judge_reports). A monitor's own short programs (a canary, the test
     connection beside a drive call) say their pid, in the ledger for every run on the Mac to
     read, and are known by it. A line whose process was gone before it was ever seen and that
     said no pid, or that started during the run with launchd as its parent or below a process
