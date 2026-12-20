@@ -12,7 +12,9 @@
 project's serve command under a supervisor, waits for the project's ready command, and prints the
 receipt id. `drive` runs the project's drive helper (never the Playwright tools, which a subagent
 may not use) and logs every call against the area it was for. `stop` ends the run. A record of the
-run can only be rendered once the receipt shows serve stopped.
+run can only be rendered once the receipt shows serve stopped. `start` also copies this skill into the
+run's own folder and starts the supervisor from the copy, and every later command naming the run is
+run by that copy (pinned.py), so an install of new scripts mid run does not reach those steps.
 
 `screenshots` publishes the pictures the head run and a run of the base took (screenshots.py shoot)
 and writes their `## Screenshots` block into the pull request's description on GitHub, adding it or
@@ -25,6 +27,13 @@ starts no serve and waits for no ready command: the supervisor still holds the r
 egress monitor around every drive call, and still ends it on `stop` or the deadline, running the
 project's stop command and removing the worktree. Its receipt records `url`, `serve_pid` and
 `serve_pgid` as null, and the drive helper gets no VERIFICATION_URL.
+
+A project may give a setup command (commands.setup, claude-config#5343): what must be fetched
+before the app can be built. The supervisor runs it in the worktree, to its end, before serve is
+started, under the egress monitor's profile for setup, and `start` waits for it. Whatever it left
+running in its process group is killed before serve is started. A setup that fails, runs past
+timeouts.setup_s, or is still running when a stop is asked for ends the run with nothing served
+(`setup_failed`), and that run's egress reads unmeasured.
 
 Serve is stopped on EVERY path, which is why a supervisor and not the caller owns it. The
 supervisor is a detached process that started serve in a process group of its own, holds a lock
@@ -191,6 +200,12 @@ import traceback
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pinned  # noqa: E402
+
+# Before anything else beside this file is imported: a command naming a run is run by the copy of
+# this file that run keeps, so a later install does not reach a run already going (pinned.py).
+if __name__ == "__main__":
+    pinned.hand_off(__file__, sys.argv[1:], (("drive",), ("stop",), ("status",), ("screenshots",)))
 import egress  # noqa: E402
 import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
@@ -269,6 +284,15 @@ class NothingRun(Exception):
 
 
 NOT_MEASURABLE = "egress_unavailable"  # the receipt's stopped_by for a run NothingRun ended
+
+
+class SetupFailed(Exception):
+    """The project's setup command did not run to its end, so the supervisor starts no serve
+    (claude-config#5343). The message is the reason."""
+
+
+SETUP_FAILED = "setup_failed"  # the receipt's stopped_by for a run SetupFailed ended
+SETUP_POLL_S = 0.2  # how often the wait for setup looks for a stop that was asked for meanwhile
 
 
 def time_scale(name="VERIFICATION_TIME_SCALE"):
@@ -1239,6 +1263,12 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
         if by_itself:
             detail = "serve exited by itself with %s" % serve_exit + ("; " + detail if detail else "")
     elif by_receipt:
+        # Setup's group is in the record only while setup runs (run_setup), so a number here is
+        # of a setup the supervisor was killed in the middle of.
+        setup_pgid = rec.get("setup_pgid")
+        if setup_pgid:
+            signal_group(setup_pgid, signal.SIGKILL)
+            wait_gone(setup_pgid, stop_s)
         pgid = rec.get("serve_pgid")
         if pgid:
             signal_group(pgid, signal.SIGTERM)
@@ -1511,6 +1541,90 @@ def watch_lifeline(rdir, fd, gone, finished, limit_s, holding, wake=wake_main, l
                       % (what, round(limit_s, 1)), proc=proc, monitor=monitor, leave=leave)
 
 
+def run_setup(rdir, rec, doc, monitor, asked):
+    """Run the project's setup command in the run's worktree, to its end, before serve is started
+    (claude-config#5343). Returns why it did not run to its end, in words, or None when its
+    command exited 0.
+
+    Where the run measures, `monitor` is its live monitor and setup runs under the monitor's
+    profile for setup, so each connection it makes is reported as setup's and judged against
+    setup's own hosts. With None, on a machine that has no reporting sandbox, it runs under no
+    profile, as serve does there. It gets timeouts.setup_s, and a stop asked for meanwhile
+    (`asked`) ends it within SETUP_POLL_S: the supervisor only notes a stop signal until its
+    children are recorded, and setup can take minutes.
+
+    Setup is over when its command has gone. Whatever is left of its process group is killed then,
+    while the command, not yet collected, still pins the group's number (see held). The number is
+    taken out of the run's record before that signal, so a later `stop` never goes by the number
+    of a group this supervisor had begun to end; a supervisor killed between the two leaves the
+    group unsignaled. Only after the group has gone is the monitor told setup has ended: nothing
+    of setup's group is left to connect after the moment the monitor takes for setup's end."""
+    wrap = [] if monitor is None else [monitor.sandbox, "-f", monitor.setup_profile]
+    limit_s = doc["timeouts"]["setup_s"]
+    with os.fdopen(egress.open_shown(rdir, "setup.log"), "ab") as log:
+        if monitor is not None:
+            # As around serve's start: setup's first connections could all fall between two beats.
+            monitor.beat_now()
+        child = subprocess.Popen(wrap + ["/bin/sh", "-c", doc["commands"]["setup"]], cwd=rec["worktree"],
+                                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=log,
+                                 stderr=subprocess.STDOUT)
+    why, gone = None, False
+    try:
+        if monitor is not None:
+            monitor.setup_started(child.pid)
+        update_receipt(rdir, setup_pid=child.pid, setup_pgid=child.pid)
+        if monitor is not None:
+            monitor.beat_now()
+        deadline = time.monotonic() + limit_s
+        while why is None and not gone:
+            left = deadline - time.monotonic()
+            seen = exited(child, max(0.0, min(SETUP_POLL_S, left)))
+            if seen:
+                gone = True
+            elif seen is None:
+                why = "it (process %s) could not be watched by any way this machine has" % child.pid
+            elif asked():
+                why = "a stop was asked for while it was still running"
+            elif left <= 0:
+                why = "it did not finish within %ss (timeouts.setup_s)" % limit_s
+    finally:
+        # However the wait ended, an error on the way included: nothing of setup outlives it. The
+        # number leaves the run's record first, since a killed group's number comes free and no
+        # later `stop` may go by it.
+        try:
+            update_receipt(rdir, setup_pgid=None)
+        finally:
+            signaled = signal_own(child, signal.SIGKILL)
+    left_running = bool(signaled) and gone  # its command had exited, and something was still in its group
+    if not gone and not exited(child, KILLED_WAIT_S):
+        why += "; it was killed and had not gone %ss later" % KILLED_WAIT_S
+    if signaled is None:
+        left = ("nothing pinned the number of its process group (%s), so what was left of it was neither ended"
+                " nor read" % child.pid)
+        why = left if why is None else why + "; " + left
+    else:
+        # Read whether or not a signal was sent: a group whose members are not this user's to
+        # signal takes none, and its members are still there.
+        try:
+            emptied = wait_gone(child.pid, COLLECT_S)
+            unread = None
+        except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
+            emptied, unread = False, "%s%s" % ("" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e)
+        if not emptied:
+            left_running = left_running or gone
+            left = ("what was left of its process group (%s) %s" % (child.pid, "could not be read once it was killed: %s"
+                    % unread if unread else "had not gone %ss after it was killed" % COLLECT_S))
+            why = left if why is None else why + "; " + left
+    collect(child, COLLECT_S)
+    code = child.returncode  # collect sets it once the exit is known, and leaves it None when it is not
+    if why is None and code != 0:
+        why = "it exited with %s" % code if code is not None else "how it ended could not be read"
+    update_receipt(rdir, setup_exit=code, setup_left=left_running)
+    if monitor is not None:
+        monitor.setup_ended(why)
+    return why
+
+
 def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
     # repo_lock_fd stays open, unread, for this process's whole life: holding it is the point.
     sup = open(kept(rdir, SUPERVISOR_LOCK), "a", errors="replace")
@@ -1574,7 +1688,8 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             # profile the app could write this Mac's ledger, which every other run reads before it
             # may read clean, and the run's own folder. Only where the machine has no such sandbox,
             # and so no run that measures, is serve run unwrapped and the verdict left unmeasured.
-            monitor = egress.Monitor(rdir, rec["receipt_id"], doc["egress"]["allow"], doc["timeouts"]["egress_s"])
+            monitor = egress.Monitor(rdir, rec["receipt_id"], doc["egress"]["allow"], doc["timeouts"]["egress_s"],
+                                     setup_allow=doc["egress"].get("setup_allow"))
             unavailable = monitor.start()
             if unavailable and egress.no_sandbox_here() is None:
                 raise NothingRun(unavailable)
@@ -1589,6 +1704,20 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             update_receipt(rdir, egress_sandbox=wrap, egress_drive_sandbox=drive_wrap,
                            egress_monitor_pgid=None if unavailable else monitor.proc.pid,
                            egress_monitor_started=None if unavailable else stream_started(monitor))
+            if v.sets_up(doc):
+                # Setup runs to its end, and is collected, before serve is started: serve's
+                # connections are then all made after setup's own hosts have stopped applying.
+                # The supervisor's pid is recorded first: setup can take minutes, and a `stop`
+                # signals only a supervisor whose pid the record holds.
+                update_receipt(rdir, supervisor_pid=os.getpid())
+                unset = run_setup(rdir, rec, doc, None if unavailable else monitor, lambda: gate["asked"])
+                if gate["asked"]:
+                    # A stop asked for while setup ran. Setup is collected and no child is held,
+                    # so the stop is acted on here, before serve can be started.
+                    gate["recorded"] = True
+                    on_signal(None, None)
+                if unset:
+                    raise SetupFailed(unset)
             if v.serves(doc):
                 log = os.fdopen(egress.open_shown(rdir, "serve.log"), "ab")
                 # One test connection right before serve is started and one right after: the heartbeat
@@ -1634,6 +1763,9 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             outcome = (NOT_MEASURABLE, "the egress monitor could not start, so serve was not started and no drive"
                                        " call can be made: %s" % e)
             STOP_COMMAND[rdir] = None  # nothing of the project was started, so its stop command is not run either
+        except SetupFailed as e:
+            # The project's stop command is still run: setup may have started what it ends.
+            outcome = (SETUP_FAILED, "setup (commands.setup) did not run to its end, so serve was not started: %s" % e)
         except Exception as e:
             outcome = ("supervisor_error", "%s: %s" % (type(e).__name__, e))
             say(traceback.format_exc())
@@ -1848,6 +1980,8 @@ def start(repo, sha, areas_csv):
         os.makedirs(rdir)
         # The run's own folder, before anything of the project exists to write in it.
         os.makedirs(egress.kept_folder(rdir), mode=0o700)
+        # The run's own copy of these scripts, which its supervisor and every later step run.
+        scripts = pinned.keep(pinned.copy_folder(rid, home))
         os.ftruncate(lock_fd, 0)
         os.lseek(lock_fd, 0, os.SEEK_SET)
         os.write(lock_fd, rid.encode("utf-8", "replace"))
@@ -1856,7 +1990,8 @@ def start(repo, sha, areas_csv):
                        head_sha=sha, checkout_sha=None, areas=wanted, url=doc.get("url"), started_at=v.utc_now(),
                        ready_at=None, stopped_at=None, stopped_by=None, stop_detail=None, serve_exit=None,
                        stop_command_exit=None, worktree=wt, worktree_removed=False, supervisor_pid=None,
-                       serve_pid=None, serve_pgid=None, build_stamp=None, build_stamp_source="none",
+                       serve_pid=None, serve_pgid=None, setup_pid=None, setup_pgid=None, setup_exit=None,
+                       setup_left=None, build_stamp=None, build_stamp_source="none",
                        egress={"verdict": "unmeasured", "why": EGRESS_WHY}, egress_sandbox=None,
                        egress_drive_sandbox=None, egress_monitor_pgid=None, egress_monitor_started=None,
                        drives="drives.jsonl")
@@ -1881,8 +2016,8 @@ def start(repo, sha, areas_csv):
         # neither hold it nor see the variable naming it.
         tie = [] if lifeline is None else [lifeline]
         sup_env = {k: val for k, val in os.environ.items() if k != "VERIFICATION_LIFELINE_FD"}
-        sup = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_supervise", rdir, str(lock_fd),
-                                str(w_fd)] + [str(fd) for fd in tie], pass_fds=(lock_fd, w_fd, *tie),
+        sup = subprocess.Popen([sys.executable, os.path.join(scripts, "run_session.py"), "_supervise", rdir,
+                                str(lock_fd), str(w_fd)] + [str(fd) for fd in tie], pass_fds=(lock_fd, w_fd, *tie),
                                start_new_session=True, env=sup_env,
                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=rdir)
     except BaseException as e:
@@ -1902,6 +2037,9 @@ def start(repo, sha, areas_csv):
         ended = read_receipt(rdir)
         if ended.get("stopped_by") == NOT_MEASURABLE:
             v.fail("egress-unavailable", "run %s was ended before anything was served: %s" % (rid, ended.get("stop_detail")))
+        if ended.get("stopped_by") == SETUP_FAILED:
+            v.fail("setup-failed", "run %s was ended before anything was served: %s; setup.log: %s"
+                   % (rid, ended.get("stop_detail"), tail(rdir, "setup.log")))
         v.fail("supervisor-failed", "the supervisor did not start serve (exit %s): %s"
                % (exited, tail(rdir, "supervisor.log")))
 
@@ -2021,7 +2159,8 @@ def summary(rec):
 def left_unsignalled(rec):
     """The stop_detail of a run whose supervisor is gone with no ending and whose process groups
     `stop` may not end by number (see recovery_allowed): which groups it did not signal, and why."""
-    groups = [what % rec[key] for what, key in (("serve's process group (%s)", "serve_pgid"),
+    groups = [what % rec[key] for what, key in (("setup's process group (%s)", "setup_pgid"),
+                                                ("serve's process group (%s)", "serve_pgid"),
                                                 ("the report stream's process group (%s)", "egress_monitor_pgid"))
               if rec.get(key)]
     detail = "the supervisor was gone and had recorded no ending"

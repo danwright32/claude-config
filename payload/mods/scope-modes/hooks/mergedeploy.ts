@@ -1,5 +1,6 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
+import { plainHelperLine } from './mod-kit/helperline.ts'
 import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, syncCall } from './overnight.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
@@ -310,22 +311,15 @@ const pushToDefault = (args: string[], where: Where): string | undefined => {
  * own gates, and a typed admin merge, which the overnight write rule hands to judgeAdminMerge.
  */
 export type PinnedForm = 'helper' | 'admin'
-const INSTALLED_HELPER = '/.claude/hooks/lib/merge-when-ready.sh'
-const ANY_HELPER = /(?:^|\/)merge-when-ready\.sh$/
 /**
- * Which pinned form a command is, or undefined for neither. The helper counts only as the copy
- * installed in the home folder's .claude, spelled from `~`, `$HOME` or the home folder's own path
- * (`home`, when the caller knows it): a checkout's copy can be edited by the session about to run
- * it, and a project's own .claude folder is a checkout. Every word of the command that names a
- * merge helper must name the installed one, so another copy does not pass by carrying the
- * installed path as an argument.
+ * Which pinned form a command is, or undefined for neither. The helper's own gates are what hold a
+ * merge it sends to a pinned head and its checks, so the helper counts only where the whole line,
+ * as written (`raw`), shows that those gates are the installed ones, run as installed: the one
+ * shape plainHelperLine holds a line to. With no `raw`, as from a caller that does not know the
+ * line, the helper never counts.
  */
-export const pinnedFormOf = (c: Cmd, home?: string): PinnedForm | undefined => {
-  if (c.mergeHelper) {
-    const installed = new Set(['~', '$HOME', '${HOME}', ...(home ? [home.replace(/\/+$/, '')] : [])].map(h => `${h}${INSTALLED_HELPER}`))
-    const named = c.words.filter(w => ANY_HELPER.test(w))
-    return !c.mergeHelper.unreadable && named.length > 0 && named.every(w => installed.has(w)) ? 'helper' : undefined
-  }
+export const pinnedFormOf = (c: Cmd, home?: string, raw?: string): PinnedForm | undefined => {
+  if (c.mergeHelper) return !c.mergeHelper.unreadable && raw !== undefined && plainHelperLine(raw, home) ? 'helper' : undefined
   const g = c.gh
   if (name(c.words[0]) === 'gh' && g && !g.unreadable && g.sub === 'pr' && g.act === 'merge' && hasFlag(g, '--admin')) return 'admin'
   return undefined
@@ -552,10 +546,11 @@ export const needsOf = (commands: Cmd[]) => ({
  * the one a command names (--repo, a repos/ endpoint), else the one in the folder it runs in
  * (`places`, one per command, null where the folder could not be followed or read, which is a
  * repository that cannot be told, closed, L75). `home` is the home folder, when the caller has read
- * it: without it the installed merge helper is known only by its `~` and `$HOME` spellings.
+ * it: without it the installed merge helper is known only by its `~` and `$HOME` spellings. `raw`
+ * is the call's text as written: without it no merge helper counts as a pinned form.
  */
-export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
-  for (const { act, repo, policy, form } of judgedActs(night, commands, places, home)) {
+export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
+  for (const { act, repo, policy, form } of judgedActs(night, commands, places, home, raw)) {
     const why = refusalOf(act, policy, form)
     if (why) {
       // Where the merge itself is allowed and only its form is not, the refusal has named the two
@@ -572,12 +567,12 @@ export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | nul
 // Each act a call makes that this phase judges, with the repository it reaches, tonight's policy
 // there and the pinned form of its command: the one reading judgeNight refuses by and
 // pinnedMergesOf lists by. A function declaration, so both can call it.
-function* judgedActs(night: unknown, commands: Cmd[], places: (Place | null)[], home?: string): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined }> {
+function* judgedActs(night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined }> {
   const unseen: Place = { defaultBranch: null, currentBranch: null, scripts: { unreadable: 'the folder it runs in could not be followed' }, own: undefined }
   for (let i = 0; i < commands.length; i++) {
     const command = commands[i] as Cmd
     const place = places[i] ?? unseen
-    const form = pinnedFormOf(command, home)
+    const form = pinnedFormOf(command, home, raw)
     for (const act of actsOf(command, place)) {
       // A repository the command names but that cannot be read (null) is one that cannot be told.
       const repo = act.repo === null ? undefined : (act.repo ?? place.own)
@@ -611,11 +606,11 @@ export type PinnedMerge = { repo: string; form: PinnedForm; command: Cmd; checks
 
 /**
  * Every merge in a call that tonight's lists let through where a merge deploys, one per command,
- * read as judgeNight reads the call. Empty for a call with none, which is nearly every call.
+ * read as judgeNight reads the call, `raw` included. Empty for a call with none, which is nearly every call.
  */
-export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string): PinnedMerge[] => {
+export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): PinnedMerge[] => {
   const out: PinnedMerge[] = []
-  for (const { command, act, repo, policy, form } of judgedActs(night, commands, places, home))
+  for (const { command, act, repo, policy, form } of judgedActs(night, commands, places, home, raw))
     if (repo && form && needsPinnedForm(act, policy) && !out.some(m => m.command === command)) out.push({ repo, form, command, checks: deployChecksOf(policy) })
   return out
 }
@@ -668,7 +663,7 @@ export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string |
   if (needsPinnedForm(act, policy))
     return form
       ? undefined
-      : `a merge in ${policy.repo} deploys, so overnight it is merged only by the merge helper installed in ~/.claude (bash ~/.claude/hooks/lib/merge-when-ready.sh) or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)`
+      : `a merge in ${policy.repo} deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags but --log; nothing in front of bash but cd <folder> &&, the folder written in letters, digits and . _ - / with ~/ allowed at its start, or wholly in quotes where spaces are allowed and ~ is not; nothing after the flags but 2>&1, and no pipe, which hides how the helper ended), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)`
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys === true) return `a merge in ${policy.repo} deploys, so it is never merged overnight`
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys !== false)
     return `whether a merge in ${policy.repo} deploys is not recorded in ${REPO_LIST_FILE}, so it is never merged overnight`

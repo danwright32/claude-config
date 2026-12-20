@@ -1373,7 +1373,7 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   // known once the folder is read (`develop` is neither main nor master). Nor is a merge helper:
   // one that names its repository has nothing to refuse on that pass, and is still a merge the
   // stop after a failed overnight deploy must be asked about.
-  if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null))) return { over: undefined, pinned: [] }
+  if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return { over: undefined, pinned: [] }
   const needs = needsOf(commands)
   const home = (await $.env.get('HOME')) ?? ''
   const dirs = dirsOf(commands, await $.session.cwd(), home, raw)
@@ -1415,8 +1415,8 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   }
   const places: (Place | null)[] = []
   for (const d of dirs) places.push(d === null ? null : await placeAt(d))
-  const over = judgeNight(night, commands, places, home)
-  return { over, pinned: over ? [] : pinnedMergesOf(night, commands, places, home) }
+  const over = judgeNight(night, commands, places, home, raw)
+  return { over, pinned: over ? [] : pinnedMergesOf(night, commands, places, home, raw) }
 }
 
 // The night's folder of merges that deploy (#4920, deploynight.ts), on this Mac's disk. A file is

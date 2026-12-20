@@ -557,6 +557,12 @@ case "$*" in
     fail_read commit-checks
     if [ -s "$ST/commit-status" ]; then cat "$ST/commit-status"; else printf '{"state":"pending","total_count":0,"statuses":[]}\n'; fi
     ;;
+  # The checks of one workflow run, read beside a skipped deploy check (claude-config#4920): as a
+  # case wrote them, or a run listing none where it wrote none.
+  "api repos/acme/widget/check-suites/"*"/check-runs"*)
+    fail_read suite-checks
+    if [ -s "$ST/suite-check-runs" ]; then cat "$ST/suite-check-runs"; else printf '{"total_count":0,"check_runs":[]}\n'; fi
+    ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
 esac
 EOS

@@ -974,11 +974,17 @@ describe('which merges the stop holds', () => {
   test('the merge a call makes there in a pinned form, with the checks its deploy is read by, and none anywhere else', () => {
     for (const [line, form] of [[HELPER, 'helper'], [ADMIN, 'admin']] as const) {
       const commands = readCommands(line)
-      expect(pinnedMergesOf(night, commands, commands.map(() => place('o/r'))).map(m => [m.repo, m.form, m.checks])).toEqual([['o/r', form, CHECKS]])
-      for (const own of ['o/held', 'o/quiet', 'o/free', 'o/unlisted']) expect(pinnedMergesOf(night, commands, commands.map(() => place(own)))).toEqual([])
+      expect(pinnedMergesOf(night, commands, commands.map(() => place('o/r')), undefined, line).map(m => [m.repo, m.form, m.checks])).toEqual([['o/r', form, CHECKS]])
+      for (const own of ['o/held', 'o/quiet', 'o/free', 'o/unlisted']) expect(pinnedMergesOf(night, commands, commands.map(() => place(own)), undefined, line)).toEqual([])
     }
-    const other = readCommands('git status && gh pr view 12')
-    expect(pinnedMergesOf(night, other, other.map(() => place('o/r')))).toEqual([])
+    const otherLine = 'git status && gh pr view 12'
+    const other = readCommands(otherLine)
+    expect(pinnedMergesOf(night, other, other.map(() => place('o/r')), undefined, otherLine)).toEqual([])
+    // A caller that does not hand over the line as written lists no helper merge, and the admin form as before.
+    const helper = readCommands(HELPER)
+    expect(pinnedMergesOf(night, helper, helper.map(() => place('o/r')))).toEqual([])
+    const admin = readCommands(ADMIN)
+    expect(pinnedMergesOf(night, admin, admin.map(() => place('o/r'))).map(m => m.form)).toEqual(['admin'])
   })
 
   test('a call that makes more than one merge in a repository where a merge deploys is refused, saying to send one merge a call', () => {

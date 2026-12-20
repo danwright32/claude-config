@@ -752,7 +752,8 @@ ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
   # Most commands never mention it, and this runs before every Bash call, so they leave here
   # without starting anything. One that holds a pair of braces may still run it (ps__may_build):
   # the command the pair makes is then a record below whose text holds the subcommand. With no
-  # reader nothing writes a pair out, and the crude cut finds no segment that names it.
+  # reader nothing writes a pair out, and such a command is one the crude cut cannot read
+  # (ps__crude_unread).
   case "$cmd" in *"$sub"*) ;; *) ps__may_build "$cmd" || return 1 ;; esac
   # Split where the SHELL would, outside quotes and heredoc bodies (claude-config#532). The old
   # split cut on every separator in the text, so a push quoted inside an argument (an issue body, a
@@ -772,6 +773,7 @@ ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
     done
     return 1
   fi
+  ps__unread "$cmd" && return 0
   local loop_input; loop_input="$(ps__crude_cut "$cmd")" || true
   while IFS= read -r seg; do
     case "$seg" in *"$sub"*) ps_runs_git "$seg" "$sub" && return 0 ;; esac
@@ -783,10 +785,67 @@ LOOP_INPUT
 
 # The cut every reader falls back to when nothing can read the command (no python3, no
 # lib/shell-words.py, or a reader that crashed): one segment per line, cut at every separator, quotes
-# and heredoc bodies included. It can only see MORE commands than are there, the direction a gate
-# that must not miss a push or a merge needs (L42). One cut for both libraries (claude-config#1040).
+# and heredoc bodies included. Where the command is plain text (ps__crude_unread) it can only see
+# MORE commands than are there, the direction a gate that must not miss a push or a merge needs
+# (L42). One cut for both libraries (claude-config#1040).
 ps__crude_cut() {   # $1 = command
   printf '%s\n' "$1" | sed -E 's/(&&|\|\||;|\|)/\n/g'
+}
+
+# WITH NO READER, THE COMMANDS THE CRUDE CUT CANNOT READ (claude-config#5347).
+#
+# The crude cut parts a command at ; | && and || and its words at blanks, and takes each word as
+# written. The shell does the same only where every character of the command is plain: a letter, a
+# digit, a space, a line break, one of _ . / : = , @ + % ^ ~ - or one of those four separators.
+# Every other character is one the shell reads and the cut does not. A quote or a backslash joins
+# words, hides a separator or leaves a word (`git pu"s"h`). A redirection stands among git's words
+# (`git -C >/dev/null . push`). A brace, a $ or a backtick makes words the text does not hold. A
+# lone &, a bracket or a # parts or drops what the cut keeps whole, and so does a tab, which some
+# patterns of this file do not take for a blank. A word that opens with = is a program's path in
+# zsh. Which of these hides a git command from the cut is a list with no end, so none of it is
+# read: where no reader is there and the command can run git, the question asked about it is
+# answered yes (ps__runs_git_sub), and lib/merge-target.sh refuses it by name, saying what is
+# missing (mt__push_route_read).
+#
+# The rule looks for git in the text itself: the word, cut by quotes or backslashes or not
+# (`g"i"t`), or a $, a backtick or a brace, which can make the word out of text that does not
+# hold it. A command also runs git through a file it runs, whose text is not the command's:
+# lib/merge-target.sh reads those (mt__crude_names). A program named by a pattern
+# (`/usr/bin/g?t`) is found by no reading. The word is looked for where a path or a line could end in it: with no letter,
+# digit, _ . or - in front of it and no letter, digit or _ behind it, so .gitignore and
+# github.com name none.
+#
+# One comment is plain by its place: a first line that opens with #! and holds, behind those two
+# characters, only letters, digits, spaces and _ . / -. With no separator in it the crude cut keeps
+# it as one piece that opens with #, which every crude reading passes over or takes for a command
+# of its own, so it is set aside and the lines under it are judged alone. Every other comment
+# stays a character the cut cannot read, as its end is a matter of quotes and backslashes.
+#
+# Asked only where the reader was asked and could not answer (ps__unread). A command that never
+# reaches the reader (ps__runs_git_sub leaves first on a text that holds neither the subcommand
+# nor a pair) is not asked this either, as it is not read where there is one.
+PS__CRUDE_ODD=$'*[!A-Za-z0-9_./:=,@+%^~;|& \n-]*'
+PS__CRUDE_ODD_RE=$'(^|[^&])&([^&]|$)|(^|[ \n;|&])='
+PS__CRUDE_NAME_RE=$'(^|[^A-Za-z0-9_.-])g["\'\\\\\n]*i["\'\\\\\n]*t([^A-Za-z0-9_]|$)'
+PS__CRUDE_FIRST_RE=$'^#![A-Za-z0-9_./ -]*(\n|$)'
+PS__CRUDE_TEXT=""
+# Is the text other than plain? PS__CRUDE_TEXT is the text less a plain #! first line, which is
+# what every test of this kind judges.
+ps__crude_odd() {   # $1 = a command, or a script's text
+  PS__CRUDE_TEXT="$1"
+  # The first line is matched from the text's start and cut by its length: a pattern that cuts at
+  # a line break takes time that grows with the square of a long text holding none.
+  case "$1" in
+    '#!'*) if [[ "$1" =~ $PS__CRUDE_FIRST_RE ]]; then PS__CRUDE_TEXT="${1:${#BASH_REMATCH[0]}}"; fi ;;
+  esac
+  # shellcheck disable=SC2254  # the pattern is meant to be one
+  case "$PS__CRUDE_TEXT" in $PS__CRUDE_ODD) return 0 ;; esac
+  [[ "$PS__CRUDE_TEXT" =~ $PS__CRUDE_ODD_RE ]]
+}
+ps__crude_unread() {   # $1 = a command, or a script's text
+  ps__crude_odd "$1" || return 1
+  case "$PS__CRUDE_TEXT" in *'$'*|*'`'*|*'{'*) return 0 ;; esac
+  [[ "$PS__CRUDE_TEXT" =~ $PS__CRUDE_NAME_RE ]]
 }
 
 # ---- the one reading of a command (claude-config#1017, #1040) ----
@@ -1156,23 +1215,50 @@ ps__held() {   # $1 = text
 # reading that can be trusted, 3 for one taken from the crude cut at every separator because a quote
 # or substitution never closed (its records are kept all the same), and 1 when nothing could read it:
 # no python3, no lib/shell-words.py, or a reader that failed or printed nothing for a command that is
-# not blank. Never call it in a command substitution where the answer matters: what it keeps would
-# stay in the subshell.
+# not blank. Which of the four is left in PS__READ_NONE (python3, file, failed, empty), and the
+# command the reader last failed on in PS__READ_FAILED, since a failed reading is not kept. Never
+# call it in a command substitution where the answer matters: what it keeps would stay in the
+# subshell.
+PS__READ_NONE=""; PS__READ_FAILED=""
 ps__read() {   # $1 = command
   local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" k out rc
   if [ "$env" != "$PS__M_ENV" ]; then ps__forget; PS__M_ENV="$env"; fi
   if ps__held "$1"; then return "${PS__M_RC[$PS__HIT]}"; fi
-  command -v python3 >/dev/null 2>&1 || return 1
-  [ -f "$PS_SHELL_WORDS" ] || return 1
+  command -v python3 >/dev/null 2>&1 || { PS__READ_NONE=python3; return 1; }
+  [ -f "$PS_SHELL_WORDS" ] || { PS__READ_NONE=file; return 1; }
   # The command goes in on stdin, never the environment, which a heredoc commit message can outgrow.
   out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read 2>/dev/null)"; rc=$?
-  case "$rc" in 0|3) ;; *) return 1 ;; esac
+  case "$rc" in 0|3) ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac
   # A reader that printed nothing for a command holding words has not read it: answering "it runs
   # nothing" would stand every gate down on a reader's crash (L42, L490).
-  if [ -z "$out" ]; then case "$1" in *[![:space:]]*) return 1 ;; esac; fi
+  if [ -z "$out" ]; then case "$1" in *[![:space:]]*) PS__READ_NONE=empty; return 1 ;; esac; fi
   [ "$PS__M_ASKED" -lt "$PS__M_MAX" ] || ps__forget
   PS__M_ASKED=$((PS__M_ASKED + 1))
   ps__keep "$1" "$rc" "$out"
+}
+
+# Asked right after ps__read answered 1 for $1: is the command one the crude cut cannot read
+# either (ps__crude_unread)? Never where the reader ran and printed nothing (empty), as it does
+# for a command that is all comment: the crude cut goes on reading that one.
+ps__unread() {   # $1 = the command ps__read was just asked
+  [ "$PS__READ_NONE" != empty ] && ps__crude_unread "$1"
+}
+
+# Why ps__read gave nothing, as a clause into PS__NO_READ_WHY, and what puts it right, as the
+# opening of a sentence, into PS__NO_READ_FIX. Asked where ps__unread said yes.
+PS__NO_READ_WHY=""; PS__NO_READ_FIX=""
+ps__no_read_why() {
+  case "$PS__READ_NONE" in
+    python3) PS__NO_READ_WHY="python3 is not on PATH"; PS__NO_READ_FIX="Install python3" ;;
+    file) PS__NO_READ_WHY="$PS_SHELL_WORDS is missing"
+      PS__NO_READ_FIX="Install the hooks again with claude-sync pull, which restores lib/shell-words.py," ;;
+    # Set by lib/merge-target.sh where the reader read the command and python3 then failed on
+    # the scripts it runs.
+    step) PS__NO_READ_WHY="python3 failed while reading what the command runs"
+      PS__NO_READ_FIX="See that python3 runs (python3 --version)" ;;
+    *) PS__NO_READ_WHY="lib/shell-words.py, which reads a command's words, failed on it"
+      PS__NO_READ_FIX="Write it in plain words, with none of those characters," ;;
+  esac
 }
 
 # Keeps one reading: the command, the exit code the reader gave it and what the reader printed for
