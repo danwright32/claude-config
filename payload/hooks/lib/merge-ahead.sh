@@ -244,7 +244,8 @@
 #   live artifact named green-tree-<tree> is there for the tree of the merge commit the line made
 #   (see record_state).
 #   or:      at-turn: failed run=<id> url=<url> calls=<n> job=<name>      (PR2's own real run decides)
-#   or:      at-turn: canceled <outside-move sha=<tip>|new-head-2 sha=<head>|run-canceled|no-run> calls=<n>
+#   or:      at-turn: canceled <outside-move sha=<tip>|holder-not-merged sha=<tip>|new-head-2 sha=<head>|run-canceled|no-run> calls=<n>
+#            (holder-not-merged: main is still the tip the tree was built on, so the holder did not merge)
 #   or:      at-turn: none calls=<n>   or   at-turn: unreadable <what> calls=<n>
 #   A run again after one that canceled the tree and was killed before it answered gives the cancel
 #   that run recorded, while the newest tree of the pull request is the one an at-turn ended.
@@ -1649,8 +1650,14 @@ cmd_at_turn(){
   head="$(printf '%s' "$ans" | jq -r '.head.sha // empty' 2>/dev/null)"
   is_sha "$tip" && is_sha "$head" && [ -n "$t_tip" ] && [ -n "$t_h1" ] || say_as at-turn "unreadable api-error trees"
   if [ "$head" != "$h2" ]; then cancel_entry "$repo" "$h" canceled "new-head-2:$head" at-turn; say_as at-turn "canceled new-head-2 sha=$head"; fi
-  # Main as predicted is the holder's squash: its tree is exactly the holder's head's tree.
-  if [ "$t_tip" != "$t_h1" ]; then cancel_entry "$repo" "$h" canceled "outside-move:$tip" at-turn; say_as at-turn "canceled outside-move sha=$tip"; fi
+  # Main as predicted is the holder's squash: its tree is exactly the holder's head's tree. Main still
+  # at the tip the tree was built on means nothing merged: the holder stopped without merging.
+  if [ "$t_tip" != "$t_h1" ]; then
+    if [ "$tip" = "$(printf '%s' "$e" | jq -r .base)" ]; then
+      cancel_entry "$repo" "$h" canceled "holder-not-merged:$tip" at-turn; say_as at-turn "canceled holder-not-merged sha=$tip"
+    fi
+    cancel_entry "$repo" "$h" canceled "outside-move:$tip" at-turn; say_as at-turn "canceled outside-move sha=$tip"
+  fi
   entry_set "$h" '.squash = $t' --arg t "$tip"
   runs_state "$repo" "$h"
   case "$a_word" in

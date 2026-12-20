@@ -58,6 +58,12 @@ def fail_areas_copy(path, *args, **kwargs):
     return REAL_WRITE_WHOLE(path, *args, **kwargs)
 
 
+def copy_partly(dest, *args, **kwargs):
+    """The run's copy of its scripts, begun and then out of room."""
+    os.mkdir(dest, 0o700)
+    raise DISK_FULL
+
+
 def fail_supervisor_launch(argv, *args, **kwargs):
     if "_supervise" in argv:
         raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
@@ -368,6 +374,13 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
             self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL))
+        self.assert_refused(ctx, "disk-full", "No space left on device")
+        self.assert_abandoned("start_error", "No space left on device")
+
+    def test_a_disk_full_copying_the_runs_own_scripts(self):
+        sha = self.commit()
+        with self.assertRaises(v.VerificationError) as ctx:
+            self.start_in_process(sha, mock.patch.object(run_session.pinned, "keep", side_effect=copy_partly))
         self.assert_refused(ctx, "disk-full", "No space left on device")
         self.assert_abandoned("start_error", "No space left on device")
 

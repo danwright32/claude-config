@@ -764,18 +764,26 @@ for c in 'git status && git push origin main' 'echo start; git push' $'git log -
   out="$(nopy_answer "$OWN" "$c")"
   if [ "$out" = passed ]; then pass; else fail "with no python3, a command of the harmless set in front of a push of main was refused: $c: $out"; fi
 done
-for c in 'git push origin main | tail -3' 'git push origin main 2>&1 | grep -v x | head -n 5' 'git push 2>&1 | cat; git status'; do
-  out="$(nopy_answer "$OWN" "$c")"
-  if [ "$out" = passed ]; then pass; else fail "with no python3, a push of main piped into readers of its output was refused: $c: $out"; fi
-done
-for c in 'git commit --allow-empty -m x && git push origin main' 'git push origin main | tee x' 'git push origin main | sh' 'git push origin main | tail -3 > out.txt' \
-  'git push origin main | tail -3 | git update-ref refs/heads/main feature' '(git push origin main; true) | git branch -f main feature' 'git push origin main & tail -3' \
-  'git push origin main & git branch -f main feature' 'f() { git push origin main; }; f' 'for i in 1 2; do git push origin main; done' 'npm test; git push' 'git rebase origin/main && git push --force-with-lease'; do
+out="$(nopy_answer "$OWN" 'git push origin main | tail -3')"
+if [ "$out" = passed ]; then pass; else fail "with no python3, a push of main piped into a reader of its output was refused: $out"; fi
+for c in 'git commit --allow-empty -m x && git push origin main' 'git push origin main | tee x' 'git push origin main | sh' \
+  'git push origin main | tail -3 | git update-ref refs/heads/main feature' \
+  'for i in 1 2; do git push origin main; done' 'npm test; git push' 'git rebase origin/main && git push --force-with-lease'; do
   out="$(nopy_answer "$OWN" "$c")"
   case "$out" in "untold "*"$TYPE_IT"*) pass ;; *) fail "with no python3, a push of main with something not of the harmless set in front of it or beside it was not refused: $c: $out" ;; esac
 done
-out="$(nopy_answer "$OWN" "trap 'git push origin main' EXIT; git branch -f main feature")"
-case "$out" in "untold "*"command of its own"*) pass ;; *) fail "with no python3, a push inside a trap was not refused: $out" ;; esac
+# The crude cut reads plain text only (claude-config#5347). A command that names git and holds a
+# redirection, a bracket, a lone &, a brace, a quote or a $ is refused as one nothing could read,
+# the harmless ones among them too: a push of main piped into readers behind 2>&1, and a push of
+# a branch to its own name written with a variable.
+UNREAD='could not be read: python3 is not on PATH'
+for c in 'git push origin main 2>&1 | grep -v x | head -n 5' 'git push 2>&1 | cat; git status' 'git push origin main | tail -3 > out.txt' \
+  '(git push origin main; true) | git branch -f main feature' 'git push origin main & tail -3' \
+  'git push origin main & git branch -f main feature' 'f() { git push origin main; }; f' \
+  "trap 'git push origin main' EXIT; git branch -f main feature"; do
+  out="$(nopy_answer "$OWN" "$c")"
+  case "$out" in "untold "*"$UNREAD"*) pass ;; *) fail "with no python3, a push of main in a command that is not plain text was read, or refused in words that do not say python3 is missing: $c: $out" ;; esac
+done
 out="$(nopy_answer "$MERGED" 'git push origin main')"
 case "$out" in "untold "*"topic"*) pass ;; *) fail "with no python3, main pushed after a merge commit brought a branch in was not refused: $out" ;; esac
 # A command in front that moves the checkout or the default branch is refused there as one not of
@@ -793,8 +801,8 @@ case "$out" in "untold "*"$TYPE_IT"*) pass ;; *) fail "with no python3, a checko
 for c in 'B=main; git push origin HEAD:$B' 'G=git; $G push origin HEAD:main' 'git push origin HEAD:$B' 'R=HEAD:main; git push origin $R'; do
   out="$(nopy_answer "$FEAT" "$c")"
   case "$out" in
-    "untold "*"the default branch"*) pass ;;
-    *) fail "with no python3, a push built from a variable was not refused: $c: $out" ;;
+    "untold "*"$UNREAD"*) pass ;;
+    *) fail "with no python3, a push built from a variable was read, or refused in words that do not say python3 is missing: $c: $out" ;;
   esac
 done
 for c in "GIT_DIR=$FEAT/.git git push origin HEAD:main" "pushd $FEAT && git push origin HEAD:main" "git --git-dir=$FEAT/.git push origin HEAD:main"; do
@@ -808,9 +816,11 @@ out="$(nopy_answer "$UP" 'git push upstream HEAD:main')"
 case "$out" in "untold "*"feature"*) pass ;; *) fail "with no python3, a branch pushed to main of a remote named upstream was not refused: $out" ;; esac
 out="$(nopy_answer "$UP" 'git push upstream feature')"
 if [ "$out" = passed ]; then pass; else fail "with no python3, a branch pushed to its own name on a remote named upstream was refused: $out"; fi
+# Neither of these pushes to main, and the reading with python3 passes both. A $ can make the word
+# git, so with no python3 neither is read.
 for c in 'B=feature; git push origin $B' 'X=echo; $X push origin HEAD:main'; do
   out="$(nopy_answer "$FEAT" "$c")"
-  if [ "$out" = passed ]; then pass; else fail "with no python3, a push that is plainly not to main was refused: $c: $out"; fi
+  case "$out" in "untold "*"$UNREAD"*) pass ;; *) fail "with no python3, a command that holds a variable beside the word push was read, or refused in words that do not say python3 is missing: $c: $out" ;; esac
 done
 for c in 'git checkout -b side && git push -u origin side' 'git checkout main && git push origin feature' \
   'git checkout -b merge && git push -u origin merge' 'git log --oneline pull && git push -u origin HEAD'; do
@@ -825,10 +835,19 @@ for c in './pushmain.sh' 'bash pushmain.sh' 'echo start && source ./pushmain.sh'
     *) fail "with no python3, a script that pushes a branch to main was not refused: $c: $out" ;;
   esac
 done
-for c in './pushown.sh' 'cat ./pushmain.sh' './pushvar.sh'; do
-  out="$(nopy_answer "$FEAT" "$c")"
-  if [ "$out" = passed ]; then pass; else fail "with no python3, a script that pushes nothing to main was refused: $c: $out"; fi
-done
+out="$(nopy_answer "$FEAT" './pushown.sh')"
+if [ "$out" = passed ]; then pass; else fail "with no python3, a script that pushes nothing to main was refused: ./pushown.sh: $out"; fi
+# With no python3 nothing says which word of a command runs a file, so a command that only names
+# an executable file is read as running it, in a sentence that says the file was found by name.
+out="$(nopy_answer "$FEAT" 'cat ./pushmain.sh')"
+case "$out" in
+  "untold "*"script file"*"pushmain.sh, which pushes to main"*"The file was found by its name standing in the command: python3 is not on PATH"*) pass ;;
+  *) fail "with no python3, a command naming a script that pushes to main was let through, or refused in a sentence that does not say the file was found by its name: cat ./pushmain.sh: $out" ;;
+esac
+# pushvar.sh names main through a variable it sets. The reading with python3 does not fill a
+# script's variable in and passes it; with no python3 its text is not plain, so it is not read.
+out="$(nopy_answer "$FEAT" './pushvar.sh')"
+case "$out" in "untold "*"script file"*"pushvar.sh, which $UNREAD"*) pass ;; *) fail "with no python3, a script that holds a variable was read, or refused in words that do not name the file and say python3 is missing: $out" ;; esac
 # pushtalk.sh only writes the push out, in a comment and an echo. The crude cut cannot tell either
 # from a command, so there the script is refused: more scripts than push.
 out="$(nopy_answer "$FEAT" 'bash ./pushtalk.sh')"

@@ -1718,6 +1718,47 @@ the script's folder and naming it relatively: a gate that reads one call cannot 
 calls are one. `hooks/test-payload-write-gate-folder-change.sh` holds the cases, on stand in
 files.
 
+A `cd` that may fail leaves the shell where it was (#5434). The shared reader gives each command
+the folder it stands in when every `cd` before it worked, so by that reader alone `cd <missing
+folder>; python3 tests/probe.py` is read in the missing folder, where no such file is, while the
+shell runs the starting folder's file. A script file the call runs after a `cd` is read as run
+from every folder the shell may stand in as it reaches it: the folder the `cd` names and, unless
+`&&` alone joins the `cd` to the command, the folder the shell was in before it. The command is
+read again as a call of its own from each such folder, as one in a folder only the shell can
+work out is. The two kinds of reading again are counted apart, eight of each, and the first kind
+is read first, so neither takes a reading from the other. A ninth script file to read again
+after a `cd` that may fail refuses the call, whatever it names, since the script file may be all
+that names the payload path. `&&` after a `cd` runs the next command only where the `cd` worked,
+so `cd <worktree> && bash payload/hooks/test-x.sh` is read in the worktree alone, and so is what
+`&&` joins the `cd` to when it is a pipeline, a command behind `time` or `!`, a group in brackets
+or in braces, an `if`, a loop or a `case`, with every command inside it. A `;`, a line break, a
+`||`, or a command between the two that is not joined by `&&` on both sides, brings the earlier
+folder back in. An `if` that tests by the `cd` runs its `then` branch only where the `cd` worked
+and the branches after it only where it failed. `exit` ends the shell where it runs, so after
+`cd <folder> || exit`, `cd <folder> || { echo no; exit 1; }` or `if ! cd <folder>; then exit 1;
+fi` what follows is read in the folder named alone. An `exit` in a pipeline, in the background,
+in an arm of a `case` or in the body of a function ends nothing in this reading, and neither does
+a `return`. `set -e` is not read: a `cd` that fails under it is still taken to leave the shell
+running. A `cd` behind `time` or `command`, or in braces behind `time`, is taken both as moving
+the shell and as leaving it where it was, since zsh runs those apart from the session's shell. A
+loop is followed once through, so a `cd` late in its body is not carried back to the commands
+before it. A `cd` to `~+` (the folder the shell is in) is read as staying, and one to
+`~-`, `~2` or a name that is no user as going somewhere only the shell knows, which may be the
+starting folder: the shared reader (`lib/shell-words.py`) still names a folder beneath the one it
+was in for each of these words, and does not follow a `cd` behind `command`, so a reading that
+takes its folder from that reader alone still misplaces them. Where the ways the shell may go
+are more than are followed one by one (sixteen for one shell), every folder the `cd`s of the call
+could leave the shell in is taken, whatever joins them, and past sixty-four of those a call that
+runs a script file is refused. This covers the commands of the call itself, a string it hands a
+shell included. Three things it does not cover,
+each let through as before: a `cd` that may fail inside the text of a script file the call runs,
+whose later commands are read only where that `cd` names; a write typed in the call after such a
+`cd` (`cd <missing folder>; echo x > payload/hooks/y.sh`, and the same after `cd ~+ &&`), which
+is still judged only in the folder named; and a `cd` the shell sends somewhere the word does not
+say (`CDPATH`, a pattern, zsh given two words). The refusal names the same reading
+(`script files at start`), or says the call runs more script files after such a `cd`, or changes
+folder more times, than the gate follows.
+
 A script file that writes to a path it is handed as an argument is refused when the path is a
 payload path (#5400). A script whose one line is `echo x > "$1"` names no place: the place is a
 word of the command that runs it, and the gate read the file and the command apart, so that
@@ -4429,8 +4470,11 @@ shell's options, one that takes a value included (`bash -o errexit ./ship.sh`,
 `bash +x ./ship.sh`, `bash --rcfile <file> ./ship.sh`), and the word after such an option is
 read as a file too, so a check of syntax alone (`bash -n ./ship.sh`, `bash -o noexec ./ship.sh`)
 is refused there like a run. A script fed to a shell with `<`
-and one named by a pattern (the first file it matches) are read there too, and a shell fed down a
-pipe or from a substitution is not refused there. A caller of the reader that hands it
+and one named by a pattern (the first file it matches) are read there too. A shell fed down a
+pipe or from a substitution names no file in its first words: there the file is found by its name
+standing anywhere in the command (`cat ./ship.sh | bash`, `eval "$(cat ./ship.sh)"`), and a
+command that only names an executable script that merges (`ls ./ship.sh`) is refused beside one
+that runs it, as set out for a push further down (claude-config#5347). A caller of the reader that hands it
 no session directory (the hooks that run after a command) is answered about the command as written.
 A gate whose payload names no folder (no `cwd`, or an empty one) is answered from the folder the
 gate itself runs in, which is where a hook is started, so the scripts and pushes of such a command
@@ -4557,7 +4601,9 @@ so with a bar anywhere behind the push (straight behind it, or behind a group or
 it stands in) every command after the push is held to the two tables, and a `git fetch` there is
 refused, since it would run while the push does. A bar or an `&` inside a quoted word behind the
 push counts as one. With no python3 the commands behind the push are the pieces of the crude
-cut, so a quoted bar in a reader's pattern is refused there. The push itself is written `git push`, with `-C
+cut, which reads plain text only (claude-config#5347): a push with a quote, a redirection (`git
+push origin main 2>&1 | tail -3`), a lone `&`, a bracket or a variable anywhere in its command is
+refused there as one nothing could read, a quoted bar in a reader's pattern among them. The push itself is written `git push`, with `-C
 <folder>` and `rtk` in front if wanted and a plain `NAME=value` that git and the shell do not
 read; behind `env`, `timeout`, `bash -c` or `git -c` it is refused the same way. A script's push
 is held to the same rule: by what stands in front of it in the script, and by what stands beside
@@ -4811,8 +4857,92 @@ substitution, which is how a script usually pushes (`git push origin "$branch"`)
 holding `B=main` and `git push origin HEAD:$B` passes where the same lines typed are refused. What
 stands in front of the script's run is read: `git checkout feature && ./pushmain.sh` is refused
 as the same checkout in front of the typed push is. With no python3 the script is the file the command's
-first words name, its pushes are read in the session's folder, and a push written only in a
-comment or a quoted string counts, which refuses more scripts than push.
+first words name, or a file found by the letters of its name as set out below, its pushes are
+read in the session's folder, and a push written only in a
+comment or a quoted string counts, which refuses more scripts than push. The crude cut reads a
+command, or a script's text, only where every character of it is plain (claude-config#5347): a
+letter, a digit, a space, a line break, one of `_ . / : = , @ + % ^ ~ -`, or one of the separators
+`;`, `|`, `&&` and `||`. Any other character is one the shell reads and the cut does not (a quote, a
+backslash, a redirection, a brace, a `$`, a backtick, a lone `&`, a bracket, a `#`, a tab, a word
+that opens with `=`), and which spelling of those hides a push from the cut is a list with no end,
+so none of it is read. One comment is plain by its place: a first line that opens with `#!` and
+holds behind it only letters, digits, spaces and `_ . / -` is set aside, and the lines under it are
+judged alone, so a script in plain words under `#!/usr/bin/env bash` is still read for what it
+pushes. The rule looks for git in the text itself: the word, cut by quotes or not, or a `$`, a
+backtick or a brace, any of which can make the word. Where a text that is not plain holds one of
+those and the command reaches the push reading, every merge gate refuses it in a sentence that says what is missing (`python3 is not on
+PATH`, `lib/shell-words.py` is missing, or the reader failed on it) and how to put that right,
+and the push hooks' questions (`ps_is_git_push`, `ps_is_git_commit`, `ps_is_git_add`) all three
+answer yes for it, so each hook goes on to its own checks (`ps__crude_unread` in
+`lib/push-scope.sh`). A command reaches the push reading as it does with python3: its text holds
+the word push, a pair of braces or a word cut by quoting. One that holds none of the three
+(`echo "$HOME"`, `git log --format="%h"`) passes, and so does one with an odd character
+that names no git and holds no `$`, backtick or brace (`cat .gitignore | grep "push"`). A command
+that is all comment gives the reader nothing to print with python3 present, and is read by the
+crude cut.
+A command also runs git through a file it runs, whose text is not the command's, and the crude
+cut places a script only where a piece's first words name it. What else runs a file is a list
+with no end (`nice` in front, a keyword, a pipe into a shell, a quote inside the name), so with
+no reader the command, and each script it reaches, is also read by its letters
+(`mt__crude_names` in `lib/merge-target.sh`): quotes and backslashes are dropped, and every word
+that names a file is read as a file the command runs, where the file is executable or the text
+holds a shell's name (`bash`, `sh`, `zsh`, `dash`, `ksh`), `source`, `eval` or a dot where a
+command starts. Such a file is judged as the cut judges one, its own text is read the same way
+four files deep, and its refusal ends by saying the file was found by its name. So with a
+`scripts/send.sh` that pushes to main, `nice bash scripts/send.sh`, `if true; then bash
+scripts/send.sh; fi` and `cat scripts/send.sh | bash` are refused, and so are `cat
+scripts/send.sh` and `chmod +x scripts/send.sh` where the file is executable, which the reading
+with python3 passes. Where the letters cannot show the file the command is refused as one
+nothing could read: its text holds a `$`, a backtick, a brace or a word that opens with `~name`,
+any of which can make a file's name, or it changes folder (`cd`, `pushd`, `popd`) and holds a
+shell's name or a relative path with a slash, which the new folder decides (`cd scripts && bash
+send.sh`). The pass is asked of the commands the script route reads with python3: those whose
+text holds a slash, the letters `sh`, `source`, `eval` or a dot in front of a space.
+The pass is asked after the routes that refuse in words of their own (a push, an option of
+rtk's), so those sentences stand where both apply (`mt__names_route`).
+A merge is held by reading the command twice (`mt__gh_unread_route`). The crude readings take
+each word as it is written, so a quote or a backslash inside a word, a line carried on, or a
+redirection glued to a word hides the word from them (`gh pr mer"g"e 7`, `g"h" pr merge 7`,
+`gh>/dev/null pr merge 7`, `cu"r"l -X PUT` at a merge endpoint, `cu"r"l` sending GraphQL a
+document from a file, `n"p"m run merge`). With no reader the command is read again by the same
+readings with those set aside, and refused as one nothing could read where that finds a merge
+the first reading did not: more pieces that merge through gh, a merge by a variable or an HTTP
+client, or the repository's merge tool. A command the two readings agree on is left as it was
+judged, so `git commit -m "merge the two lists"` and `grep -n "merge" notes.txt` pass with no
+python3, and `gh pr merge 7 --squash 2>&1 | tail -3` is judged as the merge it is. What hides a
+word is set aside as written, with no reading of where a quote opens and closes, so a quoted
+text that holds a merge's words behind a command's name (`echo "gh pr merge 7"`) is refused
+there. A script's text is judged by its words and never by its commands, so for a script the
+rule asks for letters (`mt__gh_unread`): a text that is not plain and holds the letters of a
+merge once its quotes and backslashes are dropped, or names gh beside a `$`, a backtick or a
+brace, is refused as unread. The pass over a text's words is one awk process, and where it
+gives nothing the command is refused as unread. Both rules hold where the reader fails as where
+there is none, and where the reader read the command and python3 then failed on the scripts it
+runs. With a reader on hand the merge rule holds only for a command the reader failed on
+(`PS__READ_FAILED`), so a command python3 reads pays for no process there.
+A refusal that says only that the command could not be read gives way to the rule on a folder
+change no gate follows (claude-config#5300), where the command holds a merge the gates can name
+(gh as written, or the repository's merge tool) beside such a change: `pushd "$X" && gh pr merge
+7 --squash` is refused for the `pushd`, in the sentence that names it and says how to write the
+merge (`mt_api_merge_untold`, `mt__crude_unplaced`). A piece refused only as unread (`pushd
+"$X"`, `eval "$GO"`) is no second merge to the count of merges in one command, where at most one
+merge was found and the command whole is refused as unread, and two merges beside such a piece
+are refused as more than one pull request (`mt_merge_span_why`). A push beside a folder change
+keeps the unread sentence, since the other tells a merge to name its repository. Two kinds of
+merge that the folder change rule lets through are refused as unread with no reader, and pass
+with python3: one whose words hold a `$` beside the letters `sh` (`gh pr merge "$N" --squash`),
+which sends it to the reading of the files a command runs, and one that names its repository
+behind a `pushd` to a variable, whose text holds the letters `push` and a `$`.
+Over 331 commands and a second set of 207 (ways of running a script file, scripts under a `#!`
+first line, merges with a word hidden, everyday pushes and merges), measured on 2026-12-19, none
+that the reading with python3 refuses passes with no python3, and python3's own answers do not
+depend on this reading. The fallback refuses 77 of
+the 331 and 13 of the 207 that python3 lets through: pushes to main
+python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
+`{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
+HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
+`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). No suite has its pass
+there, since nothing says how the file is run.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
@@ -5377,7 +5507,7 @@ repositories. Of the 484 commands of the
 seven day sample that hold such a pair (366 of them were not read before), `block-red-merge.sh`
 and `pr-review-gate.sh` refuse the same one with the tests changed as without, asked in a
 throwaway repository on 2026-12-15. With no reader installed nothing writes a pair out, and a
-command that names no merge leaves the gates as before.
+command that holds one is refused as one nothing could read (claude-config#5347).
 
 The questions the push hooks ask of a command, in `lib/push-scope.sh`, left on the same kind of
 test: a text that does not hold the word was no push, commit or add, so `git pu{sh,sh} origin x`,
@@ -5398,8 +5528,9 @@ well (`ps__built_text`). `test-push-scope.sh` asks each question of a braced com
 plain one both shells make of it, and holds the two answers equal; `test-check-add-scope.sh` and
 `test-require-tests-before-push.sh` hold the two gates to the same. A command with no such pair
 starts no reader, as before (`test-push-scope.sh` counts the starts). With no python3 nothing
-writes a pair out, so a pair makes no push and no add there, and `ps_add_scope_unreadable` does
-not report a path in braces as an add nothing could read.
+writes a pair out, and a command that holds one is answered yes for the push, the commit and the
+add alike (claude-config#5347, `ps__crude_unread`); `ps_add_scope_unreadable` still does not
+report a path in braces as an add nothing could read.
 
 A word cut by quoting is read the same way (claude-config#5179). bash and zsh take a quote and a
 backslash out of a word before they run it, so `g\it push --force origin main`, `"g"it push
@@ -6301,9 +6432,10 @@ Sleep mode outranks that bypass (Dan, 2026-11-24: "Respect sleep mode first"). T
 sent inside the helper, where no hook sees it, so sleep mode's rule for a typed `gh pr merge
 --admin` would never have judged it. While this Mac is asleep the helper therefore sends it only
 in a repository where sleep mode would allow an admin merge tonight: its entry in the night's
-lists, as settled at bedtime, is merge only, says a merge does not deploy, and says `adminMerge:
-green-pinned`. Anywhere else it stops with exit 1, saying sleep mode does not allow a merge past
-that review in that repository tonight, in sleep mode's own words for why. It never asks when the
+lists, as settled at bedtime, is merge only and either says a merge does not deploy and `adminMerge:
+green-pinned`, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it
+stops with exit 1, saying sleep mode does not allow a merge past that review in that repository
+tonight, in sleep mode's own words for why. It never asks when the
 run starts, because a run started before bedtime can still be running after it. It asks twice:
 once GitHub's answers allow the bypass, so a night that refuses stops before the checks gate is
 asked, and again as the very last thing before the merge is sent, after the checks gate, which
@@ -6476,7 +6608,9 @@ pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Lin
 its defaults are set by the code, not measured: `tolerance` 0, `window_days` 7, `min_merges` 10,
 `expiry_hours` 24), or `"brake": "off"`, which turns the brake off for that repository (below). A
 depth above 2 is refused,
-since no more is built. While one run holds the turn and runs its own checks, the run next behind it
+since no more is built. Only a run already waiting behind the holder is tested ahead, so the
+orchestrate skill starts each ready pull request's helper at once and leaves the order to the turn
+(claude-config#5018). While one run holds the turn and runs its own checks, the run next behind it
 asks `merge-ahead.sh tick`, at each look at GitHub and at once when the holder says it has brought its
 head up to date (a hint beside its ticket in the turn's folder). Only that run starts an ahead test,
 only for the merging account's own pull request, only once the holder's head holds main's tip, and
@@ -6490,7 +6624,9 @@ the two pull requests and heads in order and the workflows, so a retry, a restar
 arrives at the same tree. No ref outside `merge-line/` is ever written and no run is ever started on
 a pull request's head. Main moving by a merge outside the line, a new head on either pull request or
 a new holder cancels the run by its recorded id and builds again from the new main, at most twice in
-one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
+one wait, which is said. At the turn, a test whose holder stopped without merging (main still at the tip the
+tree was built on) is canceled as `holder-not-merged`, said and tallied by that name, never as an
+outside move (claude-config#5018). A red ahead run is said in the helper's status line with its failed job and
 that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
 the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
 test has it updated as soon as the reuse record of the tree the update will make (an artifact named
@@ -7347,7 +7483,22 @@ the background, does this, in order:
    as CI does. The check runs from the copy a Mac has installed, so the head's gate can list a
    line under a word that copy does not know: it says each such line, and runs the suite it names
    with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
-   the suites listed, by the gate's own comparison (above, "Six more guards"). Beside them it runs each script a pull request workflow step runs on the pull
+   the suites listed, by the gate's own comparison (above, "Six more guards"). With the suites
+   listed it runs what bringing main in adds, which neither the gate nor the branch's builder
+   ran (#5422): every suite main changed between the base the branch held before its newest
+   merge of main and the base it holds now that names a file the branch changes, by the rule the
+   merge helper reads (`lib/touched-suites.sh`), and every suite that runs a suite the branch
+   changes, by its path or through a pattern of suite names that says more than `test-*.sh`.
+   Measured on 2026-12-19, PR 5453's head (base 5dfd6ed5d before its merge of b166773) adds 9
+   suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
+   PR 5417's head adds the 2 drafts suites that run its changed suite through
+   `test-slack-drafts-*.sh`, `test-slack-drafts-comment-start.sh` among them, where CI failed. Every
+   suite reading what the branch changes, the rule first built, chose 174 suites for PR 5453 and,
+   measured the same day, took 56 minutes against 5 for the 69 listed. As a guard, the suites are costed first by the
+   seconds the runner's deal records each took on this Mac, one after another, and a cost past
+   three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once with the cost,
+   the files that chose most of them, and the `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit,
+   never cut down to what fits. Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it. A review that
@@ -11891,8 +12042,9 @@ main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when 
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
-(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944,
-long-lines-outside 0.826). The budget row's line is 0.900 and is not fitted. The budget row is
+(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944), and
+long-lines-outside 0.867, refit in #5428 when its limit became 1.25 of the cut timed beside it with
+no fixed seconds added, which had made a fast runner read a lower share of the same work. The budget row's line is 0.900 and is not fitted. The budget row is
 read against a yardstick (#4991): the scripts suite times the yardstick the cost cases use
 (`payload/hooks/lib/gate-yardstick.py`) by the wall clock, 4 samples before the judgement and 4
 after, and prints them with the seconds a sample takes on the personal MacBook. The row is the
@@ -16855,6 +17007,12 @@ fills in. The scan fails a mod line holding a pull request's merge address in a 
 (`pulls\/...\/merge`) or the merging mutation's name. `tests/api-merge-fixtures.ts` holds the
 reader to the calls it lists, as mod-kit's gh reader gives them, and a mod's tests answer a
 `gh api` call from a copy of that table.
+Whether a line, as written, is the installed merge helper typed plainly is answered only by
+`plainHelperLine` in `hooks/helperline.ts`, kept by a mod that trusts the helper's own gates at
+`hooks/mod-kit/helperline.ts` (#4920: scope modes held the helper's installed path and the shape
+of such a line itself, a second way of finding the helper by its file's name). It reads the text
+alone: the copy in the home folder's `.claude`, at most one `cd <folder> &&` before it, the pull
+request's number and the helper's flags but `--log`, and at most `2>&1` after them.
 Text Dan approves in a picker is judged by one check, `askFault` in `hooks/shown.ts`, kept by each
 mod that reads a picker's answer at `hooks/mod-kit/shown.ts` (#3321, built for the lesson picker in
 #3295 and moved here unchanged). Claude Code's dialog cuts a question at 2,000 characters and draws
@@ -18833,16 +18991,37 @@ The line also says that the parts after it were not read and that nothing read t
 later pass runs that night, so it stays under Needs a look. What may merge and
 deploy overnight is per repository (#843): this Mac's own `mods/sleep-repos.local.json` (#1568)
 lists `mergeOnly` (never deploy; a merge runs only where `mergeDeploys` is false, and true or unsaid
-leaves the green PR open) and `mayDeploy`, and `waitOwners` names owners every repository of which
-waits (no merge, no deploy), listed or not, in any case and ahead of both lists. A `mergeOnly`
+leaves the green PR open, but for an entry that says `deployingMerge`, below) and `mayDeploy`, and
+`waitOwners` names owners every repository of which waits (no merge, no deploy), listed or not, in
+any case and ahead of both lists. A `mergeOnly`
 entry may also say `"adminMerge": "green-pinned"` (#2125; no entry says it unless Dan writes it),
 and only there is a `gh pr merge --admin` allowed overnight, judged in `hooks/adminmerge.ts`: a
 squash pinned by `--match-head-commit` to the full sha of an open, non draft PR's head, on the
 checkout's own repository, once GitHub shows every check the base branch requires (its rulesets and
 its branch protection) as success on that commit, with no other check run failed or unfinished and
 no status pending or failed. Anything GitHub does not answer, a base branch requiring no checks at
-all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys)
-refuse; any other `adminMerge` value makes the whole file unreadable. Dan's list, confirmed on
+all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys
+and its entry does not say `deployingMerge`) refuse; any other `adminMerge` value makes the whole
+file unreadable. A `mergeOnly` entry that says
+`"mergeDeploys": true` may also say `"deployingMerge": "green-pinned"` (#4920; no entry says it
+unless Dan writes it). There a merge that deploys runs overnight, and only in two forms, each held
+to a pinned head commit and its checks by something else: the merge helper installed in `~/.claude`
+(`hooks/lib/merge-when-ready.sh`, never a checkout's copy), and a typed `gh pr merge --admin`, which
+is judged as above with no `adminMerge` needed beside it. The helper counts only where the whole
+line, as written, has one shape: at most one `cd` to a folder written out, joined by `&&`, then
+the installed helper run by itself or handed to `bash` (with at most rtk in front), then the pull
+request's number and the helper's flags but `--log`, which names a file it writes, then at most
+`2>&1`. A pipe is outside the shape, since the session is told the exit of the pipe's last
+program in place of the helper's. Its own gates are what hold the merge, and a
+variable set anywhere in the line, a file written, or another program in front can swap them, so a
+line holding anything else is no helper form, harmless or not. Nothing yet reads whether the deploy
+that merge starts succeeded, or stops the next merge after one that failed: that is the second
+half of #4920. Every other way of merging there is refused in words that name those two forms
+(`pinnedFormOf` and `refusalOf` in
+`hooks/mergedeploy.ts`, the helper's shape read by `plainHelperLine` in the mod's copy of mod-kit's
+`hooks/helperline.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
+as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
+true`, makes the whole file unreadable. Dan's list, confirmed on
 2026-10-07, is in that file and summarised under "Sleep mode" below, without naming the
 repositories (#2112). One label may be set on a PR overnight (#3439, judged in
 `hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
@@ -21238,7 +21417,8 @@ public and several of them are work repositories (#2112).
 
 The file has three lists: `waitOwners` (owners every repository of which waits, which outranks the
 other two), `mergeOnly` (merging allowed, deploying never; each entry says with `mergeDeploys`
-whether a merge there deploys by itself, and only `false` lets the merge run) and `mayDeploy`. A
+whether a merge there deploys by itself, and only `false` lets the merge run, unless the entry also
+says `deployingMerge`, below) and `mayDeploy`. A
 repository on both lists, or one GitHub cannot confirm at bedtime, waits.
 
 A `mergeOnly` entry can opt in to admin merges of green pull requests overnight by adding
@@ -21249,6 +21429,26 @@ request, and only when GitHub shows every check the base branch requires passing
 nothing else failing or still running. If GitHub cannot be read, the branch requires no checks, or
 anything else is unclear, the merge is refused and waits for the morning. Any other `adminMerge`
 value makes the whole file unreadable, so the night waits everywhere rather than guessing.
+
+A `mergeOnly` entry whose merge deploys can opt in to merging overnight anyway by adding
+`"deployingMerge": "green-pinned"`, as in `{ "repo": "owner/name", "mergeDeploys": true,
+"deployingMerge": "green-pinned" }`. No repository is opted in until you add that yourself, and like
+every change to this file it counts from the next night, since the lists are settled at bedtime. A
+merge there then goes ahead overnight only through the merge helper installed in `~/.claude`, or as
+an admin merge held to the same rules as above: a squash pinned to the exact commit at the head of
+an open pull request, with every check the base branch requires passing on that commit and nothing
+else failing or still running. A merge sent any other way is refused and told those two forms, and
+a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
+~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
+with nothing in front of `bash` but `cd <folder> &&` and nothing after the flags but `2>&1`. The
+folder is written in letters, digits and `. _ - /`, with `~/` allowed at its start, or wholly in
+quotes, where spaces are allowed and `~` is not. A pipe such as `| tail` is refused, because it
+hides how the helper ended. Sleep mode does not yet check that the deploy a merge starts
+succeeded, and does not yet stop further merges after one that failed (the second half of #4920),
+so until that lands a failed deploy overnight is caught only by the repository's own alerts. The
+setting is only for an entry
+that says `"mergeDeploys": true`; anywhere else, or with any other value, it makes the whole file
+unreadable.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's

@@ -801,14 +801,31 @@ unread_move "command \$P x; $MERGE 7" "$root/plain" "\$P, a command named by a v
   "#5300 with no reader, a merge behind a command named by a variable behind command"
 unread_move "\`tool\` x; $MERGE 7" "$root/plain" "\`tool\`, a command named by a variable, $MAY_MOVE" \
   "control: with no reader, a merge behind a command named by a backquoted substitution"
-told "PR_REVIEW_READ=abc123 $MERGE \"\$N\" --squash" "control: with no reader, a merge behind its own assignment, its number a variable"
-told "GH_TOKEN=\"\$(gh auth token -u x)\" $MERGE \"\$N\" --squash" "control: with no reader, a merge behind an assignment of a quoted substitution"
+# Three of these controls are refused with no reader all the same, as commands nothing could read:
+# a $ beside the letters sh (--squash) can make the name of a file a shell runs, and one beside
+# the letters push (pushd) can make the name git. The reading of a folder change still finds
+# nothing in them to refuse, which is what the control is for, so each is held to both.
+unread_only() {  # $1 = command, $2 = what
+  if mt_api_merge_untold "$1" && [[ "$MT_API_WHY" == "this command could not be read: "* ]]; then pass
+  else fail "$2: not refused as a command nothing could read (said [$MT_API_WHY])"; fi
+  if (mt__unplaced_why "$1" >/dev/null); then fail "$2: read as a merge beside a folder change no gate follows (said [$(mt__unplaced_why "$1")])"
+  else pass; fi
+}
+unread_only "PR_REVIEW_READ=abc123 $MERGE \"\$N\" --squash" "control: with no reader, a merge behind its own assignment, its number a variable"
+unread_only "GH_TOKEN=\"\$(gh auth token -u x)\" $MERGE \"\$N\" --squash" "control: with no reader, a merge behind an assignment of a quoted substitution"
+told "PR_REVIEW_READ=abc123 $MERGE \"\$N\" --rebase" "control: with no reader, a merge behind its own assignment, its number a variable and no letters of a shell's name"
 told "n=\$(gh pr view --json number -q .number); $MERGE \"\$n\"" "control: with no reader, a merge whose number a substitution of a written command gave"
 told "gh pr checks 7 2>&1 | tail -3; $MERGE 7 --squash 2>&1" "control: with no reader, a merge beside a redirection that holds an &"
 told "[ \"\$(gh pr view 7 --json state -q .state)\" = OPEN ] && $MERGE 7" "control: with no reader, a merge behind a test of a substitution"
 told "$MERGE 7 --squash" "control: with no reader, a merge alone"
-told "pushd \"\$X\" && $MERGE 7 --repo acme/widget" "control: with no reader, a merge naming its repository behind a pushd"
+unread_only "pushd \"\$X\" && $MERGE 7 --repo acme/widget" "control: with no reader, a merge naming its repository behind a pushd"
 told "log() { echo x; }; log; $MERGE 7" "control: with no reader, a function in a command that changes no folder"
+# A piece nothing could read beside one merge is no second merge: the command is refused for what
+# stands in it. Beside two merges it is refused as more than one pull request, as two alone are.
+if why="$(mt_merge_span_why "eval \"\$GO\" && $MERGE 7 && $MERGE 8" "$root/plain")" && [[ "$why" == "this command runs more than one merge"* ]]; then pass
+else fail "with no reader, two merges behind a piece nothing could read: not refused as more than one merge (said [$why])"; fi
+if why="$(mt_merge_span_why "$MERGE 7 && $MERGE 8" "$root/plain")" && [[ "$why" == "this command runs more than one merge"* ]]; then pass
+else fail "control: with no reader, two merges alone: not refused as more than one merge (said [$why])"; fi
 MT_SHELL_WORDS="$saved_sw"; PS_SHELL_WORDS="$saved_ps"
 # A folder change is looked for in the command, so a merge's record asked about with no command
 # is placed nowhere, never read as a merge beside none.

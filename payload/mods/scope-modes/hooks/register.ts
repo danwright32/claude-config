@@ -1366,9 +1366,10 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   // is most calls, and needs nothing read.
   // A push or a gh call is never let through on that pass: which branch is the default is only
   // known once the folder is read (`develop` is neither main nor master).
-  if (!needsOf(commands).branch && !judgeNight(night, commands, commands.map(() => null))) return undefined
+  if (!needsOf(commands).branch && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return undefined
   const needs = needsOf(commands)
-  const dirs = dirsOf(commands, await $.session.cwd(), (await $.env.get('HOME')) ?? '', raw)
+  const home = (await $.env.get('HOME')) ?? ''
+  const dirs = dirsOf(commands, await $.session.cwd(), home, raw)
   // What each folder a command runs in says: its origin, branches and package scripts, read once.
   const read = new Map<string, Place>()
   const placeAt = async (dir: string): Promise<Place> => {
@@ -1407,7 +1408,7 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   }
   const places: (Place | null)[] = []
   for (const d of dirs) places.push(d === null ? null : await placeAt(d))
-  return judgeNight(night, commands, places)
+  return judgeNight(night, commands, places, home, raw)
 }
 
 // A repository closed for the night, as the report's question for Dan (#835 renders questions):
