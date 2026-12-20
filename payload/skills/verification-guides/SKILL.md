@@ -560,14 +560,20 @@ line and the same request to this Mac's own address left one. Nothing in a run t
 whether serve made such a request, so where the log stood in, the reason says what the reading
 found of NSURLSession, and a served app that uses it can read `clean` beside a request nobody
 saw. The log was measured on
-macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network. IPv6 through
-a gateway could not be measured there, so on a Mac that has a route for IPv6 beyond its own
-network the log stands in for nothing. The monitor reads the Mac's IPv6 routing table
+macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network, and on
+2026-12-19 for IPv6 through one kind of gateway route: a TCP connect and a UDP connect to an
+unused address in a prefix routed through a gateway on `en0` each left a line in six readings
+of six (#5445). No other route for IPv6 beyond a Mac's own network was measured, and that one on
+no other macOS version, so on a Mac that has a route the log was not measured through the log
+stands in for nothing. The monitor reads the Mac's IPv6 routing table
 (`netstat -rn -f inet6`) when the reader begins, after each test connection of the heartbeat and
 at the end (#5267). A route counts unless it is one found on a Mac with no IPv6 beyond its
 network: one tied to a single interface, as a tunnel's default route is, the loopback's, a link
 local or multicast one, this Mac's own address, a neighbor on its network, or the prefix of the
-network it is on. So a route through a gateway counts, for every address or for one prefix. A
+network it is on. So a route through a gateway counts, for every address or for one prefix,
+with one exception: on macOS 27.2, the kind that was measured, a route for one prefix through a
+gateway on `en0` with the flags `UGc`. On any other macOS version, and where the version cannot
+be read, that route counts too. A
 route seen at any one look counts for the whole run, and so does a table that could not be read
 or was in a shape never measured. What the log shows of the run's own connections is judged on
 such a Mac all the same. The receipt records it as `egress.kernel`: `state`
