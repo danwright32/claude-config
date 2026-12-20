@@ -7814,6 +7814,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L940. A file only another system reads, such as a CI workflow, is dropped whole by that system on one syntax error while every test still passes, so the test suite must parse it the way that system does.**
+  (slate#6456, 2026-12-19)
+  NO CHECK: each project keeps its own workflow files, so each needs its own parse test; Slate's is built in slate#6456
+  SHORT: A file only another system parses (a CI workflow) is dropped whole on one syntax error, so tests must parse it as that system does.
 - **L938. A hand write to one field of a record in a system with automation can change fields it never names, and field history tracks only some of them, so snapshot the whole record and every synced copy before the write and compare them after.**
   (slate#6382, 2026-12-18)
   NO CHECK: connector writes go through MCP tools whose record state no hook reads before and after
