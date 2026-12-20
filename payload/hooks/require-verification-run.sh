@@ -71,7 +71,8 @@
 #
 # Seams, for the tests: VR_READ_TRIES (3 in all), VR_READ_RETRY_SECONDS (2), VR_READ_BUDGET_SECONDS
 # (15, against a hook timeout of 30; MT_GATE_READ_BUDGET_SECONDS, which merge-when-ready.sh sets,
-# when it is unset), VR_SLEEP (sleep), all chosen, not measured; VR_SCRIPTS (the
+# when it is unset), VR_SLEEP (sleep), all chosen, not measured; VR_CLOCK (the read budget's clock,
+# the shell's own SECONDS when unset); VR_SCRIPTS (the
 # skill's scripts folder); VERIFICATION_HOME (where receipts and the tally live, verification.py).
 
 set -uo pipefail
@@ -208,8 +209,21 @@ READ_SLEEP="${VR_SLEEP:-sleep}"
 BUDGET_SPENT="this hook's read budget of $READ_DEADLINE seconds was spent before it could be read"
 TRIED_WITHIN=". Tried within this hook's read budget ($READ_TRIES tries, $READ_DEADLINE seconds)"
 read_again(){ mt_retry_read "$READ_TRIES" "$READ_WAIT" "$READ_SLEEP" "$READ_DEADLINE" "" "$1"; }
+# VR_CLOCK, a test seam unset everywhere else, names a command printing what the clock reads now. It
+# sets SECONDS itself before each budget check, so mt_retry_read's deadline reads the same clock, and
+# a test holds the clock still or moves it past the budget without waiting on real time (#5475). A
+# clock that prints no number reads as past the budget, so a broken seam refuses rather than falling
+# back to real time unnoticed.
+vr_clock(){
+  [ -n "${VR_CLOCK:-}" ] || return 0
+  local now
+  now="$("$VR_CLOCK" 2>/dev/null)"
+  case "$now" in ''|*[!0-9]*) now=$((READ_DEADLINE + 1)) ;; esac
+  SECONDS="$now"
+}
 
 read_view(){
+  vr_clock
   if [ "$SECONDS" -gt "$READ_DEADLINE" ]; then
     envelope=$(jq -nc --arg e "$BUDGET_SPENT" '{found: false, wrongRepo: "", notFound: false, error: $e}')
     return 1
@@ -255,6 +269,7 @@ fi
 # in was refused or the network to GitHub failed on every try, that in its own words (#1615, #1728).
 VR_OUT=""; VR_WHAT=""; VR_FAIL=""; VR_UNANSWERED=""; VR_ARGS=()
 vr__read(){
+  vr_clock
   if [ "$SECONDS" -gt "$READ_DEADLINE" ]; then
     MT_READ_STATE="unknown"; MT_READ_ERR="$BUDGET_SPENT"; return 1
   fi
