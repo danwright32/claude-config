@@ -2461,6 +2461,15 @@ measurement, and never less than 5), well inside the 90 a waiting run waits. A t
 its place. A lock whose recorded process has ended is still broken at once, and so is a folder with
 no process whose date cannot be read or lies well ahead of now, since its age cannot be judged.
 
+A run that finds the lock taken and then finds it gone, its holder having let go in between, tries
+the lock again rather than judging a holder that is no longer there (#5499). It used to take the
+missing process for a dead one and remove whatever lock folder stood there by its next look, which
+could be one a third run had just made, and two runs then worked in one clone at once. Taking over a
+lock left by a run that is not running goes one run at a time through `.sync-lock.break`: the run
+reads the lock again under it and removes it only if it still names the process it judged (or, with
+no process, still carries the date it judged), so two runs that both judged one dead lock remove it
+once between them, never the lock one of them has just made in its place.
+
 ## Receiving config checks what it just installed
 
 A run that lands anything under `hooks/` runs `~/.claude/hooks/run-all-tests.sh` before it reports,
@@ -22354,6 +22363,27 @@ absent means nobody is waiting, which is the normal state. It names the waiting 
 is created by a hard link, so two waiters cannot both hold it. The pull removes it on taking the
 lock or at its deadline; one left by a process that has gone, or older than any wait could last, is
 removed by the next run rather than honoured
+
+</td></tr>
+<tr><td>
+
+`.sync-lock.break`
+
+</td><td>
+
+a run taking over a lock left by a run that is not running, for the moment it takes to read the
+lock again and remove it (#5499)
+
+</td><td>
+
+every run that judges the lock left behind, before it removes it
+
+</td><td>
+
+absent is the normal state. Present, another run is taking the lock over and this one waits its
+turn, so two runs never remove one lock between them. An empty folder, so git never lists it. One
+older than `SYNC_LOCK_ID_MAX_AGE` was left by a run that ended inside a takeover, and the next run
+removes it and says so
 
 </td></tr>
 <tr><td>

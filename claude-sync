@@ -1160,6 +1160,35 @@ lock_idless_mtime(){   # $1 = SYNC_LOCK_ID_MAX_AGE in seconds
   [ "$(( m - now ))" -le "$1" ] || return 1
   printf '%s' "$m"
 }
+# Removes the lock folder judged to be left by a run that is not running, and succeeds; fails,
+# removing nothing, when it is not that folder any more or another run is taking it over now.
+# Takeovers go one at a time through $SYNC_LOCK.break, as lib/pid-lock.sh's do, and the folder is
+# read again under it: two runs judging one dead run's lock each removed it, the second removing the
+# lock the first had just made in its place, and two runs then worked in one clone at once
+# (claude-config#5499). The folder is the judged one while it still holds the judged pid or, with no
+# pid judged, still holds none and carries the judged date, since a folder made since is dated now.
+# Nothing else can replace it under .break: a new lock is made only once it is gone, and only a
+# takeover removes a lock that is not its own. A .break older than SYNC_LOCK_ID_MAX_AGE is left by
+# a run that ended inside a takeover, which lasts a moment, and is removed if it still carries that
+# date, so it delays a takeover and never stops one for good.
+lock_take_over(){   # $1 = the pid judged, or nothing  $2 = the folder's date judged, when no pid was
+  local brk="$SYNC_LOCK.break" bm took=1
+  if ! mkdir "$brk" 2>/dev/null; then
+    bm="$(file_mtime "$brk")"
+    case "$bm" in ''|*[!0-9]*) return 1 ;; esac
+    if [ "$(( $(date +%s) - bm ))" -gt "$(lock_id_max_age)" ] && [ "$(file_mtime "$brk")" = "$bm" ] \
+      && rmdir "$brk" 2>/dev/null; then
+      echo "claude-sync: removed $brk, which a run that ended while taking over the sync lock left behind, so the lock can be taken over again." >&2
+    fi
+    return 1
+  fi
+  if [ -d "$SYNC_LOCK" ] && [ "$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)" = "$1" ] \
+    && { [ -n "$1" ] || [ "$(file_mtime "$SYNC_LOCK")" = "${2:-}" ]; }; then
+    rm -rf "$SYNC_LOCK" 2>/dev/null && took=0
+  fi
+  rmdir "$brk" 2>/dev/null || true
+  return "$took"
+}
 
 acquire_lock(){
   # `max` is SECONDS, measured against the clock. It used to be counted in turns of this loop, one
@@ -1176,7 +1205,7 @@ acquire_lock(){
   # refuses at that named deadline in its own words (L110). And it takes the place at the front
   # while it waits: a mkdir lock has no queue, so a run that only retried would lose the free lock to
   # every watcher tick that happened to start in between, for as long as edits kept coming (L1012).
-  local broke=0 max="${SYNC_LOCK_WAIT:-90}" pid lock_host="" lock_t0 ahead owner=0 unread_pid="" lock_idless_age lock_idless_m
+  local broke=0 max="${SYNC_LOCK_WAIT:-90}" pid lock_host="" lock_t0 ahead owner=0 unread_pid="" lock_idless_age lock_idless_m lock_seen_m=""
   local idless_max; idless_max="$(lock_id_max_age)"
   local patient="${LOCK_PATIENT:-0}" said_wait=0 last_report report_every="${SYNC_LOCK_WAIT_REPORT:-30}"
   LOCK_REFUSAL=""
@@ -1253,13 +1282,20 @@ acquire_lock(){
     # in one clone at once (claude-config#4728). So it is held until the folder itself is older than
     # SYNC_LOCK_ID_MAX_AGE, which only a run that died in that gap leaves behind. A folder whose age
     # cannot be judged goes on to the rules below, as every lock with no pid did before.
+    lock_seen_m=""
+    if [ -z "$pid" ] && [ ! -d "$SYNC_LOCK" ]; then
+      # Let go between the mkdir above and this read, so there is no holder to judge, and the lock is
+      # tried again. Taken for a dead holder, the lock folder a third run made by the next look was
+      # removed under it, and two runs worked in one clone at once (claude-config#5499).
+      lock_wait_expired && { lock_give_up; return 1; }
+      sleep "$SYNC_POLL_INTERVAL"
+      continue
+    fi
     if [ -z "$pid" ] && lock_idless_m="$(lock_idless_mtime "$idless_max")"; then
       lock_idless_age=$(( $(date +%s) - lock_idless_m ))
-      # The removal is the last part of the same list as the final check, with nothing run between
-      # them but starting rm: the folder still carries the date judged above, so it is not one another
-      # waiter has just broken and made afresh, and it still holds no pid. Said once it is done.
-      if [ "$lock_idless_age" -gt "$idless_max" ] && [ "$(file_mtime "$SYNC_LOCK")" = "$lock_idless_m" ] \
-        && [ ! -s "$SYNC_LOCK/pid" ] && rm -rf "$SYNC_LOCK" 2>/dev/null; then
+      # Taken over only while the folder still carries the date judged above and holds no pid, so it
+      # is not one another waiter has just broken and made afresh (lock_take_over). Said once done.
+      if [ "$lock_idless_age" -gt "$idless_max" ] && lock_take_over "" "$lock_idless_m"; then
         echo "claude-sync: broke a lock in $SYNC_LOCK that recorded no process for $(wait_in_words "$lock_idless_age") (older than SYNC_LOCK_ID_MAX_AGE=${idless_max}s), so the run that took it ended before it could write its pid." >&2
         broke=$((broke+1))
         [ "$broke" -le 5 ] && continue
@@ -1269,6 +1305,9 @@ acquire_lock(){
       sleep "$SYNC_POLL_INTERVAL"
       continue
     fi
+    # The date of a folder with no pid whose age could not be judged, which a takeover below checks
+    # is still the folder's, so a lock made since is never the one removed.
+    [ -n "$pid" ] || lock_seen_m="$(file_mtime "$SYNC_LOCK")"
     # A lock older than any plausible run is broken REGARDLESS of whether its recorded pid
     # looks alive. Liveness alone is not enough for a folder copied or restored from a
     # backup: the pid in it belongs to a process on a DIFFERENT machine, and if some
@@ -1299,9 +1338,9 @@ acquire_lock(){
       sleep "$SYNC_POLL_INTERVAL"
       continue
     fi
-    if [ "$(lock_age_seconds)" -gt "${SYNC_LOCK_MAX_AGE:-3600}" ] 2>/dev/null; then
+    if [ "$(lock_age_seconds)" -gt "${SYNC_LOCK_MAX_AGE:-3600}" ] 2>/dev/null \
+      && lock_take_over "$pid" "$lock_seen_m"; then
       echo "claude-sync: broke a stale lock in $SYNC_LOCK (older than ${SYNC_LOCK_MAX_AGE:-3600}s, so no run can still be holding it)." >&2
-      rm -rf "$SYNC_LOCK" 2>/dev/null || true
       broke=$((broke+1))
       [ "$broke" -le 5 ] && continue
     fi
@@ -1309,15 +1348,12 @@ acquire_lock(){
       # A crashed run must not wedge syncing for good, so a lock whose owner is gone has
       # to be breakable. This reading deliberately does NOT decide who takes over: two
       # runs can reach here together and both judge the same dead pid. The mkdir at the
-      # top of the loop is the arbiter and only one of them can win it. Re-reading the pid
-      # first means a lock a NEW live run has just created is left alone (L157: acting on
-      # a judgement formed before an atomic step reopens the race it appears to close).
-      # What remains is a window of microseconds where two runs break the SAME dead lock,
-      # and the result of that is two overlapping runs, which is exactly what happened
-      # before this existed. So it is never worse than not locking, and the common cases
-      # (a live holder, an ordinary crash) are closed.
-      if [ "$pid" = "$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)" ]; then
-        rm -rf "$SYNC_LOCK" 2>/dev/null || true
+      # top of the loop is the arbiter and only one of them can win it. The takeover reads
+      # the lock again under $SYNC_LOCK.break, so a lock a NEW live run has just created is
+      # left alone, and two runs judging the same dead lock remove it once between them
+      # (L157: acting on a judgement formed before an atomic step reopens the race it
+      # appears to close; claude-config#5499).
+      if lock_take_over "$pid" "$lock_seen_m"; then
         broke=$((broke+1))
         # Bounded: a lock that cannot be removed at all (a permissions problem, a full
         # disk) must time out like any other, never spin here forever.
