@@ -2101,7 +2101,7 @@ def held_by_an_older_run(home, repo):
         os.close(fd)
 
 
-def abandon_start(err, repo, rdir, wt, lock_fd, opened=(), method=egress.MEASURE):
+def abandon_start(err, repo, rdir, wt, lock_fd, opened=(), *, method):
     """Undo a start whose setup failed, record why, and raise the failure. Never returns.
 
     Runs for every failure, a named refusal or not (claude-config#1570). The original error is never
@@ -2377,10 +2377,11 @@ def drive(rid, area, args):
                                " keeps its word in, %s, does not say what they run under, so the drive helper was"
                                " not run. Stop this run and start a new run" % (rid, rec.get("run_folder")))
     wrap = said["sandbox"] if said else []
-    # One test connection right before the helper starts and one right after it ends, which the run's
-    # monitor reads from this Mac's ledger (claude-config#3576). A call that is interrupted makes no
-    # second one, and the run then reads unmeasured: what the helper started may still be running.
-    # None for a run with no monitor.
+    # Under a monitor that asks for them (beats), one test connection right before the helper starts
+    # and one right after it ends, which the run's monitor reads from this Mac's ledger
+    # (claude-config#3576). A call that is interrupted makes no second one, and the run then reads
+    # unmeasured: what the helper started may still be running. A monitor that asks for none is told
+    # the call's process instead, below. None for a run with no monitor.
     around = said["ledger"] if said else None
     call = "%d-%d" % (os.getpid(), time.time_ns())
     beats = bool(said) and said["beats"]

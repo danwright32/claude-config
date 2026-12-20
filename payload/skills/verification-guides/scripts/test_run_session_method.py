@@ -131,5 +131,15 @@ class MethodInWholeRuns(RunFixture):
         self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was made for a file that is refused")
 
 
+
+class AbandonedStartNamesItsMethod(unittest.TestCase):
+    def test_an_abandoned_start_cannot_be_recorded_without_saying_which_method_its_run_used(self):
+        import inspect
+        import run_session
+        method = inspect.signature(run_session.abandon_start).parameters["method"]
+        self.assertIs(method.default, inspect.Parameter.empty,
+                      "a caller that leaves the method out would record a refuse run's abandoned start as measured")
+        self.assertIs(method.kind, inspect.Parameter.KEYWORD_ONLY)
+
 if __name__ == "__main__":
     unittest.main()
