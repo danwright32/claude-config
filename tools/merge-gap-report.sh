@@ -74,6 +74,16 @@
 #             or would save. The other outcomes are counted by name. It reads the records alone and
 #             asks GitHub nothing; with no such merge it says unmeasured, never 0.
 #
+#   declines  of every run whose timing record ended in the window, merged or not, how many met a
+#             decline or a cancel from the merge line, and how many runs met each reason, an
+#             ineligible decline by its clause (declined:ineligible:queue). A run is counted once for
+#             each reason, from line_why where the record has it and from its line value where it
+#             does not; a bare declined:ineligible there is counted as
+#             declined:ineligible:clause-not-recorded (claude-config#5486). It reads the records alone
+#             and asks GitHub nothing; with no record ended in the window it says unmeasured, never 0.
+#             Once, beside the count of records read, it says how many records hold an ineligible
+#             decline that names no clause, when any do.
+#
 # reuse and main_red each refuse, as unmeasured too-many-runs, more runs to read than MERGE_GAP_MAX_RUNS (default
 # 1000, the most GitHub lists for a filtered query); a refusal is not a failure of the report. With more than one window, a spread line gives the min, median and max
 # of the median waiting gap over the windows that measured one (L395). A window with no merges says
@@ -223,6 +233,14 @@ if [ -f "$rec_file" ]; then
   rec_read="$(jq length "$work/records")"
   rec_lines="$(grep -c '[^[:space:]]' "$rec_file")"
   say "timing records: $rec_read read, $(( rec_lines - rec_read )) lines skipped that are not a JSON object, from $rec_file"
+  # A record kept no reason beside its line value before line_why (version 3), so an ineligible
+  # decline there names no clause. Keyed on the field, never on a version number (L255).
+  unclaused="$(jq '[.[] | select((has("line_why") | not) and .line == "declined:ineligible")] | length' "$work/records" 2>/dev/null)" || unclaused=""
+  case "$unclaused" in
+    ''|*[!0-9]*) say "timing records: whether any holds declined:ineligible with no clause could not be read" ;;
+    0) ;;
+    *) say "timing records: $unclaused hold declined:ineligible with no clause, written before version 3, so which clause declined them cannot be told" ;;
+  esac
 else
   echo '[]' > "$work/records"
   say "timing records: none, as $rec_file does not exist"
@@ -516,6 +534,26 @@ ahead_report(){   # ahead_report <since epoch> <until epoch>
   say "ahead: window $label $out, calls=0"
 }
 
+# From the timing records alone, every run whose record ended in the window, merged or not: each
+# decline and cancel it met, a run counted once for each reason. line_why holds every one a run met;
+# a record without it has only its line value, the last thing the line did.
+declines_report(){   # declines_report <since epoch> <until epoch>
+  local label="$(iso "$1")..$(iso "$2")" out
+  out="$(jq -r --argjson s "$1" --argjson u "$2" '
+    def kept: startswith("declined:") or startswith("canceled:");
+    [.[] | select((.ended | type) == "number" and .ended >= $s and .ended < $u)] as $runs
+    | [$runs[] | (if (.line_why | type) == "array" then [.line_why[] | .line? | select(type == "string")]
+                  else [.line | select(type == "string")] end)
+       | map(select(kept) | if . == "declined:ineligible" then "declined:ineligible:clause-not-recorded" else . end) | unique
+       | select(length > 0)] as $met
+    | ([$met[][]] | group_by(.) | map("\(.[0])=\(length)") | join(", ")) as $by
+    | if ($runs | length) == 0 then "unmeasured: no timing record ended in the window"
+      elif ($met | length) == 0 then "runs=\($runs | length), of which none met a decline or cancel"
+      else "runs=\($runs | length), of which \($met | length) met a decline or cancel; runs by reason: \($by)" end' "$work/records" 2>/dev/null)" || out=""
+  if [ -z "$out" ]; then say "declines: window $label UNMEASURED: the timing records could not be read for the line's declines and cancels."; failed=1; return; fi
+  say "declines: window $label $out, calls=0"
+}
+
 printf 'prev\tpr\tgap\tbusy\trecord\tturn_wait\tsettle_wait\tupdate_to_first_job\tci\tlessons_review\tapproval_wait\tpoll_lag\tmerge\tother\trunner_queue\tunsplit_before_ci\tunsplit_after_green\n' > "$work/pairs"
 : > "$work/medians"
 for (( i = 0; i < windows; i++ )); do
@@ -524,6 +562,7 @@ for (( i = 0; i < windows; i++ )); do
   main_red_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
   tree_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
   ahead_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
+  declines_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
 done
 if [ "$windows" -gt 1 ]; then
   if [ -s "$work/medians" ]; then

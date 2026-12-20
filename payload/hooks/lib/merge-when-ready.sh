@@ -326,7 +326,8 @@
 # base to settle (ended by an update, a look finding the head current, or the run's end), when the checks of each head were seen green and its lessons review done, each
 # merge sent, the head it ended on, its exit and the outcome (merged, already-merged, stopped,
 # out-of-time, refused, signal or other), and what the merge line did for it (line, version 2,
-# claude-config#4772: see ahead_line). Times are epoch seconds from this run's clock. The writer
+# claude-config#4772: see ahead_line) with every decline and cancel it met, each as its line value
+# and the line's whole reason (line_why, version 3, claude-config#5486). Times are epoch seconds from this run's clock. The writer
 # is best effort and never changes the exit (L95): a record it cannot write is said on stderr and in
 # the log. tools/merge-gap-report.sh reads it, and counts the merges it finds no record for (L90).
 #
@@ -641,16 +642,17 @@ tm_write(){   # tm_write <exit>: one line appended, never a change to the exit
   line="$(jq -nc --arg repo "$slug" --arg pr "$pr" --arg started "$t0" --arg ended "$ended" --arg rc "$rc" \
     --arg outcome "$outcome" --arg head "${head:-}" --arg joined "$tm_joined" --arg taken "$tm_taken" \
     --arg updates "$tm_updates" --arg settles "$tm_settles" --arg green "$tm_green" --arg review "$tm_review" \
-    --arg sent "$tm_sent" --arg untouched "$tm_untouched" --arg aline "${ahead_line:-off}" '
+    --arg sent "$tm_sent" --arg untouched "$tm_untouched" --arg aline "${ahead_line:-off}" --arg awhys "${ahead_whys:-}" '
     def nums: split("\n") | map(select(length > 0) | tonumber);
     def marks: split("\n") | map(select(length > 0) | split(" ") | {head: .[0], at: (.[1] | tonumber)});
-    {v: 2, repo: $repo, pr: ($pr | tonumber), started: ($started | tonumber), ended: ($ended | tonumber),
+    {v: 3, repo: $repo, pr: ($pr | tonumber), started: ($started | tonumber), ended: ($ended | tonumber),
      exit: ($rc | tonumber), outcome: $outcome, head: $head,
      turn_joined: ($joined | nums), turn_taken: ($taken | nums), updates: ($updates | nums),
      settle_waits: ($settles | split("\n") | map(select(length > 0) | split(" ")
        | {from: (.[0] | tonumber), to: (.[1] | tonumber), until: .[2]})),
      checks_green: ($green | marks), review_done: ($review | marks), merge_sent: ($sent | nums),
-     untouched_red: ($untouched | split("\n") | map(select(length > 0) | fromjson)), line: $aline}' 2>/dev/null)" \
+     untouched_red: ($untouched | split("\n") | map(select(length > 0) | fromjson)), line: $aline,
+     line_why: ($awhys | split("\n") | map(select(length > 0) | split("\t") | {line: .[0], why: (.[1:] | join(" "))}))}' 2>/dev/null)" \
     && [ -n "$line" ] && mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$line" 2>/dev/null >> "$file" && return 0
   printf 'merge-when-ready: could not append this run'"'"'s timing record to %s, so tools/merge-gap-report.sh counts this run as one with no record. The exit is unchanged.\n' "$file" >&2
   to_log "merge-when-ready: could not append this run's timing record to $file. The exit is unchanged."
