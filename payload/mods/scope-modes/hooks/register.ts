@@ -1454,7 +1454,7 @@ const deployStop = async ($: EngineInterface, record: SleepRecord, pinned: Pinne
     const named = prOfPinned(m.command, m.form, m.repo)
     if ('unnamed' in named) return { what: `merge a PR in ${m.repo}`, why: named.unnamed, deny: `Blocked overnight: this would merge a PR in ${m.repo}, and ${named.unnamed}.`, again: true }
     const stop = await judgeDeployStop({ repo: m.repo, pr: named.pr, session: await $.session.id(), now: await $.clock.now(), checks: m.checks }, store, api)
-    if (!stop.allow) return { what: `merge PR #${named.pr} in ${m.repo}`, why: stop.why, deny: `Blocked overnight: this would merge PR #${named.pr} in ${m.repo}, and ${stop.why}. ${stop.next}`, again: stop.again }
+    if (!stop.letThrough) return { what: `merge PR #${named.pr} in ${m.repo}`, why: stop.why, deny: `Blocked overnight: this would merge PR #${named.pr} in ${m.repo}, and ${stop.why}. ${stop.next}`, again: stop.again }
   }
   return undefined
 }

@@ -436,8 +436,8 @@ export type Past = { pr: number; how: 'revert' | 'fix' }
  * allows.
  */
 export type Stop =
-  | { allow: true; recorded: boolean; past: Past[] }
-  | { allow: false; cause: 'record' | 'failed' | 'unconfirmed' | 'unread'; again: boolean; blocker?: number; why: string; next: string }
+  | { letThrough: true; recorded: boolean; past: Past[] }
+  | { letThrough: false; cause: 'record' | 'failed' | 'unconfirmed' | 'unread'; again: boolean; blocker?: number; why: string; next: string }
 
 /**
  * How long a merge let through counts as one that may not have landed yet. A typed admin merge
@@ -480,22 +480,22 @@ const wentWrong = (f: { why: string; skipped?: true }): string => (f.skipped ? `
  */
 export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJson): Promise<Stop> => {
   const { repo, pr, checks } = ask
-  if (!checks.length) return { allow: false, cause: 'record', again: false, why: `no deploy check is listed for ${repo}, so how a deploy there ended could not be read`, next: LEAVE }
+  if (!checks.length) return { letThrough: false, cause: 'record', again: false, why: `no deploy check is listed for ${repo}, so how a deploy there ended could not be read`, next: LEAVE }
   const night = await readNight(store, repo)
-  if ('why' in night) return { allow: false, cause: 'record', again: false, why: `the record of tonight's deploys could not be read (${night.why}), so whether an earlier deploy in ${repo} failed is not known`, next: LEAVE }
+  if ('why' in night) return { letThrough: false, cause: 'record', again: false, why: `the record of tonight's deploys could not be read (${night.why}), so whether an earlier deploy in ${repo} failed is not known`, next: LEAVE }
 
   const mine = await api(prEndpoint(repo, pr))
   const own = 'why' in mine ? null : record(mine.json)
   if (!own || typeof own.merged !== 'boolean')
     return {
-      allow: false,
+      letThrough: false,
       cause: 'unread',
       again: true,
       why: `GitHub could not be asked about PR #${pr} (${'why' in mine ? mine.why : 'its answer could not be read'}), so it could not be judged`,
       next: 'This refusal is not final: send the same command again once GitHub answers.',
     }
   // Already merged, it merges nothing now, so it is no deploy of this night's to record.
-  if (own.merged) return { allow: true, recorded: false, past: [] }
+  if (own.merged) return { letThrough: true, recorded: false, past: [] }
   const body = typeof own.body === 'string' ? own.body : ''
 
   // Every other pull request let through there tonight: never its own entry, which the first ask
@@ -553,7 +553,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
     const does = how === 'revert' ? 'reverts' : 'fixes'
     const unproven = (when: string, why: string): { stop: Stop } => ({
       stop: {
-        allow: false,
+        letThrough: false,
         cause: 'unread',
         again: true,
         blocker: b,
@@ -580,7 +580,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
     }
     const unkept = await keepHeld(b.pr)
     return {
-      allow: false,
+      letThrough: false,
       cause: 'failed',
       again: false,
       blocker: b.pr,
@@ -599,7 +599,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
     if (b.since !== undefined && ask.now - b.since >= STALLED_MS) {
       const unkept = await keepHeld(b.pr)
       return {
-        allow: false,
+        letThrough: false,
         cause: 'unconfirmed',
         again: false,
         blocker: b.pr,
@@ -608,7 +608,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
       }
     }
     return {
-      allow: false,
+      letThrough: false,
       cause: 'unconfirmed',
       again: true,
       blocker: b.pr,
@@ -620,7 +620,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
   const coming = onItsWay[0]
   if (coming)
     return {
-      allow: false,
+      letThrough: false,
       cause: 'unconfirmed',
       again: true,
       blocker: coming.pr,
@@ -633,7 +633,7 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
   // and this later time is written beside it, since the merge may land from now. What it was let
   // past is written before it, so no entry stands for a merge whose way past a deploy is not on
   // record.
-  const unrecorded = (why: string): Stop => ({ allow: false, cause: 'record', again: false, why: `this merge could not be written to the record of tonight's deploys (${why}), so it was not let through`, next: LEAVE })
+  const unrecorded = (why: string): Stop => ({ letThrough: false, cause: 'record', again: false, why: `this merge could not be written to the record of tonight's deploys (${why}), so it was not let through`, next: LEAVE })
   const name = fileOf(repo, pr, 'entry')
   let kept: string | null
   try {
@@ -651,12 +651,12 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
   // not there before is a merge let through at the same moment, and each of the two is refused and
   // may be sent again.
   const after = await readNight(store, repo)
-  if ('why' in after) return { allow: false, cause: 'record', again: false, why: `the record of tonight's deploys could not be read back (${after.why}), so whether another merge in ${repo} was let through at the same moment is not known`, next: LEAVE }
+  if ('why' in after) return { letThrough: false, cause: 'record', again: false, why: `the record of tonight's deploys could not be read back (${after.why}), so whether another merge in ${repo} was let through at the same moment is not known`, next: LEAVE }
   const throughOthers = (n: Night) => [...n.entries, ...n.through].filter(t => sameRepo(t.repo, repo) && t.pr !== pr)
   const seen = new Set(throughOthers(night).map(t => `${t.pr}@${t.at}`))
   const beside = throughOthers(after).find(t => !seen.has(`${t.pr}@${t.at}`))
-  if (beside) return { allow: false, cause: 'unconfirmed', again: true, blocker: beside.pr, why: `PR #${beside.pr} was let through there at the same moment, so its deploy cannot be read yet`, next: SOON }
-  return { allow: true, recorded: true, past }
+  if (beside) return { letThrough: false, cause: 'unconfirmed', again: true, blocker: beside.pr, why: `PR #${beside.pr} was let through there at the same moment, so its deploy cannot be read yet`, next: SOON }
+  return { letThrough: true, recorded: true, past }
 }
 
 /**

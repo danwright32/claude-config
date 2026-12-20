@@ -132,7 +132,7 @@ if (mode === 'judge') {
   } catch (err) {
     say({ verdict: 'refused', why: `the record of tonight's deploys could not be checked for this merge (${msg(err)})`, next: 'Leave the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.', again: false })
   }
-  say(stop.allow ? { verdict: 'allowed' } : { verdict: 'refused', why: stop.why, next: stop.next, again: stop.again })
+  say(stop.letThrough ? { verdict: 'allowed' } : { verdict: 'refused', why: stop.why, next: stop.next, again: stop.again })
 }
 
 if (mode === 'report') {
