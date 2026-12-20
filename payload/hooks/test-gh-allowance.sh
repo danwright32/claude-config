@@ -1015,6 +1015,91 @@ run_sh 'gha_checkpoint_open cnt k; gha_gh api x' >/dev/null
 out="$(run_sh ". $(printf %q "$WORKDIR/count.sh"); gha_checkpoint_open cnt k; gha_gh api x >/dev/null; echo \"replays=\$(count replays1) n=\$(gha_read_replays; echo \$GHA_N_REPLAYS) printed=\$(gha_replays)\"")"
 check "#4934 reading a checkpoint's replays starts no subshell, and reads what gha_replays prints" "replays=0 n=1 printed=1" "$out"
 
+# =================================================================================================
+# 15. With no GH_ALLOWANCE_STATE_DIR, a run's files are kept in a folder of their own in TMPDIR, so
+#     the day old sweep reads that folder and never the whole of TMPDIR, which on a Mac holds tens of
+#     thousands of entries; the sweep's find took up to 5 seconds on the personal MacBook
+#     (measured 2026-12-16 and 17, #5312). A process that sourced
+#     an older copy of this library reads and writes the stop in TMPDIR itself, and one run can span
+#     both copies, so the stop is also written there and held from either place.
+# =================================================================================================
+T="$WORKDIR/tmpdir"; G="$T/gh-allowance"; mkdir -p "$T" "$WORKDIR/findbin"
+# A find that notes the folder each call was given, then runs the real one.
+cat > "$WORKDIR/findbin/find" <<'FD'
+#!/bin/bash
+printf '%s\n' "$1" >> "$FIND_LOG"
+exec /usr/bin/find "$@"
+FD
+chmod +x "$WORKDIR/findbin/find"
+export FIND_LOG="$WORKDIR/find-log"
+run_default(){ (unset GH_ALLOWANCE_STATE_DIR; export TMPDIR="$T/" PATH="$WORKDIR/findbin:$PATH"; run_sh "$1"); }
+scenario $'core 300 5000 1796938557 -\t[1]' $'core 290 5000 1796938557 -\t[2]'
+: > "$FIND_LOG"
+out="$(run_default 'gha_gh api x >/dev/null; gha_gh api x; echo "rc=$?"')"
+check "#5312 with no state folder set, a run under the floor is still held" "rc=75" "$out"
+check_eq "#5312 ... and its stop is kept in TMPDIR's gh-allowance folder" "left" "$(here "$G/gh-allowance-stop.$GHA_RUN")"
+check_eq "#5312 ... the sweep before it read only that folder, never the whole of TMPDIR" "$G" "$(sort -u "$FIND_LOG")"
+check_eq "#5312 ... and the stop is written where an older copy of the library looks, in TMPDIR itself" "left" "$(here "$T/gh-allowance-stop.$GHA_RUN")"
+check_eq "#5312 ... so an older copy in the same run, which reads TMPDIR itself, is held by it" "75" \
+  "$(GH_ALLOWANCE_STATE_DIR="$T" run_sh 'gha_gh api x >/dev/null 2>&1; echo $?')"
+check_eq "#5312 ... and gh was asked once in all" "1" "$(calls)"
+# The other way round: a stop an older copy wrote in TMPDIR itself holds this copy's calls.
+scenario $'core 4000 5000 1796938557 -\t[1]'
+printf '9999999999\tthe core allowance has 300 of 5000 left\n' > "$T/gh-allowance-stop.$GHA_RUN"
+out="$(run_default 'gha_gh api x; echo "rc=$?"; gha_stopped && echo "said=$GHA_SAID"')"
+check "#5312 a stop an older copy of the library wrote in TMPDIR itself holds the run" "rc=75" "$out"
+check "#5312 ... with that stop's sentence" "said=the core allowance has 300 of 5000 left" "$out"
+check_eq "#5312 ... and gh is not asked" "0" "$(calls)"
+# Once GitHub's reset has passed, the stop is lifted in both places.
+scenario $'core 4000 5000 1796938557 -\t[1]'
+mkdir -p "$G"
+printf '1796938000\tlow\n' > "$G/gh-allowance-stop.$GHA_RUN"; printf '1796938000\tlow\n' > "$T/gh-allowance-stop.$GHA_RUN"
+out="$(GH_ALLOWANCE_NOW=1796938001 run_default 'gha_gh api x; echo "rc=$?"')"
+check "#5312 after the reset a stop kept in both places no longer holds" "rc=0" "$out"
+check_eq "#5312 ... and both are removed" "gone|gone" "$(here "$G/gh-allowance-stop.$GHA_RUN")|$(here "$T/gh-allowance-stop.$GHA_RUN")"
+# A gh whose log carries no allowance header leaves the run's said once marker in the folder too,
+# and the sweep it starts reads only the folder.
+scenario
+: > "$FIND_LOG"
+out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" run_default 'gha_gh api x')"
+check "#5312 a run that read no allowance header says so" "not held to the allowance floor" "$out"
+check_eq "#5312 ... its marker is kept in the folder" "left" "$(here "$G/gh-allowance-stop.$GHA_RUN.unread")"
+check_eq "#5312 ... and nothing of it in TMPDIR itself" "gone" "$(here "$T/gh-allowance-stop.$GHA_RUN.unread")"
+check_eq "#5312 ... and its sweep read only the folder" "$G" "$(sort -u "$FIND_LOG")"
+# The sweep removes a day old stop from the folder, and the copy written beside it in TMPDIR with it,
+# so writing that copy leaves nothing behind; a stop written in TMPDIR alone is left to the older
+# copy of the library that wrote it, which still sweeps there.
+scenario $'core 300 5000 1796938557 -\t[1]'
+mkdir -p "$G"
+for n in day fresh; do printf '1\tlow\n' > "$G/gh-allowance-stop.$n"; printf '1\tlow\n' > "$T/gh-allowance-stop.$n"; done
+printf '1\tlow\n' > "$T/gh-allowance-stop.older"
+touch -t "$(hours_ago 25)" "$G/gh-allowance-stop.day" "$T/gh-allowance-stop.day" "$T/gh-allowance-stop.older"
+touch -t "$(hours_ago 23)" "$G/gh-allowance-stop.fresh" "$T/gh-allowance-stop.fresh"
+run_default 'gha_gh api x >/dev/null'
+check_eq "#5312 a stop left 25 hours in the folder is removed, with its copy in TMPDIR" "gone|gone" "$(here "$G/gh-allowance-stop.day")|$(here "$T/gh-allowance-stop.day")"
+check_eq "#5312 ... while one left 23 hours stays in both places" "left|left" "$(here "$G/gh-allowance-stop.fresh")|$(here "$T/gh-allowance-stop.fresh")"
+check_eq "#5312 ... and a stop in TMPDIR alone is not read by this copy's sweep" "left" "$(here "$T/gh-allowance-stop.older")"
+# The folder is used only when it is a real folder of this user's: anything else in its place is
+# never written through, and the run keeps its files in TMPDIR itself, as before.
+scenario $'core 300 5000 1796938557 -\t[1]' $'core 290 5000 1796938557 -\t[2]'
+rm -rf "$G"; mkdir -p "$WORKDIR/elsewhere"; ln -s "$WORKDIR/elsewhere" "$G"
+out="$(run_default 'gha_gh api x >/dev/null; gha_gh api x; echo "rc=$?"')"
+check "#5312 with a link in the folder's place the run is still held" "rc=75" "$out"
+check_eq "#5312 ... nothing is written through the link" "" "$(ls -A "$WORKDIR/elsewhere")"
+check_eq "#5312 ... and the stop is kept in TMPDIR itself" "left" "$(here "$T/gh-allowance-stop.$GHA_RUN")"
+rm -f "$G"
+# A caller's own GH_ALLOWANCE_STATE_DIR is used as it is, and no copy of the stop is left in TMPDIR.
+scenario $'core 300 5000 1796938557 -\t[1]'
+out="$(TMPDIR="$T/" run_sh 'gha_gh api x >/dev/null; gha_stopped && echo STOPPED')"
+check "#5312 a state folder the caller set holds the run" "STOPPED" "$out"
+check_eq "#5312 ... with its stop there" "left" "$(here "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.$GHA_RUN")"
+check_eq "#5312 ... and none in TMPDIR" "gone|gone" "$(here "$T/gh-allowance-stop.$GHA_RUN")|$(here "$G/gh-allowance-stop.$GHA_RUN")"
+# The Python twin runs the same library, so it keeps the same folder.
+scenario $'graphql 480 5000 1796938557 -\t[1]' $'graphql 470 5000 1796938557 -\t[2]'
+out="$(unset GH_ALLOWANCE_STATE_DIR; TMPDIR="$T/" python3 "$WORKDIR/twin.py" "$DIR/lib" two 2>&1)"
+check "#5312 Python: with no state folder set the run is held" "stopped:" "$out"
+check_eq "#5312 Python: ... its stop is in TMPDIR's gh-allowance folder" "left" "$(here "$G/gh-allowance-stop.$GHA_RUN")"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

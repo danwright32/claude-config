@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
@@ -305,6 +306,111 @@ class AreasTests(unittest.TestCase):
         self.refused(areas_doc(egress="localhost"), "areas-wrong-type")
         self.refused(areas_doc(egress={"allow": "api.example.com"}), "areas-wrong-type")
         self.refused(areas_doc(timeouts={"egress_s": 0}), "areas-bad-timeout")
+
+    def with_setup(self, **over):
+        doc = areas_doc(**over)
+        doc["commands"]["setup"] = "pnpm install --frozen-lockfile"
+        return doc
+
+    def test_a_project_with_no_setup_has_no_setup_list_and_is_not_said_to_set_up(self):
+        areas = self.load(areas_doc())
+        self.assertFalse(v.sets_up(areas))
+        self.assertNotIn("setup_allow", areas["egress"])
+        self.assertEqual(areas["timeouts"]["setup_s"], 600)
+
+    def test_setup_gets_a_list_of_its_own_that_starts_as_this_machine_alone(self):
+        areas = self.load(self.with_setup())
+        self.assertTrue(v.sets_up(areas))
+        self.assertEqual(areas["egress"]["setup_allow"], ["127.0.0.1", "localhost", "::1"])
+        self.assertEqual(areas["egress"]["allow"], ["127.0.0.1", "localhost", "::1"])
+
+    def test_setup_allow_adds_to_setups_list_and_never_to_the_apps(self):
+        areas = self.load(self.with_setup(egress={"allow": ["db.example.supabase.co"],
+                                                  "setup_allow": ["registry.example.org", "localhost"]}))
+        self.assertEqual(areas["egress"]["setup_allow"], ["127.0.0.1", "localhost", "::1", "registry.example.org"])
+        self.assertEqual(areas["egress"]["allow"], ["127.0.0.1", "localhost", "::1", "db.example.supabase.co"])
+
+    def test_setup_allow_takes_the_same_hosts_as_allow_and_refuses_the_same(self):
+        for bad in ("https://registry.example.org", "registry.example.org:443", "*.example.org", "", "two words",
+                    "registry.example.org/path", 7):
+            err = self.refused(self.with_setup(egress={"setup_allow": [bad]}), "areas-bad-egress-host")
+            self.assertIn("egress.setup_allow[0]", str(err))
+        self.refused(self.with_setup(egress={"setup_allow": "registry.example.org"}), "areas-wrong-type")
+
+    def test_a_setup_list_with_no_setup_command_is_refused_not_ignored(self):
+        err = self.refused(areas_doc(egress={"setup_allow": ["registry.example.org"]}), "areas-setup-allow-no-setup")
+        self.assertIn("commands.setup", str(err))
+
+    def test_a_project_that_names_no_egress_method_measures(self):
+        self.assertEqual(self.load(areas_doc())["egress"]["method"], "measure")
+        self.assertEqual(self.load(areas_doc(egress={"allow": ["db.example.supabase.co"]}))["egress"]["method"],
+                         "measure")
+
+    def test_a_project_may_name_either_egress_method(self):
+        self.assertEqual(self.load(areas_doc(egress={"method": "measure", "allow": ["db.example.supabase.co"]}))
+                         ["egress"]["method"], "measure")
+        self.assertEqual(self.load(areas_doc(egress={"method": "refuse"}))["egress"]["method"], "refuse")
+        self.assertEqual(self.load(self.with_setup(egress={"method": "refuse"}))["egress"]["method"], "refuse")
+
+    def test_an_egress_method_that_is_no_method_is_refused_by_name(self):
+        for bad in ("block", "Refuse", "refuse ", "", None, 1, True, ["refuse"], {"refuse": True}):
+            err = self.refused(areas_doc(egress={"method": bad}), "areas-bad-egress-method")
+            self.assertIn("egress.method", str(err))
+            self.assertIn("measure", str(err))
+            self.assertIn("refuse", str(err))
+
+    def test_refuse_with_a_listed_outside_host_is_refused_and_the_host_is_named(self):
+        err = self.refused(areas_doc(egress={"method": "refuse", "allow": ["localhost", "db.example.supabase.co",
+                                                                           "10.0.0.5"]}),
+                           "areas-refuse-outside-host")
+        said = "\n".join(p[1] for p in err.problems if p[0] == "areas-refuse-outside-host")
+        self.assertIn("egress.allow", said)
+        self.assertIn("db.example.supabase.co", said)
+        self.assertIn("10.0.0.5", said)
+        self.assertNotIn("localhost", said)
+
+    def test_refuse_with_an_outside_host_for_setup_is_refused_and_the_host_is_named(self):
+        err = self.refused(self.with_setup(egress={"method": "refuse", "setup_allow": ["registry.example.org"]}),
+                           "areas-refuse-outside-host")
+        said = "\n".join(p[1] for p in err.problems if p[0] == "areas-refuse-outside-host")
+        self.assertIn("egress.setup_allow", said)
+        self.assertIn("registry.example.org", said)
+
+    def test_refuse_may_list_hosts_that_are_this_machine(self):
+        areas = self.load(self.with_setup(egress={"method": "refuse", "allow": ["localhost", "127.0.0.2", "::1"],
+                                                  "setup_allow": ["127.0.0.1"]}))
+        self.assertEqual(areas["egress"]["method"], "refuse")
+        self.assertEqual(areas["egress"]["allow"], ["127.0.0.1", "localhost", "::1", "127.0.0.2"])
+
+    def test_a_method_that_is_no_method_is_not_also_judged_as_refuse(self):
+        err = self.refused(areas_doc(egress={"method": "block", "allow": ["db.example.supabase.co"]}),
+                           "areas-bad-egress-method")
+        self.assertNotIn("areas-refuse-outside-host", kinds_of(err))
+
+    def test_an_egress_field_says_its_method_and_one_from_before_the_setting_was_measured(self):
+        self.assertEqual(v.egress_method({"verdict": "clean"}), "measure")
+        self.assertEqual(v.egress_method({"verdict": "clean", "method": "measure"}), "measure")
+        self.assertEqual(v.egress_method({"verdict": "clean", "method": "refuse"}), "refuse")
+        for unknown in ("block", "Refuse", "", None, 1, True, ["refuse"], {"refuse": 1}):
+            self.assertIsNone(v.egress_method({"verdict": "clean", "method": unknown}), unknown)
+
+    def test_a_setup_command_is_a_command_like_any_other(self):
+        doc = areas_doc()
+        doc["commands"]["setup"] = "  "
+        self.refused(doc, "areas-empty-command")
+        doc["commands"]["setup"] = ["pnpm", "install"]
+        self.refused(doc, "areas-wrong-type")
+
+    def test_setup_with_nothing_to_serve_is_refused(self):
+        doc = native_only_doc()
+        doc["commands"]["setup"] = "swift package resolve"
+        err = self.refused(doc, "areas-setup-no-serve")
+        self.assertIn("commands.serve", str(err))
+
+    def test_setups_time_limit_is_a_timeout_like_the_others(self):
+        self.assertEqual(self.load(self.with_setup(timeouts={"setup_s": 45}))["timeouts"]["setup_s"], 45)
+        self.refused(self.with_setup(timeouts={"setup_s": 0}), "areas-bad-timeout")
+        self.refused(self.with_setup(timeouts={"setup_s": "long"}), "areas-bad-timeout")
 
 
 class GlobAndBucketTests(unittest.TestCase):
@@ -916,6 +1022,26 @@ def transcript(path, first_content, agent_id, later=None):
                                 "message": {"content": [{"type": "text", "text": later}]}}) + "\n")
 
 
+def queued_line(uuid, parent, prompt="An answer the main session had queued", kind="queued_command"):
+    # The shape Claude Code 2.1.351 writes ahead of a brief for each message the dispatching session
+    # had queued: an attachment line, parented to the line before it.
+    return {"parentUuid": parent, "isSidechain": True, "agentId": "lead01", "type": "attachment",
+            "uuid": uuid, "attachment": {"type": kind, "prompt": prompt, "isMeta": True},
+            "rendered": [{"content": prompt}], "renderedRole": "user"}
+
+
+def user_line(uuid, parent, content, agent_id="lead01"):
+    return {"parentUuid": parent, "isSidechain": True, "agentId": agent_id, "type": "user",
+            "message": {"role": "user", "content": content}, "uuid": uuid}
+
+
+def write_lines(path, lines):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+
+
 class WhoAmITests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -924,6 +1050,81 @@ class WhoAmITests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def lead_path(self):
+        return os.path.join(self.root, "proj/s1/subagents/agent-lead01.jsonl")
+
+    def assert_not_found(self):
+        with self.assertRaises(v.VerificationError) as cm:
+            v.find_agent_id(self.nonce, self.root)
+        self.assertEqual(kinds_of(cm.exception), ["agent-not-found"])
+
+    def test_a_brief_behind_queued_command_lines_is_found(self):
+        write_lines(self.lead_path(), [
+            queued_line("u1", None), queued_line("u2", "u1"), queued_line("u3", "u2"),
+            queued_line("u4", "u3"), user_line("u5", "u4", "Run brief. Nonce " + self.nonce),
+            queued_line("u6", "u5", kind="deferred_tools_delta")])
+        self.assertEqual(v.find_agent_id(self.nonce, self.root), "lead01")
+
+    def test_a_brief_behind_one_queued_command_line_is_found(self):
+        write_lines(self.lead_path(), [
+            queued_line("u1", None),
+            user_line("u2", "u1", [{"type": "text", "text": "brief " + self.nonce}])])
+        self.assertEqual(v.find_agent_id(self.nonce, self.root), "lead01")
+
+    def test_a_leading_attachment_that_is_not_a_queued_command_still_refuses(self):
+        for lead in ([queued_line("u1", None, kind="deferred_tools_delta")],
+                     [queued_line("u1", None), queued_line("u2", "u1", kind="hook_additional_context")],
+                     [{"parentUuid": None, "type": "attachment", "uuid": "u1"}],
+                     [{"parentUuid": None, "type": "system", "uuid": "u1",
+                       "attachment": {"type": "queued_command"}}]):
+            with self.subTest(lead=lead):
+                last = lead[-1]["uuid"]
+                write_lines(self.lead_path(), lead + [user_line("u9", last, "brief " + self.nonce)])
+                self.assert_not_found()
+
+    def test_a_broken_parent_chain_still_refuses(self):
+        brief = "brief " + self.nonce
+        for name, lines in (
+                ("line 1 has a parent", [queued_line("u1", "u0"), user_line("u2", "u1", brief)]),
+                ("a lead line skips its neighbor",
+                 [queued_line("u1", None), queued_line("u2", None), user_line("u3", "u2", brief)]),
+                ("the brief is parented to an earlier line",
+                 [queued_line("u1", None), queued_line("u2", "u1"), user_line("u3", "u1", brief)]),
+                ("the brief has no parent", [queued_line("u1", None), user_line("u2", None, brief)]),
+                ("a lead line has no uuid",
+                 [dict(queued_line("u1", None), uuid=None), user_line("u2", None, brief)]),
+                ("a lead line is not JSON", None)):
+            with self.subTest(name):
+                if lines is None:
+                    os.makedirs(os.path.dirname(self.lead_path()), exist_ok=True)
+                    with open(self.lead_path(), "w") as f:
+                        f.write(json.dumps(queued_line("u1", None)) + "\n{not json\n"
+                                + json.dumps(user_line("u3", "u1", brief)) + "\n")
+                else:
+                    write_lines(self.lead_path(), lines)
+                self.assert_not_found()
+
+    def test_a_nonce_only_in_a_later_user_line_still_refuses(self):
+        write_lines(self.lead_path(), [
+            queued_line("u1", None), user_line("u2", "u1", "The brief, with no nonce"),
+            user_line("u3", "u2", "A later message. Nonce " + self.nonce)])
+        self.assert_not_found()
+        write_lines(self.lead_path(), [
+            user_line("u1", None, "The brief, with no nonce"),
+            queued_line("u2", "u1"), user_line("u3", "u2", "A later message. Nonce " + self.nonce)])
+        self.assert_not_found()
+
+    def test_a_nonce_only_in_a_queued_command_line_still_refuses(self):
+        write_lines(self.lead_path(), [
+            queued_line("u1", None, prompt="queued " + self.nonce),
+            user_line("u2", "u1", "The brief, with no nonce")])
+        self.assert_not_found()
+
+    def test_a_transcript_of_queued_command_lines_alone_still_refuses(self):
+        write_lines(self.lead_path(), [queued_line("u1", None, prompt="queued " + self.nonce),
+                                       queued_line("u2", "u1")])
+        self.assert_not_found()
 
     def test_the_agent_whose_brief_holds_the_nonce(self):
         transcript(os.path.join(self.root, "proj/s1/subagents/agent-aaa111.jsonl"),
@@ -984,10 +1185,27 @@ def stopped_receipt(home, **over):
         "egress": {"verdict": "unmeasured", "why": "no egress monitor"},
     }
     rec.update(over)
+    # What the runner keeps of the run where the app it served can write nothing: its record and its
+    # copy of each guide. Beside the run it leaves a copy of each for a reader.
+    write(os.path.join(kept_dir(home), "receipt.json"), json.dumps(rec))
+    write(os.path.join(kept_dir(home), "guide.invoices.md"), GUIDE)
     write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
     write(os.path.join(rdir, "guides", "invoices.md"), GUIDE)
     write(os.path.join(rdir, "C1-list.png"), "png")
     return rdir
+
+
+def kept_dir(home):
+    return os.path.join(home, "kept", RECEIPT_ID)
+
+
+def rewrite_beside(home, **said):
+    """Rewrite the receipt beside the run, as the app the run served can, to say `said`."""
+    path = os.path.join(home, "receipts", RECEIPT_ID, "receipt.json")
+    with open(path) as f:
+        rec = json.load(f)
+    rec.update(said)
+    write(path, json.dumps(rec))
 
 
 class RenderTests(unittest.TestCase):
@@ -1042,10 +1260,14 @@ class RenderTests(unittest.TestCase):
         self.assertIn("Old check", body)
         self.assertIn("Why", body)
 
-    def test_render_remembers_what_it_rendered_beside_the_receipt(self):
-        stopped_receipt(self.home)
+    def test_render_remembers_what_it_rendered_in_the_runs_own_folder(self):
+        rdir = stopped_receipt(self.home)
         rec = v.parse_comment(self.render(self.draft()), sha=SHA)["matching"][0]
         self.assertIn(v.record_digest(rec), v.load_rendered(RECEIPT_ID, self.home)[rec["area"]])
+        with open(os.path.join(kept_dir(self.home), "rendered.jsonl")) as f:
+            self.assertEqual(json.loads(f.read())["digest"], v.record_digest(rec))
+        self.assertFalse(os.path.lexists(os.path.join(rdir, "rendered.jsonl")),
+                         "a fingerprint was left where the served app can write")
         edited = dict(rec, checks=[dict(c, result="pass") for c in rec["checks"]])
         self.assertNotIn(v.record_digest(edited), v.load_rendered(RECEIPT_ID, self.home)[rec["area"]])
 
@@ -1066,9 +1288,193 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(v.load_rendered(RECEIPT_ID, self.home), {})
 
     def test_render_refuses_when_it_cannot_remember(self):
-        rdir = stopped_receipt(self.home)
-        os.makedirs(os.path.join(rdir, "rendered.jsonl"))
+        stopped_receipt(self.home)
+        os.makedirs(os.path.join(kept_dir(self.home), "rendered.jsonl"))
         self.refused(self.draft(), "render-not-remembered")
+
+    def test_a_receipt_the_served_app_rewrote_cannot_be_recorded_and_is_never_gone_by(self):
+        # The run's own record says serve never stopped, another commit, another area. The receipt
+        # beside the run, which the app it served can write, says what render asks for (claude-config#5370).
+        for own, said in (({"stopped_at": None}, {"stopped_at": "2026-10-22T23:10:00Z"}),
+                          ({"head_sha": OTHER_SHA}, {"head_sha": SHA}),
+                          ({"areas": ["clients"]}, {"areas": ["invoices"]})):
+            with self.subTest(rewritten=sorted(own)):
+                stopped_receipt(self.home, **own)
+                rewrite_beside(self.home, **said)
+                with self.assertRaises(v.VerificationError) as cm:
+                    self.render(self.draft())
+                self.assertEqual(kinds_of(cm.exception), ["receipt-disagrees"])
+                self.assertIn("it disagrees on %s" % sorted(own)[0], cm.exception.problems[0][1])
+                self.assertEqual(v.load_rendered(RECEIPT_ID, self.home), {})
+
+    def test_a_receipt_the_runner_found_rewritten_while_the_run_was_live_cannot_be_recorded(self):
+        stopped_receipt(self.home, receipt_refused=[{"at": "2026-10-22T23:05:00Z", "how": "it disagrees on egress"}])
+        with self.assertRaises(v.VerificationError) as cm:
+            self.render(self.draft())
+        self.assertEqual(kinds_of(cm.exception), ["receipt-disagrees"])
+        self.assertIn("it disagrees on egress (found at 2026-10-22T23:05:00Z)", cm.exception.problems[0][1])
+
+    def test_a_record_is_read_under_the_lock_its_runner_writes_it_under(self):
+        # A runner writes the record, then the copy beside the run, under one lock. Read between
+        # the two, a run still live would be taken for one whose receipt was rewritten.
+        import fcntl
+        import threading
+        rdir = stopped_receipt(self.home, stopped_by="stop")
+        with open(os.path.join(kept_dir(self.home), "receipt.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            read, done = [], threading.Event()
+
+            def reader():
+                try:
+                    read.append(v.load_record(RECEIPT_ID, self.home)["stopped_by"])
+                except v.VerificationError as e:
+                    read.append(e)
+                done.set()
+            threading.Thread(target=reader, daemon=True).start()
+            done.wait(0.5)
+            # The runner's write, half made and then whole, with the lock still held.
+            with open(os.path.join(kept_dir(self.home), "receipt.json")) as f:
+                rec = dict(json.load(f), stopped_by="deadline")
+            write(os.path.join(kept_dir(self.home), "receipt.json"), json.dumps(rec))
+            self.assertFalse(done.is_set(), "the record was read while its runner held it to write: %r" % read)
+            write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        self.assertTrue(done.wait(30), "the record was never read once its lock was let go")
+        self.assertEqual(read, ["deadline"])
+
+    def test_a_run_that_keeps_no_record_of_its_own_cannot_be_recorded(self):
+        stopped_receipt(self.home)
+        shutil.rmtree(kept_dir(self.home))
+        with self.assertRaises(v.VerificationError) as cm:
+            self.render(self.draft())
+        self.assertEqual(kinds_of(cm.exception), ["run-not-kept"])
+        self.assertEqual(cm.exception.code, 8)
+        self.assertFalse(os.path.exists(kept_dir(self.home)), "a folder was made for a run that kept none")
+
+    def record_refused(self):
+        with self.assertRaises(v.VerificationError) as cm:
+            v.load_record(RECEIPT_ID, self.home)
+        self.assertEqual(len(cm.exception.problems), 1)
+        return cm.exception.problems[0]
+
+    def test_a_refusal_noted_in_the_record_in_any_form_is_a_refusal(self):
+        # The runner notes a refusal as a list of what it found, and goes by any value that is not
+        # empty. So does a reader of the record.
+        for noted in ("yes", {"how": "it disagrees on egress"}, ["it disagrees on egress"], [[]], 1):
+            with self.subTest(noted=noted):
+                stopped_receipt(self.home, receipt_refused=noted)
+                kind, said = self.record_refused()
+                self.assertEqual(kind, "receipt-disagrees")
+                self.assertIn("its runner never writes", said)
+
+    def test_a_record_with_no_refusal_noted_reads(self):
+        # Null is what start writes, before any comparison was made.
+        for over in ({}, {"receipt_refused": None}, {"receipt_refused": []}):
+            with self.subTest(over=over):
+                stopped_receipt(self.home, **over)
+                self.assertEqual(v.load_record(RECEIPT_ID, self.home)["receipt_id"], RECEIPT_ID)
+
+    def test_a_run_whose_own_folder_holds_no_record_is_told_that_and_not_that_its_runner_was_older(self):
+        stopped_receipt(self.home)
+        os.remove(os.path.join(kept_dir(self.home), "receipt.json"))
+        kind, said = self.record_refused()
+        self.assertEqual(kind, "run-not-kept")
+        self.assertIn("keeps no record of its own", said)
+        self.assertIn("its folder, %s, holds no receipt.json" % kept_dir(self.home), said)
+        self.assertNotIn("from before", said)
+
+    def test_a_run_with_neither_a_record_nor_a_receipt_is_told_which_of_its_folders_is_there(self):
+        rdir = stopped_receipt(self.home)
+        os.remove(os.path.join(kept_dir(self.home), "receipt.json"))
+        os.remove(os.path.join(rdir, "receipt.json"))
+        kind, said = self.record_refused()
+        self.assertEqual(kind, "run-not-kept")
+        self.assertIn("holds no receipt.json", said)
+        self.assertIn("No receipt is beside it either", said)
+        self.assertNotIn("can be rewritten", said)
+        # With no folder of its own either, nothing on this machine is of that run.
+        shutil.rmtree(kept_dir(self.home))
+        self.assertEqual(self.record_refused()[0], "receipt-missing")
+
+    def test_a_run_with_no_folder_of_its_own_is_told_that(self):
+        stopped_receipt(self.home)
+        shutil.rmtree(kept_dir(self.home))
+        kind, said = self.record_refused()
+        self.assertEqual(kind, "run-not-kept")
+        self.assertIn("keeps no record of its own", said)
+        self.assertIn("it has no folder at %s" % kept_dir(self.home), said)
+        self.assertNotIn("holds no receipt.json", said)
+
+    def test_a_file_of_the_run_that_cannot_be_opened_is_named_itself(self):
+        # Each under its own name: a refusal naming the record for a fault in the lock sends a
+        # person to the wrong file.
+        for name in ("receipt.lock", "receipt.was.json", "receipt.json"):
+            with self.subTest(name=name):
+                stopped_receipt(self.home)
+                path = os.path.join(kept_dir(self.home), name)
+                if os.path.exists(path):
+                    os.remove(path)
+                os.symlink(os.path.join(self.tmp.name, "elsewhere"), path)
+                kind, said = self.record_refused()
+                os.remove(path)
+                self.assertEqual(kind, "receipt-unreadable")
+                self.assertIn(path, said)
+                self.assertIn("could not be", said)
+                for other in {"receipt.lock", "receipt.was.json", "receipt.json"} - {name}:
+                    self.assertNotIn(os.path.join(kept_dir(self.home), other), said)
+
+    def test_a_record_held_past_the_limit_is_refused_by_name_and_never_waited_on_for_good(self):
+        import fcntl
+        stopped_receipt(self.home)
+        lock_path = os.path.join(kept_dir(self.home), "receipt.lock")
+        now, slept = [100.0], []
+
+        def sleep(s):
+            slept.append(s)
+            now[0] += s
+            if sum(slept) > v.RECORD_HELD_WAIT_S + 5:
+                raise AssertionError("the reader was still waiting on the lock well past its limit")
+        with open(lock_path, "a") as lock, mock.patch.object(v, "_held_sleep", sleep), \
+                mock.patch.object(v, "_held_clock", lambda: now[0]):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            kind, said = self.record_refused()
+        self.assertEqual(kind, "record-held")
+        self.assertIn(lock_path, said)
+        self.assertIn("%g seconds" % v.RECORD_HELD_WAIT_S, said)
+        self.assertGreaterEqual(sum(slept), v.RECORD_HELD_WAIT_S)
+        self.assertLess(sum(slept), v.RECORD_HELD_WAIT_S + 1)
+        self.assertEqual(v.VerificationError((kind, said)).code, 5)
+
+    def test_a_record_held_for_the_length_of_a_write_is_waited_for_and_read(self):
+        import fcntl
+        stopped_receipt(self.home)
+        lock = open(os.path.join(kept_dir(self.home), "receipt.lock"), "a")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        polls = []
+
+        def sleep(s):
+            polls.append(s)
+            if len(polls) == 3:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+        with mock.patch.object(v, "_held_sleep", sleep):
+            self.assertEqual(v.load_record(RECEIPT_ID, self.home)["receipt_id"], RECEIPT_ID)
+        self.assertEqual(len(polls), 3)
+
+    def test_the_checks_recorded_are_the_guides_the_runner_kept_whatever_is_beside_the_receipt(self):
+        rdir = stopped_receipt(self.home)
+        write(os.path.join(rdir, "guides", "invoices.md"), GUIDE.replace("every sent invoice", "nothing at all"))
+        rec = v.parse_comment(self.render(self.draft()), sha=SHA)["matching"][0]
+        self.assertEqual(rec["checks"][0]["text"], "The list shows every sent invoice with its client name.")
+
+    def test_a_run_that_kept_no_copy_of_its_guide_cannot_be_recorded(self):
+        stopped_receipt(self.home)
+        os.remove(os.path.join(kept_dir(self.home), "guide.invoices.md"))
+        with self.assertRaises(v.VerificationError) as cm:
+            self.render(self.draft())
+        self.assertEqual(kinds_of(cm.exception), ["run-not-kept"])
+        self.assertIn("keeps no copy of the guide of invoices", cm.exception.problems[0][1])
+        self.assertEqual(v.load_rendered(RECEIPT_ID, self.home), {})
 
     def test_a_running_receipt_cannot_be_recorded(self):
         stopped_receipt(self.home, stopped_at=None, stopped_by=None)
@@ -1092,7 +1498,7 @@ class RenderTests(unittest.TestCase):
         """A served run never checked a model, so a record for a model check area would read as a
         checked one: render refuses it, and the merge check cannot be passed that way (#3471)."""
         stopped_receipt(self.home)
-        write(os.path.join(self.home, "receipts", RECEIPT_ID, "guides", "invoices.md"), MODEL_GUIDE)
+        write(os.path.join(kept_dir(self.home), "guide.invoices.md"), MODEL_GUIDE)
         self.refused(self.draft(guide_edits=[], checks=[
             {"id": "C1", "result": "pass", "note": "x"}, {"id": "C2", "result": "pass", "note": "x"},
             {"id": "C3", "result": "pass", "note": "x"}]), "render-model-check")

@@ -275,8 +275,8 @@ declare_standin(){ printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
     "says the notice and exits 0, as the library's own does, so it decides nothing; test-hook-notice.sh holds every hook to the one body the library's header gives (#1906)"
   declare_standin this-mac.sh this_mac_name '^[[:space:]]*\{[[:space:]]*return 1;[[:space:]]*\}[[:space:]]*$' \
     "answers as the library's own does when the Mac's name cannot be read; the name goes into a record and decides nothing (#2561)"
-  declare_standin brace-pair.sh bp_holds_pair '^[[:space:]]*\{ case "\$1" in \*'"'"'\{'"'"'\[!\\"\]\*\) ;; \*\) return 1 ;; esac; \}[[:space:]]*$' \
-    "answers yes for every text with a brace that could open a pair, which is every text the library's own says yes for and more, and a yes sends the call on to the gate's own reading, or to its refusal where it cannot read; lib/hand-rolled-brace-pair.py holds every hook to the one body the library's header gives (#5178)"
+  declare_standin brace-pair.sh bp_holds_pair '^[[:space:]]*\{ local d=\.; case "\$\{BASH_SOURCE\[0\]\}" in \*/\*\) d="\$\{BASH_SOURCE\[0\]%/\*\}" ;; esac; case "\$1" in \*'"'"'\{'"'"'\[!\\"\]\*\) return 0 ;; esac; \[ -e "\$d/lib/shell-words\.py" \] \|\| \[ -e "\$d/shell-words\.py" \] \|\| return 1; case "\$1" in \*\[\\'"'"'\\\\\]\*\) ;; '"'"'\{"'"'"'\*\) return 1 ;; \*\\"\*\) ;; \*\) return 1 ;; esac; \}[[:space:]]*$' \
+    "answers yes for every text with a brace that could open a pair, which is every text the library's own says yes for a pair in and more, and a yes sends the call on to the gate's own reading, or to its refusal where it cannot read; where the reader stands beside the hook it answers yes as well for every text with a single quote or a backslash, and for every text with a double quote that is no payload, which is every text the library's own says yes for a word cut by quoting in and more, and that yes costs a reading; with no reader beside the hook nothing can be read, most commands hold a quote, and a yes for one would refuse them all, so quoting is not asked there and the hook answers as it did before quoting was read (#3739's answer for a word cut by a line break); lib/hand-rolled-brace-pair.py holds every hook to the one body the library's header gives (#5178, #5179)"
 } > "$WORK/standins"
 examined_standin(){ # examined_standin <library> <function> <rest of the line>
   local lib fn shape _why
@@ -979,6 +979,8 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   judged check-rtk-init.sh            Bash "$(bash_call 'rtk init -g')" '{}' refuse
   # In zsh -c, so it is refused whatever shell runs this suite (bash on the Linux runner).
   judged check-zsh-builtins.sh        Bash "$(bash_call "zsh -c 'log show --last 1m'")" '{}' refuse
+  judged check-zsh-words.sh           Bash "$(bash_call "zsh -c 'G=\"git -C /x/y\"; \$G status'")" '{}' refuse
+  judged check-command-rules.sh       Bash "$(bash_call 'gh auth switch')" '{}' refuse
   judged check-screenshot-window.sh   Bash "$(bash_call 'screencapture -x /tmp/shot.png')" '{}' refuse
   judged check-wrapped-commands.sh    Bash "$(bash_call 'eval $CMD && git status')" '{}' refuse
   judged stacked-branch-delete-gate.sh Bash "$(bash_call 'git push origin :feat/x')" '{}' refuse
@@ -991,6 +993,10 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   # It reports what an agent's commands left running and stops nothing, so a hand back it cannot
   # read is let through, saying the check did not run, by the decision in its header (#3561).
   judged agent-leftovers-gate.sh      SubagentHandback '{"message": "Done. cut @@", "description": "cut @@"}' "{\"agent_id\": \"a1b2c3d4\", \"agent_transcript_path\": \"$WORK/hb/agent.jsonl\"}" "notice agent-leftovers-gate.sh header"
+  # It runs a repository's own check for a builder and refuses only on a script that said red, so a
+  # hand back it cannot read is let through, saying the check did not run, by the decision in its
+  # header (#5338).
+  judged builder-handback-check.sh    SubagentHandback '{"message": "Done. cut @@", "description": "cut @@"}' "{\"agent_id\": \"a1b2c3d4\", \"agent_type\": \"builder\", \"agent_transcript_path\": \"$WORK/hb/agent.jsonl\"}" "notice builder-handback-check.sh header"
   # It only tightens, and a session cannot change a payload Claude Code wrote, so refusing the edit
   # would stop work with no remedy (#2517).
   judged fresh-worktree-base-gate.sh  Edit '{"file_path": "/nonexistent-2517/notes-@@.md", "old_string": "cut @@", "new_string": "b"}' '{}' "notice fresh-worktree-base-gate.sh header"

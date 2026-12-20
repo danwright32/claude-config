@@ -62,6 +62,10 @@
 # It costs nothing (the key it is given is not a real one, so nothing it sends could be billed) and
 # takes under a minute, so it runs in every local run; SLEEP_REAL_ENGINE=0 skips it. Wherever there
 # is no Claude Code or no macOS (CI's Linux runner), it says UNMEASURED and why.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -216,9 +220,8 @@ exit 0
 EOF
 chmod +x "$WORK/bin/"*
 
-# The repository the night works in, as test-sleep-queue.sh builds it: origin reads as GitHub, so
-# its slug is danwright32/sleepdemo, and is rewritten to a local bare repository for every fetch
-# and push.
+# The repository the night works in: origin reads as GitHub, so its slug is danwright32/sleepdemo,
+# and is rewritten to a local bare repository for every fetch and push.
 git -c init.defaultBranch=main init -q --bare "$WORK/sleepdemo.git"
 git -c init.defaultBranch=main init -q "$WORK/seed"
 git -C "$WORK/seed" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first

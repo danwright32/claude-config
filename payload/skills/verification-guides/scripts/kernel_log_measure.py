@@ -58,26 +58,38 @@ a reading that found no drop is believed under.
 --record takes the folder of a checkout of the repository this skill is kept in, and writes the
 reading into that checkout's payload/skills/verification-guides/kernel-log-readings.json, under
 the label, for a pull request. It refuses the installed copy under ~/.claude, which the sync would
-send up with nobody having read it. The label is a name somebody chose and never the Mac's host
-name. Only a reading that showed something is recorded: none, silent or stream-loss.
+send up with nobody having read it. A checkout the sync's change watcher could write over (asked of
+hooks/lib/sync-clone.sh, the library the payload write gate asks) is never written either: the
+reading goes into a fresh `git clone --depth 1` of that checkout's origin, made in
+~/.claude-kernel-readings, and is committed there on a branch of its own, named for the label and
+the date. A checkout found unwatched is asked about again just before it is written. The
+command prints that clone's folder and the one command that pushes the branch; it never pushes. A
+library that cannot be loaded or answered is a refusal before anything is measured, never a
+checkout nothing watches. The label is a name somebody chose and never the Mac's host name. Only a
+reading that showed something is recorded: none, silent or stream-loss.
 """
 
 import argparse
+import collections
 import datetime
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.parse
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAYLOAD = os.path.normpath(os.path.join(HERE, "..", "..", ".."))  # ~/.claude when installed
 CHECKOUT_ROOT = os.path.join(PAYLOAD, "hooks", "lib", "checkout-root.sh")
+SYNC_CLONE = os.path.join(PAYLOAD, "hooks", "lib", "sync-clone.sh")
 import egress  # noqa: E402
 import kernel_readings as kr  # noqa: E402
 
@@ -373,10 +385,65 @@ def load_running(pgid, run=subprocess.run):
 load_gap = kr.load_gap  # one rule for the command's verdict and for the record the reader accepts
 
 
-def record_target(checkout, home=None):
-    """The readings file --record writes for the checkout folder it was given. Raises kr.Unreadable
-    for the installed copy of the skills, however it is named, and for a folder that is no checkout:
-    the installed copy is sent up by the sync, with no pull request for anybody to read."""
+READINGS_FILE = os.path.join("payload", "skills", "verification-guides", "kernel-log-readings.json")
+GIT_S = 120  # what one git step of recording is given, a clone over the network included
+# Where a fresh clone holding a reading is made, in the home folder: the temporary folder is cleaned
+# by macOS, and a reading not pushed yet would go with it. The sync mirrors ~/.claude alone.
+KEPT_CLONES = ".claude-kernel-readings"
+# Where --record puts a reading. `file` is the checkout's own readings file, or None when the change
+# watcher can write over the checkout and the reading goes into a fresh clone of `origin` instead.
+Recording = collections.namedtuple("Recording", "file checkout origin why")
+
+# Asked in one bash process, so the state sc_watcher_possible leaves is still there to read. The
+# clone the watcher runs from counts as watched: it is the one the watcher mirrors ~/.claude over.
+# A hold is not asked about: it ends while a reading would still sit there uncommitted.
+WATCHED_ASK = r'''
+. "$1" 2>/dev/null || { echo "it could not be loaded" >&2; exit 3; }
+for f in sc_clone_root_of sc_watcher_possible sc_watcher_unread_sentence sc_is_own_worktree; do
+  declare -F "$f" >/dev/null || { echo "it has no $f" >&2; exit 3; }
+done
+root="$(sc_clone_root_of "$2")" || { echo "it found no clone of the sync tool holding $2" >&2; exit 4; }
+if ! sc_watcher_possible; then
+  printf 'unwatched\nno change watcher runs on this Mac\n'
+elif sc_is_own_worktree "$root"; then
+  printf 'unwatched\nit is a linked worktree on a branch of its own, which the change watcher never writes into\n'
+elif [ "$SC_WATCHER_STATE" = live ]; then
+  printf 'watched\na change watcher runs on this Mac (%s) and can write over payload/ of a checkout like this one\n' "$SC_WATCHER_CMD"
+else
+  printf 'watched\n%s\n' "$(sc_watcher_unread_sentence)"
+fi
+'''
+
+
+def watched(checkout, env=None, library=None, run=subprocess.run):
+    """Whether the sync's change watcher could write over `checkout`, as (True or False, why), asked of
+    lib/sync-clone.sh, the library the payload write gate asks. A watcher that could not be read
+    counts as one that may be live. Raises kr.Unreadable when the library cannot be loaded or gives
+    no answer, which is never taken as a checkout nothing watches."""
+    library = SYNC_CLONE if library is None else library
+
+    def cannot(why):
+        return kr.Unreadable("could not tell whether the change watcher can write over %s, so nothing would be"
+                             " recorded: the library that answers it, %s, %s" % (checkout, library, why))
+    try:
+        r = run(["/bin/bash", "-c", WATCHED_ASK, "kernel_log_measure", library, checkout],
+                env=os.environ if env is None else env, capture_output=True, text=True, errors="replace",
+                stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise cannot("could not be asked: %s" % e)
+    lines = (r.stdout or "").splitlines()
+    if r.returncode != 0 or len(lines) < 2 or lines[0] not in ("watched", "unwatched"):
+        raise cannot(" ".join((r.stderr or "").split()) or "gave no answer (bash exited %s)" % r.returncode)
+    return lines[0] == "watched", " ".join(lines[1:])
+
+
+def record_target(checkout, home=None, env=None, library=None, run=subprocess.run):
+    """Where --record puts a reading for the checkout folder it was given, as a Recording. Raises
+    kr.Unreadable for the installed copy of the skills, however it is named, and for a folder that
+    is no checkout: the installed copy is sent up by the sync, with no pull request for anybody to
+    read. Raises it too where it cannot be told whether the change watcher can write over the
+    checkout, and for a watched checkout whose origin cannot be read, so the command stops before it
+    measures anything it could not keep."""
     home = os.path.expanduser("~") if home is None else home
     installed = os.path.realpath(os.path.join(home, ".claude"))
     real = os.path.realpath(checkout)
@@ -391,7 +458,155 @@ def record_target(checkout, home=None):
         raise kr.Unreadable("%s is not a checkout of the repository this skill is kept in: it has no .git and"
                             " payload/skills/verification-guides. Give --record the folder of such a checkout"
                             % (checkout,))
-    return target
+    is_watched, why = watched(real, env, library, run)
+    if not is_watched:
+        return Recording(target, real, None, why)
+    try:
+        r = run(["git", "-C", real, "remote", "get-url", "origin"], env=os.environ if env is None else env,
+                capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=60)
+        origin, failed = (r.stdout or "").strip(), " ".join((r.stderr or "").split()) or "git exited %s" % r.returncode
+    except (OSError, subprocess.TimeoutExpired) as e:
+        origin, failed = "", "git could not be run: %s" % e
+    if not origin:
+        raise kr.Unreadable("%s is a checkout the change watcher can write over (%s), so a reading goes into a fresh"
+                            " clone of its origin, and its origin could not be read: %s" % (checkout, why, failed))
+    return Recording(None, real, origin, why)
+
+
+SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
+
+
+SCHEME = "[A-Za-z][A-Za-z0-9+.-]*"
+HELPER_ADDRESS = re.compile("(%s)::(.*)" % SCHEME, re.DOTALL)  # what git hands to a remote helper
+URL_ADDRESS = re.compile("(%s)://([^/?#]*)" % SCHEME)
+ESCAPE = re.compile("(%[0-9A-Fa-f]{2})")
+
+
+def carried(origin):
+    """The passwords and user names the origin address carries that no message may show, each as the
+    address writes it. The one user name left out is a plain ssh address's with no password, even an
+    empty one (`git` in ssh://git@host or git@host:path), since there the key is the secret and the
+    user name a common word that hiding would take out of every message. A plain ssh address has an
+    ssh scheme or is scp style (user@host:path), which git reads as ssh; one behind a helper
+    (`https::`, `ext::`) is not plain, and every word of an `ext::` command is read as an address.
+    What stands between a colon and the @ of a scp style address is taken for a password though git
+    reads none there, so that a mistyped address hides more and never less."""
+    helper = HELPER_ADDRESS.fullmatch(origin)
+    if not helper:
+        addresses = [origin]
+    elif helper.group(1).lower() == "ext":
+        addresses = helper.group(2).split()
+    else:
+        addresses = [helper.group(2)]
+    found = []
+    for address in addresses:
+        url = URL_ADDRESS.match(address)
+        if url:
+            scheme, (userinfo, at, _) = url.group(1).lower(), url.group(2).rpartition("@")
+        else:
+            scheme, (userinfo, at, _) = "ssh", address.partition("@")
+            if "/" in userinfo:  # an @ inside a path names no user
+                continue
+        if not at:
+            continue
+        user, colon, password = userinfo.lstrip("[").partition(":")
+        found.append(password)
+        if colon or helper or scheme not in SSH_SCHEMES:
+            found.append(user)
+    return [secret for secret in found if secret]
+
+
+def any_spelling(secret):
+    """A pattern for `secret` as the address writes it and percent decoded, with any of its
+    characters escaped or not and each escape in either case: git and the programs it runs print an
+    address's parts decoded or encoded again, and urlsplit style parsing alone sees one spelling.
+    The spelling as written is matched apart from the decoded one because an escape that decodes to
+    no UTF-8 has no character to stand for it."""
+    written = "".join("(?i:%s)" % part if ESCAPE.fullmatch(part) else re.escape(part) for part in ESCAPE.split(secret))
+    return "%s|%s" % (written, "".join(
+        "(?:%s|(?i:%s))" % (re.escape(c), "".join("%%%02x" % b for b in c.encode("utf-8", "replace")))
+        for c in urllib.parse.unquote(secret)))
+
+
+def unsaid(text, origin):
+    """`text` with the origin address taken out, and with it every spelling of the passwords and
+    user names it carries (see carried and any_spelling): an address can hold a token."""
+    if not origin:
+        return text
+    secrets = sorted(set(carried(origin)), key=lambda s: (-len(urllib.parse.unquote(s)), s))
+    # One pass over the text, so a later secret is never looked for inside an earlier one's stand in.
+    spelled = re.compile("|".join([re.escape(origin)] + [any_spelling(s) for s in secrets]))
+    return spelled.sub(lambda m: "<its origin>" if m.group(0) == origin else "<hidden>", text)
+
+
+def record_reading(plan, rec, say, env=None, parent=None, run=subprocess.run, library=None):
+    """Write the reading `rec` where `plan`, record_target's answer, says, and say where. 0 once it is
+    there, or EXIT_NOT_RECORDED having said which step failed, and then nothing is said to be
+    recorded. A checkout to be written in place is asked about again first, since a watcher may have
+    started while the reading was taken. Into a fresh clone, made under `parent` (KEPT_CLONES in the
+    home folder unless given), the reading is committed on a branch of its own and the command that
+    pushes it is printed; nothing is pushed here."""
+    env = os.environ if env is None else env
+    if plan.origin is None:
+        try:
+            plan = record_target(plan.checkout, env=env, library=library, run=run)
+        except kr.Unreadable as e:
+            say("NOT recorded: %s" % e)
+            return EXIT_NOT_RECORDED
+    if plan.origin is None:
+        try:
+            kr.write_reading(plan.file, rec)
+        except kr.Unreadable as e:
+            say("NOT recorded: %s" % e)
+            return EXIT_NOT_RECORDED
+        say("Recorded as %s in %s. Nothing reads it until that file is merged through a pull request."
+            % (rec["label"], plan.file))
+        return 0
+    branch = "kernel-log-reading-%s-%s" % (rec["label"], rec["date"])
+    if parent is None:
+        parent = os.path.join(env.get("HOME") or os.path.expanduser("~"), KEPT_CLONES)
+    try:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        clone = tempfile.mkdtemp(prefix="%s-%s-" % (rec["label"], rec["date"]), dir=parent)
+    except OSError as e:
+        say("NOT recorded: the step that makes a folder for a fresh clone in %s failed: %s." % (parent, e))
+        return EXIT_NOT_RECORDED
+    target = os.path.join(clone, READINGS_FILE)
+
+    def git(argv, cwd=None):
+        try:
+            r = run(["git"] + argv, cwd=cwd, env=env, capture_output=True, text=True, errors="replace",
+                    stdin=subprocess.DEVNULL, timeout=GIT_S)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return "git could not be run: %s" % e
+        return None if r.returncode == 0 else " ".join((r.stderr or "").split()) or "git exited %s" % r.returncode
+
+    def write():
+        try:
+            kr.write_reading(target, rec)
+        except kr.Unreadable as e:
+            return str(e)
+        return None
+
+    message = ("Record the kernel connection log reading of %s on macOS %s\n\nTaken on %s with"
+               " kernel_log_measure.py: %s." % (rec["label"], rec["macos"], rec["date"], rec["drop"]))
+    steps = (("makes a fresh clone of the origin of %s" % plan.checkout,
+              lambda: git(["clone", "--quiet", "--depth", "1", "--", plan.origin, clone], cwd=plan.checkout)),
+             ("makes the branch %s" % branch, lambda: git(["-C", clone, "switch", "--quiet", "-c", branch])),
+             ("writes the reading into %s" % target, write),
+             ("stages the reading", lambda: git(["-C", clone, "add", "--", READINGS_FILE])),
+             ("commits the reading", lambda: git(["-C", clone, "commit", "--quiet", "-m", message])))
+    for what, do in steps:
+        failed = do()
+        if failed:
+            say("NOT recorded: the step that %s failed: %s. The clone at %s is left as it is, and nothing in it was"
+                " pushed." % (what, unsaid(failed, plan.origin), clone))
+            return EXIT_NOT_RECORDED
+    say("Recorded as %s in %s, committed on the branch %s of a fresh clone at %s, because %s is a checkout the change"
+        " watcher can write over (%s). Nothing reads it until that branch is pushed and merged through a pull"
+        " request. Push it with:" % (rec["label"], target, branch, clone, plan.checkout, plan.why))
+    say("    git -C %s push -u origin %s" % (shlex.quote(clone), shlex.quote(branch)))
+    return 0
 
 
 def checkout_root(payload=None, run=subprocess.run):
@@ -711,19 +926,21 @@ def main(argv=None, env=None, find=find_load_window, say=print, execv=os.execv):
     parser.add_argument("--label", help="a name for this Mac in the readings, never its host name")
     parser.add_argument("--record", metavar="CHECKOUT",
                         help="write the reading into this checkout of the repository the skill is kept in, for a pull"
-                             " request. Never the installed copy under ~/.claude")
+                             " request, or, where the sync's change watcher could write over it, into a fresh clone"
+                             " of its origin, committed on a branch of its own. Never the installed copy under"
+                             " ~/.claude")
     parser.add_argument("--workers", type=int, default=workers,
                         help="busy loops of the load window (default and least: the cores, %d)" % workers)
     parser.add_argument("--spawners", type=int, default=spawners,
                         help="process launching loops of the load window (default and least: half the cores, %d)"
                              % spawners)
     args = parser.parse_args(argv)
-    target = None
+    plan = None
     if args.record is not None:
         if not args.label:
             parser.error("--record needs --label, the name this Mac's reading is kept under")
         try:
-            target = record_target(args.record)
+            plan = record_target(args.record, env=env)
         except kr.Unreadable as e:
             parser.error(str(e))
     if args.label is not None and kr.label_gap(args.label):
@@ -747,18 +964,12 @@ def main(argv=None, env=None, find=find_load_window, say=print, execv=os.execv):
     rec, load = measure(args, env)
     report(rec, load, say)
     code = exit_code(rec["drop"], rec["nsurlsession"]["off_machine"])
-    if target is not None:
+    if plan is not None:
         why = recordable(rec["drop"])
         if why:
             say("Not recorded: %s." % why)
-        else:
-            try:
-                kr.write_reading(target, rec)
-                say("Recorded as %s in %s. Nothing reads it until that file is merged through a pull request."
-                    % (rec["label"], target))
-            except kr.Unreadable as e:
-                say("NOT recorded: %s" % e)
-                code = EXIT_NOT_RECORDED
+        elif record_reading(plan, rec, say, env=env):
+            code = EXIT_NOT_RECORDED
     else:
         say("Not recorded: run it with --label and --record <a checkout of the repository> to keep this reading.")
     say("Exit %d." % code)

@@ -65,9 +65,13 @@ suite_isolation_seams(){
 # runner on a fixture tree inherits none of them; anything that starts a suite in a run's place calls
 # it too (tools/shifted-clock.sh, running a failed suite again). The names are written out, never
 # read from a list, so a reader of the scripts that call it can still follow their variables.
+# HOOK_TESTS_ROOT and HOOK_TESTS_SLOT among them: a runner a suite starts on a fixture that inherits
+# the tree the outer run was named judges the fixture as sitting in that checkout, and one that
+# inherits the outer run's slot choice decides by it rather than by HOOK_TESTS_RUNNING
+# (claude-config#5509).
 suite_isolation_unset_run_own(){
   unset HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE \
-    HOOK_TESTS_UNMEASURED_FILE
+    HOOK_TESTS_UNMEASURED_FILE HOOK_TESTS_ROOT HOOK_TESTS_SLOT
 }
 
 # Every seam this file points somewhere, one per line: the seams, then the claude binary.

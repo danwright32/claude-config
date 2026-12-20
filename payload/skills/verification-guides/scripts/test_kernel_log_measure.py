@@ -10,9 +10,14 @@ one here carries only what the reader relies on, its eventType.
 
 import json
 import os
+import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
@@ -600,6 +605,12 @@ class TheRecord(unittest.TestCase):
             self.assertNotIn(private, said)
 
 
+def no_watcher(d):
+    """An environment in which it is settled that no change watcher runs: its pid file is not there."""
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.path.join(d, "home"),
+            "SYNC_WATCH_PID_FILE": os.path.join(d, "no-watcher.pid")}
+
+
 class TheCommand(unittest.TestCase):
     def test_a_usage_fault_has_its_own_exit(self):
         with self.assertRaises(SystemExit) as stop, open(os.devnull, "w", errors="replace") as quiet:
@@ -628,6 +639,7 @@ class TheCommand(unittest.TestCase):
         """A folder that looks like a claude-config checkout."""
         os.makedirs(os.path.join(root, ".git"))
         os.makedirs(os.path.join(root, "payload", "skills", "verification-guides"))
+        open(os.path.join(root, "claude-sync"), "w").close()
         return root
 
     def test_recording_needs_a_label_before_anything_is_measured(self):
@@ -640,9 +652,10 @@ class TheCommand(unittest.TestCase):
     def test_a_reading_is_recorded_into_a_checkout_for_a_pull_request(self):
         with tempfile.TemporaryDirectory() as d:
             repo = self.checkout(os.path.join(d, "repo"))
-            self.assertEqual(klm.record_target(repo, home=os.path.join(d, "home")),
-                             os.path.join(os.path.realpath(repo), "payload", "skills", "verification-guides",
-                                          "kernel-log-readings.json"))
+            plan = klm.record_target(repo, home=os.path.join(d, "home"), env=no_watcher(d))
+            self.assertEqual(plan.file, os.path.join(os.path.realpath(repo), "payload", "skills", "verification-guides",
+                                                     "kernel-log-readings.json"))
+            self.assertIsNone(plan.origin, "nothing watches it, so it is written where it is")
 
     def test_the_installed_copy_is_never_written_whichever_way_it_is_named(self):
         # What is in ~/.claude is sent up by the sync, with no pull request for anybody to read.
@@ -681,12 +694,361 @@ class TheCommand(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             repo = self.checkout(os.path.join(d, "repo"))
             asked = []
-            klm.main(["--label", "a-mac", "--record", repo], env={}, say=lambda s: None,
+            klm.main(["--label", "a-mac", "--record", repo], env=no_watcher(d), say=lambda s: None,
                      find=lambda checkout: asked.append(checkout) or ("/repo/tools/load-window.sh", None),
                      execv=lambda path, argv: ran.append((path, argv)))
         self.assertEqual(asked, [repo], "the checkout to record into is offered for its load window")
         self.assertEqual(ran[0][0], "/bin/bash")
         self.assertEqual(ran[0][1][-4:], ["--label", "a-mac", "--record", repo])
+
+
+class TheLibrarysAnswer(unittest.TestCase):
+    """Anything from lib/sync-clone.sh but a known answer with its reason is a refusal."""
+
+    def refused(self, run):
+        with self.assertRaises(kr.Unreadable) as refused:
+            klm.watched("/a/checkout", env={}, library="/a/sync-clone.sh", run=run)
+        self.assertIn("could not tell", str(refused.exception))
+        return str(refused.exception)
+
+    def test_an_answer_that_is_neither_watched_nor_unwatched_is_refused(self):
+        self.refused(lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "maybe\nit is hard to say\n", ""))
+
+    def test_an_answer_with_no_reason_is_refused(self):
+        self.refused(lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "unwatched\n", ""))
+
+    def test_a_library_call_that_times_out_is_refused(self):
+        def slow(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, 60)
+        self.assertIn("could not be asked", self.refused(slow))
+
+    def test_a_library_call_that_cannot_start_is_refused(self):
+        def gone(argv, **kw):
+            raise FileNotFoundError(2, "No such file or directory", "/bin/bash")
+        self.assertIn("could not be asked", self.refused(gone))
+
+
+class TheOriginUnsaid(unittest.TestCase):
+    def test_a_token_in_the_origin_address_is_never_printed_in_any_form_git_writes_it(self):
+        origin = "https://x-access-token:s3cret-value@example.invalid/o/r.git"
+        said = klm.unsaid("fatal: unable to access '%s/': and 'https://x-access-token@example.invalid/' with"
+                          " s3cret-value" % origin, origin)
+        self.assertNotIn("s3cret-value", said)
+        self.assertNotIn("x-access-token", said)
+        self.assertIn("fatal: unable to access", said)
+
+    def test_a_failure_on_an_ssh_origin_with_no_password_still_names_git(self):
+        for origin in ("ssh://git@example.invalid/o/r.git", "git@example.invalid:o/r.git"):
+            said = klm.unsaid("git clone %s exited 128: fatal: git could not read" % origin, origin)
+            self.assertEqual(said, "git clone <its origin> exited 128: fatal: git could not read", origin)
+
+    def test_a_token_standing_alone_in_an_https_user_name_is_hidden(self):
+        origin = "https://tok3n-value@example.invalid/o/r.git"
+        said = klm.unsaid("fatal: 'https://tok3n-value@example.invalid/' said no to tok3n-value", origin)
+        self.assertNotIn("tok3n-value", said)
+
+    def test_an_ssh_address_carrying_a_password_hides_its_user_name_and_password(self):
+        origin = "ssh://deploy-me:pa55word@example.invalid/o/r.git"
+        said = klm.unsaid("ssh://deploy-me@example.invalid refused deploy-me with pa55word", origin)
+        self.assertNotIn("pa55word", said)
+        self.assertNotIn("deploy-me", said)
+
+    def test_a_user_name_is_hidden_in_every_address_that_is_not_ssh(self):
+        for scheme in ("ftp", "ftps", "persistent-https", "git", "file", "HTTP"):
+            origin = "%s://tok3n-value@example.invalid/o/r.git" % scheme
+            said = klm.unsaid("could not reach tok3n-value", origin)
+            self.assertNotIn("tok3n-value", said, scheme)
+
+    def test_an_ssh_user_name_before_an_empty_password_is_hidden(self):
+        origin = "ssh://tok3n-value:@example.invalid/o/r.git"
+        self.assertNotIn("tok3n-value", klm.unsaid("refused tok3n-value", origin))
+
+    def test_every_ssh_spelling_with_no_password_keeps_its_user_name(self):
+        for scheme in ("ssh", "git+ssh", "ssh+git", "SSH"):
+            origin = "%s://git@example.invalid/o/r.git" % scheme
+            self.assertEqual(klm.unsaid("git exited 128", origin), "git exited 128", scheme)
+
+
+# Invented, and none is a credential anywhere: one with no escape, ones whose escapes are written in
+# upper and in lower case, one with characters outside ASCII, one escaped twice, one with a percent
+# sign that starts no escape, one whose escapes decode to no UTF-8.
+FAKE_SECRETS = ("fake-t0ken-plain", "fake%40t0ken%2Fwith%3Aescapes", "fake%2ft0ken%3dlower", "f%C3%A4ke-t%c3%b6ken",
+                "fake%2540twice", "fake%t0ken%zz", "fake%FFbyte%fe")
+ESCAPE = re.compile("%[0-9A-Fa-f]{2}")
+REFUSED = "git clone exited 128: fatal: unable to access the remote, which refused %s at the door"
+
+
+def addresses_carrying_a_secret():
+    """(what the address is, the address with {} where the secret goes), for every address style and
+    every place in it a secret is hidden from."""
+    for scheme in ("https", "http", "ssh", "git+ssh", "ssh+git"):
+        yield scheme + ", as the password", scheme + "://fake-user:{}@example.invalid/o/r.git"
+        yield scheme + ", as the user name beside a password", scheme + "://{}:fake-pa55@example.invalid/o/r.git"
+    for scheme in ("https", "http"):
+        yield scheme + ", as the user name alone", scheme + "://{}@example.invalid/o/r.git"
+    yield "scp style, as the password", "fake-user:{}@example.invalid:o/r.git"
+    yield "scp style, as the user name beside a password", "{}:fake-pa55@example.invalid:o/r.git"
+    yield "https::, as the password", "https::https://fake-user:{}@example.invalid/o/r.git"
+    yield "https::, as the user name beside a password", "https::https://{}:fake-pa55@example.invalid/o/r.git"
+    yield "https::, as the user name alone", "https::https://{}@example.invalid/o/r.git"
+    yield "https::, as the user name alone before no scheme", "https::{}@example.invalid/o/r.git"
+    yield "ext::, as the user name of an ssh word", "ext::ssh {}@example.invalid %S o/r.git"
+    yield "ext::, as the password of an address word", "ext::fake-helper https://fake-user:{}@example.invalid/o/r.git"
+
+
+def spellings(secret):
+    """{what the spelling is: the secret spelled that way}, for every spelling this suite builds."""
+    decoded = urllib.parse.unquote(secret)
+    forms = {"as written": secret,
+             "percent decoded": decoded,
+             "re encoded, reserved characters escaped": urllib.parse.quote(decoded, safe=""),
+             "re encoded, every character escaped": "".join("%%%02X" % b for b in decoded.encode()),
+             "re encoded, every second character escaped": "".join(
+                 c if i % 2 else "".join("%%%02X" % b for b in c.encode()) for i, c in enumerate(decoded))}
+    for what, form in list(forms.items()):
+        forms[what + ", escapes in upper case"] = ESCAPE.sub(lambda m: m.group(0).upper(), form)
+        forms[what + ", escapes in lower case"] = ESCAPE.sub(lambda m: m.group(0).lower(), form)
+    return forms
+
+
+class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
+    """Generated. Each secret of FAKE_SECRETS is put into each address of addresses_carrying_a_secret
+    (https, http, ssh, git+ssh, ssh+git, scp style, https:: and ext::; as the password, as the user
+    name beside a password and, where the address is no plain ssh one, as the user name alone), and
+    a failure message then names it in each spelling of spellings: as the origin writes it, percent
+    decoded, re encoded with only the reserved characters escaped, with every character escaped and
+    with every second character escaped, each of those five also with its escapes in upper case and
+    in lower case.
+
+    Not covered, because unsaid does not hide it: a secret an ext:: command carries anywhere but in
+    a word that is an address (a flag's value), and a password holding an unescaped @."""
+
+    def test_no_spelling_of_a_secret_survives_in_a_failure_message_on_any_address(self):
+        ran = 0
+        for style, address in addresses_carrying_a_secret():
+            for secret in FAKE_SECRETS:
+                for spelling, form in spellings(secret).items():
+                    ran += 1
+                    with self.subTest(address=style, secret=secret, spelling=spelling):
+                        said = klm.unsaid(REFUSED % form, address.format(secret))
+                        self.assertNotIn(form, said)
+                        self.assertEqual(said, REFUSED % "<hidden>")
+        self.assertEqual(ran, 20 * len(FAKE_SECRETS) * 15)
+
+    def test_the_spellings_built_for_a_secret_with_escapes_differ_from_one_another(self):
+        forms = spellings("fake%40t0ken%2Fwith%3Aescapes")
+        self.assertEqual(forms["percent decoded"], "fake@t0ken/with:escapes")
+        self.assertEqual(forms["as written, escapes in lower case"], "fake%40t0ken%2fwith%3aescapes")
+        self.assertEqual(len(set(forms.values())), 7, sorted(set(forms.values())))
+
+    def test_a_plain_ssh_address_with_no_password_keeps_its_user_name_while_its_origin_is_hidden(self):
+        for origin in ("ssh://git@example.invalid/o/r.git", "git+ssh://git@example.invalid/o/r.git",
+                       "ssh+git://git@example.invalid/o/r.git", "git@example.invalid:o/r.git"):
+            said = klm.unsaid("git clone %s exited 128: fatal: git could not read" % origin, origin)
+            self.assertEqual(said, "git clone <its origin> exited 128: fatal: git could not read", origin)
+
+    def test_a_user_name_with_an_escape_is_kept_in_a_plain_ssh_address_with_no_password(self):
+        for origin in ("ssh://fake%2Duser@example.invalid/o/r.git", "fake%2Duser@example.invalid:o/r.git"):
+            said = klm.unsaid("fake-user and fake%2Duser were refused", origin)
+            self.assertEqual(said, "fake-user and fake%2Duser were refused", origin)
+
+    def test_a_message_naming_nothing_the_origin_carries_is_left_as_it_is(self):
+        for style, address in addresses_carrying_a_secret():
+            said = klm.unsaid("git exited 128: fatal: the remote end hung up", address.format(FAKE_SECRETS[1]))
+            self.assertEqual(said, "git exited 128: fatal: the remote end hung up", style)
+
+
+READINGS ="payload/skills/verification-guides/kernel-log-readings.json"
+
+
+def git(*args, env=None):
+    r = subprocess.run(["git"] + list(args), env=env, capture_output=True, text=True, errors="replace",
+                       stdin=subprocess.DEVNULL, timeout=60)
+    if r.returncode:
+        raise AssertionError("git %s exited %d: %s" % (" ".join(args), r.returncode, r.stderr))
+    return r.stdout.strip()
+
+
+class RecordingOnAWatchedMac(unittest.TestCase):
+    """--record asks lib/sync-clone.sh, the library the payload write gate asks, whether the change
+    watcher could write over the checkout. The watcher is faked through the library's own setting
+    for its pid file, SYNC_WATCH_PID_FILE, and the repository's origin is a bare one on disk."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = os.path.realpath(tmp.name)
+        home = os.path.join(self.d, "home")
+        os.makedirs(home)
+        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_AUTHOR_NAME": "Reading Test", "GIT_AUTHOR_EMAIL": "reading@example.invalid",
+                    "GIT_COMMITTER_NAME": "Reading Test", "GIT_COMMITTER_EMAIL": "reading@example.invalid",
+                    "SYNC_WATCH_PID_FILE": os.path.join(self.d, "watch.pid")}
+        seed = os.path.join(self.d, "seed")
+        git("init", "-q", "-b", "main", seed, env=self.env)
+        os.makedirs(os.path.join(seed, "payload", "skills", "verification-guides"))
+        for name in ("claude-sync", os.path.join("payload", "skills", "verification-guides", "SKILL.md")):
+            with open(os.path.join(seed, name), "w") as f:
+                f.write("seed\n")
+        git("-C", seed, "add", "-A", env=self.env)
+        git("-C", seed, "commit", "-q", "-m", "seed", env=self.env)
+        self.origin = os.path.join(self.d, "origin.git")
+        git("clone", "-q", "--bare", seed, self.origin, env=self.env)
+        self.checkout = os.path.join(self.d, "checkout")
+        git("clone", "-q", self.origin, self.checkout, env=self.env)
+
+    def watcher(self, *argv):
+        """A process the library reads as a live change watcher: its command line holds claude-sync and
+        watch. It ends by itself."""
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"] + list(argv),
+                             stdin=subprocess.DEVNULL)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        with open(self.env["SYNC_WATCH_PID_FILE"], "w") as f:
+            f.write("%d\n" % p.pid)
+
+    def record(self, plan, run=subprocess.run):
+        said = []
+        code = klm.record_reading(plan, TheRecord.reading(self), say=said.append, env=self.env, parent=self.d,
+                                  run=run)
+        return code, "\n".join(said)
+
+    def clones(self, parent=None):
+        parent = self.d if parent is None else parent
+        if not os.path.isdir(parent):
+            return []
+        return [os.path.join(parent, n) for n in sorted(os.listdir(parent)) if n.startswith("a-mac-2026-12-16-")]
+
+    def test_a_checkout_a_live_watcher_can_write_over_is_recorded_into_a_fresh_clone_committed_and_never_pushed(self):
+        self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
+        plan = klm.record_target(self.checkout, env=self.env)
+        self.assertEqual(plan.origin, self.origin, "a watched checkout is recorded into a fresh clone of its origin")
+        code, said = self.record(plan)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(len(self.clones()), 1, os.listdir(self.d))
+        clone = self.clones()[0]
+        branch = git("-C", clone, "symbolic-ref", "--short", "HEAD", env=self.env)
+        self.assertIn("a-mac", branch)
+        self.assertIn("2026-12-16", branch)
+        self.assertEqual(git("-C", clone, "status", "--porcelain", env=self.env), "", "nothing is left uncommitted")
+        self.assertEqual(git("-C", clone, "show", "--name-only", "--format=", "HEAD", env=self.env), READINGS)
+        got = kr.kernel_reading(os.path.join(clone, READINGS), "27.2")
+        self.assertIsNone(got["gap"], got)
+        self.assertIn("Recorded as a-mac", said)
+        self.assertIn(os.path.join(clone, READINGS), said)
+        self.assertIn("git -C %s push -u origin %s" % (shlex.quote(clone), shlex.quote(branch)), said)
+        self.assertEqual(git("--git-dir", self.origin, "branch", "--list", branch, env=self.env), "",
+                         "the command never pushes")
+        self.assertFalse(os.path.exists(os.path.join(self.checkout, READINGS)), "the watched checkout is never written")
+
+    def test_the_clone_the_watcher_itself_runs_from_is_recorded_into_a_fresh_clone(self):
+        # The watcher mirrors ~/.claude over payload/ of the clone it runs from.
+        self.watcher(os.path.join(self.checkout, "claude-sync"), "watch")
+        self.assertEqual(klm.record_target(self.checkout, env=self.env).origin, self.origin)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a file whatever its mode")
+    def test_a_watcher_that_cannot_be_read_counts_as_one_that_may_be_live(self):
+        with open(self.env["SYNC_WATCH_PID_FILE"], "w") as f:
+            f.write("1\n")
+        os.chmod(self.env["SYNC_WATCH_PID_FILE"], 0)
+        plan = klm.record_target(self.checkout, env=self.env)
+        self.assertEqual(plan.origin, self.origin)
+        self.assertIn("could not be read", plan.why)
+
+    def test_with_no_watcher_the_reading_is_written_into_the_checkout_named(self):
+        plan = klm.record_target(self.checkout, env=self.env)
+        self.assertIsNone(plan.origin)
+        code, said = self.record(plan)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.clones(), [])
+        self.assertIsNone(kr.kernel_reading(os.path.join(self.checkout, READINGS), "27.2")["gap"])
+        self.assertIn("Recorded as a-mac in %s" % os.path.join(self.checkout, READINGS), said)
+
+    def test_a_linked_worktree_on_a_branch_of_its_own_is_written_where_it_is(self):
+        self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
+        tree = os.path.join(self.d, "tree")
+        git("-C", self.checkout, "worktree", "add", "-q", "-b", "a-reading", tree, env=self.env)
+        self.assertIsNone(klm.record_target(tree, env=self.env).origin)
+
+    def test_a_library_that_cannot_be_loaded_refuses_rather_than_reads_as_no_watcher(self):
+        empty = os.path.join(self.d, "empty.sh")
+        open(empty, "w").close()
+        for library in (os.path.join(self.d, "no-such-library.sh"), empty):
+            with self.assertRaises(kr.Unreadable) as refused:
+                klm.record_target(self.checkout, env=self.env, library=library)
+            self.assertIn("could not tell", str(refused.exception), library)
+            self.assertIn(library, str(refused.exception))
+
+    def test_a_watched_checkout_with_no_origin_to_clone_is_refused_before_anything_is_measured(self):
+        self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
+        git("-C", self.checkout, "remote", "remove", "origin", env=self.env)
+        with self.assertRaises(kr.Unreadable) as refused:
+            klm.record_target(self.checkout, env=self.env)
+        self.assertIn("origin", str(refused.exception))
+
+    def test_a_clone_that_fails_says_so_and_reports_nothing_recorded(self):
+        self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
+        plan = klm.record_target(self.checkout, env=self.env)
+        os.rename(self.origin, self.origin + ".gone")
+        code, said = self.record(plan)
+        self.assertEqual(code, klm.EXIT_NOT_RECORDED, said)
+        self.assertIn("NOT recorded: the step that makes a fresh clone", said)
+        self.assertIn(self.checkout, said)
+        self.assertNotIn(self.origin, said, "an origin address can hold a token, so it is never printed")
+        self.assertNotIn("Recorded as", said)
+
+    def test_a_checkout_that_became_watched_during_the_measurement_is_recorded_into_a_fresh_clone(self):
+        plan = klm.record_target(self.checkout, env=self.env)
+        self.assertIsNone(plan.origin)
+        self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
+        code, said = self.record(plan)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(len(self.clones()), 1, said)
+        self.assertFalse(os.path.exists(os.path.join(self.checkout, READINGS)), "the now watched checkout is not written")
+
+    def test_a_checkout_that_can_no_longer_be_asked_about_is_not_written(self):
+        plan = klm.record_target(self.checkout, env=self.env)
+        said = []
+        code = klm.record_reading(plan, TheRecord.reading(self), say=said.append, env=self.env, parent=self.d,
+                                  library=os.path.join(self.d, "no-such-library.sh"))
+        self.assertEqual(code, klm.EXIT_NOT_RECORDED, said)
+        self.assertIn("NOT recorded", "\n".join(said))
+        self.assertFalse(os.path.exists(os.path.join(self.checkout, READINGS)))
+        self.assertEqual(self.clones(), [])
+
+    def test_a_commit_that_fails_says_so_and_reports_nothing_recorded(self):
+        self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
+        plan = klm.record_target(self.checkout, env=self.env)
+
+        def no_commit(argv, **kw):
+            if "commit" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "the commit was refused")
+            return subprocess.run(argv, **kw)
+        code, said = self.record(plan, run=no_commit)
+        self.assertEqual(code, klm.EXIT_NOT_RECORDED, said)
+        self.assertIn("NOT recorded: the step that commits", said)
+        self.assertIn("the commit was refused", said)
+        self.assertIn(self.clones()[0], said, "the clone is named, so it can be found")
+        self.assertNotIn("Recorded as", said)
+
+    def test_the_command_records_into_a_fresh_clone_when_its_checkout_is_watched(self):
+        self.watcher(os.path.join(self.d, "elsewhere", "claude-sync"), "watch")
+        env = dict(self.env, **{klm.WINDOW_ENV: "1"})
+        load = {"running": {"workers": [1, 1], "spawners": [1, 1]}}
+        said = []
+        with mock.patch.object(klm, "measure", lambda args, env: (TheRecord.reading(self), load)), \
+                mock.patch.object(klm, "report", lambda rec, load, say: None):
+            code = klm.main(["--label", "a-mac", "--record", self.checkout], env=env, say=said.append,
+                            find=lambda checkout: self.fail("looked for a load window"),
+                            execv=lambda *a: self.fail("ran"))
+        self.assertIn("Recorded as a-mac", "\n".join(said))
+        # A folder of the home folder's own, which macOS's cleaning of the temporary folder never reaches.
+        kept = os.path.join(self.env["HOME"], ".claude-kernel-readings")
+        self.assertEqual(len(self.clones(kept)), 1, said)
+        self.assertIn(self.clones(kept)[0], "\n".join(said))
+        self.assertEqual(git("-C", self.clones(kept)[0], "status", "--porcelain", env=self.env), "")
+        self.assertFalse(os.path.exists(os.path.join(self.checkout, READINGS)))
+        self.assertEqual(code, klm.exit_code(kr.DROP_NONE, kr.NS_NO_LINE))
 
 
 if __name__ == "__main__":

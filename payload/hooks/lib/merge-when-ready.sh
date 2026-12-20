@@ -164,7 +164,10 @@
 #      default branch GitHub did not name, or an approving review the base
 #      branch's rules require that the account merging may not bypass, or whose bypass could not be
 #      read, or that is not all a bypass would skip (claude-config#3534, see bypass_judge), or that
-#      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep), or that
+#      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep in
+#      lib/merge-sleep-mode.sh), or a merge sleep mode holds because an earlier deploy in this
+#      repository tonight failed or is not yet confirmed (claude-config#4920, see deploy_stop
+#      there), or an approving review that
 #      is missing from a pull request someone other than the account merging opened, or whose opener
 #      or merging account could not be read (claude-config#3571, see bypass_author), or an approval
 #      GitHub reads as REVIEW_REQUIRED at two looks since this run updated a pull request someone
@@ -234,9 +237,9 @@
 # MWR_NO_CHECKS_GRACE_SECONDS (600: how long a fresh head with no checks reported and no workflow
 # run created yet is waited on, from the first look at it, before the checks gate is asked whether
 # the repository runs any; sized from GitHub's measured delay creating a run, claude-config#3254, see
-# no_checks_wait), MWR_CHECKS_LIST_SECONDS (300: how long a head whose run has finished, with no
-# checks listed on the pull request, is waited on before the gates are asked; a setting, not a
-# measurement),
+# no_checks_wait and skipped_wait), MWR_CHECKS_LIST_SECONDS (300: how long a head whose run has
+# finished, with no checks listed on the pull request, is waited on before the gates are asked; a
+# setting, not a measurement),
 # MWR_HEARTBEAT_SECONDS (120: how often a wait that has not changed is said again, with how long it
 # has lasted, see wait_a_look), MWR_HEAD_LAG_SECONDS (120: how long GitHub's head for the pull request
 # may lag its branch's tip before the base is set again to resync it, and how long after that before
@@ -326,7 +329,8 @@
 # base to settle (ended by an update, a look finding the head current, or the run's end), when the checks of each head were seen green and its lessons review done, each
 # merge sent, the head it ended on, its exit and the outcome (merged, already-merged, stopped,
 # out-of-time, refused, signal or other), and what the merge line did for it (line, version 2,
-# claude-config#4772: see ahead_line). Times are epoch seconds from this run's clock. The writer
+# claude-config#4772: see ahead_line) with every decline and cancel it met, each as its line value
+# and the line's whole reason (line_why, version 3, claude-config#5486). Times are epoch seconds from this run's clock. The writer
 # is best effort and never changes the exit (L95): a record it cannot write is said on stderr and in
 # the log. tools/merge-gap-report.sh reads it, and counts the merges it finds no record for (L90).
 #
@@ -496,7 +500,7 @@ cd "$top" || usage "could not enter $top."
 # ones, and an undefined function fails only where it is reached (claude-config#4604).
 # test-merge-helper-sources.sh fails when the helper calls one this list does not name.
 for mr_fn in mt_check_verdicts mt_connect_said mt_gate_read_budget mt_gh_read_class mt_gh_transient mt_gh_went_wrong \
-  mt_pr_view mt_remote_slug mt_retry_read mt_signin_said mt_unfinished_runs mt_view_class; do
+  mt_pr_view mt_remote_slug mt_retry_read mt_signin_said mt_skipped_said mt_unfinished_runs mt_view_class; do
   declare -F "$mr_fn" >/dev/null || early "$MWR_LIB/merge-read.sh has no $mr_fn, which this helper calls, so it is older than the helper. Reinstall the hooks with claude-sync pull. Nothing was merged."
 done
 # shellcheck source=gh-poll.sh
@@ -515,6 +519,8 @@ interval="$POLL"
 . "$MWR_LIB/merge-untouched-red.sh" 2>/dev/null || early "$MWR_LIB/merge-untouched-red.sh is missing, so a red this pull request did not cause cannot be told apart. Nothing was merged."
 # shellcheck source=merge-approval-dropped.sh
 . "$MWR_LIB/merge-approval-dropped.sh" 2>/dev/null || early "$MWR_LIB/merge-approval-dropped.sh is missing, so an approval an update drops cannot be seen. Nothing was merged."
+# shellcheck source=merge-sleep-mode.sh
+. "$MWR_LIB/merge-sleep-mode.sh" 2>/dev/null || early "$MWR_LIB/merge-sleep-mode.sh is missing, so what sleep mode holds of a merge cannot be asked. Nothing was merged."
 # A DELIBERATE LOAD WINDOW is named beside every failure (claude-config#1618). On 2026-10-23 this
 # helper stopped five times on GitHub reads at a load average of 342 while a builder's load
 # reproduction ran, and nothing it said named that load. tools/load-window.sh records each window in
@@ -641,16 +647,17 @@ tm_write(){   # tm_write <exit>: one line appended, never a change to the exit
   line="$(jq -nc --arg repo "$slug" --arg pr "$pr" --arg started "$t0" --arg ended "$ended" --arg rc "$rc" \
     --arg outcome "$outcome" --arg head "${head:-}" --arg joined "$tm_joined" --arg taken "$tm_taken" \
     --arg updates "$tm_updates" --arg settles "$tm_settles" --arg green "$tm_green" --arg review "$tm_review" \
-    --arg sent "$tm_sent" --arg untouched "$tm_untouched" --arg aline "${ahead_line:-off}" '
+    --arg sent "$tm_sent" --arg untouched "$tm_untouched" --arg aline "${ahead_line:-off}" --arg awhys "${ahead_whys:-}" '
     def nums: split("\n") | map(select(length > 0) | tonumber);
     def marks: split("\n") | map(select(length > 0) | split(" ") | {head: .[0], at: (.[1] | tonumber)});
-    {v: 2, repo: $repo, pr: ($pr | tonumber), started: ($started | tonumber), ended: ($ended | tonumber),
+    {v: 3, repo: $repo, pr: ($pr | tonumber), started: ($started | tonumber), ended: ($ended | tonumber),
      exit: ($rc | tonumber), outcome: $outcome, head: $head,
      turn_joined: ($joined | nums), turn_taken: ($taken | nums), updates: ($updates | nums),
      settle_waits: ($settles | split("\n") | map(select(length > 0) | split(" ")
        | {from: (.[0] | tonumber), to: (.[1] | tonumber), until: .[2]})),
      checks_green: ($green | marks), review_done: ($review | marks), merge_sent: ($sent | nums),
-     untouched_red: ($untouched | split("\n") | map(select(length > 0) | fromjson)), line: $aline}' 2>/dev/null)" \
+     untouched_red: ($untouched | split("\n") | map(select(length > 0) | fromjson)), line: $aline,
+     line_why: ($awhys | split("\n") | map(select(length > 0) | split("\t") | {line: .[0], why: (.[1:] | join(" "))}))}' 2>/dev/null)" \
     && [ -n "$line" ] && mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$line" 2>/dev/null >> "$file" && return 0
   printf 'merge-when-ready: could not append this run'"'"'s timing record to %s, so tools/merge-gap-report.sh counts this run as one with no record. The exit is unchanged.\n' "$file" >&2
   to_log "merge-when-ready: could not append this run's timing record to $file. The exit is unchanged."
@@ -972,8 +979,9 @@ signin_or_unread(){   # $1 = what was being read, $2 = what with_retries returne
 }
 read_pr(){   # sets view_env
   local rc
-  # reviewDecision and author are for approval_check (lib/merge-approval-dropped.sh, #4868).
-  view_env="$(mt_pr_view "$pr" "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url,reviewDecision,author" "$slug" "$slug")"
+  # reviewDecision and author are for approval_check (lib/merge-approval-dropped.sh, #4868), and
+  # isDraft for skipped_wait (#5018).
+  view_env="$(mt_pr_view "$pr" "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url,reviewDecision,author,isDraft" "$slug" "$slug")"
   mt_view_class "$view_env"; rc=$?
   read_err="$MT_VIEW_ERR"
   [ "$rc" -ne 0 ] && ghp_rate_limited "$read_err" && return 5
@@ -1660,6 +1668,27 @@ expected_runs(){
   fi
   return 0
 }
+# A WORKFLOW THAT SKIPPED EVERY JOB (claude-config#5018); lib/merge-read.sh's mt_skipped_said has
+# why. Nothing shows a run coming, as in no_checks_wait, so it gets GRACE from the first look that
+# found it so, then a stop. A draft gets no run until marked ready, so it stops at once.
+skip_for=""; skip_since=0
+skipped_wait(){
+  local v said rc h="${head:0:7}" e="Nothing was merged." unread
+  unread="Stopped: could not read from #$pr's checks whether a workflow skipped every job on its head $h. $e"
+  v="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" || stop 1 "$unread"
+  [ "$(printf '%s' "$v" | jq -r 'all(.[]; .result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))' 2>/dev/null)" = true ] || return 0
+  said="$(printf '%s' "$v" | mt_skipped_said 2>/dev/null)"; rc=$?
+  [ "$rc" -ne 3 ] || stop 1 "Stopped: on #$pr's head $h, GitHub's answer names no workflow for the skipped $said, so whether that workflow ran any job could not be read. $e"
+  [ "$rc" -eq 0 ] || stop 1 "$unread"
+  [ -n "$said" ] || return 0
+  [ "$(printf '%s' "$view" | jq -r .isDraft 2>/dev/null)" != true ] \
+    || stop 1 "Stopped: #$pr is a draft, and $said on its head $h, so none of it has tested this head. A workflow that skips a draft's jobs runs them once it is marked ready: gh pr ready $pr --repo $slug , then run this again. $e"
+  [ "$skip_for" = "$head" ] || { skip_for="$head"; now_get; skip_since="$now_r"; }
+  now_get
+  [ $(( now_r - skip_since )) -lt "$GRACE" ] \
+    || stop 1 "Stopped: $said on #$pr's head $h, and no run of that workflow that runs its jobs came in $(mins "$GRACE"), so none of it has tested this head. Get a run that runs them, then run this again. $e"
+  waiting="a workflow that ran nothing: $said (waiting up to $(mins "$GRACE") for a run of it that runs its jobs)"
+}
 # A JOB THAT WAITED FOR A RUNNER (claude-config#2714). GitHub runs at most a fixed number of jobs at
 # once on its hosted runners for an account's plan (20 on the Free plan, "Total concurrent jobs" on
 # docs.github.com/en/actions/reference/limits), and a job asked for past that waits in a queue. On
@@ -2062,54 +2091,6 @@ bypass_read(){
   return 0
 }
 policy_refused(){ case "$1" in *"the base branch policy prohibits the merge"*) return 0 ;; esac; return 1; }
-# SLEEP MODE OUTRANKS THE BYPASS (Dan, 2026-11-24: "Respect sleep mode first"). Overnight, sleep
-# mode allows a typed `gh pr merge --admin` only in a repository whose entry in its lists, as
-# settled at bedtime, is merge only, says a merge there does not deploy, and says adminMerge
-# green-pinned (mods/scope-modes/hooks/adminmerge.ts), and refuses it everywhere else. The bypass
-# merge here is sent inside this run, where no hook sees it, so it asks the same question itself,
-# twice, because a run started before bedtime can still be running after it. First as the last
-# thing bypass_judge does, so a night that refuses stops before the checks gate is asked for
-# nothing. Then again (`bypass_sleep again`) as the very last thing before the merge is sent, after
-# the checks gate: that gate reads GitHub under a budget of its own (MWR_GATE_READ_BUDGET_SECONDS),
-# so a sleep that began while it was asked would otherwise go unseen. The second ask is the one the
-# merge rests on, and says nothing when it allows, the first having said it.
-# Sleep mode is one record for the whole Mac and holds every session on it, so "on" here means
-# what it means there: this Mac's record reads as asleep now.
-# Nothing of the judgement is written here. lib/sleep-admin-merge.mjs, under node, hands the record
-# to the mod's own readSleep and adminMergeNightRefusal, the function the mod's judge of a typed
-# admin merge asks first, so the two cannot drift apart (L370). What this adds is only what to do
-# with each answer: `awake` (no record, one that has ended, one from another boot) and `allowed`
-# send the bypass merge; `refused` stops in sleep mode's words; a record that cannot be read, a
-# node that is missing or cannot run the mod's files, and any answer that is none of those stop
-# too, since none is permission and none is sleep mode being off (L42). No record at all is the
-# mod's first answer and is settled before node is started, so a Mac that is awake runs nothing new.
-# What the mod's judge also holds a typed admin merge to, and this does not ask of it: a squash, and
-# a base branch that requires at least one check. Here the merge method is the caller's, judged
-# against the ruleset above, and the checks are block-red-merge.sh's to judge, as for every merge.
-SLEEP_ENTRY="$MWR_LIB/sleep-admin-merge.mjs"
-BY_SLEEP_AGAIN=" Run the same command again once that can be read or sleep mode is off, or have it approved first."
-bypass_sleep(){   # bypass_sleep [again]: returns 0 when the bypass merge may be sent; every other outcome stops
-  local out rc verdict="" why="" flat
-  [ -n "$SLEEP_RECORD" ] \
-    || bypass_refuse "this run has no HOME folder to look for sleep mode's record under, so whether sleep mode allows a merge past that review in $slug tonight is not known, and $BY_UNREAD" "$BY_SLEEP_AGAIN"
-  [ -e "$SLEEP_RECORD" ] || return 0
-  out="$(node --experimental-strip-types --no-warnings "$SLEEP_ENTRY" "$SLEEP_RECORD" "$slug" "$(now)000" \
-    "$(sysctl -n kern.boottime 2>/dev/null)" "$(sysctl -n kern.bootsessionuuid 2>/dev/null)" 2>&1 </dev/null)"; rc=$?
-  if [ "$rc" -eq 0 ]; then
-    verdict="$(printf '%s' "$out" | jq -r 'if type == "object" then .verdict // "" | tostring else "" end' 2>/dev/null)" || verdict=""
-    why="$(printf '%s' "$out" | jq -r '.why // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:400]' 2>/dev/null)" || why=""
-  fi
-  case "$verdict" in
-    awake) return 0 ;;
-    allowed)
-      [ "${1:-}" = again ] || say "Sleep mode is on, and it allows a merge past an approving review in $slug tonight (adminMerge on its entry in sleep mode's lists, as settled at bedtime)."
-      return 0 ;;
-    refused) bypass_refuse "sleep mode is on and does not allow a merge past that review in $slug tonight (sleep mode will not ${why:-say why})" " Have it approved, or run the same command again once sleep mode is off." ;;
-    unreadable) bypass_refuse "sleep mode's record on this Mac could not be read (${why:-it did not say why}), so whether it allows a merge past that review in $slug tonight is not known, and $BY_UNREAD" "$BY_SLEEP_AGAIN" ;;
-  esac
-  flat="${out//$'\n'/ }"
-  bypass_refuse "what sleep mode allows in $slug tonight could not be asked of the scope modes mod (node exited $rc: ${flat:0:300}), and $BY_UNREAD" "$BY_SLEEP_AGAIN"
-}
 # ONLY ITS OWN PULL REQUEST (claude-config#3571). A ruleset that asks for an approval and lets its
 # owner bypass it exists so that other people's pull requests wait for the owner's approval. Until
 # this, nothing here read who opened the pull request, so the bypass was sent for whatever pull
@@ -3502,6 +3483,7 @@ EOF_VIEW
       no_checks_wait
     else
       expected_runs || continue
+      [ -n "$waiting" ] || skipped_wait
     fi
     # Every run of the head has finished: say any of its jobs that waited for a runner.
     [ -n "$waiting" ] || { pool_note; tm_mark tm_green "$head"; ahead_after_update; }
@@ -3585,6 +3567,9 @@ EOF_VIEW
   untested_step || continue
   [ -z "$ut_ran" ] || continue
   say_untested
+  # Sleep mode's stop after a failed overnight deploy, asked last: every gate above can take long
+  # enough for an earlier deploy there to fail meanwhile (claude-config#4920, see deploy_stop).
+  deploy_stop
   say "Head ${head:0:7} is green, up to date with $base and reviewed, and every merge gate allows it. Merging, pinned to that head."
   by_as=""
   tm_add tm_sent "$(now)"
@@ -3607,6 +3592,8 @@ EOF_VIEW
       # Sleep mode once more, the last thing before the send: the gate just asked read GitHub under
       # its own budget, and this Mac can have gone to sleep meanwhile (see bypass_sleep).
       bypass_sleep again
+      # And its stop after a failed overnight deploy, for the same reason (see deploy_stop).
+      deploy_stop again
       # Sent with the token GitHub was asked about (bypass_author), never one fetched again now:
       # the account compared with who opened the pull request is the account this merges as
       # (claude-config#3571). bypass_judge returns 0 only with that token in hand: bypass_author

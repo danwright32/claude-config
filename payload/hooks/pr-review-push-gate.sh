@@ -87,7 +87,7 @@ named_whole() { case "$payload" in *push*) return 0 ;; esac; return 1; }
 # {-cx.y=pu,pu}sh origin x`, claude-config#5178), so a payload holding one is read. Which payload
 # holds one is lib/brace-pair.sh's to say.
 # shellcheck source=lib/brace-pair.sh
-{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
   *) named_whole || bp_holds_pair "$payload" || exit 0 ;;
@@ -101,8 +101,8 @@ OVERRIDE_HOW="Override for one push, explained to Dan first: SKIP_PR_REVIEW=1 <t
 # The libraries it reads through (merge-target.sh sources merge-read.sh, push-scope.sh and
 # whole-number.sh, and does not load without each).
 # Missing, it cannot tell a push from anything else, so it refuses only what could be one, by the
-# cheap filter above: a payload naming push whole, and one holding a pair of braces, which can
-# make the word where nothing can write the pair out.
+# cheap filter above: a payload naming push whole, and one holding a pair of braces or a word cut
+# by a quote or a backslash, either of which can make the word where nothing can write it plain.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_git_push >/dev/null \
   || ! declare -F mt_push_gate_scope >/dev/null || ! declare -F whole_above_zero >/dev/null; then
   named_whole || bp_holds_pair "$payload" || exit 0
@@ -144,10 +144,24 @@ GB_NAME=pr-review-push-gate.sh
 GB_LIMIT=650
 GB_STOP=630
 GB_BUDGET=620
+# A push let through on the override leaves no review, so the pull request gate is the first to
+# find none and starts one. A mark of the skip, keyed to the folder's head, lets that gate say why
+# (claude-config#5410). It is read for words only and allows nothing, so a push naming another
+# commit, or a mark that cannot be written, costs only those words.
+skip_mark() {
+  local d t h
+  d="$(ps_repo_dir "$command" "$cwd" 2>/dev/null)" || return 0
+  [ -n "$d" ] || return 0
+  t="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  h="$(git -C "$t" rev-parse --verify -q HEAD 2>/dev/null)" || return 0
+  bash "$HOOK_DIR/lib/pr-review.sh" skipped --dir "$t" --sha "$h" </dev/null >/dev/null 2>&1 || true
+}
 # The override, said to Dan as a systemMessage and to the session as context: a PreToolUse hook's
 # plain stdout on exit 0 goes to the debug log (hooks documentation), so the line printed plain
-# reached neither (#1906).
+# reached neither (#1906). Every route that lets a push through on the override comes here, so
+# each leaves the mark of the skip.
 said_skipped() {
+  skip_mark
   # shellcheck source=lib/hook-notice.sh
   . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
     printf '%s\n' "$1" >&2
@@ -184,6 +198,7 @@ out_of_time() {
   gb_run_printed
   exit 2
 }
+
 
 # The rest of the gate, to the end of the file. Its lines stand at the margin, as a gate's do.
 review_push() {

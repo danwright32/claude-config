@@ -317,7 +317,7 @@ class TheRule(te.KernelFixture):
             raise RuntimeError("no such reading")
 
         k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
-                                          routed6=lambda: False, clock=lambda: self.now[0], me=te.ME, reading=broken)
+                                          routes6=lambda: te.ROUTES_HOME, clock=lambda: self.now[0], me=te.ME, reading=broken)
         k.begin()
         self.assertIn("no such reading", k.gap())
         self.assertIn("no such reading", k.field()["reading"]["gap"])
@@ -325,7 +325,7 @@ class TheRule(te.KernelFixture):
     def test_a_reading_that_came_back_as_nothing_stands_in_for_nothing(self):
         for nothing in (None, {}, {"macos": "27.2", "nsurlsession": kr.NS_LINE}, ["a list"], "none", {"gap": 0}):
             k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
-                                              routed6=lambda: False, clock=lambda: self.now[0], me=te.ME,
+                                              routes6=lambda: te.ROUTES_HOME, clock=lambda: self.now[0], me=te.ME,
                                               reading=lambda: nothing)
             k.begin()
             self.assertIn("no reading of the kernel's connection log was consulted", k.gap() or "", repr(nothing))

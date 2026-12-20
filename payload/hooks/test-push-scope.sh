@@ -16,6 +16,9 @@
 #
 # The functions under test are taken out of the real files rather than restated,
 # so this cannot pass against a copy that has drifted.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -976,7 +979,7 @@ else check "#1017 reading an add leaves no shell-words bytecode beside it" ok; f
 # there afterwards was written by it.
 PYC2353="$RD/pyc2353"; mkdir -p "$PYC2353/snippets"
 cp -RL "$DIR/lib" "$PYC2353/lib" && find "$PYC2353/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
-pyc2353_run() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX "$@"; }
+pyc2353_run() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX -- "$@"; }
 # Only the runner's own bytecode counts: the probe below loads ai-review-placement.py itself.
 pyc2353_left() { find "$PYC2353/lib" -name 'ai-review-run*.pyc' -print | tr '\n' ' '; }
 # The probe loads the placement with bytecode off, then turns it back on, so what is measured is
@@ -1656,10 +1659,52 @@ for c in "ls -la" "awk '{print \$1, \$2}' notes.txt" "git stash show stash@{0}" 
   [ "$n" -eq 0 ] && check "#5178 control: no reader starts for a command with no pair and no push: $c" ok \
     || check "#5178 control: no reader starts for a command with no pair and no push: $c" "$n starts"
 done
-# With no reader nothing writes a pair out, so the pair is no push and the plain one still is.
-got="$(PS_SHELL_WORDS=/nonexistent/shell-words.py; ps_is_git_push 'git pu{sh,sh} origin x' && printf y || printf n; ps_is_git_push 'git push origin x' && printf y || printf n)"
-[ "$got" = "ny" ] && check "#5178 with no reader a pair makes no push and a plain push is still one" ok \
-  || check "#5178 with no reader a pair makes no push and a plain push is still one" "answered [$got]"
+# With no reader the crude cut reads a command where every character of it is plain, and answers
+# yes for any other that can run git: one that holds the word git, cut by quotes or not, or a $, a
+# backtick or a brace (claude-config#5347). Each row: the answer with no reader, the answer with
+# one, the question, the command. A command that holds neither the subcommand nor a pair never
+# reaches a reader, and is answered no either way.
+noreader() {  # noreader <predicate> <command> ; y or n, asked with no reader to load
+  ( PS_SHELL_WORDS=/nonexistent/shell-words.py; "$1" "$2" && printf y || printf n )
+}
+while IFS='|' read -r want with pred c; do
+  [ -n "$pred" ] || continue
+  got="$(noreader "$pred" "$c")"
+  [ "$got" = "$want" ] && check "#5347 with no reader $pred answers $want: $c" ok \
+    || check "#5347 with no reader $pred answers $want: $c" "answered [$got]"
+  got="$("$pred" "$c" && printf y || printf n)"
+  [ "$got" = "$with" ] && check "#5347 control: with a reader $pred answers $with: $c" ok \
+    || check "#5347 control: with a reader $pred answers $with: $c" "answered [$got]"
+done <<'ROWS'
+y|y|ps_is_git_push|git push origin x
+y|y|ps_is_git_push|cd w && git -C . push origin x
+n|n|ps_is_git_push|git status; ls push
+n|n|ps_is_git_push|git fetch origin
+y|y|ps_is_git_push|git pu{sh,sh} origin x
+y|y|ps_is_git_push|git pu"s"h origin x
+y|y|ps_is_git_push|g"i"t push origin x
+y|y|ps_is_git_push|git pu\sh origin x
+y|y|ps_is_git_push|git push>/dev/null origin x
+y|y|ps_is_git_push|git>/dev/null push origin x
+y|y|ps_is_git_push|git -c x="a|b" push origin x
+y|y|ps_is_git_push|git -c {a.b=c,push} origin x
+y|y|ps_is_git_push|(git push origin x)
+y|y|ps_is_git_push|git push origin x &
+y|y|ps_is_git_commit|git commit -m "x"
+y|y|ps_is_git_commit|git comm"i"t -m x
+y|y|ps_is_git_add|git a"d"d .
+y|y|ps_is_git_add|git add . > /dev/null
+y|n|ps_is_git_push|git commit -m "say push"
+y|n|ps_is_git_push|echo $HOME push
+y|n|ps_is_git_push|git {status,-s}
+y|n|ps_is_git_commit|echo `date` commit
+y|n|ps_is_git_add|ls src/{a,b}
+n|n|ps_is_git_push|echo "we push"
+n|n|ps_is_git_push|cat .gitignore > x.txt; echo push
+n|n|ps_is_git_push|curl -s "https://github.com/o/r" | grep push
+n|n|ps_is_git_push|echo $HOME
+n|n|ps_is_git_commit|git log --format="%h"
+ROWS
 # The other questions that look for a word in a command's text before they read it, each asked of
 # a command in which a pair of braces makes that word and of the plain command the shells make of
 # it: the two answers must be the same one, and the plain one's must be a yes, so the row cannot
@@ -1927,7 +1972,9 @@ rm -rf "$WR"
 # slice rather than unset "PS_RUN_ARGS[$_last]", whose subscript the Slack drafts gate cannot follow
 # (#2465). Two arguments either way, the second without the newline, and no empty third.
 for f in "$(printf 'git\035push\035\035a b\037c\037')" "$(printf 'git\035push\035\035a b\037c')"; do
-  r="$(bash -c '. "$1"; ps__tool_field "$2" git push ""; printf "%s|%s|%s" "${#PS_RUN_ARGS[@]}" "${PS_RUN_ARGS[0]}" "${PS_RUN_ARGS[1]}"' _ "$LIB" "$f")"
+  # The tool and its subcommand are handed in: written out in the string, they are git's own
+  # words handed to a function no gate reads, and a run of this file by its path is refused.
+  r="$(bash -c '. "$1"; ps__tool_field "$2" "$3" "$4" ""; printf "%s|%s|%s" "${#PS_RUN_ARGS[@]}" "${PS_RUN_ARGS[0]}" "${PS_RUN_ARGS[1]}"' _ "$LIB" "$f" git push)"
   check "#2465 a field's arguments are read whole, with no empty last one (a field of ${#f} bytes)" \
     "$([ "$r" = "2|a b|c" ] && echo ok || echo "got [$r]")"
 done

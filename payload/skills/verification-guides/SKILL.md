@@ -27,14 +27,15 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `schema` | `"verification-areas/1"` |
 | `mode` | `"warn"` or `"block"`: how the merge check treats a missing or failing record. Start at `warn`. |
 | `url` | Where serve listens. Only `http://127.0.0.1`, `http://localhost` or `http://[::1]`, any port: a run never drives a deployment. Optional with serve and ready when every area is native (below). |
+| `commands.setup` | Optional. What must be fetched before the app can be built: a dependency install. Run once from the checkout root, to its end, before serve is started, and judged against `egress.setup_allow` and never `egress.allow` (Setup, below). A project with nothing to serve may not give one (`areas-setup-no-serve`). |
 | `commands.serve` | Builds and serves the app in the foreground, from the checkout root. A production build, never a dev server, with no URL or key pointing at production (L719). |
 | `commands.ready` | Exits 0 once serve answers. Retried every `ready_interval_s` until `ready_s`. |
 | `commands.stop` | The project's own cleanup (containers, a seeded database). Run before serve's process group is stopped. |
 | `commands.drive` | The project's drive helper. Called with the arguments the runner passes, and with `VERIFICATION_URL` (when the run serves), `VERIFICATION_AREA`, `VERIFICATION_WORKTREE` and `VERIFICATION_RECEIPT_DIR` set; it saves screenshots into `VERIFICATION_RECEIPT_DIR`. |
 | `commands.stamp` | Optional. Prints the commit the SERVED build reports (a `/__build` route, a footer). Recorded as the receipt's `build_stamp`; the merge check wants it to equal the head SHA. |
 | `commands.native_shot` | Required when any screen is native, else absent. Runs the offscreen test that photographs one native screen, from the checkout root, with the shot named in `VERIFICATION_SHOT_*` (below). |
-| `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end). |
-| `egress` | Optional `{"allow": [<host>, ...]}`: the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. |
+| `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end), `setup_s` 600 (how long `commands.setup` may run before it is ended and the run with it). |
+| `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...], "method": "measure"}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. `method` is how the run's egress is judged: `measure`, which is what a project that names none gets, or `refuse` (The egress method, below). Any other value is refused (`areas-bad-egress-method`), and so is `refuse` with a host on either list that is not this machine (`areas-refuse-outside-host`, naming the host). |
 | `areas` | A list of `{"name", "guide", "owns", "screens"}`: a lower case hyphenated name, the guide's repository path, the glob patterns of the files the area owns, and optionally the screens its pull requests are pictured at (below). |
 | `exempt` | A list of `{"glob", "why"}`: files no area verifies, each with its reason. |
 | `seeds` | Optional `{<name>: {"synthetic": true or false, "why": <one line>}}`: the data each screen is shot with. `synthetic` true declares it made up, the only data a PUBLIC repository may show pictures of. |
@@ -82,7 +83,7 @@ by its keys: a guide with sections of both is refused as `guide-mixed-kinds`.
 
 The run record is one fenced block per area in the run's PR comment, under a table a person reads.
 It is rendered by `verification.py record render`, never typed. Render also keeps a fingerprint of
-each record it wrote in `rendered.jsonl` beside the receipt, and the merge check refuses a posted
+each record it wrote in `rendered.jsonl` in the run's own folder, and the merge check refuses a posted
 record that matches none of them, so post the rendered comment unchanged: an edit after render, to a
 result, a note or a check's text, is refused as `record-edited` (claude-config#1572).
 
@@ -114,13 +115,15 @@ The receipt is written only by `run_session.py`, at
 `~/.claude-verification/receipts/<receipt id>/receipt.json` (`VERIFICATION_HOME` moves it). It is
 outside `~/.claude` on purpose: the sync mirrors `~/.claude` into a public repository, and a
 receipt folder holds screenshots of private apps. Beside it are the screenshots, `serve.log`,
-`drives.jsonl` (every drive call, its area, arguments and exit), `rendered.jsonl` (the fingerprint
-of every record `record render` wrote from this run, which the merge check matches the posted
-record against), and the copies of areas.json and the guides the run used. It records the machine, the head and the commit checked out, when serve
+`drives.jsonl` (every drive call, its area, arguments and exit) and the copies of the guides the run
+used. Those are for a person to read: what a finished run is judged by is read from the run's own
+folder (below). It records the machine, the head and the commit checked out, when serve
 started, became ready and stopped and why (`stop`, `ready_failed`, `serve_exited`, `deadline`,
-`recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`, and
+`recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`,
+`egress_unavailable` (the egress monitor could not start, so nothing was served),
+`setup_failed` (`commands.setup` did not run to its end, so nothing was served: Setup, below), and
 `caller_gone`, which only a run started with a lifeline, as the tests start theirs, can record), the build
-stamp, and `egress` (below). The three `start_` reasons mean setup failed before serve started, and
+stamp, and `egress` (below). The three `start_` reasons mean the harness could not get the run ready before serve started, and
 `worktree_removed` says whether the worktree went: `start_failed` a named refusal, `start_error` any other error (a full disk, a
 failed copy), `start_interrupted` an interrupt. `stop_detail` carries the error itself and any
 cleanup step that also failed, which `start` reports too, as `start-cleanup-failed`. A stop that
@@ -128,8 +131,8 @@ could not finish is cut off (a killed serve that could not be collected, or a ru
 gone and whose stop was still going after the longest a working stop can take): `stop_detail` then
 says the run was cut off and why, and `egress` reads `unmeasured`, never a verdict. `recovered`
 means `stop` found the supervisor gone with no ending recorded. `stop` then ends the run's process
-groups by the numbers in the receipt only if the supervisor was killed outright before it began to
-end them itself, which the file `recover-by-receipt` beside the receipt says for as long as it is
+groups by the numbers in the run's own record only if the supervisor was killed outright before it began to
+end them itself, which the file `recover-by-receipt` in the run's own folder says for as long as it is
 there. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
 by then be another program's: `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
@@ -137,6 +140,26 @@ with `serve-unconfirmed`, as it does for a run that was cut off with serve's gro
 or not read, and for an ordinary stop whose `ps` failed or could not be started, which kills
 serve's group without listing it and records `egress` as `unmeasured` where the monitor would have
 said clean: nothing has checked that the app is gone or its port free, so look before the next run.
+
+A program that serve, setup or a drive call starts in a session of its own (a build daemon, a
+watcher) is in none of those process groups. The monitor ties each process to the run by the
+parent it had when it first appeared, and when the run ends the supervisor ends each one still
+running: asked to end, then killed `timeouts.stop_s` later (a cut off kills at once). It lists
+again after each kill and kills what is new, since a process can start another while it is
+being ended. The receipt
+names each one ended that way in `also_ended` (`pid`, `process`, and `whose`: `run` or `setup`) and
+each one still running after the kill in `left_running`, with `why`. `stop` exits 8 with
+`left-running` when that list is not empty: look at each process by its number before ending
+anything by hand. `left_running_unread` is `null` when the list was a whole one, and otherwise
+says why it was not: no list could be made (always so for a `recovered` run, whose monitor went
+with its supervisor, and for a run on a machine where the monitor could not start), a later list
+could not be made or what was new in it could not be read, or the run was still starting
+processes at the last list it makes (`LIST_TURNS` in run_session.py sets how many). `left_running` then still names every process known to be running,
+and is `null` only where none is known. A run with a process left running, or with a list that was
+not whole, never records `egress` as `clean`. Three things are not ended, because nothing ties them
+to the run: a process whose parent had gone before the process table was next read (a helper
+started by a program that exits within a few hundredths of a second), what the project's
+`ready`, `stamp` and `stop` commands start, and what launchd starts on the run's behalf.
 
 The receipt's `egress` is the verdict of the egress monitor, [scripts/egress.py](scripts/egress.py),
 which the run's supervisor starts before serve and settles after serve's whole process group is
@@ -172,8 +195,126 @@ repeated reports, so `reports` is a lower bound. `egress.jsonl` beside the recei
 own log of every report and every refusal as it arrived, and of every canary and test connection
 as it was made.
 
-Serve's profile blocks nothing. The profile of drive calls refuses one kind of connection and
-nothing else (#3319, Dan's decision of 2026-11-24): a UDP connect to port 443 on any address but
+**The egress method.** `egress.method` in `areas.json` says how a run's egress is judged, and
+every receipt names the method it ran under, in `egress.method`. `measure` is everything above,
+and it is what a project that names no method gets. `refuse` is for a Mac whose log withholds
+sandbox reports, where a run that measures reads `unmeasured` nearly every time (#5393). Under
+`refuse` serve, setup and every drive call run under one profile that refuses every connection to
+an address that is not this machine's, and nothing is measured:
+
+- `clean` means the block was proved on before anything of the project was run and again at the
+  end of the run. The proof is a canary under the run's own profile file: each of its connects off
+  this machine (UDP and TCP, to an IPv4 and an IPv6 address reserved for documentation) was
+  refused by the sandbox, and its connect to this machine went through. `egress.proof` holds each
+  run of the canary.
+- `clean` does not mean the app tried nothing. A refused connection reads `clean`, because it was
+  stopped before it left this Mac. The receipt says `method: refuse`, so a reader of a `clean`
+  knows which of the two meanings it has.
+- The verdict is `clean` or `unmeasured`, never `not-clean`. `unmeasured` gives the reason: the
+  profile could not be written or applied, the canary could not run, one of its connects off this
+  machine was let through or failed for another reason, its connect to this machine failed, setup
+  did not run to its end, or the log showed a connection let through under the run's profile.
+- `egress.refused` lists the refused attempts this Mac's log carried, which is how a project finds
+  the host its app needs. The list decides nothing and is never whole: `egress.refusals.state`
+  says `as-logged` or `unmeasured`, and neither says that nothing was tried.
+- `refuse` cannot list outside hosts. A sandbox profile can name this machine or every host, and
+  no single host, so no host can be let through. A file that says `refuse` with a host on
+  `egress.allow` or `egress.setup_allow` that is not this machine is refused when it is read
+  (`areas-refuse-outside-host`, naming the host). A project whose app or setup must reach an
+  outside host uses `measure`.
+- Not covered: a name lookup, which goes through a system service over a local socket, and work
+  handed to a program that was not started under the profile.
+- A stop ends what the run started outside its process groups under `refuse` as it does under
+  `measure`, by the same rule: the monitor reads the process table for the whole run, and a list
+  the stop could not read, or a process it could not end, turns a `clean` into `unmeasured` with
+  that reason.
+- A drive call makes no test connection under `refuse`. Before its helper starts it writes which
+  process it runs in to this Mac's ledger of test connections, in a line no run counts as a
+  connection, so what the drive helper starts is tied to the run and no other run on this Mac
+  waits for a report of it. A call that cannot write that line fails (`drive-failed`) and runs no
+  helper.
+
+The merge check reads a receipt by its method. A receipt that names none is from before runs
+recorded one and is read as `measure`, as it always was. A receipt that names a method the check
+does not know is `egress-unmeasured`, whatever its verdict says.
+
+**Setup.** A project whose app needs something fetched before it can be built (a dependency
+install) gives that as `commands.setup`, with the hosts it fetches from on `egress.setup_allow`.
+A package registry belongs on `setup_allow`, never on `egress.allow`: on `allow` the served app
+could reach it for the whole run and still read `clean`. What a run does with setup:
+
+- The supervisor runs setup once the monitor is live and before serve, from the worktree, and
+  waits for it to end. `start` returns only after that, so it can take `setup_s` longer than
+  `ready_s`. The run's deadline (`max_run_s`) is counted from serve's start. Setup's output is
+  in `setup.log` beside the receipt.
+- Setup runs under a profile of its own, so each connection it makes is reported as setup's. It
+  is judged against `127.0.0.1`, `localhost`, `::1` and `setup_allow`, and against nothing on
+  `egress.allow`. Serve and every drive call are judged against `egress.allow` as before, and
+  nothing on `setup_allow` is allowed to them. A host both need goes on both lists.
+- Setup's hosts excuse no host that a process is SEEN holding a connection to when setup has
+  ended. Such a connection could carry the served app's data later. So once setup's process
+  group is gone and the moment of its end is taken, and before serve is started, the monitor
+  takes one listing of every open internet socket `lsof` can read (every program this user
+  runs, whoever started it: a helper that left setup's process group and session is among
+  them). A TCP socket counts in any state but LISTEN, and a UDP socket where it has a remote
+  address.
+- This catches an install that leaves a connection open by accident. It does not catch a setup
+  command built to get around it, and setup is trusted not to hide a connection from the
+  monitor on purpose. The listing shows a socket only while a process has it open, so a socket
+  in transit between two processes (sent over a local socket and closed by its sender), or
+  parked by any other means, is in no listing: its host keeps setup's excuse, and the socket
+  can be taken back and used once serve is running. Read what a project's setup command runs
+  before giving it a list of hosts. Two smaller limits. A process that got out of setup's group
+  and connects during the wait of up to two seconds at setup's end, before the moment is taken,
+  is judged against setup's list, since serve does not exist yet. And the listing holds no
+  socket held by another user's process (root's).
+- A host on `setup_allow` that is not on `egress.allow`, with a socket to it in that listing: every
+  report of setup's to that host is judged against `egress.allow`, where it is on no list, and
+  the run is `not-clean`. The entry carries `when: "open"` and `held_by` (the process, its pid, the
+  port and protocol), and `why` names the holder. Every other report of setup's keeps its excuse
+  (`when: "during"`). A socket to a host on both lists, or on neither, withdraws nothing.
+- The holder need be nothing setup started. Another program that happens to hold a connection to
+  the same host when setup ends (a second run's setup still installing, an editor's own install)
+  makes the run `not-clean` too, and the record names it: run it again once that program is done.
+  Never add the host to `egress.allow` to get past it.
+- A listing that failed, timed out or could not be read excuses nothing alone: nothing shows
+  whether a host was still held, so only a host on BOTH lists excuses what setup reached
+  (`when: "unchecked"`), and `why` says why there was no listing.
+- `egress.setup.open_connections` holds the listing's `state` (`taken`, `failed`, `not-taken`),
+  `why`, how many `sockets` it held and `held`, the sockets to hosts on setup's list alone. No
+  other program's address is recorded. `egress.jsonl` has the same as `setup-open-connections`.
+- A setup that reaches a host outside its list makes the run `not-clean`, and `why` says it was
+  setup. In the receipt each of setup's entries under `destinations` and `unnamed` carries
+  `by: "setup"` and `when`, and `egress.setup` holds `state`, `why`, setup's `allowed_hosts`,
+  `open_connections`, and when it started and ended. A project with no setup command has none
+  of these, and its record reads as it always did.
+- When setup's command ends, whatever is still running in its process group is killed before
+  serve is started; `setup_left` in the receipt says whether anything was, and a group that
+  outlives the kill makes setup one that did not run to its end. A process that got out
+  of that group runs on beside serve and is ended when the run ends (`also_ended`, above). It
+  keeps setup's profile, so its connections are still known as setup's. One it
+  makes after setup ended (`when: "after"`) is judged against `egress.allow`, as the served app
+  is. One whose time could not be read (`when: "unknown"`) is judged the same way, and the run
+  then never reads `clean`. The moment taken for setup's end is the `setup-ended` event in
+  `egress.jsonl`, beside the reports it is compared with. It is taken after setup's group has
+  gone, once a test connection the monitor then made has been reported or two seconds later
+  (the event's `settled` says which), and serve is started only after it: the kernel stamps the
+  one line it folds a burst of reports into a few milliseconds after the connections.
+- A setup that exits with anything but 0 or runs past `timeouts.setup_s` is ended, and serve is
+  not started: `start` exits 8 with `setup-failed` and the last of `setup.log`, the receipt's
+  `stopped_by` is `setup_failed`, and the project's stop command still runs.
+- A `stop` asked for while setup runs ends setup and the run the same way, with nothing served,
+  and the receipt's `stopped_by` is the stop's own reason (`stop`, or `caller_gone` where the
+  run's lifeline ended), never `setup_failed`. `start` then exits 8 as `supervisor-failed`.
+- Either way `egress` reads `unmeasured`, since nothing of the served app was measured, except
+  where setup was seen to reach a host outside its own list: that run reads `not-clean`, as
+  above, whatever else is missing.
+- The limits are serve's: a connection setup closed before `lsof` could read where it went is
+  never clean, whichever of the monitor's two readers missed it. On a machine with no reporting
+  sandbox setup runs under no profile, as serve does there, and the run is `unmeasured` already.
+
+Serve's profile refuses no connection. The profile of drive calls refuses one kind of connection and
+no other (#3319, Dan's decision of 2026-11-24): a UDP connect to port 443 on any address but
 loopback, by a process whose executable file is named `chrome-headless-shell`, the helper browser a
 drive helper starts. That browser asks, before its first address lookup, whether a fixed public
 IPv6 address could be reached. The attempt sends nothing and closes before `lsof` can read it, so
@@ -226,8 +367,8 @@ in each window of about a minute the kernel did not write 8 of the reports for p
 signed by Apple (node, a Homebrew python, the helper browser: the ordinary serve and drive
 helper), usually the first 8, so a serve that connected out a few times a minute went wholly
 unreported and the run read `clean`. The monitor cannot see a report that was never written, so it asks for reports of
-its own and counts them. It copies `/bin/bash` into the receipt folder, signs the copy ad hoc with
-`codesign` (so it is a program not signed by Apple, with no compiler needed), and has that beat
+its own and counts them. It copies `/bin/bash` into the run's own folder (below), signs the copy
+ad hoc with `codesign` (so it is a program not signed by Apple, with no compiler needed), and has that beat
 program make a test connection of the canary's kind before the first canary, about once a second
 for the whole run, and once more after serve is gone; the copy is removed when the run stops.
 The receipt's `egress` records what was asked for and what came back: `beats` (`fired`,
@@ -258,6 +399,121 @@ not be written or read. The receipt records it as `egress.ledger`: `drive_beats`
 `reported`, `unmade`, `unclosed`, `failure`), `other_runs` (`runs`, `unreported`, the receipt ids
 they came `from`, `failure`) and `failure`.
 
+A line in that ledger excuses a connection, so nothing a run serves or drives may write one
+(#5267). Every sandbox profile a run uses refuses file writes under the ledger's folder, named by
+its real path, and to each folder and symlink on the way to it, so the folder above cannot be
+renamed away and another put in its place. Serve, a drive call and everything they start can
+change nothing there, and write everywhere else as they would under no sandbox. The monitor and
+the drive harness, which write the ledger, run under no profile. What this does not cover,
+stated: a program the served app has launchd start runs under no profile, and nothing keeps it
+out of the folder.
+
+What the harness runs and believes is kept there too (#5267). The receipt folder is the served
+app's and the drive helper's to write in, since the worktree is under it and a helper keeps its
+screenshots beside the receipt. So each run has a folder of its own inside the ledger's
+(`<receipt id>.run`), and it holds every sandbox profile, the beat program, whose printed pid the
+harness writes to the ledger, and `drive.json`, the monitor's word of what a drive call runs
+under. `drive` takes the sandbox and the ledger from that file and never from the receipt, so a
+receipt the served app rewrote changes nothing a drive call runs under. The harness also writes
+by name in the receipt folder, where the served app can leave a symlink, so each file in the
+run's own folder is closed to writes once written and the receipt is never written through a
+symlink: the app cannot have the harness rewrite `drive.json` for it. `drive` reads whether a
+sandbox is named from the run's own record in `kept`, never from the receipt beside the run, and a
+run from a harness older than that record is refused earlier, as `run-not-kept`. A record that
+names a sandbox when the run's folder has no `drive.json` is refused with `drive-failed` and the
+helper is not run; the answer is to stop the run and start a new one. A monitor that could not
+start leaves no `drive.json`. On a Mac that has the reporting sandbox, that run serves nothing:
+`start` exits 8 with `egress-unavailable` and the monitor's reason, the receipt's `stopped_by` is
+`egress_unavailable`, and neither serve nor the project's stop command is run, because an app
+under no profile could write the ledger every other run reads (#5352). Only on a machine with no
+reporting sandbox at all, where no run measures or reads a ledger, is the app served under no
+profile, and the run is `unmeasured` already. The folder is kept after the run without the beat
+program, and a later run's monitor removes it once the run's ledger file is gone and the folder
+is a day old.
+
+Nothing in the receipt folder decides what the harness removes, signals or runs (#5352). The
+record it goes by is in a second folder of the run's own, `~/.claude-verification/kept/<receipt
+id>/` (found from the receipt folder alone, so no variable moves it apart from `VERIFICATION_HOME`):
+`receipt.json`, the run's copy of areas.json, its log of drive calls, its locks, the supervisor's
+`stop-reason` and `recover-by-receipt`. The lock one run at a time holds for a project is beside
+those folders, in `kept/locks`. Every profile refuses both writes and reads under `kept`, since a
+lock can be taken through a file opened only to read. The `receipt.json` and `drives.jsonl` beside
+the run are copies for a reader, written again from the record after every change. Before the
+receipt is written again it is compared with the record, and one that differs was rewritten by
+something else: the record keeps that in `receipt_refused`, `stop` still ends the run from the
+record and then exits 4 with `receipt-disagrees`, and `drive` exits 4 with it before the helper
+is run. A run started by a harness from before the `kept` folder has no record: `stop`, `drive`
+and `screenshots` exit 8 with `run-not-kept`, signal and remove nothing, and quote what its
+receipt names, so look with `ps` for an app it left running and end that by hand. While such a
+run still holds the lock an older harness took for the project (`locks/` under the home), `start`
+exits 5 with `run-busy` and names that lock, so a new run is never judged against the old app.
+`stop` also removes no worktree whose path has since been made to lead somewhere else, and says
+where it leads in `stop_detail`. A `stop` that leaves the worktree behind, for that or any other
+reason, exits 8 with `worktree-left`. What the harness adds to in the receipt folder (`serve.log`,
+`setup.log`, `supervisor.log`, `egress.jsonl`, `egress-beat.err` and the copy of `drives.jsonl`) is opened as
+a file and as nothing else: a symlink or a pipe the served app left under one of those names is
+refused as any failed write is, and never waited on. The same holds for what is quoted from
+there, which is the last few kilobytes of a log and nothing more.
+
+The receipt folder itself cannot be swapped for another (#5352). Every profile refuses the
+renaming, removing, replacing and making of each receipt folder's name, of the folder they are
+all in, and of each run's `worktree`, so no app can leave a symlink where the harness then writes
+by name, or have a `stop` remove what a symlink names. What is inside a receipt folder and inside
+a worktree is written as under no sandbox. The harness also opens the receipt folder as a folder
+and never through a symlink, so one swapped by a program under no profile is refused by name in
+`receipt_refused` and nothing is written through it.
+
+The project's own ready, stamp and stop commands run under a profile too (#5369). They come from
+the commit under test and run files the served app can edit, so each is run under the run's
+sandbox with the rules about files every profile carries: no write to the ledger's folder, no
+read or write under `kept`, no swap of a receipt folder. Their connections are neither refused
+nor reported. On a machine that has the reporting sandbox, a command that has no profile to run
+under is not run: the ready command then never succeeds and `start` says why, and a `stop` whose
+stop command was not run exits 8 with `stop-command-not-run` and the reason, since whatever that
+command ends may still be running. `screenshots` compares both runs' receipts with their
+records before anything goes to GitHub, exits 4 with `receipt-disagrees` when either differs, and
+writes the section from the records. The fingerprint of each block it writes is kept in the run's
+own folder, `kept/<id>/rendered-screenshots.jsonl`, and the merge check reads it there and nowhere
+else: a block whose fingerprint is only beside its receipt is refused as `screenshots-edited`, and
+is written again from a new run. A picture is read from the receipt folder as a file alone, so a
+symlink or a pipe left under a picture's name is a missing picture.
+
+A finished run is read the same way (#5370). `record render`, the merge check, `receipt show`
+and `screenshots.py`'s `shoot`, `publish` and `render` take the run's verdict, commit, areas and
+build stamp from `kept/<id>/receipt.json`, its drive calls from `kept/<id>/drives.jsonl`, the
+checks of its guides from the copies `start` keeps as `kept/<id>/guide.<area>.md`, and the
+fingerprints of rendered records from `kept/<id>/rendered.jsonl`. Nothing of those names beside
+the receipt is opened to decide anything. The receipt beside the run is compared with the record,
+under the lock the runner writes both under, and a run whose receipt differs, now or when its
+runner looked, is refused as `receipt-disagrees` by each of them. A run with no record of its own,
+or with no kept copy of a guide, is refused as `run-not-kept` (exit 8): start a new run. A record
+still held to be written after ten seconds is refused as `record-held` (exit 5), naming the lock:
+run the command again. So a
+record rendered before fingerprints moved is refused by the merge check as `record-not-rendered`
+when its run keeps a record and as `run-not-kept` when it keeps none, and in `mode: warn` a
+receipt alone no longer counts as a run attempted: the run must keep its record, and the receipt
+beside it must still be that record (the warn mode rule below).
+
+A run is run by the scripts it started with (#5419). `start` copies this skill, its tests left out,
+into `kept/<id>/skill/` and starts the run's supervisor from that copy. `run_session.py` drive,
+stop, status and screenshots, `screenshots.py shoot`, and `verification.py` record render and
+receipt show hand themselves to that copy before anything else of theirs loads, and the commands
+above are typed as they are. The copy is made whole or not at all, and a copy missing the script
+asked for is refused as `run-copy-incomplete` (exit 8). A run with no copy, started before this, is
+run by whatever is installed. A config pull while a run is going can still reach these, and
+nothing else of it:
+
+- `shoot_web.mjs` and `shoot_native.py`, which a project's drive helper calls by their installed
+  path. The helper runs under the run's sandbox, which refuses every read under `kept/`, so it
+  cannot be pointed at the copy.
+- `screenshots.py publish`, which is not handed off. No step of a run calls it.
+- The base run in `run_session.py screenshots`, which is read by the head run's copy, not its own.
+- `start` itself: it loads its code from the installed folder and copies the skill from disk a
+  moment later, so a pull landing in between gives the run a copy of the newer version.
+- The merge check, which is not a step of a run and always runs as installed.
+
+See [scripts/pinned.py](scripts/pinned.py).
+
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
 whoever signed the program, but not for a request made through NSURLSession, which left no line
@@ -268,7 +524,11 @@ ties a line to the run by its pid: serve, anything in serve's process group and 
 and whatever a drive call started, from a record of the process table it keeps for the whole run,
 so a child that has exited can still be tied to its parent. A line by a process that is alive
 under no sandbox is some other program's, since everything a run starts is under the monitor's,
-and so is one by anything such a program started. Each monitor's own short programs (a canary,
+and so is one by anything such a program started. The exception is a program that started during
+the run with launchd as its parent, and everything that program started in its turn (#5267): the
+served app can have launchd start one, and it then runs under no sandbox, so being under none
+rules it out of nothing. A process under no sandbox is ruled out only when its line of parents
+leads to a process that was there before the run. Each monitor's own short programs (a canary,
 the test connection beside a drive call) say their pid in the ledger, for this run and for every
 other run on the Mac, whose log shows them too. Two rules follow.
 
@@ -288,9 +548,23 @@ other run on the Mac, whose log shows them too. Two rules follow.
   tied to the run or ruled out, and the kernel's settings for the log were the ones measured at
   the start and at the end. Where it was not, the run is `unmeasured` as before and the reason
   says why the log could not stand in. A line whose process was gone before the monitor ever saw
-  it, or that started during the run with launchd as its parent, can be neither tied to the run
-  nor ruled out, and one such line is enough. One skipped line is enough too: a skipped line is
-  never read as nothing having happened.
+  it, or that started during the run with launchd as its parent, under a sandbox or under none,
+  can be neither tied to the run nor ruled out, and one such line is enough. The same goes for
+  whatever a program launchd started has started in its turn, at any depth and whether or not
+  that program is still there, and for a process under no sandbox whose line of parents cannot
+  be followed back to one from before the run. So a Mac on which launchd started some other
+  program during the run, and that program or a child of it connected out, reads `unmeasured`
+  where reports were also lost: in one 5 minute reading of a Mac in use, 31 of 1,177 connection
+  lines were such lines, in 2 of the 5 minutes. One skipped line is enough too: a skipped line
+  is never read as nothing having happened.
+
+One kind of line is judged by nobody (#5267). The test connection beside a drive call is a UDP
+connect to port 9 by a child of the drive harness, and the drive helper is a child of that harness
+too. So while a test connection of a drive call has not said its pid, such a connect may be the
+test connection or the helper's own. One that was read going to any address but the test
+connections' own (198.51.100.1) is judged as the run's, like any other line. One to that address,
+or whose address was never read, cannot be told apart, and the run is `unmeasured` whatever the
+sandbox reported, with the lines in `egress.kernel.unjudged`.
 
 That second rule also needs a reading taken by hand (#5274). The test connections come one a
 second, so a stream that lost lines only when many came at once would show every one of them, and
@@ -322,9 +596,20 @@ names the command. So take one after every macOS update, from any Mac on the new
 
 `--record` writes the reading into that checkout's copy of the readings file, for a pull request:
 nothing reads it until that is merged. It refuses the installed copy under `~/.claude`, which the
-sync would send up with nobody having read it. The command prints a verdict for each of its two
-questions and exits 0 only when no line was lost and a request through NSURLSession leaves a line
-(its header lists every verdict and exit). A reading that found lines missing or a stream that
+sync would send up with nobody having read it. A checkout the sync's change watcher could write
+over is never written either (asked of `hooks/lib/sync-clone.sh`, the library the payload write
+gate asks, where a watcher that cannot be read counts as live): `~/claude-config-sync` on a Mac
+whose watcher runs, the primary checkout, or a worktree on the default branch. There the command
+makes a fresh `git clone --depth 1` of that checkout's origin in `~/.claude-kernel-readings`
+(never the temporary folder, which macOS cleans), commits the reading in it on a branch named for
+the label and the date, and prints the clone's folder and the one command that pushes the branch.
+It never pushes: run that command, then open the pull request. A linked worktree on a branch of
+its own, or a Mac with no watcher, is written in place for you to commit, and is asked about again
+just before it is written, so a watcher started while the reading was taken sends it to a fresh
+clone instead. Where the library cannot be loaded or answered, the command refuses before it
+measures anything, and a clone, branch or commit that fails names the step and records nothing.
+The command prints a verdict for each of its two questions and exits 0 only when no line was lost
+and a request through NSURLSession leaves a line (its header lists every verdict and exit). A reading that found lines missing or a stream that
 lost messages is never written over by a later one that found none: whoever decides it no longer
 holds removes it from the file by hand. The readings file holds what each reading found.
 
@@ -342,16 +627,33 @@ line and the same request to this Mac's own address left one. Nothing in a run t
 whether serve made such a request, so where the log stood in, the reason says what the reading
 found of NSURLSession, and a served app that uses it can read `clean` beside a request nobody
 saw. The log was measured on
-macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network. IPv6 through
-a gateway could not be measured there, so on a Mac that has a route for IPv6 beyond its own
-network the log stands in for nothing. The receipt records it as `egress.kernel`: `state`
+macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network, and on
+2026-12-19 for IPv6 through one kind of gateway route: a TCP connect and a UDP connect to an
+unused address in a private /64 routed through a link local gateway on `en0` each left a line in
+six readings of six (#5445). No other route for IPv6 beyond a Mac's own network was measured, and that one on
+no other macOS version, so on a Mac that has a route the log was not measured through the log
+stands in for nothing. The monitor reads the Mac's IPv6 routing table
+(`netstat -rn -f inet6`) when the reader begins, after each test connection of the heartbeat and
+at the end (#5267). A route counts unless it is one found on a Mac with no IPv6 beyond its
+network: one tied to a single interface, as a tunnel's default route is, the loopback's, a link
+local or multicast one, this Mac's own address, a neighbor on its network, or the prefix of the
+network it is on. So a route through a gateway counts, for every address or for one prefix,
+with one exception, which is only the kind that was measured: on macOS 27.2 exactly, a route for
+a private /64 (a prefix inside `fc00::/7`) through a gateway with a link local address
+(`fe80::/10`), on `en0`, with the flags `UGc`. A prefix of any other length or of public
+addresses, a default route written whole or as two halves, and any other gateway, interface or
+flags still count. So does that same route on every other macOS version, 27.2.1 and later
+included, and where the version cannot be read. A
+route seen at any one look counts for the whole run, and so does a table that could not be read
+or was in a shape never measured. What the log shows of the run's own connections is judged on
+such a Mac all the same. The receipt records it as `egress.kernel`: `state`
 (`measured` or `unmeasured`) and `why`, `stood_in`, `reading` (the `macos` version, the `readings`
 of it, `gap` saying why they let the log stand in for nothing, or null, and what they found of
 `nsurlsession`), `lines`, `others`, `this_machine`, `failed`,
 `unparsed`, `skipped` for each protocol, `test_connections` (`made`, `logged`), the first 20
 `unreported` (process, pid, port, protocol, `family`, interface, addresses, those `outside` the
 allowed hosts, `name_error` saying why an address could not be read, and the bytes and packets
-sent where the connection had closed) and the first 20 `untied`.
+sent where the connection had closed), the first 20 `untied` and the first 20 `unjudged`.
 `egress.jsonl` has a `kernel` event for each line that may have been the run's when it was read.
 Its `whose` is what was known then: `run`, or null for a line not yet tied to the run or ruled
 out, which the test connection beside a drive call is until it has said its pid. The verdict
@@ -387,7 +689,9 @@ For a project that has no `.claude/verification/areas.json` yet.
    against every tracked file: `git ls-files | python3 ~/.claude/skills/verification-guides/scripts/verification.py bucket .claude/verification/areas.json`
    must exit 0. Fix the rules until it does.
 3. Settle the commands. Serve must be a local production build reading no production credential;
-   read its env before writing it down. A project whose areas are all native leaves out serve,
+   read its env before writing it down. Where the build first has to fetch something (a
+   dependency install), that goes in `setup` and never in serve, with the registry it fetches from
+   on `egress.setup_allow` and never on `egress.allow` (Setup, above the profiles). A project whose areas are all native leaves out serve,
    ready and url unless it has something to serve. If the project has no drive helper, building one (a
    headless browser script or request sender the project owns) is its own issue in that project:
    the runner may never drive through the Playwright tools. Add `stamp` if the build can report
@@ -565,7 +869,7 @@ What the write holds to:
   kept character for character. The description is read from GitHub right before the edit, so a
   change somebody made while the pictures uploaded is kept. Nobody edits the description by hand
   for the pictures, and a block edited by hand is refused: its fingerprint is kept in
-  `rendered-screenshots.jsonl` beside the head receipt.
+  `rendered-screenshots.jsonl` in the head run's own folder, where the served app cannot write.
 - **The section shows the head the run checked.** Its manifest names the head receipt's commit. A
   section already in the description for the pull request's present head is never replaced by
   pictures of another commit (`screenshots-older-than-body`). A run whose head the pull request
@@ -573,7 +877,9 @@ What the write holds to:
   as stale where a pictured area changed since.
 - **A write that failed is said, never passed over.** The command exits non zero with its refusal,
   and the head receipt keeps it as `screenshots_section` (`written`, `kind`, `detail`, the pull
-  request and when), which `run_session.py status <head receipt id>` prints. The refusals of the
+  request and when), which `run_session.py status <head receipt id>` prints. `status` prints the
+  run's own record (`kept/<id>/receipt.json`), never the receipt beside the run, and where that
+  receipt is not the record it exits 4 with `receipt-disagrees` after printing. The refusals of the
   edit itself: `screenshots-body-unreadable` (GitHub would not give the description, or its answer
   named no head commit; the description was left as it was, and the pictures were uploaded only
   where the refusal came at the second read, just before the edit), `screenshots-body-markers` (the description holds
@@ -757,7 +1063,8 @@ run and no longer changes makes the record stale whichever area owns it, claude-
 passes every check and done when
 item, with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
 build stamp equal to the record's commit, and a successful drive call for the area, and the record
-exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`). The
+exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`), all of
+it read from the run's own folder and none from the receipt folder the served app can write. The
 merge must pin that head with `--match-head-commit`.
 
 In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found, and the
@@ -773,12 +1080,16 @@ either holds, and nothing else does:
 - the pull request's comments hold a well formed `verification-run` record for the area made at the
   head, or at an older commit since which the pull request's own patch leaves the area alone (the
   rule a record is accepted by), whatever its checks found;
-- this machine holds a receipt `run_session.py start` wrote at the head naming the area, so a run
-  that started and never posted a record, or ended at its deadline, still counts.
+- this machine keeps the record of a run `run_session.py start` made at the head naming the area
+  (`kept/<id>/receipt.json`), with the receipt beside that run still that record, so a run that
+  started and never posted a record, or ended at its deadline, still counts.
 
-A malformed record block alone, a record made before a later change to the area, a record whose
-"still describes the head" read GitHub did not answer, and a receipt that does not read are no
-attempt. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
+A malformed record block alone, a record made before a later change to the area, and a record whose
+"still describes the head" read GitHub did not answer are no attempt. Neither is a run at the head
+that is refused: one whose receipt was rewritten or taken away (`receipt-disagrees`), one that
+keeps no record of its own (`run-not-kept`), one whose record does not read. The refusal then says
+a run was started at the head and is refused, with its receipt id and why, in place of saying no
+run was attempted. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
 file no area owns never ask for a run, so they merge unverified in warn as before. Refused or not,
 the verdict is added to a
 tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges

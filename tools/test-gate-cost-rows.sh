@@ -241,6 +241,12 @@ check "#4370 rows reads the budget note and the long lines note" "$([ "$rc" = 0 
 has "#4370 the budget note is a row held to the budget it names" "$(printf 'other-suites.txt\tbudget-test-pr-review\t11\t6.710\t6.710\t')" "$out"
 has "#4370 the long lines note gives the row of its first shortcut" "$(printf 'other-suites.txt\tlong-lines-outside\t0.513\t0.423\t0.423\t')" "$out"
 has "#4370 and of its second" "$(printf 'other-suites.txt\tlong-lines-binds\t0.362\t0.339\t0.339\t')" "$out"
+# Since #5428 the runners suite prints the outside figures to four places, as a cut of 0.013 s
+# printed to three moves its share by up to 4 percent. The fixture's figures are made up.
+LONG_FOUR='          note: long lines (#4427): sh_binds_outside 0.0140 s against 0.0130 s cutting and asking, limit 0.0163 s; sh_binds 0.205 s against 0.204 s searching, limit 0.259 s; medians of 7 readings'
+printf '%s\n' "$LONG_FOUR" > "$WORK/long-four.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/long-four.txt" 2>&1)"
+has "#5428 an outside row printed to four places is read to four places" "$(printf 'long-lines-outside\t0.859\twithin')" "$out"
 # Since #4991 the budget note also times a yardstick by the wall clock, before and after the
 # judgement, and names what one sample of it takes on the personal MacBook. The row is then the
 # judgement's seconds over the median sample, held to the budget over the MacBook's sample: the
@@ -547,25 +553,26 @@ warn_tsv folder-past own-suite-folder - 0.900 0.900 0.900 0.900 1.329 1.500 1.50
 out="$(python3 -B "$TOOL" judge "$WORK/folder-past.tsv" 2>&1)"; rc=$?
 check "#4991 a middle of nine own-suite-folder shares at 1.329, past its line, is red and judge exits 1" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"own-suite-folder"$'\t'*"took 1.329 of its limit, past its line of 1.328"* ]] && echo ok || echo "exit $rc: $out")"
 
-# THE BUDGET ROW'S LINE (#4991, Dan's choice of 2026-12-14): fitted from the nine runs of main that
-# carried a yardstick, it is judged as every row held within its limit is, red past 0.540 and
-# green at or under it, whether or not its shares carry the yardstick's mark.
-check "#4991 the budget row's line is 0.540" "$([ "$(line_of budget-test-pr-review within)" = 0.540 ] && echo ok || echo "it said $(line_of budget-test-pr-review within)")"
-warn_tsv budget-past budget-test-pr-review yardstick 0.300 0.300 0.300 0.300 0.541 0.900 0.900 0.900 0.900
+# THE BUDGET ROW'S LINE (#4991, Dan's choice of 2026-12-14, refitted by its own rule on 2026-12-17
+# for #5379 once the case it judges grew): fitted from nine runs of main that carried a yardstick,
+# it is judged as every row held within its limit is, red past 0.583 and green at or under it,
+# whether or not its shares carry the yardstick's mark.
+check "#5379 the budget row's line is 0.583" "$([ "$(line_of budget-test-pr-review within)" = 0.583 ] && echo ok || echo "it said $(line_of budget-test-pr-review within)")"
+warn_tsv budget-past budget-test-pr-review yardstick 0.300 0.300 0.300 0.300 0.584 0.900 0.900 0.900 0.900
 out="$(python3 -B "$TOOL" judge "$WORK/budget-past.tsv" 2>&1)"; rc=$?
-check "#4991 a middle of nine budget shares at 0.541, past its line, is red and judge exits 1" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review"$'\t'*"took 0.541 of its limit, past its line of 0.540"* ]] && echo ok || echo "exit $rc: $out")"
-warn_tsv budget-at budget-test-pr-review yardstick 0.300 0.300 0.300 0.300 0.540 0.900 0.900 0.900 0.900
+check "#4991 a middle of nine budget shares at 0.584, past its line, is red and judge exits 1" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review"$'\t'*"took 0.584 of its limit, past its line of 0.583"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv budget-at budget-test-pr-review yardstick 0.300 0.300 0.300 0.300 0.583 0.900 0.900 0.900 0.900
 out="$(python3 -B "$TOOL" judge "$WORK/budget-at.tsv" 2>&1)"; rc=$?
-check "#4991 a middle of 0.540, at its line, is green and judge exits 0" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"budget-test-pr-review"$'\t'*"took 0.540 of its limit, at or under its line of 0.540"* ]] && echo ok || echo "exit $rc: $out")"
-warn_tsv budget-main budget-test-pr-review yardstick 0.448 0.484 0.556 0.474 0.506 0.497 0.523 0.475 0.502
+check "#4991 a middle of 0.583, at its line, is green and judge exits 0" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"budget-test-pr-review"$'\t'*"took 0.583 of its limit, at or under its line of 0.583"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv budget-main budget-test-pr-review yardstick 0.509 0.566 0.508 0.540 0.593 0.547 0.547 0.549 0.542
 out="$(python3 -B "$TOOL" judge "$WORK/budget-main.tsv" 2>&1)"; rc=$?
-check "#4991 the nine runs of main its line was fitted from are green, their middle 0.497" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"budget-test-pr-review"$'\t'*"took 0.497 of its limit, at or under its line of 0.540"* ]] && echo ok || echo "exit $rc: $out")"
+check "#5379 the nine runs of main its line was refitted from are green, their middle 0.547" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"budget-test-pr-review"$'\t'*"took 0.547 of its limit, at or under its line of 0.583"* ]] && echo ok || echo "exit $rc: $out")"
 warn_tsv budget-old budget-test-pr-review - 0.900 0.900 0.900 0.900 0.900 0.900 0.900 0.900 0.900
 out="$(python3 -B "$TOOL" judge "$WORK/budget-old.tsv" 2>&1)"; rc=$?
 check "#4991 shares without the yardstick's mark are judged too: past its line they are red, never warn" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
-warn_tsv budget-near budget-test-pr-review yardstick 0.520 0.520 0.520 0.520 0.520 0.520 0.520 0.520 0.520
+warn_tsv budget-near budget-test-pr-review yardstick 0.560 0.560 0.560 0.560 0.560 0.560 0.560 0.560 0.560
 out="$(python3 -B "$TOOL" room "$WORK/budget-near.tsv" 2>&1)"; rc=$?
-check "#4991 room names the budget row once its middle leaves under 5 percent of its line" "$([ "$rc" = 0 ] && [[ "$out" == "budget-test-pr-review has 3.7 percent of room under its line of 0.540"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 room names the budget row once its middle leaves under 5 percent of its line" "$([ "$rc" = 0 ] && [[ "$out" == "budget-test-pr-review has 3.9 percent of room under its line of 0.583"* ]] && echo ok || echo "exit $rc: $out")"
 
 # SHORT OF ROOM (#4970): room names each judged row whose middle leaves under 5 percent of room
 # against its line, one line each, by the same middle and the same line as judge. It is a report:
@@ -685,7 +692,7 @@ for n in 1 2 3 4 5 6 7 8 9; do cp "$WORK/run.txt" "$WORK/m$n.txt"; done
 out="$(python3 -B "$TOOL" margins "$WORK"/m1.txt "$WORK"/m2.txt "$WORK"/m3.txt "$WORK"/m4.txt "$WORK"/m5.txt "$WORK"/m6.txt "$WORK"/m7.txt "$WORK"/m8.txt "$WORK"/m9.txt 2>&1)"; rc=$?
 check "#4619 margins exits 1 when a row's middle passes its line: one-lesson at 0.872 of its limit, a margin under 20 percent" "$([ "$rc" = 1 ] && [[ "$out" == *"red"$'\t'"one-lesson"$'\t'*"0.872"* ]] && echo ok || echo "exit $rc: $out")"
 has "#4619 and judges every other row of the same runs by the same rule" "$(printf 'green\tsuite-cold\t')" "$out"
-has "#4991 the budget row among them is judged as every row is: red at 0.610, past its line of 0.540" "$(printf 'red\tbudget-test-pr-review\t')" "$out"
+has "#4991 the budget row among them is judged as every row is: red at 0.610, past its line of 0.583" "$(printf 'red\tbudget-test-pr-review\t')" "$out"
 has "#4619 a control among them is judged past its limit" "$(printf 'green\tslow-reader\t')" "$out"
 out="$(python3 -B "$TOOL" margins "$WORK/m1.txt" "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4619 margins names a log holding no cost line, and is not green" "$([ "$rc" = 1 ] && [[ "$out" == *"bare.log holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"

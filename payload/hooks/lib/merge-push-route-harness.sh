@@ -166,8 +166,8 @@ in_script() {  # the arguments of lands ; the same, and the sentence names the s
   holds "$MT_API_WHY" "script file" && pass || fail "$4: the sentence does not name the script file: $MT_API_WHY"
 }
 UNPLACED='no push of the script can be placed'
-# With no python3 the push is found by the crude cut at every separator, and its words are read as
-# they are with one.
+# With no python3 a command of plain text has its push found by the crude cut at every separator,
+# and its words are read as they are with one. Any other that can run git is refused unread.
 nopy_answer() {  # $1 = repository, $2 = command ; prints "untold <the sentence>" or "passed"
   ( cd "$1" && PATH="$NOPY" "$NOPY/bash" -c '. "$1"
     if mt_is_pr_merge "$2" "$3" && mt_runs_merge "$2" "$3" && mt_api_merge_untold "$2" && [ "$MT_API_ROUTE" = untold ]; then

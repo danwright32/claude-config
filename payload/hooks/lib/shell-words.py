@@ -25,6 +25,8 @@ hook that slow is killed and the command goes unscreened.
       cannot be read; `direct` or `source` with 0x1d and why, for a script file run by its path or
       sourced, which hands no string (claude-config#1623); else empty>" 0x1c "<the place of its
       own name among its words, counted from 0, or empty when none can be given, name_place>"
+      and, only for a command that has one, 0x1c "<the folder change it makes that the reading
+      does not follow, folder_moves>" (claude-config#5300),
       0x1e, the commands a wrapper runs being records of their own right
       after it (claude-config#1478), and so are the commands of a heredoc a shell reads its commands
       from, after that shell's record, which keeps its reason (claude-config#4497), and those of
@@ -75,6 +77,15 @@ hook that slow is killed and the command goes unscreened.
   shell-words.py bare       stdin: one command
       the command with the contents of every $( ) and backquote substitution taken out, so a caller
       can ask what it runs itself rather than inside them (claude-config#1062); see bare().
+  shell-words.py plain      stdin: a whole command
+      the command with each word cut by quoting written plain, as the shells run it, so `g\\it`
+      and `"g"it` each read git, for a hook that asks a command's text for a name before it asks
+      a reading (claude-config#5179); see quoting_off().
+  shell-words.py dollar-word '<word>' ['<the word in front of it>']   stdin: one command
+      what the last word of the command that the words mode gives as <word> was typed as, each
+      dollar quote in it read as the shells read it (`$30` of `--interval $'30'` is 30), or
+      nothing where the command holds no dollar quote or no such word, for a hook that judges
+      one flag's value (claude-config#5179); see dollar_words().
   shell-words.py data-set-aside '<path>[ <subcommand>]'...   stdin: a whole command
       the command with each declared call in it replaced by `:`, exit 0, or nothing, exit 1, when
       none stands in it. A declared call is a pipeline of the command itself that is exactly `bash
@@ -174,7 +185,7 @@ def shlex_quoted_split(text):
     while at < n:
         m = match(text, at)
         if m is None:
-            return shlex.split(text, posix=True)
+            return shlex_split(text)
         at = m.end()
         plain, single, double, escaped, space = m.groups()
         if space is not None:
@@ -455,9 +466,15 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=") if ADDS_NAME else SETS_OR_AD
 _PREFIX = r"\s*(?:(?:" + "|".join(re.escape(w) for w in sorted(RESERVED)) + r")\s+)*"
 CASE_HEAD = re.compile(_PREFIX + r"case\s+\S.*?\s+in(?=[\s(]|$)", re.S)
 CASE_END = re.compile(_PREFIX + r"esac(?=[\s;&|()<>]|$)")
+# The name in a function's header written `name()`, as bash 3.2.57 and zsh 5.9 take one: any word
+# that holds none of the characters that end a word, quote one, open an expansion or make an
+# assignment, and that does not open on the # of a comment (`m+`, `m@x`, `9m`, `a.b`). A narrower
+# pattern leaves `m+() ( gh pr merge 7 )` a program named m+() that no gate reads
+# (claude-config#5432). A brace is left out, as the header written with the keyword leaves it.
+FUNC_NAME = r"[^\s;&|<>(){}$`\"'\\=#][^\s;&|<>(){}$`\"'\\=]*"
 # A function's header, `name()` or `function name`, before the { of its body: a ( after that brace
 # opens a subshell, the body of `f(){ (` ... `) }` (claude-config#2538).
-FUNC_HEADER = re.compile(r"\s*(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))(?=\s*\{)")
+FUNC_HEADER = re.compile(r"\s*(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|" + FUNC_NAME + r"\s*\(\s*\))(?=\s*\{)")
 # What ends a command, as (how it ended, its width). Two characters are looked up before one, so
 # && is never read as a backgrounding & and || never as a pipe.
 SEPARATORS = {"&&": ("&&", 2), "||": ("||", 2), "|&": ("|", 2), ";;": (";", 2),
@@ -1733,6 +1750,13 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             # `function f ()` is the header's own.
             body = (not header and FUNC_BODY_OPENS.fullmatch(before)
                     and not (before.rstrip()[-1:] != ")" and EMPTY_PARENS.match(s, i)))
+            if body and nx != "(" and _SUB_BODIED[0] is not None:
+                _SUB_BODIED[0].append(before)
+            # A body whose brace opens on a subshell, `f() { ( git push ); }`, leaves its header
+            # on no record either: the record starts behind the (.
+            if (header and nx != "(" and _SUB_BODIED[0] is not None
+                    and all(w in RESERVED for w in before.split())):
+                _SUB_BODIED[0].append(header.group(0))
             # Right behind a brace that stands behind settings (f["inside"] is where its group
             # begins), a ( opens a subshell as at the start of any group: no shell runs such a
             # line, and the commands in it go on being read. The command as typed is kept, so
@@ -1779,6 +1803,10 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
 # that function does not know, and reads the wholes of the text it just read from here. One
 # entry, replaced whole, so a reader on another thread never pairs one text with another's.
 _LAST_WHOLES = [(None, ())]
+# The header of each function whose body is a subshell, `f() ( cmd )`, that a reading met while
+# read() was listening, or None while it is not. The header is on no record, and only the reading
+# knows it from the same words in a quoted string, a heredoc's body or a comment.
+_SUB_BODIED = [None]
 _commands_read = commands
 
 
@@ -1824,6 +1852,58 @@ def _cut_words(text):
         return shell_split(text)
     except ValueError:
         return text.split()
+
+
+# One piece of a word as SHLEX_PIECE reads it, with a dollar quote in front of them: `$'` to the
+# first quote no backslash escapes. A $ with a quote behind it is no plain character here.
+DOLLAR_PIECE = re.compile(r"""\$'((?:[^'\\]|\\[\s\S])*)'|((?:[^ \t\r\n'"\\$]|\$(?!'))+)|'([^']*)'"""
+                          r"""|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])|([ \t\r\n]+)""")
+
+
+def dollar_words(text):
+    """One command's words cut twice, as (the words _cut_words gives, the same words with each
+    dollar quote read as bash and zsh both read it); None where text holds no dollar quote, or
+    where the two cuts do not give the same count of words.
+
+    shlex knows no dollar quote. It cuts `$'30'` as a $ and a string, so the word is $30, which
+    a reader of words takes for a variable. A caller that judges one flag's value asks here what
+    the word in that place was typed as. An escape the two shells read apart stays as written
+    (ANSI_ESCAPES), and a dollar quote inside a double quoted string is the string's own text,
+    as it is to the shells."""
+    if "$'" not in text:
+        return None
+    text = spaced(join_continuations(text))
+    try:
+        cut = shell_split(text)
+    except ValueError:
+        return None
+    read, word, quoted, at, n = [], [], False, 0, len(text)
+    while at < n:
+        m = DOLLAR_PIECE.match(text, at)
+        if m is None:
+            return None
+        at = m.end()
+        dollar, plain, single, double, escaped, space = m.groups()
+        if space is not None:
+            if word or quoted:
+                read.append("".join(word))
+            word, quoted = [], False
+        elif dollar is not None:
+            word.append(ANSI_ESCAPE.sub(_ansi_escape, dollar))
+            quoted = True
+        elif plain is not None:
+            word.append(plain)
+        elif escaped is not None:
+            word.append(escaped)
+        elif single is not None:
+            word.append(single)
+            quoted = True
+        else:
+            word.append(SHLEX_DQ_ESCAPE.sub(r"\1", double) if "\\" in double else double)
+            quoted = True
+    if word or quoted:
+        read.append("".join(word))
+    return (cut, read) if len(cut) == len(read) else None
 
 
 def name_place(words, rest):
@@ -2563,7 +2643,7 @@ def tool_words(rest):
 # its first word that was a program named f(), so the first command of every function body was no
 # git and no gh to any gate, while the second was read. zsh also takes any one command as a body,
 # `f() git push`. command_rest passes the header over as it passes a reserved word over.
-FUNC_HEAD = re.compile(r"(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))\s*")
+FUNC_HEAD = re.compile(r"(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|" + FUNC_NAME + r"\s*\(\s*\))\s*")
 # A function's header and nothing after it, which is what stands before the ( of a body written as
 # a subshell, `f() ( git push )`: the shell runs that body's commands on each call, and read as a
 # plain ( ) they were one command named f() that no gate read (claude-config#3252).
@@ -2689,12 +2769,72 @@ def _rtk(rest):
     return ("rtk " + sub, " ".join(args), "")
 
 
+class _TokenPieces:
+    """The token a _LongWordLexer is reading, kept as its pieces. shlex adds one character at a
+    time to a string it holds, which copies the whole token each time, so the time to read one word
+    grows with the square of its length (claude-config#5301)."""
+    __slots__ = ("pieces",)
+
+    def __init__(self, pieces):
+        self.pieces = pieces
+
+    def __iadd__(self, more):
+        self.pieces.append(more)
+        return self
+
+    def __bool__(self):
+        return any(self.pieces)
+
+    def __eq__(self, other):
+        return "".join(self.pieces) == other
+
+    __hash__ = None
+
+
+class _LongWordLexer(shlex.shlex):
+    """shlex.shlex reading each token in time linear in its length, and otherwise exactly as shlex
+    does: its own read_token runs unchanged, on a token that grows by adding a piece rather than by
+    copying the string. Whether every token, error and position agree is
+    test-shell-words-long-word.sh's."""
+
+    @property
+    def token(self):
+        return self._token
+
+    @token.setter
+    def token(self, value):
+        self._token = value if value.__class__ is _TokenPieces else _TokenPieces([value] if value else [])
+
+    def read_token(self):
+        tok = shlex.shlex.read_token(self)
+        return tok if tok is None else "".join(tok.pieces)
+
+
+# Past this length a text is read by _LongWordLexer. Below it shlex's own copying costs less than
+# the pieces do, so a command of ordinary length is read by shlex itself.
+LONG_TEXT = 4096
+
+
+def shlex_lexer(text, punctuation_chars=False):
+    """shlex.shlex(text, posix=True, punctuation_chars=...), reading a long text in linear time."""
+    return (_LongWordLexer if len(text) > LONG_TEXT else shlex.shlex)(
+        text, posix=True, punctuation_chars=punctuation_chars)
+
+
+def shlex_split(text):
+    """shlex.split(text, posix=True), reading a long text in linear time."""
+    lex = shlex_lexer(text)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    return list(lex)
+
+
 def first_word(s):
     """(the first word of s with its quotes removed, the text after it as written), or (None, s)."""
     s = join_continuations(s).lstrip()
     if not s:
         return None, s
-    lex = shlex.shlex(s, posix=True)
+    lex = shlex_lexer(s)
     lex.whitespace_split = True
     lex.commenters = ""
     try:
@@ -3142,7 +3282,7 @@ def shell_tokens(text, commenters="", partial=False):
     commenters and partial are lib/merge-selector.py's, which read its tokens with a lexer of its own
     until #3322: a # starts a comment for it, and its walk stops at the first token the lexer cannot
     read and keeps the ones before it, where every other caller is given the ValueError."""
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer = shlex_lexer(text, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = commenters
     out, glue, at, bare_before = [], False, 0, False
@@ -4637,6 +4777,570 @@ def _typed_parts(cut, parts, wholes):
     return typed_cut, typed, where, heads
 
 
+# ---- a word cut by quoting, given plain (claude-config#5179) --------------------------------------
+# The shells take a quote and a backslash out of a word before they run it, so `g\it`, `"g"it`,
+# `gi''t` and `pu'sh'` are git and push. The words reading (command_words) takes them out, but a
+# record's text is the command as typed, and the hooks ask that text for a word before they ask
+# the reading (`case "$seg" in *push*`), where a word cut by quoting is not found. So a line is
+# read with each such word written plain.
+#
+# Only a word the shells read the same either way is rewritten: every piece of it is plain text, a
+# quoted string or one escaped character, each made of nothing but what a program's name, a
+# subcommand, a flag or a path is written with, or a backslash and a line break. A word quoted
+# whole is left as typed: its text holds the word already. So is a word that would become
+# something else unquoted: an empty word, a reserved word, a number (a descriptor in front of a
+# redirection), a word that would read as an assignment (`"A"=b` is a command where `A=b` is none,
+# and `SKIP_X="1"` written plain would be the `SKIP_X=1` a gate takes for its override, which it
+# does not take the quoted one for), an element of a list an assignment holds (`NAME=(-c
+# a="b")`, which is that assignment's value and no command's word until something expands the
+# name), and the word after a heredoc's operator, whose quoting says how the body is read. A
+# quoted string that holds anything else (a blank, a $, a glob) is passed over whole, so nothing
+# inside it is rewritten, and a comment is left as typed. One word is rewritten that the shells
+# do not read the same either way: a pattern behind `=~`, where `\.` is a dot and `.` any
+# character. It is an argument, and no caller reads a pattern.
+#
+# A dollar quote (`$'git'`, `$'g\x69t'`) is a piece like the others once its escapes are decoded,
+# and the word it makes is git to the shells, so it is written plain, a word that is one dollar
+# quote whole included: a reading takes a word that starts with a $ for a program held in a
+# variable. Only what bash and zsh decode alike is decoded (ANSI_ESCAPE), and the piece counts
+# only where what it decodes to is made of a word's characters: `-t$'\t'` holds a tab and stays
+# as typed, and so does an escape the two shells read apart. bash's `$"git"` is left as typed,
+# since zsh reads it as a $ and a string.
+# The dash stands last, where a character class reads it as a dash. Anything written after it
+# would make a range of it: `,-=` takes in the ; and the <, and a word would run on past both.
+_QUOTING_CHARS = r"A-Za-z0-9_./:@%+,-"
+_QUOTING_PIECE = re.compile(r"([=" + _QUOTING_CHARS + r"]+)|'([" + _QUOTING_CHARS + r"]*)'|\"([" + _QUOTING_CHARS
+                            + r"]*)\"|\\([" + _QUOTING_CHARS + r"])|(\\\n)|\$'((?:[^'\\]|\\.)*)'")
+# The run of pieces _quoting_plain's walk reads from a place, in one match: the alternatives are
+# tried in the same order at each piece, so it ends where that walk stops.
+_QUOTING_PIECES = re.compile("(?:" + _QUOTING_PIECE.pattern + ")+")
+_QUOTING_WORD = re.compile(r"[" + _QUOTING_CHARS + r"]*")
+# What a text must hold for any word of it to be rewritten, wherever it stands: an escaped
+# character or a joined line, a quoted piece with another piece of its word against it, or a
+# dollar quote. A text that holds none is given back unread; one that holds it inside a quoted
+# string is read.
+_QUOTING_QUOTED = r"(?:'[" + _QUOTING_CHARS + r"]*'|\"[" + _QUOTING_CHARS + r"]*\")"
+_QUOTING_MAYBE = re.compile(r"\\[\n" + _QUOTING_CHARS + r"]|[=" + _QUOTING_CHARS + r"]" + _QUOTING_QUOTED
+                            + r"|" + _QUOTING_QUOTED + r"['\"=" + _QUOTING_CHARS + r"]|\$'")
+_QUOTING_ENDS = ";|&()<>"
+# Where _quoting_off_all next has something to read: a quote, a backslash, or a # that starts a
+# comment, one at the start of the text or behind a blank or one of ;|&() (_QUOTING_COMMENT_AFTER),
+# which the walk tells from a # inside a word itself. A pattern that asked that with a lookbehind
+# could not be searched for by its first character, and took most of the walk's time
+# (claude-config#5379).
+_QUOTING_NEXT = re.compile(r"['\"\\#]")
+_QUOTING_COMMENT_AFTER = ";|&()"
+# What _quoting_off_all passes over in a word it leaves as typed, read in one step rather than a
+# character at a time (claude-config#5379): plain characters, a $ that opens nothing, an escaped
+# character, a closed single quoted string, and a closed ${ }, pair of backquotes or double quoted
+# string, a $( ) inside the last too. Each is read as _past reads it, its contents one level deep
+# (_quoting_frame) and anything deeper only _QUOTING_INNER, which holds nothing _past would open or
+# close, so each ends where _past ends it. \s is the str.isspace() the walk ends a word on. Anything
+# else stops it, and the walk reads that a character at a time as before.
+_QUOTING_INNER = r"""(?:[^(){}'"`\\$]|\\[\s\S]|\$(?!['{(]))*"""
+# A run of plain characters is read whole, the lookahead and the group it names taking it as one
+# piece: read a character at a time it cost most of the walk's time, and read as a run that could be
+# cut it would be cut every way before a string with no closer fails. Each group's name is new.
+_QUOTING_RUNS = [0]
+
+
+def _quoting_run(chars):
+    _QUOTING_RUNS[0] += 1
+    name = "run%d" % _QUOTING_RUNS[0]
+    return "(?=(?P<" + name + ">" + chars + "+))(?P=" + name + ")"
+
+
+# What _past reads inside a $( ), a ${ } or a pair of backquotes, one level deep: each holds plain
+# characters, escaped ones, a $ that opens nothing new, closed single quoted strings, double quoted
+# strings that open nothing, and a ( ), ${ } or pair of backquotes holding only _QUOTING_INNER. A
+# frame closes only on its own closer, as _past's stack pops: a ) closes a ( and is plain in a ${ }
+# or backquotes, a } closes a ${ } only, and a backquote closes backquotes, so a pair cannot nest.
+_QUOTING_FLAT_DOUBLE = '"' + r"""(?:[^"\\`$]|\\[\s\S]|\$(?![({]))*""" + '"'
+
+
+def _quoting_frame(plain, closer):
+    nested = r"""\(""" + _QUOTING_INNER + r"""\)|\$\{""" + _QUOTING_INNER + r"""\}"""
+    if closer != "`":
+        nested += r"""|`""" + _QUOTING_INNER + r"""`"""
+    return ("(?:" + _quoting_run(plain) + r"""|\\[\s\S]|\$(?!['{])|'[^']*'|""" + _QUOTING_FLAT_DOUBLE
+            + "|" + nested + ")*")
+
+
+_QUOTING_UNITS = (r"""\$(?!['{])|\\[\s\S]|'[^']*'|\$\{""" + _quoting_frame(r"""[^(}'"`\\$]""", "}")
+                  + r"""\}|`""" + _quoting_frame(r"""[^('"`\\$]""", "`") + r"""`|"(?:"""
+                  + _quoting_run(r"""[^"\\`$]""") + r"""|\\[\s\S]|\$(?![({])|\$\("""
+                  + _quoting_frame(r"""[^()'"`\\$]""", ")") + r"""\)|\$\{""" + _quoting_frame(r"""[^(}'"`\\$]""", "}")
+                  + r"""\}|`""" + _quoting_frame(r"""[^('"`\\$]""", "`") + r"""`)*""" + '"')
+_QUOTING_SKIP_TEXT = r"""(?:[^\s;|&()<>\\'"`$]+|""" + _QUOTING_UNITS + ")+"
+# Most of a long script _quoting_off_all reads in one match, from a place between two words to
+# the first word it must ask about (claude-config#5379): the text up to the last blank or one of
+# ;|&()<> before the next quote, backslash or #, which holds words with none of those and so none
+# the walk reads; a comment, a # where the walk takes one to start; and a word the walk would pass
+# whole in one _QUOTING_SKIP_TEXT step and leave as typed, as its pieces stop before its end, or it is one
+# quoted string whole, or its pieces are only empty strings and joined lines, which _quoting_plain
+# gives back as no word. Such a word must have a quote or backslash before any blank or separator:
+# a word with only a # there is one the walk never starts on, and it reads the next quote after a
+# blank as the start of another word, where this would read one string from a backquote on. Every
+# run of plain characters is taken whole (the lookahead after it), so a word that fails to end
+# where it should is given up in steps as many as its pieces, never in every way of cutting its
+# runs. What the match passes holds no word the walk would rewrite, and the walk's own reading of
+# it is kept for _quoting_listed, which reads it again only where it asks.
+_QUOTING_SEP = r"\s;|&()<>"
+_QUOTING_PIECES_ALL = (r"""(?:[=""" + _QUOTING_CHARS + r"""]+(?![=""" + _QUOTING_CHARS + r"""])|'["""
+                       + _QUOTING_CHARS + r"""]*'|"[""" + _QUOTING_CHARS + r"""]*"|\\[""" + _QUOTING_CHARS
+                       + r"""]|\\\n|\$'(?:[^'\\]|\\.)*')+(?![^""" + _QUOTING_SEP + r"""])""")
+_QUOTING_STRETCH_TEXT = (
+    r"""(?:[^'"\\#]*[""" + _QUOTING_SEP + r"""]|(?<![^\s;|&()])#[^\n]*|(?=[^\s;|&()<>'"\\]*['"\\])(?:(?!"""
+    + _QUOTING_PIECES_ALL
+    + r""")|(?=(?:'[""" + _QUOTING_CHARS + r"""]*'|"[""" + _QUOTING_CHARS + r"""]*"|(?:''|""|\\\n)+)(?![^"""
+    + _QUOTING_SEP + r"""])))(?:[^\s;|&()<>\\'"`$]+(?![^\s;|&()<>\\'"`$])|""" + _QUOTING_UNITS + r""")+(?![^"""
+    + _QUOTING_SEP + r"""]))*""")
+
+
+@functools.lru_cache(maxsize=None)
+def _quoting_patterns():
+    """(_QUOTING_SKIP_TEXT, _QUOTING_STRETCH_TEXT) compiled, on first use: the two are long, and
+    compiled where the file loads they would cost every start of the reader, which most texts never
+    ask about (claude-config#5379)."""
+    return re.compile(_QUOTING_SKIP_TEXT), re.compile(_QUOTING_STRETCH_TEXT)
+
+
+_QUOTING_ASSIGNS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+# Where a list an assignment holds opens, `NAME=(` or `NAME+=(` where a word starts, or what
+# closes one or says the text after it is no plain element: a parenthesis, so a substitution
+# among the elements too, a backquote and every separator.
+_QUOTING_LIST = re.compile(r"(?<![^\s;|&()<>])[A-Za-z_][A-Za-z0-9_]*\+?=\(|[()`;&|<>]")
+_QUOTING_KEPT = frozenset(("!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for",
+                           "case", "esac", "in", "select", "function", "time", "coproc"))
+
+
+def _quoting_plain(s, i, n):
+    """(the word of s that starts at i with its quoting taken out, where it ends), or None where
+    that word is not one to rewrite."""
+    j, out, kinds = i, [], 0
+    while j < n:
+        m = _QUOTING_PIECE.match(s, j)
+        if m is None:
+            break
+        plain, single, double, escaped, _, dollar = m.groups()
+        if plain is not None:
+            out.append(plain)
+        elif dollar is not None:
+            dollar = ANSI_ESCAPE.sub(_ansi_escape, dollar)
+            if _QUOTING_WORD.fullmatch(dollar) is None:
+                return None
+            kinds += 1
+            out.append(dollar)
+        else:
+            kinds += 1
+            out.append(next((x for x in (single, double, escaped) if x is not None), ""))
+        j = m.end()
+    if not kinds or (j < n and not s[j].isspace() and s[j] not in _QUOTING_ENDS):
+        return None
+    word = "".join(out)
+    whole = kinds == 1 and len(out) == 1 and s[i] in "'\"" and s[j - 1] == s[i]
+    if whole or not word or word in _QUOTING_KEPT or word.isdigit() or _QUOTING_ASSIGNS.match(word):
+        return None
+    if _AS_TYPED and not (kinds == 1 and len(out) == 1 and s[i] == "$"):
+        return None
+    return word, j
+
+
+# How many as_typed() blocks are open. While one is, quoting_off rewrites one kind of word only.
+_AS_TYPED = 0
+
+
+class as_typed:
+    """Inside a `with as_typed():` block every reading leaves each word as typed, at every
+    depth, but a word that is one dollar quote whole (`$'git'`), which is still written plain:
+    as typed, a reading takes it for a program held in a variable.
+
+    For a caller with a test of its own that a word's quoting decides: written plain, `add"x"`
+    is the word addx, and a test for add that held on the text as typed holds no longer. Such a
+    caller reads the line both ways and refuses what either reading refuses, which never
+    refuses less than the reading as typed did, but for the word in a dollar quote."""
+
+    def __enter__(self):
+        global _AS_TYPED
+        _AS_TYPED += 1
+
+    def __exit__(self, *raised):
+        global _AS_TYPED
+        _AS_TYPED -= 1
+        return False
+
+
+def quoting_off(s, cwd=""):
+    """s with each word cut by quoting written plain, as the shells run it; s itself where it
+    holds no such word.
+
+    A heredoc's body is left as typed: it is what the command is fed, and a reader of that text
+    (a body posted, a file written) is owed the text. A body a shell runs is read as a line of
+    its own, with its own words written plain, and so is each command of a substitution in a
+    body the shell expands. Where the line cannot be read, or what its reading gives does not
+    add up, every word of it is written plain: the reading that misses no command.
+
+    A line that opens a heredoc is read once for where its bodies are, by the plain reading
+    with its parts, in cwd: the one reading a caller that keeps its readings can answer from
+    what it kept, so a large script is cut into commands once for this and for the records.
+    The words outside the bodies are then read as the one text they are to the shell, the
+    bodies taken out of it: a quote that stands alone in a body (an apostrophe in a sentence)
+    pairs with nothing after it, and a string that opens before a body closes after it.
+
+    Inside as_typed() only a word that is one dollar quote whole is written plain: the reading
+    of a caller that judges a line as typed too.
+    """
+    if ("\\" not in s and "'" not in s and '"' not in s) or _QUOTING_MAYBE.search(s) is None:
+        return s
+    if _AS_TYPED and "$'" not in s:
+        return s
+    key = (s, cwd, bool(_AS_TYPED), commands if "<<" in s else None)
+    made = _QUOTING_MADE.get(key)
+    if made is None:
+        if len(_QUOTING_MADE) >= _QUOTING_MADE_MOST:
+            _QUOTING_MADE.clear()
+        made = _QUOTING_MADE[key] = _quoting_off_read(s, cwd)
+    return made
+
+
+# What quoting_off gave each text it read in this process, by (text, cwd, whether as_typed is open,
+# and for a text with a heredoc the commands() in force): a gate reads the same script many times
+# over, as each place that sources or runs it is judged, and the walk of a long one is most of what
+# reading it costs (claude-config#5387). A text with a heredoc is cut into commands to find its
+# bodies, and a gate that reads a line again with a commands() of its own that stops where the reader
+# is unsure (lib/unsure-reading.py, for one) must have that one asked, not handed what
+# the plain one made. A text that cannot be read raises every time it is asked for, and is never kept.
+_QUOTING_MADE = {}
+_QUOTING_MADE_MOST = 1024
+
+
+def _quoting_off_read(s, cwd):
+    """quoting_off of a text that may hold a word cut by quoting, read afresh."""
+    if "<<" not in s:
+        return _quoting_off_all(s)
+    found = []
+    try:
+        commands(s, cwd, parts=found)
+    except Unreadable:
+        return _quoting_off_all(s)
+    bodies = _quoting_bodies(s, found)
+    mark = next((c for c in "\x00\x01\x02\x03" if c not in s), None)
+    if not bodies or mark is None:
+        return _quoting_off_all(s)
+    # Each body stands for the moment as a line break and a mark no command line holds, so
+    # the word in front of it ends where it ended and the words round it are read in one go.
+    outside, at = [], 0
+    for start, end, _ in bodies:
+        outside.append(s[at:start])
+        at = end
+    outside.append(s[at:])
+    flat = ("\n" + mark).join(outside)
+    made = (_quoting_off_all(flat) if _QUOTING_MAYBE.search(flat) else flat).split(mark)
+    if len(made) != len(outside) or any(not piece.endswith("\n") for piece in made[:-1]):
+        return _quoting_off_all(s)
+    out = []
+    for piece, (start, end, runs) in zip(made, bodies):
+        out.append(piece[:-1])
+        for a, b in runs:
+            out.append(s[start:a])
+            out.append(quoting_off(s[a:b], cwd))
+            start = b
+        out.append(s[start:end])
+    out.append(made[-1])
+    return "".join(out)
+
+
+def _quoting_bodies(s, parts):
+    """Where the heredoc bodies of s are, in order, from the parts its reading gave: for each
+    line break that starts bodies, (that line break, the end of the last closing line after
+    it, where each command the shell runs as it expands those bodies is); None where the
+    parts do not add up.
+
+    A part is a command's own text with the substitutions inside it (its inner) taken out, and
+    the parts leave between them the separators and the bodies. So bodies start at the first
+    line break between two parts while an opener a part held waits, and each ends at its
+    closing line, found as the reading finds it. One that never closes is no body here, as it
+    is none to the reading, which reads on from its opener's line for commands. A command of
+    a substitution in a body is a part of its own that lies inside the body.
+    """
+    n, own, opens, spans = len(s), [], [], []
+    for p in parts:
+        at, end = p["start"], p["end"]
+        if not 0 <= at <= end <= n:
+            return None
+        spans.append((at, end))
+        # Most parts hold no substitution and open no heredoc, and a long script has thousands of
+        # parts (claude-config#5379).
+        if p["inner"]:
+            for inner in sorted(p["inner"]):
+                if not at <= inner[0] <= inner[1] <= end:
+                    return None
+                if inner[0] > at:
+                    own.append((at, inner[0]))
+                at = inner[1]
+        if end > at:
+            own.append((at, end))
+        if p["openers"]:
+            opens.extend(o[0] for o in p["openers"])
+    own.sort()
+    opens.sort()
+    spans.sort()
+    bodies, at, k, waiting, passed = [], 0, 0, [], 0
+    for start, end in own + [(n, n)]:
+        if start < at:
+            if end > at:
+                return None
+            continue
+        line_break = s.find("\n", at, start) if waiting else -1
+        if line_break >= 0:
+            j = line_break
+            for opened in waiting:
+                opener = heredoc_opener(s, opened)
+                if not opener:
+                    return None
+                closing = heredoc_close(s, j, opener[0], opener[1], opener[2])[0]
+                if not closing:
+                    j = None
+                    break
+                j = closing.end()
+            waiting = []
+            if j is not None:
+                runs, covered = [], line_break
+                # Bodies are found in order, so a span starting before this one's line break is
+                # before every later one's too: each is passed once, not once for every body.
+                while passed < len(spans) and spans[passed][0] < line_break:
+                    passed += 1
+                for q in range(passed, len(spans)):
+                    a, b = spans[q]
+                    if a >= j:
+                        break
+                    if a < covered:
+                        continue
+                    if b > j:
+                        return None
+                    runs.append((a, b))
+                    covered = b
+                bodies.append((line_break, j, runs))
+                while k < len(opens) and opens[k] < j:
+                    k += 1
+                at = j
+                if start < at:
+                    if end > at:
+                        return None
+                    continue
+        while k < len(opens) and opens[k] < end:
+            waiting.append(opens[k])
+            k += 1
+        at = end
+    return bodies
+
+
+def _quoting_listed(s, gaps, listed):
+    """Whether the word after the last of gaps is an element of a list an assignment holds.
+    gaps are the stretches of s outside every quoted string, in order, that were passed since
+    listed was the answer: the last opening or closing in them decides, and listed where they
+    hold none. Only text outside a quoted string is asked, so a `NAME=(` inside one opens
+    nothing. A gap of three, (start, end, None), is a stretch _QUOTING_STRETCH_TEXT passed, read here
+    into the gaps the walk would have given only when the gaps after it answer nothing."""
+    for gap in reversed(gaps):
+        for a, b in reversed(_quoting_stretch_gaps(s, gap[0], gap[1]) if len(gap) == 3 else (gap,)):
+            last = None
+            for last in _QUOTING_LIST.finditer(s, a, b):
+                pass
+            if last is not None:
+                return last.end() - last.start() > 1
+    return listed
+
+
+def _quoting_stretch_gaps(s, start, end):
+    """The gaps _quoting_off_all's walk gives for s from start to end, a stretch it passed in one
+    _QUOTING_STRETCH_TEXT match: it rewrites no word there, so this is its walk without the rewrites."""
+    gaps, i, at, n = [], start, start, len(s)
+    while True:
+        m = _QUOTING_NEXT.search(s, at, end)
+        if m is None:
+            break
+        p = m.start()
+        if s[p] == "#":
+            if p and not s[p - 1].isspace() and s[p - 1] not in _QUOTING_COMMENT_AFTER:
+                at = p + 1
+                continue
+            j = s.find("\n", p)
+            gaps.append((i, p))
+            i = at = n if j < 0 else j
+            continue
+        w = p
+        while w > i and not s[w - 1].isspace() and s[w - 1] not in _QUOTING_ENDS:
+            w -= 1
+        gaps.append((i, w))
+        i = at = _quoting_word_end(s, w, n, None)
+    gaps.append((i, end))
+    return gaps
+
+
+# What leaves _past's stack as it is, for each kind of piece open on top of it, read in one step: a
+# backslash and the character it escapes, and every character the piece does not open or close in.
+# A ( ) or { } is read a character at a time, as _past reads it.
+_QUOTING_PAST_FLAT = re.compile(r"""(?:[^'"`$(){}\\]|\$(?!['{])|\\[\s\S])+""")
+_QUOTING_PAST_RUNS = {
+    '"': re.compile(r"""(?:[^"`$\\]|\$(?![({])|\\[\s\S])+"""),
+    "$'": re.compile(r"""(?:[^'\\]|\\[\s\S])+"""),
+    "`": _QUOTING_PAST_FLAT, "(": _QUOTING_PAST_FLAT, "{": _QUOTING_PAST_FLAT,
+}
+
+
+def _quoting_past(s, i):
+    """_past(s, i), what it gives always, with each run of characters that changes nothing open
+    passed in one step: a word the walk cannot pass by _QUOTING_SKIP_TEXT can hold a long string, and
+    one read from a quote that opens nothing (a closing quote taken for an opening one) runs to the
+    end of the text (claude-config#5387)."""
+    n, stack = len(s), []
+    while i < n:
+        top = stack[-1] if stack else ""
+        if top and top != "'":
+            run = _QUOTING_PAST_RUNS[top].match(s, i)
+            if run is not None:
+                i = run.end()
+                if i >= n:
+                    break
+        c = s[i]
+        if top == "'":
+            j = s.find("'", i)
+            if j < 0:
+                return n
+            stack.pop()
+            i = j + 1
+        elif top == "$'":
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                stack.pop()
+            i += 1
+        elif c == "\\":
+            i += 2
+            continue
+        elif top == '"':
+            if c == '"':
+                stack.pop()
+            elif c == "`":
+                stack.append("`")
+            elif c == "$" and s[i + 1:i + 2] in ("(", "{"):
+                stack.append(s[i + 1])
+                i += 1
+            i += 1
+        else:
+            if c == "'":
+                stack.append("'")
+            elif c == '"':
+                stack.append('"')
+            elif c == "`":
+                if top == "`":
+                    stack.pop()
+                else:
+                    stack.append("`")
+            elif c == "$" and s[i + 1:i + 2] == "'":
+                stack.append("$'")
+                i += 1
+            elif c == "$" and s[i + 1:i + 2] == "{":
+                stack.append("{")
+                i += 1
+            elif c == "(":
+                stack.append("(")
+            elif c == ")" and top == "(":
+                stack.pop()
+            elif c == "}" and top == "{":
+                stack.pop()
+            i += 1
+        if not stack:
+            return i
+    return n
+
+
+def _quoting_word_end(s, j, n, probe):
+    """Where the word of s that starts at j ends, as _quoting_off_all's walk reads it: at a blank,
+    one of ;|&()<> or the end. probe is s with a line break after it, or None to make it here."""
+    skip_one = _quoting_patterns()[0].match
+    while j < n and not s[j].isspace() and s[j] not in _QUOTING_ENDS:
+        skip = skip_one(s, j)
+        if skip is not None:
+            j = skip.end()
+            continue
+        ch = s[j]
+        if ch == "\\":
+            j += 2
+        elif ch in "'\"`" or (ch == "$" and s[j + 1:j + 2] in ("'", "{")):
+            if probe is None:
+                probe = s + "\n"
+            k = _quoting_past(probe, j)
+            j = k if j < k <= n else j + 1
+        else:
+            j += 1
+    return min(j, n)
+
+
+def _quoting_off_all(s):
+    """quoting_off with nothing known of the line's heredocs: every word of s it rewrites."""
+    out, i, n, probe = [], 0, len(s), s + "\n"
+    gaps, listed = [], False
+    stretch = _quoting_patterns()[1].match
+    # The text from kept on is as typed so far: it is copied out only where a word is rewritten, and
+    # most long texts have none (claude-config#5379).
+    kept = 0
+    # Where the search for the next thing to read starts: i, or past a # inside a word.
+    at = 0
+    while i < n:
+        if at == i:
+            passed = stretch(s, i).end()
+            if passed > i:
+                gaps.append((i, passed, None))
+                i = at = passed
+                if i >= n:
+                    break
+        m = _QUOTING_NEXT.search(s, at)
+        if m is None:
+            break
+        p = m.start()
+        if s[p] == "#":
+            if p and not s[p - 1].isspace() and s[p - 1] not in _QUOTING_COMMENT_AFTER:
+                at = p + 1
+                continue
+            j = s.find("\n", p)
+            j = n if j < 0 else j
+            gaps.append((i, p))
+            i = at = j
+            continue
+        w = p
+        while w > i and not s[w - 1].isspace() and s[w - 1] not in _QUOTING_ENDS:
+            w -= 1
+        gaps.append((i, w))
+        # _quoting_plain asked only of a word its pieces run to the end of, which few words are:
+        # its own walk of the pieces, done in one step.
+        made, run = None, _QUOTING_PIECES.match(s, w)
+        if run is not None and (run.end() == n or s[run.end()].isspace() or s[run.end()] in _QUOTING_ENDS):
+            made = _quoting_plain(s, w, n)
+        if made is not None:
+            b = w
+            while b > 0 and s[b - 1] in " \t":
+                b -= 1
+            if s[max(0, b - 2):b] == "<<" or s[max(0, b - 3):b] == "<<-":
+                made = None
+        if made is not None:
+            # Asked only for a word about to be rewritten, which few words are.
+            listed = _quoting_listed(s, gaps, listed)
+            del gaps[:]
+            if listed:
+                made = None
+        if made is not None:
+            out.append(s[kept:w])
+            out.append(made[0])
+            kept = i = at = made[1]
+            continue
+        i = at = _quoting_word_end(s, w, n, probe)
+    out.append(s[kept:])
+    return "".join(out)
+
+
 def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, braces=True):
     """(records, crude) for a command line: each record (dir, text, wrap, rest, assigns, field, depth), a
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
@@ -4666,7 +5370,9 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     only for the commands of s itself, never for those of a substitution in it, and braces=False
     for none:
     the reading of the text such a command makes, whose substitutions the line's own reading
-    has expanded already."""
+    has expanded already. A word cut by quoting is read plain (quoting_off), so every record's
+    text holds the word the shells run."""
+    s = quoting_off(s, cwd)
     try:
         cut, crude = commands(s, cwd), False
         wholes = _wholes_of(s, cwd)
@@ -4906,17 +5612,260 @@ def read(s):
     its own it is more than one command; a script run by its path or sourced (`direct`, `source`,
     claude-config#1623) holds none, so it can be alone as any plain command can.
     """
-    records, crude = _records(s, "", 0)
+    _SUB_BODIED[0] = []
+    try:
+        records, crude = _records(s, "", 0)
+    finally:
+        headers, _SUB_BODIED[0] = _SUB_BODIED[0], None
     out = []
+    # A function whose body is a subshell leaves its header on no record, so each one is named on
+    # the first record: a caller asks whether a later command calls a function the command
+    # defines, by its name. A text that could only be cut crudely had no reading to meet the
+    # header, so the first is looked for in the text as written, where one in a quoted string is
+    # found too.
+    tail = []
+
+    def commented(text):
+        """Whether a command's text stands only in the comment a one line text ends on. Asked
+        only of a command there is something to name on, so most commands are read once."""
+        if not tail:
+            tail.append(_comment_tail(s))
+        text = text.strip()
+        return tail[0] is not None and bool(text) and s.find(text) >= tail[0]
+
+    bodied = []
+    for h in headers:
+        name = None if commented(h) else function_named(h)
+        if name and name not in bodied:
+            bodied.append(name)
+    if not bodied and crude:
+        written = FUNC_SUB_BODY.search(s)
+        bodied = [_function_name(written.group(1))] if written else []
     for d, t, wrap, rest, assigns, field, _ in records:
         # A script run by its path or sourced holds no records of its own (claude-config#1623), so
         # it can be alone as any plain command can.
         container = wrap and wrap.partition("\x1d")[0] not in ("direct", "source")
         words = command_words(t)
+        place = name_place(words, rest)
         fields = (d, t, "\x1f".join(words), git_dir(rest), "1" if not container and alone(t) else "0",
-                  rest, assigns, field, wrap, name_place(words, rest))
-        out.append("\x1c".join(fields) + "\x1e")
+                  rest, assigns, field, wrap, place)
+        # The last field is written only for a command that has one, so a record of any other
+        # command is the record it always was for a copy of lib/push-scope.sh that reads ten.
+        moves = folder_moves(t, words, rest, wrap, place)
+        if moves and commented(t):
+            moves = ""
+        if bodied and not out:
+            moves = "\x1d".join(([moves] if moves else []) + ["F:" + name for name in bodied])
+        out.append("\x1c".join(fields + ((moves,) if moves else ())) + "\x1e")
     return "".join(out), 3 if crude else 0
+
+
+# ---- a folder change the commands reading does not follow (claude-config#5300) -------------------
+# commands() moves a shell's directory for a cd that shell runs itself (cd_target) and for nothing
+# else, so the directory a record carries says nothing of a command that changes folder any other
+# way. The shells do not agree on where three of the other forms leave the shell (`command cd a`
+# moves bash, sh and dash and not zsh; `chdir a` moves zsh and dash and is no command to bash or
+# sh; `pushd a` moves bash, sh and zsh and is no command to dash: bash 3.2.57, zsh 5.9, sh and
+# dash), so none is followed here. Each is NAMED, for a caller that must not place a command where
+# the shell will not run it (lib/merge-target.sh mt__place). The directory each record carries is
+# the same with or without a name, so no other caller reads a command differently.
+SHELL_MOVES = ("pushd", "popd", "chdir")
+# Runners that are programs. A cd handed to one is a program of its own, started and ended with
+# the shell left where it was. A runner not listed is taken for a word of the shell, whose cd may
+# move it.
+RUNS_PROGRAM = frozenset(("caffeinate", "doas", "env", "gtimeout", "nice", "nohup", "rtk", "stdbuf", "sudo",
+                          "timeout", "xargs"))
+# What follows the name of a form that can change folder with nothing in the command saying
+# whether it does or where to: the text it runs is made as the line runs, or is in no reading.
+MAY_MOVE = ", which can change folder"
+# A runner that starts its command in the folder one of its own options names: the option's
+# letter and its long form.
+RUNNER_FOLDER = {"env": ("C", "--chdir"), "sudo": ("D", "--chdir")}
+# A function's header right before the ( of a body written as a subshell, `f() ( cmd )`, anywhere
+# in the text of a command no reading could follow. The ( of `function f ()` is the header's own.
+# It is looked for in the text as written, so a header inside a quoted string is found too: of
+# such a command a caller reads one more function than it defines, never one fewer.
+FUNC_SUB_BODY = re.compile(r"(?:^|[\s;&|({])(" + FUNC_HEAD.pattern + r")\((?!\(|\s*\))")
+
+
+def _comment_tail(s):
+    """Where the first comment of a one line text starts, or None for a text with a line break or
+    with no comment. The reading ends such a comment at a `; `, which is how a flattened text
+    writes a line break, and reads what follows as commands. A shell handed the line reads none of
+    it, so read() names no folder change there: a merge behind such a `; ` is still read as a
+    merge, and is placed as it was."""
+    if "\n" in s or "#" not in s:
+        return None
+    found = []
+    try:
+        commands(s, comments=found)
+    except Unreadable:
+        return None
+    return min(start for start, _ in found) if found else None
+
+
+def _function_name(header):
+    """A function's name from its header as written, `f()` or `function f`."""
+    return re.sub(r"\s*\(\s*\)\s*$", "", re.sub(r"^function\s+", "", header.strip())).strip()
+
+
+def function_named(text):
+    """The name of the function whose definition one command's text opens (`f() { cmd`, `function f
+    { cmd`, zsh's `f() cmd`), or None. The header is found where command_rest passes it over: behind
+    the reserved words that only open or continue a compound command."""
+    s = spaced(join_continuations(text)).lstrip()
+    while True:
+        m = re.match(r"(\S+)(\s+|$)", s)
+        if m and m.group(1) in RESERVED:
+            s = s[m.end():]
+            continue
+        header = FUNC_HEAD.match(s)
+        if not header:
+            return None
+        return _function_name(header.group(0))
+
+
+def _runner_folder(front):
+    """The runner and option, `env -C`, that start a command in another folder, from the words in
+    front of the command's own name, or None. A short option is found inside a cluster up to the
+    first letter that takes a value, whose value the rest of the word is."""
+    for at, word in enumerate(front):
+        runner = word.split("/")[-1]
+        if runner not in RUNNER_FOLDER:
+            continue
+        letter, long_form = RUNNER_FOLDER[runner]
+        values = RUNNERS.get(runner, ("", set()))[0]
+        for option in front[at + 1:]:
+            if option == long_form or option.startswith(long_form + "="):
+                return "%s %s" % (runner, long_form)
+            if not option.startswith("-") or option.startswith("--"):
+                continue
+            for flag in option[1:]:
+                if flag == letter:
+                    return "%s -%s" % (runner, letter)
+                if flag in values:
+                    break
+    return None
+
+
+def _as_written(text):
+    """A step of a command as it is written, for a sentence a person reads: each run of blanks and
+    control characters one space, and no more than 60 characters."""
+    said = " ".join("".join(c if c >= " " else " " for c in text).split())
+    return said if len(said) <= 60 else said[:57] + "..."
+
+
+def _name_made_as_run(rest):
+    """The name a command opens on, as written, where it is made as the line runs: a variable or a
+    substitution outside single quotes, in a word with no / written in it. Such a name can be
+    pushd, a function or an alias. None for any other name: with a / written in the word it is a
+    path, and what a path runs is a program, which moves no shell."""
+    s = rest.lstrip()
+    i, n, quoted, made, path = 0, len(s), False, False, False
+    while i < n:
+        c, nx = s[i], s[i + 1:i + 2]
+        if not quoted and (c.isspace() or c in ";|&<>()"):
+            break
+        if c == "\\":
+            i += 2
+        elif c == '"':
+            quoted = not quoted
+            i += 1
+        elif not quoted and (c == "'" or (c == "$" and nx == "'")):
+            end = _past(s, i)
+            path = path or "/" in s[i:end]
+            i = end
+        elif c == "`" or (c == "$" and nx == "{"):
+            made = True
+            i = _past(s, i)
+        elif c == "$" and nx == "(":
+            made = True
+            i = _past(s, i + 1)
+        elif c == "$" and re.match(r"[A-Za-z_0-9@*#?!$-]", nx):
+            made = True
+            i += 2
+        else:
+            path = path or c == "/"
+            i += 1
+    return s[:i] if made and not path else None
+
+
+def _made_as_run(word):
+    """Whether a word, its quotes off, holds a variable or a substitution: what it is made of is
+    known only as the line runs."""
+    return "$" in word or "`" in word
+
+
+def _trap_sets(args):
+    """Whether a trap's arguments set a command to run: an action, neither `-` nor empty, in front
+    of what it is set for, or one word made as the line runs, which can be both. A trap that
+    lists, or puts a signal back, sets none."""
+    while args[:1] == ["--"]:
+        args = args[1:]
+    if not args or args[0] in ("-", "") or re.fullmatch(r"-[lp]+", args[0]):
+        return False
+    return len(args) > 1 or _made_as_run(args[0])
+
+
+def folder_moves(text, words, rest, wrap, place):
+    """What one command does to the folder commands run in that commands() does not follow, as
+    marks with 0x1d between them, or "" for a command that does nothing of the kind:
+
+      S:<form>  it moves the shell around it: pushd, popd, chdir, a cd that cd_target does not
+                read (`command cd`), an eval or a braced word that holds a cd
+      M:<form>  it runs a text no reading holds, which may move the shell around it: a sourced
+                file, an alias the command defines, a trap, an eval of a variable. The form is
+                the command as written, what it is, and MAY_MOVE
+      V:<form>  its own name is a variable or a substitution, which may move the shell as an M
+                form does. The form is that name as written, what it is, and MAY_MOVE. A mark of
+                its own, because the command a caller asks about can be this very one (`$GH pr
+                merge 7`), which is no change of folder in front of itself
+      R:<form>  a runner starts it in another folder: `env -C`, `env --chdir`, `sudo -D`, and a
+                find that runs it in the folder of each file found (`find -execdir`)
+      F:<name>  it opens the definition of a function, whose commands run in whatever folder each
+                call is made from, which no reading here follows
+
+    A cd the reading follows has no mark, and neither has the cd that opens a function's body,
+    which the function's own mark covers: a caller finds either by the command's name. What a
+    runner that is a program is handed (`sudo cd`, `timeout 60 "$TOOL"`) is a program too, and has
+    no S, M or V mark. words, rest, wrap and place are the record's own: command_words of the
+    text, the command from its name on, its wrapper field and name_place. With no place the words
+    in front of the name cannot be told, so no runner is read from them and a cd is named alone."""
+    found = []
+    name = function_named(text)
+    if name is not None:
+        found.append("F:" + name)
+    own = _cut_words(rest)
+    head = own[0] if own else ""
+    front = words[:int(place)] if place else []
+    before = [w for w in front if w not in RESERVED and not ASSIGNMENT.match(w)]
+    variable = _name_made_as_run(rest)
+    if any(w.split("/")[-1] in RUNS_PROGRAM for w in before):
+        pass
+    elif head in SHELL_MOVES:
+        found.append("S:" + head)
+    elif head == "cd":
+        if name is None and cd_target(text) is None:
+            found.append("S:" + " ".join(before + ["cd"]) if before else "S:a cd written a way no gate reads")
+    elif head in ("source", "."):
+        found.append("M:%s, a sourced file%s" % (_as_written(rest), MAY_MOVE))
+    elif head == "alias" and any("=" in w or _made_as_run(w) for w in own[1:]):
+        found.append("M:%s, an alias defined here%s" % (_as_written(rest), MAY_MOVE))
+    elif head == "trap" and _trap_sets(own[1:]):
+        found.append("M:%s, a trap%s" % (_as_written(rest), MAY_MOVE))
+    elif variable is not None:
+        found.append("V:%s, a command named by a variable%s" % (_as_written(variable), MAY_MOVE))
+    wrapper, _, why = wrap.partition("\x1d")
+    if why == WHY_EVAL_CD:
+        found.append("S:%s holding a cd" % (wrapper if wrapper != BRACE else "a word in braces"))
+    elif wrapper == "eval" and why == WHY_VARIABLE:
+        found.append("M:%s, an eval of a variable%s" % (_as_written(rest), MAY_MOVE))
+    elif why == WHY_EXECDIR:
+        found.append("R:" + wrapper)
+    runner = _runner_folder(front)
+    if runner:
+        found.append("R:" + runner)
+    return "\x1d".join(found)
 
 
 # ---- the flattened form the push hooks read (claude-config#3470) --------------------------------
@@ -5646,6 +6595,7 @@ def main(argv):
         sys.stdout.buffer.write(flat.encode("utf-8", "replace"))
     elif mode == "commands":
         # Exit 3 says only the crude reading was possible; its records are printed all the same.
+        data = quoting_off(data)
         try:
             records, rc = commands(data), 0
         except Unreadable:
@@ -5666,13 +6616,28 @@ def main(argv):
             for op in heredoc_openers(line):
                 if "\n" not in op[1]:
                     sys.stdout.write("%d\t%s\n" % (n, op[1]))
+    elif mode == "plain":
+        # The line with each word cut by quoting written plain (quoting_off), for a hook that asks
+        # a command's text for a name before it asks a reading.
+        sys.stdout.write(quoting_off(data))
+    elif mode == "dollar-word":
+        # What a word of one command was typed as, where the cut gives it as argv[2] and the
+        # command holds a dollar quote (dollar_words): the last such word, since a flag given
+        # twice is read by its last. Nothing where there is none.
+        # Behind argv[3] where that is given, a flag: another word can be cut the same.
+        both = dollar_words(data)
+        front = argv[3] if len(argv) > 3 else None
+        places = [i for i, word in enumerate(both[0])
+                  if word == argv[2] and (front is None or (i and both[0][i - 1] == front))] if both and len(argv) > 2 else []
+        if places:
+            sys.stdout.write(both[1][places[-1]])
     elif mode == "split":
         if data.endswith("\n"):
             data = data[:-1]
         assigns, rest = split(data)
         sys.stdout.write("".join(a + "\n" for a in assigns) + "\x1f\n" + rest)
     else:
-        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, or data-set-aside '<path>[ <subcommand>]'... < text\n")
+        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' ['<the word in front of it>'] < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
         return 64
     return 0
 

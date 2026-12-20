@@ -12,7 +12,9 @@
 project's serve command under a supervisor, waits for the project's ready command, and prints the
 receipt id. `drive` runs the project's drive helper (never the Playwright tools, which a subagent
 may not use) and logs every call against the area it was for. `stop` ends the run. A record of the
-run can only be rendered once the receipt shows serve stopped.
+run can only be rendered once the receipt shows serve stopped. `start` also copies this skill into the
+run's own folder and starts the supervisor from the copy, and every later command naming the run is
+run by that copy (pinned.py), so an install of new scripts mid run does not reach those steps.
 
 `screenshots` publishes the pictures the head run and a run of the base took (screenshots.py shoot)
 and writes their `## Screenshots` block into the pull request's description on GitHub, adding it or
@@ -25,6 +27,15 @@ starts no serve and waits for no ready command: the supervisor still holds the r
 egress monitor around every drive call, and still ends it on `stop` or the deadline, running the
 project's stop command and removing the worktree. Its receipt records `url`, `serve_pid` and
 `serve_pgid` as null, and the drive helper gets no VERIFICATION_URL.
+
+A project may give a setup command (commands.setup, claude-config#5343): what must be fetched
+before the app can be built. The supervisor runs it in the worktree, to its end, before serve is
+started, under the egress monitor's profile for setup, and `start` waits for it. Whatever it left
+running in its process group is killed before serve is started. A setup that fails or runs past
+timeouts.setup_s ends the run with nothing served (`setup_failed`). A stop asked for while setup
+runs ends setup and the run the same way, and the run records the stop's own reason (`stop` or
+`caller_gone`). Either way the run's egress reads unmeasured, except where setup was seen to reach
+a host off its own list, which reads not-clean.
 
 Serve is stopped on EVERY path, which is why a supervisor and not the caller owns it. The
 supervisor is a detached process that started serve in a process group of its own, holds a lock
@@ -50,22 +61,43 @@ lands on a stranger. So serve is collected LAST: the supervisor watches for it t
 collecting it, signals what is left of its group and waits for that, and only then collects it,
 whether or not the group was empty by then. Every signal this file sends to a child's group goes
 through signal_own, which sends nothing for a child already collected, and no supervisor signals a
-number read from the receipt. The egress monitor, which runs inside the supervisor, sends three
+number read from the run's record. The egress monitor, which runs inside the supervisor, sends three
 signals of its own that do not go through signal_own (egress.py: two in stop_stream, one in
 _end_beat_program); the notes above signal_own say what holds each. What cannot be signalled is
 said in the receipt's stop_detail and left.
 
+What the run started outside those groups is ended with it (claude-config#5444). A program that
+serve, setup or a drive call starts in a session of its own, as a build daemon is, is in no group
+a supervisor leads, so ending the groups does not reach it. The monitor's reader of the process
+table sees each process as it appears and ties it to the run by the parent it had then
+(egress.Kernel.still_running). A stop, once serve's group is dealt with, asks each one still there
+to end, kills what has not gone stop_s later, lists again and kills what is new in the list until
+a list holds nothing new (LIST_TURNS times at most), and records what it ended (`also_ended`) and
+what was still there after the kill (`left_running`, each with why). A cut off kills them without
+asking. `left_running_unread` says why wherever the list was not a whole one: it could not be made
+or made again, what was new in it could not be read, or the run was still starting processes at
+the last list. `left_running` then still names every process known to be running, and is null
+only where none is known. A run that left one running, or whose list was not whole, never records
+the monitor's "clean", and `stop` exits 8 as `left-running` whenever `left_running` names a
+process. Such a process is nobody's child here, so no handle pins its number:
+each of these signals goes to one process and never to a group, and only while the process under
+the number is the one that started when it did (signal_started). Three things are not ended,
+because nothing ties them to the run: a process first seen once its parent had gone (the table is
+looked at every egress.PROCESS_POLL_S, and once more right before setup's group and before serve
+are ended), what the project's ready, stamp and stop commands start, and what launchd starts for
+any of them.
+
 `stop`, finding the supervisor gone with no ending recorded, is the exception: it has no child to
-hold, so a number it signals from the receipt is pinned by nothing. It signals one only for a
+hold, so a number it signals from the run's record is pinned by nothing. It signals one only for a
 supervisor that never began to end its children itself (the third #3807 review). The supervisor
-keeps a file beside the receipt, `recover-by-receipt`, from before it starts its first child (and
+keeps a file in the run's own folder, `recover-by-receipt`, from before it starts its first child (and
 before it starts the thread that watches a lifeline, the sixth #3807 review), and
 removes it as its first act when it begins to end its children, in a stop and in a cut off alike:
 before the project's stop command, which is often what ends the app, and before any signal.
 Removing a file works on a disk with no room left, where nothing new can be written. While the
 file is there, the supervisor was killed outright, or left having signalled nothing (the next
-paragraph), and `stop` goes by the receipt's numbers (the report stream's only where the process
-under it started when the receipt says, and the stream also ends by itself once its supervisor is
+paragraph), and `stop` goes by the numbers in the run's own record (the report stream's only where
+the process under it started when the record says, and the stream also ends by itself once its supervisor is
 gone). Once it is gone, the supervisor ended those groups itself or left, the numbers may be anybody's, and
 `stop` signals nothing: it records the run as `recovered` and unmeasured, stop_detail names the
 groups it did not signal, and `stop` exits 8 as `serve-unconfirmed` where one of them was serve's,
@@ -149,7 +181,10 @@ its test connections, #3576) and nothing outside the allowed hosts was reached; 
 names what was; `unmeasured` says why the monitor could not see, a Mac that did not report every
 connection it was asked to among the reasons, and never passes for clean. Drive calls run under a
 second profile that also refuses one kind of connection, the helper browser's UDP connect to port
-443 off this machine, and the receipt counts each refusal in `egress.refused` (#3319).
+443 off this machine, and the receipt counts each refusal in `egress.refused` (#3319). That is the
+method that measures. A project whose areas.json says `egress.method: refuse` is run by the
+monitor that refuses every connection off this machine and measures nothing (egress_monitor is
+where the choice is made), and every receipt names its method in `egress.method` (#5393).
 
 Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read by `start` alone: the
 number of a descriptor that is the read end of a pipe (the lifeline above), or unset for a run with
@@ -169,8 +204,6 @@ Exit codes are verification.py's: 0 ok, 2 usage, 3 not found, 4 refused, 5 busy,
 
 import argparse
 import contextlib
-import ctypes
-import ctypes.util
 import errno
 import fcntl
 import hashlib
@@ -182,7 +215,6 @@ import select
 import shutil
 import signal
 import stat
-import struct
 import subprocess
 import sys
 import threading
@@ -191,6 +223,12 @@ import traceback
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pinned  # noqa: E402
+
+# Before anything else beside this file is imported: a command naming a run is run by the copy of
+# this file that run keeps, so a later install does not reach a run already going (pinned.py).
+if __name__ == "__main__":
+    pinned.hand_off(__file__, sys.argv[1:], (("drive",), ("stop",), ("status",), ("screenshots",)))
 import egress  # noqa: E402
 import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
@@ -202,8 +240,8 @@ EGRESS_LEFT = ("the supervisor was gone before it recorded how the run ended, an
                " with it, so this run's connections were not all seen")
 EGRESS_CUT_OFF = ("the run was cut off before its stop had finished (%s), and the egress monitor is never asked"
                   " for a verdict on a run that was cut off, so this run's connections were not all seen")
-# The file a supervisor keeps beside its receipt for as long as a later `stop` may recover the run
-# by the process group numbers in the receipt, and what it holds (see forbid_recovery). The `stop`
+# The file a supervisor keeps in the run's own folder for as long as a later `stop` may recover the
+# run by the process group numbers in the run's record, and what it holds (see forbid_recovery). The `stop`
 # that reads it can be a later version of this file than the supervisor that wrote it.
 RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS = "recover-by-receipt", "held\n"
 STOP_REASONS = ("stop", "ready_failed", "caller_gone")
@@ -256,11 +294,48 @@ FORBIDDEN = set()
 EGRESS_UNREAD = ("the stop could not read what was left of serve's process group (%s), so serve's group was not"
                  " seen to its end, and a reading that found nothing outside the allowed hosts is not taken as a"
                  " measurement of the whole run")
+# What a stop records in place of a monitor's "clean" when a process the run started was still
+# running after the stop had killed it, or when what the run started could not be listed
+# (claude-config#5444): such a process goes on under the run's profile with nothing watching it.
+EGRESS_LEFT_RUNNING = ("the stop could not end every process the run started (%s), so the run was not watched to the"
+                       " end of everything it started, and a reading that found nothing outside the allowed hosts is"
+                       " not taken as a measurement of the whole run")
+EGRESS_UNLISTED = ("the stop could not list what the run started outside its process groups (%s), so nothing shows"
+                   " that all of it had ended, and a reading that found nothing outside the allowed hosts is not taken"
+                   " as a measurement of the whole run")
+# Why a stop with no monitor lists nothing of what the run started: the list is the monitor's.
+NOT_WATCHED = ("this stop had no monitor to ask: the list of what a run started is kept by the monitor its supervisor"
+               " runs, and that supervisor was gone or never had one")
+# What the stops of this process have ended of what a run started outside its process groups, by
+# receipt folder, so that a cut off which follows a stop records what the stop ended with its own.
+ALSO_ENDED = {}
+LEFT_NAMED = 20  # how many processes left running a reason or a refusal names
+# How many times a stop lists what the run started and ends what is new in the list. A process
+# started while the stop was ending the others is in no earlier list, so the stop lists again, and
+# a run that starts one at every list cannot keep the stop for ever.
+LIST_TURNS = 3
 
 
 class StopRequested(BaseException):
     """A stop signal. A BaseException, so no `except Exception` on the way (the egress monitor's
     start among them) can swallow it and carry on starting serve."""
+
+
+class NothingRun(Exception):
+    """The run's egress monitor could not start on a machine that has the reporting sandbox, so the
+    supervisor ends the run before it runs anything of the project. The message is the reason."""
+
+
+NOT_MEASURABLE = "egress_unavailable"  # the receipt's stopped_by for a run NothingRun ended
+
+
+class SetupFailed(Exception):
+    """The project's setup command did not run to its end, so the supervisor starts no serve
+    (claude-config#5343). The message is the reason."""
+
+
+SETUP_FAILED = "setup_failed"  # the receipt's stopped_by for a run SetupFailed ended
+SETUP_POLL_S = 0.2  # how often the wait for setup looks for a stop that was asked for meanwhile
 
 
 def time_scale(name="VERIFICATION_TIME_SCALE"):
@@ -340,42 +415,157 @@ def git(repo, *args, check=True):
     return r
 
 
-def tail(path, n=12):
+def tail(rdir, name, n=12):
+    """The last lines of a log left in the receipt folder, for a message and nothing else."""
     try:
-        with open(path, errors="replace") as f:
-            return "".join(f.readlines()[-n:]).strip()
+        return "".join(egress.shown_end(rdir, name).splitlines(True)[-n:]).strip()
     except FileNotFoundError:
-        return "(no %s)" % os.path.basename(path)
+        return "(no %s)" % name
+    except OSError as e:
+        return "(%s could not be read: %s)" % (name, e.strerror)
 
 
 # ---------------------------------------------------------------------------------------------
-# the receipt, written only here
+# the run's record, kept where nothing the run serves can reach it, and the receipt left for a reader
+#
+# The receipt folder is serve's and the drive helper's to write in, so nothing in it decides what
+# this file removes, signals or runs (claude-config#5352). The record the harness goes by is in the
+# run's own folder (egress.kept_folder), with the run's copy of areas.json, its log of drive calls,
+# its locks, and what the supervisor says of its stop. The receipt beside the run is a copy of that
+# record, written whole after every change and never read back except to be compared with it: one
+# that differs was rewritten by something else, and is refused by name (refused).
+
+RECEIPT, RECEIPT_WAS, RECEIPT_LOCK = egress.RECEIPT, egress.RECEIPT_WAS, egress.RECEIPT_LOCK
+AREAS, DRIVES, SUPERVISOR_LOCK, STOP_REASON = "areas.json", egress.DRIVES, "supervisor.lock", "stop-reason"
+REFUSALS_KEPT = 20  # how many refusals of a rewritten receipt a record keeps
 
 
-def receipt_path(rdir):
-    return os.path.join(rdir, "receipt.json")
+def kept(rdir, name):
+    """A file of the run's own folder."""
+    return os.path.join(egress.kept_folder(rdir), name)
+
+
+def run_id(rdir):
+    return os.path.basename(os.path.normpath(rdir))
+
+
+def not_kept(rdir):
+    """Refuse, by name, to go by a run that keeps no record of its own. Never returns.
+
+    A run started by a harness from before the run's own folder has only the receipt beside it,
+    which the app it served can rewrite. Nothing there is acted on: what it names is quoted, so a
+    person can look before ending anything by hand."""
+    try:
+        there = egress.beside(rdir)
+        if there is None:
+            v.fail("receipt-missing", "no receipt %s at %s" % (run_id(rdir), egress.shown(rdir, RECEIPT)))
+        said = json.loads(there)
+        said = said if isinstance(said, dict) else {}
+        claims = "; ".join("%s %r" % (what, said.get(key)) for what, key in (
+            ("it stopped at", "stopped_at"), ("its supervisor was process", "supervisor_pid"),
+            ("serve's process group was", "serve_pgid"), ("the report stream's process group was", "egress_monitor_pgid"),
+            ("its worktree was", "worktree")))
+    except ValueError as e:
+        claims = "it cannot be read (%s)" % e
+    v.fail("run-not-kept", "run %s keeps no record of its own at %s, so nothing was signaled, removed or run for"
+           " it: it was started by a harness from before that folder, and the receipt beside it, %s, can be"
+           " rewritten by the app it served. Its app may still be running. What that receipt says, which nothing"
+           " here went by: %s. Look with ps before ending anything by hand, and start a new run"
+           % (run_id(rdir), egress.kept_folder(rdir), egress.shown(rdir, RECEIPT), claims))
 
 
 def read_receipt(rdir):
-    with open(receipt_path(rdir), errors="replace") as f:
-        return json.load(f)
+    """The run's own record. A run that keeps none is refused by name (not_kept)."""
+    try:
+        with open(kept(rdir, RECEIPT), errors="replace") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        not_kept(rdir)
 
 
-def update_receipt(rdir, **fields):
-    """Merge fields into the receipt under its own lock, written whole and renamed into place."""
-    with open(os.path.join(rdir, "receipt.lock"), "a", errors="replace") as lock:
+def write_whole(path, text, mode):
+    """Write a file whole and rename it into place, never through a symlink left under its name."""
+    tmp = path + ".tmp"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, "w", errors="replace") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def append_line(fd, line):
+    """Append one line to the file open at `fd` in one write, and close it."""
+    try:
+        os.write(fd, line.encode("ascii", "strict"))
+    finally:
+        os.close(fd)
+
+
+def update_receipt(rdir, first=False, **fields):
+    """Merge fields into the run's own record under its lock, written whole and renamed into place,
+    and leave a copy beside the run for a reader. Only `start` makes a record (`first`): for any
+    other caller a run that keeps none is refused by name (not_kept).
+
+    Before the copy is written over, what is beside the run is compared with the record, and a
+    receipt something else rewrote is refused by name in the record itself (receipt_refused): the
+    copy written next would otherwise put it right in silence. A copy that cannot be written is
+    refused the same way and stops nothing: serve can leave a folder under its name. So is a
+    receipt folder that is no longer a folder, with nothing compared or written through it."""
+    try:
+        lock = open(kept(rdir, RECEIPT_LOCK), "a", errors="replace")
+    except FileNotFoundError:
+        not_kept(rdir)
+    with lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            rec = read_receipt(rdir)
+            with open(kept(rdir, RECEIPT), errors="replace") as f:
+                own = f.read()
         except FileNotFoundError:
+            if not first:
+                not_kept(rdir)
             rec = {}
+        else:
+            rec = json.loads(own)
+            try:
+                with open(kept(rdir, RECEIPT_WAS), errors="replace") as f:
+                    was = f.read()
+            except FileNotFoundError:
+                was = own
+            how = egress.differs(rdir, (own, was))
+            if how:
+                refuse(rec, how)
+            write_whole(kept(rdir, RECEIPT_WAS), own, 0o600)
         rec.update(fields)
-        tmp = receipt_path(rdir) + ".tmp"
-        with open(tmp, "w", errors="replace") as f:
-            json.dump(rec, f, indent=2)
-            f.write("\n")
-        os.replace(tmp, receipt_path(rdir))
+        text = json.dumps(rec, indent=2) + "\n"
+        write_whole(kept(rdir, RECEIPT), text, 0o600)
+        # Serve can write in the receipt folder, and a file opened there by name is opened wherever
+        # a symlink left under that name leads, so the copy is made anew and renamed into place.
+        try:
+            egress.write_shown(rdir, RECEIPT, text, 0o666)
+        except OSError as e:
+            refuse(rec, "it could not be written again (%s%s)" % (
+                e.strerror or type(e).__name__, ": %s" % e.filename if e.filename == rdir else ""))
+            write_whole(kept(rdir, RECEIPT), json.dumps(rec, indent=2) + "\n", 0o600)
     return rec
+
+
+def refuse(rec, how):
+    rec["receipt_refused"] = ((rec.get("receipt_refused") or []) + [{"at": v.utc_now(), "how": how}])[-REFUSALS_KEPT:]
+
+
+def refused(rec):
+    """Why a run's receipt was refused, as the problem to raise, or None when it never was: the
+    receipt beside the run differed from the run's own record, so something else rewrote it."""
+    found = rec.get("receipt_refused")
+    if not found:
+        return None
+    return ("receipt-disagrees", "the receipt beside run %s was not the run's own record: %s. Nothing in it was"
+            " gone by: what was removed, signaled and run came from the run's own folder, and the receipt was"
+            " written again from it. The app this run served can write that receipt, so stop this run and start"
+            " a new run" % (rec.get("receipt_id"), "; ".join("%s (found at %s)" % (r["how"], r["at"]) for r in found)))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -383,10 +573,9 @@ def update_receipt(rdir, **fields):
 
 
 def supervisor_alive(rdir):
-    path = os.path.join(rdir, "supervisor.lock")
-    if not os.path.exists(path):
+    if not os.path.exists(kept(rdir, SUPERVISOR_LOCK)):
         return False
-    with open(path, "a", errors="replace") as f:
+    with open(kept(rdir, SUPERVISOR_LOCK), "a", errors="replace") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -397,7 +586,7 @@ def supervisor_alive(rdir):
 
 def wait_for_supervisor(rdir, timeout_s):
     """Block until the supervisor has exited, however it exited. Returns nothing; raises when hung."""
-    f = open(os.path.join(rdir, "supervisor.lock"), "a", errors="replace")
+    f = open(kept(rdir, SUPERVISOR_LOCK), "a", errors="replace")
 
     def hung(signum, frame):
         raise TimeoutError()
@@ -408,7 +597,7 @@ def wait_for_supervisor(rdir, timeout_s):
         fcntl.flock(f, fcntl.LOCK_EX)
     except TimeoutError:
         v.fail("supervisor-hung", "the supervisor of %s did not finish stopping within %ss; serve.log: %s"
-               % (os.path.basename(rdir), timeout_s, tail(os.path.join(rdir, "serve.log"))))
+               % (run_id(rdir), timeout_s, tail(rdir, "serve.log")))
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old)
@@ -417,11 +606,13 @@ def wait_for_supervisor(rdir, timeout_s):
 
 def stop_wait_s(timeouts):
     """How long `stop` and `start` wait for a supervisor's stop: the project's stop command and
-    serve's group, each up to stop_s, plus settling egress (the end canary and the report stream),
-    with room besides. It is not the longest a working stop can take: one that has to kill serve
-    and then its group takes longer (see stop_longest_s). `stop` then says supervisor-hung while
-    the supervisor goes on and finishes, a gap older than the cut off and not closed by it."""
-    return (timeouts["stop_s"] * 2 + 30
+    serve's group, each up to stop_s, what the run started outside its groups, asked (stop_s) and
+    then each list of it killed (COLLECT_S a turn, see end_started), plus settling egress (the end
+    canary and the report stream), with room besides. It is not the longest a working stop can
+    take: one that has to kill serve and then its group takes longer (see stop_longest_s). `stop`
+    then says supervisor-hung while the supervisor goes on and finishes, a gap older than the cut
+    off and not closed by it."""
+    return (timeouts["stop_s"] * 3 + COLLECT_S * LIST_TURNS + 30
             + egress.finish_budget_s(timeouts.get("egress_s", v.TIMEOUT_DEFAULTS["egress_s"])))
 
 
@@ -436,7 +627,7 @@ def stop_longest_s(timeouts):
 
 def record_stop_reason(rdir, reason):
     """Record why the run is being stopped. False when an earlier request stands, whose reason is the one kept."""
-    path = os.path.join(rdir, "stop-reason")
+    path = kept(rdir, STOP_REASON)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
     except FileExistsError:
@@ -472,7 +663,7 @@ def request_stop(rdir, reason):
 def requested_reason(rdir, unrecorded="stop"):
     """Why the stop was asked for, as recorded; `unrecorded` when no reason could be recorded."""
     try:
-        with open(os.path.join(rdir, "stop-reason"), errors="replace") as f:
+        with open(kept(rdir, STOP_REASON), errors="replace") as f:
             reason = f.read().strip()
     except FileNotFoundError:
         return unrecorded
@@ -480,16 +671,16 @@ def requested_reason(rdir, unrecorded="stop"):
 
 
 # ---------------------------------------------------------------------------------------------
-# whether a later `stop` may recover a run by the numbers in its receipt (the third #3807 review)
+# whether a later `stop` may recover a run by the numbers in its record (the third #3807 review)
 #
 # `stop`, finding the supervisor gone with no ending recorded, can only go by the two process group
-# numbers the receipt holds, and nothing pins those. That is sound for one case alone: a supervisor
+# numbers the run's record holds, and nothing pins those. That is sound for one case alone: a supervisor
 # killed outright before it began to end its children, whose serve is as a rule still running and
 # still has its number. A supervisor that began to end its groups itself, in a stop or a cut off,
 # and then died or left before it could record an ending (a full disk is enough) leaves the same two
 # numbers in the receipt with nothing behind them, and a signal to one lands on whatever has it now.
 #
-# So the supervisor says which case it is, in a file beside the receipt. It makes the file before
+# So the supervisor says which case it is, in a file in the run's own folder. It makes the file before
 # it starts its first child, while a write can still be refused loudly, and REMOVES it as its first
 # act when it begins to end its children. Removing a file is the one thing here that works on a
 # disk with no room left (measured on a full APFS volume, 2026-11-27: a new one byte file and a
@@ -536,12 +727,12 @@ def requested_reason(rdir, unrecorded="stop"):
 
 
 def recover_path(rdir):
-    return os.path.join(rdir, RECOVER_BY_RECEIPT)
+    return kept(rdir, RECOVER_BY_RECEIPT)
 
 
 def allow_recovery(rdir):
-    """Say, beside the receipt, that the run's process groups are still the run's: a `stop` that
-    finds this supervisor gone with no ending may end them by the numbers in the receipt. Raises
+    """Say, in the run's own folder, that the run's process groups are still the run's: a `stop` that
+    finds this supervisor gone with no ending may end them by the numbers in the run's record. Raises
     when it cannot be written, and the run then does not start. The one place the file is made, so
     it is also where a removal this process remembers is forgotten (see FORBIDDEN), before the write.
     Called only while no other thread that can ask for the removal exists: one confirmed between
@@ -637,7 +828,7 @@ def leave_unended(rdir, leave=None):
 
 
 def recovery_allowed(rdir):
-    """Whether `stop` may end this run's process groups by the numbers in its receipt: only while
+    """Whether `stop` may end this run's process groups by the numbers in its record: only while
     the supervisor's file is there and whole. A run started by a version of this file older than
     that file has none, and reads as no."""
     try:
@@ -680,20 +871,9 @@ def signal_group(pgid, sig):
 def process_started(pid):
     """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
     process has that pid. A pid with its start time names one process for good: the system hands
-    a freed number to a new process with a later start time. Raises OSError when it cannot be read."""
-    if sys.platform != "darwin":
-        raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS")
-    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-    mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
-    info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
-    size = ctypes.c_size_t(len(info))
-    if libc.sysctl(mib, 4, info, ctypes.byref(size), None, 0) != 0:
-        e = ctypes.get_errno()
-        raise OSError(e, os.strerror(e))
-    if size.value == 0:
-        return None
-    sec, usec = struct.unpack_from("qi", info.raw, 0)  # kp_proc.p_starttime, a struct timeval, is first
-    return "%d.%06d" % (sec, usec)
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read.
+    The monitor's reader of the process table knows serve by the same reading (egress.py)."""
+    return egress.process_started(pid)
 
 
 # A NUMBER IS SIGNALLED ONLY WHILE SOMETHING THIS PROCESS HOLDS PINS IT TO ITS OWN CHILD (the second
@@ -704,7 +884,7 @@ def process_started(pid):
 # number came round about every 90 seconds. A signal sent to it then lands on whatever has it now.
 # So every signal this file sends to a child's group goes through signal_own, which sends while the
 # child is uncollected and not otherwise, and serve is collected in one place, collect, which a stop
-# calls LAST, after it has signalled serve's group and waited for it. A number read from the receipt
+# calls LAST, after it has signalled serve's group and waited for it. A number read from the run's record
 # pins nothing, and no supervisor signals one. Three signals a supervisor sends do NOT go through
 # signal_own: the egress monitor's own, in egress.py (stop_stream, twice, to the report stream's
 # group, and _end_beat_program, to the beat program's). Each follows a poll or a timed out wait on
@@ -852,16 +1032,226 @@ def wait_gone(pgid, timeout_s):
     return not live_members(pgid)
 
 
-def run_project_command(cmd, cwd, timeout_s, env=None):
-    """Run one of the project's commands; returns (exit code or a word, output tail)."""
+# WHAT A RUN STARTED OUTSIDE ITS PROCESS GROUPS (claude-config#5444). A process that serve, setup or
+# a drive call started in a session of its own is in none of the groups above, and no child of this
+# process pins its number. What says it is the run's is the monitor's record of the process table
+# (egress.Kernel.still_running), and what pins its number is the time it started, which the kernel
+# keeps: a freed number goes to a process that started later. So each signal below goes to ONE
+# process, never a group, and only while the process under the number is the one that started when
+# the number was pinned.
+
+
+def look_now(monitor):
+    """Have the monitor read the whole process table now, so that what is there is tied to its
+    parent before a signal from here ends the parent. Never raises: a look that cannot be taken
+    costs a tie, and the list a stop asks for afterwards says so when the table cannot be read."""
+    look = getattr(monitor, "look", None)
+    if look is None:
+        return
     try:
-        r = subprocess.run(["/bin/sh", "-c", cmd], cwd=cwd, capture_output=True, text=True,
-                           timeout=timeout_s, env=env, errors="replace")
+        look()
+    except Exception as e:
+        say("verification: the process table could not be looked at: %s: %s" % (type(e).__name__, e))
+
+
+def signal_started(pid, started, sig):
+    """Signal the one process `pid`, only while it is the process that started at `started` (see
+    process_started). Returns whether the signal was sent: False when no process has the number,
+    another has it now, its start cannot be read, or the system refused the signal. The read and
+    the signal are a few instructions apart, with nothing to hold the number between them."""
+    try:
+        if process_started(pid) != started:
+            return False
+        os.kill(pid, sig)
+    except OSError:
+        return False
+    return True
+
+
+def still_there(pinned):
+    """Which of `pinned`, a start time by pid, are still running: there, not exited and waiting to
+    be collected, and the process that started then. Raises as live_members does when ps fails."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,stat="], capture_output=True, text=True, errors="replace")
+    if out.returncode != 0:
+        v.fail("ps-failed", "ps could not list processes: %s" % out.stderr.strip())
+    running = set()
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].isdigit() and not parts[1].startswith("Z"):
+            running.add(int(parts[0]))
+    return [pid for pid, started in pinned.items() if pid in running and process_started(pid) == started]
+
+
+def wait_ended(pinned, there, limit_s):
+    """Wait up to limit_s for each of `there` to go. Returns the ones still running then."""
+    deadline = time.monotonic() + limit_s
+    while there and time.monotonic() < deadline:
+        nap(GONE_POLL_S)
+        there = still_there({pid: pinned[pid] for pid in there})
+    return there
+
+
+def pin_started(monitor):
+    """What the monitor lists as started by the run and still in the process table, each pinned by
+    the time it started. Returns (start time by pid, record entry by pid, the entries of those
+    whose start could not be read, None), or (None, None, None, why) when no list could be made.
+
+    A number whose process started after the table first showed it is another program's by now,
+    and is left out, as is one no process has any longer."""
+    lister = getattr(monitor, "still_running", None)
+    if lister is None:
+        return None, None, None, NOT_WATCHED
+    try:
+        listed = lister()
+    except Exception as e:
+        return None, None, None, ("%s" % e if isinstance(e, egress.Unavailable) else "%s: %s" % (type(e).__name__, e))
+    pinned, entries, unread = {}, {}, []
+    for rec, whose in listed:
+        pid = rec["pid"]
+        entry = {"pid": pid, "process": rec.get("name") or "a process with no name", "whose": whose}
+        try:
+            started = process_started(pid)
+        except OSError as e:
+            unread.append(dict(entry, why="when it started could not be read, so nothing pinned its number and it"
+                                          " was not signalled: %s" % e))
+            continue
+        if started is None or float(started) > rec["seen"] + egress.TIE_EARLY_S:
+            continue
+        pinned[pid], entries[pid] = started, entry
+    return pinned, entries, unread, None
+
+
+def kill_started(monitor):
+    """SIGKILL each process the run started outside its groups, waiting for none of them and
+    recording nothing: for a supervisor on its way out with no time left."""
+    pinned = pin_started(monitor)[0]
+    for pid, started in (pinned or {}).items():
+        signal_started(pid, started, signal.SIGKILL)
+
+
+def end_started(rdir, monitor, grace_s, kill_only=False):
+    """End every process the run started outside its process groups that is still running.
+
+    Each is asked to end (SIGTERM) and given grace_s, then killed and given COLLECT_S; with
+    kill_only it is killed at once. A process started while that went on is in no list made
+    before it, so the list is made again after each kill, and what is new in it is killed at once,
+    until a list holds nothing new. A list is made LIST_TURNS times and no more: where the last
+    one still held new processes, those are killed and waited for like the others, nothing is
+    listed after them, and the answer is that the list was not a whole one.
+
+    Returns (ended, left, unread): `ended`, an entry for each process a stop of this run
+    signalled and saw gone, this one's and any earlier one's in this process; `left`, an entry
+    with its reason for each process known to be still running at the end; and `unread`, None
+    where the list was a whole one, and otherwise why it was not: what the run started could not
+    be listed, could not be read once it was signalled, or was still growing. A process known to
+    be still running is in `left` whatever `unread` says. `left` is None only where the list was
+    not whole and no process is known to be still running: that is not an empty list, which says
+    all of them ended. Never raises."""
+    if rdir not in ALSO_ENDED:
+        ALSO_ENDED[rdir] = []
+    ended, left, dealt, found = ALSO_ENDED[rdir], [], set(), []
+
+    def not_whole(why):
+        return ended, left or None, why
+
+    for turn in range(LIST_TURNS):
+        pinned, entries, unread, why = pin_started(monitor)
+        if pinned is None:
+            return not_whole(why if turn == 0 else "what the run started could not be listed again once the stop had"
+                             " ended what it first listed: %s" % why)
+        left.extend(e for e in unread if e["pid"] not in [known["pid"] for known in left])
+        new = {pid: started for pid, started in pinned.items() if (pid, started) not in dealt}
+        dealt.update(new.items())
+        sent, killed = set(), set()
+        try:
+            there = still_there(new) if new else []
+            if not there:
+                return ended, left, None
+            found = [entries[pid] for pid in there]
+            if turn == 0 and not kill_only:
+                sent.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGTERM))
+                there = wait_ended(new, there, grace_s)
+            killed.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGKILL))
+            there = wait_ended(new, there, COLLECT_S)
+        except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
+            for pid, started in new.items():
+                signal_started(pid, started, signal.SIGKILL)
+            return not_whole("which of the processes the run started (%s) were still running could not be read, so"
+                             " each was killed unread: %s%s"
+                             % (named([entries[pid] for pid in new]),
+                                "" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e))
+        for pid in new:
+            if pid in there:
+                left.append(dict(entries[pid], why="it was killed and had not gone %ss later" % COLLECT_S
+                                 if pid in killed else
+                                 "the kill could not be sent to it, and it had not gone %ss later" % COLLECT_S))
+            elif pid in sent | killed and entries[pid] not in ended:
+                ended.append(entries[pid])
+    return not_whole("the run was still starting processes while the stop ended them: each of %d lists held new ones,"
+                     " the last of them %s, and nothing was listed after those were killed"
+                     % (LIST_TURNS, named(found)))
+
+
+def named(entries):
+    """The processes of `entries` as words, each by its name and number."""
+    said = ", ".join("%s (process %s)" % (e["process"], e["pid"]) for e in entries[:LEFT_NAMED])
+    return said + (" and %d more" % (len(entries) - LEFT_NAMED) if len(entries) > LEFT_NAMED else "")
+
+
+def command_wrap(rdir, rec):
+    """What one of the project's own commands is run under for the run whose record is `rec`: the
+    sandbox the run's monitor used and the profile of project commands (egress.command_profile_text),
+    which shuts the command out of the ledger's folder and of what runs keep. Empty on a machine
+    that has no such sandbox, where no run measures. Raises egress.Unavailable, with the reason,
+    when a machine that has it leaves the command no profile to run under.
+
+    The folders are the run's own, from its record and from where its receipt folder is: never
+    from the environment of whoever asks, which moves the ledger's folder."""
+    if egress.no_sandbox_here():
+        return []
+    sandbox, folder = rec.get("egress_sandbox"), rec.get("run_folder")
+    if not sandbox:
+        raise egress.Unavailable("the run's monitor never said what the run runs under")
+    if not folder:
+        raise egress.Unavailable("the run's record names no folder in the ledger's")
+    try:
+        return [sandbox[0], "-p", egress.command_profile_text(os.path.dirname(folder), egress.home_of(rdir))]
+    except OSError as e:
+        raise egress.Unavailable("its profile could not be written out (%s)" % (e.strerror or type(e).__name__))
+
+
+def run_project_command(rdir, rec, cmd, timeout_s):
+    """Run one of the project's own commands in the run's worktree, under the profile of project
+    commands (command_wrap); returns (exit code or a word, output tail). The command comes from
+    the commit under test and runs what serve can edit, so it is never run under no profile on a
+    machine where a profile can be had (claude-config#5369): it is not run, and the reason is
+    what comes back."""
+    try:
+        wrap = command_wrap(rdir, rec)
+    except egress.Unavailable as e:
+        return "not-run", "it would have run under no profile, so it was not run: %s" % e
+    try:
+        r = subprocess.run(wrap + ["/bin/sh", "-c", cmd], cwd=rec["worktree"], capture_output=True, text=True,
+                           timeout=timeout_s, errors="replace")
     except subprocess.TimeoutExpired:
         return "timeout", "did not finish within %ss" % timeout_s
     except OSError as e:
         return "not-run", str(e)
     return r.returncode, (r.stdout + r.stderr).strip()[-400:]
+
+
+def worktree_path(rdir):
+    """Where `start` makes the run's worktree: in the receipt folder, named as the system resolves
+    it. Asked once, by `start`. From then on the path is the one in the run's own record."""
+    return os.path.join(os.path.realpath(rdir), egress.WORKTREE)
+
+
+def led_away(wt):
+    """Where the path of the run's worktree leads now, when that is no longer where `start` made
+    it; None while it is. `start` records the path as the system resolved it, and the worktree is
+    in the receipt folder, where serve can put a symlink in its place or in a folder's above it:
+    git follows one to whatever it names, another checkout's worktree included."""
+    return os.path.realpath(wt) if os.path.lexists(wt) and os.path.realpath(wt) != wt else None
 
 
 def remove_worktree(repo, wt):
@@ -883,12 +1273,53 @@ def worktree_gone(repo, wt, detail):
     is caught here, the answer is False, and the detail says the worktree could not be removed and
     why. Raised out of the stop it left no ending with the supervisor's file already gone and serve
     collected, so a later `stop` signalled nothing. A git that RAN and failed raises nothing and is
-    judged by what is left on disk, and one that hangs has no limit of its own: both as before."""
+    judged by what is left on disk, and one that hangs has no limit of its own: both as before.
+
+    Nothing is removed through a path that no longer leads where the run made its worktree
+    (led_away): the answer is False and the detail says where it leads."""
+    away = led_away(wt)
+    if away:
+        return False, ((detail + "; " if detail else "") + "the worktree was not removed: its path, %s, now leads to"
+                       " %s, which this run did not make" % (wt, away))
     try:
         return remove_worktree(repo, wt), detail
     except (OSError, subprocess.SubprocessError) as e:
         return False, ((detail + "; " if detail else "") + "the worktree (%s) could not be removed: git could not"
                        " be run (%s: %s)" % (wt, type(e).__name__, e))
+
+
+def remove_beat_program(rec):
+    """Remove the beat program the run's monitor left in the folder it keeps its profiles in
+    (egress.run_folder). The folder is the one `start` wrote into the run's own record `rec`, and
+    never one worked out again from the environment of whoever asks: the ledger's folder is moved
+    by a variable there. Returns why it could not be removed, or None."""
+    folder = rec.get("run_folder")
+    if not folder:
+        return "the run's beat program could not be looked for: the run's record names no folder for it"
+    return egress.remove_beat_program(folder)
+
+
+def egress_monitor(rdir, rec, doc):
+    """The run's egress monitor, of the method the project's areas.json names (egress.method): the
+    one place a run's method is chosen. The copy of areas.json a supervisor reads was written by
+    `start`, which refuses a method that is no method, so one found here was put there afterwards:
+    no monitor is made for it, and the run ends before anything of the project is run."""
+    method = v.egress_method(doc["egress"])
+    if method is None:
+        raise NothingRun("the run's copy of areas.json names an egress method that is no method (%r)"
+                         % (doc["egress"]["method"],))
+    made_with = (rec["receipt_id"], doc["egress"]["allow"], doc["timeouts"]["egress_s"])
+    if method == v.EGRESS_REFUSE:
+        return egress.RefusingMonitor(rdir, *made_with, setup_allow=doc["egress"].get("setup_allow"))
+    return egress.Monitor(rdir, *made_with, setup_allow=doc["egress"].get("setup_allow"))
+
+
+def egress_unmeasured(rec, why):
+    """The egress field of a run that no monitor gave a verdict for, under the method its record
+    was started with (see start). A record that names none is of a run started before runs
+    recorded one, and every such run was of the method that measures."""
+    was = rec.get("egress")
+    return egress.unmeasured(why, was["method"] if isinstance(was, dict) and "method" in was else egress.MEASURE)
 
 
 def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
@@ -905,12 +1336,12 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
     under that number is the one that started then. A receipt without egress_monitor_started is
     from a run whose stream outlives its supervisor, and its number is signalled as it always was.
     Without by_receipt and without a monitor nothing is signalled. The monitor's beat program ended by itself when the
-    supervisor's death closed its input; the copy of it left in the receipt folder is removed here
+    supervisor's death closed its input; the copy of it left in the run's own folder is removed here
     (claude-config#3576).
     """
     if monitor is not None:
         return monitor.finish()
-    left = egress.remove_beat_program(rdir)
+    left = remove_beat_program(rec)
     if left:
         egress_why += "; " + left
     pgid = rec.get("egress_monitor_pgid") if by_receipt else None
@@ -932,7 +1363,7 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
                     egress_why += "; the report stream (process group %s) was killed and had not gone" % pgid
         except v.VerificationError as e:  # ps failed: said beside the reason, and the stop still recorded
             egress_why += "; the report stream (process group %s) may still be running: %s" % (pgid, e)
-    return {"verdict": "unmeasured", "why": egress_why, "monitor": egress.MONITOR}
+    return egress_unmeasured(rec, egress_why)
 
 
 def project_stop(rdir, rec, detail):
@@ -941,22 +1372,26 @@ def project_stop(rdir, rec, detail):
     wrong added, and the project's stop_s."""
     doc = None
     try:
-        with open(os.path.join(rdir, "areas.json"), errors="replace") as f:
+        with open(kept(rdir, AREAS), errors="replace") as f:
             doc = json.load(f)
     except (OSError, ValueError) as e:
         if rdir not in STOP_COMMAND:  # said once: a cut off that follows a stop in this process comes here again
             detail = (detail + "; " if detail else "") + "areas.json copy unreadable, project stop not run: %s" % e
-            STOP_COMMAND[rdir] = None
+            STOP_COMMAND[rdir] = "not-run"
     stop_s =(doc or {}).get("timeouts", {}).get("stop_s", v.TIMEOUT_DEFAULTS["stop_s"])
     if rdir in STOP_COMMAND:
         if STOP_COMMAND[rdir] == "running":
             return None, (detail + "; " if detail else "") + "the project's stop command had not finished", stop_s
         return STOP_COMMAND[rdir], detail, stop_s
-    wt = rec.get("worktree") or os.path.join(rdir, "worktree")
+    wt = rec["worktree"]
     stop_exit = None
-    if doc and os.path.isdir(wt):
+    if doc and led_away(wt):
+        # Said by worktree_gone, which every caller goes on to: the command is the project's own,
+        # and it is not run in a folder this run did not make.
+        STOP_COMMAND[rdir] = None
+    elif doc and os.path.isdir(wt):
         STOP_COMMAND[rdir] = "running"
-        stop_exit, out = run_project_command(doc["commands"]["stop"], wt, stop_s)
+        stop_exit, out = run_project_command(rdir, rec, doc["commands"]["stop"], stop_s)
         STOP_COMMAND[rdir] = stop_exit
         if stop_exit != 0:
             detail = (detail + "; " if detail else "") + "project stop exited %s: %s" % (stop_exit, out[-200:])
@@ -1001,15 +1436,24 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     and the check is made on the value the receipt is about to hold (the sixth #3807 review).
 
     `stop`, finding the supervisor gone with no ending, has no child to hold. While recovery_allowed
-    it passes by_receipt, and it alone then signals the group numbers the receipt recorded, which
+    it passes by_receipt, and it alone then signals the group numbers the run's record holds, which
     nothing pins. Otherwise it passes neither, nothing is signalled, and serve_survivors is None
     where the receipt has a serve group: what ps shows under that number may be a stranger's. It
-    holds no child, so it never leaves."""
+    holds no child, so it never leaves.
+
+    Once serve and its group are dealt with, and before the monitor is settled, what the run
+    started outside its process groups is ended (end_started; claude-config#5444). The ending
+    names each process ended that way in also_ended and each one known to be still running in
+    left_running. Where the list was not a whole one, left_running_unread says why (a stop
+    without the supervisor's monitor has no list at all), and left_running is None unless a
+    process is known to be still running. Neither a process left running nor a list that was not
+    whole is ever recorded beside "clean" (see EGRESS_LEFT_RUNNING)."""
     if not by_receipt and not forbid_recovery(rdir) and holds_a_child(proc, monitor):
         return leave_unended(rdir, leave)
     rec = read_receipt(rdir)
+    look_now(monitor)
     stop_exit, detail, stop_s = project_stop(rdir, rec, detail)
-    wt = rec.get("worktree") or os.path.join(rdir, "worktree")
+    wt = rec["worktree"]
     serve_exit, survivors = None, []
     if proc is not None:
         signal_own(proc, signal.SIGTERM)
@@ -1051,6 +1495,12 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
         if by_itself:
             detail = "serve exited by itself with %s" % serve_exit + ("; " + detail if detail else "")
     elif by_receipt:
+        # Setup's group is in the record only while setup runs (run_setup), so a number here is
+        # of a setup the supervisor was killed in the middle of.
+        setup_pgid = rec.get("setup_pgid")
+        if setup_pgid:
+            signal_group(setup_pgid, signal.SIGKILL)
+            wait_gone(setup_pgid, stop_s)
         pgid = rec.get("serve_pgid")
         if pgid:
             signal_group(pgid, signal.SIGTERM)
@@ -1060,6 +1510,9 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
         survivors = live_members(pgid)
     elif rec.get("serve_pgid"):
         survivors = None  # not signalled and not read: nothing here holds that number
+    # Before the monitor is settled: the list is the monitor's, and its end canary is fired only
+    # once everything the run started has been ended.
+    also_ended, left_running, unlisted = end_started(rdir, None if by_receipt else monitor, stop_s)
     egress_field = finish_egress(rdir, rec, monitor, egress_why or EGRESS_RECOVERED, by_receipt=by_receipt)
     if survivors is None and egress_field.get("verdict") == "clean":
         # Tested on the very value the receipt is about to hold, so None never stands beside
@@ -1069,10 +1522,18 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
         # is not clean, or one already unmeasured, stands with its own words.
         egress_field = dict(egress_field, verdict="unmeasured", measured_to=None,
                             why=EGRESS_UNREAD % (proc.pid if proc is not None else rec.get("serve_pgid")))
+    if (left_running or unlisted is not None) and egress_field.get("verdict") == "clean":
+        # The same rule for what the run started outside its groups: a process still running, or a
+        # list that was not a whole one, never stands beside "clean". A verdict that is not clean,
+        # or one already unmeasured, stands with its own words.
+        egress_field = dict(egress_field, verdict="unmeasured", measured_to=None,
+                            why="; and ".join(([EGRESS_LEFT_RUNNING % named(left_running)] if left_running else [])
+                                              + ([EGRESS_UNLISTED % unlisted] if unlisted is not None else [])))
     removed, detail = worktree_gone(rec["repo"], wt, detail)
     return record_ending(rdir, stopped_by=reason, stop_detail=detail,
                          serve_exit=serve_exit, stop_command_exit=stop_exit, worktree_removed=removed,
-                         serve_survivors=survivors, egress=egress_field)
+                         serve_survivors=survivors, egress=egress_field, also_ended=also_ended,
+                         left_running=left_running, left_running_unread=unlisted)
 
 
 def end_held(rdir, proc, monitor):
@@ -1103,14 +1564,16 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
     Only a supervisor calls this: from the stop itself when a killed serve has not gone, or from
     the lifeline's thread when its caller is gone and the stop has not finished. It kills serve's
     group and the report stream's group, each only while the supervisor still holds that child
-    uncollected (see held), and never by a number read from the receipt or by matching a command
+    uncollected (see held), and never by a number read from the run's record or by matching a command
     (L1011). A group whose child was already collected is NOT signalled: the receipt's detail says
     so, and that anything left of it may still be running, and says the same of a group the stop
     had already dealt with and left survivors in, and of one the stop had killed without being able
-    to list it. Serve is collected last, once its group has been signalled and waited for. It runs
+    to list it. Serve is collected last, once its group has been signalled and waited for. What the
+    run started outside its process groups is killed too, each process by its own number while its
+    start time pins it (end_started), and recorded as a stop records it. It runs
     the project's stop command if the stop had not, and removes the worktree, or says in the detail
     that git could not be run to remove it (see worktree_gone). Before its first
-    signal it takes back the leave a later `stop` had to recover the run by the receipt's numbers
+    signal it takes back the leave a later `stop` had to recover the run by its record's numbers
     (see forbid_recovery), so a cut off that then cannot record its ending leaves no number to be
     signalled. A cut off that follows a stop in this process has that already, from the stop's own
     first act, and the disk is not asked again (see FORBIDDEN). When the system has never told this
@@ -1127,6 +1590,7 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
             return rec
         say("verification: cutting the run off: %s" % why)
         stream = getattr(monitor, "proc", None)
+        look_now(monitor)
         sent = end_held(rdir, proc, monitor)
         if sent is None:
             return leave_unended(rdir, leave)
@@ -1170,15 +1634,16 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
             detail += ("; not signalled: %s. The supervisor no longer held an uncollected child whose number that"
                        " was, so the number may by now be another program's. Anything left of the run under it"
                        " may still be running" % " and ".join(unsent))
+        also_ended, left_running, unlisted = end_started(rdir, monitor, 0, kill_only=True)
         egress_why = EGRESS_CUT_OFF % why
-        left = egress.remove_beat_program(rdir)
+        left = remove_beat_program(rec)
         if left:
             egress_why += "; " + left
-        removed, detail = worktree_gone(rec["repo"], rec.get("worktree") or os.path.join(rdir, "worktree"), detail)
+        removed, detail = worktree_gone(rec["repo"], rec["worktree"], detail)
         return update_receipt(rdir, stopped_at=v.utc_now(), stopped_by=reason, stop_detail=detail,
                               serve_exit=serve_exit, stop_command_exit=stop_exit, worktree_removed=removed,
-                              serve_survivors=survivors,
-                              egress={"verdict": "unmeasured", "why": egress_why, "monitor": egress.MONITOR})
+                              serve_survivors=survivors, egress=egress_unmeasured(rec, egress_why),
+                              also_ended=also_ended, left_running=left_running, left_running_unread=unlisted)
 
 
 def leave_now():
@@ -1216,7 +1681,10 @@ def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, 
     set after one read given DISK_WAIT_S (stop_s, the default when the read has not answered), and
     `out` is the removal, at most two log lines and the flush in `leave`, each given DISK_WAIT_S,
     and signals, which touch no file. So at most four such waits follow the limit, and a disk that
-    hangs delays the end by seconds and cannot prevent it. Up to six more come BEFORE the limit is
+    hangs delays the end by seconds and cannot prevent it. One more wait of DISK_WAIT_S follows
+    them: the kill of what the run started outside its process groups (kill_started), which asks
+    the monitor for its list, which reads the ledger of test connections from disk, and reads the
+    process table. Up to six more come BEFORE the limit is
     set, on the lifeline's thread: three before the stop is even asked for (a log line, the write
     of the reason, and a second line when that write failed), two before the cut off (the read of
     the reason and a line when it cannot be read), and the read of stop_s here; one more line each
@@ -1232,6 +1700,7 @@ def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, 
     def out():
         if end_held(rdir, proc, monitor) is None:
             return leave_unended(rdir, leave)
+        within(DISK_WAIT_S, kill_started, monitor)
         leave()
 
     timer = None
@@ -1254,7 +1723,7 @@ def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, 
 def run_timeouts(rdir):
     """The run's timeouts from its copy of areas.json, or the defaults where that cannot be read."""
     try:
-        with open(os.path.join(rdir, "areas.json"), errors="replace") as f:
+        with open(kept(rdir, AREAS), errors="replace") as f:
             return dict(v.TIMEOUT_DEFAULTS, **json.load(f)["timeouts"])
     except (OSError, ValueError, KeyError, TypeError):
         return dict(v.TIMEOUT_DEFAULTS)
@@ -1323,9 +1792,99 @@ def watch_lifeline(rdir, fd, gone, finished, limit_s, holding, wake=wake_main, l
                       % (what, round(limit_s, 1)), proc=proc, monitor=monitor, leave=leave)
 
 
+def run_setup(rdir, rec, doc, monitor, asked):
+    """Run the project's setup command in the run's worktree, to its end, before serve is started
+    (claude-config#5343). Returns why it did not run to its end, in words, or None when its
+    command exited 0.
+
+    Where the run measures, `monitor` is its live monitor and setup runs under the monitor's
+    profile for setup, so each connection it makes is reported as setup's and judged against
+    setup's own hosts. With None, on a machine that has no reporting sandbox, it runs under no
+    profile, as serve does there. It gets timeouts.setup_s, and a stop asked for meanwhile
+    (`asked`) ends it within SETUP_POLL_S: the supervisor only notes a stop signal until its
+    children are recorded, and setup can take minutes.
+
+    Setup is over when its command has gone. Whatever is left of its process group is killed then,
+    while the command, not yet collected, still pins the group's number (see held). The number is
+    taken out of the run's record before that signal, so a later `stop` never goes by the number
+    of a group this supervisor had begun to end; a supervisor killed between the two leaves the
+    group unsignaled. Only after the group has gone is the monitor told setup has ended: nothing
+    of setup's group is left to connect after the moment the monitor takes for setup's end.
+
+    What setup started in a session of its own is not in that group and is not ended here: it
+    runs on beside serve and is ended when the run ends (end_started)."""
+    wrap = [] if monitor is None else [monitor.sandbox, "-f", monitor.setup_profile]
+    limit_s = doc["timeouts"]["setup_s"]
+    with os.fdopen(egress.open_shown(rdir, "setup.log"), "ab") as log:
+        if monitor is not None:
+            # As around serve's start: setup's first connections could all fall between two beats.
+            monitor.beat_now()
+        child = subprocess.Popen(wrap + ["/bin/sh", "-c", doc["commands"]["setup"]], cwd=rec["worktree"],
+                                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=log,
+                                 stderr=subprocess.STDOUT)
+    why, gone = None, False
+    try:
+        if monitor is not None:
+            monitor.setup_started(child.pid)
+        update_receipt(rdir, setup_pid=child.pid, setup_pgid=child.pid)
+        if monitor is not None:
+            monitor.beat_now()
+        deadline = time.monotonic() + limit_s
+        while why is None and not gone:
+            left = deadline - time.monotonic()
+            seen = exited(child, max(0.0, min(SETUP_POLL_S, left)))
+            if seen:
+                gone = True
+            elif seen is None:
+                why = "it (process %s) could not be watched by any way this machine has" % child.pid
+            elif asked():
+                why = "a stop was asked for while it was still running"
+            elif left <= 0:
+                why = "it did not finish within %ss (timeouts.setup_s)" % limit_s
+    finally:
+        # However the wait ended, an error on the way included: nothing of setup outlives it. The
+        # number leaves the run's record first, since a killed group's number comes free and no
+        # later `stop` may go by it.
+        try:
+            update_receipt(rdir, setup_pgid=None)
+        finally:
+            # What setup started in a session of its own is tied to it by its parent, and a
+            # process first seen once its parent has gone is tied to nothing.
+            look_now(monitor)
+            signaled = signal_own(child, signal.SIGKILL)
+    left_running = bool(signaled) and gone  # its command had exited, and something was still in its group
+    if not gone and not exited(child, KILLED_WAIT_S):
+        why += "; it was killed and had not gone %ss later" % KILLED_WAIT_S
+    if signaled is None:
+        left = ("nothing pinned the number of its process group (%s), so what was left of it was neither ended"
+                " nor read" % child.pid)
+        why = left if why is None else why + "; " + left
+    else:
+        # Read whether or not a signal was sent: a group whose members are not this user's to
+        # signal takes none, and its members are still there.
+        try:
+            emptied = wait_gone(child.pid, COLLECT_S)
+            unread = None
+        except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
+            emptied, unread = False, "%s%s" % ("" if isinstance(e, v.VerificationError) else type(e).__name__ + ": ", e)
+        if not emptied:
+            left_running = left_running or gone
+            left = ("what was left of its process group (%s) %s" % (child.pid, "could not be read once it was killed: %s"
+                    % unread if unread else "had not gone %ss after it was killed" % COLLECT_S))
+            why = left if why is None else why + "; " + left
+    collect(child, COLLECT_S)
+    code = child.returncode  # collect sets it once the exit is known, and leaves it None when it is not
+    if why is None and code != 0:
+        why = "it exited with %s" % code if code is not None else "how it ended could not be read"
+    update_receipt(rdir, setup_exit=code, setup_left=left_running)
+    if monitor is not None:
+        monitor.setup_ended(why)
+    return why
+
+
 def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
     # repo_lock_fd stays open, unread, for this process's whole life: holding it is the point.
-    sup = open(os.path.join(rdir, "supervisor.lock"), "a", errors="replace")
+    sup = open(kept(rdir, SUPERVISOR_LOCK), "a", errors="replace")
     fcntl.flock(sup, fcntl.LOCK_EX)
 
     # A stop signal is acted on once, and never while children are being started (the #3807 review).
@@ -1357,11 +1916,11 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
     gone, finished = threading.Event(), threading.Event()
     try:
         try:
-            with open(os.path.join(rdir, "areas.json"), errors="replace") as f:
+            with open(kept(rdir, AREAS), errors="replace") as f:
                 doc = json.load(f)
             rec = read_receipt(rdir)
             # Before the first child there is: from here until this supervisor begins to end its
-            # children itself, a `stop` that finds it gone may end them by the receipt's numbers.
+            # children itself, a `stop` that finds it gone may end them by its record's numbers.
             # And BEFORE THE LIFELINE'S THREAD IS STARTED (the sixth #3807 review): that thread is
             # the one other thread of a supervisor that ever asks for the file's removal, in a cut
             # off, and allow_recovery forgets a remembered removal and then writes. A removal
@@ -1381,23 +1940,42 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 finally:
                     signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)  # before any child is started
             # The egress monitor starts BEFORE serve, so it covers serve's whole life, and is proved live
-            # by its canary first. One that cannot start leaves serve running unwrapped and the verdict
-            # unmeasured with its reason: a run is never refused for it, and never called clean.
-            monitor = egress.Monitor(rdir, rec["receipt_id"], doc["egress"]["allow"], doc["timeouts"]["egress_s"])
+            # by its canary first. One that cannot start on a machine that has the reporting sandbox
+            # ends the run here, with its reason, before anything of the project is run: under no
+            # profile the app could write this Mac's ledger, which every other run reads before it
+            # may read clean, and the run's own folder. Only where the machine has no such sandbox,
+            # and so no run that measures, is serve run unwrapped and the verdict left unmeasured.
+            monitor = egress_monitor(rdir, rec, doc)
             unavailable = monitor.start()
+            if unavailable and egress.no_sandbox_here() is None:
+                raise NothingRun(unavailable)
             wrap = None if unavailable else [monitor.sandbox, "-f", monitor.profile]
             # Drive calls get a profile of their own: serve's, and the one refusal egress.py describes
             # (the helper browser's UDP connect to port 443 off this machine, claude-config#3319).
+            # The receipt records what the run ran under, for a reader of it. A drive call takes
+            # neither its sandbox nor its ledger from here: the receipt is serve's to rewrite, so
+            # `drive` reads the monitor's own word in the run's own folder (egress.drive_wrap), and
+            # the ledger is not recorded here at all.
             drive_wrap = None if unavailable else [monitor.sandbox, "-f", monitor.drive_profile]
             update_receipt(rdir, egress_sandbox=wrap, egress_drive_sandbox=drive_wrap,
                            egress_monitor_pgid=None if unavailable else monitor.proc.pid,
                            egress_monitor_started=None if unavailable else stream_started(monitor))
-            if not unavailable:
-                # Where a drive call writes the test connections it makes around the helper, for this
-                # monitor to read: named in the receipt, since `drive` may run under another environment.
-                update_receipt(rdir, egress_ledger=monitor.ledger)
+            if v.sets_up(doc):
+                # Setup runs to its end, and is collected, before serve is started: serve's
+                # connections are then all made after setup's own hosts have stopped applying.
+                # The supervisor's pid is recorded first: setup can take minutes, and a `stop`
+                # signals only a supervisor whose pid the record holds.
+                update_receipt(rdir, supervisor_pid=os.getpid())
+                unset = run_setup(rdir, rec, doc, None if unavailable else monitor, lambda: gate["asked"])
+                if gate["asked"]:
+                    # A stop asked for while setup ran. Setup is collected and no child is held,
+                    # so the stop is acted on here, before serve can be started.
+                    gate["recorded"] = True
+                    on_signal(None, None)
+                if unset:
+                    raise SetupFailed(unset)
             if v.serves(doc):
-                log = open(os.path.join(rdir, "serve.log"), "ab")
+                log = os.fdopen(egress.open_shown(rdir, "serve.log"), "ab")
                 # One test connection right before serve is started and one right after: the heartbeat
                 # makes one about every second, and serve's first connections could all fall between
                 # two of them (claude-config#3576). The second waits until serve is in the receipt.
@@ -1437,6 +2015,13 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
         except StopRequested:
             if outcome is None:  # else the run had already ended another way, and that stands
                 outcome = (requested_reason(rdir, "caller_gone" if gone.is_set() else "stop"), None)
+        except NothingRun as e:
+            outcome = (NOT_MEASURABLE, "the egress monitor could not start, so serve was not started and no drive"
+                                       " call can be made: %s" % e)
+            STOP_COMMAND[rdir] = None  # nothing of the project was started, so its stop command is not run either
+        except SetupFailed as e:
+            # The project's stop command is still run: setup may have started what it ends.
+            outcome = (SETUP_FAILED, "setup (commands.setup) did not run to its end, so serve was not started: %s" % e)
         except Exception as e:
             outcome = ("supervisor_error", "%s: %s" % (type(e).__name__, e))
             say(traceback.format_exc())
@@ -1469,12 +2054,54 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
 
 
 def repo_lock(home, repo):
-    os.makedirs(os.path.join(home, "locks"), exist_ok=True)
-    key = hashlib.sha256(repo.encode("utf-8", "surrogatepass")).hexdigest()[:16]
-    return os.path.join(home, "locks", key + ".lock")
+    """The lock one run at a time holds for a project. Beside what the runs keep for themselves:
+    a lock where a served app could open it is one the app could hold against every later start."""
+    locks = os.path.join(egress.kept_root(home), "locks")
+    os.makedirs(locks, mode=0o700, exist_ok=True)
+    return os.path.join(locks, repo_key(repo) + ".lock")
 
 
-def abandon_start(err, repo, rdir, wt, lock_fd, opened=()):
+def repo_key(repo):
+    return hashlib.sha256(repo.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def older_lock(home, repo):
+    """The lock a harness from before the runs' own folders holds for a project for as long as a
+    run of it is live: in a folder a served app can write in, which is why it is no longer the
+    lock a run takes."""
+    return os.path.join(home, "locks", repo_key(repo) + ".lock")
+
+
+def held_by_an_older_run(home, repo):
+    """The receipt id the older lock names while something holds it, "unknown" when it names none,
+    and None when nothing holds it. A run an older harness started is one no `stop` here goes by
+    (not_kept), and its app may be serving on the project's port: a run started beside it could be
+    judged against that app.
+
+    What is under the lock's name is the served app's to leave, so it is opened as a file alone,
+    never waited on, and what it holds is quoted and decides nothing: a held lock refuses a start
+    and nothing else. Anything there but a file is no lock a harness made, and holds nothing."""
+    try:
+        fd = os.open(older_lock(home, repo), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        if e.errno in (errno.ELOOP, errno.EMLINK):  # a symlink, as each system says it
+            return None
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return os.read(fd, 200).decode(errors="replace").strip() or "unknown"
+        return None
+    finally:
+        os.close(fd)
+
+
+def abandon_start(err, repo, rdir, wt, lock_fd, opened=(), *, method):
     """Undo a start whose setup failed, record why, and raise the failure. Never returns.
 
     Runs for every failure, a named refusal or not (claude-config#1570). The original error is never
@@ -1500,13 +2127,13 @@ def abandon_start(err, repo, rdir, wt, lock_fd, opened=()):
         except Exception as e:
             cleanup.append("removing the worktree %s failed: %s: %s" % (wt, type(e).__name__, e))
         try:
-            update_receipt(rdir, stopped_at=v.utc_now(), stopped_by=stopped_by, worktree_removed=removed,
-                           stop_detail="; ".join([detail] + cleanup),
-                           egress={"verdict": "unmeasured", "monitor": egress.MONITOR,
-                                   "why": "setup failed before serve started, so nothing was measured"})
+            update_receipt(rdir, first=True, stopped_at=v.utc_now(), stopped_by=stopped_by,
+                           worktree_removed=removed, stop_detail="; ".join([detail] + cleanup),
+                           egress=egress.unmeasured("setup failed before serve started, so nothing was measured",
+                                                    method))
         except Exception as e:
             cleanup.append("the stop could not be recorded in %s: %s: %s"
-                           % (receipt_path(rdir), type(e).__name__, e))
+                           % (kept(rdir, RECEIPT), type(e).__name__, e))
     finally:
         for f in opened:
             # A descriptor this process opened a moment ago; closing it cannot lose anything, and
@@ -1525,7 +2152,7 @@ def abandon_start(err, repo, rdir, wt, lock_fd, opened=()):
     if isinstance(err, Exception):
         kind = "disk-full" if isinstance(err, OSError) and err.errno == errno.ENOSPC else "start-error"
         raise v.VerificationError([(kind, "setting up run %s failed before serve started: %s"
-                                    % (os.path.basename(rdir), detail))] + problems) from err
+                                    % (run_id(rdir), detail))] + problems) from err
     for kind, message in problems:
         print("verification: %s: %s" % (kind, message), file=sys.stderr)
     raise err
@@ -1585,25 +2212,46 @@ def start(repo, sha, areas_csv):
         os.close(lock_fd)
         v.fail("run-busy", "a verification run of %s is live (receipt %s): stop it with run_session.py stop %s"
                % (repo, holder or "unknown", holder or "<id>"))
+    try:
+        older = held_by_an_older_run(home, repo)
+    except OSError as e:
+        os.close(lock_fd)
+        v.fail("start-error", "whether a run of %s started by an older harness is still live could not be read from"
+               " its lock, %s (%s), so no run was started" % (repo, older_lock(home, repo), e.strerror))
+    if older:
+        os.close(lock_fd)
+        v.fail("run-busy", "a verification run of %s started by an older harness may still be live: its lock, %s, is"
+               " held, and names receipt %s. `stop` goes by no such run (run-not-kept), so end it by hand: look with"
+               " ps for its supervisor and its app, and start again once they are gone. The lock is let go when the"
+               " process holding it ends" % (repo, older_lock(home, repo), older))
 
     rid = "%s-%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), sha[:7], secrets.token_hex(3))
     rdir = v.receipt_dir(rid, home)
-    wt = os.path.join(rdir, "worktree")
+    wt = worktree_path(rdir)
     # Everything from here until the supervisor exists is setup, and ANY failure in it (a named
     # refusal, a full disk, an interrupt) gets the same cleanup: nothing else would remove the
     # worktree or record why the run never started (claude-config#1570).
     opened = []  # descriptors and files setup opened, closed again if it fails
+    # The method the run's egress is judged by, which its record names from its first writing: a
+    # stop that has no monitor to ask writes its field under the method the record names.
+    method = doc["egress"]["method"]
     try:
-        os.makedirs(os.path.join(rdir, "guides"))
+        os.makedirs(rdir)
+        # The run's own folder, before anything of the project exists to write in it.
+        os.makedirs(egress.kept_folder(rdir), mode=0o700)
+        # The run's own copy of these scripts, which its supervisor and every later step run.
+        scripts = pinned.keep(pinned.copy_folder(rid, home))
         os.ftruncate(lock_fd, 0)
         os.lseek(lock_fd, 0, os.SEEK_SET)
         os.write(lock_fd, rid.encode("utf-8", "replace"))
-        update_receipt(rdir, schema=v.RECEIPT_SCHEMA, receipt_id=rid, machine=v.machine_name(), repo=repo,
+        update_receipt(rdir, first=True, run_folder=egress.run_folder(rid), receipt_refused=None,
+                       schema=v.RECEIPT_SCHEMA, receipt_id=rid, machine=v.machine_name(), repo=repo,
                        head_sha=sha, checkout_sha=None, areas=wanted, url=doc.get("url"), started_at=v.utc_now(),
                        ready_at=None, stopped_at=None, stopped_by=None, stop_detail=None, serve_exit=None,
                        stop_command_exit=None, worktree=wt, worktree_removed=False, supervisor_pid=None,
-                       serve_pid=None, serve_pgid=None, build_stamp=None, build_stamp_source="none",
-                       egress={"verdict": "unmeasured", "why": EGRESS_WHY}, egress_sandbox=None,
+                       serve_pid=None, serve_pgid=None, setup_pid=None, setup_pgid=None, setup_exit=None,
+                       setup_left=None, build_stamp=None, build_stamp_source="none",
+                       egress={"verdict": "unmeasured", "why": EGRESS_WHY, "method": method}, egress_sandbox=None,
                        egress_drive_sandbox=None, egress_monitor_pgid=None, egress_monitor_started=None,
                        drives="drives.jsonl")
         git(repo, "worktree", "add", "--detach", wt, sha)
@@ -1612,26 +2260,27 @@ def start(repo, sha, areas_csv):
         if checkout != sha:
             v.fail("checkout-mismatch", "the worktree is at %s, not %s" % (checkout, sha))
         doc = v.load_areas(os.path.join(wt, v.AREAS_PATH), root=wt)
-        with open(os.path.join(rdir, "areas.json"), "w", errors="replace") as f:
-            json.dump(doc, f, indent=2)  # with timeouts filled, so the supervisor reads one shape
-        for area in doc["areas"]:
-            if area["name"] in wanted:
-                v.load_guide(os.path.join(wt, area["guide"]))
-                shutil.copyfile(os.path.join(wt, area["guide"]), os.path.join(rdir, "guides", area["name"] + ".md"))
+        # With timeouts filled, so the supervisor reads one shape.
+        write_whole(kept(rdir, AREAS), json.dumps(doc, indent=2), 0o600)
+        guides = {area["name"] + ".md": os.path.join(wt, area["guide"]) for area in doc["areas"] if area["name"] in wanted}
+        for guide in guides.values():
+            v.load_guide(guide)
+        egress.keep_guides(rdir, guides)
+        egress.leave_guides(rdir, guides)
         r_fd, w_fd = os.pipe()
         opened.extend((r_fd, w_fd))
-        log = open(os.path.join(rdir, "supervisor.log"), "ab")
+        log = os.fdopen(egress.open_shown(rdir, "supervisor.log"), "ab")
         opened.append(log)
         # A lifeline goes to the supervisor alone, as an argument: serve and the commands it runs
         # neither hold it nor see the variable naming it.
         tie = [] if lifeline is None else [lifeline]
         sup_env = {k: val for k, val in os.environ.items() if k != "VERIFICATION_LIFELINE_FD"}
-        sup = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_supervise", rdir, str(lock_fd),
-                                str(w_fd)] + [str(fd) for fd in tie], pass_fds=(lock_fd, w_fd, *tie),
+        sup = subprocess.Popen([sys.executable, os.path.join(scripts, "run_session.py"), "_supervise", rdir,
+                                str(lock_fd), str(w_fd)] + [str(fd) for fd in tie], pass_fds=(lock_fd, w_fd, *tie),
                                start_new_session=True, env=sup_env,
                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=rdir)
     except BaseException as e:
-        abandon_start(e, repo, rdir, wt, lock_fd, opened)
+        abandon_start(e, repo, rdir, wt, lock_fd, opened, method=method)
     os.close(w_fd)
     os.close(lock_fd)  # the supervisor holds the project's lock from here on
     said = b""
@@ -1644,8 +2293,14 @@ def start(repo, sha, areas_csv):
     if not said.startswith(b"ok"):
         exited = sup.poll()
         wait_for_supervisor(rdir, timeout_s=stop_wait_s(doc["timeouts"]))
+        ended = read_receipt(rdir)
+        if ended.get("stopped_by") == NOT_MEASURABLE:
+            v.fail("egress-unavailable", "run %s was ended before anything was served: %s" % (rid, ended.get("stop_detail")))
+        if ended.get("stopped_by") == SETUP_FAILED:
+            v.fail("setup-failed", "run %s was ended before anything was served: %s; setup.log: %s"
+                   % (rid, ended.get("stop_detail"), tail(rdir, "setup.log")))
         v.fail("supervisor-failed", "the supervisor did not start serve (exit %s): %s"
-               % (exited, tail(os.path.join(rdir, "supervisor.log"))))
+               % (exited, tail(rdir, "supervisor.log")))
 
     t = doc["timeouts"]
     attempts = max(1, int(math.ceil(t["ready_s"] / t["ready_interval_s"])))
@@ -1655,8 +2310,8 @@ def start(repo, sha, areas_csv):
         rec = read_receipt(rdir)
         if rec.get("stopped_at"):
             v.fail("serve-stopped", "serve stopped before it was ready (%s); serve.log: %s"
-                   % (rec.get("stopped_by"), tail(os.path.join(rdir, "serve.log"))))
-        code, last = run_project_command(doc["commands"]["ready"], wt, min(READY_ATTEMPT_MAX_S, t["ready_s"]))
+                   % (rec.get("stopped_by"), tail(rdir, "serve.log")))
+        code, last = run_project_command(rdir, rec, doc["commands"]["ready"], min(READY_ATTEMPT_MAX_S, t["ready_s"]))
         if code == 0:
             ready = True
             break
@@ -1666,11 +2321,11 @@ def start(repo, sha, areas_csv):
         request_stop(rdir, "ready_failed")
         wait_for_supervisor(rdir, timeout_s=stop_wait_s(t))
         v.fail("ready-timeout", "the ready command never succeeded in %d attempts over %ss; last output: %s;"
-               " serve.log: %s" % (attempts, t["ready_s"], last[-200:] or "(none)", tail(os.path.join(rdir, "serve.log"))))
+               " serve.log: %s" % (attempts, t["ready_s"], last[-200:] or "(none)", tail(rdir, "serve.log")))
 
     stamp, source = None, "none"
     if doc["commands"].get("stamp"):
-        code, out = run_project_command(doc["commands"]["stamp"], wt, READY_ATTEMPT_MAX_S)
+        code, out = run_project_command(rdir, read_receipt(rdir), doc["commands"]["stamp"], READY_ATTEMPT_MAX_S)
         line = out.strip().splitlines()[-1].strip() if out.strip() else ""
         stamp, source = (line, "stamp-command") if code == 0 and line else (None, "stamp-failed")
     rec = update_receipt(rdir, ready_at=v.utc_now(), build_stamp=stamp, build_stamp_source=source)
@@ -1687,14 +2342,18 @@ def start(repo, sha, areas_csv):
 
 def drive(rid, area, args):
     rdir = v.receipt_dir(rid)
-    rec = v.load_receipt(rid)
+    # The run's own record, written again so that a receipt rewritten beside it is found now and
+    # not after the helper has run for an app that rewrote it.
+    rec = update_receipt(rdir)
     if rec.get("stopped_at"):
         v.fail("run-stopped", "run %s has stopped (%s); start a new run" % (rid, rec.get("stopped_by")))
+    if refused(rec):
+        v.fail(*refused(rec))
     if area not in rec.get("areas", []):
         v.fail("area-not-in-run", "area %r is not one this run serves (%s)" % (area, ", ".join(rec.get("areas", []))))
     if not supervisor_alive(rdir):
         v.fail("run-stopped", "the supervisor of run %s is gone; run run_session.py stop %s" % (rid, rid))
-    with open(os.path.join(rdir, "areas.json"), errors="replace") as f:
+    with open(kept(rdir, AREAS), errors="replace") as f:
         doc = json.load(f)
     env = dict(os.environ, VERIFICATION_RECEIPT_DIR=rdir, VERIFICATION_WORKTREE=rec["worktree"],
                VERIFICATION_AREA=area)
@@ -1703,19 +2362,41 @@ def drive(rid, area, args):
         env["VERIFICATION_URL"] = rec["url"]
     # Under the reporting sandbox, so the run's egress verdict covers the drive helper too: the drive
     # profile, which reports as serve's does and also refuses the helper browser's UDP connect to port
-    # 443 off this machine (claude-config#3319). A run whose supervisor predates that profile recorded
-    # only serve's, and its drive calls keep running under that. None when the monitor could not
-    # start, and then the verdict is already unmeasured.
-    wrap = rec.get("egress_drive_sandbox") or rec.get("egress_sandbox") or []
-    # One test connection right before the helper starts and one right after it ends, which the run's
-    # monitor reads from the ledger its supervisor named (claude-config#3576). A call that is
-    # interrupted makes no second one, and the run then reads unmeasured: what the helper started
-    # may still be running. None for a run with no monitor, or one whose supervisor reads no ledger.
-    around = bool(wrap) and rec.get("egress_ledger")
+    # 443 off this machine (claude-config#3319). What that is comes from the monitor's own word in
+    # the folder the run's record names for it, which nothing under the run's profiles can write
+    # (claude-config#5267). No word and a record naming no sandbox is a run on a machine with no
+    # reporting sandbox: its verdict is unmeasured already and there is nothing to run the helper
+    # under. A record that names a sandbox with no word behind it is refused.
+    try:
+        said = egress.drive_wrap(rid, rec.get("run_folder"))
+    except ValueError as e:
+        v.fail("drive-failed", "what this run's drive calls run under could not be read, so the drive helper was"
+                               " not run: %s. Stop this run and start a new run" % e)
+    if said is None and (rec.get("egress_drive_sandbox") or rec.get("egress_sandbox")):
+        v.fail("drive-failed", "the record of run %s names a sandbox for its drive calls and the folder its monitor"
+                               " keeps its word in, %s, does not say what they run under, so the drive helper was"
+                               " not run. Stop this run and start a new run" % (rid, rec.get("run_folder")))
+    wrap = said["sandbox"] if said else []
+    # Under a monitor that asks for them (beats), one test connection right before the helper starts
+    # and one right after it ends, which the run's monitor reads from this Mac's ledger
+    # (claude-config#3576). A call that is interrupted makes no second one, and the run then reads
+    # unmeasured: what the helper started may still be running. A monitor that asks for none is told
+    # the call's process instead, below. None for a run with no monitor.
+    around = said["ledger"] if said else None
     call = "%d-%d" % (os.getpid(), time.time_ns())
+    beats = bool(said) and said["beats"]
+    if said and not beats:
+        # A monitor that asks for no test connection is told which process this call runs in
+        # before the helper starts. Nothing else ties what the helper starts to the run, so a
+        # call that cannot say it runs no helper: a stop would leave what it started running.
+        why = egress.drive_harness(around, call)
+        if why:
+            v.fail("drive-failed", "which process this drive call runs in could not be recorded, so nothing would"
+                                   " tie what the drive helper starts to the run, and the drive helper was not run:"
+                                   " %s. Stop this run and start a new run" % why)
 
     def test_connection(side):
-        why = around and egress.drive_beat(rdir, rid, around, wrap[0], call, side)
+        why = beats and egress.drive_beat(rid, around, wrap[0], call, side)
         if why:
             say("verification: the test connection %s this drive call could not be made or recorded: %s" % (side, why))
 
@@ -1724,9 +2405,16 @@ def drive(rid, area, args):
                        cwd=rec["worktree"], env=env)
     test_connection("after")
     line = json.dumps({"at": v.utc_now(), "area": area, "args": list(args), "exit": r.returncode}) + "\n"
-    fd = os.open(os.path.join(rdir, "drives.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    os.write(fd, line.encode("ascii", "strict"))
-    os.close(fd)
+    # First in the run's own log, which the monitor counts, then in the copy a reader of the receipt
+    # folder sees. The helper that just ran can leave a symlink or a pipe under the copy's name,
+    # so that one is opened as neither and never waited on, and a copy that cannot be added to is
+    # said and stops nothing.
+    append_line(os.open(kept(rdir, DRIVES), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), line)
+    try:
+        append_line(egress.open_shown(rdir, DRIVES), line)
+    except OSError as e:
+        say("verification: this drive call is in the run's own log, and the copy of that log beside the receipt,"
+            " %s, could not be added to: %s" % (egress.shown(rdir, DRIVES), e.strerror or type(e).__name__))
     if r.returncode != 0:
         v.fail("drive-failed", "the drive helper exited %d" % r.returncode)
     return 0
@@ -1734,19 +2422,21 @@ def drive(rid, area, args):
 
 def summary(rec):
     keys = ("receipt_id", "head_sha", "stopped_at", "stopped_by", "stop_detail", "serve_exit",
-            "stop_command_exit", "worktree_removed", "serve_survivors")
+            "stop_command_exit", "worktree_removed", "serve_survivors", "left_running")
     return json.dumps({k: rec.get(k) for k in keys})
 
 
 def left_unsignalled(rec):
     """The stop_detail of a run whose supervisor is gone with no ending and whose process groups
     `stop` may not end by number (see recovery_allowed): which groups it did not signal, and why."""
-    groups = [what % rec[key] for what, key in (("serve's process group (%s)", "serve_pgid"),
+    groups = [what % rec[key] for what, key in (("setup's process group (%s)", "setup_pgid"),
+                                                ("serve's process group (%s)", "serve_pgid"),
                                                 ("the report stream's process group (%s)", "egress_monitor_pgid"))
               if rec.get(key)]
     detail = "the supervisor was gone and had recorded no ending"
     if groups:
-        detail += ("; not signalled: %s. Nothing beside the receipt says a number in it is still this run's: the"
+        detail += ("; not signalled: %s. Nothing in the run's own folder says a number in its record is still this"
+                   " run's: the"
                    " supervisor had begun to end its process groups itself, in a stop or a cut off, before it was"
                    " gone, or had asked for that record to be removed and left before the system answered, or the"
                    " run was started by a version of the harness that kept no such record. A"
@@ -1757,17 +2447,19 @@ def left_unsignalled(rec):
 
 def stop(rid):
     rdir = v.receipt_dir(rid)
-    rec = v.load_receipt(rid)
+    # Everything below goes by the run's own record and folder. A run that keeps none, one started
+    # by a harness from before that folder, is refused here by name with nothing signaled or
+    # removed (not_kept): all that says which processes and which worktree were its own is the
+    # receipt beside it, which the app it served can rewrite.
+    rec = read_receipt(rdir)
     if not rec.get("stopped_at"):
         request_stop(rdir, "stop")
-        with open(os.path.join(rdir, "areas.json"), errors="replace") as f:
-            timeouts = json.load(f)["timeouts"]
-        wait_for_supervisor(rdir, timeout_s=stop_wait_s(timeouts))
+        wait_for_supervisor(rdir, timeout_s=stop_wait_s(run_timeouts(rdir)))
         rec = read_receipt(rdir)
         if not rec.get("stopped_at"):
             # The supervisor is gone and recorded no ending. Do what is left of its work here,
             # holding its lock so two recoveries cannot overlap.
-            with open(os.path.join(rdir, "supervisor.lock"), "a", errors="replace") as lock:
+            with open(kept(rdir, SUPERVISOR_LOCK), "a", errors="replace") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 rec = read_receipt(rdir)
                 if rec.get("stopped_at"):
@@ -1775,7 +2467,7 @@ def stop(rid):
                 elif recovery_allowed(rdir):
                     # Killed outright before it began to end its children, or left because the
                     # system never told it the file was gone (see leave_unended), having signalled
-                    # nothing. By the numbers the receipt recorded: this process has no child to
+                    # nothing. By the numbers the run's record holds: this process has no child to
                     # hold, so nothing pins them (see held). The one path that signals such a number.
                     rec = do_stop(rdir, "recovered", detail="the supervisor was gone without stopping serve",
                                   by_receipt=True)
@@ -1784,27 +2476,62 @@ def stop(rid):
                     # left before it could record an ending; or a removal it had asked for and not
                     # seen answered landed after it left; or the run was started by a version of
                     # this file older than the supervisor's file. In each case nothing says the
-                    # receipt's numbers are still this run's, so none is signalled.
+                    # record's numbers are still this run's, so none is signalled.
                     rec = do_stop(rdir, "recovered", detail=left_unsignalled(rec), egress_why=EGRESS_LEFT)
+    # Written once more, so that a receipt rewritten beside the run since its ending is found too.
+    rec = update_receipt(rdir)
     print(summary(rec))
+    rewritten = [refused(rec)] if refused(rec) else []
+    # A run whose worktree is still there has not been stopped clean, whatever else went well.
+    left = [] if rec.get("worktree_removed") else [(
+        "worktree-left", "the run is recorded as ended (%s), and its worktree, %s, was not removed. stop_detail says"
+        " why: %s. Look at what is at that path before removing anything by hand: where it is a symlink, remove the"
+        " symlink and never what it leads to, then run git -C %s worktree prune"
+        % (rec.get("stopped_by"), rec.get("worktree"), rec.get("stop_detail"), rec.get("repo")))]
+    # A project stop command that was never run has ended nothing of the project's.
+    if rec.get("stop_command_exit") == "not-run":
+        left.append((
+            "stop-command-not-run", "the run is recorded as ended (%s), and the project's own stop command was not"
+            " run, so whatever it ends may still be running. stop_detail says why: %s. Run the project's stop command"
+            " (commands.stop in its areas.json) by hand, once you have read what it does"
+            % (rec.get("stopped_by"), rec.get("stop_detail"))))
+    # A process the run started outside its groups that the stop could not end is still running.
+    if rec.get("left_running"):
+        left.insert(0, (
+            "left-running", "the run is recorded as ended (%s), and the stop could not end every process the run had"
+            " started outside its process groups: %s. Each was still running when the stop gave up on it%s. Look at"
+            " each by its number before ending anything by hand: a number may by now be another program's"
+            % (rec.get("stopped_by"), "; ".join("%s (process %s): %s" % (e.get("process"), e.get("pid"), e.get("why"))
+                                              for e in rec["left_running"][:LEFT_NAMED]),
+               ", and there may be more, since its list of them was not a whole one (%s)"
+               % rec["left_running_unread"] if rec.get("left_running_unread") else "")))
     if rec.get("serve_survivors"):
-        v.fail("serve-survived", "serve processes %s outlived the stop" % rec["serve_survivors"])
+        raise v.VerificationError([("serve-survived", "serve processes %s outlived the stop" % rec["serve_survivors"])]
+                                  + left + rewritten)
     if rec.get("serve_pgid") and rec.get("serve_survivors") is None:
         # The run has an ending, and serve's group was not signalled or could not be read when it
-        # was written: by a `stop` that could not go by the receipt's numbers, by a cut off that no
+        # was written: by a `stop` that could not go by its record's numbers, by a cut off that no
         # longer held serve or could not list its group, or by an ordinary stop whose ps failed or
         # could not be started, which killed the group unread. None is not "nothing left" (the
         # fourth #3807 review). A healthy stop records a list here, empty when all of serve went.
         # Each of those writes its reason into stop_detail, a cut off that follows a stop which had
         # killed the group unread included (the fifth #3807 review).
-        v.fail("serve-unconfirmed", "the run is recorded as ended (%s), and serve's process group (%s) was not"
-               " signalled or could not be read when it ended, so the app may still be running and holding its"
-               " port. stop_detail says why: %s" % (rec.get("stopped_by"), rec["serve_pgid"], rec.get("stop_detail")))
+        raise v.VerificationError([(
+            "serve-unconfirmed", "the run is recorded as ended (%s), and serve's process group (%s) was not"
+            " signalled or could not be read when it ended, so the app may still be running and holding its"
+            " port. stop_detail says why: %s" % (rec.get("stopped_by"), rec["serve_pgid"], rec.get("stop_detail")))]
+            + left + rewritten)
+    if left or rewritten:
+        raise v.VerificationError(left + rewritten)
     return 0
 
 
 def status(rid):
-    print(json.dumps(v.load_receipt(rid), indent=2))
+    """Print the run's own record, never the receipt beside the run, which the app the run served
+    can write. Where that receipt is not the record, the record is still printed and the command
+    then refuses by name (v.load_record), so what was printed is not taken for a run in order."""
+    print(json.dumps(read_receipt(v.receipt_dir(rid)), indent=2))
+    v.load_record(rid)
     return 0
 
 
@@ -1812,10 +2539,18 @@ def write_screenshots(rid, areas_file, slug, pr, base_rid, link=None):
     """Write the pull request's Screenshots section from this run's pictures and a base run's, and
     keep what came of it in this run's receipt, whichever way it went."""
     rdir = v.receipt_dir(rid)
-    v.load_receipt(rid)
+    # Each run's own record, with the receipt beside the run compared against it now, before
+    # anything is written to GitHub: the section says which commit the pictures are of, and a
+    # receipt the served app rewrote would have it say another. A run that keeps no record is
+    # refused here too, when the outcome could not be kept.
+    own = {}
+    for one in dict.fromkeys((rid, base_rid)):
+        own[one] = update_receipt(v.receipt_dir(one))
+        if refused(own[one]):
+            v.fail(*refused(own[one]))
     about = {"at": v.utc_now(), "repo": slug, "pr": pr, "base_receipt": base_rid}
     try:
-        out = shots.write_section(v.load_areas(areas_file), slug, pr, base_rid, rid, link=link)
+        out = shots.write_section(v.load_areas(areas_file), slug, pr, base_rid, rid, link=link, receipts=own)
     except v.VerificationError as e:
         update_receipt(rdir, screenshots_section=dict(about, written=False, kind=e.problems[0][0],
                                                       detail=e.problems[0][1]))

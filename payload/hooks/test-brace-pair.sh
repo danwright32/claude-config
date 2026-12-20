@@ -57,6 +57,10 @@ FULL="$TMPROOT/full/probe.sh"
 NOLIB="$TMPROOT/nolib/probe.sh"
 probe_in "$TMPROOT/full"; install_in "$TMPROOT/full"
 probe_in "$TMPROOT/nolib"
+# A hook that has the reader beside it and no lib/brace-pair.sh: the stand in asks about quoting
+# only there, since a yes with nothing to read by could only be a refusal.
+READER="$TMPROOT/reader/probe.sh"
+probe_in "$TMPROOT/reader"; : > "$TMPROOT/reader/lib/shell-words.py"
 # payload_of <command>: the command inside a hook payload, as JSON spells it.
 payload_of() { python3 -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": "/x"}))' "$1"; }
 
@@ -80,6 +84,158 @@ done <<ROWS
 ROWS
 check_eq "a payload holding no command has no pair for its own JSON" "1" \
   "$(bash "$FULL" '{"tool_name":"Read","tool_input":{"file_path":"/x","limit":5},"cwd":"/x"}' 2>&1)"
+
+echo "lib/brace-pair.sh: which texts hold a word cut by quoting (#5179)"
+# bash runs each 0 row as the plain command its words make, so a hook that left on the text alone
+# passed it. Each 1 row holds quoting that cuts no word, and must stay on the fast path.
+while IFS='|' read -r want text; do
+  [ -n "$want" ] || continue
+  check_eq "a command's text [$text]" "$want" "$(bash "$FULL" "$text" 2>&1)"
+  check_eq "the payload of [$text]" "$want" "$(bash "$FULL" "$(payload_of "$text")" 2>&1)"
+done <<'ROWS'
+0|g\it push --force origin main
+0|"g"it push --force origin main
+0|'g'it push --force origin main
+0|g''it push --force origin main
+0|''git push --force origin main
+0|g""it push --force origin main
+0|git pu\sh origin x
+0|git p\ush origin x
+0|git "pu"sh origin x
+0|gh pr 'mer'ge 7
+0|gh pr me\rge 7
+0|git commit --no-ver\ify -m x
+0|git commit --"amend"
+0|git commit "--"amend
+0|"gi"\t push origin x
+0|\g"i"t push origin x
+0|/usr/bin/"g"it push origin x
+0|"/usr/bin/g"it push origin x
+0|e\nv
+0|{ "g"it push origin x; }
+0|"g"'it' push --force origin main
+0|'g'"it" push --force origin main
+0|git "pu"'sh' origin x
+0|gh pr "m"'erge' 7
+0|"e"'nv'
+0|"p"'sql' -c 'delete from t'
+0|"r"'tk' init -g
+0|git push "-"'-force' origin main
+0|''"git" push origin x
+0|sqlite\3 a.db 'drop table t'
+0|'sqlite'3 a.db 'drop table t'
+0|sqlite3'' a.db 'drop table t'
+0|$'git' push origin x
+0|$'g\x69t' push origin x
+0|$'g\151t' push origin x
+0|git $'push' origin x
+0|g$'i't push origin x
+0|g$''it push origin x
+1|sort -t$'\t' -k2 f.tsv
+1|IFS=$'\n' read -r x
+1|echo 'it'"'"'s'
+1|jq '.a == "x"' f.json
+1|echo '"hello"'
+1|sed 's/\(a\)/\1/' f
+1|ls -la
+1|git commit -m "a message"
+1|git commit -m 'a message'
+1|"git" push origin x
+1|\git status
+1|$"git" push origin x
+1|echo "don't stop"
+1|echo it's
+1|grep -n 'foo' file.txt
+1|printf '%s\n' "$x"
+1|tr '\n' ' '
+1|sed 's/a/b/g' f
+1|git log --format='%H %s'
+1|echo "$HOME"/bin
+1|A="b" cmd
+1|jq '.a' f.json
+ROWS
+NL=$'\n'
+JOINED_NAME="g\\${NL}it push origin x"
+JOINED_SUB="git pu\\${NL}sh origin x"
+TWO_LINES="echo a${NL}b"
+QUOTED_THEN_LINE="echo 'foo'${NL}ls \"x\"${NL}pwd"
+HEREDOC="cat <<'EOF'${NL}body${NL}EOF"
+SPACED_JOIN="echo x \\${NL}  y"
+for name in JOINED_NAME JOINED_SUB; do
+  check_eq "a command's text with a line break [$name]" "0" "$(bash "$FULL" "${!name}" 2>&1)"
+  check_eq "the payload with a line break [$name]" "0" "$(bash "$FULL" "$(payload_of "${!name}")" 2>&1)"
+done
+for name in TWO_LINES QUOTED_THEN_LINE HEREDOC SPACED_JOIN; do
+  check_eq "a command's text with a line break [$name]" "1" "$(bash "$FULL" "${!name}" 2>&1)"
+  check_eq "the payload with a line break [$name]" "1" "$(bash "$FULL" "$(payload_of "${!name}")" 2>&1)"
+done
+# Every way of writing a word as two pieces, at every place it can be cut: each piece plain, in
+# single quotes, in double quotes, behind a backslash or in a dollar quote. bash runs each as the
+# word, so each is a yes as a command and as a payload, and the reader writes each plain. Two are
+# left out: both pieces plain, which is the word, and a backslash in front of the whole word,
+# whose text holds it.
+cat > "$TMPROOT/full/every.sh" <<'EVERY'
+#!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/brace-pair.sh"
+piece() {   # piece <name to set> <text> <kind>
+  case "$3" in
+    plain) printf -v "$1" '%s' "$2" ;;
+    single) printf -v "$1" "'%s'" "$2" ;;
+    double) printf -v "$1" '"%s"' "$2" ;;
+    escaped) printf -v "$1" '\\%s' "$2" ;;
+    dollar) printf -v "$1" "\$'%s'" "$2" ;;
+  esac
+}
+asked=0
+for word in git push --force sqlite3 no-verify; do
+  at=1
+  while [ "$at" -lt "${#word}" ]; do
+    for one in plain single double escaped dollar; do
+      for two in plain single double escaped dollar; do
+        case "$one $two" in "plain plain"|"escaped plain") continue ;; esac
+        piece first "${word:0:at}" "$one"
+        piece second "${word:at}" "$two"
+        text="$first$second x"
+        asked=$((asked + 1))
+        bp_holds_split "$text" command || echo "MISSED as a command: $text"
+        json="${text//\\/\\\\}"; json="${json//\"/\\\"}"
+        bp_holds_split "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"$json\"}}" || echo "MISSED as a payload: $text"
+        printf '%s\n' "$text" >> "$1"
+        printf '%s x\n' "$word" >> "$2"
+      done
+    done
+    at=$((at + 1))
+  done
+done
+echo "asked $asked"
+EVERY
+: > "$TMPROOT/every-typed.txt"; : > "$TMPROOT/every-plain.txt"
+EVERY_OUT="$(bash "$TMPROOT/full/every.sh" "$TMPROOT/every-typed.txt" "$TMPROOT/every-plain.txt" 2>&1)"
+# The first lines of each list are read from a file: a pipe into head ends its producer early.
+grep -v '^asked ' <<< "$EVERY_OUT" > "$TMPROOT/every-missed.txt" || true
+check_eq "every way of writing a word as two pieces is a yes, as a command and as a payload" "" "$(sed -n 1,6p "$TMPROOT/every-missed.txt")"
+EVERY_ASKED="${EVERY_OUT##*asked }"
+check_eq "control: the two piece spellings were asked, several hundred of them" "asked" \
+  "$([ "$EVERY_ASKED" -ge 500 ] 2>/dev/null && echo asked || echo "only [$EVERY_ASKED]")"
+python3 "$DIR/lib/shell-words.py" plain < "$TMPROOT/every-typed.txt" > "$TMPROOT/every-read.txt" 2>&1
+diff "$TMPROOT/every-plain.txt" "$TMPROOT/every-read.txt" > "$TMPROOT/every-diff.txt" || true
+check_eq "the reader writes each of them plain" "" "$(sed -n 1,6p "$TMPROOT/every-diff.txt")"
+check_eq "control: the reader was handed the spellings" "$(grep -c . "$TMPROOT/every-typed.txt")" "$(grep -c . "$TMPROOT/every-read.txt")"
+# A command known to be one is read as one whatever it opens with: a single backslash in front
+# of n, r, t, b, f or u is a payload's own escape only in a payload.
+printf '%s\n' '#!/usr/bin/env bash' ". \"$TMPROOT/full/lib/brace-pair.sh\"" 'bp_holds_split "$1" command; echo "$?"' > "$TMPROOT/full/as-command.sh"
+check_eq "a command that opens as a payload does, asked as a command" "0" "$(bash "$TMPROOT/full/as-command.sh" '{ "tool_x"; git p\ush origin x; }' 2>&1)"
+check_eq "control: the same text asked with no kind given is read as a payload" "1" "$(bash "$FULL" '{ "tool_x"; git p\ush origin x; }' 2>&1)"
+check_eq "a command that opens with a brace and a quote and holds no payload key is read as a command" "0" "$(bash "$FULL" '{ "x"; git p\ush origin x; }' 2>&1)"
+check_eq "a payload holding no command has no cut word for its own JSON" "1" \
+  "$(bash "$FULL" '{"tool_name":"Read","tool_input":{"file_path":"/x","limit":5,"note":""},"cwd":"/x","ok":true}' 2>&1)"
+# A text read as a payload that holds no single quote and no backslash is still asked for a bare
+# double quote against a word: a payload writes none, so only a command taken for one can hold it.
+check_eq "a text read as a payload is asked for a double quoted piece in front of a word, with no other quoting in it" "0" \
+  "$(bash "$FULL" '{ "tool_x"; "g"it push origin x; }' 2>&1)"
+check_eq "and for one behind a word" "0" "$(bash "$FULL" '{ "tool_x"; gi"t" push origin x; }' 2>&1)"
+check_eq "control: the payload of a command with no quoting has no cut word" "1" "$(bash "$FULL" "$(payload_of "ls -la src")" 2>&1)"
+check_eq "control: nor has a text read as a payload whose double quotes stand whole" "1" "$(bash "$FULL" '{ "tool_x"; echo "a b" "c"; }' 2>&1)"
 
 echo "lib/brace-pair.sh: a byte that is not UTF-8 hides no pair"
 # Under a UTF-8 locale bash's =~ reads nothing past a byte that is not UTF-8, and a hook hands the
@@ -120,6 +276,9 @@ if [ -n "$UTF8_LOCALE" ]; then
 1|BYTE git push origin x
 1|git stash show BYTE stash@${OPEN}"0"}
 ROWS
+    # A { that a " follows opens no pair. Where the reader stands beside the hook the stand in
+    # still sends that text on, for its quote: a quoted piece can cut a word (#5179).
+    check_eq "under $way, with only the reader beside it, a brace a quote follows is sent on for its quote" "0" "$(under "$way" bash "$READER" "git stash show $BAD stash@${OPEN}\"0\"}")"
     check_eq "under $way the raw payload of a command with the byte before its pair" "0" "$(under "$way" bash "$FULL" "$BAD_PAYLOAD")"
     check_eq "under $way the library leaves the caller's locale as it found it" "4" \
       "$(under "$way" bash "$TMPROOT/full/after.sh" "$BAD git pu${OPEN}sh,sh} origin x" $'caf\xc3\xa9')"
@@ -134,14 +293,32 @@ echo "lib/brace-pair.sh: it sources nothing, and a hook without it errs wide"
 # below them: with one more, the gate refused to run three suites (tests/test-hang-wait-suites-gate.sh).
 # install-hook-libs.py copies a library with every file it sources, so alone it copies one file.
 check_eq "lib/brace-pair.sh installs alone, since it sources no file" "brace-pair.sh" "$(ls "$TMPROOT/full/lib" | tr '\n' ' ' | sed 's/ $//')"
-# Without the library the one load line answers yes for a text with a brace that could open a
-# pair, and no for a text with none, so a hook with nothing to read by still lets a command
-# through that holds no brace.
+# Without the library, and with no reader beside the hook, the one load line answers yes for a
+# text with a brace that could open a pair and no for a text with none, whatever quoting it
+# holds, so a hook with nothing to read by still lets a command through that holds no brace.
+# What it answers for a quote or a backslash once the reader is beside it is the rows after.
 check_eq "without lib/brace-pair.sh the load line answers yes for a text with a pair" "0" "$(bash "$NOLIB" "ls src/${OPEN}a,b}" 2>&1)"
 check_eq "and for the payload of one" "0" "$(bash "$NOLIB" "$(payload_of "ls src/${OPEN}a,b}")" 2>&1)"
 check_eq "and for a text with a brace that is no pair" "0" "$(bash "$NOLIB" "echo ${OPEN}a b}" 2>&1)"
 check_eq "and no for a text with no brace" "1" "$(bash "$NOLIB" "ls -la" 2>&1)"
 check_eq "and for the payload of one" "1" "$(bash "$NOLIB" "$(payload_of "ls -la")" 2>&1)"
+# A word cut by quoting (#5179) is the reader's to write plain. With the reader beside the hook the
+# line answers yes for a text holding a quote or a backslash; with no reader it answers as it
+# does for a text holding neither, so a hook alone in a folder does not refuse most commands.
+while IFS='|' read -r beside alone text; do
+  [ -n "$beside" ] || continue
+  check_eq "with only the reader beside it the load line answers for [$text]" "$beside" "$(bash "$READER" "$text" 2>&1)"
+  check_eq "and for its payload" "$beside" "$(bash "$READER" "$(payload_of "$text")" 2>&1)"
+  check_eq "with no reader either it answers for [$text]" "$alone" "$(bash "$NOLIB" "$text" 2>&1)"
+  check_eq "and for its payload" "$alone" "$(bash "$NOLIB" "$(payload_of "$text")" 2>&1)"
+done <<'ROWS'
+0|1|"g"it push --force origin main
+0|1|g\it push --force origin main
+0|1|'g'it push --force origin main
+0|1|grep -n 'foo' "a b"
+1|1|ls -la
+ROWS
+check_eq "with only the reader beside it the line still answers yes for a text with a pair" "0" "$(bash "$READER" "ls src/${OPEN}a,b}" 2>&1)"
 
 echo "lib/brace-pair.sh cut short: the load line answers as it does with the library gone"
 # A library whose write was cut short above its code sources cleanly and defines nothing, so a load
@@ -243,7 +420,7 @@ mkdir -p "$TMPROOT/home"
 # gate_exit <gate file> <command>: the gate's exit code for the command as a Bash call.
 gate_exit() { payload_of "$2" > "$TMPROOT/call.json"; HOME="$TMPROOT/home" bash "$1" < "$TMPROOT/call.json" >/dev/null 2>&1; echo "$?"; }
 BRACED_INIT="rtk in${OPEN}it,-g}"
-sed 's/|| bp_holds_pair() { case .*$/|| bp_holds_pair() { return 1; }/' "$DIR/check-rtk-init.sh" > "$TMPROOT/bp-gone/deaf.sh"
+sed 's/|| bp_holds_pair() { local .*$/|| bp_holds_pair() { return 1; }/' "$DIR/check-rtk-init.sh" > "$TMPROOT/bp-gone/deaf.sh"
 check_eq "control: one gate's stand in was changed to answer no" "1" "$(grep -c '|| bp_holds_pair() { return 1; }$' "$TMPROOT/bp-gone/deaf.sh")"
 check_eq "control: with the library gone that gate lets the braced call through" "0" "$(gate_exit "$TMPROOT/bp-gone/deaf.sh" "$BRACED_INIT")"
 check_eq "control: and the gate as written refuses it there" "2" "$(gate_exit "$TMPROOT/bp-gone/check-rtk-init.sh" "$BRACED_INIT")"

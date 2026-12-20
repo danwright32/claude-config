@@ -3,6 +3,7 @@ import { cutCall, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/h
 import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { ghApiOf, judgeAdminMerge } from './adminmerge.ts'
+import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeployStore } from './deploynight.ts'
 import { gateOf, judgeRequiredLabel, openedFrom } from './requiredlabel.ts'
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
@@ -37,6 +38,8 @@ import {
   needsOf,
   dirsOf,
   type Place,
+  pinnedMergesOf,
+  type PinnedMerge,
   nightRepos,
   noCheckoutSaid,
   postRefusal,
@@ -1361,14 +1364,19 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
 // What a Bash call would merge, deploy or push to a default branch tonight that the night's lists
 // refuse, with the branch and package scripts read only when the call needs them. `raw` is the
 // call's text, which says whether it names GIT_DIR or GIT_WORK_TREE apart from any command (#3398).
-const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string) => {
+// `pinned` is every merge the lists let through where a merge deploys (#4920), read from the same
+// folders, for the stop after a failed overnight deploy to judge once nothing else refuses the call.
+const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string): Promise<{ over: ReturnType<typeof judgeNight>; pinned: PinnedMerge[] }> => {
   // A call with nothing to refuse even judged at its strictest (no folder, branch or scripts known)
   // is most calls, and needs nothing read.
   // A push or a gh call is never let through on that pass: which branch is the default is only
-  // known once the folder is read (`develop` is neither main nor master).
-  if (!needsOf(commands).branch && !judgeNight(night, commands, commands.map(() => null))) return undefined
+  // known once the folder is read (`develop` is neither main nor master). Nor is a merge helper:
+  // one that names its repository has nothing to refuse on that pass, and is still a merge the
+  // stop after a failed overnight deploy must be asked about.
+  if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return { over: undefined, pinned: [] }
   const needs = needsOf(commands)
-  const dirs = dirsOf(commands, await $.session.cwd(), (await $.env.get('HOME')) ?? '', raw)
+  const home = (await $.env.get('HOME')) ?? ''
+  const dirs = dirsOf(commands, await $.session.cwd(), home, raw)
   // What each folder a command runs in says: its origin, branches and package scripts, read once.
   const read = new Map<string, Place>()
   const placeAt = async (dir: string): Promise<Place> => {
@@ -1407,7 +1415,48 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   }
   const places: (Place | null)[] = []
   for (const d of dirs) places.push(d === null ? null : await placeAt(d))
-  return judgeNight(night, commands, places)
+  const over = judgeNight(night, commands, places, home, raw)
+  return { over, pinned: over ? [] : pinnedMergesOf(night, commands, places, home, raw) }
+}
+
+// The night's folder of merges that deploy (#4920, deploynight.ts), on this Mac's disk. A file is
+// made by linking a finished copy to its name, which fails where the name is taken, so of two
+// sessions writing one entry exactly one makes it and neither replaces the other's.
+const deployStoreOf = ($: EngineInterface, dir: string): DeployStore => ({
+  list: async () => ((await $.fs.exists(dir)) ? (await $.fs.list(dir)).map(entry => entry.name) : []),
+  read: async name => ((await $.fs.exists(`${dir}/${name}`)) ? await $.fs.read(`${dir}/${name}`) : null),
+  create: async (name, text) => {
+    const mk = await run($, ['mkdir', '-p', dir])
+    if (mk.exitCode !== 0) throw new Error(mk.stderr.trim() || `mkdir exited ${mk.exitCode}`)
+    const tmp = `${dir}/${name}.${Math.random().toString(36).slice(2, 10)}.tmp`
+    await $.fs.write(tmp, text)
+    try {
+      const ln = await run($, ['ln', tmp, `${dir}/${name}`])
+      if (ln.exitCode === 0) return true
+      if (/File exists/i.test(ln.stderr)) return false
+      throw new Error(ln.stderr.trim() || `ln exited ${ln.exitCode}`)
+    } finally {
+      await run($, ['rm', '-f', tmp])
+    }
+  },
+})
+
+// The stop after a failed overnight deploy (#4920), for each merge a call makes where a merge
+// deploys: the refusal of the first one held, or undefined once every one is in the night's record.
+// A call making more than one merge in such a repository is refused before any is judged. The
+// judgement and its words are deploynight.ts's, the same the merge helper asks before its merge.
+const deployStop = async ($: EngineInterface, record: SleepRecord, pinned: PinnedMerge[]): Promise<{ what: string; why: string; deny: string; again: boolean } | undefined> => {
+  const many = oneMergeACall(pinned)
+  if (many) return { what: `make ${many.count} merges in ${many.repo}`, why: many.why, deny: `Blocked overnight: this would make ${many.count} merges in ${many.repo}, and ${many.why}. ${many.next}`, again: true }
+  const store = deployStoreOf($, deploysDirOf((await sleepPaths($)).dir, record.generation))
+  const api = ghApiOf(argv => run($, argv))
+  for (const m of pinned) {
+    const named = prOfPinned(m.command, m.form, m.repo)
+    if ('unnamed' in named) return { what: `merge a PR in ${m.repo}`, why: named.unnamed, deny: `Blocked overnight: this would merge a PR in ${m.repo}, and ${named.unnamed}.`, again: true }
+    const stop = await judgeDeployStop({ repo: m.repo, pr: named.pr, session: await $.session.id(), now: await $.clock.now(), checks: m.checks }, store, api)
+    if (!stop.letThrough) return { what: `merge PR #${named.pr} in ${m.repo}`, why: stop.why, deny: `Blocked overnight: this would merge PR #${named.pr} in ${m.repo}, and ${stop.why}. ${stop.next}`, again: stop.again }
+  }
+  return undefined
 }
 
 // A repository closed for the night, as the report's question for Dan (#835 renders questions):
@@ -6967,10 +7016,12 @@ export const register: Register = on => {
     // Asleep, a merge, a deploy or a push to a default branch is judged against the night's lists
     // (#843), first, before any other mode's route or early return, so nothing reaches a merge
     // unjudged. A check that throws refuses, as below (L42).
+    // The merges this call makes where a merge deploys, for the stop after a failed deploy below.
+    let pinned: PinnedMerge[] = []
     if (sleeping.state === 'asleep' && raw) {
-      let over: Awaited<ReturnType<typeof mergeDeployRefusal>>
+      let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
-        over = await mergeDeployRefusal($, sleeping.record.repos, await readCommands($, raw), raw)
+        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await readCommands($, raw), raw))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is
@@ -7082,6 +7133,36 @@ export const register: Register = on => {
       } else verdict = { deny: `Blocked: ${modes} is on and its check of this call failed (${msg(err)}), so the call did not run. Try it again; if it fails the same way, tell Dan.` }
     }
     if (verdict && 'deny' in verdict) return verdict
+    // Asked last, once nothing else refuses the call, so the night's record holds only merges that
+    // were let through (#4920). A stop that throws refuses, as every check here does.
+    if (sleeping.state === 'asleep' && pinned.length) {
+      let held: Awaited<ReturnType<typeof deployStop>>
+      try {
+        held = await deployStop($, sleeping.record, pinned)
+      } catch (err) {
+        held = { what: 'merge where a merge deploys', why: msg(err), deny: `Blocked overnight: the record of tonight's deploys could not be checked for this merge (${msg(err)}), so it did not run. Leave the green PR open and write a note for the morning report saying what is waiting and why.`, again: false }
+      }
+      if (held) {
+        // A refusal that says to send the same command again is not kept for the morning: the
+        // merge is expected to go through tonight.
+        if (!held.again) {
+          try {
+            await keepForWake($, { label: held.what, call: raw, why: held.why })
+          } catch (err) {
+            $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+          }
+        }
+        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${held.what}: ${held.why}.`, safeWay: held.again ? 'Claude sends the merge again as the refusal says.' : 'Claude leaves it for the morning report.' })
+        return { deny: held.deny }
+      }
+      // Let through now, so a refusal of this same call kept earlier tonight is no longer one the
+      // morning asks about.
+      try {
+        if ((await heldList($)).some(h => h.call === raw && !h.banned)) await changeHeld($, list => list.filter(h => h.call !== raw || h.banned))
+      } catch (err) {
+        $.ui.log(`scope-modes: a merge let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
+      }
+    }
     return go(verdict?.cleanups ?? [], verdict?.notes ?? [])
     // #3655: a hook cut for time, or one that throws outside the try above, is refused here. A
     // TaskStop is the one call this catch does not refuse (`mine`): by the same decision (#1495,

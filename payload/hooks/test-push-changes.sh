@@ -3,6 +3,9 @@
 # each model judged push gate did (claude-config#1075, #1076). The gates' own suites drive it end to
 # end through the real hooks; this one pins each function's contract, the failure paths of the judge
 # call above all, since both gates run on every push in every project and fail open on each.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

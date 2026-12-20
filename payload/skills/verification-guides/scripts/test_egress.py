@@ -1,7 +1,7 @@
 """Unit tests for egress.py, the egress monitor (claude-config#1571), on any platform.
 
 The end to end cases (a real sandbox, a real report stream, a real merge check) are EgressTests in
-test_run_session.py and run only on a Mac. These drive the monitor's reader and judgment with a
+test_run_session_egress.py and run only on a Mac. These drive the monitor's reader and judgment with a
 report stream written here, so the rules hold wherever the suite runs.
 """
 
@@ -9,6 +9,8 @@ import datetime
 import io
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -36,11 +38,18 @@ LEDGERS = tempfile.TemporaryDirectory()
 os.environ["VERIFICATION_EGRESS_LEDGER"] = LEDGERS.name
 
 
-def report(pid, port, tag, process="node", dupes=None):
+def stamped(at):
+    """A moment as `log stream` stamps a line, or no stamp at all for None."""
+    if at is None:
+        return {}
+    return {"timestamp": datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f+0000")}
+
+
+def report(pid, port, tag, process="node", dupes=None, at=None):
     msg = "Sandbox: %s(%d) allow network-outbound remote:*:%d\n%s" % (process, pid, port, tag)
     if dupes:
         msg = "%d duplicate reports for %s" % (dupes, msg)
-    return json.dumps({"eventMessage": msg}).encode() + b"\n"
+    return json.dumps(dict({"eventMessage": msg}, **stamped(at))).encode() + b"\n"
 
 
 def refusal(pid, tag, process="chrome-headless-shell", port=443, dupes=None):
@@ -281,6 +290,11 @@ def reporting_mac(m):
     return m
 
 
+def held(address, pid=900, process="keeper", port=443, protocol="tcp"):
+    """One open internet socket as the listing taken at setup's end gives it (egress.open_sockets)."""
+    return {"pid": pid, "process": process, "protocol": protocol, "address": address, "port": port}
+
+
 def lsof_answers(by_pid):
     """A subprocess.run for lsof: each pid's open sockets as `lsof -F n` prints them, written here by
     hand, or exit 1 saying nothing for a pid that holds none (its connection had closed)."""
@@ -304,7 +318,7 @@ class ConnectionsToThisMachine(unittest.TestCase):
     while the process held another one, to this machine, on the same port. So it stays unnamed and
     not clean, and the record says what lsof saw. A connection that had closed before lsof could
     read it keeps its own words. The same rule against a real sandbox is EgressTests in
-    test_run_session.py."""
+    test_run_session_egress.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -320,7 +334,7 @@ class ConnectionsToThisMachine(unittest.TestCase):
             self.m._read()
 
     def reports(self):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [e for e in map(json.loads, f) if e.get("event") == "report"]
 
     def test_only_a_connection_to_this_machine_seen_is_kept_apart_and_is_not_clean(self):
@@ -455,11 +469,423 @@ class ConnectionsToThisMachine(unittest.TestCase):
         self.assertIn("lsof could not read it", out["why"])
 
 
+REGISTRY = "203.0.113.9"  # the one host setup may reach in these tests, and the app may not
+API = "203.0.113.50"  # the one host the app may reach, and setup may not
+
+
+class OpenSockets(unittest.TestCase):
+    """The listing of open internet sockets taken at setup's end (claude-config#5343): every TCP
+    socket with a remote end in any state but LISTEN, and every UDP socket with one, of every
+    process `lsof` can read, and a listing that cannot be trusted is no listing."""
+
+    LISTING = "\n".join([
+        "p100", "cnode", "f3", "PTCP", "n10.0.0.5:50001->203.0.113.9:443", "TST=ESTABLISHED", "TQR=0", "TQS=0",
+        "f4", "PTCP", "n*:8080", "TST=LISTEN",
+        "f5", "PTCP", "n10.0.0.5:50002->203.0.113.9:9", "TST=SYN_SENT",
+        "f6", "PUDP", "n10.0.0.5:50003->203.0.113.10:53",
+        "f7", "PUDP", "n*:5353",
+        "f8", "PTCP", "n10.0.0.5:50004->198.51.100.7:443", "TST=CLOSED",
+        "p200", "ccurl", "f3", "PTCP", "n[2001:db8::5]:50005->[2001:db8::9]:443", "TST=ESTABLISHED",
+        "f4", "PTCP", "n[fe80::1%en0]:50006->[fe80::2%en0]:443", "TST=CLOSE_WAIT",
+        "f5", "PTCP", "n[::ffff:10.0.0.5]:50007->[::ffff:203.0.113.9]:8443", "TST=ESTABLISHED",
+        "f6", "PICMP", "n*:*"]) + "\n"
+
+    def ran(self, returncode=0, stdout="", stderr=""):
+        return lambda *a, **kw: subprocess.CompletedProcess(a, returncode, stdout, stderr)
+
+    def test_every_socket_with_a_remote_end_is_listed_and_a_listening_or_unconnected_one_is_not(self):
+        got = egress.open_sockets(run=self.ran(stdout=self.LISTING))
+        self.assertEqual([(g["pid"], g["process"], g["protocol"], g["address"], g["port"]) for g in got], [
+            (100, "node", "tcp", "203.0.113.9", 443), (100, "node", "tcp", "203.0.113.9", 9),
+            (100, "node", "udp", "203.0.113.10", 53), (100, "node", "tcp", "198.51.100.7", 443),
+            (200, "curl", "tcp", "2001:db8::9", 443), (200, "curl", "tcp", "fe80::2", 443),
+            (200, "curl", "tcp", "203.0.113.9", 8443)])
+
+    def test_lsof_is_asked_for_every_process_it_can_read_with_numbers_for_hosts_and_ports(self):
+        asked = []
+
+        def run(argv, **kw):
+            asked.append((argv, kw.get("timeout")))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        egress.open_sockets(run=run)
+        self.assertEqual(asked, [([egress.LSOF, "-n", "-P", "-i", "-F", "pcPnT"], egress.OPEN_SOCKETS_MAX_S)])
+
+    def test_no_internet_socket_at_all_is_an_answer(self):
+        self.assertEqual(egress.open_sockets(run=self.ran(returncode=1)), [])
+
+    def test_a_listing_that_could_not_be_trusted_is_no_listing(self):
+        def timed_out(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+        def missing(argv, **kw):
+            raise OSError("no such file")
+        for run, why in ((timed_out, "timed out"), (missing, "no such file"),
+                         (self.ran(returncode=2, stderr="lsof: bad option"), "lsof exited 2"),
+                         (self.ran(returncode=1, stderr="lsof: no pwd entry"), "lsof exited 1"),
+                         (self.ran(stdout="p100\ncnode\nf3\nPTCP\nn10.0.0.5:1->somewhere:443\nTST=ESTABLISHED\n"),
+                          "somewhere"),
+                         (self.ran(stdout="p100\ncnode\nf3\nPTCP\nn10.0.0.5:1->203.0.113.9:https\n"), "https"),
+                         (self.ran(stdout="f3\nPTCP\nn10.0.0.5:1->203.0.113.9:443\n"), "before any process")):
+            with self.subTest(why=why):
+                with self.assertRaises(egress.Unavailable) as raised:
+                    egress.open_sockets(run=run)
+                self.assertIn(why, str(raised.exception))
+
+
+class SetupStep(unittest.TestCase):
+    """The project's setup command (claude-config#5343): it runs to its end before serve, under a
+    profile tagged apart, and what it reaches is judged against egress.setup_allow, never against
+    the app's egress.allow. The app is judged against egress.allow alone, as it was. The same rules
+    against a real sandbox are SetupTests in test_run_session_egress.py."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.now = [1000.0]
+        self.m = self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+
+    def monitor(self, **kw):
+        m = reporting_mac(egress.Monitor(tempfile.mkdtemp(dir=self.tmp.name), RID, list(v.EGRESS_LOCAL_HOSTS) + [API],
+                                         30, **kw))
+        m.clock = lambda: self.now[0]
+        return m
+
+    def read(self, lines, names, m=None):
+        m = m or self.m
+        m.proc = FakeStream(lines)
+        with mock.patch.object(m, "_name", side_effect=lambda pid, port: (names.get(pid, []), None, [])):
+            m._read()
+
+    def set_up(self, lines=(), names=None, failure=None, m=None, still_open=()):
+        """Setup runs from 1000 to 1010, and the stream's lines are read once it has ended.
+
+        `still_open` stands in for the listing of open internet sockets taken at setup's end
+        (egress.open_sockets): none, unless given, or an exception for a listing that failed."""
+        m = m or self.m
+        m.open_sockets = self.listing(still_open)
+        m.setup_started(300)
+        self.now[0] = 1010.0
+        m.setup_ended(failure)
+        self.read(list(lines), names or {}, m)
+        return m
+
+    def listing(self, still_open):
+        def take():
+            if isinstance(still_open, Exception):
+                raise still_open
+            return list(still_open)
+        return take
+
+    def both(self):
+        """A monitor of a project whose setup may reach the registry and the app's own host."""
+        return self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY, API])
+
+    def placed(self, out):
+        return [(d["address"], d["allowed"], d["by"], d["when"]) for d in out["destinations"]]
+
+    # What decides setup's excuse: no connection to a host on setup's list alone may be open, held
+    # by any process, when setup has ended and serve is about to start.
+
+    def test_a_host_on_setups_list_alone_that_a_process_still_holds_a_connection_to_is_not_excused(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]},
+                          still_open=[held(REGISTRY, pid=900, process="keeper")]).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "setup", "open")]), out)
+        holder = {"process": "keeper", "pid": 900, "port": 443, "protocol": "tcp"}
+        self.assertEqual(out["destinations"][0]["held_by"], [holder])
+        self.assertEqual(out["setup"]["open_connections"],
+                         {"state": "taken", "why": None, "sockets": 1, "held": [dict(holder, address=REGISTRY)]})
+        self.assertIn("still open when setup had ended", out["why"])
+        self.assertIn("%s port 443 (node, 1 report), held by keeper (pid 900)" % REGISTRY, out["why"])
+        self.assertNotIn("setup reached hosts outside egress.setup_allow", out["why"])
+
+    def test_the_holder_is_whoever_holds_it_and_need_be_nothing_setup_started(self):
+        # The report is of setup's own process, 300, and the socket is another program's.
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]},
+                          still_open=[held(REGISTRY, pid=77, process="some-other-program", port=8443, protocol="udp")]
+                          ).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "setup", "open")]), out)
+        self.assertIn("held by some-other-program (pid 77)", out["why"])
+
+    def test_one_host_still_held_takes_setups_excuse_from_that_host_and_leaves_it_for_another(self):
+        other = "203.0.113.10"
+        m = self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY, other])
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0), report(301, 443, m.setup_tag, at=1006.0)],
+                          {300: [REGISTRY], 301: [other]}, m=m, still_open=[held(REGISTRY)]).judge()
+        self.assertEqual((out["verdict"], self.placed(out)),
+                         ("not-clean", [(other, True, "setup", "during"), (REGISTRY, False, "setup", "open")]), out)
+
+    def test_a_connection_still_open_to_a_host_on_both_lists_withdraws_nothing(self):
+        m = self.both()
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [API]}, m=m,
+                          still_open=[held(API)]).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(API, True, "setup", "during")]), out)
+        self.assertEqual((out["setup"]["open_connections"]["sockets"], out["setup"]["open_connections"]["held"]), (1, []))
+
+    def test_a_connection_still_open_to_a_host_that_is_not_setups_withdraws_nothing(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]},
+                          still_open=[held(API), held("198.51.100.7"), held("example.invalid")]).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "setup", "during")]), out)
+
+    def test_a_listing_that_failed_excuses_nothing_of_setup_and_says_why(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]},
+                          still_open=egress.Unavailable("lsof did not answer within 10s")).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "setup", "unchecked")]), out)
+        self.assertIn("lsof did not answer within 10s", out["why"])
+        self.assertIn("setup reached hosts that are not on both egress.setup_allow and egress.allow", out["why"])
+        self.assertEqual(out["setup"]["open_connections"],
+                         {"state": "failed", "why": "lsof did not answer within 10s", "sockets": None, "held": []})
+
+    def test_a_listing_that_failed_in_a_way_nobody_named_excuses_nothing_either(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]},
+                          still_open=RuntimeError("boom")).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "setup", "unchecked")]), out)
+        self.assertIn("RuntimeError: boom", out["why"])
+
+    def test_with_no_listing_a_host_the_app_may_reach_and_setup_may_not_is_still_not_clean(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [API]},
+                          still_open=egress.Unavailable("lsof could not be run")).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(API, False, "setup", "unchecked")]), out)
+
+    def test_with_no_listing_a_host_on_both_lists_is_excused_and_the_record_says_there_was_none(self):
+        m = self.both()
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [API]}, m=m,
+                          still_open=egress.Unavailable("lsof could not be run")).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(API, True, "setup", "unchecked")]), out)
+        self.assertIn("lsof could not be run", out["why"])
+
+    def test_the_listing_is_taken_once_after_the_moment_of_setups_end_and_before_serve_can_start(self):
+        m, said = self.m, []
+        written = m._event
+        m._event = lambda obj: (said.append(obj["event"]), written(obj))[1]
+        m.open_sockets = lambda: said.append("listing taken") or []
+        m.setup_started(300)
+        self.now[0] = 1010.0
+        m.setup_ended()
+        self.assertEqual(said, ["setup-ended", "listing taken", "setup-open-connections"])
+
+    def test_a_listing_whose_line_could_not_be_written_to_the_log_excuses_nothing_of_setup(self):
+        # The listing itself was taken and held nothing, and only its own line fails to be written.
+        m = self.m
+        written = m._event
+
+        def event(obj):
+            if obj["event"] == "setup-open-connections":
+                raise OSError("disk full")
+            return written(obj)
+        m._event = event
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "setup", "unchecked")]), out)
+        self.assertEqual(out["setup"]["open_connections"]["state"], "failed", out)
+        self.assertIn("could not be written to egress.jsonl: OSError: disk full", out["why"])
+        self.assertEqual((out["setup"]["state"], out["setup"]["why"]), ("ended", None), out)
+
+    def test_the_log_says_what_the_listing_held_and_names_no_address_that_is_not_setups_alone(self):
+        m = self.set_up(still_open=[held(REGISTRY, pid=900), held("198.51.100.7", pid=901), held(API, pid=902)])
+        with open(egress.shown(m.rdir, "egress.jsonl")) as f:
+            text = f.read()
+        (taken,) = [e for e in map(json.loads, text.splitlines()) if e.get("event") == "setup-open-connections"]
+        self.assertEqual((taken["state"], taken["sockets"], taken["why"]), ("taken", 3, None))
+        self.assertEqual(taken["held"], [{"process": "keeper", "pid": 900, "port": 443, "protocol": "tcp",
+                                          "address": REGISTRY}])
+        self.assertNotIn("198.51.100.7", text)
+
+    def test_what_setup_reached_on_its_own_list_is_clean_and_the_record_says_it_was_setup(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertEqual(out["setup"]["open_connections"], {"state": "taken", "why": None, "sockets": 0, "held": []})
+        self.assertEqual([(d["address"], d["port"], d["allowed"], d["by"], d["when"]) for d in out["destinations"]],
+                         [(REGISTRY, 443, True, "setup", "during")])
+        self.assertIn("%s port 443 (%s, by setup)" % (REGISTRY, REGISTRY), out["why"])
+        self.assertEqual((out["setup"]["state"], out["setup"]["why"]), ("ended", None))
+        self.assertEqual(out["setup"]["allowed_hosts"], list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+        self.assertEqual(out["allowed_hosts"], list(v.EGRESS_LOCAL_HOSTS) + [API])
+
+    def test_the_moment_setup_ended_is_in_the_monitors_own_log(self):
+        m = self.set_up()
+        with open(egress.shown(m.rdir, "egress.jsonl")) as f:
+            ended = [e for e in map(json.loads, f) if e.get("event") == "setup-ended"]
+        self.assertEqual([(e["pid"], e["t"], e["failure"]) for e in ended], [(300, 1010.0, None)])
+
+    def beating(self, reported):
+        """A monitor whose beat program runs: each test connection asked for is recorded, and is
+        reported at once where `reported`."""
+        m = self.m
+        m.beat_proc = object()
+
+        def beat_now():
+            m.beats.append({"beat": len(m.beats) + 1, "port": 20000, "at": "", "t": 0.0, "seen": reported})
+        return m, mock.patch.object(m, "beat_now", side_effect=beat_now)
+
+    def test_setups_end_is_taken_once_a_test_connection_made_after_setup_was_reported(self):
+        m, beat = self.beating(reported=True)
+        m.setup_started(300)
+        with beat as asked:
+            m.setup_ended()
+        self.assertEqual(asked.call_count, 1)
+        with open(egress.shown(m.rdir, "egress.jsonl")) as f:
+            ended = [e for e in map(json.loads, f) if e.get("event") == "setup-ended"]
+        self.assertEqual([e["settled"] for e in ended], ["a test connection made after setup was reported"])
+
+    def test_setups_end_waits_no_longer_than_its_limit_for_a_report_that_never_comes(self):
+        m, beat = self.beating(reported=False)
+        m.setup_started(300)
+        with beat, mock.patch.object(egress, "SETUP_SETTLE_S", 0.05):
+            m.setup_ended()
+        with open(egress.shown(m.rdir, "egress.jsonl")) as f:
+            ended = [e for e in map(json.loads, f) if e.get("event") == "setup-ended"]
+        self.assertEqual([e["settled"] for e in ended],
+                         ["a test connection made after setup was not reported within 0.05s"])
+        self.assertEqual(m.setup["failure"], None)
+
+    def test_a_setup_whose_end_could_not_be_written_to_the_log_is_not_read_as_one_that_ended_well(self):
+        self.m.setup_started(300)
+        with mock.patch.object(self.m, "_event", side_effect=OSError("disk full")):
+            self.m.setup_ended()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
+        self.assertIn("disk full", out["why"])
+
+    def test_a_setup_whose_end_alone_could_not_be_written_never_reads_clean_beside_a_whole_listing(self):
+        # Setup reached only its own host and the listing was taken, held nothing and was written:
+        # the line for setup's end is all that is missing.
+        m = self.m
+        written = m._event
+
+        def event(obj):
+            if obj["event"] == "setup-ended":
+                raise OSError("disk full")
+            return written(obj)
+        m._event = event
+        out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "failed"), out)
+        self.assertEqual(out["setup"]["open_connections"]["state"], "taken", out)
+        self.assertIn("its end could not be written to egress.jsonl: OSError: disk full", out["why"])
+
+    def test_the_app_reaching_the_host_setup_may_reach_is_not_clean_beside_a_setup_that_reached_it(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0), report(400, 443, self.m.tag, at=1020.0)],
+                          {300: [REGISTRY], 400: [REGISTRY]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("serve or the drive helper reached hosts outside egress.allow: %s port 443" % REGISTRY, out["why"])
+        self.assertNotIn("setup reached hosts outside", out["why"])
+        self.assertEqual(sorted((d["address"], d["allowed"], d.get("by")) for d in out["destinations"]),
+                         [(REGISTRY, False, None), (REGISTRY, True, "setup")])
+
+    def test_the_app_is_judged_as_it_was_whether_or_not_the_project_sets_up(self):
+        # One stream of the app's own reports, read by a monitor with a setup that ended and by one
+        # of a project with none: the same verdict, the same destinations and the same words.
+        lines = [report(400, 443, self.m.tag, at=1020.0), report(401, 443, self.m.tag, at=1021.0)]
+        names = {400: [REGISTRY], 401: [API]}
+        with_setup = self.set_up(lines, names).judge()
+        plain = self.monitor()
+        self.read(lines, names, plain)
+        without = plain.judge()
+        self.assertNotIn("setup", without)
+        for key in ("verdict", "why", "destinations", "unnamed", "refused", "allowed_hosts"):
+            self.assertEqual(with_setup[key], without[key], key)
+        self.assertEqual(without["verdict"], "not-clean", without)
+
+    def test_setup_reaching_a_host_outside_its_list_is_not_clean_and_the_record_says_it_was_setup(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: ["192.0.2.77"]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("setup reached hosts outside egress.setup_allow: 192.0.2.77 port 443", out["why"])
+        self.assertNotIn("serve or the drive helper reached", out["why"])
+        self.assertEqual([(d["address"], d["allowed"], d["by"], d["when"]) for d in out["destinations"]],
+                         [("192.0.2.77", False, "setup", "during")])
+
+    def test_the_apps_list_excuses_nothing_setup_reached(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: [API]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("setup reached hosts outside egress.setup_allow: %s port 443" % API, out["why"])
+
+    def test_a_process_setup_left_running_is_judged_as_the_app_is_once_setup_has_ended(self):
+        # The registry is on setup's list alone, so a connection to it after setup ended is the
+        # app's to answer for, whatever profile the process that made it runs under.
+        out = self.set_up([report(301, 443, self.m.setup_tag, at=1010.5)], {301: [REGISTRY]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("after setup had ended", out["why"])
+        self.assertEqual([(d["allowed"], d["by"], d["when"]) for d in out["destinations"]], [(False, "setup", "after")])
+        allowed = self.set_up([report(301, 443, self.m.setup_tag, at=1010.5)], {301: [API]}, m=self.monitor(
+            setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])).judge()
+        self.assertEqual(allowed["verdict"], "clean", allowed)
+        self.assertEqual([(d["allowed"], d["when"]) for d in allowed["destinations"]], [(True, "after")])
+
+    def test_a_connection_made_as_setup_ended_is_still_setups(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1010.0)], {300: [REGISTRY]}).judge()
+        self.assertEqual((out["verdict"], [d["when"] for d in out["destinations"]]), ("clean", ["during"]), out)
+
+    def test_a_report_under_setups_profile_with_no_time_to_read_is_never_clean(self):
+        # It cannot be told from a connection made after setup ended, so setup's list excuses
+        # nothing of it, and a host the app may reach does not make the run clean either.
+        out = self.set_up([report(300, 443, self.m.setup_tag)], {300: [REGISTRY]}).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(d["allowed"], d["when"]) for d in out["destinations"]], [(False, "unknown")])
+        other = self.set_up([report(300, 443, self.m.setup_tag)], {300: [API]}, m=self.monitor(
+            setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])).judge()
+        self.assertEqual(other["verdict"], "unmeasured", other)
+        self.assertIn("carried no time", other["why"])
+        self.assertIsNone(other["measured_to"])
+
+    def test_a_setup_that_failed_reads_unmeasured_and_says_why(self):
+        out = self.set_up(failure="it exited with 1").judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("it exited with 1", out["why"])
+        self.assertEqual((out["setup"]["state"], out["setup"]["why"]), ("failed", "it exited with 1"))
+        self.assertIsNone(out["measured_to"])
+
+    def test_what_a_failed_setup_reached_outside_its_list_is_still_not_clean(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)], {300: ["192.0.2.77"]},
+                          failure="it did not finish within 600s").judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("192.0.2.77", out["why"])
+        self.assertIn("there may have been more: setup (commands.setup) did not run to its end", out["why"])
+
+    def test_a_setup_that_never_ended_reads_unmeasured(self):
+        self.m.setup_started(300)
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual(out["setup"]["state"], "running")
+        self.assertIn("never told that it had ended", out["why"])
+
+    def test_a_project_that_sets_up_whose_setup_was_never_run_reads_unmeasured(self):
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["setup"]["state"]), ("unmeasured", "not-run"), out)
+        self.assertIn("was never run", out["why"])
+
+    def test_a_setup_connection_whose_address_was_never_read_is_never_clean(self):
+        out = self.set_up([report(300, 443, self.m.setup_tag, at=1005.0)]).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(u["process"], u["port"], u["by"], u["when"]) for u in out["unnamed"]],
+                         [("node", 443, "setup", "during")])
+        self.assertIn("node port 443 (1 report, under setup's profile): closed before it could be read", out["why"])
+
+    def test_a_refusal_under_setups_tag_is_never_clean(self):
+        # Setup's profile refuses nothing, so a refusal under its tag is the sandbox doing what
+        # nobody chose.
+        out = self.set_up([refusal(300, self.m.setup_tag, process="node", port=443)]).judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(r["process"], r["mismatch"]) for r in out["refused"]], [("node", True)])
+
+    def test_a_report_under_setups_tag_in_a_project_with_no_setup_is_never_clean(self):
+        plain = self.monitor()
+        self.read([report(300, 443, plain.setup_tag, at=1005.0)], {300: [API]}, plain)
+        out = plain.judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("no setup", out["why"])
+
+    def test_setups_profile_is_serves_under_a_tag_of_its_own(self):
+        self.assertEqual(self.m.setup_tag, self.m.tag + "-setup")
+        serve, setup = egress.profile_text(self.m.tag, "/l"), egress.profile_text(self.m.setup_tag, "/l")
+        self.assertEqual(setup, serve.replace('"%s"' % self.m.tag, '"%s"' % self.m.setup_tag))
+        self.assertNotEqual(setup, serve)
+        for tag in (self.m.attach_tag, self.m.canary_tag, self.m.drive_tag, self.m.beat_tag, self.m.refused_tag):
+            self.assertFalse(self.m.setup_tag.startswith(tag), tag)
+
+
 class Refusals(unittest.TestCase):
     """The one connection the sandbox refuses (claude-config#3319): a UDP connect to port 443 off this
     machine by the helper browser a drive call starts. A refusal is written into the record, counted
     apart from a connection that left, and never hides one. The same rules against a real sandbox,
-    and a real browser, are EgressTests in test_run_session.py."""
+    and a real browser, are EgressTests in test_run_session_egress.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -478,7 +904,7 @@ class Refusals(unittest.TestCase):
             self.m._read()
 
     def events(self, kind):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [e for e in map(json.loads, f) if e.get("event") == kind]
 
     def test_a_refused_probe_is_recorded_and_counted_and_the_run_is_clean(self):
@@ -582,7 +1008,7 @@ class Refusals(unittest.TestCase):
                                  "a refusal is never counted as a connection that left")
                 self.assertIn("reporting rule", out["why"])
                 self.assertIn("%s port %d (1 report)" % (process, port), out["why"])
-                with open(m.events_path) as f:
+                with open(egress.shown(m.rdir, "egress.jsonl")) as f:
                     written = [json.loads(line) for line in f]
                 self.assertEqual([(e["event"], e["pid"], e.get("mismatch")) for e in written], [("refused", 741, True)])
 
@@ -610,7 +1036,7 @@ class Refusals(unittest.TestCase):
                 with mock.patch.object(m, "_name", return_value=(["192.0.2.1"], None, [])):
                     m._read()
                 out = m.judge()
-                with open(m.events_path) as f:
+                with open(egress.shown(m.rdir, "egress.jsonl")) as f:
                     written = [json.loads(line) for line in f]
                 self.assertEqual([(e["event"], e.get("mismatch")) for e in written], [(event, mismatch)])
                 self.assertEqual(out["verdict"], verdict, out)
@@ -632,7 +1058,7 @@ class Refusals(unittest.TestCase):
 
     def test_only_drive_calls_get_the_rule_and_it_names_only_the_helper_browser(self):
         serve, drive = egress.profile_text("T"), egress.drive_profile_text("T")
-        self.assertNotIn("deny", serve)
+        self.assertNotIn("deny network", serve)
         self.assertTrue(drive.startswith(serve), drive)
         self.assertEqual(drive[len(serve):].splitlines(), [
             '(deny network-outbound (require-all (process-path-regex "/chrome-headless-shell$")'
@@ -669,17 +1095,164 @@ class Refusals(unittest.TestCase):
         refusal_part = [part for part in egress.CANARY_PARTS if part[0] == "refusal"]
         self.assertEqual([part[1] for part in refusal_part], [egress.canary_profile_text])
 
+    # The ledger's folder is closed to everything a run's profiles hold (claude-config#5267): a line
+    # there excuses a connection, so nothing serve or a drive call starts may write one.
+
+    def ledger_rule(self, folder):
+        return '(deny file-write* (subpath "%s"))' % folder
+
+    def test_every_profile_refuses_writes_under_the_ledgers_folder_named_by_its_real_path(self):
+        # A sandbox matches a path as resolved, so the rule names where the folder really is.
+        real = os.path.join(os.path.realpath(self.tmp.name), "ledger")
+        os.mkdir(real)
+        os.symlink(real, os.path.join(self.tmp.name, "by-a-link"))
+        kept = os.path.join(os.path.realpath(self.tmp.name), "home", "kept")
+        with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "by-a-link"),
+                             VERIFICATION_HOME=os.path.join(self.tmp.name, "home")):
+            for text in (egress.profile_text, egress.drive_profile_text, egress.canary_profile_text):
+                lines = text("T").splitlines()
+                self.assertEqual(lines[:3], ["(version 1)", "(allow default)", self.ledger_rule(real)], text.__name__)
+                # The ledger's folder, and where runs keep what is their own, closed to reads too (claude-config#5352).
+                self.assertEqual([line for line in lines if "subpath" in line],
+                                 [self.ledger_rule(real), self.ledger_rule(kept), '(deny file-read* (subpath "%s"))' % kept])
+                closed = [line for line in lines if line.startswith("(deny file-")]
+                self.assertEqual(len(closed), len(set(closed)), "a name on the way to both folders was refused twice")
+                # Before every rule about connections, whose order decides what a profile reports.
+                about = ["network" in line for line in lines[2:]]
+                self.assertEqual(about, sorted(about), text.__name__)
+                self.assertTrue(all(line.startswith("(deny file-") for line, network in zip(lines[2:], about) if not network))
+
+    def kept_in_place(self, text):
+        """The names a profile lets nothing rename, remove or replace."""
+        return re.findall(r'^\(deny file-write\* \(literal "(.*)"\)\)$', text, re.M)
+
+    def test_no_folder_above_the_ledgers_can_be_renamed_away_or_replaced(self):
+        # With the folder alone refused, a program can rename the folder above it, put a symlink
+        # there and write a run's file through it. So every name on the way is refused as a name:
+        # it cannot be renamed, removed or replaced, and what is under it still can.
+        top = os.path.realpath(self.tmp.name)
+        folder = os.path.join(top, "home", "kept", "ledger")
+        os.makedirs(folder)
+        # Where runs keep what is their own is on the same way here, so it adds no name of its own.
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=os.path.join(top, "home")):
+            kept = self.kept_in_place(egress.profile_text("T", folder))
+        above = [os.path.join(top, "home", "kept"), os.path.join(top, "home"), top]
+        while above[-1] != os.path.dirname(above[-1]):
+            above.append(os.path.dirname(above[-1]))
+        # The folder of receipt folders is kept in place too, as a name beside those (receipts_rule).
+        self.assertEqual(sorted(kept), sorted(above[:-1] + [os.path.join(top, "home", "receipts")]),
+                         "every folder above it, and never the root")
+        self.assertNotIn(folder, kept, "the folder itself is refused with everything under it")
+
+    def test_a_symlink_on_the_way_to_the_ledgers_folder_is_kept_in_place_with_the_way_to_what_it_names(self):
+        # The monitor reaches the folder by the name it was given, so a symlink on that way is a
+        # name whose swap would move the ledger, and so is every folder its target is reached by.
+        top = os.path.realpath(self.tmp.name)
+        os.makedirs(os.path.join(top, "disk", "deep", "ledger"))
+        os.symlink("deep", os.path.join(top, "disk", "near"))  # a relative one
+        os.symlink(os.path.join(top, "disk", "near"), os.path.join(top, "first"))  # to one more symlink
+        text = egress.profile_text("T", os.path.join(top, "first", "ledger"))
+        self.assertIn(self.ledger_rule(os.path.join(top, "disk", "deep", "ledger")) + "\n", text)
+        kept = self.kept_in_place(text)
+        for name in ("first", "disk", "disk/near", "disk/deep"):
+            self.assertIn(os.path.join(top, name), kept)
+        self.assertEqual(len(kept), len(set(kept)), "each name once")
+
+    def test_symlinks_that_name_each_other_are_a_reason_and_never_a_profile_with_no_rule(self):
+        top = os.path.realpath(self.tmp.name)
+        os.symlink(os.path.join(top, "b"), os.path.join(top, "a"))
+        os.symlink(os.path.join(top, "a"), os.path.join(top, "b"))
+        with self.assertRaises(OSError):
+            egress.profile_text("T", os.path.join(top, "a", "ledger"))
+
+    def test_the_rule_names_the_folder_every_run_on_this_mac_writes_where_no_other_is_set(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("VERIFICATION_EGRESS_LEDGER", None)
+            self.assertIn(self.ledger_rule(os.path.realpath(egress.LEDGER_DIR)) + "\n", egress.profile_text("T"))
+            self.assertEqual(os.path.dirname(egress.ledger_path(RID)), egress.LEDGER_DIR)
+
+    def test_a_folder_named_with_a_quote_or_a_backslash_cannot_end_a_rule_early(self):
+        top = os.path.realpath(self.tmp.name)
+        text = egress.profile_text("T", os.path.join(top, 'ab"ove\\y', 'led"ger\\x'))
+        self.assertIn('(deny file-write* (subpath "%s/ab\\"ove\\\\y/led\\"ger\\\\x"))\n' % top, text)
+        self.assertIn('(deny file-write* (literal "%s/ab\\"ove\\\\y"))\n' % top, text)
+
+    def test_every_profile_the_monitor_writes_names_its_own_ledgers_folder_which_is_there_by_then(self):
+        # The folder is made before the first profile names it, so the path the rule names is the
+        # real one, and it is the monitor's own whatever the environment says by then. Profiles are
+        # written through os.open (write_kept), so that is the call watched, and the watch must see
+        # every profile written or it is watching nothing.
+        folder = os.path.join(self.tmp.name, "its-ledger")
+        with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=folder):
+            m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        rule = self.ledger_rule(os.path.realpath(folder)) + "\n"
+        written, written_before, named_before = [], [], []
+        real_open, real_rule = os.open, egress.ledger_rule
+
+        def watched(path, flags, *a, **kw):
+            if str(path).endswith(".sb") and flags & (os.O_WRONLY | os.O_RDWR):
+                written.append(os.path.basename(path))
+                if not os.path.isdir(folder):
+                    written_before.append(os.path.basename(path))
+            return real_open(path, flags, *a, **kw)
+
+        def named(ledger=None):
+            if not os.path.isdir(ledger or egress.ledger_folder()):
+                named_before.append(ledger)
+            return real_rule(ledger)
+
+        def run(cmd, **kw):
+            if cmd[-2:] == ["-c", egress.ATTACH_SAYING_PID]:
+                return egress.subprocess.CompletedProcess(cmd, 0, "640\n", "")
+            return canary_runs()(cmd, **kw)
+
+        stream = FakeStream([])
+        stream.poll = lambda: None  # still running, as the stream of a monitor that starts is
+        with mock.patch.object(egress.sys, "platform", "darwin"), mock.patch.object(egress.os, "access", return_value=True), \
+                mock.patch.object(egress, "resolve", return_value=({}, [])), \
+                mock.patch.object(egress.os, "open", side_effect=watched), \
+                mock.patch.object(egress, "ledger_rule", side_effect=named), \
+                mock.patch.object(egress.subprocess, "Popen", return_value=stream), \
+                mock.patch.object(m, "_attached", side_effect=lambda: bool(m._fire_attach())), \
+                mock.patch.object(m.kernel, "start"), mock.patch.object(m, "_start_beats"), \
+                mock.patch.object(m, "_canary_seen", side_effect=lambda: bool(m._fire_canary())), \
+                mock.patch.object(m, "_start_heartbeat"), mock.patch.object(egress.subprocess, "run", side_effect=run):
+            why = m.start()
+        self.assertEqual(written_before, [], "written before the ledger's folder was made")
+        self.assertEqual(named_before, [], "a profile named the ledger's folder before it was made")
+        self.assertEqual(sorted(set(written)), ["egress-attach.sb", "egress-canary.sb", "egress-drive.sb", "egress.sb"],
+                         "the watch did not see every profile written, so it is not watching the call that writes them")
+        self.assertIsNone(why)
+        for name in ("egress.sb", "egress-drive.sb", "egress-attach.sb", "egress-canary.sb"):
+            with open(os.path.join(folder, RID + ".run", name)) as f:
+                self.assertIn(rule, f.read(), name)
+
+    def test_the_beat_programs_profile_refuses_writes_to_the_ledgers_folder_too(self):
+        rule = self.ledger_rule(os.path.realpath(os.path.dirname(self.m.ledger))) + "\n"
+
+        def made():
+            with open(self.m.beat_program, "w") as f:
+                f.write("stand in\n")
+        with mock.patch.object(self.m, "_make_beat_program", side_effect=made), \
+                mock.patch.object(self.m, "_beat_argv", return_value=["/bin/sh", "-c", 'read -r n; echo "$n 0"; read -r n']):
+            self.m._start_beats()
+        self.addCleanup(self.m._stop_beats)
+        with open(self.m.beat_profile) as f:
+            self.assertIn(rule, f.read())
+
     def test_the_monitor_writes_both_profiles_or_does_not_start(self):
-        real_open = open
+        real_open = os.open
 
         def no_drive_profile(path, *a, **kw):
             if str(path).endswith("egress-drive.sb"):
                 raise OSError(28, "No space left on device")
             return real_open(path, *a, **kw)
 
+        # Popen stands in too: were the profile written after all, nothing real would be started.
         with mock.patch.object(egress.sys, "platform", "darwin"), \
                 mock.patch.object(egress.os, "access", return_value=True), \
-                mock.patch("builtins.open", side_effect=no_drive_profile):
+                mock.patch.object(egress.subprocess, "Popen", side_effect=OSError("no process is started here")), \
+                mock.patch.object(egress.os, "open", side_effect=no_drive_profile):
             why = self.m.start()
         self.assertIn("No space left on device", why or "")
         out = self.m.finish()
@@ -894,7 +1467,7 @@ class WithheldReports(unittest.TestCase):
         recorded_when_run, stand_in = [], canary_runs()
 
         def run(cmd, **kw):
-            with open(self.m.events_path) as f:
+            with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
                 recorded_when_run.append([e["canary"] for e in map(json.loads, f) if e["event"] == "canary-fired"])
             return stand_in(cmd, **kw)
 
@@ -999,7 +1572,7 @@ SH_LOOP_REFUSED = 'while read -r n; do echo "$n 1"; done'
 class BeatProgram(unittest.TestCase):
     """How the test connections are made: by one long lived program the monitor tells a port at a
     time. A /bin/sh loop stands in for the ad hoc signed copy of bash, so these run anywhere; the
-    real copy, under the real sandbox, is EgressTests in test_run_session.py."""
+    real copy, under the real sandbox, is EgressTests in test_run_session_egress.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1024,7 +1597,7 @@ class BeatProgram(unittest.TestCase):
         self.m._beat()
         self.assertEqual([(b["beat"], b["port"], b["seen"]) for b in self.m.beats],
                          [(1, egress.BEAT_PORT + 1, False), (2, egress.BEAT_PORT + 2, False)])
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             events = [json.loads(line) for line in f]
         self.assertEqual([(e["event"], e["beat"]) for e in events], [("beat-fired", 1), ("beat-fired", 2)])
 
@@ -1047,7 +1620,7 @@ class BeatProgram(unittest.TestCase):
     # reported, so before the status was read every one of these runs read clean.
 
     def events(self):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [json.loads(line) for line in f]
 
     def stopped_and_judged(self):
@@ -1371,12 +1944,31 @@ class StopBudget(unittest.TestCase):
 
     def test_the_budget_covers_the_wait_on_the_kernels_connection_log(self):
         # After its reports have settled, finish waits as long for the last test connection's line
-        # in the kernel's log, and reads the kernel's settings again once the stream has ended
-        # (claude-config#5236).
-        kernel = egress.SETTLE_S + egress.SYSCTL_MAX_S
+        # in the kernel's log, and reads the kernel's settings and this Mac's IPv6 routes again once
+        # the stream has ended (claude-config#5236).
+        kernel = egress.SETTLE_S + egress.SYSCTL_MAX_S + egress.NETSTAT_MAX_S
         self.assertGreaterEqual(egress.KERNEL_FINISH_S, kernel)
         self.assertGreaterEqual(egress.finish_budget_s(30), 30 + 3 * egress.CANARY_RUN_MAX_S + 3 * egress.STREAM_STOP_S
                                 + egress.BEAT_FINISH_S + kernel)
+
+    def test_a_stopped_heartbeat_is_waited_for_through_its_test_connection_and_the_look_at_the_routes_after_it(self):
+        # One turn of the heartbeat is a test connection and then a reading of this Mac's IPv6
+        # routes, each with a limit of its own, and a stop can come at the start of one.
+        turn = egress.BEAT_RUN_MAX_S + egress.NETSTAT_MAX_S
+        waited = []
+
+        class Heartbeat:
+            def join(self, timeout=None):
+                waited.append(timeout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            m = egress.Monitor(tmp, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+            m.beat_thread = Heartbeat()
+            m._stop_heartbeat()
+        self.assertEqual(len(waited), 1)
+        self.assertGreater(waited[0], turn)
+        # And the finish, which then makes one more test connection, has room for both.
+        self.assertGreaterEqual(egress.BEAT_FINISH_S, turn + egress.BEAT_RUN_MAX_S + 2 * egress.SETTLE_S + egress.BEAT_STOP_S)
 
     def test_a_copy_of_areas_json_from_before_egress_s_still_has_a_budget(self):
         self.assertGreater(run_session.stop_wait_s({"stop_s": 10}), 2 * 10 + 30)
@@ -1417,7 +2009,7 @@ class StreamEnding(unittest.TestCase):
         return killpg
 
     def ended_events(self):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [json.loads(line) for line in f if '"stream-ended"' in line]
 
     def test_a_stream_it_stops_is_read_as_it_ends(self):
@@ -1498,7 +2090,7 @@ class TheMacsLedger(unittest.TestCase):
         env = mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "ledger"))
         env.start()
         self.addCleanup(env.stop)
-        self.rdir = os.path.join(self.tmp.name, "receipt")
+        self.rdir = os.path.join(self.tmp.name, "receipts", "receipt")
         os.makedirs(self.rdir)
         self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
         self.clock = Clock()
@@ -1507,9 +2099,11 @@ class TheMacsLedger(unittest.TestCase):
         fired(self.m, 1)
         self.m.beats[0]["seen"] = True  # this run's own heartbeat was reported in full
         self.ran = []
-        with open(egress.beat_program_path(self.rdir), "w") as f:  # stands in for the run's beat program
+        self.folder = egress.run_folder(RID)
+        os.makedirs(self.folder)
+        with open(egress.beat_program_path(self.folder), "w") as f:  # stands in for the run's beat program
             f.write("stand in\n")
-        os.chmod(egress.beat_program_path(self.rdir), 0o700)
+        os.chmod(egress.beat_program_path(self.folder), 0o700)
 
     def read(self, lines, names=None):
         self.m.proc = FakeStream(lines)
@@ -1525,7 +2119,7 @@ class TheMacsLedger(unittest.TestCase):
 
     def drive_beat(self, side, call="77-1", run=None):
         """One test connection beside a drive call, made as run_session's drive makes it, and its tag."""
-        egress.drive_beat(self.rdir, RID, self.m.ledger, "/stand/in/sandbox-exec", call, side, run=run or self.helper())
+        egress.drive_beat(RID, self.m.ledger, "/stand/in/sandbox-exec", call, side, run=run or self.helper())
         return "%s-drive-%s-%s" % (self.m.tag, call, side)
 
     def other_run(self, *lines, rid=OTHER):
@@ -1554,11 +2148,22 @@ class TheMacsLedger(unittest.TestCase):
         tag = self.drive_beat("before")
         (ran,) = self.ran
         self.assertEqual(ran["argv"][:2] + ran["argv"][3:],
-                         ["/stand/in/sandbox-exec", "-f", egress.beat_program_path(self.rdir), "-c", egress.ATTACH_SAYING_PID])
+                         ["/stand/in/sandbox-exec", "-f", egress.beat_program_path(self.folder), "-c", egress.ATTACH_SAYING_PID])
+        self.assertEqual(os.path.dirname(ran["argv"][2]), self.folder, "its profile is kept beside the program it runs")
         self.assertTrue(egress.ATTACH_SAYING_PID.endswith(egress.ATTACH), "it makes the same connection the attach canary does")
         self.assertEqual(ran["profile"], egress.profile_text(tag))
+        self.assertIn('(deny file-write* (subpath "%s"))\n' % os.path.realpath(os.path.dirname(self.m.ledger)), ran["profile"])
         self.assertIsNotNone(ran["ledger"]["drive-77-1-before"]["fired"], "it connected before it was recorded")
         self.assertFalse(os.path.exists(ran["argv"][2]), "the test connection's profile was left behind")
+
+    def test_a_drive_test_connections_profile_names_the_folder_of_the_ledger_it_was_handed(self):
+        # A drive call may run under another environment than the supervisor: the ledger it writes
+        # is the one the receipt names, and that folder is the one its profile refuses writes to.
+        with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "another-folder")):
+            self.drive_beat("before")
+        (ran,) = self.ran
+        self.assertIn('(deny file-write* (subpath "%s"))\n' % os.path.realpath(os.path.dirname(self.m.ledger)), ran["profile"])
+        self.assertNotIn("another-folder", ran["profile"])
 
     def ledger_lines(self):
         with open(self.m.ledger) as f:
@@ -1582,7 +2187,7 @@ class TheMacsLedger(unittest.TestCase):
                 raise OSError("no space left on device")
             return write(path, key, event, why, **kw)
         with mock.patch.object(egress, "ledger_write", side_effect=full):
-            why = egress.drive_beat(self.rdir, RID, self.m.ledger, "/stand/in/sandbox-exec", "77-1", "before",
+            why = egress.drive_beat(RID, self.m.ledger, "/stand/in/sandbox-exec", "77-1", "before",
                                     run=self.helper(out="701\n"))
         self.assertIsNone(why)
         self.assertIsNone(egress.ledger_read(self.m.ledger)["drive-77-1-before"]["end"])
@@ -1592,8 +2197,9 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual([e["k"] for e in self.ledger_lines()], ["drive-77-1-before"])
 
     def logged(self, calls):
-        """The harness's own log of the drive calls that ended, one line each, beside the receipt."""
-        with open(os.path.join(self.rdir, egress.DRIVES), "w") as f:
+        """The harness's own log of the drive calls that ended, one line each, in the folder the runner keeps for the run (kept)."""
+        os.makedirs(egress.kept_folder(self.rdir), exist_ok=True)
+        with open(self.m.drives, "w") as f:
             f.write('{"area": "invoices", "exit": 0}\n' * calls)
 
     def test_drive_calls_whose_test_connections_were_all_reported_read_clean(self):
@@ -1676,7 +2282,11 @@ class TheMacsLedger(unittest.TestCase):
 
     def test_a_drive_test_connection_with_no_beat_program_to_run_is_not_tried(self):
         # The run's beat program is gone once its monitor's test connections have failed.
-        os.unlink(egress.beat_program_path(self.rdir))
+        os.unlink(egress.beat_program_path(self.folder))
+        # And nothing beside the receipt stands in for it: serve and the drive helper write there.
+        with open(os.path.join(self.rdir, "egress-beat"), "w") as f:
+            f.write("#!/bin/sh\necho 4242\n")
+        os.chmod(os.path.join(self.rdir, "egress-beat"), 0o700)
         self.drive_beat("before")
         self.assertEqual(self.ran, [], "it was run with no program to run")
         rec = egress.ledger_read(self.m.ledger)["drive-77-1-before"]
@@ -1741,7 +2351,7 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual(self.judged()["verdict"], "clean")
 
     def test_another_runs_record_that_cannot_be_read_is_unmeasured(self):
-        os.makedirs(os.path.dirname(self.m.ledger))
+        os.makedirs(os.path.dirname(self.m.ledger), exist_ok=True)
         with open(egress.ledger_path(OTHER), "w") as f:
             f.write('{"k": "beat-1", "e": "fired", "t": "not a time"}\n')
         out = self.judged()
@@ -1751,7 +2361,7 @@ class TheMacsLedger(unittest.TestCase):
         self.assertIn(egress.ledger_path(OTHER), out["ledger"]["other_runs"]["failure"])
 
     def test_a_record_last_written_before_this_run_began_is_not_read(self):
-        os.makedirs(os.path.dirname(self.m.ledger))
+        os.makedirs(os.path.dirname(self.m.ledger), exist_ok=True)
         with open(egress.ledger_path(OTHER), "w") as f:
             f.write("not a record\n")
         os.utime(egress.ledger_path(OTHER), (self.m.measured_since - 60, self.m.measured_since - 60))
@@ -1809,6 +2419,7 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual(egress.ledger_read(self.m.ledger)["beat-1"]["end"], "failed")
 
     def test_a_ledger_that_cannot_be_written_is_unmeasured(self):
+        shutil.rmtree(os.path.join(self.tmp.name, "ledger"))
         with open(os.path.join(self.tmp.name, "ledger"), "w") as f:
             f.write("a file where the ledger's folder should be\n")
         self.m._ledger("beat-1", "fired")
@@ -1827,8 +2438,36 @@ class TheMacsLedger(unittest.TestCase):
             f.write("somebody else's file\n")
         os.utime(stray, (self.clock.at - egress.LEDGER_KEPT_S - 60, self.clock.at - egress.LEDGER_KEPT_S - 60))
         self.m._prune_ledgers()
-        self.assertEqual(sorted(os.listdir(os.path.dirname(old))), [OTHER + ".jsonl", "not-a-run.jsonl"])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(old))), [RID + ".run", OTHER + ".jsonl", "not-a-run.jsonl"])
         self.assertEqual(self.judged()["ledger"]["other_runs"]["failure"], None, "a file that is no run's was read")
+
+    def aged(self, path):
+        os.utime(path, (self.clock.at - egress.LEDGER_KEPT_S - 60, self.clock.at - egress.LEDGER_KEPT_S - 60))
+
+    def test_a_runs_own_folder_is_removed_with_its_record_and_kept_while_that_is_written(self):
+        # A run killed outright leaves its folder, and the beat program in it, for the next monitor.
+        gone, never, strays = "20261022T230200Z-1111111-aaaaaa", "20261022T230300Z-2222222-bbbbbb", "not-a-run.run"
+        for rid in (gone, OTHER, never):
+            os.makedirs(egress.run_folder(rid))
+            with open(egress.beat_program_path(egress.run_folder(rid)), "w") as f:
+                f.write("stand in\n")
+        os.makedirs(os.path.join(os.path.dirname(self.m.ledger), strays))
+        self.other_run(("beat-1", "fired", 0))  # OTHER is still measuring
+        self.other_run(("beat-1", "fired", 0), rid=gone)
+        for path in (egress.ledger_path(gone), egress.run_folder(gone), egress.run_folder(OTHER), egress.run_folder(never),
+                     os.path.join(os.path.dirname(self.m.ledger), strays), self.folder):
+            self.aged(path)
+        self.m._prune_ledgers()
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.m.ledger))),
+                         [RID + ".run", OTHER + ".jsonl", OTHER + ".run", strays])
+
+    def test_a_runs_own_folder_made_within_the_day_is_kept_though_it_has_no_record_yet(self):
+        # Another run that is starting: its folder is made before its first line is written.
+        starting = "20261022T230300Z-2222222-bbbbbb"
+        os.makedirs(egress.run_folder(starting))
+        os.utime(egress.run_folder(starting), (self.clock.at - 60, self.clock.at - 60))
+        self.m._prune_ledgers()
+        self.assertTrue(os.path.isdir(egress.run_folder(starting)))
 
     def test_a_record_another_monitor_removed_first_does_not_end_the_removal_of_the_rest(self):
         old = [egress.ledger_path("20261022T23020%dZ-1111111-aaaaaa" % i) for i in (1, 2)]
@@ -1848,7 +2487,7 @@ class TheMacsLedger(unittest.TestCase):
 
     def test_this_runs_own_record_that_cannot_be_read_back_is_unmeasured(self):
         # A time no clock gave: nothing may wait on it, and nothing in the file can be trusted.
-        os.makedirs(os.path.dirname(self.m.ledger))
+        os.makedirs(os.path.dirname(self.m.ledger), exist_ok=True)
         with open(self.m.ledger, "w") as f:
             f.write('{"k": "drive-77-1-before", "e": "fired", "t": 1e999}\n')
         began = self.clock.at
@@ -1893,6 +2532,169 @@ class TheMacsLedger(unittest.TestCase):
         self.m.beat_now()
         self.assertEqual(len(self.m.beats), 1)
         self.assertEqual(self.m.beat_failure, "the copy of /bin/bash could not be signed ad hoc")
+
+
+class TheRunsOwnFolder(unittest.TestCase):
+    """What a run's harness hands the sandbox and then trusts is kept where nothing under the run's
+    profiles can write (claude-config#5267): every profile, the beat program and the word of what
+    a drive call runs under, in a folder of the run's own inside the ledger's. The receipt folder
+    is serve's and the drive helper's to write in, so nothing kept there is run or believed. The
+    same against a real sandbox is LedgerClosedTests and EgressTests in test_run_session_egress.py."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "ledger"))
+        env.start()
+        self.addCleanup(env.stop)
+        # The stream here is a stand in with no process, so nothing in a test may signal one.
+        killpg = mock.patch.object(egress.os, "killpg")
+        killpg.start()
+        self.addCleanup(killpg.stop)
+        self.rdir = os.path.join(self.tmp.name, "receipts", "receipt")
+        os.makedirs(self.rdir)
+        self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        self.addCleanup(self.m.stop_stream)
+        self.folder = egress.run_folder(RID)
+
+    def start(self, canary=True, opened=None):
+        """Start the monitor with a stand in for everything it runs: one that goes live, unless its
+        canary is never seen. `opened` stands in for os.open()."""
+        def run(cmd, **kw):
+            if cmd[-2:] == ["-c", egress.ATTACH_SAYING_PID]:
+                return egress.subprocess.CompletedProcess(cmd, 0, "640\n", "")
+            return canary_runs()(cmd, **kw)
+
+        m, stream = self.m, FakeEnding()  # still running, as the stream of a monitor that starts is
+        stream.stdout = io.BytesIO(b"")
+        with mock.patch.object(egress.sys, "platform", "darwin"), mock.patch.object(egress.os, "access", return_value=True), \
+                mock.patch.object(egress, "resolve", return_value=({}, [])), \
+                mock.patch.object(egress.os, "open", side_effect=opened or os.open), \
+                mock.patch.object(egress.subprocess, "Popen", return_value=stream), \
+                mock.patch.object(m, "_attached", side_effect=lambda: bool(m._fire_attach())), \
+                mock.patch.object(m.kernel, "start"), mock.patch.object(m, "_start_beats"), \
+                mock.patch.object(m, "_canary_seen", side_effect=lambda: canary and bool(m._fire_canary())), \
+                mock.patch.object(m, "_start_heartbeat"), mock.patch.object(egress.subprocess, "run", side_effect=run):
+            return m.start()
+
+    def test_the_runs_own_folder_is_inside_the_ledgers_which_every_profile_refuses_writes_under(self):
+        ledgers = os.path.dirname(self.m.ledger)
+        self.assertEqual(self.folder, os.path.join(ledgers, RID + ".run"))
+        self.assertEqual(egress.run_folder(RID, self.m.ledger), self.folder)
+        for text in (egress.profile_text, egress.drive_profile_text, egress.canary_profile_text):
+            self.assertIn('(deny file-write* (subpath "%s"))\n' % os.path.realpath(ledgers), text("T"))
+        os.makedirs(self.folder)
+        self.assertEqual(egress.ledger_files(ledgers), [], "a run's own folder was read as a run's file")
+
+    def test_a_folder_is_named_for_a_receipt_id_and_nothing_else(self):
+        # The harness removes a beat program by this name: it must never reach outside the ledger's folder.
+        for rid in ("../receipts/x", "", "a/b", RID + "/..", None):
+            with self.assertRaises(ValueError):
+                egress.run_folder(rid)
+
+    def test_every_profile_and_the_beat_program_are_kept_there_and_none_beside_the_receipt(self):
+        m = self.m
+        for path in (m.profile, m.drive_profile, m.canary_profile, m.attach_profile, m.beat_profile, m.beat_program):
+            self.assertEqual(os.path.dirname(path), self.folder, path)
+        self.assertIsNone(self.start())
+        self.assertEqual(sorted(os.listdir(self.folder)),
+                         ["drive.json", "egress-attach.sb", "egress-canary.sb", "egress-drive.sb", "egress.sb"])
+        self.assertEqual([n for n in os.listdir(self.rdir) if n.endswith(".sb") or n == "egress-beat"], [])
+
+    def test_a_monitor_that_is_live_says_what_its_drive_calls_run_under(self):
+        self.assertIsNone(egress.drive_wrap(RID), "it said so before it was live")
+        self.assertIsNone(self.start())
+        self.assertEqual(egress.drive_wrap(RID),
+                         {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger, "beats": True})
+
+    def test_a_monitor_that_could_not_start_says_nothing_for_its_drive_calls(self):
+        with mock.patch.object(egress.sys, "platform", "linux"):
+            self.assertIn("sandbox-exec", self.m.start())
+        self.assertIsNone(egress.drive_wrap(RID))
+
+    def test_a_monitor_whose_canary_was_never_seen_says_nothing_for_its_drive_calls(self):
+        self.assertIn("canary", self.start(canary=False))
+        self.assertIsNone(egress.drive_wrap(RID))
+
+    def test_a_monitor_that_cannot_say_what_its_drive_calls_run_under_does_not_start(self):
+        # Without its word a drive call would run under no sandbox at all.
+        really_open = os.open
+
+        def full(path, *a, **kw):
+            if "drive.json" in str(path):
+                raise OSError(28, "No space left on device")
+            return really_open(path, *a, **kw)
+
+        why = self.start(opened=full)
+        self.assertIn("No space left on device", why or "")
+        self.assertIn("drive call", why)
+        self.assertIsNone(egress.drive_wrap(RID))
+        self.assertEqual(self.m.finish()["verdict"], "unmeasured")
+
+    def test_a_word_that_cannot_be_read_is_an_error_and_never_no_word(self):
+        # No word means no monitor and no sandbox for a drive call, so nothing unreadable may read as none.
+        os.makedirs(self.folder)
+        path = os.path.join(self.folder, "drive.json")
+        for text in ("", "not json", "[]", '{"sandbox": null, "ledger": "x"}', '{"sandbox": ["a", "-f"], "ledger": "x"}',
+                     '{"sandbox": ["a", "-f", "b"]}', '{"sandbox": ["a", "-f", 3], "ledger": "x"}'):
+            with open(path, "w") as f:
+                f.write(text)
+            with self.assertRaises(ValueError, msg=text):
+                egress.drive_wrap(RID)
+        os.unlink(path)
+        os.mkdir(path)
+        with self.assertRaises(ValueError):
+            egress.drive_wrap(RID)
+
+    # Serve cannot write in the run's own folder, but the harness can, and it writes by name in the
+    # receipt folder, where serve can put a symlink under any of those names.
+
+    def test_a_receipt_written_through_a_symlink_serve_left_changes_nothing_a_drive_call_runs_under(self):
+        self.assertIsNone(self.start())
+        said = egress.drive_wrap(RID)
+        word = os.path.join(self.folder, "drive.json")
+        with open(os.path.join(self.rdir, "receipt.json"), "w") as f:
+            json.dump({"sandbox": ["/usr/bin/env", "-f", "/serve/wrote/this.sb"], "ledger": "/serve/wrote/this"}, f)
+        os.symlink(word, os.path.join(self.rdir, "receipt.json.tmp"))
+        os.makedirs(egress.kept_folder(self.rdir))
+        rec = run_session.update_receipt(self.rdir, first=True, ready_at="2026-10-23T23:00:05Z")
+        self.assertEqual(egress.drive_wrap(RID), said)
+        self.assertFalse(os.path.islink(os.path.join(self.rdir, "receipt.json")), "the receipt is the symlink serve left")
+        with open(os.path.join(self.rdir, "receipt.json")) as f:
+            self.assertEqual(json.load(f), rec, "the receipt was not written")
+        self.assertEqual(rec["ready_at"], "2026-10-23T23:00:05Z")
+
+    def test_what_a_drive_call_runs_under_can_be_written_by_nothing_once_it_is_said(self):
+        # Whatever name the harness opens to write, in whatever folder, it cannot be one of these.
+        self.assertIsNone(self.start())
+        for name in ("drive.json", "egress-drive.sb"):
+            path = os.path.join(self.folder, name)
+            with open(path) as f:
+                before = f.read()
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o400, name)
+            link = os.path.join(self.rdir, "serve-left-" + name)
+            os.symlink(path, link)
+            for how in ("w", "a"):
+                with self.assertRaises(PermissionError, msg="%s opened to %s" % (name, how)):
+                    open(link, how)
+            with open(path) as f:
+                self.assertEqual(f.read(), before)
+
+    def test_a_monitor_started_again_for_the_same_run_says_its_word_again(self):
+        self.assertIsNone(self.start())
+        self.m.stop_stream()
+        self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        self.addCleanup(self.m.stop_stream)
+        self.assertIsNone(self.start())
+        self.assertEqual(egress.drive_wrap(RID), dict(sandbox=[self.m.sandbox, "-f", self.m.drive_profile], ledger=self.m.ledger, beats=True))
+
+    def test_the_beat_program_is_removed_from_the_runs_own_folder(self):
+        os.makedirs(self.folder)
+        with open(self.m.beat_program, "w") as f:
+            f.write("stand in\n")
+        self.assertIsNone(egress.remove_beat_program(self.folder))
+        self.assertEqual(os.listdir(self.folder), [])
+        self.assertIsNone(egress.remove_beat_program(self.folder), "one already gone is no failure")
 
 
 # Run before the watcher, so the kernel cannot say when the stream exits: every registration of a
@@ -2116,12 +2918,140 @@ class KernelSettings(unittest.TestCase):
             egress.kernel_settings(short)
 
 
+class Ipv6Routes(unittest.TestCase):
+    """Which of a Mac's IPv6 routes lead beyond its own network, read from its routing table."""
+
+    def beyond(self, *more):
+        return egress.ipv6_routes_beyond(ROUTES_HOME + "".join(more))
+
+    def test_a_mac_with_no_ipv6_beyond_its_network_has_no_such_route(self):
+        # The default routes there are each tied to one tunnel interface, which no ordinary socket uses.
+        self.assertEqual(self.beyond(), [])
+
+    def test_another_networks_prefix_through_a_router_is_one_though_no_default_route_is_there(self):
+        self.assertEqual(self.beyond(ROUTE_BY_A_ROUTER),
+                         [{"destination": "fd00:9abc:def0:1::/64", "gateway": "fe80::f6aa:bbff:fecc:dd52%en0",
+                           "flags": "UGc", "interface": "en0"}])
+
+    def test_a_default_route_no_interface_is_tied_to_is_one(self):
+        # The first line of the table above without the flag that ties it to its interface.
+        found = self.beyond("default                                 fe80::%utun0                            UGcg                utun0\n")
+        self.assertEqual([(r["destination"], r["interface"]) for r in found], [("default", "utun0")])
+
+    def test_a_route_this_reader_cannot_place_counts_as_one(self):
+        # A prefix that is neither this Mac's own network's nor through a gateway: placed nowhere,
+        # it is taken to lead off the network, which costs a run its stand in and never a finding.
+        found = self.beyond("2001:db8:77::/48                        link#15                                 US                    en0\n")
+        self.assertEqual([r["destination"] for r in found], ["2001:db8:77::/48"])
+
+    def test_a_route_onto_the_loopback_interface_leaves_nothing(self):
+        # Not a line captured from a Mac: whatever is routed onto lo0 stays on this machine.
+        self.assertEqual(self.beyond("2001:db8:77::/48                        ::1                                     UGRS                  lo0\n"), [])
+
+    def test_a_table_with_no_ipv6_part_has_no_such_route(self):
+        self.assertEqual(egress.ipv6_routes_beyond("Routing tables\n"), [])
+
+    def test_a_table_in_another_shape_is_refused_and_never_read_as_no_route(self):
+        for said in ("", "netstat: illegal option\n", "Routing tables\n\nInternet6:\ndefault fe80::1%en0 UGc en0\n",
+                     "Routing tables\n\nInternet6:\nDestination Gateway Flags Netif Expire\ndefault fe80::1%en0\n"):
+            with self.assertRaises(ValueError, msg=repr(said)):
+                egress.ipv6_routes_beyond(said)
+
+    def test_the_table_is_read_with_netstat_and_a_failure_to_read_it_is_said(self):
+        ran = []
+
+        def run(cmd, **kw):
+            ran.append((cmd, kw.get("timeout")))
+            return egress.subprocess.CompletedProcess(cmd, 0, ROUTES_HOME, "")
+        self.assertEqual(egress.ipv6_route_table(run), ROUTES_HOME)
+        self.assertEqual(ran, [(["/usr/sbin/netstat", "-rn", "-f", "inet6"], egress.NETSTAT_MAX_S)])
+
+        def failed(cmd, **kw):
+            return egress.subprocess.CompletedProcess(cmd, 1, "", "netstat: sysctl: net.route.0.0.dump estimate: nope")
+        with self.assertRaisesRegex(egress.Unavailable, "exit 1.*nope"):
+            egress.ipv6_route_table(failed)
+
+        def hung(cmd, **kw):
+            raise egress.subprocess.TimeoutExpired(cmd, kw["timeout"])
+        with self.assertRaisesRegex(egress.Unavailable, "could not read this Mac's IPv6 routes"):
+            egress.ipv6_route_table(hung)
+
+    def test_the_real_table_of_this_mac_can_be_read(self):
+        if sys.platform != "darwin":
+            self.skipTest("UNMEASURED, not passed: netstat's IPv6 table is read here only on macOS")
+        found = egress.ipv6_routes_beyond(egress.ipv6_route_table())
+        self.assertIsInstance(found, list)
+        for route in found:
+            self.assertNotIn("I", route["flags"], route)
+            self.assertNotEqual(route["interface"], "lo0", route)
+
+
+class Ipv6GatewayRoute(unittest.TestCase):
+    """Which routes beyond a Mac's network the kernel's connection log was measured through, and on
+    which macOS version (claude-config#5445)."""
+
+    def route(self, line=None):
+        (found,) = egress.ipv6_routes_beyond(ROUTES_HOME + (ROUTE_BY_A_ROUTER if line is None else line))
+        return found
+
+    def test_the_lines_macos_27_2_wrote_for_a_tcp_and_a_udp_connect_through_the_gateway_route_read_as_ipv6_connects_on_en0(self):
+        for protocol, line, port in (("tcp", GATEWAY_TCP6_LINE, 15204), ("udp", GATEWAY_UDP6_LINE, 15203)):
+            got = egress.kernel_line(line)
+            self.assertEqual((got["line"], got["protocol"], got["family"], got["port"], got["interface"], got["error"],
+                              got["process"], got["pid"]),
+                             ("connect", protocol, 6, port, "en0", 0, "Python", 65496))
+
+    def test_on_macos_27_2_where_6_of_6_readings_had_both_lines_the_route_they_left_by_is_measured(self):
+        self.assertEqual(self.route(), {"destination": "fd00:9abc:def0:1::/64", "gateway": "fe80::f6aa:bbff:fecc:dd52%en0",
+                                        "flags": "UGc", "interface": "en0"})
+        self.assertTrue(egress.ipv6_route_measured(self.route(), MACOS_MEASURED_THROUGH_A_GATEWAY))
+
+    def test_on_every_other_macos_version_the_same_route_is_unmeasured(self):
+        for macos in (MACOS_NOT_MEASURED_THROUGH_A_GATEWAY, "27.1", "27.2.1", "27.20", "27", "7.2", "28.0"):
+            self.assertFalse(egress.ipv6_route_measured(self.route(), macos), macos)
+
+    def test_where_the_macos_version_could_not_be_read_the_route_is_unmeasured(self):
+        for macos in (None, "", 27.2, ["27.2"]):
+            self.assertFalse(egress.ipv6_route_measured(self.route(), macos), repr(macos))
+
+    def test_a_route_of_any_other_kind_is_unmeasured_on_macos_27_2(self):
+        # None of these is a line captured from a Mac: each is the measured route with one thing
+        # changed, or a route the tests above already hold.
+        for line in ("default                                 fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "default                                 fe80::%utun0                            UGcg                utun0\n",
+                     "::/0                                    fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en5           UGc                   en5\n",
+                     "fd00:9abc:def0:1::/64                   fe80::%utun4                            UGc                 utun4\n",
+                     "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGSc                  en0\n",
+                     "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGHc                  en0\n",
+                     "fd00:9abc:def0:1::1                     fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A private prefix of another length, and one address written as a prefix.
+                     "fd00:9abc:def0::/48                     fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "fd00:9abc:def0:1::/65                   fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "fd00::1/128                             fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A prefix of public addresses, of the measured length and of others.
+                     "2001:db8:77:1::/64                      fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "2606:4700::/32                          fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "2000::/3                                fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # A default route written as its two halves.
+                     "::/1                                    fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     "8000::/1                                fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n",
+                     # The measured prefix through a gateway that is not a link local address.
+                     "fd00:9abc:def0:1::/64                   2001:db8::1                             UGc                   en0\n",
+                     "fd00:9abc:def0:1::/64                   fd00:1234:5678:1::1                     UGc                   en0\n",
+                     "fd00:9abc:def0:1::/64                   link#15                                 UGc                   en0\n",
+                     "2001:db8:77::/48                        link#15                                 US                    en0\n"):
+            with self.subTest(route=" ".join(line.split())):
+                self.assertFalse(egress.ipv6_route_measured(self.route(line), MACOS_MEASURED_THROUGH_A_GATEWAY))
+
+
 class FakeTable:
     """A process table written by hand: pid -> (parent, group, name), and the pids under no sandbox.
-    The run's own processes are always under one; launchd never is."""
+    The run's own processes are always under one; launchd never is. `starts` says when a process
+    started, for a test that gives one number to two processes in turn: 0.0 for any it leaves out."""
 
     def __init__(self, procs, free=(1,)):
-        self.procs, self.free = dict(procs), set(free)
+        self.procs, self.free, self.starts = dict(procs), set(free), {}
 
     def pids(self):
         return set(self.procs)
@@ -2129,12 +3059,65 @@ class FakeTable:
     def info(self, pid):
         return self.procs.get(pid)
 
+    def started(self, pid):
+        return self.starts.get(pid, 0.0) if pid in self.procs else None
+
     def unboxed(self, pid):
         return pid in self.procs and pid in self.free
 
 
 # The Mac of these tests was measured: no line lost in bursts under load, and NSURLSession leaves a line.
 MEASURED_READING = {"macos": "27.2", "gap": None, "nsurlsession": "line", "readings": ["a-mac 2026-12-16"]}
+# A Mac's IPv6 routing table as `netstat -rn -f inet6` prints it on macOS 27.2, with only the
+# addresses changed and the lines of all but one tunnel left out: a default route tied to each
+# tunnel interface, this Mac's own addresses, the network it is on, its neighbors there, and each
+# interface's link local and multicast routes. No ordinary socket leaves this Mac's network by it.
+ROUTES_HOME = """Routing tables
+
+Internet6:
+Destination                             Gateway                                 Flags               Netif Expire
+default                                 fe80::%utun0                            UGcIg               utun0
+default                                 fe80::%utun1                            UGcIg               utun1
+::1                                     ::1                                     UHL                   lo0
+fd00:1234:5678:1::/64                   link#15                                 UC                    en0
+fd00:1234:5678:1:e1:3333:4444:6f6a      link#15                                 UHLWI                 en0
+fd00:1234:5678:1:893:5555:6666:25d7     2:0:5e:5e:41:97                         UHL                   lo0
+fd00:1234:5678:1:1c1b:7777:8888:64dd    2:0:5e:41:e4:3                          UHLWI                 en0
+fe80::%lo0/64                           fe80::1%lo0                             UcI                   lo0
+fe80::1%lo0                             link#1                                  UHLI                  lo0
+fe80::%en0/64                           link#15                                 UCI                   en0
+fe80::1b:aaaa:bbbb:10f2%en0             2:0:5e:23:71:95                         UHLWI                 en0
+fe80::832:cccc:dddd:293f%en0            2:0:5e:41:e4:3                          UHLWIi                en0
+fe80::877:eeee:ffff:8008%en0            2:0:5e:5e:41:97                         UHLI                  lo0
+fe80::%utun0/64                         fe80::fa84:1111:2222:d55d%utun0         UcI                 utun0
+fe80::fa84:1111:2222:d55d%utun0         link#18                                 UHLI                  lo0
+ff00::/8                                ::1                                     UmCI                  lo0
+ff00::/8                                link#15                                 UmCI                  en0
+ff00::/8                                fe80::fa84:1111:2222:d55d%utun0         UmCI                utun0
+ff01::%lo0/32                           ::1                                     UmCI                  lo0
+ff01::%en0/32                           link#15                                 UmCI                  en0
+ff02::%lo0/32                           ::1                                     UmCI                  lo0
+ff02::%en0/32                           link#15                                 UmCI                  en0
+"""
+# The one line of the same Mac's table that leads off its network: another network's prefix, reached
+# through a router on en0. A connect to 2001:db8::1 has no route there, so asking about that one
+# address read this Mac as having no IPv6 beyond its own network.
+ROUTE_BY_A_ROUTER = "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n"
+# What the kernel's connection log held on that Mac, macOS 27.2 (build 26B8125), of a TCP connect
+# and a UDP connect to an unused address in that prefix, which no other route there covers
+# (claude-config#5445). These are the lines of the first of six readings, as the stream gave them.
+# All six had both lines, and none had a line for a TCP connect to an address with no route, made
+# beside them. Only these two lines are as they were read: the route above is that Mac's with its
+# addresses changed, and the log itself writes no address.
+GATEWAY_TCP6_LINE = ("tcp connect outgoing: [<IPv6-redacted>:61081<-><IPv6-redacted>:15204] interface: en0 (skipped: 23796)\n"
+                     "so_gencnt: 707253608 t_state: SYN_SENT process: Python:65496 SYN in/out: 0/1 bytes in/out: 0/0"
+                     " pkts in/out: 0/0 rtt: 0.0 ms rttvar: 250.0 ms base_rtt: 0 ms error: 0 so_error: 0 svc/tc: 0"
+                     " flow: 0xb0c7f08a")
+GATEWAY_UDP6_LINE = ("udp connect: [<IPv6-redacted>:65189<-><IPv6-redacted>:15203] interface: en0 (skipped: 30439)\n"
+                     "so_gencnt: 707253607 so_state: 0x0002 process: Python:65496 bytes in/out: 0/0 pkts in/out: 0/0"
+                     " error: 0 so_error: 0 svc/tc: 0 flow: 0x8b686cc2")
+MACOS_MEASURED_THROUGH_A_GATEWAY = "27.2"
+MACOS_NOT_MEASURED_THROUGH_A_GATEWAY = "26.6.2"  # the other Mac's, which has no such reading
 ME = 100  # the supervisor in these tables
 SERVE = 200
 BEATS = 4242  # the beat program
@@ -2153,26 +3136,45 @@ class KernelFixture(unittest.TestCase):
         env = mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "ledger"))
         env.start()
         self.addCleanup(env.stop)
-        self.m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        self.m = egress.Monitor(self.tmp.name, RID, list(self.allow), 30, **self.monitor_args)
         self.table = FakeTable(BASE)
         self.now = [1000.0]
         self.settings = dict(MEASURED_SETTINGS)
-        self.routed6 = False
+        self.routes6, self.routes_read = ROUTES_HOME, 0
+        self.reading = dict(MEASURED_READING)
+        self.names = {}
+        self.exact = {}
+        self.begin_reader()
+
+    allow, monitor_args = v.EGRESS_LOCAL_HOSTS, {}
+
+    def begin_reader(self):
+        """A reader that begins now, on this Mac as it stands, before the beat program and serve start."""
+        self.table.procs = dict(BASE)
         self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
-                                               routed6=lambda: self.routed6, clock=lambda: self.now[0], me=ME,
-                                               reading=lambda: dict(MEASURED_READING))
+                                               routes6=self.routes, clock=lambda: self.now[0], me=ME,
+                                               reading=lambda: dict(self.reading))
         self.k.begin()
         self.k.attached = True
         self.spawn(BEATS, ME, name="egress-beat")
         self.k.beats_by(BEATS)
+        self.start_serve()
+
+    def start_serve(self):
         self.spawn(SERVE, ME, name="sh")
         self.m.serve_started(SERVE)
-        self.names = {}
-        self.exact = {}
+
+    def routes(self):
+        """This Mac's IPv6 routing table as it stands now, or the error reading it gave."""
+        self.routes_read += 1
+        if isinstance(self.routes6, Exception):
+            raise self.routes6
+        return self.routes6
 
     def spawn(self, pid, parent, group=None, name="node", free=False):
         """A process starts, and the reader's next look at the process table sees it."""
         self.table.procs[pid] = (parent, group or self.table.procs.get(parent, (0, parent))[1], name)
+        self.table.starts[pid] = self.now[0]
         if free:
             self.table.free.add(pid)
         self.tick()
@@ -2261,7 +3263,7 @@ class KernelTies(KernelFixture):
         self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["unreported"]), ("clean", [], []), out)
 
     def written(self):
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             return [(e["pid"], e["whose"]) for e in map(json.loads, f) if e.get("event") == "kernel"]
 
     def test_a_drive_calls_test_connection_read_before_it_said_its_pid_is_recorded_as_nobodys_yet_never_the_runs(self):
@@ -2322,9 +3324,11 @@ class KernelTies(KernelFixture):
         self.assertEqual([self.tie(260), self.tie(261)], [None, None])
 
     def another_run(self):
-        """Another verification run on this Mac, started during this one: its supervisor is under no
-        sandbox with launchd as its parent, and its beat program and its serve are under ITS sandbox."""
-        self.spawn(800, 1, group=800, name="Python", free=True)
+        """Another verification run on this Mac, started during this one from a shell that was there
+        before it: the command that started it and its supervisor are under no sandbox, and its
+        beat program and its serve are under ITS sandbox."""
+        self.spawn(790, 160, group=790, name="Python", free=True)
+        self.spawn(800, 790, group=800, name="Python", free=True)
         self.spawn(801, 800, group=801, name="egress-beat")
         self.spawn(802, 800, group=802, name="sh")
         self.spawn(803, 802, name="node")
@@ -2334,10 +3338,44 @@ class KernelTies(KernelFixture):
         self.another_run()
         self.assertEqual([self.tie(p) for p in (801, 802, 803)], ["other", "other", "other"])
 
-    def test_what_a_program_started_cannot_be_ruled_out_by_it_once_it_is_gone(self):
+    def test_what_another_runs_supervisor_started_is_not_the_runs_once_that_supervisor_is_gone_either(self):
+        # Its line of parents still leads to the shell that was there before this run.
         self.another_run()
-        self.exits(800)
-        self.assertEqual([self.tie(p) for p in (801, 803)], [None, None])
+        self.exits(790, 800)
+        self.assertEqual([self.tie(p) for p in (801, 803)], ["other", "other"])
+
+    def launchd_job(self):
+        """A program launchd started during the run, as it does for whoever asks it to, serve
+        included, and what that program started in its turn: none of them under a sandbox."""
+        self.spawn(820, 1, group=820, name="sh", free=True)
+        self.spawn(821, 820, name="sh", free=True)
+        self.spawn(822, 821, name="curl", free=True)
+
+    def test_what_a_program_launchd_started_during_the_run_has_started_is_nobodys_while_it_is_there_and_once_it_is_gone(self):
+        # The program is alive under no sandbox, which would rule its children out as some other
+        # program's. But serve can have launchd start it, so that rules out nothing below it.
+        self.launchd_job()
+        self.assertEqual([self.tie(p) for p in (820, 821, 822)], [None, None, None])
+        self.exits(820, 821)
+        self.assertEqual(self.tie(822), None)
+
+    def test_a_line_by_what_a_program_launchd_started_during_the_run_has_started_is_kept(self):
+        # `launchctl submit -- sh -c 'sleep 1; curl ...'`: the connection is the child's.
+        self.launchd_job()
+        out = self.judged(self.withheld() + [kernel_connect(821, 443, process="sh", protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["process"], u["pid"], u["port"]) for u in out["kernel"]["untied"]], [("sh", 821, 443)])
+        self.assertIn("launchd", out["kernel"]["untied"][0]["why"])
+        self.assertEqual(out["kernel"]["others"], 0)
+
+    def test_a_line_by_a_grandchild_of_a_program_launchd_started_is_kept_though_the_child_between_them_is_gone(self):
+        self.launchd_job()
+        self.exits(821)
+        out = self.judged(self.withheld() + [kernel_connect(822, 443, process="curl", protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["process"], u["pid"], u["port"]) for u in out["kernel"]["untied"]], [("curl", 822, 443)])
+        self.assertIn("launchd", out["kernel"]["untied"][0]["why"])
+        self.assertEqual(out["kernel"]["others"], 0)
 
     def test_another_runs_connections_do_not_stop_the_log_standing_in(self):
         self.another_run()
@@ -2361,12 +3399,26 @@ class KernelTies(KernelFixture):
 
     def test_a_ledger_no_run_has_written_since_before_this_run_began_is_not_read(self):
         # A day of other runs' files is kept there, and none of them can hold a pid of this run's time.
-        path = egress.ledger_path(OTHER)
+        # A third run's ledger written since is read beside it: a watch that sees that read is not
+        # read is watching a call the reader does not use, so its silence about the old one says nothing.
+        path, fresh = egress.ledger_path(OTHER), egress.ledger_path("20261023T230200Z-1111111-abcabc")
         egress.ledger_write(path, "drive-77-1-before-pid", "pid", pid=901, now=lambda: self.now[0])
+        egress.ledger_write(fresh, "drive-78-1-before-pid", "pid", pid=902, now=lambda: self.now[0])
         os.utime(path, (self.k.started - 60, self.k.started - 60))
-        with mock.patch("builtins.open", side_effect=lambda p, *a, **kw: self.fail("it was read") if p == path else io.open(p, *a, **kw)):
+        read, real_open, real_os_open = [], io.open, os.open
+
+        def opened(p, *a, **kw):
+            read.append(os.path.basename(str(p)))
+            return real_open(p, *a, **kw)
+
+        def os_opened(p, *a, **kw):
+            read.append(os.path.basename(str(p)))
+            return real_os_open(p, *a, **kw)
+        with mock.patch("builtins.open", side_effect=opened), mock.patch.object(egress.os, "open", side_effect=os_opened):
             self.k._others_said()
-        self.assertEqual(self.k.elsewhere, {})
+        self.assertIn(os.path.basename(fresh), read, "the watch saw no ledger read, so it is not watching the call that reads them")
+        self.assertNotIn(os.path.basename(path), read, "it was read")
+        self.assertEqual(list(self.k.elsewhere), [902])
 
     def test_another_runs_ledger_that_cannot_be_read_rules_nothing_out(self):
         os.makedirs(os.path.dirname(egress.ledger_path(OTHER)), exist_ok=True)
@@ -2407,10 +3459,43 @@ class KernelTies(KernelFixture):
         self.assertEqual([self.tie(270, when=then), self.tie(270)], ["run", "other"])
 
     def test_a_line_by_a_process_alive_under_no_sandbox_is_never_kept(self):
-        # Everything the run starts is under its sandbox, which no process can leave.
-        self.spawn(260, 1, group=260, name="2.1.348", free=True)
+        # Everything the run starts itself is under its sandbox, which no process can leave. This
+        # one was started by a shell that was there before the run.
+        self.spawn(260, 160, group=260, name="2.1.348", free=True)
         out = self.judged(self.withheld() + [kernel_connect(260, 443, process="2.1.348", protocol="tcp", interface="en0")])
-        self.assertEqual((out["verdict"], out["kernel"]["untied"]), ("clean", []), out)
+        self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["others"]), ("clean", [], 1), out)
+
+    def test_a_line_by_a_process_under_no_sandbox_whose_parent_was_never_seen_is_kept(self):
+        # Being alive under no sandbox rules a process out only where its line of parents leads to
+        # a process from before the run. This one's parent was gone before it was ever seen, and a
+        # program launchd started for serve can be such a parent.
+        self.spawn(260, 259, group=260, name="2.1.348", free=True)
+        out = self.judged(self.withheld() + [kernel_connect(260, 443, process="2.1.348", protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["process"], u["pid"], u["port"]) for u in out["kernel"]["untied"]], [("2.1.348", 260, 443)])
+        self.assertIn("its parent was gone before it was ever seen", out["kernel"]["untied"][0]["why"])
+        self.assertEqual(out["kernel"]["others"], 0)
+
+    def test_a_child_of_a_process_under_no_sandbox_whose_own_parent_was_never_seen_is_nobodys(self):
+        self.spawn(260, 259, group=260, name="sh", free=True)
+        self.spawn(261, 260, name="curl")
+        self.assertEqual(self.tie(261), None)
+
+    def test_a_line_by_a_program_launchd_started_during_the_run_is_kept_though_it_is_under_no_sandbox(self):
+        # launchd starts a program for whoever asks it to, serve included, and what it starts is
+        # under no sandbox of the run's. So being free of one rules such a program out of nothing.
+        self.spawn(260, 1, group=260, name="node", free=True)
+        out = self.judged(self.withheld() + [kernel_connect(260, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["process"], u["pid"], u["port"]) for u in out["kernel"]["untied"]], [("node", 260, 443)])
+        self.assertIn("launchd", out["kernel"]["untied"][0]["why"])
+        self.assertEqual(out["kernel"]["others"], 0)
+        self.assertIn("node (pid 260) port 443", out["why"])
+
+    def test_a_program_launchd_started_before_the_run_is_ruled_out_as_before(self):
+        self.table.free.add(150)
+        out = self.judged(self.withheld() + [kernel_connect(150, 443, process="Finder", protocol="tcp", interface="en0")])
+        self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["others"]), ("clean", [], 1), out)
 
     def test_the_real_table_reads_this_process_and_says_it_is_under_no_sandbox(self):
         if sys.platform != "darwin":
@@ -2426,6 +3511,123 @@ class KernelTies(KernelFixture):
             gone.wait(timeout=30)
         self.assertIsNone(table.info(gone.pid))
         self.assertFalse(table.unboxed(gone.pid), "a pid nobody holds must never read as under no sandbox")
+
+    # What the run started that is still there, which a stop ends (claude-config#5444).
+
+    def running(self):
+        return sorted((rec["pid"], whose) for rec, whose in self.k.still_running())
+
+    def test_what_serve_left_in_a_session_of_its_own_is_listed_as_the_runs_once_what_started_it_has_gone(self):
+        self.spawn(210, SERVE)
+        self.spawn(211, 210, group=211, name="daemon")
+        self.exits(210, SERVE)
+        self.assertEqual(self.running(), [(211, "run")])
+
+    def test_what_a_drive_call_left_in_a_session_of_its_own_is_listed_as_the_runs(self):
+        self.spawn(700, 160, name="Python")  # the drive harness
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.spawn(702, 700, name="sh")  # the helper
+        self.spawn(703, 702, group=703, name="chrome-headless-")
+        self.exits(702, 700, SERVE)
+        self.assertEqual(self.running(), [(703, "run")])
+
+    def test_what_a_later_process_with_a_drive_harnesss_number_started_is_not_listed(self):
+        # A harness ends with its drive call, and its number comes round again within minutes.
+        self.spawn(700, 160, name="Python")
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.exits(700, SERVE)
+        self.now[0] += 600.0
+        self.spawn(700, 160, name="zsh")
+        self.spawn(705, 700, name="vim")
+        self.assertEqual(self.running(), [])
+
+    def test_a_later_process_with_serves_number_and_what_is_in_its_group_are_not_listed(self):
+        self.exits(SERVE)
+        self.now[0] += 600.0
+        self.spawn(SERVE, 160, group=SERVE, name="zsh")
+        self.spawn(215, SERVE, name="vim")
+        self.assertEqual(self.running(), [])
+
+    def test_serve_and_what_is_left_of_its_group_are_listed_while_they_are_still_there(self):
+        self.spawn(210, SERVE)
+        self.assertEqual(self.running(), [(SERVE, "run"), (210, "run")])
+
+    def test_nothing_of_another_program_or_of_the_monitors_own_is_listed_as_started_by_the_run(self):
+        self.spawn(300, 160, name="curl")  # started by a program that was there before the run
+        self.spawn(500, ME, name="Python")  # a canary, or the project's stop command
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_a_process_first_seen_after_what_started_it_had_gone_is_tied_to_no_run_and_is_not_listed(self):
+        self.table.procs[260] = (1, 260, "daemon")  # launchd is its parent by the first look that finds it
+        self.tick()
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_a_process_of_the_run_that_has_gone_is_not_listed(self):
+        self.spawn(211, SERVE, group=211, name="daemon")
+        self.exits(211, SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_the_whole_table_is_looked_at_before_the_list_is_made(self):
+        self.table.procs[212] = (SERVE, 212, "daemon")  # started since the last look
+        self.assertEqual(self.running(), [(SERVE, "run"), (212, "run")])
+
+    def test_a_look_at_the_whole_table_ties_what_is_there_to_its_parent_before_the_parent_goes(self):
+        self.table.procs[212] = (SERVE, 212, "daemon")  # started since the last look
+        self.m.look()
+        del self.table.procs[SERVE]
+        self.table.procs[212] = (1, 212, "daemon")
+        self.assertEqual(self.running(), [(212, "run")])
+
+    def test_a_process_table_that_cannot_be_read_gives_no_list(self):
+        self.table.pids = mock.Mock(side_effect=OSError("libproc said no"))
+        with self.assertRaises(egress.Unavailable) as said:
+            self.m.still_running()
+        self.assertIn("libproc said no", str(said.exception))
+
+
+class KernelServeSeenTwice(KernelFixture):
+    """A reader whose look at the whole table crossed serve's start: the table was listed just
+    before serve existed and that list was recorded after the reader was told of serve, so the list
+    marks serve gone. The next look, `late` after it, records serve a second time."""
+
+    late = 0.1
+
+    def start_serve(self):
+        really = self.table.pids
+
+        def listed_before_serve():
+            listed = really()
+            self.table.pids = really
+            self.table.procs[SERVE] = (ME, SERVE, "sh")
+            self.m.serve_started(SERVE)
+            return listed
+
+        self.table.pids = listed_before_serve
+        self.tick()
+        self.now[0] += self.late
+        self.tick()
+        self.assertEqual(len(self.k.procs.recs[SERVE]), 2, "the fixture no longer shows serve under two records")
+
+    def running(self):
+        return sorted((rec["pid"], whose) for rec, whose in self.k.still_running())
+
+    def test_what_serve_started_is_listed_though_the_table_showed_serve_under_two_records(self):
+        self.spawn(211, SERVE, group=211, name="daemon")
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [(211, "run")])
+
+    def test_serve_and_what_is_in_its_group_are_listed_though_the_table_showed_serve_under_two_records(self):
+        self.spawn(212, 1, group=SERVE, name="node")  # what started it has gone, and it kept serve's group
+        self.assertEqual(self.running(), [(SERVE, "run"), (212, "run")])
+
+    def test_a_later_process_with_serves_number_is_still_not_listed(self):
+        self.exits(SERVE)
+        self.now[0] += 600.0
+        self.spawn(SERVE, 160, group=SERVE, name="zsh")
+        self.spawn(215, SERVE, name="vim")
+        self.assertEqual(self.running(), [])
 
 
 class KernelRule(KernelFixture):
@@ -2643,12 +3845,123 @@ class KernelRule(KernelFixture):
         out = self.judged(self.withheld() + [kernel_connect(260, 443, protocol="tcp")])
         self.unmeasured(out, "node (pid 260) port 443")
 
+    def on_macos(self, version):
+        """The same run on a Mac of another macOS version, with a reading of its own."""
+        self.reading["macos"] = version
+        self.begin_reader()
+
     def test_a_route_for_ipv6_off_this_network_is_unmeasured(self):
-        # IPv6 through a gateway could not be measured on the Mac this was built on.
+        # On a macOS version whose log was never measured for IPv6 through a gateway. This route
+        # was there at the end of the run, for one network's prefix and not for every address.
+        self.on_macos(MACOS_NOT_MEASURED_THROUGH_A_GATEWAY)
         self.read(self.withheld())
-        self.routed6 = True
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
         self.k.close()
-        self.unmeasured(self.m.judge(), "IPv6")
+        self.unmeasured(self.m.judge(), "IPv6", "fd00:9abc:def0:1::/64 through fe80::f6aa:bbff:fecc:dd52%en0 on en0")
+
+    def test_a_route_for_ipv6_that_was_there_only_between_two_test_connections_is_unmeasured(self):
+        self.on_macos(MACOS_NOT_MEASURED_THROUGH_A_GATEWAY)
+        self.read(self.withheld())
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.k.round()
+        self.routes6 = ROUTES_HOME
+        self.k.round()
+        self.k.close()
+        self.unmeasured(self.m.judge(), "IPv6", "fd00:9abc:def0:1::/64")
+
+    def test_on_macos_27_2_the_gateway_route_its_log_was_measured_through_lets_the_log_stand_in(self):
+        # The route was there at the end of the run.
+        self.assertEqual(self.reading["macos"], MACOS_MEASURED_THROUGH_A_GATEWAY)
+        self.read(self.withheld())
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertTrue(out["kernel"]["stood_in"])
+        self.assertIsNone(out["kernel"]["why"])
+
+    def test_on_macos_27_2_that_route_there_only_between_two_test_connections_lets_the_log_stand_in(self):
+        self.read(self.withheld())
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.k.round()
+        self.routes6 = ROUTES_HOME
+        self.k.round()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertTrue(out["kernel"]["stood_in"])
+
+    def test_where_the_macos_version_could_not_be_read_that_route_is_unmeasured(self):
+        self.on_macos(None)
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.unmeasured(self.judged(self.withheld()), "IPv6", "fd00:9abc:def0:1::/64")
+
+    def test_where_the_reading_came_back_as_no_record_that_route_is_unmeasured_and_the_look_does_not_raise(self):
+        for nothing in (None, ["a list"], MACOS_MEASURED_THROUGH_A_GATEWAY, {"gap": None}):
+            k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
+                                              routes6=lambda: ROUTES_HOME + ROUTE_BY_A_ROUTER,
+                                              clock=lambda: self.now[0], me=ME, reading=lambda: nothing)
+            k.begin()
+            self.assertIn("fd00:9abc:def0:1::/64 through", k.routed or "", repr(nothing))
+
+    def test_on_macos_27_2_a_default_route_through_a_gateway_beside_the_measured_one_is_unmeasured(self):
+        # Not a line captured from a Mac: the measured route's gateway, for every address.
+        self.read(self.withheld())
+        self.routes6 = (ROUTES_HOME + ROUTE_BY_A_ROUTER +
+                        "default                                 fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n")
+        self.k.close()
+        out = self.m.judge()
+        self.unmeasured(out, "IPv6", "default through fe80::f6aa:bbff:fecc:dd52%en0 on en0")
+        self.assertNotIn("fd00:9abc:def0:1::/64", out["why"])
+
+    def test_a_route_for_ipv6_there_from_the_start_stops_the_log_standing_in_and_its_findings_stand(self):
+        # The reader still reads: what the log shows of the run is judged on every Mac.
+        self.reading["macos"] = MACOS_NOT_MEASURED_THROUGH_A_GATEWAY
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.begin_reader()
+        self.assertIsNotNone(self.k.procs, "the reader did not begin")
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.7"]
+        out = self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.7 port 443 (node)", out["why"])
+        self.assertIn("IPv6", out["kernel"]["why"])
+        self.assertFalse(out["kernel"]["stood_in"])
+
+    def test_a_routing_table_that_could_not_be_read_at_one_look_is_unmeasured(self):
+        self.read(self.withheld())
+        self.routes6 = egress.Unavailable("/usr/sbin/netstat could not read this Mac's IPv6 routes: it timed out")
+        self.k.round()
+        self.routes6 = ROUTES_HOME
+        self.k.close()
+        self.unmeasured(self.m.judge(), "could not read this Mac's IPv6 routes: it timed out")
+
+    def test_a_routing_table_in_a_shape_never_measured_is_unmeasured(self):
+        self.read(self.withheld())
+        self.routes6 = "Routing tables\n\nInternet6:\nDestination Gateway Flags Netif Expire\ndefault\n"
+        self.k.close()
+        self.unmeasured(self.m.judge(), "IPv6 routing table", "'default'")
+
+    def test_the_routes_are_looked_at_when_the_reader_begins_at_each_round_and_at_the_end(self):
+        self.assertEqual(self.routes_read, 1)
+        self.k.round()
+        self.k.round()
+        self.assertEqual(self.routes_read, 3)
+        out = self.judged(self.withheld())
+        self.assertEqual(self.routes_read, 4)
+        self.assertIsNone(out["kernel"]["why"])
+
+    def test_the_heartbeat_has_the_routes_looked_at_after_each_test_connection(self):
+        looks = []
+
+        def beat():
+            looks.append(self.routes_read)
+            if len(looks) == 3:
+                self.m.beat_stop.set()
+        with mock.patch.object(self.m, "_beat", side_effect=beat), mock.patch.object(egress, "BEAT_EVERY_S", 0.001):
+            self.m._heartbeat()
+        self.assertEqual(looks, [1, 2, 3], "one look when the reader began, then one after each test connection")
+        self.assertEqual(self.routes_read, 4)
 
     def test_a_reader_that_was_never_shown_to_read_the_kernel_log_is_unmeasured(self):
         self.k.attached = False
@@ -2685,6 +3998,73 @@ class KernelRule(KernelFixture):
         self.k.close()
         self.assertIsNone(self.k.gap())
 
+    def drive_call_that_said_no_pid(self):
+        """A drive call whose test connection never said which process made it: the harness, the
+        test connection's program and the drive helper, which sh ran in its own place, so both are
+        children of the harness. Returns the two programs' lines to the test connection's port."""
+        self.spawn(700, 160, name="Python")  # the drive harness
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.spawn(701, 700, name="egress-beat")
+        self.spawn(702, 700, name="perl")
+        return [kernel_connect(701, 9, process="egress-beat", local=51001),
+                kernel_connect(702, 9, process="perl", local=51002)]
+
+    def test_a_drive_helpers_connect_to_the_test_port_on_another_host_is_a_finding_though_a_test_connection_said_no_pid(self):
+        # The test connection goes to one address. A line that was read going anywhere else is not it.
+        lines = self.drive_call_that_said_no_pid()
+        self.exact[(702, 51002)] = ["203.0.113.9"]
+        out = self.judged(self.withheld() + lines)
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.9 port 9 (perl)", out["why"])
+        self.assertEqual([(k["pid"], k["outside"]) for k in out["kernel"]["unreported"]], [(702, ["203.0.113.9"])])
+
+    def test_the_same_is_a_finding_when_every_report_arrived(self):
+        lines = self.drive_call_that_said_no_pid()
+        self.exact[(702, 51002)] = ["203.0.113.9"]
+        out = self.judged(self.withheld(reported=range(1, 11)) + lines)
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.9 port 9 (perl)", out["why"])
+
+    def test_a_connect_that_may_be_the_drive_helpers_or_the_unsaid_test_connection_is_unmeasured_though_every_report_arrived(self):
+        # Both closed before they were read: nothing tells the helper's from the test connection's,
+        # so neither is judged, and a run in which a connection went unjudged is never clean.
+        lines = self.drive_call_that_said_no_pid()
+        out = self.judged(self.withheld(reported=range(1, 11)) + lines)
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("cannot be told from", out["why"])
+        self.assertIn("perl (pid 702)", out["why"])
+        self.assertEqual([(u["pid"], u["addresses"]) for u in out["kernel"]["unjudged"]], [(701, []), (702, [])])
+        self.assertEqual(out["kernel"]["unreported"], [])
+        self.assertIsNone(out["measured_to"])
+
+    def test_a_connect_to_the_test_connections_own_address_is_unjudged_too(self):
+        lines = self.drive_call_that_said_no_pid()
+        self.exact[(702, 51002)] = [egress.ATTACH_ADDRESS]
+        out = self.judged(self.withheld(reported=range(1, 11)) + lines[1:])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["pid"], u["addresses"]) for u in out["kernel"]["unjudged"]], [(702, ["198.51.100.1"])])
+
+    def test_a_test_connection_that_said_no_pid_and_left_no_line_changes_nothing_when_every_report_arrived(self):
+        self.drive_call_that_said_no_pid()
+        out = self.judged(self.withheld(reported=range(1, 11)))
+        self.assertEqual((out["verdict"], out["kernel"]["unjudged"]), ("clean", []), out)
+
+    def test_once_the_test_connection_said_its_pid_the_helpers_connect_to_its_port_is_judged_as_before(self):
+        lines = self.drive_call_that_said_no_pid()
+        egress.ledger_write(self.m.ledger, "drive-700-1-before-pid", "pid", pid=701, now=lambda: self.now[0])
+        out = self.judged(self.withheld(reported=range(1, 11)) + lines)
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("perl port 9 (UDP): closed before it could be read", out["why"])
+        self.assertEqual(out["kernel"]["unjudged"], [])
+
+    def test_the_attach_canarys_command_is_made_from_the_port_and_the_address_the_reader_knows_it_by(self):
+        with open(egress.__file__, errors="replace") as f:
+            written = [line for line in f if line.startswith("ATTACH = ")]
+        self.assertEqual(len(written), 1, written)
+        self.assertIn("ATTACH_PORT", written[0], "the port is written twice, so one can change without the other")
+        self.assertIn("ATTACH_ADDRESS", written[0])
+        self.assertEqual(egress.ATTACH, "{ :; } 3<>/dev/udp/%s/%d" % (egress.ATTACH_ADDRESS, egress.ATTACH_PORT))
+
     def test_a_line_is_timed_by_the_kernels_own_stamp(self):
         # The process that held the pid when the kernel wrote the line, never when it was read.
         self.spawn(270, SERVE, name="curl")
@@ -2719,6 +4099,7 @@ class KernelRule(KernelFixture):
         beat = self.m._beat
 
         def made():
+            os.makedirs(self.m.run_dir, exist_ok=True)  # the real one makes the run's own folder too
             with open(self.m.beat_program, "w") as f:
                 f.write("stand in\n")
         self.addCleanup(self.m._stop_beats)
@@ -2802,7 +4183,7 @@ class KernelRule(KernelFixture):
         self.spawn(210, SERVE)
         self.names[(210, 443)] = ["203.0.113.7"]
         self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0")])
-        with open(self.m.events_path) as f:
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
             events = [json.loads(line) for line in f]
         got = [e for e in events if e["event"] == "kernel"]
         self.assertEqual([(e["whose"], e["process"], e["pid"], e["port"], e["protocol"], e["addresses"]) for e in got],
@@ -2824,6 +4205,217 @@ class KernelRule(KernelFixture):
         self.assertEqual(self.k.kept, [])
 
 
+SETUP = 180  # setup's own process in these tables, which leads its group
+
+
+class KernelSetup(KernelFixture):
+    """Setup's connections in the kernel's connection log (claude-config#5343): tied to setup by its
+    process, judged against setup's own hosts while setup ran, and as the app's once it had ended."""
+
+    allow = tuple(v.EGRESS_LOCAL_HOSTS) + (API,)
+    monitor_args = {"setup_allow": list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY]}
+
+    def begin_reader(self):
+        """Setup starts before serve does, runs two processes, and has ended by the time serve starts."""
+        self.table.procs = dict(BASE)
+        self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
+                                               routes6=self.routes, clock=lambda: self.now[0], me=ME,
+                                               reading=lambda: dict(MEASURED_READING))
+        self.m.clock = lambda: self.now[0]
+        self.k.begin()
+        self.k.attached = True
+        self.spawn(BEATS, ME, name="egress-beat")
+        self.k.beats_by(BEATS)
+        self.spawn(SETUP, ME, group=SETUP, name="sh")
+        self.m.setup_started(SETUP)
+        self.spawn(181, SETUP)
+        # The listing of open internet sockets taken at setup's end: none, unless a test says.
+        self.still_open = []
+        self.m.open_sockets = self.listing
+
+    def listing(self):
+        if isinstance(self.still_open, Exception):
+            raise self.still_open
+        return list(self.still_open)
+
+    def end_setup(self, left=()):
+        """Setup's command ends, with everything it started but `left`, and serve starts."""
+        self.exits(*[pid for pid in (SETUP, 181) if pid not in left])
+        self.m.setup_ended()
+        self.now[0] += 1.0
+        self.spawn(SERVE, ME, name="sh")
+        self.m.serve_started(SERVE)
+
+    def tie(self, pid, when=None):
+        return self.k.kind(self.k.procs.at(pid, self.now[0] if when is None else when))[0]
+
+    def test_setup_and_what_it_started_are_setups_and_never_the_monitors_own(self):
+        self.spawn(182, 181)
+        self.table.procs[183] = (1, SETUP, "node")  # in setup's group, first seen after its parent had exited
+        self.tick()
+        self.assertEqual([self.tie(p) for p in (SETUP, 181, 182, 183)], ["setup"] * 4)
+        self.assertEqual(self.tie(BEATS), "own")
+
+    def test_serve_is_still_the_runs_beside_a_setup(self):
+        self.end_setup()
+        self.spawn(210, SERVE)
+        self.assertEqual([self.tie(SERVE), self.tie(210)], ["run", "run"])
+
+    def test_what_setup_left_in_a_session_of_its_own_is_listed_as_setups_long_after_setup_has_ended(self):
+        self.spawn(182, 181, group=182, name="daemon")
+        self.end_setup()
+        self.now[0] += 600.0
+        self.assertEqual(sorted((rec["pid"], whose) for rec, whose in self.m.still_running()),
+                         [(182, "setup"), (SERVE, "run")])
+
+    def connects(self, pid, port):
+        return kernel_connect(pid, port, protocol="tcp", interface="en0")
+
+    def setup_reaches(self, *more, names=(REGISTRY,)):
+        """Setup's child reports a connection and the kernel logs it, then `more` lines."""
+        self.names[(181, 443)] = list(names)
+        self.read(self.withheld() + [report(181, 443, self.m.setup_tag, at=self.now[0]), self.connects(181, 443)]
+                  + list(more))
+
+    def placed(self, out):
+        return [(d["address"], d["allowed"], d["when"]) for d in out["destinations"]]
+
+    def test_a_setup_connection_in_the_log_is_judged_against_setups_list(self):
+        self.setup_reaches()
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
+
+    def test_a_log_that_was_not_whole_leaves_setup_its_excuse_where_nothing_was_left_open(self):
+        # Every test connection is reported, so nothing asks the log to stand in, and the kernel
+        # skipped a line. What decides setup's excuse is the listing of open connections alone.
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld(reported=range(1, 11)) + [
+            report(181, 443, self.m.setup_tag, at=self.now[0]), self.connects(181, 443),
+            kernel_connect(BEATS, 20011, process="egress-beat", skipped=1060)])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["kernel"]["state"], "unmeasured", out)
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
+
+    def test_a_setup_report_with_no_line_in_the_log_is_judged_against_setups_list(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld(reported=range(1, 11)) + [report(181, 443, self.m.setup_tag, at=self.now[0])])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("clean", [(REGISTRY, True, "during")]), out)
+
+    def test_a_reported_connection_to_a_host_still_held_is_judged_once_as_the_apps_with_its_line(self):
+        self.still_open = [held(REGISTRY, pid=181, process="node")]
+        self.setup_reaches()
+        self.end_setup(left=(181,))
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], self.placed(out)), ("not-clean", [(REGISTRY, False, "open")]), out)
+        # The report names the line's address, so the line is no connection that no report named.
+        self.assertEqual(out["kernel"]["unreported"], [], out)
+
+    def test_a_connection_to_a_host_still_held_that_only_the_kernel_logged_is_judged_as_the_apps(self):
+        self.still_open = [held(REGISTRY, pid=950, process="keeper")]
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld() + [self.connects(181, 443)])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(k["outside"], k["by"], k["when"]) for k in out["kernel"]["unreported"]],
+                         [([REGISTRY], "setup", "open")])
+        self.assertIn("still open when setup had ended", out["why"])
+        self.assertIn("held by keeper (pid 950)", out["why"])
+
+    def test_with_no_listing_a_connection_only_the_kernel_logged_is_excused_by_neither_list_alone(self):
+        self.still_open = egress.Unavailable("lsof did not answer within 10s")
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld() + [self.connects(181, 443)])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(k["outside"], k["by"], k["when"]) for k in out["kernel"]["unreported"]],
+                         [([REGISTRY], "setup", "unchecked")])
+        self.assertIn("lsof did not answer within 10s", out["why"])
+
+    def test_a_later_process_given_the_number_setup_had_is_not_setups(self):
+        self.end_setup()
+        self.now[0] += 100.0
+        self.spawn(SETUP, ME, name="python3")  # as one of the monitor's own short programs would be
+        self.spawn(191, SETUP, group=SETUP)
+        self.tick()
+        self.assertEqual([self.tie(SETUP), self.tie(191)], ["own", "own"])
+
+    def test_a_connection_setup_made_that_only_the_kernel_logged_is_judged_against_setups_list(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read(self.withheld() + [self.connects(181, 443)])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertTrue(out["kernel"]["stood_in"])
+        self.assertEqual([(k["addresses"], k["outside"], k["by"], k["when"]) for k in out["kernel"]["unreported"]],
+                         [([REGISTRY], [], "setup", "during")])
+        self.assertIn("%s port 443 (%s, by setup)" % (REGISTRY, REGISTRY), out["why"])
+
+    def test_a_connection_setup_made_outside_its_list_that_only_the_kernel_logged_is_not_clean(self):
+        self.names[(181, 443)] = [API]
+        self.read(self.withheld() + [self.connects(181, 443)])
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("connections by setup to hosts outside egress.setup_allow that no sandbox report named: %s port 443"
+                      % API, out["why"])
+
+    def test_the_app_reaching_setups_host_in_the_kernels_log_is_not_clean_as_before(self):
+        self.end_setup()
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = [REGISTRY]
+        out = self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("connections by serve or the drive helper to hosts outside egress.allow that no sandbox report"
+                      " named: %s port 443" % REGISTRY, out["why"])
+
+    def test_a_process_setup_left_running_is_judged_as_the_app_is_in_the_kernels_log_too(self):
+        self.end_setup(left=(181,))
+        self.names[(181, 443)] = [REGISTRY]
+        out = self.judged(self.withheld() + [kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("after setup had ended", out["why"])
+        self.assertEqual([(k["outside"], k["when"]) for k in out["kernel"]["unreported"]], [([REGISTRY], "after")])
+
+    def test_a_report_made_while_setup_ran_covers_no_connection_the_same_process_made_after_it_ended(self):
+        # One process, one port, the registry both times: the report is of the connection made
+        # while setup ran, and the line the kernel wrote after setup ended is a connection no
+        # report was read for.
+        self.setup_reaches()
+        self.end_setup(left=(181,))
+        out = self.judged([kernel_connect(181, 443, protocol="tcp", interface="en0", local=51001)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([(k["outside"], k["when"]) for k in out["kernel"]["unreported"]], [([REGISTRY], "after")])
+
+    def test_a_setup_connection_the_sandbox_reported_is_judged_once_by_its_report(self):
+        self.setup_reaches()
+        self.end_setup()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["kernel"]["unreported"]), ("clean", []), out)
+        self.assertEqual([(d["address"], d["reports"], d["when"]) for d in out["destinations"]], [(REGISTRY, 1, "during")])
+
+    def test_a_line_by_setup_is_recorded_as_setups_when_it_is_read(self):
+        self.names[(181, 443)] = [REGISTRY]
+        self.read([kernel_connect(181, 443, protocol="tcp", interface="en0")])
+        with open(egress.shown(self.m.rdir, "egress.jsonl")) as f:
+            self.assertEqual([(e["pid"], e["whose"]) for e in map(json.loads, f) if e.get("event") == "kernel"],
+                             [(181, "setup")])
+
+
 class KernelStarting(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -2834,7 +4426,7 @@ class KernelStarting(unittest.TestCase):
 
     def kernel(self, connect, table=None, **kw):
         k = self.m.kernel = egress.Kernel(self.m, table=table or FakeTable(BASE), settings=lambda: dict(self.settings),
-                                          routed6=lambda: False, me=ME, connect=connect,
+                                          routes6=lambda: ROUTES_HOME, me=ME, connect=connect,
                                           reading=lambda: dict(MEASURED_READING), **kw)
         self.addCleanup(k.close)
         return k
@@ -2892,6 +4484,20 @@ class KernelStarting(unittest.TestCase):
         self.k = self.kernel(lambda port: self.fail("no connection is made once the settings are known to be short"))
         self.k.start()
         self.assertIn("net.inet.tcp.log.enable", self.k.failure)
+
+    def test_what_the_run_starts_is_still_watched_for_where_the_kernels_log_cannot_stand_in(self):
+        # Ending what a run started rests on the process table alone (claude-config#5444).
+        self.settings["net.inet.tcp.log.enable"] = 0
+        table = FakeTable(BASE)
+        self.k = self.kernel(lambda port: None, table=table)
+        self.k.start()
+        self.assertIn("net.inet.tcp.log.enable", self.k.failure)
+        self.assertTrue(self.k.procs.thread.is_alive(), "nothing is looking at the process table")
+        table.procs[SERVE] = (ME, SERVE, "sh")
+        self.k.serve(SERVE)
+        table.procs[211] = (SERVE, 211, "daemon")
+        self.assertEqual(sorted((rec["pid"], whose) for rec, whose in self.k.still_running()),
+                         [(SERVE, "run"), (211, "run")])
 
     def test_a_check_that_calls_launchd_sandboxed_cannot_be_relied_on(self):
         self.k = self.kernel(lambda port: None, table=FakeTable(BASE, free=()))

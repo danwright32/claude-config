@@ -41,9 +41,11 @@ The bundle is a folder the hook writes:
                                first alone, #3838). Pictures taken at an older commit ask the same
                                about a file of a pictured area: all three for one the pull request
                                touches, the first alone for one its list does not name (#3838)
-  modes.json | modes.err       GitHub's answer to the one GraphQL read the judge wrote (#3574): the
+  modes.json | modes.err       GitHub's answer to the GraphQL read the judge asks for (#3574): the
                                mode of each file those compares would let a record outlive, at the
-                               four commits compared, since a compare shows no change of mode
+                               four commits compared, since a compare shows no change of mode. One
+                               read, or several when one would be too long for a command line
+                               (_modes_calls), their answers joined into one (_modes_joined)
   repo.json | repo.err        gh api repos/<slug>, read only when a screenshots block links images,
                                for whether the repository is public (#2516)
   shots/<commit>.json | .err   the folder of pictures a screenshots block links, listed at that commit
@@ -53,8 +55,9 @@ CLI: merge_check.py verdict <bundle> [--final]
   Prints {"need": {"guides": [{area, path}], "compares": [sha], "diffs": [{from, to}], "modes":
   null or {query, variables}, "listings": [{commit, folder}], "repo": true or false}} while the
   bundle lacks something a verdict needs; the hook fetches those (diffs into
-  compare/<from>...<to>.json, the modes by sending that GraphQL query as it is and keeping the answer
-  in modes.json, listings into shots/<commit>.json, the repository into repo.json) and asks again,
+  compare/<from>...<to>.json, the modes by the reads modes-calls below prints, their answers joined
+  by modes-join into modes.json, listings into shots/<commit>.json, the repository into repo.json)
+  and asks again,
   since one answer can call for another, and the last time
   with --final, where anything still missing is GitHub unreadable. Otherwise the verdict: {"mode", "passed",
   "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
@@ -70,9 +73,20 @@ CLI: merge_check.py verdict <bundle> [--final]
   attempted (claude-config#5284). A run is
   attempted for an area once the pull request's comments hold a well formed record for it that
   speaks for the head (made there, or at an older commit the pull request's own patch has left the
-  area alone since), or this machine holds a receipt run_session.py start wrote at the head naming
-  it. Exit 0 whenever it printed an answer, 2 on usage; a crash prints no JSON, and the hook
+  area alone since), or this machine keeps the record of a run run_session.py start made at the
+  head naming it, with the receipt beside that run still that record (#5370). A run at the head
+  that is refused (receipt-disagrees, run-not-kept) is no attempt, and the refusal names it and
+  why in place of saying no run was attempted. Exit 0 whenever it printed an answer, 2 on usage; a crash prints no JSON, and the hook
   refuses on that.
+
+CLI: merge_check.py modes-calls <bundle>   (claude-config#5317)
+  The reads that answer the modes the verdict on <bundle> asks for: gh's words for each, after
+  `gh`, one JSON array a line, built by _modes_calls, the builder need() sends its own reads with. It
+  prints nothing when the verdict asks for no modes. Exit 0 whenever it printed them, 2 on usage.
+
+CLI: merge_check.py modes-join <answer file>...
+  Those reads' answers, in the order they were sent, printed as one answer for modes.json
+  (_modes_joined). Exit 0 whenever it printed it, 2 on usage, 4 for a file that is not UTF-8.
 
 CLI: merge_check.py need --repo <owner/name> --pr <n>   (claude-config#5226)
   Asked by a session's merge step before it merges, never by the hook: whether the pull request
@@ -102,6 +116,9 @@ on the base branch, which no run record verifies, #3471), base-guide-kind-unknow
 files-incomplete, unowned-file,
 ambiguous-file, no-record, malformed-record, failing-record, record-not-base-guide,
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
+run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
+receipt-disagrees (the receipt beside a run is not the run's own record, #5370; a record still
+held to be written past the reader's limit is receipt-unreadable, quoting record-held),
 receipt-mismatch, receipt-not-stopped, record-not-rendered, record-edited, egress-unmeasured,
 egress-not-clean, stamp-missing, stamp-failed, stamp-mismatch, no-drive, merge-unpinned,
 merge-pinned-elsewhere. The screenshots check (#2516, screenshots.py) has its own, judged under
@@ -459,12 +476,13 @@ class _Asked:
 
 
 def _modes_request(slug, wanted):
-    """The one GraphQL read that gives the mode of every (commit, path) in `wanted`, as the body gh
-    sends: {query, variables}. Every commit and path travels as a variable, never in the query's own
-    text, so a file's name cannot change what is asked. Each commit answers with its own oid and each
-    file with its own path, so the answer is read by what it says, not by where it sits (_modes_read).
-    One call whatever the count, where the trees API takes one call a commit and the contents API
-    gives no mode at all (measured, 2026-11-27)."""
+    """The GraphQL read that gives the mode of every (commit, path) in `wanted`, as {query,
+    variables}. Every commit and path travels as a variable, never in the query's own text, so a
+    file's name cannot change what is asked. Each commit answers with its own oid and each file with
+    its own path, so the answer is read by what it says, not by where it sits (_modes_read). One
+    read covers any count of commits and files, where the trees API takes one call a commit and the
+    contents API gives no mode at all (measured, 2026-11-27); only the length of a command line
+    splits it (_modes_calls)."""
     owner, _, name = slug.partition("/")
     commits, paths = sorted({c for c, _ in wanted}), sorted({p for _, p in wanted})
     variables = {"owner": owner, "name": name}
@@ -477,6 +495,58 @@ def _modes_request(slug, wanted):
         for i, c in enumerate(commits))
     return {"query": "query(%s){repository(owner:$owner,name:$name){%s}}" % (",".join(declared), asked),
             "variables": variables}
+
+
+# The most bytes the words of one modes read may take. macOS gives a program 1 MiB for its
+# words and environment together, and the guard on gh hands the whole command to every merge gate in
+# an environment variable and in JSON, so one read keeps to a tenth of that. A setting, not a
+# measurement.
+MODES_ARGS_MAX = 100000
+
+
+def _modes_args(body):
+    """gh's words for a modes read: the document and every variable on the command line, where the
+    guard on gh reads the document and sees it merges nothing (claude-config#5308). A document read
+    from a file names no pull request, so the guard holds it as a possible merge. -f sends each value
+    as the string it is, never as a number, a boolean or a file's contents."""
+    return ["api", "graphql", "-f", "query=" + body["query"]] + [
+        w for k, val in body["variables"].items() for w in ("-f", "%s=%s" % (k, val))]
+
+
+def _modes_calls(slug, wanted):
+    """gh's words for the reads that give the mode of every (commit, path) in `wanted`: one read, or
+    as many as keep each one's words within MODES_ARGS_MAX, every pair asked in exactly one. A part
+    too long is cut in half, with a file's commits kept together where they can be. One pair is
+    always one read, whatever its length."""
+    pairs = sorted(set(wanted), key=lambda w: (w[1], w[0]))
+    out, todo = [], [pairs]
+    while todo:
+        part = todo.pop(0)
+        args = _modes_args(_modes_request(slug, set(part)))
+        if len(part) > 1 and sum(len(a.encode("utf-8", errors="surrogateescape")) + 1 for a in args) > MODES_ARGS_MAX:
+            todo[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
+        else:
+            out.append(args)
+    return out
+
+
+def _modes_joined(texts):
+    """The answers to several modes reads as one answer _modes_read takes: each read's commits side by
+    side under one repository, read by what each says (_modes_read), not by its key. One answer is
+    kept as GitHub gave it, and so is the first answer that is not one to trust whole, which the
+    judge then refuses as it would refuse that answer alone."""
+    if len(texts) == 1:
+        return texts[0]
+    repo = {}
+    for i, text in enumerate(texts):
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            return text
+        if _modes_read(answer) is None:
+            return text
+        repo.update(("b%d%s" % (i, k), val) for k, val in answer["data"]["repository"].items())
+    return json.dumps({"data": {"repository": repo}})
 
 
 def _modes_read(answer):
@@ -901,7 +971,7 @@ class _Verdict:
                " reads" % self.head[:7]
 
     def rerun(self):
-        """What to do about a receipt, or a log beside it, that cannot be read on this machine."""
+        """What to do about a run's record, or a log kept with it, that cannot be read on this machine."""
         return "Run this area again at %s on this machine: a new run writes a new receipt" % self.head[:7]
 
     def base_commit(self, q):
@@ -1097,12 +1167,16 @@ class _Verdict:
             self.add("receipt-other-machine", name, "%s was run on %s, and its receipt lives only there. Merge from %s,"
                      " or run the area again on this machine (%s)" % (at, rec["machine"], rec["machine"], this))
             return
+        # The run's own record, which the app the run served cannot write. The receipt beside the
+        # run is that app's to rewrite, so it is compared with the record and never judged.
         try:
-            r = v.load_receipt(rid, self.home)
+            r = v.load_record(rid, self.home)
         except v.VerificationError as e:
             kind, msg = e.problems[0]
             if kind == "receipt-missing":
                 self.add("receipt-missing", name, "receipt %s, named by its record, is not on this machine: %s" % (rid, msg))
+            elif kind in ("run-not-kept", "receipt-disagrees"):
+                self.add(kind, name, msg)
             else:
                 self.add("receipt-unreadable", name, "receipt %s could not be read (%s: %s). %s" % (rid, kind, msg, self.rerun()))
             return
@@ -1121,7 +1195,21 @@ class _Verdict:
         egress = r.get("egress") if isinstance(r.get("egress"), dict) else {}
         verdict = egress.get("verdict")
         why = egress.get("why") or "no reason recorded"
-        if verdict in (None, "unmeasured"):
+        # What a verdict means depends on the method it was reached by, so one reached by a method
+        # this check does not know is no measurement here, whatever it says. A receipt that names
+        # no method is from before a run recorded one, and is read as one that measured.
+        method = v.egress_method(egress)
+        if method is None:
+            self.add("egress-unmeasured", name, "receipt %s records egress under an egress method this check does not"
+                     " know (%s), so its verdict (%s) cannot be read as a measurement: it is taken as unmeasured. The"
+                     " methods are %s. Run the area again with this Mac's verification-guides skill"
+                     % (rid, json.dumps(egress["method"]), verdict, " and ".join(v.EGRESS_METHODS)))
+        elif verdict in (None, "unmeasured") and method == v.EGRESS_REFUSE:
+            self.add("egress-unmeasured", name, "receipt %s records egress as unmeasured (%s), so the run cannot show"
+                     " the sandbox refused every connection off this machine, which is what the project's"
+                     " egress.method (refuse) rests on. Run the area again on a Mac where the block can be proved at"
+                     " both ends of the run" % (rid, why))
+        elif verdict in (None, "unmeasured"):
             self.add("egress-unmeasured", name, "receipt %s records egress as unmeasured (%s), so the run cannot show"
                      " the served app reached nothing outside the project's egress.allow. Run the area again on a Mac"
                      " where the egress monitor can measure the whole run" % (rid, why))
@@ -1152,8 +1240,10 @@ class _Verdict:
     def judge_rendered(self, name, rec, rid, at):
         """Is the posted record exactly one record render wrote for this receipt (#1572)?
 
-        The receipt proves the run happened; only the fingerprint render left beside it proves the
-        results posted are the ones it rendered, so a comment edited by hand afterwards is refused.
+        The run's record proves the run happened; only the fingerprint render kept in the run's own
+        folder proves the results posted are the ones it rendered, so a comment edited by hand
+        afterwards is refused. A fingerprint beside the receipt, where the app the run served can
+        write one, proves nothing and is never opened.
         """
         try:
             rendered = v.load_rendered(rid, self.home)
@@ -1162,9 +1252,10 @@ class _Verdict:
                 rid, *e.problems[0], self.rerun()))
             return
         if name not in rendered:
-            self.add("record-not-rendered", name, "receipt %s holds no record render wrote for this area, so %s was not"
-                     " written by verification.py record render on this machine (or was rendered before render kept"
-                     " fingerprints). Render it with record render and post that comment unchanged" % (rid, at))
+            self.add("record-not-rendered", name, "the run of receipt %s keeps no fingerprint of a record render wrote"
+                     " for this area, so %s was not written by verification.py record render on this machine (or"
+                     " was rendered before render kept fingerprints in the run's own folder). Render it with record"
+                     " render and post that comment unchanged" % (rid, at))
         elif v.record_digest(rec) not in rendered[name]:
             self.add("record-edited", name, "%s is not any record verification.py record render wrote for it: the"
                      " comment was changed after it was rendered (a result, a note or a check's text). Post the"
@@ -1197,7 +1288,7 @@ class _Verdict:
             body = "%s would pass: %s has a passing verification run at its head." % (pr, scope)
         else:
             body = "%s would be refused in block mode:\n%s" % (pr, "\n".join(lines))
-        untold, owed, unpinned = self.run_owed(touched)
+        untold, owed, unpinned, left_out = self.run_owed(touched)
         tally = self.tally(passed) if self.record else "Not tallied: asked before the merge, not by it."
         says_warn = "%s on %s says mode warn" % (v.AREAS_PATH, self.where)
         override = "Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>."
@@ -1208,13 +1299,20 @@ class _Verdict:
             return self.answer(mode, passed, "refuse", text, touched)
         if owed:
             names = _named(owed)
-            text = "Refusing to merge %s: no verification run was attempted at this head for %s. Warn mode (%s) merges" \
+            # A run that was started at the head and is refused is no attempt, and is never the
+            # same as a head no run was started at: it is named, with why it does not count.
+            found = "no verification run was attempted at this head for %s" % names if not left_out else \
+                "a verification run was started at this head and is refused, so none counts as attempted there for" \
+                " %s. Refused, by the id that names this head: %s" % (
+                    names, "; ".join("run %s (%s: %s)" % one for one in left_out))
+            text = "Refusing to merge %s: %s. Warn mode (%s) merges" \
                    " on a run that failed, never on no run. Do the verification-guides skill's RUN step for %s" \
                    " (python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo %s --pr %s says" \
                    " what it needs), post the record it renders, and merge again. A run counts as attempted for an" \
                    " area once this pull request's comments hold a well formed record for it that speaks for this" \
-                   " head, or this machine holds a receipt run_session.py start wrote at this head naming it." \
-                   " %s\n%s\n%s" % (pr, names, says_warn, names, self.slug, self.number, body, tally, override)
+                   " head, or this machine keeps the record of a run run_session.py start made at this head naming" \
+                   " it, with the receipt beside that run still that record." \
+                   " %s\n%s\n%s" % (pr, found, says_warn, names, self.slug, self.number, body, tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         if unpinned:
             text = "Refusing to merge %s: it does not pin the head its verification run was judged at, so a later push" \
@@ -1227,21 +1325,25 @@ class _Verdict:
     def run_owed(self, touched):
         """What keeps a warn mode merge from going ahead: the problems that leave it unknown whether
         a run is needed (the ones `need` refuses to answer on, about the pull request as a whole),
-        the areas `need` asks a run for that none was attempted at the head of, and the problems of
-        a merge that does not pin the head judged, where a run verifies an area it touches."""
+        the areas `need` asks a run for that none was attempted at the head of, the problems of
+        a merge that does not pin the head judged, where a run verifies an area it touches, and,
+        where an area is owed a run, the runs at the head that were refused and so counted for
+        none, each as (receipt id, kind, message)."""
         untold = [p for p in self.problems if p["area"] is None and p["kind"] in NEED_STOPS]
         sorted_ = sort_areas(self.problems, touched)
         owed = [a for a in sorted_["run"] if a not in self.attempted]
+        left_out = []
         if owed:
             started = set()
-            for r in v.receipts_at(self.head, self.home):
+            records, left_out = v.runs_at(self.head, self.home)
+            for r in records:
                 started.update(a for a in r.get("areas") or [] if isinstance(a, str))
             owed = [a for a in owed if a not in started]
         # A run speaks for the head it was judged at. A merge that does not pin that head can land a
         # later push no run was attempted at, so where a run verifies an area it touches it is held
         # for the pin whatever its run found.
         unpinned = [p for p in self.problems if p["kind"] in PIN_KINDS] if sorted_["passing"] or sorted_["run"] else []
-        return untold, owed, unpinned
+        return untold, owed, unpinned, left_out if owed else []
 
     def tally(self, passed):
         try:
@@ -1690,9 +1792,12 @@ def need(slug, number, gh=_gh, home=None):
                 f.write(text)
 
         def fetch(name, what, args, absent=None):
+            keep(name, what, gh(args), absent)
+
+        def keep(name, what, got, absent=None):
             """One read for the judge, kept as the hook keeps it: the answer, `absent` on a 404 where
             the judge reads one as absent, or a .err saying why there is none."""
-            rc, text, err = gh(args)
+            rc, text, err = got
             stem = name.rsplit(".", 1)[0]
             if rc == 0:
                 put(name, text)
@@ -1717,7 +1822,12 @@ def need(slug, number, gh=_gh, home=None):
             # As the hook does: the pull request's own copy, only where it changes the file (#5263).
             fetch("areas.head.json", "%s at the head commit %s" % (v.AREAS_PATH, head),
                   raw + ["repos/%s/contents/%s?ref=%s" % (slug, v.AREAS_PATH, head)])
-        answer = verdict(work, home=home, record=False)
+        def judge(final=False):
+            # verdict(), with the judge kept: its modes_wanted are the pairs need["modes"] asks for.
+            j = _Verdict(work, home, record=False)
+            return j.run(final), j
+
+        answer, judged = judge()
         rounds = 0
         while "need" in answer:
             rounds += 1
@@ -1736,15 +1846,22 @@ def need(slug, number, gh=_gh, home=None):
                           "the changes from %s to %s" % (d["from"], d["to"]),
                           ["api", "repos/%s/compare/%s...%s" % (slug, d["from"], d["to"])])
             if ask.get("modes"):
-                put("modes.ask", json.dumps(ask["modes"]))
-                fetch("modes.json", "the file modes", ["api", "graphql", "--input", os.path.join(work, "modes.ask")])
+                # The pairs ask["modes"] names, in as many reads as keep each one's words short
+                # enough to stand on the command line, and the first read that fails is the answer.
+                reads = []
+                for args in _modes_calls(judged.slug, judged.modes_wanted):
+                    reads.append(gh(args))
+                    if reads[-1][0] != 0:
+                        break
+                rc, _text, err = reads[-1]
+                keep("modes.json", "the file modes", (rc, _modes_joined([r[1] for r in reads]) if rc == 0 else "", err))
             if ask.get("repo"):
                 fetch("repo.json", "whether %s is public" % slug, ["api", "repos/%s" % slug])
             for lst in ask.get("listings") or []:
                 if SHA_PAIR.match(lst.get("commit") or "") and SHOTS_FOLDER.match(lst.get("folder") or ""):
                     fetch(os.path.join("shots", lst["commit"] + ".json"), "the pictures in %s at %s" % (lst["folder"], lst["commit"]),
                           ["api", "repos/%s/contents/%s?ref=%s" % (slug, lst["folder"], lst["commit"])])
-            answer = verdict(work, home=home, final=rounds >= NEED_ROUNDS, record=False)
+            answer, judged = judge(final=rounds >= NEED_ROUNDS)
 
     problems = answer["problems"]
     stops = [(p["kind"], p["message"]) for p in problems if p["kind"] in NEED_STOPS]
@@ -2133,6 +2250,30 @@ def main(argv):
                   % (e.object[e.start], e.start), file=sys.stderr)
             return 4
         return 0
+    if len(argv) == 2 and argv[0] == "modes-calls":
+        try:
+            judged = _Verdict(argv[1], None, record=False)
+            asked = judged.run(False)
+        except UnicodeDecodeError as e:
+            print("merge_check: a file in the bundle holds a byte that is not UTF-8 (0x%02x at offset %d)"
+                  % (e.object[e.start], e.start), file=sys.stderr)
+            return 4
+        if (asked.get("need") or {}).get("modes"):
+            for call in _modes_calls(judged.slug, judged.modes_wanted):
+                print(json.dumps(call))
+        return 0
+    if len(argv) >= 2 and argv[0] == "modes-join":
+        texts = []
+        for path in argv[1:]:
+            try:
+                with open(path, encoding="utf-8", errors="strict") as f:
+                    texts.append(f.read())
+            except UnicodeDecodeError as e:
+                print("merge_check: the answer %s holds a byte that is not UTF-8 (0x%02x at offset %d)"
+                      % (path, e.object[e.start], e.start), file=sys.stderr)
+                return 4
+        sys.stdout.write(_modes_joined(texts))
+        return 0
     if len(argv) in (2, 3) and argv[0] == "verdict" and argv[2:] in ([], ["--final"]):
         try:
             # Named apart from the module `v`, which a local of that name hides for the whole function.
@@ -2144,7 +2285,8 @@ def main(argv):
             return 4
         print(json.dumps(said, indent=2))
         return 0
-    print("merge_check: usage: merge_check.py verdict <bundle> [--final] | merge_check.py need --repo <owner/name> --pr <n>"
+    print("merge_check: usage: merge_check.py verdict <bundle> [--final] | merge_check.py modes-calls <bundle>"
+          " | merge_check.py modes-join <answer file>... | merge_check.py need --repo <owner/name> --pr <n>"
           " | merge_check.py unseen [--detach] [--repo <owner/name>]...",
           file=sys.stderr)
     return 2

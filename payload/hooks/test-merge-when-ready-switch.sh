@@ -416,6 +416,8 @@ AURL="https://github.com/acme/widget/actions/runs/501"
 TIMINGS="$MWR_TIMINGS_DIR/acme/widget.jsonl"
 args_of(){ grep "^$1 " "$ST/line-args" 2>/dev/null; }
 line_of(){ jq -r '.line // "none"' "$TIMINGS" 2>/dev/null | tail -n 1; }
+# Every decline and cancel the run met, as line|why pairs joined by ;, or none without the field.
+whys_of(){ jq -r 'if has("line_why") then [.line_why[] | "\(.line)|\(.why)"] | join(";") else "none" end' "$TIMINGS" 2>/dev/null | tail -n 1; }
 # #9's run holds the turn and #7's waits next behind it. Each sleep runs this step: the first has #9
 # say its head is up to date, the second has #9 merge and leave, and once #7 is updated its new
 # head's checks go green.
@@ -454,7 +456,7 @@ check_eq "#4772 at-turn is asked once the turn is taken, and before the update" 
 check "#4772 a passed test is said, and the run is updated at once" "#7's ahead test passed for the tree its update will make, and that tree's reuse record is stored, so it is updated now and its own run can stand on that one." "$out"
 check_eq "#4772 after-update is asked for the head the update made" "after-update --repo acme/widget --pr 7 --head $NEW --now" "$(args_of after-update | sed -n -E '1{s/ [0-9]+$//;p;}')"
 check "#4772 a hit is said" "#7's own run stood on its ahead test (run 601)" "$out"
-check_eq "#4772 the timing record names what the line did, at version 2" "2|hit" "$(jq -r '.v' "$TIMINGS" 2>/dev/null | tail -n 1)|$(line_of)"
+check_eq "#5486 the timing record names what the line did, at version 3, with no decline or cancel met" "3|hit|" "$(jq -r '.v' "$TIMINGS" 2>/dev/null | tail -n 1)|$(line_of)|$(whys_of)"
 # R3: the line changes nothing about how the merge is made. It goes through the same squash merge
 # as any other, matched to the head, read back as merged, with the closing keywords judged first,
 # so GitHub closes the issues it names; nothing is pushed from a branch under merge-line/.
@@ -510,6 +512,59 @@ check "#4772 a tree canceled because main moved outside the line is said, naming
 check "#4772 and a test canceled at the turn is said the same way" "#7's ahead test was canceled: main moved to 5555555, a merge outside the line." "$out"
 check_eq "#4772 a canceled test is never asked whether the update stood on it" "" "$(args_of after-update)"
 check_eq "#4772 the timing record names the outside move, as its own tally" "canceled:outside-move|0" "$(line_of)|$rc"
+check_eq "#5486 and keeps each cancel whole: the tree before, canceled at a tick, and the one canceled at the turn" \
+  "canceled:outside-move|prev=outside-move:4444444444444444444444444444444444444444;canceled:outside-move|outside-move sha=5555555555555555555555555555555555555555" "$(whys_of)"
+
+# THE HOLDER STOPPED WITHOUT MERGING (claude-config#5018): main never moved, so the cancel at the turn
+# says that, and is tallied by its own name, never as an outside move.
+ahead_world
+printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" > "$ST/ls-tick"
+printf '%s\n' "canceled holder-not-merged sha=5555555555555555555555555555555555555555 calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#5018 a test canceled because the pull request ahead stopped without merging is said as that" "#7's ahead test was canceled: the pull request it was built on stopped without merging, so main is still at 5555555." "$out"
+check_not "#5018 and never as a merge outside the line" "a merge outside the line" "$out"
+check_eq "#5018 the timing record names it, as its own tally" "canceled:holder-not-merged|0" "$(line_of)|$rc"
+check_eq "#5486 with its whole reason" "canceled:holder-not-merged|holder-not-merged sha=5555555555555555555555555555555555555555" "$(whys_of)"
+
+# TWO HELPERS STARTED AT ONCE (claude-config#5018): the orchestrate skill starts each ready pull
+# request's helper as soon as it is ready and leaves the order to the turn. #9's helper is a real run,
+# started first and held asleep at a pipe while its checks run, so it holds the turn; #7's, started
+# beside it, waits behind #9 without touching its pull request, and asks the line to test it on top
+# of #9. With the switch off the two queue the same way and the line is asked nothing.
+hold_sleep(){ (
+  set +e +u
+  : > "$ST/asleep-$HOLD_ME"
+  read -r -t "$HANG_S" _ <> "$ST/hold-$HOLD_ME" || exit 0
+  [ ! -e "$ST/stop-$HOLD_ME" ] || kill -TERM "$$"
+  exit 0
+) }
+export -f hold_sleep
+export HANG_S
+two_run(){   # two_run <on|off>: #9 holding the turn in a real run, then #7 started beside it
+  fresh "$OLD" 0 "$PENDING"; [ "$1" != on ] || switch_on
+  fifo_gate_make "$ST/hold-9" || bad "#5018 ($1) #9's pipe could not be made"
+  printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" > "$ST/ls-tick"
+  ( cd "$REPO" && HOLD_ME=9 MWR_SLEEP=hold_sleep MWR_LINE_SCRIPT="$AL" mwr_helper 9 --squash > "$ST/run-9.out" 2>&1 ) &
+  two_pid=$!
+  hang_wait "[ -e '$ST/asleep-9' ]" 0.01 || bad "#5018 ($1) #9's run never reached its wait on checks"
+  out="$(MWR_LINE_SCRIPT="$AL" MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+  : > "$ST/stop-9"; fifo_gate_say "$ST/hold-9" "let #9 go" go || true
+  fifo_gate_reap "$two_pid" "#9's run" >/dev/null
+  out9="$(cat "$ST/run-9.out" 2>/dev/null)"
+}
+two_run on
+check "#5018 the first helper takes the turn" "Took the turn to merge in acme/widget" "$out9"
+check "#5018 the second, started beside it, waits behind it" "waiting for its turn to merge in acme/widget, which #9 holds (1 ahead of it in line)." "$out"
+check_eq "#5018 and is still waiting when its looks run out" "3" "$rc"
+check_eq "#5018 the line is asked to test it on top of the run holding the turn" \
+  "tick --repo acme/widget --pr 7 --holder-pr 9 --ticket 2 --pid" "$(args_of tick | sed -n -E '1{s/ --pid .*/ --pid/;p;}')"
+check "#5018 and the ahead test is started and said" "Testing #7 ahead of its turn, on top of #9 on top of main: built merge-line/0123456789abcdef on GitHub and started its checks there." "$out"
+check_eq "#5018 nothing was updated or merged under the run holding the turn" "0 0" "$(count gh-calls 'pr update-branch') $(count gh-calls 'pr merge')"
+check_eq "#5018 each run gave its place up as it stopped" "" "$(ls "$MWR_TURN_DIR/acme/widget" 2>/dev/null | grep -E '^[0-9]+$')"
+two_run off
+check "#5018 with the switch off the second still waits behind the first" "which #9 holds (1 ahead of it in line)." "$out"
+check_eq "#5018 and still touches nothing" "3 0 0" "$rc $(count gh-calls 'pr update-branch') $(count gh-calls 'pr merge')"
+check_eq "#5018 but the line is asked to test nothing ahead" "" "$(args_of tick)"
 
 # A passed test lets the update skip the settle wait only for the main it was measured on: main
 # moving again later in the same run is waited out as usual.
@@ -534,12 +589,54 @@ ahead_run
 check "#4772 a decline is said with its reason" "#7 is not tested ahead of its turn on top of #9 (the merge line's reason: not-own)." "$out"
 check_eq "#4772 a reason that holds for the run is asked once, and nothing after it" "1|" "$(args_of tick | grep -c .)|$(args_of at-turn)$(args_of after-update)"
 check_eq "#4772 the timing record names the decline" "declined:not-own|0" "$(line_of)|$rc"
-# A reason that can pass (the owner's queue busy) is asked again at the holder's hint.
+check_eq "#5486 with its whole reason beside it" "declined:not-own|not-own" "$(whys_of)"
+# A reason that can pass (the owner's queue busy) is asked again at the holder's hint. The answers
+# are in the tick's own form (merge-ahead.sh): the first failing clause and whose it is, then all.
 ahead_world
-printf '%s\n' "off ineligible queue calls=4" > "$ST/ls-tick"
+printf '%s\n' "off ineligible queue:both all=queue:both stale-queued=3 calls=4" "off ineligible queue:both all=queue:both stale-queued=4 calls=4" > "$ST/ls-tick"
 ahead_run
 check_eq "#4772 a reason that can pass is asked again" "2" "$(args_of tick | grep -c .)"
-check_eq "#4772 and said once" "1" "$(printf '%s\n' "$out" | grep -c "is not tested ahead of its turn")"
+check_eq "#4772 and the same clause is said once, however many of the owner's runs are stale" "1" "$(printf '%s\n' "$out" | grep -c "is not tested ahead of its turn")"
+check "#5486 said with its clause" "(the merge line's reason: ineligible queue:both all=queue:both stale-queued=3)." "$out"
+check_eq "#5486 the timing record names the clause that declined" "declined:ineligible:queue|0" "$(line_of)|$rc"
+check_eq "#5486 and keeps the whole reason once, as first met" "declined:ineligible:queue|ineligible queue:both all=queue:both stale-queued=3" "$(whys_of)"
+# A run that meets one clause and then another keeps each, and says each.
+ahead_world
+printf '%s\n' "off ineligible queue:both all=queue:both calls=4" "off ineligible approval:2 all=approval:2,queue:both calls=4" > "$ST/ls-tick"
+ahead_run
+check_eq "#5486 a second clause met later in the run is said too" "2" "$(printf '%s\n' "$out" | grep -c "is not tested ahead of its turn")"
+check "#5486 naming it" "(the merge line's reason: ineligible approval:2 all=approval:2,queue:both)." "$out"
+check_eq "#5486 the record's line is the last clause met" "declined:ineligible:approval" "$(line_of)"
+check_eq "#5486 and it keeps every clause the run met, in order" \
+  "declined:ineligible:queue|ineligible queue:both all=queue:both;declined:ineligible:approval|ineligible approval:2 all=approval:2,queue:both" "$(whys_of)"
+# A fact the eligibility check lacked is the clause, named whole.
+ahead_world
+printf '%s\n' "off ineligible missing:queue.applied all=missing:queue.applied calls=4" > "$ST/ls-tick"
+ahead_run
+check_eq "#5486 a missing fact is recorded as the clause" "declined:ineligible:missing:queue.applied" "$(line_of)"
+# A decline and then a test started: the line says attempted, and the decline is still kept.
+ahead_world
+printf '%s\n' "off ineligible queue:both all=queue:both calls=4" "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" > "$ST/ls-tick"
+printf '%s\n' "none calls=1" > "$ST/ls-at-turn"
+ahead_run
+check_eq "#5486 a decline before a test started is kept beside attempted" "attempted|declined:ineligible:queue|ineligible queue:both all=queue:both|0" "$(line_of)|$(whys_of)|$rc"
+# The decisions are the record's to describe, never to change: each reason asks the tick as often as
+# before the whole reason was kept (lasting ones once), the run merges, and its detail is recorded.
+for dec in "restarts-spent prev=new-holder:12|1|declined:restarts-spent" "undeclared tests.yml|1|declined:undeclared" \
+  "brake-tripped until=2000000 net=12 merges=3 tolerance=0.1|1|declined:brake-tripped" \
+  "branch-taken merge-line/0123456789abcdef|2|declined:branch-taken" "files-incomplete 7 read=3 of=5|2|declined:files-incomplete"; do
+  IFS='|' read -r dwhy dticks dline <<<"$dec"
+  ahead_world
+  printf '%s\n' "off $dwhy calls=3" > "$ST/ls-tick"
+  ahead_run
+  check_eq "#5486 $dline asks the tick $dticks time(s) and the run merges, as before" "$dticks|1|0" "$(args_of tick | grep -c .)|$(count gh-calls '^pr merge 7')|$rc"
+  check_eq "#5486 $dline is recorded with its whole reason" "$dline|$dline|$dwhy" "$(line_of)|$(whys_of)"
+done
+ahead_world
+printf '%s\n' "conflict calls=3" > "$ST/ls-tick"
+ahead_run
+check_eq "#5486 a pair that cannot merge is asked again, said once, and kept once" "2|1|declined:conflict|declined:conflict|conflict" \
+  "$(args_of tick | grep -c .)|$(printf '%s\n' "$out" | grep -c "cannot be merged together")|$(line_of)|$(whys_of)"
 # A dispatch the tick read as never started and sent again is said.
 ahead_world
 printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none resent=tests.yml calls=8" > "$ST/ls-tick"

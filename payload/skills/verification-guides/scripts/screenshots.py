@@ -24,8 +24,9 @@ only when its screens all use a seed declared synthetic (made up data). Everythi
 Formats, read only here (the merge check imports this file, L370):
   verification-screenshots/1   the ```verification-screenshots manifest inside the `## Screenshots`
                                block of the PR body, between BEGIN and END
-  rendered-screenshots.jsonl   beside the HEAD receipt, the fingerprint of every block render or
-                               the runner's screenshots command wrote,
+  rendered-screenshots.jsonl   in the HEAD run's own folder (<home>/kept/<id>), where no served app
+                               can write: the fingerprint of every block render or the runner's
+                               screenshots command wrote,
                                so a block edited by hand is refused, as rendered.jsonl does for run
                                records (#1572)
 
@@ -52,6 +53,11 @@ import sys
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if __name__ == "__main__":
+    # Before anything else beside this file is imported: the run `shoot` names runs it (pinned.py).
+    import pinned  # noqa: E402
+    pinned.hand_off(__file__, sys.argv[1:], (("shoot",),))
+import egress  # noqa: E402
 import verification as v  # noqa: E402
 
 SCHEMA = "verification-screenshots/1"
@@ -134,7 +140,7 @@ def shoot(receipt_id, side, areas, run=subprocess.run, home=None):
     """
     if side not in SIDES:
         v.fail("usage", "--side is base or head, not %r" % side)
-    rec = v.load_receipt(receipt_id, home)
+    rec = v.load_record(receipt_id, home)
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_session.py")
     failed = []
     for shot in [s for s in required_shots(areas, rec.get("areas", [])) if s["side"] == side]:
@@ -146,7 +152,7 @@ def shoot(receipt_id, side, areas, run=subprocess.run, home=None):
             args = ["screenshot", sc["path"], str(shot["width"]), shot["theme"], shot["name"],
                     sc.get("rows") or "-", str(sc.get("min_rows") or 0)]
         r = run([sys.executable, script, "drive", receipt_id, "--area", shot["area"], "--"] + args)
-        if r.returncode != 0 or not os.path.isfile(os.path.join(v.receipt_dir(receipt_id, home), shot["name"])):
+        if r.returncode != 0 or picture(receipt_id, shot["name"], home) is None:
             failed.append(shot)
     return failed
 
@@ -231,12 +237,21 @@ def _upload(gh, slug, files, message):
            " nothing was added. Publish again" % (BRANCH, slug, UPLOAD_TRIES))
 
 
-def publish(areas, slug, pr, base_rid, head_rid, gh=_gh, home=None, link=None):
+def _receipt(receipt_id, home, receipts):
+    """A run's own record, which the app the run served cannot write: the caller's when it hands
+    them over, {receipt id: record}, as run_session.py does, and read from the run's own folder
+    otherwise (v.load_record). The receipt beside a run is that app's to rewrite and is never the
+    one gone by."""
+    return receipts[receipt_id] if receipts is not None else v.load_record(receipt_id, home)
+
+
+def publish(areas, slug, pr, base_rid, head_rid, gh=_gh, home=None, link=None, receipts=None):
     """Put a run's pictures where the PR body can show them, and return the manifest render reads.
 
     `areas` is the BASE areas.json, the one that judges the merge. Every refusal happens before
     anything is uploaded, the public repository rule above all (Dan, 2026-11-10: pictures in a
-    public repository only of made up seed data).
+    public repository only of made up seed data). `receipts` is the two runs' receipts for a
+    caller that holds them (_receipt).
     """
     if base_rid == head_rid:
         v.fail("screenshots-same-receipt", "the base and head receipts are both %s: the before pictures come from"
@@ -246,16 +261,17 @@ def publish(areas, slug, pr, base_rid, head_rid, gh=_gh, home=None, link=None):
     if link is not None and not ARTIFACT_RE.match(link):
         v.fail("screenshots-bad-link", "%r is not a claude.ai Artifact link: the private link is the page the"
                " pictures were published to with the Artifact tool, which only its owner can open" % link)
-    base, head = v.load_receipt(base_rid, home), v.load_receipt(head_rid, home)
+    base, head = _receipt(base_rid, home, receipts), _receipt(head_rid, home, receipts)
     required = required_shots(areas, head.get("areas", []))
     if not required:
         v.fail("screenshots-no-screens", "run %s covers %s, and none of them declares screens in areas.json, so"
                " there is nothing to picture" % (head_rid, ", ".join(head.get("areas", [])) or "no area"))
-    dirs = {"base": v.receipt_dir(base_rid, home), "head": v.receipt_dir(head_rid, home)}
-    missing = [s for s in required if not os.path.isfile(os.path.join(dirs[s["side"]], s["name"]))]
+    rids = {"base": base_rid, "head": head_rid}
+    data = {s["name"]: picture(rids[s["side"]], s["name"], home) for s in required}
+    missing = [s for s in required if data[s["name"]] is None]
     if missing:
-        v.fail("screenshots-missing-shot", "these pictures are not in their receipts, so nothing was published: %s."
-               " Shoot them with screenshots.py shoot" % _named(missing))
+        v.fail("screenshots-missing-shot", "these pictures are not files in their receipts, so nothing was published:"
+               " %s. Shoot them with screenshots.py shoot" % _named(missing))
 
     rc, out, err = _api(gh, "repos/%s" % slug)
     info = _json(out) if rc == 0 else None
@@ -271,11 +287,7 @@ def publish(areas, slug, pr, base_rid, head_rid, gh=_gh, home=None, link=None):
         v.fail("screenshots-need-private-link", "%s, so no picture may go there. Publish the pictures to a private"
                " Artifact page and pass its link with --link" % why)
 
-    shots, data = [], {}
-    for s in required:
-        with open(os.path.join(dirs[s["side"]], s["name"]), "rb") as f:
-            data[s["name"]] = f.read()
-        shots.append(dict(s, sha256=hashlib.sha256(data[s["name"]]).hexdigest(), url=None))
+    shots = [dict(s, sha256=hashlib.sha256(data[s["name"]]).hexdigest(), url=None) for s in required]
     folder = "pr-%d/%s" % (pr, head["head_sha"])
     commit = None
     if link is None:
@@ -406,30 +418,53 @@ def parse_block(body):
     return out
 
 
+DIGESTS = "rendered-screenshots.jsonl"
+
+
+def picture(receipt_id, name, home=None):
+    """The bytes of a picture a drive call left in a run's receipt folder, or None when no file of
+    that name is there. The served app can write in that folder, so a symlink or a pipe left under
+    the name is no picture, and is neither followed nor waited on (egress.read_left)."""
+    try:
+        return egress.read_left(v.receipt_dir(receipt_id, home), name)
+    except (OSError, ValueError):
+        return None
+
+
 def _digest_path(receipt_id, home):
-    return os.path.join(v.receipt_dir(receipt_id, home), "rendered-screenshots.jsonl")
+    """Where a run's fingerprints are kept: in the run's own folder. The merge check passes a block
+    by them, and a served app can write beside the receipt."""
+    return os.path.join(egress.kept_folder(v.receipt_dir(receipt_id, home)), DIGESTS)
 
 
 def remember_block(receipt_id, text, home=None):
     path = _digest_path(receipt_id, home)
     line = json.dumps({"schema": DIGEST_SCHEMA, "digest": block_digest(text), "at": v.utc_now()}) + "\n"
+    if not os.path.isdir(os.path.dirname(path)):
+        v.fail("run-not-kept", "receipt %s is of no run that keeps a folder of its own on this machine (%s is not"
+               " there), so the fingerprint of the screenshots block has nowhere to be kept and the merge check"
+               " would refuse the block. Start a new run with run_session.py start, shoot its pictures, and"
+               " write the block from it" % (receipt_id, os.path.dirname(path)))
     try:
-        with open(path, "a", errors="replace") as f:
+        fd = egress.in_kept(v.receipt_dir(receipt_id, home), DIGESTS, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        with os.fdopen(fd, "a", errors="replace") as f:
             f.write(line)
     except OSError as e:
         v.fail("render-not-remembered", "the fingerprint of the screenshots block could not be written to %s (%s),"
                " so the merge check would refuse it: run the command that wrote the block again once that"
-               " is fixed" % (path, e))
+               " is fixed" % (path, e.strerror or type(e).__name__))
 
 
 def load_block_digests(receipt_id, home=None):
-    """Every block fingerprint render or write_section wrote beside this receipt. No file is an answer: none."""
+    """Every block fingerprint render or write_section kept for this receipt's run. No file is an answer: none."""
     path = _digest_path(receipt_id, home)
     try:
-        with open(path, errors="strict") as f:
+        with os.fdopen(egress.in_kept(v.receipt_dir(receipt_id, home), DIGESTS, os.O_RDONLY), errors="strict") as f:
             lines = f.read().splitlines()
     except FileNotFoundError:
         return set()
+    except OSError as e:
+        v.fail("rendered-unreadable", "%s could not be read as a file: %s" % (path, e.strerror or type(e).__name__))
     out = set()
     for n, line in enumerate(lines, 1):
         if not line.strip():
@@ -442,8 +477,8 @@ def load_block_digests(receipt_id, home=None):
 
 
 def render_into_body(m, body, home=None):
-    """The PR body with the manifest's block in it, its fingerprint kept beside the head receipt."""
-    v.load_receipt(m["head_receipt"], home)
+    """The PR body with the manifest's block in it, its fingerprint kept in the head run's own folder."""
+    v.load_record(m["head_receipt"], home)
     block = render_block(m)
     remember_block(m["head_receipt"], block, home)
     return apply_block(body, block)
@@ -502,21 +537,22 @@ def _pull(gh, slug, pr, head_sha):
     return body, pr_head
 
 
-def write_section(areas, slug, pr, base_rid, head_rid, gh=None, home=None, link=None):
+def write_section(areas, slug, pr, base_rid, head_rid, gh=None, home=None, link=None, receipts=None):
     """Publish a run's pictures and write their block into the pull request's body on GitHub.
 
     The body is read twice: before anything is uploaded, so a refusal there uploads nothing, and
     again right before the edit, so the body written into is the one GitHub holds then. A refusal
     at the second read comes after the pictures were uploaded and leaves the body as it was. Only the block is
     changed (apply_block). The edit counts as made once the body GitHub answers it with holds the
-    block. Returns what was written; every refusal is a VerificationError.
+    block. Returns what was written; every refusal is a VerificationError. `receipts` is the two
+    runs' receipts for a caller that holds them (_receipt).
     """
     gh = gh or _gh_exact
     if not isinstance(pr, int) or pr < 1:
         v.fail("usage", "--pr must be the pull request number")
-    head_sha = v.load_receipt(head_rid, home)["head_sha"]
+    head_sha = _receipt(head_rid, home, receipts)["head_sha"]
     _pull(gh, slug, pr, head_sha)
-    m = publish(areas, slug, pr, base_rid, head_rid, gh=gh, home=home, link=link)
+    m = publish(areas, slug, pr, base_rid, head_rid, gh=gh, home=home, link=link, receipts=receipts)
     block = render_block(m)
     body, pr_head = _pull(gh, slug, pr, head_sha)
     new = apply_block(body, block)
@@ -593,12 +629,13 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
     try:
         digests = load_block_digests(m["head_receipt"], home)
     except v.VerificationError as e:
-        add("screenshots-receipt-unreadable", names, "the fingerprints beside receipt %s could not be read (%s: %s)"
+        add("screenshots-receipt-unreadable", names, "the fingerprints kept for receipt %s could not be read (%s: %s)"
             % (m["head_receipt"], *e.problems[0]))
         return out
     if block_digest(found["text"]) not in digests:
         add("screenshots-edited", names, "the %s block is not one written from receipt %s on this machine: it was"
-            " changed by hand, or written on another machine. Write it again with run_session.py screenshots"
+            " changed by hand, written on another machine, or written by a runner that kept no fingerprint in the"
+            " run's own folder. Write it again with run_session.py screenshots"
             % (HEADING, m["head_receipt"]))
         return out
     if m["head_sha"] != head and changed_since is None:

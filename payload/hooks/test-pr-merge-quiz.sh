@@ -70,6 +70,13 @@ export FAKE_PR_JSON="$FIXTURE/pr.json"
 # other Mac within seconds and a counter that ticks on every merge is not config.
 export CLAUDE_QUIZ_VERDICT_DIR="$FIXTURE/verdicts"
 
+# The label gate's deadline runs on a clock the suite fixes, so a row that is not about that deadline
+# decides on what gh answered, never on how busy the Mac is (claude-config#5293). The hook honours
+# the clock only with HOOK_TESTS_RUNNING=1, which run-all-tests.sh exports and a run of this file on
+# its own needs as well. The rows about the deadline itself drop it and run on the real clock.
+export HOOK_TESTS_RUNNING=1
+export QUIZ_LABEL_NOW=0
+
 verdicts() { cat "$CLAUDE_QUIZ_VERDICT_DIR/counts" 2>/dev/null; }
 forget_verdicts() { rm -rf "$CLAUDE_QUIZ_VERDICT_DIR"; }
 count_of() {  # $1 = verdict name
@@ -86,6 +93,15 @@ saw() {  # $1 = verdict name, $2 = expected count, $3 = what
 # pipeline reports a failure that never happened (L183).
 holds() {  # $1 = the text, $2 = a LITERAL needle
   case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac
+}
+# Appended to a row's failure: the verdicts the gate recorded during that row, so a fire nobody
+# wanted names its cause (label-timeout, no-answer, unreadable and the rest) where a bare "got fire"
+# cannot tell a slow Mac from a wrong decision.
+gate_said() {  # $1 = the verdict store's counts before the row ran
+  verdicts | BEFORE="$1" awk '
+    BEGIN { n = split(ENVIRON["BEFORE"], l, "\n"); for (i = 1; i <= n; i++) { split(l[i], f, " "); was[f[1]] = f[2] } }
+    $1 != "started" && $1 != "fired_since_quiet" && $1 != "warned" && $2 != was[$1] { s = s (s == "" ? "" : ", ") $1 }
+    END { if (s != "") printf "; the gate recorded %s", s }'
 }
 
 reason_of() {  # $1 = command ; prints the emitted reason
@@ -107,7 +123,8 @@ no_record
 # Builds a PostToolUse payload, pipes it to the hook, and checks stdout for a decision:block.
 run() {
   local desc="$1" want="$2" command="$3" envassign="${4:-}"
-  local payload out fired
+  local payload out fired before
+  before="$(verdicts)"
   payload="$(python3 -c '
 import json, sys
 print(json.dumps({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
@@ -128,7 +145,7 @@ print(json.dumps({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
     pass=$((pass+1))
   else
     fail=$((fail+1))
-    echo "FAIL: $desc (wanted $want, got $fired)"
+    echo "FAIL: $desc (wanted $want, got $fired$(gate_said "$before"))"
   fi
 }
 
@@ -672,6 +689,8 @@ case "$*" in
   *"auth status"*) printf 'Logged in to github.com account danwright32 (keyring)\n' ;;
   *"auth token -u "*) printf 'tok\n' ;;
   *"pr view"*)
+    # A gh answering late, as it does on a Mac at load 30 and more, set by a row that wants one.
+    [ -n "${GH_PR_VIEW_DELAY:-}" ] && sleep "$GH_PR_VIEW_DELAY"
     f="$GH_FIXTURE/prs/$(printf '%s' "$repo" | tr / _)"
     if [ -f "$f" ]; then cat "$f"; exit 0; fi
     echo "GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)" >&2
@@ -687,7 +706,8 @@ pair_record() {  # $1 = owner/name, $2 = a JSON labels array
     > "$PAIR/prs/$(printf '%s' "$1" | tr / _)"
 }
 pair_run() {  # $1 = description, $2 = fire | skip, $3 = command
-  local out fired
+  local out fired before
+  before="$(verdicts)"
   : > "$GH_CALL_LOG"
   out="$(python3 -c '
 import json, sys
@@ -701,7 +721,7 @@ print(json.dumps({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
     fired="skip"
   fi
   if [ "$fired" = "$2" ]; then pass=$((pass+1)); else
-    fail=$((fail+1)); echo "FAIL: $1 (wanted $2, got $fired)"; fi
+    fail=$((fail+1)); echo "FAIL: $1 (wanted $2, got $fired$(gate_said "$before"))"; fi
 }
 pair_asked_about() {  # $1 = a literal the gh call log must hold
   case "$(cat "$GH_CALL_LOG")" in *"$1"*) return 0 ;; *) return 1 ;; esac
@@ -760,6 +780,18 @@ if holds "$two_out" "#7 in other/repo" && holds "$two_out" "#7 in acme/widget"; 
 # Both quiet: nothing user facing in either, so the quiz is silenced as for one merge.
 pair_record acme/widget '[{"name":"changelog/none"}]'
 pair_run "two quiet merges are silenced together" skip "$TWO"
+# The same row with both answers arriving after the gate's deadline, as they do on a busy Mac: on
+# the suite's fixed clock the gate waits for them, so the row decides on the labels and never on
+# how loaded the Mac is (claude-config#5293).
+forget_verdicts
+GH_PR_VIEW_DELAY=2 QUIZ_LABEL_DEADLINE_SECONDS=1 pair_run "two quiet merges answered after the deadline are still silenced on the suite's clock" skip "$TWO"
+saw label-timeout 0 "two quiet merges answered after the deadline on the suite's clock"
+# Outside a test run the fixed clock is ignored, so a stray QUIZ_LABEL_NOW can never take the
+# deadline away from a real merge: the late answers are cut and the quiz fires.
+forget_verdicts
+HOOK_TESTS_RUNNING= GH_PR_VIEW_DELAY=2 QUIZ_LABEL_DEADLINE_SECONDS=1 pair_run "outside a test run the fixed clock is ignored and late answers still fire" fire "$TWO"
+saw label-timeout 1 "late answers outside a test run"
+forget_verdicts
 # One merge in a repository that opted out does not opt the other one out.
 mkdir -p "$PAIR/quiet"
 ( cd "$PAIR/quiet" && git init -q && git remote add origin "https://github.com/other/repo.git" )
@@ -807,7 +839,8 @@ SH
 chmod +x "$SLOW/gh"
 slow_payload="$(python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":"gh pr merge 42 --squash"},"cwd":sys.argv[1]}))' "$FIXTURE/repo")"
 t0=$SECONDS
-slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
+# On the real clock, without the suite's fixed one, since the deadline is what this row is about.
+slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
 took=$((SECONDS - t0))
 if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: a label read past its deadline still fires the quiz (got: ${slow_out:0:200})"; fi
 if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the hook answered inside the harness's 15 second timeout (took ${took}s)"; fi
@@ -828,7 +861,7 @@ esac
 SH
 chmod +x "$STUBBORN/gh"
 rm -f "$FIXTURE/stubborn.pid"
-stubborn_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env "PATH=$STUBBORN:$PATH" STUBBORN_PID_FILE="$FIXTURE/stubborn.pid" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
+stubborn_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$STUBBORN:$PATH" STUBBORN_PID_FILE="$FIXTURE/stubborn.pid" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
 stubborn_pid="$(cat "$FIXTURE/stubborn.pid" 2>/dev/null)"
 stubborn_left=""
 # Waited on with the one ceiling only a hang reaches (lib/hang-wait.sh), never a judgement of speed;

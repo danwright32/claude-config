@@ -14,9 +14,11 @@ the major version it knows and ignores keys it does not, so an additive change n
   guide (no version)      .claude/verification/guides/<area>.md, one of two fixed templates: by hand
                           (guide-template.md) or model check (model-check-template.md, #3471)
   verification-run/1      one fenced ```verification-run block per area in a PR comment
-  verification-receipt/1  <home>/receipts/<id>/receipt.json, written only by run_session.py
-                          (and drives.jsonl beside it, one line per drive call)
-  verification-rendered/1 <home>/receipts/<id>/rendered.jsonl, one line per record `record render`
+  verification-receipt/1  <home>/kept/<id>/receipt.json, written only by run_session.py (and
+                          drives.jsonl beside it, one line per drive call), where the app a run
+                          serves can write nothing. <home>/receipts/<id>/ holds a copy of each for
+                          a person to read; a copy that differs is refused, never read (#5370)
+  verification-rendered/1 <home>/kept/<id>/rendered.jsonl, one line per record `record render`
                           wrote, so the merge check can refuse a record edited after render (#1572)
   verification-tally/1    <home>/merge-tally/<owner>/<name>.jsonl, the merge check's warn tally (#1529)
   verification-screenshots/1  the `## Screenshots` block of a PR body, read by screenshots.py beside
@@ -38,14 +40,14 @@ CLI (every refusal prints `verification: <kind>: <message>` on stderr, one line 
   verification.py done-when                                 PR body on stdin
   verification.py record parse [--sha <40 hex>]             a comment body on stdin
   verification.py record render --pr-body <file>            a draft on stdin (see SKILL.md)
-  verification.py receipt show <receipt id>
+  verification.py receipt show <receipt id>                 the run's own record, as its runner kept it
   verification.py tally due [--mark]                        repositories due the switch to block question
   verification.py nonce
   verification.py whoami <nonce>
 
 Exit codes, one per class of cause:
   0 ok  2 usage  3 not found (areas-missing, record-none, receipt-missing, agent-not-found)
-  4 malformed or refused  5 ambiguous  6 record-other-sha  7 bucket-unowned or bucket-ambiguous
+  4 malformed or refused  5 ambiguous or held (record-held)  6 record-other-sha  7 bucket-unowned or bucket-ambiguous
   8 the run itself failed (run_session.py)  9 guide-stale (a model check to run again)
 
 Env: VERIFICATION_HOME (default ~/.claude-verification, outside ~/.claude on purpose: the sync
@@ -54,6 +56,7 @@ VERIFICATION_TRANSCRIPTS (default ~/.claude/projects) for whoami.
 """
 
 import calendar
+import contextlib
 import fcntl
 import hashlib
 import ipaddress
@@ -65,6 +68,13 @@ import socket
 import subprocess
 import sys
 import time
+
+sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
+import pinned  # noqa: E402
+
+if __name__ == "__main__":
+    # Before anything else beside this file is imported: the run a command names runs it (pinned.py).
+    pinned.hand_off(__file__, sys.argv[1:], (("receipt", "show"),), render=True)
 
 AREAS_SCHEMA = "verification-areas/1"
 RUN_SCHEMA = "verification-run/1"
@@ -84,7 +94,7 @@ NOTE_MAX = 300
 
 AREA_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}\Z")
 SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
-RECEIPT_ID_RE = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{7}-[0-9a-f]{6}\Z")
+RECEIPT_ID_RE = pinned.RECEIPT_ID_RE
 AGENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}\Z")
 CHECK_ID_RE = re.compile(r"^C[1-9][0-9]?\Z")
 DONE_ID_RE = re.compile(r"^D[1-9][0-9]?\Z")
@@ -98,18 +108,29 @@ NATIVE_TEST_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,99}(/[A-Za-z_][A-Za-z0-9
 LOCAL_URL = re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?(/.*)?\Z")
 
 COMMANDS_REQUIRED = ("stop", "drive")
-COMMANDS_OPTIONAL = ("stamp", "native_shot")
+COMMANDS_OPTIONAL = ("stamp", "native_shot", "setup")
 # What a run needs to serve the app (claude-config#2951). Required unless the project is all native
 # (a native screen and no web one), which has nothing to serve and gives all three or none.
 SERVE_COMMANDS = ("serve", "ready")
 SERVE_SETTINGS = ("url",) + tuple("commands." + c for c in SERVE_COMMANDS)
-TIMEOUT_DEFAULTS = {"ready_s": 300, "ready_interval_s": 2, "max_run_s": 3600, "stop_s": 60, "egress_s": 30}
+TIMEOUT_DEFAULTS = {"ready_s": 300, "ready_interval_s": 2, "max_run_s": 3600, "stop_s": 60, "egress_s": 30,
+                    "setup_s": 600}
 # The hosts a served app may always reach: this machine. areas.json's egress.allow adds to them,
 # and a run's egress verdict is clean only when nothing outside the combined list was reached.
+# commands.setup, which runs to its end before serve starts, is judged against a list of its own:
+# these and egress.setup_allow. Neither list ever adds to the other, so a host setup may reach (a
+# package registry) is one the served app may not, unless egress.allow names it too.
 EGRESS_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 EGRESS_HOST = re.compile(r"^(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
                          r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\Z")
 EGRESS_VERDICTS = ("clean", "not-clean", "unmeasured")
+# The two ways a run's egress is judged, by the names a project gives one in areas.json's
+# egress.method and a receipt's egress field gives the one it was written under. The method that
+# measures reads what the run connected to and judges it against the lists above. The method that
+# refuses has the sandbox refuse every connection off this machine and measures nothing, so a
+# project that asks for it may list no host but this machine (claude-config#5393).
+EGRESS_MEASURE, EGRESS_REFUSE = "measure", "refuse"
+EGRESS_METHODS = (EGRESS_MEASURE, EGRESS_REFUSE)
 MODES = ("warn", "block")
 RESULTS = ("pass", "fail")
 BLAMES = ("code", "guide")
@@ -118,7 +139,7 @@ EXIT_BY_KIND = {
     "usage": 2,
     "areas-missing": 3, "record-none": 3, "receipt-missing": 3, "agent-not-found": 3,
     "commit-missing": 3,
-    "agent-ambiguous": 5, "run-busy": 5,
+    "agent-ambiguous": 5, "run-busy": 5, "record-held": 5,
     "record-other-sha": 6,
     "bucket-unowned": 7, "bucket-ambiguous": 7,
     # a model check guide whose area has changed since it was last checked, or never checked
@@ -126,6 +147,8 @@ EXIT_BY_KIND = {
     # run_session.py: the run itself failed
     "ready-timeout": 8, "serve-stopped": 8, "serve-survived": 8, "serve-unconfirmed": 8, "supervisor-failed": 8,
     "supervisor-hung": 8, "drive-failed": 8, "disk-full": 8, "start-error": 8, "start-cleanup-failed": 8,
+    "egress-unavailable": 8, "run-not-kept": 8, "worktree-left": 8, "stop-command-not-run": 8,
+    "setup-failed": 8, "left-running": 8,
 }
 
 
@@ -157,13 +180,18 @@ def first_line(s):
 
 
 def verification_home():
-    return os.environ.get("VERIFICATION_HOME") or os.path.expanduser("~/.claude-verification")
+    return pinned.home()
+
+
+def receipts_root(home=None):
+    """The folder every run's receipt folder is made in."""
+    return os.path.join(home or verification_home(), "receipts")
 
 
 def receipt_dir(receipt_id, home=None):
     if not isinstance(receipt_id, str) or not RECEIPT_ID_RE.match(receipt_id):
         fail("receipt-bad-id", "%r is not a receipt id (shape 20261022T230000Z-0123456-a1b2c3)" % receipt_id)
-    return os.path.join(home or verification_home(), "receipts", receipt_id)
+    return os.path.join(receipts_root(home), receipt_id)
 
 
 def machine_name():
@@ -348,22 +376,40 @@ def parse_areas(text, root=None):
     if not isinstance(egress, dict):
         p.append(("areas-wrong-type", "egress must be an object"))
         egress = {}
-    extra = egress.get("allow", [])
-    if not isinstance(extra, list):
-        p.append(("areas-wrong-type", "egress.allow must be a list"))
-        extra = []
-    for i, host in enumerate(extra):
-        if not egress_host_ok(host):
-            p.append(("areas-bad-egress-host", "egress.allow[%d] %r is not a host name or an IP address: give"
-                      " the bare host, with no scheme, port, path or wildcard" % (i, host)))
-        elif host not in allow:
-            allow.append(host)
+    _egress_hosts(p, egress, "allow", allow)
+    setup_allow = list(EGRESS_LOCAL_HOSTS)
+    _egress_hosts(p, egress, "setup_allow", setup_allow)
+    sets_up = isinstance(cmds, dict) and "setup" in cmds
+    if "setup_allow" in egress and not sets_up:
+        p.append(("areas-setup-allow-no-setup", "egress.setup_allow lists the hosts commands.setup may reach, and"
+                  " there is no commands.setup: nothing would ever be judged against it. Give the setup command, or"
+                  " take the list out"))
+    if sets_up and "serve" not in cmds:
+        p.append(("areas-setup-no-serve", "commands.setup runs before commands.serve, and this project gives no"
+                  " commands.serve, so setup would never be run"))
+    method = egress_method(egress)
+    if method is None:
+        p.append(("areas-bad-egress-method", "egress.method %s is not a method: give %s, or leave it out for %s"
+                  % (json.dumps(egress["method"]), " or ".join(json.dumps(m) for m in EGRESS_METHODS),
+                     json.dumps(EGRESS_MEASURE))))
+    elif method == EGRESS_REFUSE:
+        for key, hosts in (("allow", allow), ("setup_allow", setup_allow)):
+            outside = [host for host in hosts if not names_this_machine(host)]
+            if outside:
+                p.append(("areas-refuse-outside-host", "egress.method is %s, which refuses every connection off this"
+                          " machine and can let no single host through (a sandbox profile can name this machine or"
+                          " every host, and no one host), and egress.%s lists %s. Take %s off the list, or leave"
+                          " egress.method out: the method that measures judges what was reached against the list"
+                          % (json.dumps(EGRESS_REFUSE), key, ", ".join(outside),
+                             "it" if len(outside) == 1 else "them")))
 
     if p:
         raise VerificationError(p)
     doc["timeouts"] = timeouts
     doc.setdefault("exempt", [])
-    doc["egress"] = dict(egress, allow=allow)
+    # setup_allow is there only for a project that sets up: one list for the app, one for setup.
+    doc["egress"] = dict({k: val for k, val in egress.items() if k != "setup_allow"}, allow=allow, method=method,
+                         **({"setup_allow": setup_allow} if sets_up else {}))
     doc["seeds"] = seeds
     # The screenshots block switch (claude-config#2516): present, and warn until it has been seen
     # working on real pull requests for a week.
@@ -371,6 +417,46 @@ def parse_areas(text, root=None):
     for area in doc["areas"]:
         area.setdefault("screens", [])
     return doc
+
+
+def egress_method(field):
+    """The method an egress field names, in areas.json or in a receipt: one of EGRESS_METHODS, or
+    None when what it names is no method. A field that names none is of the method that measures:
+    a project that never chose, and a receipt from before a run recorded its method."""
+    if not isinstance(field, dict) or "method" not in field:
+        return EGRESS_MEASURE
+    method = field["method"]
+    return method if isinstance(method, str) and method in EGRESS_METHODS else None
+
+
+def names_this_machine(host):
+    """Whether a listed host is this machine, by its name or as a loopback address. No lookup is made."""
+    if host in EGRESS_LOCAL_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _egress_hosts(p, egress, key, hosts):
+    """Add the hosts egress.<key> lists to `hosts`, in order and once each, with a problem for the
+    key when it is no list and for each entry that is no bare host."""
+    extra = egress.get(key, [])
+    if not isinstance(extra, list):
+        p.append(("areas-wrong-type", "egress.%s must be a list" % key))
+        return
+    for i, host in enumerate(extra):
+        if not egress_host_ok(host):
+            p.append(("areas-bad-egress-host", "egress.%s[%d] %r is not a host name or an IP address: give"
+                      " the bare host, with no scheme, port, path or wildcard" % (key, i, host)))
+        elif host not in hosts:
+            hosts.append(host)
+
+
+def sets_up(doc):
+    """Whether a run of this parsed areas.json runs a setup command before serve (claude-config#5343)."""
+    return "setup" in doc["commands"]
 
 
 def serves(doc):
@@ -1017,43 +1103,178 @@ def _render_area(rec):
     return lines
 
 
-def load_receipt(receipt_id, home=None):
-    rdir = receipt_dir(receipt_id, home)
-    path = os.path.join(rdir, "receipt.json")
+# What a finished run is read from (claude-config#5370). The app a run serves can write in the run's
+# receipt folder, so nothing there says what the run found: its verdict, its commit, its drive
+# calls, the checks of its guides and the fingerprints of what was rendered from it are all read
+# from the folder the runner keeps for the run, which no profile lets that app open
+# (egress.kept_folder). egress.py imports this file, so each reader takes it where it is used.
+
+RENDERED = "rendered.jsonl"
+
+
+def _kept_text(receipt_id, name, home=None, errors="strict"):
+    """All of one file a run keeps for itself, opened as a file alone: never through a symlink and
+    never waited on (egress.in_kept). Raises FileNotFoundError when the run keeps no folder or no
+    such file, and OSError for anything else under the name."""
+    import egress
+    with os.fdopen(egress.in_kept(receipt_dir(receipt_id, home), name, os.O_RDONLY), errors=errors) as f:
+        return f.read()
+
+
+def _kept_path(receipt_id, name, home=None):
+    """Where a file a run keeps for itself is, for a message."""
+    import egress
+    return os.path.join(egress.kept_folder(receipt_dir(receipt_id, home)), name)
+
+
+def _kept_read(receipt_id, name, home=None):
+    """_kept_text for a reader that refuses by name: a file that is there and cannot be read as one
+    is refused under its own path. FileNotFoundError is left to the caller, which knows what a
+    missing one means."""
     try:
-        with open(path, errors="strict") as f:
-            text = f.read()
+        return _kept_text(receipt_id, name, home, "replace")
     except FileNotFoundError:
-        fail("receipt-missing", "no receipt %s at %s" % (receipt_id, path))
+        raise
+    except OSError as e:
+        fail("receipt-unreadable", "%s could not be read as a file: %s"
+             % (_kept_path(receipt_id, name, home), e.strerror or type(e).__name__))
+
+
+# A runner holds its record's lock for one write. A reader that finds it held longer than this
+# refuses by name: whatever asked would otherwise end at its own time limit, with no reason given.
+RECORD_HELD_WAIT_S = 10.0
+RECORD_HELD_POLL_S = 0.05
+_held_sleep, _held_clock = time.sleep, time.monotonic
+
+
+@contextlib.contextmanager
+def _record_held(receipt_id, home=None):
+    """Hold, shared, the lock a runner writes its run's record under. The runner writes the record
+    and then the copy beside the run under that lock, so a run still live, read between the two,
+    would be taken for one whose receipt was rewritten. A record with no lock has no runner writing
+    it. Refused by name: a lock that cannot be opened as a file (receipt-unreadable), and one still
+    held after RECORD_HELD_WAIT_S (record-held)."""
+    import egress
+    path = _kept_path(receipt_id, egress.RECEIPT_LOCK, home)
     try:
-        rec = json.loads(text)
+        lock = egress.in_kept(receipt_dir(receipt_id, home), egress.RECEIPT_LOCK, os.O_RDONLY)
+    except FileNotFoundError:
+        yield
+        return
+    except OSError as e:
+        fail("receipt-unreadable", "the lock run %s's record is written under, %s, could not be opened as a file: %s"
+             % (receipt_id, path, e.strerror or type(e).__name__))
+    try:
+        until = _held_clock() + RECORD_HELD_WAIT_S
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if _held_clock() >= until:
+                    fail("record-held", "the record of run %s was still held to be written after %g seconds (its"
+                         " lock is %s), and a runner holds it only for the length of one write. Nothing of the run"
+                         " was read. Run this again; the lock is let go when the process holding it ends, and"
+                         " lsof %s names that process" % (receipt_id, RECORD_HELD_WAIT_S, path, path))
+                _held_sleep(RECORD_HELD_POLL_S)
+        yield
+    finally:
+        os.close(lock)
+
+
+def _noted_refusals(rec):
+    """What a record's runner noted of a receipt it found rewritten while the run was live, each in
+    words. The runner writes null at start and then a list of {"at", "how"}, and goes by any value
+    that is not empty (run_session.refused), so any such value is a refusal here too, in whatever
+    form it is in."""
+    noted = rec.get("receipt_refused")
+    if not noted:
+        return []
+    if not isinstance(noted, list):
+        return ["the record notes a refusal in a form its runner never writes (%.80r)" % (noted,)]
+    return ["%s (found at %s)" % (r["how"], r["at"])
+            if isinstance(r, dict) and isinstance(r.get("how"), str) and isinstance(r.get("at"), str)
+            else "the record notes a refusal in a form its runner never writes (%.80r)" % (r,) for r in noted]
+
+
+def load_record(receipt_id, home=None):
+    """A run's own record, as its runner kept it. Refused by name: a run that keeps none
+    (run-not-kept: it has no folder of its own, as a runner from before that folder leaves, or the
+    folder holds no record), a run whose receipt beside it is not this record, now or when its
+    runner looked (receipt-disagrees), and a record still held to be written (record-held). The
+    receipt beside the run is only ever compared: nothing it says is returned."""
+    import egress
+    rdir = receipt_dir(receipt_id, home)
+    path = _kept_path(receipt_id, egress.RECEIPT, home)
+    how = None
+    with _record_held(receipt_id, home):
+        try:
+            own = _kept_read(receipt_id, egress.RECEIPT, home)
+        except FileNotFoundError:
+            own = None
+        if own is not None:
+            try:
+                was = _kept_read(receipt_id, egress.RECEIPT_WAS, home)
+            except FileNotFoundError:
+                was = own
+            how = egress.differs(rdir, (own, was))
+    if own is None:
+        try:
+            left = egress.beside(rdir) is not None
+        except ValueError:
+            left = True
+        folder = egress.kept_folder(rdir)
+        if not left and not os.path.isdir(folder):
+            fail("receipt-missing", "no receipt %s at %s" % (receipt_id, egress.shown(rdir, egress.RECEIPT)))
+        why = ("its folder, %s, holds no %s, which is what a start that ended before its first write leaves"
+               % (folder, egress.RECEIPT) if os.path.isdir(folder) else
+               "it has no folder at %s, which is what a runner from before a run kept one leaves" % folder)
+        fail("run-not-kept", "run %s keeps no record of its own: %s. %s. Start a new run with run_session.py start"
+             % (receipt_id, why, "The receipt beside it, %s, can be rewritten by the app it served, so nothing it"
+                " says is gone by" % egress.shown(rdir, egress.RECEIPT) if left else "No receipt is beside it either"))
+    try:
+        rec = json.loads(own)
     except ValueError as e:
         fail("receipt-not-json", "%s is not JSON: %s" % (path, e))
     if not isinstance(rec, dict) or rec.get("schema") != RECEIPT_SCHEMA:
         fail("receipt-schema-unsupported", "%s is not a %s receipt" % (path, RECEIPT_SCHEMA))
+    found = _noted_refusals(rec)
+    if how:
+        found.append("%s (found at %s)" % (how, utc_now()))
+    if found:
+        fail("receipt-disagrees", "the receipt beside run %s is not the run's own record: %s. The app the run served"
+             " can write that receipt, so nothing it says is gone by, and a run whose receipt was rewritten is"
+             " refused. Start a new run with run_session.py start" % (receipt_id, "; ".join(found)))
     return rec
 
 
-def receipts_at(head_sha, home=None):
-    """Every receipt on this machine that a run started at this commit wrote. One that does not read
-    is left out: it shows no run."""
-    root = os.path.join(home or verification_home(), "receipts")
-    try:
-        names = sorted(os.listdir(root))
-    except OSError:
-        return []
-    out = []
-    for rid in names:
+def runs_at(head_sha, home=None):
+    """Every run on this machine whose id names this commit, as (records, refused). `records` is
+    the record of each that reads and was started at the commit, as its runner kept it
+    (load_record). `refused` is (receipt id, kind, message) for each that load_record refuses: no
+    record to go by, and never dropped unsaid, so whoever asks can say a run was there and why it
+    does not count. A run is looked for under both roots, so one that keeps nothing is found too;
+    only the names of the folders are read from the root of the receipt folders."""
+    import egress
+    ids = set()
+    for root in (egress.kept_root(home), receipts_root(home)):
+        try:
+            ids.update(os.listdir(root))
+        except OSError:
+            pass
+    records, refused = [], []
+    for rid in sorted(ids):
         # A receipt's id carries the first seven characters of its commit, so only those are opened.
         if not RECEIPT_ID_RE.match(rid) or rid.split("-")[1] != head_sha[:7]:
             continue
         try:
-            r = load_receipt(rid, home)
-        except (VerificationError, OSError, UnicodeDecodeError):
+            r = load_record(rid, home)
+        except VerificationError as e:
+            refused.append((rid,) + tuple(e.problems[0]))
             continue
         if r.get("head_sha") == head_sha:
-            out.append(r)
-    return out
+            records.append(r)
+    return records, refused
 
 
 # Keys a reader adds to a record it parsed, never part of what record render wrote.
@@ -1073,38 +1294,46 @@ def record_digest(rec):
 
 
 def remember_rendered(receipt_id, records, home=None):
-    """Append each rendered record's fingerprint to rendered.jsonl beside its receipt.
+    """Append each rendered record's fingerprint to rendered.jsonl in the run's own folder, where
+    the app the run served can write nothing: the merge check passes a record by them.
 
     Append only: an area rendered twice (a second run of record render) keeps both, and the merge
     check passes a record matching either, since both were written by render. A write that fails
     is a refusal (render-not-remembered), never a silent skip, or the record would be refused later
-    with nobody told why (L10).
+    with nobody told why (L10). So is a run that keeps no folder of its own (run-not-kept).
     """
-    path = os.path.join(receipt_dir(receipt_id, home), "rendered.jsonl")
+    import egress
+    path = _kept_path(receipt_id, RENDERED, home)
     lines = "".join(json.dumps({"schema": RENDERED_SCHEMA, "area": r["area"], "digest": record_digest(r),
                                 "at": utc_now()}) + "\n" for r in records)
     try:
-        with open(path, "a", errors="replace") as f:
+        fd = egress.in_kept(receipt_dir(receipt_id, home), RENDERED, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        with os.fdopen(fd, "a", errors="replace") as f:
             f.write(lines)
+    except FileNotFoundError:
+        fail("run-not-kept", "receipt %s is of no run that keeps a folder of its own on this machine (%s is not"
+             " there), so the fingerprint of what was rendered has nowhere to be kept and the merge check would"
+             " refuse the record. Start a new run with run_session.py start" % (receipt_id, os.path.dirname(path)))
     except OSError as e:
         fail("render-not-remembered", "the fingerprint of what was rendered could not be written to %s (%s),"
-             " so the merge check would refuse the record: render it again once that is fixed" % (path, e))
+             " so the merge check would refuse the record: render it again once that is fixed"
+             % (path, e.strerror or type(e).__name__))
 
 
 def load_rendered(receipt_id, home=None):
-    """Every fingerprint record render wrote for this receipt, by area: {area: set of digests}.
+    """Every fingerprint record render kept for this receipt's run, by area: {area: set of digests}.
 
-    A receipt with no rendered.jsonl had nothing rendered from it, which is an answer ({}), not a
-    fault. A line that is not that shape is named, never skipped (L10).
+    A run with no rendered.jsonl of its own had nothing rendered from it, which is an answer ({}),
+    not a fault. A line that is not that shape is named, never skipped (L10). Nothing under that
+    name beside the receipt is opened.
     """
-    path = os.path.join(receipt_dir(receipt_id, home), "rendered.jsonl")
+    path = _kept_path(receipt_id, RENDERED, home)
     try:
-        with open(path, errors="strict") as f:
-            lines = f.read().splitlines()
+        lines = _kept_text(receipt_id, RENDERED, home).splitlines()
     except FileNotFoundError:
         return {}
     except OSError as e:
-        fail("rendered-unreadable", "%s could not be read: %s" % (path, e))
+        fail("rendered-unreadable", "%s could not be read as a file: %s" % (path, e.strerror or type(e).__name__))
     out = {}
     for n, line in enumerate(lines, 1):
         if not line.strip():
@@ -1122,19 +1351,20 @@ def load_rendered(receipt_id, home=None):
 
 
 def load_drives(receipt_id, home=None):
-    """Every drive call a run logged, from drives.jsonl beside its receipt (claude-config#1529).
+    """Every drive call a run logged, from the run's own drives.jsonl (claude-config#1529), never
+    from the copy beside its receipt.
 
     run_session.py appends one line per call: {at, area, args, exit}. A run with no log made no
     call, which is an answer (no calls), not a fault. A line that is not that shape is named.
     """
-    path = os.path.join(receipt_dir(receipt_id, home), "drives.jsonl")
+    import egress
+    path = _kept_path(receipt_id, egress.DRIVES, home)
     try:
-        with open(path, errors="strict") as f:
-            lines = f.read().splitlines()
+        lines = _kept_text(receipt_id, egress.DRIVES, home).splitlines()
     except FileNotFoundError:
         return []
     except OSError as e:
-        fail("drives-unreadable", "%s could not be read: %s" % (path, e))
+        fail("drives-unreadable", "%s could not be read as a file: %s" % (path, e.strerror or type(e).__name__))
     calls = []
     for n, line in enumerate(lines, 1):
         if not line.strip():
@@ -1538,20 +1768,43 @@ def tally_due(home=None, mark=False, now=None):
     return due
 
 
+def _kept_guide(receipt_id, area, home=None):
+    """The guide of one of a run's areas, parsed from the copy the runner kept at start. A run that
+    kept none is refused by name: the copy beside its receipt is the served app's to rewrite, and
+    the checks a record lists are never read from it."""
+    import egress
+    name = egress.kept_guide(area + ".md")
+    path = _kept_path(receipt_id, name, home)
+    try:
+        return parse_guide_of_either_kind(_kept_text(receipt_id, name, home))
+    except FileNotFoundError:
+        fail("run-not-kept", "run %s keeps no copy of the guide of %s (%s is not there): it was started by a runner"
+             " from before a run kept one, and the copy beside its receipt can be rewritten by the app it served,"
+             " so no check is read from it. Start a new run with run_session.py start" % (receipt_id, area, path))
+    except OSError as e:
+        fail("guide-unreadable", "%s could not be read as a file: %s" % (path, e.strerror or type(e).__name__))
+
+
+def _shot_is_left(receipt_id, name, home=None):
+    """Whether a picture of that name is beside the receipt, where a drive call leaves one. Asked so
+    a draft naming a picture nobody took is refused: nothing is opened, and no result rests on it."""
+    return os.path.isfile(os.path.join(receipt_dir(receipt_id, home), name))
+
+
 def render_comment(draft, home=None, transcripts=None, pr_body=""):
     """Turn a runner's draft into the PR comment body, filling every measured field itself.
 
     The runner supplies only judgments: each check's result, note and blame, each done when item's
     result and note, screenshot names and guide edits. The head SHA, machine and receipt come from
-    the receipt; check text and old guide text from the guide copy the run took at start; done when
-    text from the PR body; the runner's agent id from its own transcript (L161). The receipt must
-    show serve stopped, so a record can only be written after the run is over.
+    the run's own record; check text and old guide text from the guide copy the run kept at start;
+    done when text from the PR body; the runner's agent id from its own transcript (L161). The
+    record must show serve stopped, so a record can only be written after the run is over. Nothing
+    is taken from the receipt or the guides beside the run, which the app it served can rewrite.
     """
     if not isinstance(draft, dict) or not isinstance(draft.get("areas"), list) or not draft["areas"]:
         fail("render-bad-draft", "the draft must be an object with receipt_id, nonce and a non empty areas list")
     rid = draft.get("receipt_id")
-    receipt = load_receipt(rid, home)
-    rdir = receipt_dir(rid, home)
+    receipt = load_record(rid, home)
     if not receipt.get("stopped_at"):
         fail("render-receipt-not-stopped", "receipt %s shows serve still running: run run_session.py stop first" % rid)
     if receipt.get("machine") != machine_name():
@@ -1571,7 +1824,7 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
             p.append(("render-duplicate-area", "area %s appears twice in the draft" % name))
             continue
         seen.add(name)
-        guide = load_guide(os.path.join(rdir, "guides", name + ".md"))
+        guide = _kept_guide(rid, name, home)
         if guide["kind"] == "model-check":
             # A served run drove no model checker, so a record here would read as a checked model
             # and could satisfy the merge check (#3471). Its result lives in the guide's Last checked.
@@ -1598,7 +1851,7 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
             continue
         shots = a.get("screenshots", [])
         for s in shots if isinstance(shots, list) else []:
-            if isinstance(s, str) and SHOT_RE.match(s) and not os.path.isfile(os.path.join(rdir, s)):
+            if isinstance(s, str) and SHOT_RE.match(s) and not _shot_is_left(rid, s, home):
                 p.append(("render-screenshot-missing", "screenshot %s is not beside receipt %s" % (s, rid)))
         edits = []
         for e in a.get("guide_edits", []):
@@ -1650,13 +1903,35 @@ def new_nonce():
     return "vg-" + secrets.token_hex(8)
 
 
-def _first_prompt_text(line):
-    try:
-        obj = json.loads(line)
-    except ValueError:
-        return ""
-    if not isinstance(obj, dict) or obj.get("parentUuid") is not None or obj.get("type") != "user":
-        return ""
+def _read_brief(f):
+    """The brief line of an agent transcript, as a dict; None when the transcript opens with none.
+
+    The brief is the first line, or the first line after a run of queued command attachments: the
+    messages the dispatching session had queued, which Claude Code copies in ahead of the brief.
+    The first line has no parent and each line after it is parented to the line before, so a
+    message from later in the conversation is never read as the brief. Any other leading line
+    refuses (#5291).
+    """
+    parent = None
+    while True:
+        try:
+            obj = json.loads(f.readline(4 * 1024 * 1024))
+        except ValueError:
+            return None  # the end of the file, a line that is not JSON, or one cut at the cap
+        if not isinstance(obj, dict) or obj.get("parentUuid") != parent:
+            return None
+        if obj.get("type") == "user":
+            return obj
+        attachment = obj.get("attachment")
+        if (obj.get("type") != "attachment" or not isinstance(attachment, dict)
+                or attachment.get("type") != "queued_command"):
+            return None
+        parent = obj.get("uuid")
+        if not isinstance(parent, str) or not parent:
+            return None
+
+
+def _prompt_text(obj):
     content = (obj.get("message") or {}).get("content")
     if isinstance(content, str):
         return content
@@ -1669,7 +1944,8 @@ def find_agent_id(nonce, transcripts=None, max_age_s=3 * 86400):
     """The id of the one subagent whose BRIEF (its first message) carries the nonce.
 
     The brief is the only place the nonce is put, so this is measured rather than claimed: an agent
-    that merely mentions it later, like the session that dispatched it, is not matched.
+    that merely mentions it later, like the session that dispatched it, is not matched. Where the
+    brief sits in a transcript is `_read_brief`'s to say.
     """
     if not isinstance(nonce, str) or not NONCE_RE.match(nonce):
         fail("agent-bad-nonce", "%r is not a nonce from `verification.py nonce`" % (nonce,))
@@ -1691,14 +1967,11 @@ def find_agent_id(nonce, transcripts=None, max_age_s=3 * 86400):
                     # Replaced, not refused (#1923): every agent's transcript is read here, and one
                     # holding a byte that is not UTF-8 is not a reason to stop looking for this one.
                     with open(path, errors="replace") as f:
-                        first = f.readline(4 * 1024 * 1024)
+                        brief = _read_brief(f)
                 except OSError:
                     continue  # a transcript removed between listing and reading cannot be this agent's
-                if nonce in _first_prompt_text(first):
-                    try:
-                        aid = json.loads(first).get("agentId")
-                    except (ValueError, AttributeError):
-                        aid = None
+                if brief is not None and nonce in _prompt_text(brief):
+                    aid = brief.get("agentId")
                     found.append(aid if isinstance(aid, str) and aid else name[len("agent-"):-len(".jsonl")])
     if not found:
         fail("agent-not-found", "no subagent transcript under %s has %s in its brief: the runner must be"
@@ -1722,7 +1995,7 @@ def _read_stdin():
     # Refused by name rather than replaced (claude-config#1923): what arrives here is a PR body, a
     # comment or a draft that a merge is judged on, so a byte that is not UTF-8 means the text is not
     # what GitHub holds, and judging a stand in for it would decide the merge on text nobody wrote.
-    raw = sys.stdin.buffer.read()
+    raw = pinned.stdin_bytes()
     try:
         return raw.decode("utf-8", "strict")
     except UnicodeDecodeError as e:
@@ -1791,7 +2064,7 @@ def _cmd(argv):
         sys.stdout.write(render_comment(draft, pr_body=body))
         return 0
     if argv[:2] == ["receipt", "show"] and len(argv) == 3:
-        print(json.dumps(load_receipt(argv[2]), indent=2))
+        print(json.dumps(load_record(argv[2]), indent=2))
         return 0
     if argv[:2] == ["tally", "due"] and argv[2:] in ([], ["--mark"]):
         print(json.dumps(tally_due(mark=argv[2:] == ["--mark"]), indent=2))

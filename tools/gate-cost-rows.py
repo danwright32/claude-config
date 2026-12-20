@@ -160,10 +160,29 @@ ROOM_PERCENT = 5
 # times 1.25 of that sd over three, 0.540, the cold row's form, since nine runs make one window and
 # no spread between windows. Dan chose it on 2026-12-14. Refit it from main's runs when the budget,
 # the case it judges or the yardstick changes (L316).
-# The two long lines rows printed a limit from #4370 on, so theirs rest on 18 runs (from the limit
-# the runners suite holds them to) and the scatter a middle of nine has under a normal curve,
-# 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
-# outside 0.776 to 0.779 (0.035). Measure each again when its row's limit changes (L316).
+# REFIT ON 2026-12-17 (#5379): the case grew. The gate's own step count for this judgement, which
+# runner speed does not move, rose from 74,082 to 77,731 (4.9 percent) over 2026-12-15 to 17, and
+# the yardstick's median sample did not move (0.1058 s in the window fitted above, 0.1054 s after).
+# Refitted from the nine readings main's walk held at 77,731 steps, trees f4bf52f59 back to
+# f2eae0bd6, newest first: 0.509, 0.566, 0.508, 0.540, 0.593, 0.547, 0.547, 0.549, 0.542; their
+# middle 0.547 and one run's sd 0.0261, so 0.547 plus 3.29 times 1.25 of 0.0261 over three, 0.583.
+# The session chose this refit for Dan while he slept, as the issue's recommended answer. Main's
+# walk held 77,833 steps by #5359, 0.13% more, too little to move a share of the yardstick.
+# long-lines-binds' line rests on 18 runs that printed a limit (from #4370, the limit the runners
+# suite holds it to) and the scatter a middle of nine has under a normal curve, 1.25 of one run's
+# standard deviation over three: middles 0.906 to 0.923, one run's sd 0.021. Measure it again when
+# its limit changes (L316).
+# long-lines-outside's limit is 1.25 of the cut timed beside it and nothing added, so the limit
+# scales with the cut and the same work reads the same share on every runner. A fixed margin in
+# seconds would be a larger part of the limit on a fast runner: 0.01 s is 38 percent of a limit where
+# the cut takes 0.013 s (Xeon 6975P-C) and 20 percent where it takes 0.035 s (EPYC 7763), so the
+# share would read by processor model, 0.786 of the rolling median on the 6975P-C against 1.00 to
+# 1.03 elsewhere. The line is fitted on this limit from the 140 of the 141 runs of main of
+# 2026-12-11 to 18 that join main's run order, each run's printed readings put over 1.25 of its
+# printed cut: one run's sd 0.0317, median 0.848, middles of nine 0.824 to 0.862, newest nine's
+# middle 0.824 (1258e87feb), so 0.824 plus 3.29 times 1.25 of 0.0317 over three, 0.867. Its bound on
+# the middle run is 1.084 of the cut on every runner. The readings printed to 1 ms, so the next fit
+# takes nine runs printed to four places (L316).
 # #4816 widened long-lines-binds' limit from 1.07 of the search to 1.22, each figure a median of
 # seven readings. Under it a run's share falls, so the line fitted under the old limit stays until
 # nine runs of main under the new one can fit its own: until then a rise trips it later, never
@@ -174,9 +193,9 @@ ROW_LINES = {
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
-    "budget-test-pr-review": 0.540,
+    "budget-test-pr-review": 0.583,
     "long-lines-binds": 0.944,
-    "long-lines-outside": 0.826,
+    "long-lines-outside": 0.867,
     "own-suite-folder": 1.328,
 }
 # OWN-SUITE-FOLDER (#4991), the drafts gate's own suite judged from the repository folder. Its line

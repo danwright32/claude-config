@@ -187,12 +187,17 @@ case "$*" in
     if [ "$rvasked" = true ] && [ "${ra:-0}" -gt 0 ]; then printf '%s' "$(( ra - 1 ))" > "$ST/review-absent"; rvasked=false; fi
     rv="$(rd review-decision)"
     if [ "$rvasked" = true ] && nx="$(pop review-next)"; then rv="$nx"; fi
+    # draft makes the pull request a draft (claude-config#5018). gh prints isDraft only when the
+    # --json list names it, so an answer that was not asked for it leaves it out.
+    dr=false; [ -e "$ST/draft" ] && dr=true
+    drasked=false; case "$*" in *"--json "*isDraft*) drasked=true ;; esac
     jq -nc --arg h "$(rd head)" --arg s "$state" --arg ms "$ms" --argjson r "$(rd rollup)" --argjson l "${lb:-[]}" --argjson x "${cx:-false}" --arg fo "${fo:-acme}" --arg br "${br:-main}" --arg rv "$rv" \
       --argjson au "$au" --argjson asked "$asked" --arg body "$(rd body)" --arg hr "$(rd head-ref)" \
-      --arg mc "${mc:-4444444444444444444444444444444444444444}" --argjson mcasked "$mcasked" --argjson rvasked "$rvasked" \
+      --arg mc "${mc:-4444444444444444444444444444444444444444}" --argjson mcasked "$mcasked" --argjson rvasked "$rvasked" --argjson dr "$dr" --argjson drasked "$drasked" \
       '{number:7,state:$s,headRefOid:$h,headRefName:(if $hr == "" then "feat/x" else $hr end),baseRefName:$br,isCrossRepository:$x,headRepositoryOwner:{login:$fo},headRepository:{name:"widget"},statusCheckRollup:$r,mergeStateStatus:$ms,mergeable:"MERGEABLE",url:"https://github.com/acme/widget/pull/7",labels:$l,body:$body}
        + (if $asked then {author:$au} else {} end)
        + (if $rvasked then {reviewDecision:$rv} else {} end)
+       + (if $drasked then {isDraft:$dr} else {} end)
        + (if $mcasked then {mergeCommit: (if $s == "MERGED" and $mc != "none" then {oid: $mc} else null end),
                             mergedAt: (if $s == "MERGED" then "2026-12-09T03:15:20Z" else null end)} else {} end)'
     ;;
@@ -289,6 +294,9 @@ case "$*" in
   "api repos/acme/widget/pulls/"*)
     fail_read pull
     n="$(printf '%s\n' "$*" | sed -nE 's#.*pulls/([0-9]+).*#\1#p')"
+    # A pull request a case wrote out in full is answered as written: merged or not, its merge
+    # commit and its description, which the night's record of deploys reads (claude-config#4920).
+    [ -s "$ST/pull-$n.json" ] && { cat "$ST/pull-$n.json"; exit 0; }
     b=main; grep -qx "$n" "$ST/stacked" 2>/dev/null && b=feat/x
     printf '{"number":%s,"base":{"ref":"%s"}}\n' "$n" "$b"
     ;;
@@ -543,6 +551,22 @@ case "$*" in
     # A merge that landed with nothing to complain about exits 0, as gh does. Without this the test
     # above was the script's last command, so every merge exited 1 (claude-config#2687).
     exit 0
+    ;;
+  # What reported on a merge commit (claude-config#4920): its check runs and its statuses, each as a
+  # case wrote it, or nothing having reported where it wrote none.
+  "api repos/acme/widget/commits/"*"/check-runs"*)
+    fail_read commit-checks
+    if [ -s "$ST/commit-check-runs" ]; then cat "$ST/commit-check-runs"; else printf '{"total_count":0,"check_runs":[]}\n'; fi
+    ;;
+  "api repos/acme/widget/commits/"*"/status"*)
+    fail_read commit-checks
+    if [ -s "$ST/commit-status" ]; then cat "$ST/commit-status"; else printf '{"state":"pending","total_count":0,"statuses":[]}\n'; fi
+    ;;
+  # The checks of one workflow run, read beside a skipped deploy check (claude-config#4920): as a
+  # case wrote them, or a run listing none where it wrote none.
+  "api repos/acme/widget/check-suites/"*"/check-runs"*)
+    fail_read suite-checks
+    if [ -s "$ST/suite-check-runs" ]; then cat "$ST/suite-check-runs"; else printf '{"total_count":0,"check_runs":[]}\n'; fi
     ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
 esac

@@ -40,8 +40,9 @@
 # (claude-config#5284). It also refuses a merge that does not pin the head judged, where a run
 # verifies an area it touches: an unpinned auto merge can land a later push no run was attempted
 # at. A run is attempted for an area once the pull request's comments hold a well
-# formed record for it that speaks for the head, or this machine holds a receipt run_session.py start
-# wrote at the head naming it. Either way warn appends the verdict to a tally keyed by pull request
+# formed record for it that speaks for the head, or this machine keeps the record of a run
+# run_session.py start made at the head naming it, with the receipt beside that run still that
+# record; a run at the head that is refused is no attempt, and the refusal names it (#5370). Either way warn appends the verdict to a tally keyed by pull request
 # (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan whether to switch to
 # block once the pass rate in that tally moves, or holds high for a week (claude-config#5226), and
 # starts the count that adds the merges no hook saw to it. Where the mode cannot be read (the pull
@@ -70,7 +71,8 @@
 #
 # Seams, for the tests: VR_READ_TRIES (3 in all), VR_READ_RETRY_SECONDS (2), VR_READ_BUDGET_SECONDS
 # (15, against a hook timeout of 30; MT_GATE_READ_BUDGET_SECONDS, which merge-when-ready.sh sets,
-# when it is unset), VR_SLEEP (sleep), all chosen, not measured; VR_SCRIPTS (the
+# when it is unset), VR_SLEEP (sleep), all chosen, not measured; VR_CLOCK (the read budget's clock,
+# the shell's own SECONDS when unset); VR_SCRIPTS (the
 # skill's scripts folder); VERIFICATION_HOME (where receipts and the tally live, verification.py).
 
 set -uo pipefail
@@ -143,14 +145,17 @@ case "$command" in
   *ALLOW_UNVERIFIED_MERGE=1*) exit 0 ;;
 esac
 
+# The reason goes to jq on stdin: as an argument, one past the platform's limit (128 KiB on Linux)
+# stops jq from starting, and a hook that prints nothing lets the merge through. Should jq still
+# fail, a fixed refusal is printed in its place.
 deny() {
-  jq -nc --arg reason "$1" '{
+  printf '%s' "$1" | jq -Rsc '{
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: $reason
+      permissionDecisionReason: .
     }
-  }'
+  }' || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"require-verification-run.sh refused this merge, and its reason could not be printed (jq failed). Run the merge again; set ALLOW_UNVERIFIED_MERGE=1 only once the verification run is settled by hand."}}'
   exit 0
 }
 
@@ -204,8 +209,21 @@ READ_SLEEP="${VR_SLEEP:-sleep}"
 BUDGET_SPENT="this hook's read budget of $READ_DEADLINE seconds was spent before it could be read"
 TRIED_WITHIN=". Tried within this hook's read budget ($READ_TRIES tries, $READ_DEADLINE seconds)"
 read_again(){ mt_retry_read "$READ_TRIES" "$READ_WAIT" "$READ_SLEEP" "$READ_DEADLINE" "" "$1"; }
+# VR_CLOCK, a test seam unset everywhere else, names a command printing what the clock reads now. It
+# sets SECONDS itself before each budget check, so mt_retry_read's deadline reads the same clock, and
+# a test holds the clock still or moves it past the budget without waiting on real time (#5475). A
+# clock that prints no number reads as past the budget, so a broken seam refuses rather than falling
+# back to real time unnoticed.
+vr_clock(){
+  [ -n "${VR_CLOCK:-}" ] || return 0
+  local now
+  now="$("$VR_CLOCK" 2>/dev/null)"
+  case "$now" in ''|*[!0-9]*) now=$((READ_DEADLINE + 1)) ;; esac
+  SECONDS="$now"
+}
 
 read_view(){
+  vr_clock
   if [ "$SECONDS" -gt "$READ_DEADLINE" ]; then
     envelope=$(jq -nc --arg e "$BUDGET_SPENT" '{found: false, wrongRepo: "", notFound: false, error: $e}')
     return 1
@@ -251,6 +269,7 @@ fi
 # in was refused or the network to GitHub failed on every try, that in its own words (#1615, #1728).
 VR_OUT=""; VR_WHAT=""; VR_FAIL=""; VR_UNANSWERED=""; VR_ARGS=()
 vr__read(){
+  vr_clock
   if [ "$SECONDS" -gt "$READ_DEADLINE" ]; then
     MT_READ_STATE="unknown"; MT_READ_ERR="$BUDGET_SPENT"; return 1
   fi
@@ -288,7 +307,7 @@ esac
 # The judge needs python3, asked only now that the rule is known to apply, so a machine without it
 # loses nothing on the repositories that never opted in (L54).
 command -v python3 >/dev/null 2>&1 || deny "Cannot judge this merge's verification runs: $(ps_detector_absent_why "python3 is not on PATH" "require-verification-run.sh judges them through merge_check.py and verification.py, the one reader of every verification format, so with it absent nothing here can tell a passing run from a missing one." "python3") $OVERRIDE"
-for f in merge_check.py verification.py; do
+for f in merge_check.py verification.py pinned.py; do
   [ -f "$SCRIPTS/$f" ] || deny "Cannot judge this merge's verification runs: $SCRIPTS/$f is missing, and it is part of the judge (the verification-guides skill). Restore it with claude-sync pull. $OVERRIDE"
 done
 
@@ -383,15 +402,35 @@ LOOP_INPUT
   done <<LOOP_INPUT
 $loop_input
 LOOP_INPUT
-  # The modes of the files a record would otherwise outlive (#3574): one GraphQL read however many
-  # files and commits, since GitHub's compare shows no change of mode. The judge wrote the query,
-  # with every commit and path as a variable and none in the query's own text, and it is sent as it
-  # is. A read that fails leaves modes.err, which the judge refuses on.
-  modes_ask="$(printf '%s' "$verdict" | jq -c '.need.modes // empty' 2>/dev/null)" || modes_ask=""
-  if [ -n "$modes_ask" ]; then
-    printf '%s' "$modes_ask" > "$WORK/modes.ask"
-    vr_get "$WORK/modes.json" "the file modes" graphql --input "$WORK/modes.ask"
-    keep_or_fail "$WORK/modes.json" "$?"
+  # The modes of the files a record would otherwise outlive (#3574), since GitHub's compare shows
+  # no change of mode. The judge writes the reads (merge_check.py modes-calls), each one's document
+  # and variables on the command line, where the guard on gh reads them and sees they merge nothing:
+  # a document in a file names no pull request, so the guard holds it as a possible merge. One read,
+  # or several where one would be too long for a command line, each one's words a JSON array on its
+  # own line. The first read that fails leaves modes.err, which the judge refuses on, and the rest
+  # are not sent; their answers are otherwise joined into modes.json by the judge (modes-join).
+  if [ "$(printf '%s' "$verdict" | jq -r '.need.modes != null' 2>/dev/null)" = "true" ]; then
+    python3 "$SCRIPTS/merge_check.py" modes-calls "$WORK" > "$WORK/modes.calls" 2>"$WORK/judge.err" \
+      && [ -s "$WORK/modes.calls" ] || judge_failed
+    modes_rc=0; modes_answers=(); i=0
+    while IFS= read -r call; do
+      [ -n "$call" ] || continue
+      # gh's words, split at the NUL jq writes after each: a path may hold any other character. A
+      # NUL cannot stand in a variable or a here document, so they go through a file.
+      i=$((i + 1))
+      words=()
+      if printf '%s' "$call" | jq -j '.[] | ., "\u0000"' > "$WORK/modes.words.$i" 2>/dev/null; then
+        while IFS= read -r -d '' word; do words+=("$word"); done < "$WORK/modes.words.$i"
+      fi
+      [ "${#words[@]}" -gt 2 ] && [ "${words[0]}" = api ] || { printf 'merge_check.py modes-calls wrote a read that is not gh api: %s' "${call:0:200}" > "$WORK/judge.err"; judge_failed; }
+      vr_get "$WORK/modes.$i.json" "the file modes" "${words[@]:1}" </dev/null; modes_rc=$?
+      [ "$modes_rc" = 0 ] || break
+      modes_answers+=("$WORK/modes.$i.json")
+    done < "$WORK/modes.calls"
+    if [ "$modes_rc" = 0 ]; then
+      python3 "$SCRIPTS/merge_check.py" modes-join "${modes_answers[@]}" > "$WORK/modes.json" 2>"$WORK/judge.err" || judge_failed
+    fi
+    keep_or_fail "$WORK/modes.json" "$modes_rc"
   fi
   # The screenshots check's reads (#2516), asked only when a pictures block makes them matter:
   # whether the repository is public, and each folder of pictures on the pr-screenshots branch at
@@ -430,7 +469,7 @@ case "$decision" in
   refuse) deny "$text" ;;
   allow)
     if [ "$mode" = warn ] || [ "$say" = true ]; then
-      jq -nc --arg t "$text" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $t}}'
+      printf '%s' "$text" | jq -Rsc '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: .}}'
     fi
     exit 0 ;;
   *) judge_failed ;;

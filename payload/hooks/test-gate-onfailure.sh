@@ -77,6 +77,8 @@ REFUSING=(
   builder-project-rules-gate.sh
   check-rtk-init.sh
   check-zsh-builtins.sh
+  check-zsh-words.sh
+  check-command-rules.sh
   check-screenshot-window.sh
   check-wrapped-commands.sh
   stacked-branch-delete-gate.sh
@@ -84,6 +86,7 @@ REFUSING=(
   monitor-action-gate.sh
   handback-claims-gate.sh
   agent-leftovers-gate.sh
+  builder-handback-check.sh
   playwright-subagent-gate.sh
   chrome-subagent-tab-gate.sh
   chrome-loopback-post-gate.sh
@@ -322,6 +325,7 @@ builder-project-rules-gate.sh Edit,Write,MultiEdit,NotebookEdit
 monitor-action-gate.sh Monitor
 handback-claims-gate.sh SubagentHandback
 agent-leftovers-gate.sh SubagentHandback
+builder-handback-check.sh SubagentHandback
 playwright-subagent-gate.sh mcp__playwright__browser_snapshot,mcp__plugin_playwright_playwright__browser_snapshot
 chrome-subagent-tab-gate.sh mcp__claude-in-chrome__navigate
 chrome-loopback-post-gate.sh mcp__claude-in-chrome__javascript_tool

@@ -1450,6 +1450,89 @@ out, that row's text is read again by every reading.
 `hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
 also runs a draft of each row that asks less, to show that the twin it guards then gets through.
 
+One reading of the whole call is being built beside those rows (#5081, phase 1). The gate does
+not take its verdict from it yet. `hooks/lib/call-reading.py` reads a call once into its
+commands, their words and quotes, their redirections and the command each heredoc is handed to,
+and one table (`TABLE`) says what each program it knows does with each word: read, written, text
+or code. It turns the call into the calls the gate is asked instead: a command the table proves
+only reads or prints is left out, a write is asked as a plain write of the same word, and a
+command the table does not know or an inline Python script is kept as typed, with every write
+before it. A command that sets a variable is carried into every call asked, and a write through
+a variable the call sets once, at the top, to a plain value is asked both with that value written
+out and as typed. Only `$N` and `${N}` are written out, never a form zsh or bash changes
+(`$N:h`, `$N[1,3]`, `${N:-x}`); a write through a variable set any other way is kept as typed.
+A form it cannot read (a `case`, a function, a `cd` that may not run, a setting of `PATH` or a
+like name by assignment, `export`, `read`, `printf -v`, `unset`, `${PATH:=x}` or a for loop) keeps
+today's verdict, never a pass.
+`tools/payload-gate-replay.sh --reading` asks it what it would answer beside the gate, row by
+row. `hooks/test-payload-write-gate-call-reading.sh` holds its cases and runs the 138 commands of
+`hooks/call-reading-fixtures/corpus.txt` through the gate: no real write today's gate refuses is
+let through by the reading.
+
+The gate asks that file for the writes a call's words do not show (#5331). Each is handed to the
+gate as a word to judge beside what it reads itself, so this only adds refusals. The file is
+read only by a call that holds a `find`, a name set (`NAME=`), or a diff typed beside `patch` or
+`git apply`, or that runs a script file: python reads its source afresh each time (about 20 ms,
+measured 2026-12-18), and most calls hold none of those. A library that is missing, or that holds another reading of
+these writes than the gate asks for (`WRITES_READING`, the same number in both files), is not
+asked: the gate answers as it did before #5331 and says so once to each session (a file named
+`library.said.` and the session, in the gate's state folder), until the library changes.
+
+- `find`: with `-delete`, or running a command (`-exec`, `-execdir`, `-ok`, `-okdir`) that
+  writes the file it is handed, it is judged as a remove of each folder it searches. The command
+  it runs is read as the gate reads it typed out: `rm`, `mv`, `git rm`, an in place `sed`, a
+  redirection to the file, a shell string holding one of those (on the file handed to it as
+  `$1`, or on braces inside the string, which `find` fills in too), Python code typed after `-c`
+  that writes by any reading the gate gives an inline script typed out, or a script file handed
+  the file. A
+  command that only reads (`grep`, `cmp`, `wc`, `perl -ne`, Python code that only reads, a copy
+  out to another folder) or a program the gate takes for no writer adds nothing. Every action is
+  read, whatever ends the command before it (`;`, or `+` after braces typed bare, in quotes,
+  with backslashes or beside empty quotes). A folder written under a variable is judged where the call's own setting of it puts
+  it, and as typed (as `rm` of it is) where the call does not set it. A `find` that searches a
+  folder above a config folder is judged by the folder it names, as `rm -r` of that folder is,
+  so it is let through.
+- A write through a variable the call sets once, at the top, to a plain value
+  (`N=<checkout>/payload/hooks; echo x > "$N/a.sh"`) is judged with the value written out. So is
+  one set by `export`, `declare`, `typeset`, `readonly` or `local`, and one made of names set
+  before it (`W=<checkout>; H=$W/payload/hooks`). A name set in a way that cannot be read (a
+  value a command works out, `PATH`, a file read with `source`) is unknown by itself, and the
+  names beside it are still read. Only what the gate reads as a write when typed: a redirection,
+  the words of `cp`, `mv`, `rm`, `touch`, `tee` and the like, an in place `sed`, and a
+  `find` that writes (`dd of="$N/a.sh"` is not read yet). A word the shell alone can finish (a pattern, braces, another value beside
+  the name: `"$N"/*.bak`, `"$N/x.sh"{,.bak}`, `"$N/a.$TS"`) is judged with the name written out
+  and the rest as typed, by the plain rule: every word of `rm`, `mv`, `ln`, `touch`, `mkdir`,
+  `tee`, the last word of `cp`, `install`, `rsync`, the words of an in place `sed`, `perl` or
+  `ruby`, and the paths of `git checkout`, `restore`, `rm` and `mv`. A word that hands the name
+  to a command (`"$(dirname "$N")/out.txt"`) is left as typed, since what the command answers is
+  the path. Which git subcommand a command runs, here, under a `find` and for `git apply`, is
+  asked of `lib/shell-words.py`, the one reading of git every gate asks (#1188): the gate hands
+  the library the reading it has loaded. A program that uses the library with no gate around it
+  gets that file loaded from beside the library, with bytecode off, and where it cannot be
+  loaded the library raises an error for every git command it is asked about, never an answer
+  that names no write. A git command that names another folder
+  (`git -C <dir> rm "$N"/x.sh`) is not read through a name yet.
+- `patch` and `git apply`: the files named by a diff the call itself holds (a heredoc, a here
+  string, a heredoc on the group the command is in or handed on by `cat`, a file the same call
+  copies from a heredoc). A diff in a file already on disk, or from any other pipe, is still left
+  to the check after the call (#3855).
+- A shell script file the command runs: a redirection through a variable the script sets once
+  from its own path (`$0`, `BASH_SOURCE`, `dirname`, `pwd`, `git rev-parse --show-toplevel`), and
+  a plain name written after the script moves itself by a `cd` made the same way
+  (`cd "$(dirname "$0")/.."`). Any other value (a temporary folder, an argument, a variable set
+  twice) is left as it was (#3689). The script is found where a `cd` through a name the call
+  sets puts it (`W=<checkout>; cd "$W" && bash tests/w.sh`), and the call is still read as typed
+  too, so a script file after such a `cd` with a payload path beside it is refused as it was
+  before #5331. A shell that only checks a file
+  (`bash -n`, `-n` among other flags or after `-O extglob`, `-o noexec`) runs none of its commands, so the names the
+  file sets place no write, and it is read as it was before #5331.
+- A Python script file the command runs: a file it opens to write, or writes, removes or copies
+  to through `os`, `shutil` or a path object, where the place is made of the script's own path
+  and plain text alone.
+
+`hooks/test-payload-write-gate-call-reading.sh` holds a refused row for each of the seven forms
+the issue names and a let through row for the same form outside a config folder.
+
 How an inline Python script opens a file to write, and where, is read from what Python says the
 script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
 files. Whether a script writes at all was asked with a pattern that wanted a comma and then a
@@ -1605,6 +1688,195 @@ pipeline and changes folder is followed one way, where bash and zsh differ. Goin
 anything follows the link's name: in `ln -s payload/hooks ../l5 2>/dev/null` the redirect is taken
 for the name.
 
+A folder change in front of a command does not move what the text of a script file names (#5388).
+A quoted path in a script file that makes a link is a guess: the text does not say what the script
+joins the word to, so the gate places it in the folder the file is run in. A `cd` in front of the
+same command moved that folder and nothing else, and a run refused where the session stood was
+let through behind it. Where a call changes folder before it runs a script file, and the name it
+runs is the same file from the folder the call starts in (a full path, most often), those guesses
+are now placed in the starting folder too, for a file an interpreter is given, a file run by its
+own name and each command of a shell script file. That goes down: to a string the file hands a
+shell, and to a script file it runs in turn by a name that is the same file from the folder that
+command would have stood in. A folder only the shell can work out (`cd "$(pwd -P)"`) may be the
+starting folder, and no write of a script file can be placed in it, so a command that runs a
+script file there, by a name that is a file from the starting folder, is read again as a call
+from the starting folder: the whole reading of script files, as the call with no `cd` gets, for
+at most eight such commands of one call. Only a command the call itself holds counts toward the
+eight, since the read of a script file covers the commands of that file. A folder a name of the
+call places (`T=<folder>; cd "$T"`) is no such folder: it is judged as the same `cd` with the
+folder written out. The refusal names this reading by a name of
+its own (`script files at start`), which the refusal log keeps. It only adds: every place read
+before is still read. A `pushd` in front was refused already, since the reading of script files
+does not move for one. Four things stay judged where the shell runs them, each pinned in the
+suite as let through: a write typed in the call after the `cd`; a write whose whole place the
+text of the script says, which lands in the folder moved to when that folder is known; a script
+file that moved itself to a folder written out in full, which is there either way; and a script
+file named by a relative path, where the `cd` decides which file is run. That is how a suite runs from
+a builder's worktree (`cd <worktree> && bash payload/hooks/test-x.sh`), and it is also the same
+file and text as a run by its full path, so a refusal can still be stepped around by moving to
+the script's folder and naming it relatively: a gate that reads one call cannot tell the two
+calls are one. `hooks/test-payload-write-gate-folder-change.sh` holds the cases, on stand in
+files.
+
+A `cd` that may fail leaves the shell where it was (#5434). The shared reader gives each command
+the folder it stands in when every `cd` before it worked, so by that reader alone `cd <missing
+folder>; python3 tests/probe.py` is read in the missing folder, where no such file is, while the
+shell runs the starting folder's file. A script file the call runs after a `cd` is read as run
+from every folder the shell may stand in as it reaches it: the folder the `cd` names and, unless
+`&&` alone joins the `cd` to the command, the folder the shell was in before it. The command is
+read again as a call of its own from each such folder, as one in a folder only the shell can
+work out is. The two kinds of reading again are counted apart, eight of each, and the first kind
+is read first, so neither takes a reading from the other. A ninth script file to read again
+after a `cd` that may fail refuses the call, whatever it names, since the script file may be all
+that names the payload path. `&&` after a `cd` runs the next command only where the `cd` worked,
+so `cd <worktree> && bash payload/hooks/test-x.sh` is read in the worktree alone, and so is what
+`&&` joins the `cd` to when it is a pipeline, a command behind `time` or `!`, a group in brackets
+or in braces, an `if`, a loop or a `case`, with every command inside it. A `;`, a line break, a
+`||`, or a command between the two that is not joined by `&&` on both sides, brings the earlier
+folder back in. An `if` that tests by the `cd` runs its `then` branch only where the `cd` worked
+and the branches after it only where it failed. `exit` ends the shell where it runs, so after
+`cd <folder> || exit`, `cd <folder> || { echo no; exit 1; }` or `if ! cd <folder>; then exit 1;
+fi` what follows is read in the folder named alone. An `exit` in a pipeline, in the background,
+in an arm of a `case` or in the body of a function ends nothing in this reading, and neither does
+a `return`. `set -e` is not read: a `cd` that fails under it is still taken to leave the shell
+running. A `cd` behind `time` or `command`, or in braces behind `time`, is taken both as moving
+the shell and as leaving it where it was, since zsh runs those apart from the session's shell. A
+loop is followed once through, so a `cd` late in its body is not carried back to the commands
+before it. A `cd` to `~+` (the folder the shell is in) is read as staying, and one to
+`~-`, `~2` or a name that is no user as going somewhere only the shell knows, which may be the
+starting folder: the shared reader (`lib/shell-words.py`) still names a folder beneath the one it
+was in for each of these words, and does not follow a `cd` behind `command`, so a reading that
+takes its folder from that reader alone still misplaces them. Where the ways the shell may go
+are more than are followed one by one (sixteen for one shell), every folder the `cd`s of the call
+could leave the shell in is taken, whatever joins them, and past sixty-four of those a call that
+runs a script file is refused. This covers the commands of the call itself, a string it hands a
+shell included. Three things it does not cover,
+each let through as before: a `cd` that may fail inside the text of a script file the call runs,
+whose later commands are read only where that `cd` names; a write typed in the call after such a
+`cd` (`cd <missing folder>; echo x > payload/hooks/y.sh`, and the same after `cd ~+ &&`), which
+is still judged only in the folder named; and a `cd` the shell sends somewhere the word does not
+say (`CDPATH`, a pattern, zsh given two words). The refusal names the same reading
+(`script files at start`), or says the call runs more script files after such a `cd`, or changes
+folder more times, than the gate follows.
+
+A `pushd`, a `popd` and a `cd -` move the shell where the shared reader does not follow (#5429).
+That reader follows `cd` alone, and a `cd -` only back to the folder a `cd` of the same call
+left. So after `pushd <folder>` it still gave the folder the shell was in, and `pushd <checkout>
+&& bash tests/tool.sh`, typed outside the checkout, was read as the file of that name where the
+session stood, which is another file than the shell runs, or none. The reading that follows a
+`cd` that may fail now follows these as well, in a call that holds one. Each way the shell may be
+keeps the folder it was in before its last move and the folders `pushd` left. A `pushd` to a
+folder goes there; a `popd`, and a `pushd` with no folder, go to the last folder of that list; a
+`pushd` or a `popd` by number (`popd +1`) may go to any folder of it, and a `popd` by number
+may also stay and leave the list one folder shorter; a `pushd -n`, which bash takes to put its
+folder on the list without going there, may do that or go; and a `cd -` goes back to the folder
+before the last move. A shell set to keep every `cd` on the list (zsh `autopushd`)
+goes back on a `popd` that a plain shell refuses, and zsh takes a `pushd` with no folder home
+where the list is empty, so each of those is followed too. A command that runs a script file is
+read again as a call of its own from each such folder, by the same count of eight and under the
+same name (`script files at start`) as after a `cd` that may fail, and a `pushd` that does not
+end its pipeline, is sent to the background or stands in brackets moves no shell the command
+after it runs in. It only adds: the folder the shared reader gives is still read, so `pushd
+<elsewhere> && bash tests/tool.sh` typed in the checkout is still refused where the checkout's
+file of that name would be, though the shell runs the other folder's. The same is true of the
+folder a `cd -` was read as before. It covers the commands of the call itself, a string it hands
+a shell included, and what a script file the call runs after the `pushd` runs in turn. A cd back
+by its other spellings goes where a `cd -` goes: `cd "$OLDPWD"`, `cd ~-`, and a `pushd` to
+either, and a folder named from one of them (`cd "$OLDPWD/tests"`, `cd ~-/..`) is that folder
+with the rest behind it. A `pushd` to a name the call sets once (`X=<checkout>; pushd "$X"`) is
+the folder the name holds, as a `cd` to it is. Inside the text of a script file the call runs,
+the reader follows `cd` and none of the others, so from the first `pushd`, `popd` or cd back of
+a file on, each script file that file runs is read again from every folder the file has stood in
+or pushed to, whatever joins the commands. A file moves this way only by a command of its own:
+`pushd` as a word a command hands on, in a string or in a here document, as a suite of tests
+holds it, is none. Every `cd` behind such a command leads on from each of those folders, and a
+file that reaches more than 64 of them and then runs a script file is refused as one with more
+folder changes than are followed. Not covered, and let through: a cd back in a string handed to
+a shell that goes back to a folder the call left before the string; a folder list the session's
+shell already held when the call began; and a write by a relative name that a script file makes
+itself after its own `pushd`, since only the script files it runs are read again.
+`hooks/test-payload-write-gate-folder-change.sh`, sections 10 and 11, holds the cases.
+
+A script file that writes to a path it is handed as an argument is refused when the path is a
+payload path (#5400). A script whose one line is `echo x > "$1"` names no place: the place is a
+word of the command that runs it, and the gate read the file and the command apart, so that
+script run with a payload file as its argument went through with no words. Where a shell script
+file the gate reads writes to an argument, that argument as the command hands it is now judged
+as a write, in the folder the command runs in. That holds for a file on disk and for one the
+call writes from a heredoc and then runs. A script writes to an argument where a command of it
+sends its output to a target that starts with one (`"$1"`, `"$@"`, `"${2:-x}"`, `"$1/x"`,
+`"./$1"`, and behind the folder the script stands in, `"$PWD"/"$1"` and `"$(pwd)/$1"`), or hands
+such a word to a program that writes it (`tee`, `cp`, `rm`, `sed -i`, a git command that
+writes). A name the script sets from an argument counts as one wherever it is used (`f=$1`, a
+loop over `"$@"`, the `OPTARG` of `getopts`, a name `read`, `mapfile` or `readarray` fills from a
+here string of it, an item of a list (`a[0]=$1`) and a name given it where it has no value
+(`${f:=$1}`)). A name `printf -v` sets counts where its value starts with the argument: the
+format starts with it (`"$1/%s"`), or starts with `%s` and the first word behind it does; a
+format that starts with letters (`"/tmp/%s.log"`) or a number puts the argument further in, and
+where the head of the value cannot be told every word behind the name is taken. A name filled
+from a file (`read f < "$1"`) holds what the file says and is no argument. A script file that
+hands its argument on to a script file the gate reads is judged by what that file does with it,
+and a file sourced with no words (`. lib.sh`, also with its output or errors sent away) has the
+words of the script that sources it, or of the function it is sourced in. A function the script
+calls is judged by the words it is called with: `put() { echo x > "$1"; }` called as `put "$1"`,
+as `put "$@"` or with a name set from an argument writes that argument, a function called by a
+function is followed the same way, and a `main "$@"` keeps each number the argument it was. A
+function that moves its words (`shift`) may write any word it was called with, and one the
+script never calls with an argument writes none. A word a function is called with is the word
+its place says under the rule for a command's words below, and a numbered argument outside
+quotes (`save $1 out.txt`) is one word too where the command handed it as plain letters and
+the file never names `IFS`. What the words of a function stand for is worked out in rounds, one
+for each function a call is followed into, and eight rounds settle a chain of eight. Past
+that nothing is dropped and no call is refused for it: each function the rounds have not
+settled is taken for one whose every word may be any argument of the script, so a write it
+makes to one of its words judges every argument, a function that only reads still judges none,
+and what the file does outside its functions is judged as in any file. A name the call sets
+once to a plain value and hands on (`T=<a payload file>; bash tool.sh "$T"`, also as
+`"${T:-word}"`) is the value it was set to. A word
+that only holds the argument further in lands somewhere else and is left: `"$work/seen-$1.txt"`
+and `/tmp/out/$1` are files under a folder of the script, as a target of a script that starts
+with a value is left when the rest of it is written out. A redirection that only reads (`<`, a
+here string) writes none of its words. Only the argument the write names is judged:
+`sed s/a/b/ "$1" > "$2"` handed a payload file to read and a file elsewhere to write is let
+through, and refused the other way round. Every argument is judged where the write names them
+all (`"$@"`, a loop over them) or the script moves them first (`shift`, `set --`), since which
+one a number then names is not worked out. A word of the command is counted as one argument
+only where it is plain letters, a string in single quotes, or a string in double quotes whose
+values are each `$NAME`, `${NAME}`, `$(cmd)`, a numbered one (`$1`) or one of `$*`, `$#`, `$?`,
+`$!`, `$$` and `$-`, each of which the shell makes one word. Any other word is taken for one that
+may be no
+word or several when the command runs: `$OUT` or `$(cmd)` outside quotes, a pattern, `"$@"`, and
+also `"${OUT:-x}"`, `"${TMPDIR%/}/o.txt"` and `"o[1].txt"`, which the shell does make one word.
+Such a word moves each word behind it, so a write to an argument at or behind it judges every
+word from it on, and a word in front of it is still the argument its place says. A reading of
+the arguments that fails is refused in the words of what could not be read, never taken for one
+that found no write. It asks the words a script file hands the script file it runs for a payload
+path as it asks the call, with each name those script files set written out, and a failure
+anywhere else in the reading of script files asks the commands of those files the same way. A
+script that only reads what it is handed (`cat "$1"`, `grep`, `wc`, `diff`) is judged as before,
+and so is a script file that cannot be read, which was refused already when the command names a payload path beside it. Not read, and let
+through as before: an argument handed to `eval`, to a shell string, to a file sourced with words
+of its own, to a program file (`python3 tool.py "$@"`) or run as a command (`"$@"`), which is how
+a wrapper script runs what it is given, and the same word handed to the same thing in the call
+itself is let through too; an argument under a folder only the run can work out (`"$root/$1"`); a
+script that changes folder to its argument and writes there by a relative name; a program the
+gate takes for no writer; an argument of a Python script file (`sys.argv`); a name the call sets
+in a loop (`for T in <a payload file>; do bash tool.sh "$T"; done`) or more than once; a script
+file the script names from its own place (`bash "$(dirname "$0")/tool.sh" "$1"`); a write
+with `>|`, which the shared reader cuts as a pipe; a function whose body opens with a subshell
+on the line of its head (`w(){ (cd /tmp && echo x > "$2"); }`); a function defined in a file the
+script sources; a name filled by `read` from a pipe, a here document or a process; and the
+argument behind a name that holds the folder the script stands in (`here=$(pwd)`, then
+`"$here/$1"`). Three readings refuse more than the script does. `sed -i -e` is taken to write
+the word after `-e` as it is when typed in the call, so a function such as `sed_inplace() { sed
+-i -e "$1" "$2"; }` called with an argument as its expression is refused, which is what
+`tools/prove-it-fails.sh` handed a payload file meets in the primary checkout while a watcher
+is live. A function that works through its words with `shift` in a loop (`case "$1" in --out)
+out="$2"; shift 2 ;;`) is one that moves them, so a write to any of them judges every argument,
+as the same loop at the top of a file does. And a function called with `"$@"` beside other
+words, or with `$*`, is called with words whose places cannot be told.
+`hooks/test-payload-write-gate-script-arguments.sh` holds the cases, on stand in files.
+
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
 folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
 payload`, typed outside every checkout, was judged where the session was and went through with no
@@ -1752,8 +2024,9 @@ for all of them. `claude-sync sync` typed by hand is not gated and still settles
 
 ### Every send goes through a sync pull request (#4675)
 
-main's ruleset requires the `suite` check, and only an administrator may push past it. The work
-MacBook's GitHub account has write and not admin, so from 2026-12-05 every direct push of its sync
+main's ruleset requires the `tested` commit status the tests workflow's fan in posts (it does so
+once `tools/main-requires-ci.sh apply` has run; "A draft pull request runs nothing", under Tests),
+and only an administrator may push past it. The work MacBook's GitHub account has write and not admin, so from 2026-12-05 every direct push of its sync
 commits was refused (`GH013: Repository rule violations found for refs/heads/main`), and its
 commits waited in its clone while `stuck` blamed a shared repo that moved, then said nothing.
 
@@ -1770,9 +2043,10 @@ Now both Macs send the same way, so the one path is the one used every day:
   exception is a pull request whose tests failed or that conflicts with main: once this clone has
   taken main in, the same content on the new main is pushed, so it is tested again.
 - Every mutating run (a sync, a send, a push, the change watcher's tick) asks GitHub what became of
-  it, at most once a minute (`SYNC_PR_ASK_EVERY=60`, in seconds, a setting). Passed means the check
-  main's ruleset requires, `suite`, read by name (`SYNC_PR_REQUIRED_CHECK`), never any check that
-  happened to finish first. Once it has passed the run merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
+  it, at most once a minute (`SYNC_PR_ASK_EVERY=60`, in seconds, a setting). Passed means the tests
+  workflow's fan in check, `suite`, read by name (`SYNC_PR_REQUIRED_CHECK`), whose pass is what
+  posts the `tested` status main's ruleset requires, and never any check that happened to finish
+  first. Once it has passed the run merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
   branch if GitHub's own setting has not. A merge commit keeps every sync commit under its own id and
   message, so the commits in this clone are on main afterwards; a squash or a rebase would not leave
   them so.
@@ -1810,7 +2084,8 @@ keeps being said while the commits are unsent, whatever a later run printed.
 The merge is never asked for from inside a Claude Code session (`CLAUDECODE` set), where gh is the
 session's guard and its merge gates may refuse a merge that is fine. Such a run says the pull request
 passed and leaves the merge to the change watcher, which runs from launchd with no guard on its PATH,
-so its merges are refused only by GitHub, whose ruleset requires the `suite` check.
+so its merges are refused only by GitHub, whose ruleset requires the `tested` commit status (once
+`tools/main-requires-ci.sh apply` has run).
 
 ### A head still being tested does not hold back a commit that passed
 
@@ -2265,6 +2540,15 @@ is broken once the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds, a se
 measurement, and never less than 5), well inside the 90 a waiting run waits. A typed pull waits on such a folder as on a live holder, saying so and holding
 its place. A lock whose recorded process has ended is still broken at once, and so is a folder with
 no process whose date cannot be read or lies well ahead of now, since its age cannot be judged.
+
+A run that finds the lock taken and then finds it gone, its holder having let go in between, tries
+the lock again rather than judging a holder that is no longer there (#5499). It used to take the
+missing process for a dead one and remove whatever lock folder stood there by its next look, which
+could be one a third run had just made, and two runs then worked in one clone at once. Taking over a
+lock left by a run that is not running goes one run at a time through `.sync-lock.break`: the run
+reads the lock again under it and removes it only if it still names the process it judged (or, with
+no process, still carries the date it judged), so two runs that both judged one dead lock remove it
+once between them, never the lock one of them has just made in its place.
 
 ## Receiving config checks what it just installed
 
@@ -3756,8 +4040,10 @@ hooks and then by the guard, and `merge-when-ready.sh`'s own merge is judged aga
 after the helper asked the same gates. What the guard cannot see is a gh run by its full path,
 the merge API called with curl inside a program, and a session with no guard on its PATH. Those
 are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
-turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
-because with nobody on its bypass list it also refused the commits `claude-sync` pushed straight
+turns off the ruleset that makes main require the `tested` commit status, which the tests
+workflow's fan in posts (a status and not the `suite` check, since a job skipped on a draft passes
+a rule that requires its check; "A draft pull request runs nothing", under Tests), and applying it
+is Dan's call, because with nobody on its bypass list it also refused the commits `claude-sync` pushed straight
 to main, until `claude-sync` sent through a sync pull request instead (#4675, "Every send goes
 through a sync pull request"). Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
 the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
@@ -4016,6 +4302,62 @@ command does not show, and gh sends every call that names no host of its own to 
 `GH_HOST` names. A `cd` behind a setting written either way decides the folder the merge is judged
 in.
 
+The folder a merge runs in is read from a plain `cd` and from nothing else (claude-config#5300,
+whose open question was settled as its recommended answer: refuse a folder change the reading
+does not know, since a list of forms always misses the next spelling). A merge that names no
+repository is refused, never judged as this
+folder's pull request, when its command holds any other change of folder: `pushd`, `popd`,
+`chdir`, a `cd` the reading does not follow (`command cd`), an `eval` or a word in braces that
+holds a `cd`, a shell function the command defines beside any change of folder at all, or the
+merge's own runner starting it elsewhere (`env -C`, `env --chdir`, `sudo -D`, `sudo --chdir`).
+So is a merge that `find -execdir` runs in the folder of each file it finds, and a merge beside
+what runs a text the reading does not hold, which can change folder with nothing in the command
+saying so: a sourced file (`source`, `.`), an alias the command defines (`alias go=...`, `alias
+"$A"`), a `trap` that sets a command (`trap '...' EXIT`, `trap "$@"`), an `eval` of a variable or
+a substitution, and a command whose name is a variable or a substitution (`$P "$X"`), unless a
+`/` is written in that name, which makes it a path to a program. For these the refusal names the
+step as the command writes it (`$ok`, `source .env`) and offers no `cd`, since nothing says a
+change of folder was meant: name the repository, or run the step in a command of its own before
+the merge. What a runner that is a program is handed (`sudo cd`, `env cd`, `timeout 60 "$TOOL"`)
+is a program, moves no shell and is no form. A function's header is read where the shell reads
+one: the same words in a quoted string, a heredoc's body or a comment define nothing. A one line
+command's comment runs to the end of the line for this rule, so no form is named behind a `; `
+in it, though the reader goes on reading commands there, as it does for a text whose line breaks
+were written as `; `. With nothing to read the command (no python3, or no reader's file) the same
+forms are found by their words and the merge is refused all the same. That reading fails closed:
+a form's word counts anywhere in a piece of the command, in a quoted string too, and so does a
+`cd` behind any other word, so `echo pushd` and `sudo cd` beside a merge are refused there and
+not with the reader. A command named by a variable is looked for at the front of each piece,
+past its assignments, and behind each `$(`, backquote, `&` and `)`. A plain `cd` in front of a
+merge is placed there as it was before this rule.
+The refusal names the form, and what it says to do depends on the form. For one that changes
+folder (`pushd`, `popd`, `chdir`, a `cd` the reading does not follow, an `eval` or braces
+holding a `cd`, a function, a runner, `find -execdir`) it says to write `cd <path> && gh pr
+merge <number>` in a command that holds no other change of folder, or to name the repository
+with `--repo`. Where it names a step that only can change folder (a sourced file, an alias, a
+trap, an `eval` of a variable, a command named by a variable) it offers no `cd`: name the
+repository, or run the step in a command of its own. With nothing to read the command, such a
+step whose text holds the word `cd` is named as a `cd` the reading does not follow, and the
+refusal is the first kind. A merge the gates' own
+code asks about without handing over its command is placed nowhere too, and that refusal says
+the fault is the gates' and offers only naming the repository. Where the form stands in the
+command is not read: a loop or a function
+runs a later line before an earlier one, so a `pushd` written after the merge is refused too,
+and so is one a later `cd` would undo. None of the forms is followed, because the shells do not
+agree on three of them (measured 2026-12-18, bash 3.2.57, zsh 5.9, sh and dash, each run with
+`-c`): `command cd a` moves bash, sh and dash and leaves zsh where it was, `chdir a` moves zsh
+and dash and is no command to bash or sh, and `pushd a` moves bash, sh and zsh and is no command
+to dash. A merge that names its repository is judged by that name behind any of them. Not read:
+a function or an alias the shell's own startup files define, or one set through the shell's own
+table (`BASH_ALIASES[go]=`, `functions[go]=`), a function whose name holds a character the
+reader takes for none (`m+`), an `eval` whose first word is written out and whose later words
+are a variable (`eval "go $ARGS"`), zsh's `emulate sh -c`, a nested shell's startup file
+(`BASH_ENV=`, `--rcfile`), a folder written as a command under zsh's autocd, GNU env's short
+`--ch=`, a merge handed to a function as its arguments, and a runner the reader does not know,
+any of which may change folder unseen and is placed as it was before this rule; and a
+push that lands on the default branch behind one of these forms other than `pushd`, which is
+still judged in the session's repository.
+
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
 (claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's
 `hooks/apimerge.ts`, which the mod keeps a copy of, asked by the night's merge and deploy rule, the
@@ -4219,8 +4561,11 @@ shell's options, one that takes a value included (`bash -o errexit ./ship.sh`,
 `bash +x ./ship.sh`, `bash --rcfile <file> ./ship.sh`), and the word after such an option is
 read as a file too, so a check of syntax alone (`bash -n ./ship.sh`, `bash -o noexec ./ship.sh`)
 is refused there like a run. A script fed to a shell with `<`
-and one named by a pattern (the first file it matches) are read there too, and a shell fed down a
-pipe or from a substitution is not refused there. A caller of the reader that hands it
+and one named by a pattern (the first file it matches) are read there too. A shell fed down a
+pipe or from a substitution names no file in its first words: there the file is found by its name
+standing anywhere in the command (`cat ./ship.sh | bash`, `eval "$(cat ./ship.sh)"`), and a
+command that only names an executable script that merges (`ls ./ship.sh`) is refused beside one
+that runs it, as set out for a push further down (claude-config#5347). A caller of the reader that hands it
 no session directory (the hooks that run after a command) is answered about the command as written.
 A gate whose payload names no folder (no `cwd`, or an empty one) is answered from the folder the
 gate itself runs in, which is where a hook is started, so the scripts and pushes of such a command
@@ -4347,7 +4692,9 @@ so with a bar anywhere behind the push (straight behind it, or behind a group or
 it stands in) every command after the push is held to the two tables, and a `git fetch` there is
 refused, since it would run while the push does. A bar or an `&` inside a quoted word behind the
 push counts as one. With no python3 the commands behind the push are the pieces of the crude
-cut, so a quoted bar in a reader's pattern is refused there. The push itself is written `git push`, with `-C
+cut, which reads plain text only (claude-config#5347): a push with a quote, a redirection (`git
+push origin main 2>&1 | tail -3`), a lone `&`, a bracket or a variable anywhere in its command is
+refused there as one nothing could read, a quoted bar in a reader's pattern among them. The push itself is written `git push`, with `-C
 <folder>` and `rtk` in front if wanted and a plain `NAME=value` that git and the shell do not
 read; behind `env`, `timeout`, `bash -c` or `git -c` it is refused the same way. A script's push
 is held to the same rule: by what stands in front of it in the script, and by what stands beside
@@ -4412,9 +4759,169 @@ feature:main`, then `cd ..`, then `git push origin x` passed every gate, and so 
 `git push origin feature:main` behind a `cd` to a folder that is not there, which fails and
 leaves the push in the folder the script was run in). The cost is a script that pushes from a
 folder it works out (`cd "$(dirname "$0")"` and then a push, `git -C "$REPO" push`): run directly
-by a session it is now refused whatever it pushes, and that includes this repository's own suites
+by a session it is now refused whatever it pushes. That included this repository's own suites,
 whose throwaway repositories are pushed to by `git -C` to a variable
-(`bash payload/hooks/test-push-scope.sh`). A script that changes folder and pushes nothing, and
+(`bash payload/hooks/test-push-scope.sh`), until claude-config#4989: a builder could not run the
+suite of the code it had changed. A suite is now read apart. It is a file the repository's own
+runner runs: named `test-*.sh`, in a folder that holds a tracked `test-*.sh`, of a checkout that
+tracks `payload/hooks/run-all-tests.sh`, whose first line of code (the first line that is neither
+blank nor a comment) is exactly `export GIT_ALLOW_PROTOCOL=file`, and which names that variable on
+no other line, a comment included. With that variable set git itself refuses a push over https,
+ssh or the git protocol before it reaches the network, so such a suite can push to a repository on
+this machine and to no other (measured with git 2.51.1 on 2026-12-17: a push to a folder and to a
+`file://` address goes through, a push to an `https://`, `ssh://`, `user@host:path` or `git://`
+address ends with "transport ... not allowed" and the ssh program is never started). For such a
+file two things the reading cannot read are left unjudged where they were refused:
+a push whose folder begins with a variable of the file's
+own (`git -C "$W"`, or a push after `cd "$root/work"`), when every push of the file stands in
+one, and a subcommand of git that is all the arguments of the function it stands in
+(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace.
+Everything else of a suite is read as any script's is: a push whose folder can be read is judged
+by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
+folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
+variable beneath a folder written out (`/some/repo/$sub`), a folder written out that is not
+there, a pair of braces the shell expands, a trap and a merge. A `git -C` behind a `cd` to a
+variable counts as beneath that variable only as a folder written out with no step up
+(`git -C work`): `$HOME`, a substitution, `$BASH_SOURCE`, `$OLDPWD`, a brace or a `..` names a
+folder elsewhere, and the file is refused. A push of a suite that could undo
+the line is not left unjudged either: one that names `GIT_ALLOW_PROTOCOL` or a `protocol.` setting
+itself, or runs under `env -i` (measured: a push line that sets the variable itself, and one under
+`env -i`, are attempted over https; `-c protocol.allow=always` is not, and is refused all the
+same). The same is asked of the whole file, since the push need not be the command that undoes
+the line (a function that runs its arguments under `env -i`, an `env -i bash -c '...'`, an
+`exec -c`, a loop that unsets every `GIT_` name). The file's commands are read by the shared
+reader, quotes removed, wherever they stand (a function, a wrapper, a `bash -c` written out), and
+the suite has no pass where they hold: a second line of the file, or a second command once its
+quotes are read, that names `GIT_ALLOW` (`unset GIT_AL""LOW_PROTOCOL`, `export GIT_ALLOW_$P=x`);
+an `env` with an option other than `-u` and a plain name
+(`-i`, a lone dash, `-S`, `-u "$name"`), or with a word the shell fills in where its options stand
+(`env "$@" A=1 cmd`; a double dash or a `NAME=value` ends the options, so
+`env -- "$@" A=1 cmd` is read), or handed a `NAME=value` whose name the shell fills in; a variable
+set to `env` or `exec`, by `=`, by `+=` or as its default (`${E:=env}`); an `exec` with an option
+other than `-a`, or with a word the shell fills in behind it; an `unset` of a name the shell fills
+in; an `export`, `declare`, `typeset`, `local` or `readonly` of such a name, with a value or under
+`-n` or `+x`; a `declare`, `typeset` or `local` of such a name with no value, where the command is
+its own (an array is not exported, and a local hides the variable from its function); a `read`,
+`mapfile`, `readarray` or `getopts`, where the command is its own, or a `printf -v`, into such a
+name; a trap that holds one of those commands; a sum, in `(( ))`, `$(( ))`, `$[ ]` or a `let`,
+that sets such a name, with a subscript or an assignment behind it or stepped by `++` or `--`
+(measured on 2026-12-18 on bash 3.2.57: `(( ${n}LOW_PROTOCOL[1] = 1 ))` makes an array of the
+variable, bash exports no array, and git then tried https), while a sum that only reads a filled
+name is let be; a `declare`, `typeset` or `local` with `-i` among its own options, under which
+every value set to the name later is worked out as a sum, or with `-n` and a name given no value,
+which a later line can point at any name; a `hash -p`, after which a command's word is whatever
+program the line names, `env` included; or, in a command that runs git or names an alias or a
+pager, a word that is a command line of its own, as the value of a git alias or a pager is, and
+holds an `env` that empties the environment (`-c alias.far='!env -i git push ...'`). In any other
+command such a word is let be, as text a suite hands its own rows
+(`payload/hooks/test-payload-write-gate.sh` holds one). A name the shell fills in has a `$`, a
+backquote, a brace or a pattern character anywhere in it (a pattern of extglob, `@(`, `+(` or
+`!(`, included), and it is held to this only where it
+could be the variable's: what is written of it before the first such character opens
+`GIT_ALLOW_PROTOCOL` (`"${n}_X"` and `GIT_AL$x` are held to it, `ROW_$i` is not). The shared reader
+cuts a word at each blank inside a substitution, a sum or a list too, and those words are passed
+over as no names of a declaration only where the command's text holds no quote, backslash, `${`
+or `#`, so `local a=( "$x" )` and `local d=$(dirname "$1")` are refused with the pass, and
+`local at=$(( $1 - 2 ))` is not. More things take the pass from the file whole. A NUL byte,
+which the shell drops from a name, and a carriage return, form feed or vertical tab, which is
+white space to a search of the file and part of a word to the shell (a line that opens with one
+and a `#` is a comment to the search and a command to bash). A word, outside a whole line comment,
+that names a program for git to start in place of its own: `receive-pack`, `upload-pack`,
+`--exec`, a `receivepack` or `uploadpack` setting, `core.sshCommand`, `GIT_SSH`, an `ext::`
+address, or settings handed to git through its environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
+`GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`); measured, git with the line in force still starts
+the program a push to a folder names for the far side. git takes those three options shortened to
+any start that fits one option of the command alone (measured on 2026-12-18 on git 2.51.1:
+`push --rece=`, `push --receive=`, `push --exe=`, `fetch --upload-pa=` and `clone -u` each
+started the program named), so a word that is any start of one of them, from `--rec`, `--u` and
+`--e` on, takes the pass too, and so does a `clone` with `-u` among its words. A rewrite of an address, outside a whole
+line comment: `insteadOf` or `pushInsteadOf`, in any capitals, in a settings file the suite
+writes, behind a `-c` or handed to `git config`, since it can send an address git is given to
+another. A word that names `GIT_CONFIG`, outside a whole line comment, other than
+`GIT_CONFIG_GLOBAL=/dev/null` or `GIT_CONFIG_NOSYSTEM=1`, each written whole and with no quote:
+any other can hand git a settings file nothing here reads, and those two say only that git reads
+none. An include, which reaches such a file with no `GIT_CONFIG` word, by any route
+(`-c include.path=`, `git config include.path`, `includeIf`, an `[include]` section written into
+a file), and `--config-env`, which hands git a setting whose value no command shows (Dan's
+decision of 2026-12-18 on claude-config#4989; none of the 35 suites that keep the pass uses
+either). And a first line that opens with `#!` and is neither `#!/usr/bin/env bash` nor
+`#!/bin/bash`, however the file is run: such a line can run the file with something set that the
+file does not show (`#!/usr/bin/env -S BASH_ENV=<file> bash`). The shared reader hands back
+nothing of a file run by its path whose first line names no shell in its first two words, so a
+file named `test-*.sh` that is run by its path is read by this gate itself where that reader
+reads none, and its pushes are judged like any script's. The line also
+sets the variable only where the suite is what the shell starts with (measured:
+`BASH_ENV=<file> bash <suite>` and a function named `export` in front of a sourced suite leave it
+setting nothing), so the pass is given only to a plain run: `bash` and the file's path, or the
+path alone where the file's first line is exactly `#!/usr/bin/env bash` or `#!/bin/bash`, with no
+option to bash, no name set in front, nothing that runs it (`env`, `sh`, a `source`, a `bash -c`,
+another script), and beside it only commands of the harmless set and the readers (`cd`, `echo`, a
+pipe into `tail`), each word of them written out. So `bash <suite>; echo "exit=$?"` and
+`bash <other script> && bash <suite>` are refused: run the suite as a command of its own, which
+reports its exit code. A suite without the line, with the line anywhere but first (after a command, in a function
+or a condition), with the variable spelled another way (`GIT_ALLOW_PROTOCOL=file:https`, quoted,
+assigned and exported apart, indented, with a comment behind it) or named a second time (set
+again, unset, or in a comment) is read as any script is. So is a suite with the line whose push
+can be placed: the line is a command in front of that push, and the file is refused. The same
+text in a file that is no suite is refused as before.
+Counted on 2026-12-17 over the 600 tracked suites, each
+handed to the changelog gate as `bash <suite>`: 40 were refused, 37 for a folder a variable names
+(141 pushes, every one in a folder that begins with a variable the suite sets to a temporary
+folder or takes as a function's argument) and 3 for the function form. All 40 carry
+the line as their first line of code. All 40 open with `#!/usr/bin/env bash`, and none holds one
+of the four bytes, a second naming of `GIT_ALLOW`, or a program word outside a comment. Five of
+the 40 have no pass all the same, and are refused when run alone, as they are without the line:
+four rewrite a GitHub address to a folder of their own with `insteadOf`
+(`payload/hooks/test-merge-when-ready-line.sh`, `payload/hooks/test-merge-when-ready-untested.sh`,
+`payload/hooks/test-pr-review-report.sh`, `tests/test-sleep-real-engine.sh`), three of those four
+also point `GIT_CONFIG_GLOBAL` at a settings file they write, and so does
+`payload/hooks/test-project-rules-behind.sh`. So 619 of the 624 suites tracked on 2026-12-19
+pass the gate, and those five are run through the runner. Five of
+the 40 hand `env` its names through a variable or a function's arguments (`env "$@" A=1 cmd`),
+and write a double dash in front of them, so their options can be read. One of the 40,
+`payload/hooks/test-sleep-queue.sh`, tests a fetch that hangs. Under the line git starts no
+stand in for ssh, so that fetch hangs in git's own upload-pack on a local repository whose HEAD
+is a FIFO. Its origin is a folder whose path reads as the GitHub repository, so it needs no
+`insteadOf`. The rows that check a fetch goes through the ssh program `sleep_worktree` names
+are in `payload/hooks/test-sleep-queue-ssh.sh`, which must never carry the line and pushes
+nothing, so its run alone is not refused either.
+A suite written
+later that pushes between its own repositories needs the line too, or its run alone is refused.
+Where the line is all such a suite lacks (every push of it stands behind its own variables, or
+the brace is the function form), the refusal ends with a sentence that names the line and says it
+comes before any push, at top level; a file that is no suite, a typed push, and a suite refused
+for anything the line would not lift are told nothing of it. A suite with the line that lacks
+one other thing is told that instead: that the command is no plain run of it, or what its
+commands hold that could put the variable aside. A suite without the line that names an ssh
+program for git (`GIT_SSH`, `GIT_SSH_COMMAND`, `core.sshCommand`) is told that a suite which
+needs one cannot carry the line, since git starts none under it.
+Not read: the list of what puts the variable aside is of commands written out, and is no proof.
+Text the shell builds as it runs is not read, so these can still put the variable aside and push
+anywhere: an `eval` whose text the shell builds (suites that use `eval` keep the pass, Dan's
+decision of 2026-12-17 on claude-config#4989; an `eval` whose text is written out is read as any
+command is); a trap whose text the shell builds (`trap "$c ${n}_X" DEBUG`); a command whose own
+name the shell fills in from pieces (`"$@"`, `"$tool" -i`); a
+name or a `NAME=value` the shell builds and hands on in a variable; what a file the suite
+sources, a script it writes and runs, or a program it runs does; a shell alias, and a program
+git starts from a setting the suite writes (a git alias, a pager, a hooks folder) by any words
+but an `env` that empties the environment; a sum outside `(( ))`, `$(( ))`, `$[ ]` and `let` (a
+subscript, the offset of a `${name:offset}`, an `-eq` inside `[[ ]]`); a settings file already on
+disk under a folder the suite names as `HOME` or `XDG_CONFIG_HOME`, which git reads and which can
+name a program or hold a rewrite (measured on 2026-12-18: with the line in force, `HOME` set to a
+folder whose `.gitconfig` names a `receivepack` made a push start that program). Neither name is
+refused, Dan's decision of 2026-12-18, since 15 of the 35 suites that keep the pass set `HOME` to
+a folder of their own, and claude-config#5391 follows it up; and what the session's own
+environment already holds when the suite starts (a `BASH_ENV`, an exported function named
+`export`). A file not named
+`test-*.sh`, run by its path, whose first line names no shell in its first two words
+(`#!/usr/bin/env -S NAME=value bash`) is read by no gate at all, as before: that is the shared
+reader's. None of these opens
+what the runner's unread run of the same file does not already open. A suite with the line in
+force that pushes behind a folder one of its own variables names, or through
+a function handed the word push, can reach a repository on this machine, a real checkout
+included, and no other. The runner's run of the same files (`bash payload/hooks/run-all-tests.sh
+payload/hooks`) is read by no gate, as before. A script
+that changes folder and pushes nothing, and
 one whose pushes all stand where they can be read, are judged as before. The default branch is
 origin's; in a repository
 with no origin it is that of its one remote, or with several remotes that of the remote the
@@ -4444,8 +4951,124 @@ substitution, which is how a script usually pushes (`git push origin "$branch"`)
 holding `B=main` and `git push origin HEAD:$B` passes where the same lines typed are refused. What
 stands in front of the script's run is read: `git checkout feature && ./pushmain.sh` is refused
 as the same checkout in front of the typed push is. With no python3 the script is the file the command's
-first words name, its pushes are read in the session's folder, and a push written only in a
-comment or a quoted string counts, which refuses more scripts than push.
+first words name, or a file found by the letters of its name as set out below, its pushes are
+read in the session's folder, and a push written only in a
+comment or a quoted string counts, which refuses more scripts than push. The crude cut reads a
+command, or a script's text, only where every character of it is plain (claude-config#5347): a
+letter, a digit, a space, a line break, one of `_ . / : = , @ + % ^ ~ -`, or one of the separators
+`;`, `|`, `&&` and `||`. Any other character is one the shell reads and the cut does not (a quote, a
+backslash, a redirection, a brace, a `$`, a backtick, a lone `&`, a bracket, a `#`, a tab, a word
+that opens with `=`), and which spelling of those hides a push from the cut is a list with no end,
+so none of it is read. One comment is plain by its place: a first line that opens with `#!` and
+holds behind it only letters, digits, spaces and `_ . / -` is set aside, and the lines under it are
+judged alone, so a script in plain words under `#!/usr/bin/env bash` is still read for what it
+pushes. The rule looks for git in the text itself: the word, cut by quotes or not, or a `$`, a
+backtick or a brace, any of which can make the word. Where a text that is not plain holds one of
+those and the command reaches the push reading, every merge gate refuses it in a sentence that says what is missing (`python3 is not on
+PATH`, `lib/shell-words.py` is missing, or the reader failed on it) and how to put that right,
+and the push hooks' questions (`ps_is_git_push`, `ps_is_git_commit`, `ps_is_git_add`) all three
+answer yes for it, so each hook goes on to its own checks (`ps__crude_unread` in
+`lib/push-scope.sh`). A command reaches the push reading as it does with python3: its text holds
+the word push, a pair of braces or a word cut by quoting. One that holds none of the three
+(`echo "$HOME"`, `git log --format="%h"`) passes, and so does one with an odd character
+that names no git and holds no `$`, backtick or brace (`cat .gitignore | grep "push"`). A command
+that is all comment gives the reader nothing to print with python3 present, and is read by the
+crude cut.
+A command also runs git through a file it runs, whose text is not the command's, and the crude
+cut places a script only where a piece's first words name it. What else runs a file is a list
+with no end (`nice` in front, a keyword, a pipe into a shell, a quote inside the name), so with
+no reader the command, and each script it reaches, is also read by its letters
+(`mt__crude_names` in `lib/merge-target.sh`): quotes and backslashes are dropped, and every word
+that names a file is read as a file the command runs, where the file is executable or the text
+holds a shell's name (`bash`, `sh`, `zsh`, `dash`, `ksh`), `source`, `eval` or a dot where a
+command starts. Such a file is judged as the cut judges one, its own text is read the same way
+four files deep, and its refusal ends by saying the file was found by its name. So with a
+`scripts/send.sh` that pushes to main, `nice bash scripts/send.sh`, `if true; then bash
+scripts/send.sh; fi` and `cat scripts/send.sh | bash` are refused, and so are `cat
+scripts/send.sh` and `chmod +x scripts/send.sh` where the file is executable, which the reading
+with python3 passes. Where the letters cannot show the file the command is refused as one
+nothing could read: its text holds a `$`, a backtick, a brace or a word that opens with `~name`,
+any of which can make a file's name, or it changes folder (`cd`, `pushd`, `popd`) and holds a
+shell's name or a relative path with a slash, which the new folder decides (`cd scripts && bash
+send.sh`). The pass is asked of the commands the script route reads with python3: those whose
+text holds a slash, the letters `sh`, `source`, `eval` or a dot in front of a space.
+The pass is asked after the routes that refuse in words of their own (a push, an option of
+rtk's), so those sentences stand where both apply (`mt__names_route`).
+A merge is held by reading the command twice (`mt__gh_unread_route`). The crude readings take
+each word as it is written, so a quote or a backslash inside a word, a line carried on, or a
+redirection glued to a word hides the word from them (`gh pr mer"g"e 7`, `g"h" pr merge 7`,
+`gh>/dev/null pr merge 7`, `cu"r"l -X PUT` at a merge endpoint, `cu"r"l` sending GraphQL a
+document from a file, `n"p"m run merge`). With no reader the command is read again by the same
+readings with those set aside, and refused as one nothing could read where that finds a merge
+the first reading did not: more pieces that merge through gh, a merge by a variable or an HTTP
+client, or the repository's merge tool. A command the two readings agree on is left as it was
+judged, so `git commit -m "merge the two lists"` and `grep -n "merge" notes.txt` pass with no
+python3, and `gh pr merge 7 --squash 2>&1 | tail -3` is judged as the merge it is. What hides a
+word is set aside as written, with no reading of where a quote opens and closes, so a quoted
+text that holds a merge's words behind a command's name (`echo "gh pr merge 7"`) is refused
+there. A script's text is judged by its words and never by its commands, so for a script the
+rule asks for letters (`mt__gh_unread`): a text that is not plain and holds the letters of a
+merge once its quotes and backslashes are dropped, or names gh beside a `$`, a backtick or a
+brace, is refused as unread. The pass over a text's words is one awk process, and where it
+gives nothing the command is refused as unread. Both rules hold where the reader fails as where
+there is none, and where the reader read the command and python3 then failed on the scripts it
+runs. With a reader on hand the merge rule holds only for a command the reader failed on
+(`PS__READ_FAILED`), so a command python3 reads pays for no process there.
+A refusal that says only that the command could not be read gives way to the rule on a folder
+change no gate follows (claude-config#5300), where the command holds a merge the gates can name
+(gh as written, or the repository's merge tool) beside such a change: `pushd "$X" && gh pr merge
+7 --squash` is refused for the `pushd`, in the sentence that names it and says how to write the
+merge (`mt_api_merge_untold`, `mt__crude_unplaced`). A piece refused only as unread (`pushd
+"$X"`, `eval "$GO"`) is no second merge to the count of merges in one command, where at most one
+merge was found and the command whole is refused as unread, and two merges beside such a piece
+are refused as more than one pull request (`mt_merge_span_why`). A push beside a folder change
+keeps the unread sentence, since the other tells a merge to name its repository. Two kinds of
+merge that the folder change rule lets through are refused as unread with no reader, and pass
+with python3: one whose words hold a `$` beside the letters `sh` (`gh pr merge "$N" --squash`),
+which sends it to the reading of the files a command runs, and one that names its repository
+behind a `pushd` to a variable, whose text holds the letters `push` and a `$`.
+Over 331 commands and a second set of 207 (ways of running a script file, scripts under a `#!`
+first line, merges with a word hidden, everyday pushes and merges), measured on 2026-12-19, none
+that the reading with python3 refuses passes with no python3, and python3's own answers do not
+depend on this reading. The fallback refuses 77 of
+the 331 and 13 of the 207 that python3 lets through: pushes to main
+python3 does not see (a function that runs git with `"$@"`, from an array or from a variable,
+`{git,} push origin HEAD:main`, `=git push origin HEAD:main`, `git --attr-source HEAD push origin
+HEAD:main`), and harmless commands (`git commit -m "fix ${thing}" && git push origin feature`,
+`git {status,-s}`, `git log --format='%H %s' -1 && git push origin feature`). A suite run with no
+python3 gets no pass for the pushes of its own fixtures, since nothing then says how the file is
+run.
+A merge or a push handed to a program no gate reads is refused by name (claude-config#5432). The
+reader knows a fixed set of runners, and a list of them always misses the next one, so the rule
+reads the other way. Where the words of a merge (from a `gh`, `curl`, `wget` or `npm` on), of a
+push (from a `git` on) or of a script run (from a shell, another interpreter, `eval` or `source`
+on) stand behind a program the reader has no reading for (`op run --`, `arch -arm64`, `uv run
+--directory`, `pnpm -C <dir> exec`, `ssh host`, a function the command defines, a program named
+by a path such as `./tool` or `~/bin/tool`), those words are read as a command of their own, and
+one that merges, or that pushes at all, is refused in a sentence that names the program. A
+shell's name is a word of many commands that run no shell (`which bash`, `brew install bash`,
+`docker exec -it box sh`), so a shell counts as a script run only where it is handed something
+to run: a word behind it that is no option (its script file, the text of `-c`), or its input
+written on the command. The same holds for the string `su -c` runs, for `run merge`
+behind a package runner's own options, and, in a command as typed, for the word push handed to a
+function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
+short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
+`printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
+words are no command: `echo gh pr merge 7` is no merge, and neither is `/bin/echo gh pr merge 7`,
+the same program by its path in a folder the system or Homebrew installs programs in. It is a
+list of what runs nothing, so a program missing from it is refused, never let through, a file of
+that name anywhere else (`./echo`) is read as any other program, and a function or an alias of
+the same name in the command takes the name off it. A merge behind a runner whose count the
+reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
+file the words handed to a function the script itself defines are left unread, as they were:
+this repository's suites hand such words to their own helpers and are run by path. A function's
+name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
+program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
+itself, and `tool > git push` writes to a file named git. Where another reading refuses the
+same command for a push, its sentence is the one said (the folder a push cannot be placed in,
+what a suite's file lacks for its pass), and the handed push is the reason only where nothing
+else refuses.
+`test-merge-handed.sh` holds the cases and a row for every merge gate.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
@@ -4897,7 +5520,20 @@ nothing past a byte that is not UTF-8: `echo <such a byte>; rtk in{it,-g}` is re
 call alone. A hook loads the library by
 one line, which asks whether the function is there once the file has loaded, since a copy cut
 short above its code loads cleanly and defines nothing. Where it is not there, the library gone
-or cut short, the line answers yes for every text with a `{` that no `"` follows. Each gate's
+or cut short, the line answers yes for every text with a `{` that no `"` follows. Where the
+reader (`lib/shell-words.py`) stands beside the hook it also answers yes for a text that holds a
+quote or a backslash, since a quoted piece can cut a word (claude-config#5179). With no reader
+beside the hook it does not ask about quoting: most commands hold a quote, a backslash or a line
+break, and a yes with nothing to read by could only be a refusal (a push gate alone in a folder
+refused `grep -n 'foo' "a b"` while the line asked, found by `hooks/test-pr-review-push.sh`).
+Still refused more than on main: a hook with the reader beside it and its other libraries gone,
+where six gates refuse and two speak for a command that holds a quote and names nothing (24 of
+64 probe rows, 2026-12-16); and a gate that has the library and lacks its reader or another
+library, which refuses a command holding a cut word as it refuses one holding a pair
+(`review-before-pr-gate.sh` without `lib/pr-opening.sh` refuses `g\it status`, and a command with
+one of the shapes inside a quoted string, where main passes both; `design-score-gate.sh`, whose
+judge of closes is handed every such command, refuses them the same way where that judge cannot
+run). Each gate's
 suite asks its gate a braced call from a copy of the hooks with the library gone and from one
 with it cut short (`lib/hooks-without.sh`), and `hooks/test-brace-pair.sh` fails on a gate that
 loads the library and has no such rows. `lib/hand-rolled-brace-pair.py` (run over the tree by
@@ -4927,6 +5563,8 @@ agent's `en{v,v}`, which both shells run as `env env`); `no-session-link-in-comm
 5`); and `announce-label-ask.sh` (`gh pr edit 7 --add-label=changelog/a{nnounce,}`; a file edit,
 which no shell reads, is not asked). Each suite asks the braced command beside the plain one
 the shells make of it, and each braced row was seen to fail against the gate as it was.
+`check-command-rules.sh` (#5333) has asked the library since it was written (`git sta{sh,sh}
+pop`).
 
 With a library missing, a gate that cannot read a command gives one holding a pair the answer
 it gives an ordinary command that names its word, measured on 2026-12-16 by taking each
@@ -4941,7 +5579,10 @@ with a notice only for a command naming their word; `check-closing-keyword.sh`,
 `check-screenshot-window.sh` and `env-print-gate.sh` refuse only a text holding a narrower
 pattern of their own (`worktree add`, a push with `--delete`), which a command holding only a
 pair does not, so a pair that makes that pattern passes them while the library is missing, as
-other spellings of it do.
+other spellings of it do. `check-command-rules.sh`, written after that measurement, is of this
+last kind: with the reader gone it refuses `git stash pop` by the words the text names and passes
+`git sta{sh,sh} pop`, and with any other library it names gone it refuses both (measured on
+2026-12-18).
 
 Two readings follow a command's place in its line (where its output goes, which folder it
 runs in, which file it reads a body from), and the record of a command made keeps none of
@@ -4992,7 +5633,7 @@ repositories. Of the 484 commands of the
 seven day sample that hold such a pair (366 of them were not read before), `block-red-merge.sh`
 and `pr-review-gate.sh` refuse the same one with the tests changed as without, asked in a
 throwaway repository on 2026-12-15. With no reader installed nothing writes a pair out, and a
-command that names no merge leaves the gates as before.
+command that holds one is refused as one nothing could read (claude-config#5347).
 
 The questions the push hooks ask of a command, in `lib/push-scope.sh`, left on the same kind of
 test: a text that does not hold the word was no push, commit or add, so `git pu{sh,sh} origin x`,
@@ -5013,8 +5654,109 @@ well (`ps__built_text`). `test-push-scope.sh` asks each question of a braced com
 plain one both shells make of it, and holds the two answers equal; `test-check-add-scope.sh` and
 `test-require-tests-before-push.sh` hold the two gates to the same. A command with no such pair
 starts no reader, as before (`test-push-scope.sh` counts the starts). With no python3 nothing
-writes a pair out, so a pair makes no push and no add there, and `ps_add_scope_unreadable` does
-not report a path in braces as an add nothing could read.
+writes a pair out, and a command that holds one is answered yes for the push, the commit and the
+add alike (claude-config#5347, `ps__crude_unread`); `ps_add_scope_unreadable` still does not
+report a path in braces as an add nothing could read.
+
+A word cut by quoting is read the same way (claude-config#5179). bash and zsh take a quote and a
+backslash out of a word before they run it, so `g\it push --force origin main`, `"g"it push
+--force origin main`, `git 'pu'sh --force origin main`, `gh pr me\rge 7` and a name cut by a
+backslash and a line break each run the plain command, and a gate that left on a text test for
+a word the payload does not hold passed them. `hooks/test-quoted-words.sh` asks every hook
+registered before a Bash call a plain command it reads and then each spelling of its program
+and its subcommand: on main at bf0db2f98, 380 of the 1,017 such rows got another answer than the
+plain command's at 39 of the 41 hooks the table holds (2026-12-17). Those rows run in a folder
+that is no repository, and there 374 were a pass with nothing said and 6 were main's refusal of
+a word in a dollar quote where the plain command is answered another way. In a repository main's
+merge gates answered a push by which word was cut, not by what it pushed: one whose `git` is
+cut was refused where the plain push passes (`g\it push --force origin main`), and one whose
+`push` is cut passed where the plain push is refused (`git pu\sh origin feature:main`). Each
+now gets the plain push's answer, a pass where that passes and a refusal where that is refused,
+which the suite holds in a repository of its own (on main's hooks 24 and 32 of those rows fail,
+2026-12-17).
+`bp_holds_split` in `lib/brace-pair.sh` says which texts hold such a word: a quoted piece
+standing against a letter, a digit or a dash of the same word or against a quote that opens its
+next piece (`"g"'it'`), a backslash in front of a letter or a digit inside a word (`sqlite\3`),
+a backslash and a line break inside a word, or a dollar quote that can hold a word's characters
+(`$'git'`, `$'g\x69t'`). `hooks/test-brace-pair.sh` asks it every way of writing a word as two
+such pieces. `bp_holds_pair` answers yes for one too, so every text test that sends
+a pair on sends these on, and the reader writes each such word plain before it cuts the line
+into commands (`quoting_off` in `lib/shell-words.py`), so a test that asks a command's own text
+for a word finds it. The library reads a text that opens as a payload does (a brace, a quote
+and a key beginning `"tool_`) as a payload, where a backslash in front of `n`, `r`, `t` or `u` is
+JSON's own, so a gate that asks about a command it has already cut out of the payload says it
+is a command (`bp_holds_pair TEXT command`): asked bare, `{ "tool_x"; git p\ush origin main; }`
+passed with nothing said at 27 of the suite's hooks (2026-12-16), and the suite asks every hook
+such a command. A word that reads as an assignment is left as typed, since `NAME="1"`
+written plain would be the `NAME=1` a gate takes for its override, and so is an element of a
+list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests stay, and a
+command whose text holds none of those shapes starts no reader; one that holds a shape inside a
+quoted string, where it cuts no word, is read and passed, at the cost given with the gates' other
+costs below.
+`amend-force-push-gate.sh`, `no-verify-gate.sh`, `check-wrapped-commands.sh`,
+`design-score-gate.sh` and `db-write-ask.sh` load the library for it; the last asks before
+`ps\ql -c 'delete from t'`, which holds none of its screen's words. `design-score-gate.sh` hands
+its judge of closes a payload that holds a cut word, since `gh issue c\lose 7` holds none of its
+closing words, and `lib/temp-worktree.py` asks its own test for the word worktree of the line
+as typed and written plain (`git w\orktree add $(mktemp -d) -b x`); each passed its gate
+unread. That judge refuses what either writing is refused for: written plain, `add"x"` is the
+word addx, so a line refused for the `worktree add` it holds as typed
+(`$X worktree add"x" /tmp/y`, a command known only as it runs) is read a second time inside
+the reader's `as_typed`, where only a word that is one dollar quote whole is written plain.
+`db-write-ask.sh` does the same with a call its first reading asks nothing about: it starts its
+classifier a second time on the command as typed and asks where either reading asks, since
+`psql"x" -c "drop table t" 'unclosed` names a client as typed and none written plain.
+`check-wrapped-commands.sh` judges a command that holds a cut word in both writings, the plain
+one first, and refuses where either is refused, recording one line: `bash -c "$Y" git"x" status`
+names git as typed and gitx written plain, and `bash -c "$Y" g"i"t status` the other way
+round. With no reader to write a word plain, the two gates above refuse a command that holds
+a cut word as they refuse the plain one: `design-score-gate.sh` with python3 missing
+(`gh issue c\lose 7`), and `temp-worktree-gate.sh` with python3 or `lib/temp-worktree.py`
+missing (`git w\orktree add $(mktemp -d) -b x`). A
+flag's value that the reader leaves as typed is read where a gate judges that one value: an
+interval of digits in a dollar quote at `check-gh-watch-interval.sh` (`--interval $'30'`) and
+a `state=closed` field in one at `design-score-gate.py` (`-f $'state=closed'`), each by asking
+the reader what the word was typed as (`dollar_words`), the interval by the flag it stands
+behind, since another word can be cut the same (`--interval $'3' -R $3`). Only that value is
+read so: a close
+reason the reader leaves as typed (`-f $'state_reason=not_planned'`) stays unread, and the
+close it stands on is judged, as on main.
+`check-add-scope.sh`'s text test takes a
+`git` or an `add` quoted whole or with a backslash in front (`"git" add -A` and `\git add -A`,
+which passed it). The shared library's two questions about a commit read the same way
+(`"git" commit -m x`, `git 'commit' -a` and `\git commit -a` were no commit to them, so no
+gate folded the pending commit in), from one pattern the add and the commit share
+(`PS__RUNS_GIT_RE` in `lib/push-scope.sh`). And the gh gates' scan writes the words plain
+where it writes a pair out
+(`written_out` in `gh_issue_scan.py`). Their test for the word gh is asked of what a quoted
+string holds too (`names_gh`), since the gh a shell is handed stands inside one
+(`bash -c 'g\h pr create'`, which the publish gate passed unread). A dollar quote is decoded
+where bash and zsh read its
+escapes alike and what it makes is a word (`$'git'`, `git $'push'`, `$'g\x69t'`), so
+`$'git' push origin feature:main` gets the plain push's answer; a tab in one (`sort -t$'\t'`)
+is an argument's value and stays as typed. A double quoted string is left as typed whole, a
+substitution it holds included: a gate's reading of a command's words still finds a word that a
+backslash or a quote cuts there (`echo "$(g\it push --force origin main)"` is refused), a dollar
+quote there, or as the first word inside backquotes, is not decoded
+(`echo "$($'git' push --force origin main)"` passes, as it did before the change), and
+`check-work-names-publish.sh` refuses `--title "$(\pwd)"` for the backslash, as output it does
+not work out. That gate judges a command as typed as well as written plain wherever the two
+writings differ, the typed one inside the reader's `as_typed`, so `--title $(\pwd)` outside a
+string keeps that refusal, and so does a line it cannot read that names a posting command as
+typed (`gh pr create"x" --title t --body b 'unclosed`, where written plain the word is
+createx). `no-session-link-in-comments.sh` and `announce-label-ask.sh` refuse such a line for
+what its text names too, and ask those tests of both writings
+(`gh issue comment"x" 7 --body "Claude-Session: x" 'unclosed`,
+`gh"x" pr edit 7 --add-label changelog/announce 'unclosed`). A heredoc's body is left as
+typed, since it is what the
+command is fed. The reader finds each body from the one reading of the line a caller keeps, so
+a large script is cut into commands once, and reads the words outside the bodies as the one text
+they are to the shell: a quote that stands alone in a body pairs with nothing after it, and a
+string that opens before a body closes after it. Of a body the shell expands, only the commands
+of a substitution in it are written plain; a body a shell runs is read as a line of its own. A
+word ends where the shell ends it, so a word quoted whole in front of a `;` or a `<` is left as
+typed. The suite holds its table to `settings.hooks.json`: a hook registered
+before a Bash call that has neither a row nor a stated reason for having none fails it.
 
 Not read: what a pipe feeds a shell whose own name the braces make (`echo ... |
 {command,bash}`, read without the pipe; claude-config#5216); the gates that walk a command's
@@ -5031,7 +5773,14 @@ is made by a form the reader does not write out behind a builtin (`declare -{p..
 passed every gate asked on 2026-12-15, where `env -{u..u} HOME` and `en{u..v}` are refused for
 the mark); a path under `payload/` that a pair makes, which `payload-write-gate.sh` reads with
 its own parser (read only, not measured);
-and the backslash and quote spellings no text screen sees (claude-config#5179).
+and a word in bash's other dollar quote (`$"git"`, which zsh reads as a `$` and a string) or in
+a dollar quote with an escape bash and zsh read apart (a character by its `\u` number), which
+the reader leaves as typed and every gate reads as it reads a program held in a variable
+(claude-config#5179). One word is written plain that the shell does not read the same either
+way: a pattern behind `=~` that holds an escaped character (`[[ $d =~ a\.b ]]`, where `\.` is a
+dot and `.` is any character). It is a command's argument and no gate reads a pattern, so the
+record's text is wrong there and no answer moves (one line in the 748 scripts under `hooks/`
+and `tests/`, 2026-12-16).
 The program behind more than eight runners is not read, with braces or without
 (claude-config#5216).
 
@@ -5452,7 +6201,13 @@ Python twin `gh_allowance.py`, which reads the allowance from each answer's own 
 per bucket (GraphQL by GraphQL, REST by REST), and stops the run once what is left is under
 `GH_ALLOWANCE_FLOOR` (500 of 5,000, scaled to the bucket's limit). It says it stopped for the
 allowance, how much is left and when it resets in ET, exits 75 (or the reader's own documented
-code), and never prints a partial answer as a whole one. So that a bulk read finishes in one run
+code), and never prints a partial answer as a whole one. A run's stop and the counts beside it are
+kept in `$TMPDIR/gh-allowance/` (folder 700), or `GH_ALLOWANCE_STATE_DIR` where a caller sets one,
+so the sweep that removes them after a day reads that folder and never the whole of `$TMPDIR`,
+whose tens of thousands of entries cost each sweep up to 5 seconds (measured on the personal
+MacBook on 2026-12-16 and 17, claude-config#5312). The stop
+is also written in `$TMPDIR` itself and read from there, where a copy of the helper sourced before
+that change keeps it, so a run spanning both copies is held by either. So that a bulk read finishes in one run
 (claude-config#4830), the helper tries a read again when GitHub answers a server error (5xx) or a
 secondary rate limit, three more times after 2, 8 and 32 seconds (or GitHub's Retry-After), no
 wait ever longer than 300 seconds however many retries are set, and then names the status and the
@@ -5544,7 +6299,8 @@ deadline, whose stop names it, since a first run has come as late as 43 minutes 
 is said with why ("none of the 3 file(s) this pull request changes match its paths filter"), and with
 nothing expected at all the helper says so and the gates decide. A read it cannot make stops the run
 rather than merging. CI outside GitHub Actions is waited for only where the base's rules require it.
-`block-red-merge.sh` is unchanged and does not wait for these, so a merge typed by hand is not covered.
+`block-red-merge.sh` does not wait for these, so a merge typed by hand is not covered.
+A workflow whose run did come and skipped every job is another matter, read by both (#5018, below).
 A job that waited for a runner is said (claude-config#2714): GitHub
 runs at most 20 jobs at once on the Free plan's hosted runners (docs.github.com/en/actions/reference/limits),
 and on 2026-11-10 that pool was full twice and 15 jobs waited over a minute, up to 6.6 minutes, which
@@ -5803,9 +6559,10 @@ Sleep mode outranks that bypass (Dan, 2026-11-24: "Respect sleep mode first"). T
 sent inside the helper, where no hook sees it, so sleep mode's rule for a typed `gh pr merge
 --admin` would never have judged it. While this Mac is asleep the helper therefore sends it only
 in a repository where sleep mode would allow an admin merge tonight: its entry in the night's
-lists, as settled at bedtime, is merge only, says a merge does not deploy, and says `adminMerge:
-green-pinned`. Anywhere else it stops with exit 1, saying sleep mode does not allow a merge past
-that review in that repository tonight, in sleep mode's own words for why. It never asks when the
+lists, as settled at bedtime, is merge only and either says a merge does not deploy and `adminMerge:
+green-pinned`, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it
+stops with exit 1, saying sleep mode does not allow a merge past that review in that repository
+tonight, in sleep mode's own words for why. It never asks when the
 run starts, because a run started before bedtime can still be running after it. It asks twice:
 once GitHub's answers allow the bypass, so a night that refuses stops before the checks gate is
 asked, and again as the very last thing before the merge is sent, after the checks gate, which
@@ -5821,6 +6578,20 @@ being off. With no sleep record the helper runs
 nothing new and behaves as it did. Two things sleep mode holds a typed admin merge to are not asked
 of the helper's: that it is a squash, and that the base branch requires at least one check. The
 merge method is judged against the ruleset, and the checks by `block-red-merge.sh`, as above.
+
+The helper also asks sleep mode's stop after a failed overnight deploy (#4920, "Sleep mode" below
+and `deploy_stop` in `hooks/lib/merge-sleep-mode.sh`, the file the helper sources for what sleep
+mode holds of a merge, kept apart so the helper stays within the size the merge guard reads a
+script to), as the last thing before each merge it sends, the plain one and the bypass one. Sleep
+mode's own check asks it of the command before the run starts, and a run can wait long enough
+after that for an earlier deploy in the repository to fail. Only a sleep record
+that names the repository on a `mergeOnly` entry saying `deployingMerge` starts anything: then
+`hooks/lib/sleep-deploys.mjs`, under node, hands the record and the night's folder of deploys to
+the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
+it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
+the same command may be sent again; so do a node that is missing or cannot run the mod's files and
+an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
+entry does not say `deployingMerge`, the helper runs nothing new.
 
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
@@ -5874,7 +6645,9 @@ last commit is not the head that merged, is counted as could not be judged, neve
 whose ahead test ended with a tree CI accepted: a hit, and an observed match in a repository whose
 reuse is switched off, so the two together show what reuse saves or would save; the other outcomes
 are counted by name, and a window with no ahead test ended is unmeasured, never 0
-(claude-config#5126).
+(claude-config#5126). Its `declines` line counts, from the records alone, every run that ended in
+the window, merged or not, by each decline and cancel the merge line met for it
+(claude-config#5486).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
 `price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
@@ -5978,7 +6751,9 @@ pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Lin
 its defaults are set by the code, not measured: `tolerance` 0, `window_days` 7, `min_merges` 10,
 `expiry_hours` 24), or `"brake": "off"`, which turns the brake off for that repository (below). A
 depth above 2 is refused,
-since no more is built. While one run holds the turn and runs its own checks, the run next behind it
+since no more is built. Only a run already waiting behind the holder is tested ahead, so the
+orchestrate skill starts each ready pull request's helper at once and leaves the order to the turn
+(claude-config#5018). While one run holds the turn and runs its own checks, the run next behind it
 asks `merge-ahead.sh tick`, at each look at GitHub and at once when the holder says it has brought its
 head up to date (a hint beside its ticket in the turn's folder). Only that run starts an ahead test,
 only for the merging account's own pull request, only once the holder's head holds main's tip, and
@@ -5992,7 +6767,9 @@ the two pull requests and heads in order and the workflows, so a retry, a restar
 arrives at the same tree. No ref outside `merge-line/` is ever written and no run is ever started on
 a pull request's head. Main moving by a merge outside the line, a new head on either pull request or
 a new holder cancels the run by its recorded id and builds again from the new main, at most twice in
-one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
+one wait, which is said. At the turn, a test whose holder stopped without merging (main still at the tip the
+tree was built on) is canceled as `holder-not-merged`, said and tallied by that name, never as an
+outside move (claude-config#5018). A red ahead run is said in the helper's status line with its failed job and
 that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
 the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
 test has it updated as soon as the reuse record of the tree the update will make (an artifact named
@@ -6032,9 +6809,15 @@ main after its merge has finished (or a day after the merge when none is found).
 `merge-line/` that Mac has no record of is deleted only once its commit is older than a run's time in
 line, its deadline and the longest turn together, plus an hour. The missed run detector counts that
 Mac's own merges in the repository (its merged ledger) by what the line did for each, from the
-`line` field of each run's timing record (version 2): three running that the line should have tested
+`line` field of each run's timing record: three running that the line should have tested
 ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
-tally of every outcome, outside moves and correct declines by their own names. Suites:
+tally of every outcome, outside moves and correct declines by their own names. Since version 3 of
+the record (claude-config#5486), an ineligible decline's `line` names its first clause
+(`declined:ineligible:queue`), and `line_why` keeps every decline and cancel the run met, each once
+and with the line's whole reason, so a run that met the queue and then the approval clause keeps
+both. A version 2 record's bare `declined:ineligible` is still read as a decline, its clause not
+recorded. The gap report's `declines` line counts, per window, the runs that met each reason, merged
+or not, and says once how many records hold an ineligible decline with no clause. Suites:
 `hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
@@ -6126,6 +6909,49 @@ concurrency group), so a fast check from another workflow can be the only one on
 helper and `block-red-merge.sh` therefore also read the workflow runs GitHub has created for the head
 commit: the helper waits while any has not finished, and the gate refuses, naming the runs. No
 repository's check names are written anywhere; a run that has not finished is enough.
+
+A workflow that skipped every job tested nothing (claude-config#5018). GitHub lists a job its own
+`if:` skipped as SKIPPED and counts it as passing, a required check included ("A job that is skipped
+will report its status as Success. It will not prevent a pull request from merging, even if it is a
+required check", docs.github.com, "Using conditions to control job execution", read 2026-12-19). So
+a head whose suites were skipped, a draft's where a workflow skips them, read as green to both. Both
+now read a workflow every one of whose jobs was skipped on the head as not green, each check judged
+by its newest run, through one function (`mt_skipped_said` in `hooks/lib/merge-read.sh`). The gate
+refuses, naming the workflow and its jobs, a matrix job under the unexpanded name GitHub lists it by
+("tests skipped every job (deal, suite, suites part ${{ matrix.part }})"). The helper waits for a
+run of that workflow that runs them for as long as it waits on a head with no checks
+(`MWR_NO_CHECKS_GRACE_SECONDS`, 600 seconds, counted from the first look that found the workflow so),
+then stops and names the workflow: nothing shows a run coming, and its turn on the merge line is not
+held for the rest of its deadline. A run GitHub has created is waited on as any unfinished run is. It
+stops at once on a draft, naming `gh pr ready`, since GitHub merges no draft. A skipped job that
+GitHub's answer names no workflow for cannot be placed, so the rule cannot tell whether its workflow
+ran anything: the gate refuses and the helper stops, each naming the checks, unless the check's
+details link shows it is another app's. `ALLOW_RED_MERGE=1`
+lifts it, as it lifts every rule about the checks. It is judged a workflow at a time, never a check
+at a time: of 675 merged pull requests read on 2026-12-19 (claude-config's last 300, the last 100 of
+ovation, overture and PostRoll, and all 36 of downbeat's and 39 of backstage's), 101 had a skipped
+job beside jobs of its workflow that ran (each of PostRoll's 100, and claude-config #5040), which a
+rule about one skipped check would have refused, and none had a workflow whose every job was
+skipped. Another 377, in 17 repositories of the other two accounts, were read the same day: 101
+more of the first kind, and one whose workflow skipped its only job while the pull request was a
+draft and ran it on the same head once it was marked ready. That one showed that a skipped run's
+start time cannot order it against a run that ran: in all 305 skipped checks read, GitHub stamped
+the start at or after the completion, later in 132 of them and by up to 2,250 seconds, and there the
+draft's skipped job was stamped 3 seconds after the start of the run that passed. So a skipped run
+never answers for a run of the same check that ran, whichever is stamped later (`mt_check_verdicts`):
+the run that ran is the verdict, pass or fail, and one still going is waited on. What the rule does
+not see:
+another app's skipped check passes as before, two workflows of one name are read as one, and a
+workflow that skips its suites and still runs one job reads as having run, so a workflow that skips
+its work on a condition has to skip every job on it. What it refuses that may be meant: a workflow
+whose only job is skipped on most pull requests (one that starts on a review and runs for a named
+reviewer or bot alone) reads as having tested nothing each time. A reader of the checks that only
+says or offers, and never merges, may still count such a head as green: to find them, search
+`payload` for where SKIPPED is counted with SUCCESS. GitHub itself goes on counting a skipped job as
+passing, so in most repositories this is held on the Mac alone, by the gates a merge passes through
+here. In this one the rule `tools/main-requires-ci.sh` applies to main requires a commit status
+that no skipped job can stand for ("A draft pull request runs nothing", under Tests), so GitHub
+holds such a head too.
 
 Every outcome is named and none reads as clean by accident: finished with findings, finished clean,
 still running (with elapsed time), did not finish, failed, came back empty, answered in some other
@@ -6327,7 +7153,7 @@ for row:
 
 | Hook | Word | What it lifts |
 |---|---|---|
-| `block-red-merge.sh` | `ALLOW_RED_MERGE=1` | The rules about the checks: one red or unfinished, none where some were due, a workflow run still to finish, a pull request it could not read. |
+| `block-red-merge.sh` | `ALLOW_RED_MERGE=1` | The check rules: one red or unfinished, none where some were due, a workflow that skipped every job, a run yet to finish, an unreadable pull request. |
 | `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
@@ -6849,7 +7675,31 @@ the background, does this, in order:
    as CI does. The check runs from the copy a Mac has installed, so the head's gate can list a
    line under a word that copy does not know: it says each such line, and runs the suite it names
    with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
-   the suites listed, by the gate's own comparison (above, "Six more guards"). Beside them it runs each script a pull request workflow step runs on the pull
+   the suites listed, by the gate's own comparison (above, "Six more guards"). With the suites
+   listed it runs what bringing main in adds, which neither the gate nor the branch's builder
+   ran (#5422): every suite main changed between the base the branch held before its newest
+   merge of main and the base it holds now that names a file the branch changes, by the rule the
+   merge helper reads (`lib/touched-suites.sh`), and every suite that runs a suite the branch
+   changes, by its path or through a pattern of suite names that says more than `test-*.sh`.
+   Neither rule sees a suite that reads a whole folder without naming the file changed, so such
+   a suite says so on a line that begins with `OPENING_CHECK_WHEN_CHANGED=` and the folder, from
+   the root of the repository, one line for each folder, and it runs whenever the branch changes
+   or deletes a file under one of them (#5482). The 15 suites that check every mod under
+   `payload/mods` carry it, `tests/test-mods-shared-parts.sh` among them, which CI failed on a
+   head whose opening check had passed 69 of 69 suites; `tests/test-own-call-wait.sh` carries it
+   for `payload/hooks` and `payload/mods`. Together they were recorded at about 1,070 seconds on
+   this Mac, one after another, so a branch that changes a mod waits a few minutes longer at the
+   opening, and every other branch waits no longer.
+   Measured on 2026-12-19, PR 5453's head (base 5dfd6ed5d before its merge of b166773) adds 9
+   suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
+   PR 5417's head adds the 2 drafts suites that run its changed suite through
+   `test-slack-drafts-*.sh`, `test-slack-drafts-comment-start.sh` among them, where CI failed. Every
+   suite reading what the branch changes, the rule first built, chose 174 suites for PR 5453 and,
+   measured the same day, took 56 minutes against 5 for the 69 listed. As a guard, the suites are costed first by the
+   seconds the runner's deal records each took on this Mac, one after another, and a cost past
+   three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once with the cost,
+   the files that chose most of them, and the `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit,
+   never cut down to what fits. Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it. A review that
@@ -7343,6 +8193,89 @@ Tests: `hooks/test-agent-leftovers.sh`, with stand in process tables (a suite ne
 stray process); the marker line alone is run for real, in bash and in zsh, and the reader reads
 the command back from what each wrote. Its markers' start strings are in the shape of one a live
 shell recorded.
+
+### A repository's fast check when a builder hands back (#5338)
+
+Three hooks run before an agent's hand back is delivered (PreToolUse on SubagentHandback), each
+refusing at most twice for one agent and letting the third attempt through:
+`handback-claims-gate.sh` (a report that contradicts the agent's commands, below),
+`agent-leftovers-gate.sh` (a process its commands left running, above) and
+`builder-handback-check.sh`, this one.
+
+Over 30 days to 2026-12-17, 82 of 927 agents that committed handed back after their last test
+run ended red. `hooks/builder-handback-check.sh` runs the repository's own fast check at that
+moment and sends the builder back with the failing lines.
+
+- It acts on an agent of type builder and nobody else. The type is the payload's `agent_type`,
+  else the `agentType` in `agent-<id>.meta.json` beside the agent's own transcript, as
+  `builder-project-rules-gate.sh` reads it. An agent whose type cannot be told goes through, with
+  a notice that the check did not run.
+- A repository opts in by having `scripts/check.sh`. The script's contract: run from the root of
+  the tree; exit 0 green, exit 2 red with the failing lines on standard error, exit 3 could not
+  run (no install, out of time, Docker down); it holds its own limit of 4 minutes (a number the
+  contract sets, not a measurement). A tree without
+  the script is not touched and nothing is said. The script is run with every `GIT_` variable
+  removed from its environment, and the hook's own git reads are made the same way, so an
+  inherited `GIT_DIR` or `GIT_INDEX_FILE` cannot aim either at another repository.
+- The tree it judges is the one the agent's own commit commands ran in, never the agent's working
+  directory. `hooks/lib/agent-commit-folders.py` reads those commands from the agent's own
+  transcript (`git -C <folder> commit`, a commit after `cd`, a plain commit in the record's own
+  working directory; a command a hook refused is left out), and the hook takes each folder to its
+  git top level. It judges only when exactly one tree comes of that.
+  Why not the working directory: of 499 builders in one work repository that committed and handed
+  back in those 30 days, the working directory at the hand back was the builder's own tree for
+  108, the main checkout for 287 and a worktree the builder did not commit in for 62, so a check
+  there would have judged a tree the builder did not change for at least 305 of 499 (61%), and
+  could have refused a builder over another agent's work in progress. Read the new way, 491 of
+  that repository's 548 builder transcripts named exactly one tree, a worktree (the helper's own
+  answer, counted on 2026-12-17); 45 ran no commit, 7 named a folder through a variable, 4
+  committed in more than one tree and 1 committed outside a worktree.
+- Red (exit 2) refuses the hand back with the last 40 lines of what the script wrote to standard
+  error (at most 4,000 bytes, both numbers the hook sets, not measured; its standard output when
+  standard error is empty), names the tree,
+  and says to fix it or to name the failure in the report. A refusal is given only once it is
+  counted, in `~/.claude-handback-check/builder-check.<agent id>`, at most
+  `HANDBACK_CHECK_MAX_REFUSALS` times (default 2). The third hand back goes through with the
+  script run again: green passes in silence, and a red one is said to Dan and spooled for the
+  orchestrating session's end of turn review.
+- Not measured is never red. Each of these lets the hand back through with one line saying why,
+  and none is counted: exit 3 or any exit but 0 and 2; the script still running at the hook's own
+  limit of 270 seconds (a number the hook sets, not measured; `lib/run-with-limit.sh` ends the
+  script's whole process group at it), or leaving a
+  process behind; `lib/mac-hold.sh` saying anything but FREE, when the script is not run at all;
+  an agent that ran no commit, committed in more than one tree, or in a folder that cannot be
+  told (a variable, its own `--git-dir`); a transcript that cannot be read, is not this agent's
+  own (no record in it carries the agent's id), or is larger than the 256 MB the reader takes.
+  Where no tree was judged, the line is said only when a tree in question has the script (one the
+  agent committed in, or the one its working directory is in), so a repository with no script
+  hears nothing.
+- A payload it cannot read is let through, with a notice that the check did not run.
+
+What it costs: one read of the agent's own transcript at every builder hand back, a line at a
+time and never past 256 MB, holding at most 8 MB of one line. Over the 1,036 builder transcripts
+of those 30 days the read took a median of 0.03 seconds and 0.2 seconds for the largest, 105 MB
+(timed on 2026-12-17 in one process, the shell reader already loaded; the hook also starts
+python3 twice). Where the
+script runs, the hand back waits for it: up to 270 seconds, under a registered timeout of 360.
+
+What it does not see, or was not measured:
+
+- Changes left uncommitted in a tree the agent never committed in, and an agent that ends
+  without the hand back tool.
+- Claude Code ending the hook at its registered timeout refuses the hand back, and that refusal
+  is not counted. The 90 seconds between the hook's limit and the registered timeout are there
+  for it; whether a load high enough to use them up occurs was not measured.
+- That a hand back payload carries `agent_transcript_path` was not seen: no real payload was
+  logged. The hook takes it when it is there and otherwise reads
+  `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`, where a running agent's
+  transcript was found on 2026-12-17 with the agent's id on every record, and never the session's
+  own transcript, whose records carry no agent id and are refused by the reader.
+- The hook end to end was timed only inside its suite, never on a real transcript.
+- The agent type reading is written twice, here and in `builder-project-rules-gate.sh`.
+
+Tests: `hooks/test-builder-handback-check.sh` (a stand in script whose exit code a file in its
+tree chooses, and which logs where it ran, so "did not run" is read from the log) and
+`hooks/test-agent-commit-folders.sh` (the reader alone).
 
 ### A time limit that ends the whole process group (#3578)
 
@@ -7910,7 +8843,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-six PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-eight PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -8332,6 +9265,29 @@ more than 0.02), and `ls -la` (0.862 and 0.875) and `git stash show stash@{0}` (
 0.961) did not move; the median of nine interleaved readings each on 2026-12-16 (load average
 about 19). So a Bash call whose command holds a pair costs about 2.7 seconds more of processor
 time, summed over the hooks, in any session, and a call that holds none costs what it did.
+Reading a word cut by quoting (#5179) costs the same kind of start wherever a text test now
+sends one on. Over the 47 hook files that run before a Bash call, main's code against the
+branch's, `g\it status` went from 3.01 to 9.34 seconds summed over the hooks and from 0.35 to
+0.54 at the slowest of them, which is what a call waits for where its hooks run side by side.
+The text test cannot tell a word from the inside of a quoted string, so two kinds of command
+that cut no word pay the same: `python3 -c "import re; print(re.sub(r'a', 'b', 'abc'))"`, a
+letter against a quoted piece, went from 2.19 to 7.55 summed (0.29 to 0.46 at the slowest), and
+`printf 'a\tb' | grep -E 'foo\b bar'`, a backslash between letters, from 2.25 to 7.60 (0.22 to
+0.37). `ls -la` (3.38 and 2.56), `grep -n 'foo' file.txt | sort -u` (2.83 and 2.81), `git push
+origin main` (8.14 and 8.17) and `ls src/{a,b}` (6.87 and 6.98) did not move past the noise;
+the median of five interleaved readings each on 2026-12-16 (load average 30 to 60). How many of
+a Mac's commands hold such a shape has not been counted. The lever not pulled is telling a
+shape that stands among a command's own words from one inside a quoted string, which would keep
+the two kinds above on the fast path: it needs the payload's quoting followed in bash, and the
+list of programs that run a string held to the reader's.
+A gate that reads whole script files pays the reader's pass over each one. The Slack drafts
+gate's cost rows, main's run beside the branch's on 2026-12-16 in units of that suite's
+yardstick: judging `bash tests/test-claude-sync.sh` from an empty cache 58.2 and 60.0 (ceilings
+69.9 and 73.2), `claude-sync lesson L174` 25.1 and 25.6, and the three lesson row 38.3 and 42.3,
+one run each on a busy Mac. A script that holds a cut word is cut into commands once more, since
+its text as read is another text; `claude-sync` and `tests/test-claude-sync.sh` held none on
+that day. Writing each command plain after the one cut, in place of the whole text before it,
+is the lever not pulled there.
 Each gate starts the reader for itself; one reading shared by every gate of a call is the
 lever this change did not pull. Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204
@@ -8476,6 +9432,37 @@ MacBook, 7,604 (5.9%) reach the judge and 31 are refused. Since #3472 the judge 
 a second time, asking the reader which lines it is unsure of: on `git log -1`, 30 runs a side taken
 turn about on 2026-11-27 at a load average of 23 to 27 gave a median of 59.0 ms before and 69.4
 after, least 53.2 and 65.6. A command that leaves before python starts costs what it did
+
+</td></tr>
+<tr><td>
+
+`check-zsh-words.sh` (#5334)
+
+</td><td>
+
+2026-12-17: 0.022 seconds a call on `ls -la`, 20 runs one after another at a load average of about
+132, timed from outside, since a command that sets no variable from a string or a substitution, or
+reads none, leaves before python starts; 0.155 seconds on a command the judge reads and passes, and
+0.200 on one it refuses, at the same load. Over 61,050 past Bash commands of the work MacBook that
+read a variable, 17,089 reach the judge and 37 are refused; over all 444,187 Bash calls of the same
+30 days about 3.8% reach the judge
+
+</td></tr>
+<tr><td>
+
+`check-command-rules.sh` (#5333)
+
+</td><td>
+
+2026-12-18: a median of 0.009 seconds a call on `ls -la`, 20 runs one after another at a load
+average of about 77, timed from outside, since a command naming none of the words a rule is about
+leaves before python starts; 0.181 on `gh auth status`, which the judge reads twice and passes
+(least 0.123), and 0.106 on `rg -rl foo .`, which its first reading refuses. Of the 441,743 Bash
+calls of 30 days on the work MacBook, 33,523 (7.6%) meet the hook's first test by their command,
+description or folder and start python. A pair of braces or a word cut by quoting sends more on:
+with those counted, 267 of a 2,398 call sample (11.1%, one in 40 of the 94,011 Bash calls of 3
+days) start python, counted by running the hook with a stand in `python3` that records each
+start. Of the 30 days' calls, 6 are refused
 
 </td></tr>
 <tr><td>
@@ -11256,8 +12243,9 @@ main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when 
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
-(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944,
-long-lines-outside 0.826). The budget row's line is 0.900 and is not fitted. The budget row is
+(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944), and
+long-lines-outside 0.867, refit in #5428 when its limit became 1.25 of the cut timed beside it with
+no fixed seconds added, which had made a fast runner read a lower share of the same work. The budget row's line is 0.900 and is not fitted. The budget row is
 read against a yardstick (#4991): the scripts suite times the yardstick the cost cases use
 (`payload/hooks/lib/gate-yardstick.py`) by the wall clock, 4 samples before the judgement and 4
 after, and prints them with the seconds a sample takes on the personal MacBook. The row is the
@@ -11273,7 +12261,12 @@ own code does, never with an edit to `claude-sync`, its libs, the suite or a pro
 names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
 #4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
 turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
-after the next change to the gate's code. Since #4932 every other row
+after the next change to the gate's code. `python3 tools/gate-cost-refit.py <starting commit>
+[<row>]` does the walk a refit needs (#5135): from main's proved trees since that commit it prints
+each run's share, the middle of the last nine, one run's sd over the whole window and the line that
+fit gives, beside the line the row has now, and names each commit in the window that changed the
+gate's code, so a reader sees where the readings split. It prints and never edits `ROW_LINES`.
+Since #4932 every other row
 that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
 (slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
@@ -11289,9 +12282,10 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
-The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
-yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
-carried the yardstick (#4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
+The budget row is judged by the same rule as the others, red past its fitted line of 0.583 of its
+yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), refit on 2026-12-17 by that rule from the nine
+runs of main at its 77,731 steps, f4bf52f59 back to f2eae0bd6 (#5379; first fitted at 0.540 from the
+nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
 on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
@@ -11759,6 +12753,180 @@ run on the work MacBook when this was written on 2026-11-27. For as long as the 
 account lists that share as not explained, the skill tells Dan the doubt at every review, with the
 run's own numbers, before it puts any rule to him.
 
+## A variable holding several words is refused before zsh runs it
+
+zsh, which runs the Bash tool on both Macs, does not split an unquoted variable into words, so a
+command, its flags or a list kept in one string reaches zsh as one word. A rule line said so in
+every session, and the mistake went on being made with the line loaded: 38 times in 444,187 Bash
+calls of 30 days on the work MacBook, on three models (claude-config#5334). So a gate refuses it
+before it runs.
+
+- **The gate**, `hooks/check-zsh-words.sh`, on every Bash call, with its judge
+  `hooks/zsh_words_gate.py` on the shared reader `hooks/lib/shell-words.py`. It refuses four
+  readings, each a row of the judge's `RULES` table, and each refusal says what zsh does and the
+  form to write:
+  - a command kept in one string (`G="git -C dir"; $G show`), which zsh reports as a command not
+    found;
+  - flags kept in one string (`R="--repo a/b --reason x"; gh issue close 5 $R`), which reach the
+    program as one flag;
+  - file names kept in one string (`F="a.ts b.ts"; wc -l $F`), which reach it as one file;
+  - a loop over a list kept in one string or taken from a substitution (`for d in $A`), which runs
+    once with the whole value.
+
+  The form it names is an array, `G=(git -C dir); "${G[@]}" show`. It reads only the text of the
+  call, and beyond that asks only whether a word names a program on PATH. A command in bash, sh or
+  another shell passes, and so does one that turns splitting on (`setopt shwordsplit`, `emulate sh`,
+  `${=G}`) and anything handed to `eval`. A variable standing where the command reads one value
+  passes whatever it holds: the value of an option that takes one (`git commit -m $MSG`,
+  `grep -e $PAT`, `--title $T`), a here string, a redirection's target, a search pattern, an element
+  of an array, a word after ssh's host. Which short options take a value is the judge's `VALUED`
+  table, one row a command: `wc -c $F`, `ls -t $F` and `grep -c $O` are refused, since those options
+  take none. A command's name is read as the shell runs it, with a quote or a backslash inside it or
+  quotes round the whole of it (`w\c -c $F` and `"wc" -c $F` are refused as `wc -c $F` is, and
+  `"echo" $F` passes as `echo $F` does); `hooks/test-quoted-words.sh` holds a row for each kind of
+  name the judge decides by. A loop word in quotes is no loop, as in zsh. After `--` no word is
+  read as flags, and file names there are still refused
+  (`git log -- $F`). What a variable was set to is kept only as far as zsh keeps it: a function's
+  `local` ends with the function, a subshell's and a substitution's assignments end with them, and
+  one written in front of a command lasts for that command alone, while one followed only by
+  redirections (`A=$(find . -name x) 2>/dev/null`) lasts like any other. A command the shared reader could only cut crudely, or that hands a shell
+  commands made as it runs, is not refused on that reading. With python3, the judge or the reader
+  missing, a command is refused only when a crude reading of the text finds both halves, a variable
+  first in a command and a string of several words set to a name. A new reading is a new function
+  and a new row, with a command a session really ran in
+  `hooks/check-zsh-words-fixtures/refused.jsonl` under the row's name; `passed.jsonl` beside it
+  holds real commands that must never be refused.
+- **What it does not refuse.** A list from a substitution passed as an argument
+  (`F=$(git ls-files | grep x); grep -n word $F`): of 100 such calls in the month measured, most
+  were the correct form for finding one file, and the text cannot tell the two apart. An array
+  built from such a string (`ARGS=( $G more )`), which runs nothing and holds one element where
+  several were meant. Flags or file names standing right after a long option written without `=`
+  (`gh pr list --draft $R`), which read as that option's value. File names or flags after a short
+  option the table gives a value for another use of the same command (`git diff -b $F`, since
+  `git checkout -b` takes a branch), and after `-m`, `-t`, `-e`, `-c`, `-b` or `-F` of a command
+  the table has no row for. A variable a function sets without `local` and the call then uses
+  (`f() { G="git -C dir"; }; f; $G show`), since the text does not say where the function runs. A
+  name set twice in a script handed to zsh by a heredoc or a pipe, when the call holds a
+  parenthesis, since a subshell's commands cannot be told from the rest there. And a zsh modifier
+  after a variable (`$B:path`, where zsh reads `:p` as a modifier), which is a separate item.
+- **The re-test**, `hooks/dated-corrections-retest.py`, run by hand. It counts, by model, the
+  mistake each dated correction in the global `CLAUDE.md` names, over the Bash calls in this Mac's
+  session transcripts of the last 30 days, and prints four lists: no longer showing up (a candidate
+  to delete), still happening, held by a check, and cannot tell. A zero counts only on a
+  model with enough calls, three times the calls in which one mistake was expected when the row was
+  sorted, and 100,000 where no rate is known. A command the gate's judge or the shared reader fails
+  on counts neither as the mistake nor as free of it: each list says how many there were, and a
+  zero beside any is listed as cannot tell, never as a candidate. It changes no rule. It takes about two minutes over
+  18,722 transcripts.
+- **The registry**, `hooks/lib/dated-corrections.tsv`, sorts every dated line of the global
+  `CLAUDE.md` that does not name Dan with its date as a correction, a fact or a decision, and
+  gives each correction the way its mistake is counted and the check that refuses it, where one
+  does. `dated-corrections-retest.py --check`, which the suite runs against the real files, fails
+  on a dated line with no row, and on a row that answers to no line and names no check that
+  exists. So a change that adds, rewords or removes a dated line there changes its row in the same
+  commit.
+- **The notice**, `hooks/dated-corrections-notice.sh`, at session start. It notes the model each
+  session runs on, and once a model was first seen two weeks ago with no re-test finished since
+  those two weeks were up, it says the re-test is due, in one line with the command, at most once a
+  day until a run finishes. It runs nothing. It takes the model from the hook payload where that
+  carries one, and otherwise from the last turn of the newest transcript in the session's folder;
+  whether the payload carries one had not been measured on a live session when this was written.
+  After a week in which no session's model could be told it says so at every start.
+
+State is in `~/.claude/state/dated-corrections/` on each Mac and is never synced: `seen/<model>`
+and `runs/<model>` (one time each), `last-learned`, `installed`, `last-offered` and the re-test's
+`lock`. It is per Mac because each Mac re-tests against its own sessions.
+
+## Six hard rules are refused before a command breaks them
+
+The global rules hold sentences that say never or always about a command by name, and each held
+only while a session remembered it. Over the 441,558 Bash calls of 30 days on the work MacBook (to
+2026-12-18), rg's `-r` was written as grep's recursive flag six times, by the main session and by
+agents, with the rule line loaded each time. The other five rules below were not broken once in
+that month, and each does its harm quietly when it is: an account switch changes the account for
+every session on the Mac, and a stash pop can take another session's work (claude-config#5333). So
+a gate refuses them before they run.
+
+- **The gate**, `hooks/check-command-rules.sh`, on every Bash call, with its judge
+  `hooks/command_rules_gate.py` on the shared reader `hooks/lib/shell-words.py`. Each rule is a row
+  of the judge's `RULES` table, and each refusal says what the command does, why the rule exists
+  and the form to write. There is no override, since the fix is always the form the refusal names.
+  - `gh-account`: `gh auth switch`, `gh auth login` and `gh auth logout`. A switch is refused and
+    not asked about (Dan's decision of 2026-12-18). The refusal names the form that uses another
+    account for one command, `GH_TOKEN=$(gh auth token -u <account>) gh ...`, and says that
+    changing the active account is Dan's to do. `gh auth status`, `gh auth token` and a `--help`
+    pass.
+  - `rg-replace`: rg's `-r` glued to other letters (`rg -rl`, `rg -rn`), `-r` last in a cluster of
+    flags (`rg -nr`), and a `-r` standing alone whose value reads as a place to search: `.`, `..`,
+    a word with a slash or a leading `~`, or a name that is there in the folder the command runs
+    in (`rg -n foo -r scripts` beside a `scripts` folder). `--replace=TEXT` is the form for a real
+    replacement and is never refused, and a `-r` standing alone with a value holding a `$`
+    (`-r '$1'`) passes. A replacement written against the flag (`-r'$1'`) is refused like any
+    other glued letters, since the words cannot tell it from `-rl`; none was written in the month
+    measured.
+  - `git-stash`: every `git stash` that changes the stash's list, a bare one included, since it
+    pushes. `list`, `show`, `create` and a help flag pass. The refusal names
+    `git checkout <commit> -- <path>`.
+  - `web-guidance-telemetry`: the Modern Web Guidance tool, by its own name or as the package
+    `npx`, `pnpx`, `bunx`, `pnpm dlx`, `yarn dlx`, `npm exec` or `bun x` runs, with no
+    `DISABLE_TELEMETRY=1` written on the command, handed to it by `env`, or exported earlier in
+    the call.
+  - `open-app-named`: `open` with no app named (`-a` or `-b`) on a web address or on a file
+    somebody looks at (html, svg, png, jpg, gif, pdf, md, txt, csv). The refusal names the app for
+    that kind of file. A folder, an app bundle, a file of another kind, a reveal in the Finder
+    (`-R`) and an open in a text editor (`-e`, `-t`, `-f`) pass.
+  - `bbedit-front-window`: BBEdit's `bbedit_tool` helper without `--front-window`. With `-F` the
+    refusal says the helper does not accept it.
+
+  A rule is asked of each command the call runs, as the reader gives it: past `cd`, a chain, a
+  subshell, a substitution, assignments and runners (`rtk`, `env`, `sudo`, `xargs`), with quoting
+  taken out, and inside `bash -c`, `eval`, `find -exec` and a heredoc a shell reads. A mention (an
+  echo, a grep pattern, a commit message, a heredoc body no shell reads) is no command and passes.
+  A call that names none of the words a rule is about leaves before python starts. A new rule is a
+  new function and a new row, with its words in the hook's `rule_words` and a row in the ledger.
+- **When it cannot read the command word by word** (no python3, the judge or the reader missing, a
+  payload nothing can parse, a line the shared reader cannot vouch for), it says that the command
+  could not be read and refuses on a cruder reading, in two kinds. Which subcommand a gh or git
+  command runs is the shared reader's to say and no gate keeps a reading of its own
+  (`hooks/lib/word-position-scan.py`), so for `gh-account` and `git-stash` a text that names the
+  program and the rule's words is refused, whatever stands in front of the program
+  (`sudo -u dan gh auth login`, `timeout 5 git stash pop`), and a mention with it
+  (`echo "gh auth switch is refused"`, `git log --grep stash`). For the other four it refuses a
+  command whose text plainly runs one at the start of a command or of a quoted string, which
+  takes a quoted mention for a command and does not see one behind a runner it does not know
+  (`timeout 5 rg -rl foo .` passes with the reader gone). Neither kind knows the folder a search
+  runs in or always passes a help flag, and neither sees a word that only a pair of
+  braces makes (`git sta{sh,sh} pop` passes with the reader gone). All of this was measured on
+  2026-12-18. In the month replayed the judge read every command handed to it, so the crude
+  reading decided none.
+- **What it does not refuse.** A `-r` given a word that is no path and names nothing in the
+  folder (`rg -n foo -r X`), which the words cannot tell from a real replacement: 4 of the
+  month's 15 uses of the flag. A script file that runs one of the six, since the gate reads the
+  call's text and never a file it names. A program that runs one of them itself (a python
+  `subprocess`, an `osascript`). The active account changed some other way than gh's own three
+  commands. And `open` on a file of a kind not listed above.
+- **The ledger**, `hooks/lib/command-rules-ledger.tsv`, which says for every line of the global
+  `CLAUDE.md` holding a never word (never, always, do not, don't, must not, NOT) beside a
+  backticked name what holds it: a rule of this gate, another hook or mod, or a written reason
+  why it stays prose. `hooks/test-command-rules-ledger.sh` fails on a line with no row, on a hook
+  row naming a file that is not there or a hook nothing registers, on a rule row the judge's
+  table does not hold and a rule of the table no row names, and on a prose row with no reason. So
+  a rule written tomorrow gets a check, or a reason, on the day it is written. On 2026-12-18 it
+  held 36 rows: 6 rules, 11 hooks and mods, 19 prose.
+- **The replay**, `tools/command-rules-replay.py`, run by hand on either Mac. It reads the Bash
+  calls in this Mac's session transcripts of the last 30 days (`--days`), each once by its id,
+  hands every command whose text holds a word a rule is about to the judge, and prints tallies
+  only, never a command or a path, so its output can be posted. Every command the judge refuses
+  or cannot read is then put to the hook itself, and so is one in 500 of those it passed
+  (`--sample`); where the two differ it says DISAGREE and exits 1, and it exits 1 when it found
+  nothing to replay. `--examples N` adds recorded commands for reading on that Mac, never for
+  posting. On the work MacBook on 2026-12-18: 25,525 transcripts, 441,558 Bash calls, 72,497
+  handed to the judge (a call counted in each transcript that holds it), 6 refused, all by
+  `rg-replace`, and the hook refused the same 6 and passed all 148 sampled. Five of the six are recorded mistakes (one `-rn`, four `-r .`) and the sixth
+  is a probe this issue's own work ran. A sixth recorded mistake, `-r scripts`, ran in a worktree
+  folder that has since been removed, so the replay cannot ask whether `scripts` was there; the
+  hook asks while the folder exists. The personal MacBook's transcripts were not measured.
+
 ## Read only queries are approved without asking
 
 Auto mode's classifier refused a plain select against a production database on 2026-11-05 ("[Production
@@ -12111,6 +13279,8 @@ names were measured on the personal MacBook only. Suites: `test-db-write-ask.sh`
 
 The auto mode settings themselves (`autoMode` in `settings.json`, with its `soft_deny` and
 `environment` lists) are per Mac: the sync carries neither, so each Mac's copy is corrected on that Mac.
+The repository lines of `environment` are written there by `hooks/lib/automode_environment.py`
+("The repository lines are written from GitHub, and a line that goes wrong is said", below).
 
 ## Connector deletes and live changes ask Dan first
 
@@ -12254,6 +13424,99 @@ and goes through that hook's one notice per distinct answer per session record, 
 and again only when the answer changes. That record holds a hash of the answer, never its text,
 because on the work MacBook the paths name work repositories. Tests point it elsewhere with
 `TRUSTED_PATHS_SETTINGS_FILE`. Suites: `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`.
+
+### The repository lines are written from GitHub, and a line that goes wrong is said
+
+`autoMode.environment` replaces auto mode's built in environment lines unless the list holds
+`"$defaults"`, and its lines about repositories were written by hand, so they named a visibility, a
+default branch and a protection that nothing kept true (#5337). One command writes them on each
+Mac from that Mac's own project list and from GitHub:
+
+    python3 ~/.claude/hooks/lib/automode_environment.py
+
+It prints the diff and saves nothing. Under the diff it prints the same command with `--yes <id>`,
+and only that saves: the id is a hash of the list as it is and the list shown, so a list or an
+answer from GitHub that changed since is refused and shown again. A save keeps a copy of the
+settings file first in `~/.claude/state/automode-environment/` (the newest five are kept, and the
+command prints the `cp` that puts one back), replaces the bytes of that one list and nothing else,
+and refuses when the result does not parse or differs from the old settings anywhere but that
+list. `--list` prints the list it would write as JSON.
+
+It owns `"$defaults"` (put first where it is missing), the lines labeled Repository visibility,
+Default / protected branches, Source control and Trusted repos, and one line per repository
+labeled `Trusted repo: <owner>/<name>`, which says whether it is private or PUBLIC, where its
+checkout is, and what GitHub requires on its default branch, read from every active ruleset and
+branch protection rule that applies to it. A public repository's line says that anything written to
+it is published. A line that is word for word a built in line is dropped, since `"$defaults"` brings
+it. Every other line stays as it is.
+
+A line says the account is held to a rule only where GitHub's answer shows it. A list of who may
+bypass that GitHub did not give, a bypass actor it counted and would not describe, and a team whose
+members it hides are each written as not shown, never as no bypass. A team it listed only part of,
+and a role it does not place the account against, name the account as one that may hold the bypass.
+A bypass on the only rule that asks for a pull request is worded as what it is, a bypass of the
+pull request whose holder can push straight to the branch; "covers the approval only" is said only
+of a bypass used when merging a pull request, or where a rule nobody may bypass asks for a pull
+request as well. A branch protection rule's allowances to skip its pull request or to force push
+are read and named for the part of the rule they cover, and admins are named where the rule is not
+enforced for them. A role or an organization admin bypass is tied to the account from what GitHub
+says the account holds on that repository. Which branches a ruleset covers is read in the fnmatch
+syntax GitHub documents; where a pattern has two readings (`{a,b}`, or `**` with no slash after
+it), the ruleset is claimed for the default branch only when both include it and neither excludes
+it, and a ruleset left off for that reason is said to be one the command cannot place, never
+counted as none. The diff says which account GitHub was read as, since each of those sentences is
+about that account.
+
+A rule nobody may bypass holds only until an admin edits it. So where GitHub shows the account is
+an admin of the repository (the role it returns for the account that read, never assumed), the
+line ends by saying the account can edit or delete the repository's rulesets, its branch
+protection rule, or any ruleset added to a repository that has none. A ruleset set above the
+repository is counted as the account's to change only where GitHub shows it administers the
+organization that set it; otherwise the line says GitHub does not show that. Nothing is said where
+the role is lower or not shown, or on an archived repository's line. The check compares that
+sentence like the rest of the line, so an account that stops being an admin is a line that no
+longer matches.
+
+What is a choice and not a fact is read from the Mac's own `~/.claude/automode-environment.local.json`,
+which the sync never carries, and is never decided in code: `also_repositories` (checkouts to give
+a line that are not on the project list), `leave_out` (listed projects to give none),
+`own_approval_bypass` (`"say"` or `"leave out"`: whether a line says that the account sessions run
+as may merge a pull request without a ruleset's approval; the command stops and asks for it where
+such a bypass exists, and a bypass that lets the account push to the branch is said whatever it
+is), `account` (the GitHub account the lines are written for: a read made while `gh` is signed in
+as another is a read that could not be made, so it is never kept, and a reading kept as another
+account before the key was recorded is one the check says it will not judge lines by), `about` and `also`
+(words for one checkout's line), `lines` (a whole line worded by hand, by label) and `drop`
+(entries to remove). A key it does not know is refused. No repository name is written in the
+command or its suites, since this repository is public.
+
+GitHub is read in one GraphQL call for every ten repositories, through `lib/gh_allowance.py`. When
+the call fails, or any one repository is not answered, or an answer lacks a part that says which
+rules exist (its rulesets, a ruleset's rules or the branches it covers, a branch pattern that
+cannot be read, an error GitHub tied to no repository), the command exits 3 saying it could not
+read, and builds no line. Exit 2 is a refusal (a file that does not parse, a choice not recorded, an
+id that is not the shown list's). The daily read keeps what GitHub said when at least one
+repository was answered, as one account; one answered for no repository, or as two accounts, is a
+read that failed: it exits 3, the last good reading stays, and it counts toward the 3 days below.
+
+`hooks/check-trusted-paths.sh` asks three questions of the same lines on every prompt, with the
+command's own code, and prints nothing on a healthy day: does every `autoMode` list hold
+`"$defaults"`, does every project on this Mac's list (less `leave_out`, plus `also_repositories`)
+have a Trusted repo line, and does each line still say what GitHub said at the last read. The
+third also names a public repository's line that lost the sentence saying it is public, and the
+second a Trusted repo line for a checkout this Mac keeps no line for, which nothing checks. A no is
+one line and exit 1. `hooks/project-list-nudge.sh` starts that read (`--read`) detached, once a day,
+and again an hour after a try that failed; it keeps GitHub's answers in `reading.local.json` and
+the last try in `attempt.local.json`, in the same state folder. A read that failed says nothing
+about any line: once a read has been due for 3 days with none that worked, the check says it could
+not read GitHub, with the reason the last try gave, or says that none was tried, and exits 4. The
+days are counted from `asked-since`, written when a read falls due or fails and dropped by a read
+that works, never from the age of the last reading, so a Mac nobody used for a week is not told
+its reads failed. One repository that reads go on not answering for is named the same way once it
+has gone 3 days unread, with what GitHub said of it. A settings file named by `TRUSTED_PATHS_SETTINGS_FILE`
+is asked the first question only, and no read is started for it. Suites:
+`test-automode-environment.sh`, `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`, all
+three on the invented Mac in `hooks/automode-environment-fixtures/fixture.sh`.
 
 Each Mac's own project list, `~/.claude/projects.local.txt`, says which Mac it lists on a line
 `Mac: <short hostname>` (#4852). The work name guard reads its entries as work names only where
@@ -12447,9 +13710,18 @@ nothing more, prints nothing and refuses nothing: a notice read that fails there
 report above and the merge goes on. Only that one read failing for good can stop a merge there.
 
 A skill's Python tests (`test_*.py` or `*_test.py`, unittest classes or plain `test_*` functions)
-need no wrapper: `payload/hooks/test-skill-python-tests.sh` runs every one under `payload/skills`
-through `hooks/lib/skill-python-tests.py`, found from disk. To run one skill's alone:
-`python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`. Beside it,
+need no wrapper of their own. They run in pieces, the suites
+`payload/hooks/test-skill-python-tests-<piece>.sh`, through `hooks/lib/skill-python-tests.py` and
+`hooks/lib/skill-python-tests-harness.sh`, and
+`hooks/lib/skill-python-tests-pieces.tsv` deals each test file to one piece by its measured cost
+(#5435). Run as one suite they cost more than half the wall limit at a load near 100, which the cost
+ceiling refuses. `payload/hooks/test-skill-python-tests.sh` proves the runner can fail and fails when
+a test file on disk is in no piece or in two, when a piece has no suite, when a piece's suite is
+not sent for a skill whose folder one of its test files names, and when one piece's
+recorded seconds add up past a third of the cost ceiling, naming the file to move and the piece to
+take it. So a new test file is refused until its line is added, with the seconds it took. To run
+one skill's alone: `python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`, or one
+file by its path. Beside it,
 `test-skill-integrity.sh` fails on a relative link in a skill's markdown that reaches no file and on
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
 can report success when it failed (claude-config#676, #677). That includes a long running process
@@ -13231,6 +14503,53 @@ each part's timings into the cache the next deal reads. A part refuses outright 
 not cover exactly the suites the tree holds, so a new suite can never be run by no job.
 `gh workflow run tests.yml --ref <branch>` runs a branch with no pull request open.
 
+A draft pull request runs nothing (claude-config#5018). Every job of `tests.yml` is skipped on a
+draft, and marking it ready starts the run that tests it (`ready_for_review` is among the
+workflow's pull request types). All three jobs are skipped and never only the parts, because the
+merge gates read a workflow that skipped some of its jobs as one that ran ("A workflow that
+skipped every job tested nothing", above).
+
+What main's rule requires is a commit status named `tested`, and not the `suite` check. GitHub
+reports a skipped job as passing under the job's own name, a required check included, so a draft's
+skipped `suite` would satisfy a rule that required it for as long as it stays the newest `suite` on
+the head, which once the draft is marked ready is until the new run's fan in job exists. The
+`suite` job posts the status as its last step, with the workflow's own token (`statuses: write`,
+granted to that job alone and the one write the file holds), on the head: for a pull request the
+branch's newest commit, not the merge commit GitHub tests. It says:
+
+- success only when the job's own steps, the deal and every part passed. A run that stood on an
+  earlier green run of its tree posts it too, and names that run.
+- failure when any of those failed, because GitHub reads the newest status of a name, and an
+  earlier pass on the same head would otherwise stand. A result of `cancelled` is a failure too.
+  GitHub gives that word both to a job it stopped at its own time limit and to a job of a canceled
+  run, and the fan in's steps run after both, so the step cannot tell them apart and takes the side
+  that holds a merge. A canceled run's failure lands on the head that run was for, which a newer
+  push has usually replaced.
+- nothing on a run whose deal was skipped, which measured nothing.
+
+A post GitHub refuses turns `suite` red, so a green `suite` always has its passing status, and
+what reads `suite` by name needs no second reading. A head whose jobs were skipped has no status,
+and GitHub holds its merge where the rule is applied. `tools/main-requires-ci.sh` requires the
+status by that name from GitHub Actions and, before it writes, that GitHub Actions has posted one
+on main's newest commit, since a required status nothing posts holds every pull request.
+`tests/test-main-requires-ci.sh` fails when the name the tool requires is not the one the fan in
+posts, is not posted by the fan in's last step, or is the name of a job. The merge gates on the Mac
+read the status as one more check of the head (`mt_check_verdicts`): a failure refuses the merge,
+and they never look for it by name.
+
+What the status does not cover. A pull request from a fork gets a read only token whatever the
+workflow asks for, so its `suite` is red at the last step and its head never carries the status. An
+account that can push a branch here can change the workflow on that branch to post the status
+without running a suite, as it could add a passing job named `suite` before. The status speaks for
+the head as it was tested against main at the time, and GitHub's rule does not ask for the branch
+to be up to date; the merge helper does. A run canceled on a head that already passed replaces the
+pass with a failure, so that head waits for a run to finish, which is the wrong side only where the
+run that replaced it for the same head finished first by standing on an earlier green run. A run
+canceled while its fan in is running posts nothing. A pull request whose newest run is older than
+the status has none until it runs again, and running the old run again does not post one, since a
+run again uses the workflow file it first ran with. And a repository administrator may go past the
+rule.
+
 How many parts is worked out on each run (claude-config#4355): as many as keep the largest part
 within `HOOK_TESTS_DEAL_PART_SECONDS` of measured suite time, never more than
 `HOOK_TESTS_DEAL_MAX_PARTS`, both set on the deal step with the measurements behind them. The deal's
@@ -13312,11 +14631,16 @@ A newer push to a pull request's branch cancels the older run, and main is never
 Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
 done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
 never overwritten, and every reader of either takes a run only when it ended green. The fan in
-still starts on a canceled run, and its first step fails there before anything is written.
+still starts on a canceled run, and its first step fails there. The one write outside the run is
+the `tested` commit status (claude-config#5018), a single request sent by the fan in's last step:
+a cancel lands before it or after it and never part way, a canceled run posts a failure on the
+head it was for, and a head left with no status is held by main's rule.
 `tests/test-ci-workflow.sh` refuses any workflow file that cancels and gains a write permission, a
 secret, a push, or a write through gh or an API (a `gh api` call handed a field or a body sends a
-POST with no `-X`), so the decision is made again when that changes. It reads the workflow files
-only, never a script a step runs.
+POST with no `-X`), so the decision is made again when that changes. It lets through that one
+status write only as a pair, one job granted `statuses: write` and one call that posts to the
+head's statuses, and refuses one without the other, a second of either, and any other write
+beside them. It reads the workflow files only, never a script a step runs.
 
 Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
 them rather than edited to fit one run. Read only, for one run:
@@ -15936,6 +17260,12 @@ fills in. The scan fails a mod line holding a pull request's merge address in a 
 (`pulls\/...\/merge`) or the merging mutation's name. `tests/api-merge-fixtures.ts` holds the
 reader to the calls it lists, as mod-kit's gh reader gives them, and a mod's tests answer a
 `gh api` call from a copy of that table.
+Whether a line, as written, is the installed merge helper typed plainly is answered only by
+`plainHelperLine` in `hooks/helperline.ts`, kept by a mod that trusts the helper's own gates at
+`hooks/mod-kit/helperline.ts` (#4920: scope modes held the helper's installed path and the shape
+of such a line itself, a second way of finding the helper by its file's name). It reads the text
+alone: the copy in the home folder's `.claude`, at most one `cd <folder> &&` before it, the pull
+request's number and the helper's flags but `--log`, and at most `2>&1` after them.
 Text Dan approves in a picker is judged by one check, `askFault` in `hooks/shown.ts`, kept by each
 mod that reads a picker's answer at `hooks/mod-kit/shown.ts` (#3321, built for the lesson picker in
 #3295 and moved here unchanged). Claude Code's dialog cuts a question at 2,000 characters and draws
@@ -17914,17 +19244,96 @@ The line also says that the parts after it were not read and that nothing read t
 later pass runs that night, so it stays under Needs a look. What may merge and
 deploy overnight is per repository (#843): this Mac's own `mods/sleep-repos.local.json` (#1568)
 lists `mergeOnly` (never deploy; a merge runs only where `mergeDeploys` is false, and true or unsaid
-leaves the green PR open) and `mayDeploy`, and `waitOwners` names owners every repository of which
-waits (no merge, no deploy), listed or not, in any case and ahead of both lists. A `mergeOnly`
+leaves the green PR open, but for an entry that says `deployingMerge`, below) and `mayDeploy`, and
+`waitOwners` names owners every repository of which waits (no merge, no deploy), listed or not, in
+any case and ahead of both lists. A `mergeOnly`
 entry may also say `"adminMerge": "green-pinned"` (#2125; no entry says it unless Dan writes it),
 and only there is a `gh pr merge --admin` allowed overnight, judged in `hooks/adminmerge.ts`: a
 squash pinned by `--match-head-commit` to the full sha of an open, non draft PR's head, on the
 checkout's own repository, once GitHub shows every check the base branch requires (its rulesets and
 its branch protection) as success on that commit, with no other check run failed or unfinished and
 no status pending or failed. Anything GitHub does not answer, a base branch requiring no checks at
-all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys)
-refuse; any other `adminMerge` value makes the whole file unreadable. Dan's list, confirmed on
-2026-10-07, is in that file and summarised under "Sleep mode" below, without naming the
+all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys
+and its entry does not say `deployingMerge`) refuse; any other `adminMerge` value makes the whole
+file unreadable. A `mergeOnly` entry that says
+`"mergeDeploys": true` may also say `"deployingMerge": "green-pinned"` (#4920; no entry says it
+unless Dan writes it). There a merge that deploys runs overnight, and only in two forms, each held
+to a pinned head commit and its checks by something else: the merge helper installed in `~/.claude`
+(`hooks/lib/merge-when-ready.sh`, never a checkout's copy), and a typed `gh pr merge --admin`, which
+is judged as above with no `adminMerge` needed beside it. The helper counts only where the whole
+line, as written, has one shape: at most one `cd` to a folder written out, joined by `&&`, then
+the installed helper run by itself or handed to `bash` (with at most rtk in front), then the pull
+request's number and the helper's flags but `--log`, which names a file it writes, then at most
+`2>&1`. A pipe is outside the shape, since the session is told the exit of the pipe's last
+program in place of the helper's. Its own gates are what hold the merge, and a
+variable set anywhere in the line, a file written, or another program in front can swap them, so a
+line holding anything else is no helper form, harmless or not. Every other way of merging there is
+refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
+`hooks/mergedeploy.ts`, the helper's shape read by `plainHelperLine` in the mod's copy of mod-kit's
+`hooks/helperline.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
+as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
+true`, makes the whole file unreadable. So does an entry that says `deployingMerge` without
+`"deployChecks": ["<check name>", ...]`, the names of the checks that are that repository's deploy
+(at least one, none blank), and one that says `deployChecks` without `deployingMerge`: a merge there
+runs overnight only where how its deploy ended can be read, and every check on the commit is never
+read in place of a list. To find the names, look at the check runs on a recent commit of the
+repository's default branch (`gh api repos/<owner>/<name>/commits/<branch>/check-runs`), and list
+only checks that always run on a push to that branch: one that runs on some pushes only never
+reports on the others, which holds the next merge. One a push skips takes no part in that merge,
+unless a check of the same workflow run failed, which is read as a failed deploy. The names
+are not checked at `/sleep`; a name the repository does not use shows at the second merge of the
+night, whose refusal names the check that has not reported. Each merge sleep mode lets through under
+`deployingMerge` is first written to the night's record, one folder for the whole Mac named by the
+sleep record's generation (`state/sleep/deploys/<generation>/`, one file a pull request, made by an
+operation of its own that never replaces a file), so a merge there has to name its pull request by
+number, and a call that makes more than one merge in such a repository is refused, saying to send
+one merge a call. Before the next merge in that repository, how each earlier one's deploy ended is
+read from GitHub (`deployOutcome` and `judgeDeployStop` in `hooks/deploynight.ts`), one question a
+listed check, over every run of that name on the merge commit: failed when any run of a listed
+check finished as `failure`, `timed_out`, `action_required` or `startup_failure`, whatever a newer
+run of it shows, and also when one was `skipped` in a workflow run where another check finished as
+`failure` or `timed_out`, since GitHub skips a job when a job it needs failed, so a pipeline that
+broke before its deploy job shows only the skip (the refusal and the morning say the check was
+skipped and which check failed beside it, never that it failed). A check skipped in a run whose
+checks all finished, none of them failed, timed out or `cancelled`, took no part in the merge: it
+neither fails, confirms nor holds the deploy. A skip whose run cannot be read (GitHub does not
+answer, or lists only part of the run), or whose run holds a check that has not finished and can
+yet fail, is unconfirmed and may be sent again, however long ago the merge was. A skip in a run
+where a check was `cancelled` and none failed is unconfirmed as a canceled deploy check is, since
+GitHub also skips a job when the job it needs was canceled and nothing then shows the deploy ran.
+Otherwise unconfirmed when any run of a check is still running, whichever run of that name is
+newer, when the newest finished run of it was `cancelled`, or none has reported (nothing then shows
+the deploy is live), and when GitHub could not be asked; live when at least one listed check
+finished as `success` or `neutral` and every other did too or was skipped cleanly. Where every
+listed check was skipped cleanly the merge deployed nothing, which stops nothing and puts no row
+to Dan in the morning.
+Both are final and kept in the record, so GitHub is not asked about that merge again.
+Another pull request let through in the last five minutes that GitHub does not show merged yet is a
+merge on its way, and holds the next one the same way as an unconfirmed deploy; the five minutes
+count from the last time that merge was let through, which each later ask of it writes beside its
+entry. An unconfirmed deploy refuses the merge in words that name the check and say the same
+command may be sent again. Where waiting will not change it (no run of the name, a canceled run, a
+list GitHub cut short), the refusal turns final three hours after the merge (`STALLED_MS`: a
+deploy job can wait hours for a runner and still go live, and calling the night over too early
+costs every later merge there, where waiting longer costs only another send) and says to leave the
+pull request open for the morning. A failed one refuses every later merge there for the rest of
+the night, kept in the record so a later green reading does not lift it. Past a failed or an
+unconfirmed deploy goes only a pull request for which both hold: its description carries, alone on
+a line and outside any HTML comment or code fence, `Reverts owner/name#N` (as GitHub's Revert
+button writes it) or `Fixes the overnight deploy of #N`, and GitHub shows it was opened after that
+merge landed (its `created_at` later than the merge's `merged_at`, both read from GitHub and never
+from the description). One opened at or before that merge is refused like any other merge, in
+words that give both times; where GitHub gives no opening time or cannot be asked when the merge
+landed, it is refused as one to send again. The record keeps which deploy a merge that got past
+one was let past and how,
+and its own deploy is then read like any other. The tool hook asks this last, once nothing else
+refuses the call, for the helper however it names its repository and for a typed admin merge, and
+the merge helper asks it again before each merge it sends. A repository's record that cannot be
+read or written refuses the merges of that repository only, a named revert or fix among them, and
+says why, while another repository is judged from its own files; `docs/mods-design.md` has the
+whole rule. Dan's list,
+confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
+below, without naming the
 repositories (#2112). One label may be set on a PR overnight (#3439, judged in
 `hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
 on PR labels refused `gh pr create ... --label changelog/technical` in a project where
@@ -20319,7 +21728,8 @@ public and several of them are work repositories (#2112).
 
 The file has three lists: `waitOwners` (owners every repository of which waits, which outranks the
 other two), `mergeOnly` (merging allowed, deploying never; each entry says with `mergeDeploys`
-whether a merge there deploys by itself, and only `false` lets the merge run) and `mayDeploy`. A
+whether a merge there deploys by itself, and only `false` lets the merge run, unless the entry also
+says `deployingMerge`, below) and `mayDeploy`. A
 repository on both lists, or one GitHub cannot confirm at bedtime, waits.
 
 A `mergeOnly` entry can opt in to admin merges of green pull requests overnight by adding
@@ -20330,6 +21740,59 @@ request, and only when GitHub shows every check the base branch requires passing
 nothing else failing or still running. If GitHub cannot be read, the branch requires no checks, or
 anything else is unclear, the merge is refused and waits for the morning. Any other `adminMerge`
 value makes the whole file unreadable, so the night waits everywhere rather than guessing.
+
+A `mergeOnly` entry whose merge deploys can opt in to merging overnight anyway by adding
+`"deployingMerge": "green-pinned"` and the names of the checks that are its deploy, as in
+`{ "repo": "owner/name", "mergeDeploys": true, "deployingMerge": "green-pinned", "deployChecks":
+["Deploy app"] }`. No repository is opted in until you add that yourself, and like
+every change to this file it counts from the next night, since the lists are settled at bedtime. A
+merge there then goes ahead overnight only through the merge helper installed in `~/.claude`, or as
+an admin merge held to the same rules as above: a squash pinned to the exact commit at the head of
+an open pull request, with every check the base branch requires passing on that commit and nothing
+else failing or still running. A merge sent any other way is refused and told those two forms, and
+a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
+~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
+with nothing in front of it but `cd <folder> &&` and `rtk`, and nothing after the flags but
+`2>&1`. The
+folder is written in letters, digits and `. _ - /`, with `~/` allowed at its start, or wholly in
+quotes, where spaces are allowed and `~` is not. A pipe such as `| tail` is refused, because it
+hides how the helper ended. The setting is only for an entry that says `"mergeDeploys": true`;
+anywhere else, or with any other value, it makes the whole file unreadable.
+
+**One failed deploy stops the night's merges there** (#4920). In a repository opted in with
+`deployingMerge`, sleep mode writes down each merge it lets through and, before the next one,
+reads from GitHub how the earlier deploy ended. The deploy is the checks that repository's entry
+names under `deployChecks`, and no other check on the merge commit counts either way. While one of
+them is still running, was canceled or has not reported, or GitHub cannot say, the next merge is
+refused, told which check it is waiting on, and told to try the same command again later. If a
+check that will not finish by waiting (never started, or canceled) is still that way three hours
+after the merge, the session is told to leave its pull request for the morning. A merge sent within
+five minutes of another that GitHub does not show merged yet waits the same way, and a call that
+makes two merges there at once is refused outright: one merge a call. Once a deploy has failed,
+nothing more merges in that repository for the rest of the night, even if GitHub shows green later.
+A deploy check GitHub shows as skipped counts as a failed deploy only when another check failed in
+the same workflow run, because GitHub skips a deploy job when the build or test job before it
+failed; the refusal and the morning report say it was skipped and which check failed. Skipped in a
+run that finished with nothing failed or canceled, it took no part in that merge and stops
+nothing. While that run is still going the deploy is unconfirmed, and so is one whose run was
+canceled before its deploy job. There are two
+exceptions to the stop: a pull request that reverts the one whose deploy went wrong (GitHub's
+Revert button writes `Reverts owner/name#N` in its description), and one that carries the line
+`Fixes the overnight deploy of #N`. The line has to show in the description, on a line of its own,
+not inside a comment or a code block, and GitHub has to show the pull request was opened after the
+merge it names landed: the line added to one that was already open gets it nothing past that
+deploy. A revert or fix still has to pass its checks at a pinned head like any
+other merge, and the night's record says it was let past the failure and how. So a bad deploy can
+still be fixed overnight by a session, and nothing else piles on top of it. Sleep mode does not
+revert anything by itself. If the record of the night's deploys cannot be read or written for a
+repository, merges stop in that repository only, a revert or fix included, and the refusal says
+why; another repository carries on from its own record. The morning report starts with
+**Overnight deploys**:
+each merge that deployed, whether its deploy is live, failed or unconfirmed (read from GitHub at
+wake), what is still held after a failure and what was let past it. A failed or unconfirmed
+deploy, one whose check was skipped beside a check that failed, and
+a record of deploys that could not be read, are also the first things the morning asks Dan about.
+A night whose deploys all went live asks him nothing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's
@@ -21232,6 +22695,27 @@ absent means nobody is waiting, which is the normal state. It names the waiting 
 is created by a hard link, so two waiters cannot both hold it. The pull removes it on taking the
 lock or at its deadline; one left by a process that has gone, or older than any wait could last, is
 removed by the next run rather than honoured
+
+</td></tr>
+<tr><td>
+
+`.sync-lock.break`
+
+</td><td>
+
+a run taking over a lock left by a run that is not running, for the moment it takes to read the
+lock again and remove it (#5499)
+
+</td><td>
+
+every run that judges the lock left behind, before it removes it
+
+</td><td>
+
+absent is the normal state. Present, another run is taking the lock over and this one waits its
+turn, so two runs never remove one lock between them. An empty folder, so git never lists it. One
+older than `SYNC_LOCK_ID_MAX_AGE` was left by a run that ended inside a takeover, and the next run
+removes it and says so
 
 </td></tr>
 <tr><td>

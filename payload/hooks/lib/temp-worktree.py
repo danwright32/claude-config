@@ -250,23 +250,28 @@ def bash(s, cwd):
     # A reader without braces_written, which a sync can leave beside this file for a while,
     # gives no such record either.
     written = getattr(sw, "braces_written", None)
-    if "worktree" not in s and (not callable(written) or written(s) is None):
+    # A word cut by quoting holds the word in pieces (`git w\orktree add`), so each test of the
+    # line's own text is asked of the line as typed and as the reader writes it plain. A reader
+    # without quoting_off gives no such writing either.
+    plain = getattr(sw, "quoting_off", None)
+    shown = plain(s, cwd) if callable(plain) else s
+    if "worktree" not in s and "worktree" not in shown and (not callable(written) or written(s) is None):
         return None
-    said = _read(s, cwd)
+    said = _read_both(s, cwd, shown)
     if said:
         return said
     door, why = unsure_door()
 
     def again():
         try:
-            return _read(s, cwd)
+            return _read_both(s, cwd, shown)
         except Unread as e:
             # What the second reading cannot read is refused as the first's would be.
             return e
 
     got, fault = door.second(sw, again) if door else (None, why)
     if fault is not None:
-        if PLACES.search(s):
+        if PLACES.search(shown) or PLACES.search(s):
             raise Unread("where it goes could not be read: " + (door.told(fault) if door and door.named(fault) else str(fault)))
         return None
     if isinstance(got, Unread):
@@ -297,13 +302,33 @@ def data_calls(s):
     return found
 
 
-def _read(s, cwd):
-    """bash()'s answer by one reading of the line, whichever the reader is giving."""
+def _read_both(s, cwd, shown):
+    """_read's answer with each word cut by quoting written plain, and where that refuses nothing,
+    its answer with every word left as typed but one that is a dollar quote whole.
+
+    Written plain, `add"x"` is the word addx, so a test for add that holds on the line as typed
+    (PLACES, on a line only a crude cut can read or one whose command is a variable) holds no
+    longer. Answering by either writing refuses what the line as typed was refused for. A
+    program in a dollar quote (`$'git'`) is written plain in both, so it is read as the program
+    it runs and never as a variable. A line with no backslash and no quote is one writing, and
+    a reader without as_typed gives one."""
+    said = _read(s, cwd, shown)
+    typed = getattr(sw, "as_typed", None)
+    if said or not callable(typed) or not any(c in s for c in "\\'\""):
+        return said
+    with typed():
+        return _read(s, cwd, s)
+
+
+def _read(s, cwd, shown):
+    """bash()'s answer by one reading of the line, whichever the reader is giving. shown is the
+    line a test of the line's own text is asked: with each word cut by quoting written plain, or
+    as typed where the reader is leaving every word so."""
     try:
         records, crude = sw._records(s, cwd, 0)
     except Exception as e:
         raise Unread("the shell reader could not read it (%s)" % e)
-    if crude and PLACES.search(s):
+    if crude and PLACES.search(shown):
         raise Unread("only a crude cut can read it (a quote that never closes, or the like)")
     data = data_calls(s)
     for d, text, wrap, rest, _assigns, _field, depth in records:

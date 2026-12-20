@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, noCheckoutSaid, openTonight, policyOf, postRefusal, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
+import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, noCheckoutSaid, openTonight, pinnedFormOf, policyOf, postRefusal, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { Cmd } from '../hooks/nobuild.ts'
 import { API_MERGE_CASES } from './api-merge-cases.ts'
@@ -55,6 +55,233 @@ describe('the lists file of this Mac, read', () => {
     expect(policyOf(night, 'o/q')).toEqual({ kind: 'merge-only', repo: 'o/q', mergeDeploys: false })
     const bad = readRepoLists('{"v":1,"mergeOnly":[{"repo":"o/r","mergeDeploys":false,"adminMerge":true}],"mayDeploy":[]}')
     expect('why' in bad && bad.why).toBe('mods/sleep-repos.local.json gives o/r an adminMerge this reader does not know (only "green-pinned")')
+  })
+  test('deployingMerge on a mergeOnly entry is read only as "green-pinned" and only where a merge deploys, is off when unsaid, and reaches the night and its policy (#4920)', () => {
+    const r = readRepoLists('{"v":1,"mergeOnly":[{"repo":"o/r","mergeDeploys":true,"deployingMerge":"green-pinned","deployChecks":["Deploy app"]},{"repo":"o/q","mergeDeploys":true}],"mayDeploy":[]}')
+    expect('lists' in r && r.lists.mergeOnly).toEqual([
+      { repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] },
+      { repo: 'o/q', mergeDeploys: true },
+    ])
+    const night = nightRepos(r, [])
+    expect(policyOf(night, 'O/R')).toEqual({ kind: 'merge-only', repo: 'O/R', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] })
+    expect(policyOf(night, 'o/q')).toEqual({ kind: 'merge-only', repo: 'o/q', mergeDeploys: true })
+    const why = (entry: string) => {
+      const b = readRepoLists(`{"v":1,"mergeOnly":[${entry}],"mayDeploy":[]}`)
+      return 'why' in b ? b.why : 'read'
+    }
+    expect(why('{"repo":"o/r","mergeDeploys":true,"deployingMerge":true}')).toBe('mods/sleep-repos.local.json gives o/r a deployingMerge this reader does not know (only "green-pinned")')
+    const misplaced = 'mods/sleep-repos.local.json gives o/r a deployingMerge, which is only for an entry that says a merge there deploys ("mergeDeploys": true)'
+    expect(why('{"repo":"o/r","mergeDeploys":false,"deployingMerge":"green-pinned"}')).toBe(misplaced)
+    expect(why('{"repo":"o/r","deployingMerge":"green-pinned"}')).toBe(misplaced)
+    // A record read back from disk opts in only by the exact value, and only where a merge deploys.
+    const stored = (entry: Record<string, unknown>) => policyOf({ mayDeploy: [], mergeOnly: [entry], closed: [] }, 'o/r')
+    expect(stored({ repo: 'o/r', mergeDeploys: true, deployingMerge: 'always' })).toEqual({ kind: 'merge-only', repo: 'o/r', mergeDeploys: true })
+    expect(stored({ repo: 'o/r', mergeDeploys: false, deployingMerge: 'green-pinned' })).toEqual({ kind: 'merge-only', repo: 'o/r', mergeDeploys: false })
+  })
+})
+
+describe('a merge that deploys, in a repository whose entry lets one run overnight (#4920)', () => {
+  const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/live', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] }, { repo: 'o/held', mergeDeploys: true }], mayDeploy: [] })), [])
+  const judged = (command: string, own = 'o/live', home?: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })), home, command)
+  const SHA = 'a'.repeat(40)
+  const INSTALLED = '~/.claude/hooks/lib/merge-when-ready.sh'
+  const SOMEONE = `${'/Users'}/someone`
+  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags but --log; nothing in front of bash but cd <folder> &&, the folder written in letters, digits and . _ - / with ~/ allowed at its start, or wholly in quotes where spaces are allowed and ~ is not; nothing after the flags but 2>&1, and no pipe, which hides how the helper ended), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
+  test('the installed merge helper and a typed admin merge are the two forms let through, each to the judge that holds it to its checks', () => {
+    for (const run of [
+      `bash ${INSTALLED} 12 --repo o/live --squash`,
+      `rtk bash ${INSTALLED} 12 --repo o/live`,
+      `bash "$HOME/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `bash "\${HOME}/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `${INSTALLED} 12 --repo o/live`,
+      // A change of folder before it sets nothing the helper reads.
+      `cd ${SOMEONE}/checkout && bash ${INSTALLED} 12 --repo o/live`,
+      `cd ~/Apps/project && rtk bash ${INSTALLED} 12 --repo o/live`,
+      `cd "${SOMEONE}/My Project" && bash ${INSTALLED} 12 --repo o/live`,
+      `cd '${SOMEONE}/My Project' && bash ${INSTALLED} 12 --repo o/live`,
+      `/bin/bash ${INSTALLED} 12 --repo=o/live --first --squash --delete-branch`,
+      `bash ${INSTALLED} -R o/live -s -d 12`,
+      `bash ${INSTALLED} 12 --repo o/live --merge`,
+      `bash ${INSTALLED} 12 --repo o/live -m`,
+      `bash ${INSTALLED} 12 --repo o/live --rebase`,
+      `bash ${INSTALLED} 12 --repo o/live -r`,
+      // Joining the two streams keeps the helper's own exit, and a tab parts words as a space does.
+      `bash ${INSTALLED} 12 --repo o/live 2>&1`,
+      `bash\t${INSTALLED}\t12 --repo o/live`,
+      `bash ${INSTALLED} 12 --repo o/live\n`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: undefined })
+    // The home folder's own path counts once the caller has read which folder that is.
+    expect(judged(`bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', SOMEONE)).toBeUndefined()
+    expect(judged(`bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', `${SOMEONE}/`)).toBeUndefined()
+    expect(judged(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()
+    expect(judged(`gh pr merge 12 -R o/live --admin --squash --match-head-commit ${SHA}`, 'o/other')).toBeUndefined()
+  })
+  test('every other merge there is refused, and told the two forms that are not', () => {
+    for (const run of [
+      'gh pr merge 12 --squash',
+      'gh pr merge 12 --squash --auto',
+      `gh pr merge 12 --squash --match-head-commit ${SHA}`,
+      'gh api -X PUT repos/o/live/pulls/12/merge',
+      'bash payload/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      'bash /opt/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      // A checkout's copy does not pass by carrying the installed path as an argument.
+      `bash payload/hooks/lib/merge-when-ready.sh 12 --repo o/live --body ${INSTALLED}`,
+      `bash -c 'payload/hooks/lib/merge-when-ready.sh 12 --repo o/live'`,
+      // A project's own .claude folder is a checkout, and a home folder nobody read is not known.
+      'bash ./.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      `bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+    expect(judged(`bash ${SOMEONE}/Apps/project/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', SOMEONE)?.why).toBe(HOW)
+    expect(judged('gh pr merge 12 --squash')?.deny).toBe(`Blocked overnight: this would merge a PR, and ${HOW}. Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.`)
+  })
+  test('the helper counts only run by itself or handed to bash, with no setting in the line and nothing but a change of folder before it', () => {
+    for (const run of [
+      // Text eval runs is a plain merge, whatever word follows it, and a sourced file runs in the session's own shell.
+      `eval 'gh pr merge 12 --squash --body' ${INSTALLED}`,
+      `eval gh pr merge 12 --squash --body ${INSTALLED}`,
+      `builtin eval 'gh pr merge 12 --squash --body' ${INSTALLED}`,
+      'eval "gh pr merge 12 --squash"',
+      `source ${INSTALLED} 12 --repo o/live`,
+      // A setting can swap the gates the helper asks, the programs it finds, or the folder `~` and $HOME name.
+      `HOOK_TESTS_RUNNING=1 MWR_RED_GATE=/usr/bin/true bash ${INSTALLED} 12 --repo o/live`,
+      `PATH=/tmp/fake:$PATH bash ${INSTALLED} 12 --repo o/live`,
+      `BASH_ENV=/tmp/other.sh bash ${INSTALLED} 12 --repo o/live`,
+      `env HOME=/tmp/x bash ${INSTALLED} 12 --repo o/live`,
+      `HOME=/tmp/x; bash ${INSTALLED} 12 --repo o/live`,
+      `export HOME=/tmp/x && bash "$HOME/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `(HOME=/tmp/x; bash ${INSTALLED} 12 --repo o/live)`,
+      // A word between the shell and the helper may be a file the shell reads first.
+      `bash --rcfile /tmp/other.sh ${INSTALLED} 12 --repo o/live`,
+      // Behind any word but rtk, and after any command but a change of folder, what the helper is run with is not shown.
+      `sudo bash ${INSTALLED} 12 --repo o/live`,
+      `bash -c '${INSTALLED} 12 --repo o/live'`,
+      `gh() { true; }; bash ${INSTALLED} 12 --repo o/live`,
+      `git fetch && bash ${INSTALLED} 12 --repo o/live`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+  })
+  test('the helper counts only in a line of plain words: a folder change, the helper and its flags, and the two streams joined', () => {
+    const RUN = `bash ${INSTALLED} 12 --repo o/live`
+    for (const run of [
+      // A variable can be set inside an expansion, with no NAME= anywhere: in the folder, a flag or a redirect.
+      `cd \${HOME::=/tmp/x} && ${RUN}`,
+      `cd \${PATH::=/tmp/fake:/usr/bin:/bin} && ${RUN}`,
+      `cd $(( HOME = 1 )) && ${RUN}`,
+      `cd $[ PATH = 1 ] && /bin/${RUN}`,
+      `cd \${(e)HOME::=/tmp/x} && ${RUN}`,
+      `cd /tmp(e:HOME=/tmp/x:) && ${RUN}`,
+      `${RUN} \${HOME::=/tmp/x}`,
+      `${RUN} 2>\${HOME::=/tmp/x}/log`,
+      `cd /tmp 2>\${PATH::=/tmp/fake} && ${RUN}`,
+      // Double quotes do not stop one, and a folder word the shell rewrites is not the folder written.
+      `cd "\${HOME::=/tmp/x}" && ${RUN}`,
+      `cd "/tmp/$(HOME=/tmp/x)" && ${RUN}`,
+      `cd '/tmp/a$b' && ${RUN}`,
+      `cd =bash && ${RUN}`,
+      `cd ~root/x && ${RUN}`,
+      `cd /tmp/a~b && ${RUN}`,
+      // After a `;` or `||` the helper runs where the folder change failed, in a folder the line does not name.
+      `cd ${SOMEONE}/checkout; ${RUN}`,
+      `cd ${SOMEONE}/checkout || ${RUN}`,
+      // The shell, rtk and cd are those words exactly, never a program a folder was chosen for, and the helper is written for bash.
+      `/tmp/fake/${RUN}`,
+      `./sh ${INSTALLED} 12 --repo o/live`,
+      `sh ${INSTALLED} 12 --repo o/live`,
+      `zsh ${INSTALLED} 12 --repo o/live`,
+      `/tmp/fake/rtk ${RUN}`,
+      `rtk proxy ${RUN}`,
+      `rtk rtk ${RUN}`,
+      `/tmp/evil/cd && ${RUN}`,
+      `./cd && ${RUN}`,
+      // A quoted or escaped ~ or $HOME names a folder of the folder the line is run in.
+      `cd /tmp/x && bash "~/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `cd /tmp/x && bash "~"/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      `cd /tmp/x && bash \\~/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      `cd /tmp/x && bash '$HOME/.claude/hooks/lib/merge-when-ready.sh' 12 --repo o/live`,
+      `cd /tmp/x && bash \\$HOME/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      // A redirect on the folder change can empty a gate the helper asks.
+      `cd /tmp > ~/.claude/hooks/block-red-merge.sh && ${RUN}`,
+      `cd /tmp >| ${INSTALLED} && ${RUN}`,
+      // So can the helper's own flag for a file to write, and a word that is no flag of its is not one to guess at.
+      `${RUN} --log=${INSTALLED}`,
+      `${RUN} --log /tmp/merge.log`,
+      `${RUN} --admin`,
+      `${RUN} HOME=/tmp/x`,
+      // Anything else in front of the helper, after its flags or around it is outside the form, harmless or not.
+      `timeout 900 ${RUN}`,
+      `time ${RUN}`,
+      `(cd /tmp/x && ${RUN})`,
+      `{ ${RUN}; }`,
+      `${RUN}; echo "exit=$?"`,
+      `${RUN} &`,
+      `${RUN} | tee /tmp/merge.log`,
+      `${RUN} > /tmp/merge.log 2>&1`,
+      // A pipe reports its last program's exit, so the session is told 0 however the helper ended.
+      `${RUN} 2>&1 | tail -20`,
+      `${RUN} 2>&1|tail -n 20`,
+      `${RUN} 2>&1 | tail -5 > /tmp/merge.log`,
+      `${RUN} | cat`,
+      `${RUN} 2>&1 2>&1`,
+      `${RUN} 2>&1 --squash`,
+      `bash ${INSTALLED} 12 --repo "o/live"`,
+      `${RUN} <<< x`,
+      `${RUN} --log="/tmp/my log"`,
+      `cd /tmp/x\n${RUN}`,
+      `cd /tmp/x && cd /tmp/y && ${RUN}`,
+      `cd - && ${RUN}`,
+      `cd && ${RUN}`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+  })
+  test('the line as written is matched to the letter, and a helper command that could not be read never counts', () => {
+    const RUN = `bash ${INSTALLED} 12 --repo o/live`
+    const read = cmds(RUN)[0]!
+    const form = (raw: string, home?: string) => pinnedFormOf(read, home, raw)
+    expect(form(RUN)).toBe('helper')
+    for (const raw of [
+      // Only a space or a tab parts two words.
+      `bash\u00a0${INSTALLED} 12 --repo o/live`,
+      `bash ${INSTALLED}\u00a012 --repo o/live`,
+      `bash ${INSTALLED}\r12 --repo o/live`,
+      `bash ${INSTALLED} 12 --repo o/live\n\n`,
+      `bash ${INSTALLED} 12 --repo o/live\r\n`,
+      // The installed path is that path, each dot a dot.
+      'bash ~/xclaude/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      'bash ~/.claude/hooks/lib/merge-when-readyxsh 12 --repo o/live',
+      // A repository's name is plain letters, with no room for an expansion that sets a variable.
+      `${RUN}\${HOME::=/tmp/x}`,
+      `bash ${INSTALLED} 12 --repo=o/live$(x)`,
+      `bash ${INSTALLED} 12 --repo=o/li\`x\`ve`,
+    ])
+      expect({ raw, form: form(raw) }).toEqual({ raw, form: undefined })
+    // A home folder counts by its own path only where that path is whole, from the root, and plain words.
+    expect(form(`bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12`, SOMEONE)).toBe('helper')
+    expect(form(`bash "${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh" 12`, SOMEONE)).toBe('helper')
+    expect(form(`bash "${SOMEONE} x/.claude/hooks/lib/merge-when-ready.sh" 12`, `${SOMEONE} x`)).toBeUndefined()
+    expect(form(`bash ${SOMEONE}+x/.claude/hooks/lib/merge-when-ready.sh 12`, `${SOMEONE}+x`)).toBeUndefined()
+    expect(form('bash ./.claude/hooks/lib/merge-when-ready.sh 12', '.')).toBeUndefined()
+    expect(form('bash home/.claude/hooks/lib/merge-when-ready.sh 12', 'home')).toBeUndefined()
+    expect(pinnedFormOf({ ...read, mergeHelper: { ...read.mergeHelper!, unreadable: true } }, undefined, RUN)).toBeUndefined()
+  })
+  test('a caller that does not hand over the line as written gets no helper form, and the admin form as before', () => {
+    const blind = (command: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own: 'o/live' })))
+    expect(blind(`bash ${INSTALLED} 12 --repo o/live`)?.why).toBe(HOW)
+    expect(blind(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()
+  })
+  test('a repository whose entry does not say so still holds every merge, in either form', () => {
+    const held = 'a merge in o/held deploys, so it is never merged overnight'
+    expect(judged(`bash ${INSTALLED} 12 --repo o/held`, 'o/held')?.why).toBe(held)
+    expect(judged(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`, 'o/held')?.why).toBe(held)
+    expect(refusalOf({ kind: 'merge', what: 'merge a PR' }, policyOf(night, 'o/held'))).toBe(held)
+  })
+  test('a deploy typed there is still refused: the setting lets a merge deploy, and nothing else', () => {
+    expect(judged('npx wrangler deploy')?.why).toBe('o/live may merge overnight but never deploy')
+    expect(judged('gh workflow run deploy.yml')?.why).toBe('o/live may merge overnight but never deploy')
+  })
+  test('asked with no form, as a caller that knows only the act asks, the merge is refused', () => {
+    expect(refusalOf({ kind: 'merge', what: 'merge a PR' }, policyOf(night, 'o/live'))).toBe(HOW)
   })
 })
 

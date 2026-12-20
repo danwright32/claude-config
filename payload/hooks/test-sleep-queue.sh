@@ -5,6 +5,14 @@
 # reads fixtures (and is asserted to have been called, L143), and a `gh` first on PATH fails the
 # suite if anything calls it at all (L2). The claim race is real: several claimers are started at
 # once against one issue and exactly one may own it.
+#
+# The line below keeps every push and fetch of this suite on this machine, which lets a run of this
+# file alone by path past the merge gates (claude-config#4989). So nothing here may name a program
+# for git to start, rewrite an address or name an ssh program: the gates then refuse the run. The
+# fetch that hangs hangs in git's own program on the far side, and the check that a fetch goes
+# through the ssh program sleep_worktree names lives in test-sleep-queue-ssh.sh, which the runner
+# runs (claude-config#5376).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -15,6 +23,18 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The one pipe here (the far HEAD of the fetch that hangs) is made by lib/fifo-gate.sh, whose keeper
+# ends any wait left at it by the hang ceiling lib/hang-wait.sh gives.
+. "$DIR/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's pipe would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+. "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 LIB="$DIR/lib/sleep-queue.sh"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
@@ -67,16 +87,17 @@ export SLEEP_QUEUE_SOURCE="$WORK/source.sh"
 NOW="$(date +%s)000"
 export SLEEP_NOW_MS="$NOW"
 
-# The repository the night works in: a clone of a local bare repository whose origin reads as a
-# GitHub one, so its slug is danwright32/demo and a fetch still never leaves this folder.
-git -c init.defaultBranch=main init -q --bare "$WORK/demo.git"
+# The repository the night works in: a clone of a local bare repository kept under a folder path
+# that reads as a GitHub address (github.com/danwright32/demo.git), so its slug is danwright32/demo
+# with no rewrite of the address, and a fetch never leaves this folder.
+DEMO="$WORK/github.com/danwright32/demo.git"
+git -c init.defaultBranch=main init -q --bare "$DEMO"
 git -c init.defaultBranch=main init -q "$WORK/seed"
 git -C "$WORK/seed" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
-git -C "$WORK/seed" push -q "$WORK/demo.git" HEAD:main
-git clone -q "$WORK/demo.git" "$WORK/repo"
-git -C "$WORK/repo" config remote.origin.url https://github.com/danwright32/demo.git
-git -C "$WORK/repo" config url."$WORK/demo.git".insteadOf https://github.com/danwright32/demo.git
+git -C "$WORK/seed" push -q "$DEMO" HEAD:main
+git clone -q "$DEMO" "$WORK/repo"
 ROOT="$WORK/repo"
+check_eq "the origin is a folder whose path reads as the GitHub repository" "danwright32/demo" "$(python3 "$DIR/lib/sleep-queue.py" slug "$(git -C "$ROOT" config remote.origin.url)")"
 
 # This boot by sleep.sh's sleep_boot_of, the one shell rule, held to the mod's BOOT_FIXTURES and to
 # the mod's own reading of the live sysctl by test-sleep-state.sh.
@@ -124,7 +145,7 @@ printf 'main\nfix-14-thing\nrelease-2026-10-07\nv5-hotfix\nbump-1.5.7\n' > "$FX/
 mkdir -p "$HOME/.claude/state/sleep/unanswered"
 printf 'danwright32/demo#15\n' > "$HOME/.claude/state/sleep/unanswered/g1"
 # An open session on issue 16: its own checkout of the same repository, on a branch naming it.
-git clone -q "$WORK/demo.git" "$WORK/other"
+git clone -q "$DEMO" "$WORK/other"
 git -C "$WORK/other" config remote.origin.url git@github.com:danwright32/demo.git
 git -C "$WORK/other" checkout -q -b work-16
 session other-1 "$((NOW - 1000))" null "$WORK/other"
@@ -547,7 +568,7 @@ git -C "$ROOT" config remote.origin.url https://github.com/danwright32/demo/
 check_has "an origin ending in a slash is the same repository" "$(printf 'claimed\t30\t')" "$(sleep_claim "$ROOT" 30 s2)"
 check_eq "and the python reader agrees" "danwright32/demo" "$(python3 "$DIR/lib/sleep-queue.py" slug https://github.com/danwright32/demo/)"
 check_eq "a slug that would climb out of the claims folder is no slug" 1 "$(python3 "$DIR/lib/sleep-queue.py" slug https://github.com/danwright32/.. >/dev/null; echo $?)"
-git -C "$ROOT" config remote.origin.url https://github.com/danwright32/demo.git
+git -C "$ROOT" config remote.origin.url "$DEMO"
 
 # Not asleep: no claim is made, and nothing is written.
 awake
@@ -583,10 +604,10 @@ check_eq "the primary checkout is left on its branch" "main" "$(git -C "$ROOT" b
 out="$(sleep_next "$ROOT" s2 "${GOAL[@]}")"
 check_has "a second worker gets the next issue" "$(printf 'claimed\t3\t')" "$out"
 # A fetch that fails just now gives the issue back for a later pass, never ends it for the night.
-mv "$WORK/demo.git" "$WORK/demo.git.aside"
+mv "$DEMO" "$DEMO.aside"
 session s9 "$((NOW - 1000))" null
 out="$(sleep_next "$ROOT" s9 "${GOAL[@]}")"; rc=$?
-mv "$WORK/demo.git.aside" "$WORK/demo.git"
+mv "$DEMO.aside" "$DEMO"
 check_eq "with no fetch possible, nothing is started" 1 "$rc"
 check_has "the issue is given back, saying so" "$(printf 'skip\t5\tclaimed but could not start (given back for a later pass): git fetch')" "$out"
 check_has "its claim ends unstarted" '"kind": "unstarted"' "$(cat "$HOME/.claude/state/sleep/claims/g1/danwright32__demo/5/2" 2>/dev/null)"
@@ -595,22 +616,40 @@ check_has "so a later pass claims it again, with no attempt spent" "$(printf 'ne
 out="$( sleep_claim(){ printf 'not-claimed\t%s\theld: session zz holds it\n' "$2"; return 1; }; sleep_next "$ROOT" s9 "${GOAL[@]}" )"
 check_has "a claim lost after the queue is a skip line with its reason" "$(printf 'skip\t5\tnot claimed: held: session zz holds it')" "$out"
 # A repository whose git folder lives elsewhere still gets its worktree beside its checkout.
-git clone -q --separate-git-dir "$WORK/sep.git" "$WORK/demo.git" "$WORK/seprepo"
+git clone -q --separate-git-dir "$WORK/sep.git" "$DEMO" "$WORK/seprepo"
 check_eq "a separate git folder puts the worktree beside the checkout" "$WORK/seprepo/.claude/worktrees/sleep-31" "$(sleep_worktree "$WORK/seprepo" 31 2>&1)"
-# A fetch that hangs is stopped at its deadline and gives the issue back (L110). The remote is an
-# ssh one whose ssh is a script that only waits, so nothing leaves this machine.
-git clone -q "$WORK/demo.git" "$WORK/hangrepo"
-git -C "$WORK/hangrepo" config remote.origin.url git@github.com:danwright32/demo.git
-hang_stub "$WORK/bin/hang-ssh" "$WORK/hang"
-# Its deadline counts from the ssh saying it started, as the hang checks above do (#950).
-out="$(GIT_SSH_COMMAND="$WORK/bin/hang-ssh" SLEEP_DEADLINE_FROM="$WORK/hang.pid" SLEEP_FETCH_TIMEOUT=2 sleep_worktree "$WORK/hangrepo" 33 2>&1)"; rc=$?
-t1=$(date +%s)
-check_eq "a hung fetch gives the issue back" 2 "$rc"
-check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
-check_eq "and returns well inside the hang" yes "$(inside_hang "$WORK/hang" "$t1")"
-ras="$(ran_and_stopped "$WORK/hang")"
-check_eq "the hung fetch's ssh really ran" ran "${ras% *}"
-check_eq "and is stopped with it, not left running" stopped "${ras#* }"
+# A fetch that hangs is stopped at its deadline and gives the issue back (L110). The remote is a
+# local repository whose HEAD is a FIFO, so git's own upload-pack on the far side blocks reading it
+# as a far side that stops answering does, and nothing leaves this machine. The writer is the
+# FIFO's other end: its open returns only once the far side opens HEAD, when it records that it
+# started (the deadline counts from then, #950), then it feeds a byte every 0.2s, at most 150, which
+# never ends the read (git 2.51.1 stopped reading a FIFO HEAD at 255 bytes and not at 254, measured
+# 2026-12-19), until a write finds no reader, which says the far side is gone. It ends by itself
+# within 40s whatever happens (its pace, count and limit are settings, not measurements).
+git clone -q --bare "$DEMO" "$WORK/hangsrc.git"
+git clone -q "$WORK/hangsrc.git" "$WORK/hangrepo"
+# The pipe is unheld: the writer's open has to wait for the far side's, which is how the writer
+# knows the far side started, and a held pipe would let it through at once.
+rm "$WORK/hangsrc.git/HEAD"
+if fifo_gate_make --unheld "$WORK/hangsrc.git/HEAD"; then
+  perl -MPOSIX -e '$SIG{PIPE} = "IGNORE"; alarm 40; my ($fifo, $p) = @ARGV;
+    sub put { open(my $o, ">", "$p.$_[0]") or POSIX::_exit(1); print $o "$_[1]\n"; close $o }
+    open(my $f, ">", $fifo) or POSIX::_exit(1);
+    put("started", time); put("pid", $$);
+    select((select($f), $| = 1)[0]);
+    for (1 .. 150) { print $f "x" or do { put("end", "gone"); POSIX::_exit(0) }; select(undef, undef, undef, 0.2) }
+    put("end", "still reading"); POSIX::_exit(0)' "$WORK/hangsrc.git/HEAD" "$WORK/hang" & writer=$!
+  out="$(SLEEP_DEADLINE_FROM="$WORK/hang.pid" SLEEP_FETCH_TIMEOUT=2 sleep_worktree "$WORK/hangrepo" 33 2>&1)"; rc=$?
+  t1=$(date +%s)
+  check_eq "a hung fetch gives the issue back" 2 "$rc"
+  check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
+  check_eq "and returns well inside the hang" yes "$(inside_hang "$WORK/hang" "$t1")"
+  check_eq "the far side of the hung fetch really ran" yes "$([ -s "$WORK/hang.started" ] && echo yes || echo "no, nothing opened the far HEAD")"
+  wait "$writer"
+  check_eq "and is stopped with it, not left running" gone "$(cat "$WORK/hang.end" 2>/dev/null)"
+else
+  fail=$((fail + 1)); echo "FAIL: no pipe could be made for the far HEAD, so a fetch that hangs was not tested"
+fi
 git init -q --bare "$WORK/bare.git"
 out="$(sleep_worktree "$WORK/bare.git" 32 2>&1)"; rc=$?
 check_eq "a bare repository is refused for good" 1 "$rc"

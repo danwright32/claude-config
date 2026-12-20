@@ -166,12 +166,12 @@ check_eq "#5000 and nothing is left in the pipe for a later reader" "1" "$rc"
 #     status, and one that never ends (here a plain read of a pipe nobody writes, with a child of
 #     its own) is stopped with everything it started, the step named.
 # =================================================================================================
-# Each reap's ceiling is given in front of it, for that one call, so every other wait here keeps the
-# hang ceiling.
+# A short ceiling is given in front of a reap, for that one call, only where the reap is meant to
+# reach it; a reap the passing case ends keeps the hang ceiling, so load cannot fail it (#5396).
 bash -c 'exit 3' &
 ends=$!
 FIFO_GATE_FAILED=""
-HANG_S=5 fifo_gate_reap "$ends" "a process that ends"; rc=$?
+fifo_gate_reap "$ends" "a process that ends"; rc=$?
 check_eq "#5000 reaping a process that ends gives its own status" "3" "$rc"
 fifo_gate_make "$WORKDIR/stuck"
 bash -c 'sleep 120 & echo "$!" > "$2"; read -r _ < "$1"' _ "$WORKDIR/stuck" "$WORKDIR/stuck.kid" 2>/dev/null &
@@ -184,7 +184,9 @@ took=$((SECONDS - t0))
 check_eq "#5000 reaping a process that never ends fails at the ceiling, naming the step" \
   "124|fifo gate: a process stuck at a pipe: process $stuck had not ended within 1s, so it was stopped with everything it started" \
   "$rc|$(cat "$WORKDIR/reap.err")"
-check_eq "#5000 and it ends within a few seconds of that ceiling" "yes" "$([ "$took" -le 4 ] && echo yes || echo "no, $took s")"
+# What it ends short of is the hang ceiling it would have waited without that one: a bound of a few
+# seconds is one a loaded Mac reaches with nothing broken (#5396).
+check_eq "#5000 and it ends at that ceiling, short of the hang ceiling" "yes" "$([ "$took" -lt "$HANG_S" ] && echo yes || echo "no, $took s")"
 check_eq "#5000 and the process and the child it started are gone" "gone gone" \
   "$(kill -0 "$stuck" 2>/dev/null && echo alive || echo gone) $(kill -0 "${kid:-0}" 2>/dev/null && echo alive || echo gone)"
 bash -c 'read -r _ < "$1"' _ "$WORKDIR/stuck" 2>/dev/null &
@@ -195,7 +197,7 @@ took=$((SECONDS - t0))
 FIFO_GATE_FAILED=""
 check_eq "#5000 once a gate has failed a reap gets one second, not the ceiling, and names the gate that failed" \
   "124|fifo gate: a process after a failed gate: process $stuck had not ended within 1s, the wait given once an earlier gate (the gate before) had failed|yes" \
-  "$rc|$(cat "$WORKDIR/reap.err")|$([ "$took" -le 4 ] && echo yes || echo "no, $took s")"
+  "$rc|$(cat "$WORKDIR/reap.err")|$([ "$took" -lt "$HANG_S" ] && echo yes || echo "no, $took s")"
 out="$(fifo_gate_reap "" "a reap with no process" 2>&1)"; rc=$?
 check_eq "#5000 a reap takes a process id" "1|fifo gate: a reap with no process: reap takes a process id, not ''" "$rc|$out"
 
@@ -209,42 +211,95 @@ check_eq "#5000 a reap takes a process id" "1|fifo gate: a reap with no process:
 # =================================================================================================
 FIFO_GATE_FAILED=""
 keeper_of(){ local all; all="$(pgrep -f "fifo-gate-keeper.py make .*$1" 2>/dev/null)"; printf '%s\n' "${all%%$'\n'*}"; }
+# waiter <r|w> <pipe> <said>, only ever started in the background: the background shell becomes a
+# process that waits to open the pipe, to read or to write, and writes how it ended to <said>. It
+# makes <said>.at just before the open. in_open <pid> <said> waits until that file is there and the
+# process sleeps, which nothing after the file but the open makes it do: a removal or a stop that
+# came before the open would leave the open nothing to wait at, and test nothing. It also returns
+# once <said> is written, an open that did not wait, so the case judges it rather than a ceiling.
+waiter(){
+  exec python3 -c 'import os, sys
+side, pipe, said = sys.argv[1:4]
+os.close(os.open(said + ".at", os.O_CREAT | os.O_WRONLY, 0o600))
+try:
+    fd = os.open(pipe, os.O_RDONLY if side == "r" else os.O_WRONLY)
+    if side == "r":
+        while os.read(fd, 4096):
+            pass
+    else:
+        try:
+            os.write(fd, b"x\n")
+        except OSError:
+            pass
+    os.close(fd)
+    ended = "the reader ended 0" if side == "r" else "the writer ended"
+except OSError as e:
+    ended = "the open failed: " + e.strerror
+with open(said, "w") as fh:
+    fh.write(ended + "\n")' "$@"
+}
+in_open(){
+  local pid="$1" said="$2" at="$2.at"
+  hang_wait '[ -e "$at" ] && { [ -e "$said" ] || case "$(ps -o stat= -p "$pid" 2>/dev/null)" in S*) true ;; *) false ;; esac; }' 0.02
+}
+# before_limit <t0> <limit>: whether a pipe made after SECONDS read <t0> cannot yet have reached its
+# limit of <limit> seconds. SECONDS counts whole seconds, so the time since <t0> is less than its
+# count plus one. A case whose other side came only once the limit may have passed measured load,
+# not the keeper, and says so as unmeasured rather than failing (#5396).
+before_limit(){ [ $(( SECONDS - $1 + 1 )) -le "$2" ]; }
+# ends_in <log>: how each pipe in a keeper's FIFO_GATE_LOG ended and its path, "<ended> <path>" a
+# line, joined by |. Which end let a wait go is read here, never from how soon it came (#5396).
+ends_in(){ awk -F '\t' '{ printf "%s%s %s", (NR > 1 ? "|" : ""), $4, $5 }' "$1" 2>/dev/null; }
 fifo_gate_make "$WORKDIR/held"
 bash -c 'exec 3> "$1"' _ "$WORKDIR/held" 2>/dev/null &
 opener=$!
-HANG_S=5 fifo_gate_reap "$opener" "a plain open to write of a held pipe" 2>/dev/null; rc=$?
-check_eq "#5036 a plain open to write of a pipe the helper made returns at once, with no other side there" "0" "$rc"
+# The pipe still standing after the reap is what says the open returned at once: an open that waited
+# is let go only at the pipe's limit, which removes it. A short ceiling here would judge the Mac's
+# speed instead (#5396).
+fifo_gate_reap "$opener" "a plain open to write of a held pipe" 2>/dev/null; rc=$?
+check_eq "#5036 a plain open to write of a pipe the helper made returns at once, with no other side there" "0|standing" \
+  "$rc|$([ -p "$WORKDIR/held" ] && echo standing || echo "gone, so the open was let go at the pipe's limit")"
 bash -c 'exec 3< "$1"' _ "$WORKDIR/held" 2>/dev/null &
 opener=$!
-HANG_S=5 fifo_gate_reap "$opener" "a plain open to read of a held pipe" 2>/dev/null; rc=$?
-check_eq "#5036 and so does a plain open to read" "0" "$rc"
+fifo_gate_reap "$opener" "a plain open to read of a held pipe" 2>/dev/null; rc=$?
+check_eq "#5036 and so does a plain open to read" "0|standing" \
+  "$rc|$([ -p "$WORKDIR/held" ] && echo standing || echo "gone, so the open was let go at the pipe's limit")"
 FIFO_GATE_FAILED=""
 fifo_gate_say "$WORKDIR/held" "a line said before its reader came" "kept for you" 2>/dev/null; rc=$?
-out="$(HANG_S=5 fifo_gate_wait "$WORKDIR/held" "the reader that came later" 2>&1; printf '%s' "$FIFO_GATE_LINE")"
+out="$(fifo_gate_wait "$WORKDIR/held" "the reader that came later" 2>&1; printf '%s' "$FIFO_GATE_LINE")"
 check_eq "#5036 a line said into a held pipe before any reader came is there for the reader" "0|kept for you" "$rc|$out"
 # The limit is the hang ceiling as it stood when the pipe was made, counted from then.
 HANG_S=2 fifo_gate_make "$WORKDIR/ends"
 bash -c 'read -r _ < "$1"; echo "the read ended $?" > "$2"' _ "$WORKDIR/ends" "$WORKDIR/ends.said" 2>/dev/null &
 reader=$!
-HANG_S=30 fifo_gate_reap "$reader" "a plain read of a held pipe nobody writes" 2>/dev/null; rc=$?
+fifo_gate_reap "$reader" "a plain read of a held pipe nobody writes" 2>/dev/null; rc=$?
 check_eq "#5036 a plain read nothing answers ends at the pipe's limit: the reader ends by itself, on end of file" \
   "0|the read ended 1" "$rc|$(cat "$WORKDIR/ends.said" 2>/dev/null)"
 hang_wait '[ ! -e "$WORKDIR/ends" ]'; gone=$?
 check_eq "#5036 and the pipe is removed at its limit, so a later open finds none to wait at" "0" "$gone"
 FIFO_GATE_FAILED=""
-# Unheld: both opens wait, as they do at a plain pipe, and both are let go at the limit. The window
-# is the time a waiting open is given to show that it does not wait.
+# Unheld: both opens wait, as they do at a plain pipe, and both are let go at the limit. An open
+# asleep with nothing said is one that waits; the limit counts from the make, so a case whose opens
+# came only once it may have passed measured load and says so as unmeasured (#5396).
+t0=$SECONDS
 HANG_S=3 fifo_gate_make --unheld "$WORKDIR/u.read" "$WORKDIR/u.write"
-bash -c 'cat "$1" > /dev/null; echo "the reader ended $?" > "$2"' _ "$WORKDIR/u.read" "$WORKDIR/u.read.said" 2>/dev/null &
+waiter r "$WORKDIR/u.read" "$WORKDIR/u.read.said" 2>/dev/null &
 ureader=$!
-bash -c 'echo x > "$1"' _ "$WORKDIR/u.write" 2>/dev/null &
+waiter w "$WORKDIR/u.write" "$WORKDIR/u.write.said" 2>/dev/null &
 uwriter=$!
-window_wait 1 '[ -e "$WORKDIR/u.read.said" ] || ! kill -0 "$uwriter" 2>/dev/null'; early=$?
-check_eq "#5036 an open of an unheld pipe waits for the other side, to read and to write" "yes" "$([ "$early" = 1 ] && echo yes || echo no)"
-HANG_S=30 fifo_gate_reap "$ureader" "a reader waiting to open an unheld pipe" 2>/dev/null; rc=$?
-HANG_S=30 fifo_gate_reap "$uwriter" "a writer waiting to open an unheld pipe" 2>/dev/null; wrc=$?
-check_eq "#5036 and at the pipe's limit the waiting reader is let go, to an end of file" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.read.said" 2>/dev/null)"
-check_eq "#5036 and the waiting writer is let go too, ending by itself" "yes" "$([ "$wrc" != 124 ] && echo yes || echo "no, it was stopped at the reap's own ceiling")"
+in_open "$ureader" "$WORKDIR/u.read.said"
+in_open "$uwriter" "$WORKDIR/u.write.said"
+early="$([ -e "$WORKDIR/u.read.said" ] && echo "the reader's open returned" || echo waits)|$([ -e "$WORKDIR/u.write.said" ] && echo "the writer's open returned" || echo waits)"
+if before_limit "$t0" 3; then
+  check_eq "#5036 an open of an unheld pipe waits for the other side, to read and to write" "waits|waits" "$early"
+  fifo_gate_reap "$ureader" "a reader waiting to open an unheld pipe" 2>/dev/null; rc=$?
+  fifo_gate_reap "$uwriter" "a writer waiting to open an unheld pipe" 2>/dev/null; wrc=$?
+  check_eq "#5036 and at the pipe's limit the waiting reader is let go, to an end of file" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.read.said" 2>/dev/null)"
+  check_eq "#5036 and the waiting writer is let go too, ending by itself" "0|the writer ended" "$wrc|$(cat "$WORKDIR/u.write.said" 2>/dev/null)"
+else
+  echo "SUITE-PART-UNMEASURED whether opens of an unheld pipe wait and are let go at its limit, because they came only once its 3 s limit could have passed"
+  kill -KILL "$ureader" "$uwriter" 2>/dev/null; wait "$ureader" "$uwriter" 2>/dev/null
+fi
 hang_wait '[ ! -e "$WORKDIR/u.read" ] && [ ! -e "$WORKDIR/u.write" ]'; gone=$?
 check_eq "#5036 and both unheld pipes are removed at their limit" "0" "$gone"
 FIFO_GATE_FAILED=""
@@ -259,12 +314,12 @@ check_eq "#5036 a keeper whose pipe was removed ends, and leaves what was put at
 bash -c '. "$1"; . "$2"; fifo_gate_make "$3" && [ -p "$3" ]' _ "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/owned"; rc=$?
 hang_wait '[ ! -e "$WORKDIR/owned" ]'; gone=$?
 check_eq "#5036 a pipe is made, and is removed once the shell that made it has gone" "0|0" "$rc|$gone"
-# A keeper that kept its maker's output would hold this capture open until the pipe's limit.
-t0=$SECONDS
-out="$(HANG_S=10 fifo_gate_make "$WORKDIR/captured" 2>&1; echo made)"
-took=$((SECONDS - t0))
+# A keeper that kept its maker's output would hold this capture open until the pipe's limit, which
+# removes the pipe, so the pipe still standing once the capture returns is what says it kept none. A
+# count of seconds here would judge the Mac's speed instead (#5396).
+out="$(fifo_gate_make "$WORKDIR/captured" 2>&1; echo made)"
 check_eq "#5036 a make inside a capture returns at once: the keeper keeps none of its maker's output open" \
-  "made|yes" "$out|$([ "$took" -lt 10 ] && echo yes || echo "no, the capture took $took s, the pipe's whole limit")"
+  "made|standing" "$out|$([ -p "$WORKDIR/captured" ] && echo standing || echo "gone, so the capture lasted the pipe's whole limit")"
 # Nor a descriptor its maker held: a pipe held while another was made has nobody at it once that
 # hold is dropped.
 fifo_gate_hold 5 "$WORKDIR/u.fd" "holding a pipe while another is made"
@@ -297,42 +352,12 @@ FIFO_GATE_FAILED=""
 KDIR="$WORKDIR/keepers"
 export FIFO_GATE_KEEPER_DIR="$KDIR"
 in_kdir(){ find "$KDIR" -mindepth 1 "$@" 2>/dev/null | wc -l | tr -d ' '; }
-# waiter <r|w> <pipe> <said>, only ever started in the background: the background shell becomes a
-# process that waits to open the pipe, to read or to write, and writes how it ended to <said>. It
-# makes <said>.at just before the open. in_open <pid> <said> waits until that file is there and the
-# process sleeps, which nothing after the file but the open makes it do: a removal or a stop that
-# came before the open would leave the open nothing to wait at, and test nothing.
-waiter(){
-  exec python3 -c 'import os, sys
-side, pipe, said = sys.argv[1:4]
-os.close(os.open(said + ".at", os.O_CREAT | os.O_WRONLY, 0o600))
-try:
-    fd = os.open(pipe, os.O_RDONLY if side == "r" else os.O_WRONLY)
-    if side == "r":
-        while os.read(fd, 4096):
-            pass
-    else:
-        try:
-            os.write(fd, b"x\n")
-        except OSError:
-            pass
-    os.close(fd)
-    ended = "the reader ended 0" if side == "r" else "the writer ended"
-except OSError as e:
-    ended = "the open failed: " + e.strerror
-with open(said, "w") as fh:
-    fh.write(ended + "\n")' "$@"
-}
-in_open(){
-  local pid="$1" at="$2.at"
-  hang_wait '[ -e "$at" ] && case "$(ps -o stat= -p "$pid" 2>/dev/null)" in S*) true ;; *) false ;; esac' 0.02
-}
 # Files of other tools in the keeper's folder are not the keeper's, whatever they are named.
 mkdir -p "$KDIR" && chmod 700 "$KDIR"
 printf 'held by another tool\n' > "$KDIR/other-tool.lock"
 printf 'held by another tool\n' > "$KDIR/.other-tool.lock.tmp"
 touch -t 202001010000 "$KDIR/.other-tool.lock.tmp"
-HANG_S=60 fifo_gate_make --unheld "$WORKDIR/u.gone.read" "$WORKDIR/u.gone.write"
+FIFO_GATE_LOG="$WORKDIR/gone.log" fifo_gate_make --unheld "$WORKDIR/u.gone.read" "$WORKDIR/u.gone.write"
 fifo_gate_make "$WORKDIR/held.beside"
 check_eq "#5053 a sweep leaves another tool's lock and a stale file of its own name alone" \
   "held by another tool|held by another tool" \
@@ -347,69 +372,83 @@ waiter w "$WORKDIR/u.gone.write" "$WORKDIR/u.gone.write.said" 2>/dev/null &
 gwriter=$!
 in_open "$greader" "$WORKDIR/u.gone.read.said"; ropen=$?
 in_open "$gwriter" "$WORKDIR/u.gone.write.said"; wopen=$?
-check_eq "#5053 a reader and a writer wait in their opens of unheld pipes while the pipes stand" "0|0" "$ropen|$wopen"
-# Every deadline below is far above a loaded tick and far below the pipes' limit, so it catches
-# only a wait held to the limit, never a slow Mac.
+check_eq "#5053 a reader and a writer wait in their opens of unheld pipes while the pipes stand" "0|0|waits" \
+  "$ropen|$wopen|$([ -e "$WORKDIR/u.gone.read.said" ] || [ -e "$WORKDIR/u.gone.write.said" ] && echo "an open returned" || echo waits)"
+# What let each wait go is read from the keeper's own log, never from how soon it came: every wait
+# below keeps the hang ceiling, so a loaded Mac cannot fail it, and a wait held to the pipes' limit
+# is told apart by the log saying limit, not removed (#5396).
 rm -f "$WORKDIR/u.gone.read" "$WORKDIR/u.gone.write"
-HANG_S=20 hang_wait '[ -e "$WORKDIR/u.gone.read.said" ] && [ -e "$WORKDIR/u.gone.write.said" ]' 0.02; freed=$?
-check_eq "#5053 once the suite removes the pipes, both are let go, long before their 60 s limit" "0" "$freed"
-HANG_S=20 fifo_gate_reap "$greader" "a reader at a removed unheld pipe" 2>/dev/null; rc=$?
-HANG_S=20 fifo_gate_reap "$gwriter" "a writer at a removed unheld pipe" 2>/dev/null; wrc=$?
+hang_wait '[ -e "$WORKDIR/u.gone.read.said" ] && [ -e "$WORKDIR/u.gone.write.said" ]' 0.02
+fifo_gate_reap "$greader" "a reader at a removed unheld pipe" 2>/dev/null; rc=$?
+fifo_gate_reap "$gwriter" "a writer at a removed unheld pipe" 2>/dev/null; wrc=$?
 check_eq "#5053 the reader to an end of file and the writer ending by itself" "0|the reader ended 0|0|the writer ended" \
   "$rc|$(cat "$WORKDIR/u.gone.read.said" 2>/dev/null)|$wrc|$(cat "$WORKDIR/u.gone.write.said" 2>/dev/null)"
-HANG_S=20 hang_wait '! kill -0 "$keeper" 2>/dev/null'; kend=$?
+hang_wait '! kill -0 "$keeper" 2>/dev/null'; kend=$?
 check_eq "#5053 and the keeper ends at the removal, as it did before, leaving nothing in its folder" \
   "found|0|0" "$([ -n "$keeper" ] && echo found || echo "no keeper was found")|$kend|$(in_kdir)"
+check_eq "#5053 once the suite removes the pipes, both are let go by the removal, not at their limit" \
+  "removed $WORKDIR/u.gone.read|removed $WORKDIR/u.gone.write" "$(ends_in "$WORKDIR/gone.log")"
 FIFO_GATE_FAILED=""
 # A pipe made again while it stands has two keepers and two second names; removing it lets the
 # wait go and ends both.
-HANG_S=60 fifo_gate_make --unheld "$WORKDIR/u.twice"
-HANG_S=60 fifo_gate_make --unheld "$WORKDIR/u.twice"
+FIFO_GATE_LOG="$WORKDIR/twice.log" fifo_gate_make --unheld "$WORKDIR/u.twice"
+FIFO_GATE_LOG="$WORKDIR/twice.log" fifo_gate_make --unheld "$WORKDIR/u.twice"
 keepers="$(pgrep -f "fifo-gate-keeper.py make .*$WORKDIR/u.twice" 2>/dev/null | wc -l | tr -d ' ')"
 waiter r "$WORKDIR/u.twice" "$WORKDIR/u.twice.said" 2>/dev/null &
 twreader=$!
 in_open "$twreader" "$WORKDIR/u.twice.said"
 rm -f "$WORKDIR/u.twice"
-HANG_S=20 fifo_gate_reap "$twreader" "a reader at a pipe made twice, removed" 2>/dev/null; rc=$?
-HANG_S=20 hang_wait '[ -z "$(pgrep -f "fifo-gate-keeper.py make .*$WORKDIR/u.twice" 2>/dev/null)" ]'; kend=$?
+fifo_gate_reap "$twreader" "a reader at a pipe made twice, removed" 2>/dev/null; rc=$?
+hang_wait '[ -z "$(pgrep -f "fifo-gate-keeper.py make .*$WORKDIR/u.twice" 2>/dev/null)" ]'; kend=$?
 check_eq "#5053 a pipe made twice is let go at its removal, and both its keepers end, leaving nothing" \
-  "2|0|the reader ended 0|0|0" "$keepers|$rc|$(cat "$WORKDIR/u.twice.said" 2>/dev/null)|$kend|$(in_kdir)"
+  "2|0|the reader ended 0|0|0|removed $WORKDIR/u.twice|removed $WORKDIR/u.twice" \
+  "$keepers|$rc|$(cat "$WORKDIR/u.twice.said" 2>/dev/null)|$kend|$(in_kdir)|$(ends_in "$WORKDIR/twice.log")"
 FIFO_GATE_FAILED=""
 # A renamed pipe still has a name, so its wait stands until the limit, when the keeper ends it
-# through its own name and leaves the other.
-HANG_S=4 fifo_gate_make --unheld "$WORKDIR/u.renamed"
+# through its own name and leaves the other. That the rename let nothing go is read from the
+# keeper's log, which says limit, not removed; a window of seconds would race the pipe's short
+# limit, which this code sets, on a loaded Mac (#5396).
+t0=$SECONDS
+FIFO_GATE_LOG="$WORKDIR/renamed.log" HANG_S=4 fifo_gate_make --unheld "$WORKDIR/u.renamed"
 keeper="$(keeper_of "$WORKDIR/u.renamed")"
 mv "$WORKDIR/u.renamed" "$WORKDIR/u.renamed.2"
 waiter r "$WORKDIR/u.renamed.2" "$WORKDIR/u.renamed.said" 2>/dev/null &
 rreader=$!
 in_open "$rreader" "$WORKDIR/u.renamed.said"
-window_wait 1 '[ -e "$WORKDIR/u.renamed.said" ] || ! kill -0 "$keeper" 2>/dev/null'; kept=$?
-check_eq "#5053 a renamed unheld pipe is kept: its wait stands and its keeper stays" "ran out" "$([ "$kept" = 1 ] && echo "ran out" || echo "met within the window")"
-check_eq "#5053 (the renamed pipe's keeper was found)" "found" "$([ -n "$keeper" ] && echo found || echo "no keeper was found")"
-HANG_S=20 fifo_gate_reap "$rreader" "a reader at a renamed unheld pipe" 2>/dev/null; rc=$?
-check_eq "#5053 and at its limit the wait is let go" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.renamed.said" 2>/dev/null)"
-HANG_S=20 hang_wait '! kill -0 "$keeper" 2>/dev/null'; kend=$?
-check_eq "#5053 then the keeper ends, removing its own name and leaving the other" \
-  "0|0|pipe" "$kend|$(in_kdir)|$([ -p "$WORKDIR/u.renamed.2" ] && echo pipe || echo gone)"
+if before_limit "$t0" 4; then
+  check_eq "#5053 (the renamed pipe's keeper was found)" "found" "$([ -n "$keeper" ] && echo found || echo "no keeper was found")"
+  fifo_gate_reap "$rreader" "a reader at a renamed unheld pipe" 2>/dev/null; rc=$?
+  check_eq "#5053 and at its limit the wait is let go" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.renamed.said" 2>/dev/null)"
+  hang_wait '! kill -0 "$keeper" 2>/dev/null'; kend=$?
+  check_eq "#5053 a renamed unheld pipe is kept: its wait stands and its keeper stays, to its limit" \
+    "limit $WORKDIR/u.renamed" "$(ends_in "$WORKDIR/renamed.log")"
+  check_eq "#5053 then the keeper ends, removing its own name and leaving the other" \
+    "0|0|pipe" "$kend|$(in_kdir)|$([ -p "$WORKDIR/u.renamed.2" ] && echo pipe || echo gone)"
+else
+  echo "SUITE-PART-UNMEASURED whether a renamed unheld pipe is kept to its limit, because its reader came only once the pipe's 4 s limit could have passed"
+  kill -KILL "$rreader" 2>/dev/null; wait "$rreader" 2>/dev/null
+  hang_wait '! kill -0 "$keeper" 2>/dev/null'
+  rm -f "$WORKDIR/u.renamed.2"
+fi
 FIFO_GATE_FAILED=""
 # A keeper told to stop lets its waits go first.
-HANG_S=60 fifo_gate_make --unheld "$WORKDIR/u.term"
+FIFO_GATE_LOG="$WORKDIR/term.log" fifo_gate_make --unheld "$WORKDIR/u.term"
 keeper="$(keeper_of "$WORKDIR/u.term")"
 waiter r "$WORKDIR/u.term" "$WORKDIR/u.term.said" 2>/dev/null &
 treader=$!
 in_open "$treader" "$WORKDIR/u.term.said"
 kill -TERM "$keeper" 2>/dev/null
-HANG_S=20 fifo_gate_reap "$treader" "a reader at the pipe of a keeper told to stop" 2>/dev/null; rc=$?
-HANG_S=20 hang_wait '! kill -0 "$keeper" 2>/dev/null'
+fifo_gate_reap "$treader" "a reader at the pipe of a keeper told to stop" 2>/dev/null; rc=$?
+hang_wait '! kill -0 "$keeper" 2>/dev/null'
 check_eq "#5053 a keeper stopped with TERM lets the wait go, removes the pipe and leaves nothing in its folder" \
-  "found|0|the reader ended 0|gone|0" \
-  "$([ -n "$keeper" ] && echo found || echo "no keeper was found")|$rc|$(cat "$WORKDIR/u.term.said" 2>/dev/null)|$([ -e "$WORKDIR/u.term" ] && echo there || echo gone)|$(in_kdir)"
+  "found|0|the reader ended 0|gone|0|signal $WORKDIR/u.term" \
+  "$([ -n "$keeper" ] && echo found || echo "no keeper was found")|$rc|$(cat "$WORKDIR/u.term.said" 2>/dev/null)|$([ -e "$WORKDIR/u.term" ] && echo there || echo gone)|$(in_kdir)|$(ends_in "$WORKDIR/term.log")"
 FIFO_GATE_FAILED=""
 # A keeper killed outright leaves its names and its lock. The next make, of any pipe, lets go a
 # wait whose last other name is gone, and leaves one whose pipe still stands inside its limit. The
 # line it writes goes to the killed keeper's log, not to the log of the make that swept.
 export FIFO_GATE_LOG="$WORKDIR/sweep.log"
-HANG_S=60 fifo_gate_make --unheld "$WORKDIR/u.killed" "$WORKDIR/u.killed.named"
+fifo_gate_make --unheld "$WORKDIR/u.killed" "$WORKDIR/u.killed.named"
 keeper="$(keeper_of "$WORKDIR/u.killed")"
 waiter r "$WORKDIR/u.killed" "$WORKDIR/u.killed.said" 2>/dev/null &
 kreader=$!
@@ -418,14 +457,14 @@ waiter r "$WORKDIR/u.killed.named" "$WORKDIR/u.killed.named.said" 2>/dev/null &
 nreader=$!
 in_open "$nreader" "$WORKDIR/u.killed.named.said"
 kill -9 "$keeper" 2>/dev/null
-HANG_S=20 hang_wait '! kill -0 "$keeper" 2>/dev/null'
+hang_wait '! kill -0 "$keeper" 2>/dev/null'
 rm -f "$WORKDIR/u.killed"
 window_wait 1 '[ -e "$WORKDIR/u.killed.said" ]'; stranded=$?
 check_eq "#5053 a wait at a killed keeper's removed pipe stands until the next make" "ran out" "$([ "$stranded" = 1 ] && echo "ran out" || echo "met within the window")"
 check_eq "#5053 and the killed keeper, once found, left both its names" "found|2" \
   "$([ -n "$keeper" ] && echo found || echo "no keeper was found")|$(in_kdir -type p)"
 FIFO_GATE_LOG="$WORKDIR/sweeper.log" fifo_gate_make "$WORKDIR/after.kill"
-HANG_S=20 fifo_gate_reap "$kreader" "a reader at a killed keeper's removed pipe" 2>/dev/null; rc=$?
+fifo_gate_reap "$kreader" "a reader at a killed keeper's removed pipe" 2>/dev/null; rc=$?
 check_eq "#5053 the next make lets that wait go" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.killed.said" 2>/dev/null)"
 check "#5053 and writes it to the killed keeper's FIFO_GATE_LOG as swept" "$(printf '\tswept\t%s' "$WORKDIR/u.killed")" "$(cat "$WORKDIR/sweep.log" 2>/dev/null)"
 check_eq "#5053 and nothing to the log of the make that swept" "0" "$(cat "$WORKDIR/sweeper.log" 2>/dev/null | grep -c swept)"
@@ -434,7 +473,7 @@ check_eq "#5053 while a wait at a pipe that still stands, inside its limit, is l
 check_eq "#5053 with its second name kept" "1" "$(in_kdir -type p)"
 rm -f "$WORKDIR/u.killed.named"
 fifo_gate_make "$WORKDIR/after.kill.2"
-HANG_S=20 fifo_gate_reap "$nreader" "a reader at a killed keeper's pipe removed later" 2>/dev/null; rc=$?
+fifo_gate_reap "$nreader" "a reader at a killed keeper's pipe removed later" 2>/dev/null; rc=$?
 check_eq "#5053 until it is removed, when the make after that lets it go and nothing of the killed keeper is left" \
   "0|the reader ended 0|0" "$rc|$(cat "$WORKDIR/u.killed.named.said" 2>/dev/null)|$(in_kdir)"
 FIFO_GATE_FAILED=""
@@ -444,20 +483,24 @@ FIFO_GATE_FAILED=""
 # its folder too, and the swept line goes to that file, not to one of that name where the sweep runs.
 export FIFO_GATE_LOG="$WORKDIR/relative-sweeper.log"
 mkdir -p "$WORKDIR/rel" "$WORKDIR/elsewhere"
-bash -c 'cd "$3" && . "$1" && . "$2" && FIFO_GATE_LOG=relative.log fifo_gate_make --unheld u.relative && exec sleep 600' _ \
-  "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/rel" 2>/dev/null &
+# The keeper is looked for only once the make has returned: until then the process that forks it is
+# running too, under the same command line, and on a loaded Mac the look found that one, which ends
+# at once, so the kill missed the keeper and the owner's end ended it instead of the sweep. It is
+# looked for by its owner too, since the relative path alone names another run's keeper (#5396).
+bash -c 'cd "$3" && . "$1" && . "$2" && FIFO_GATE_LOG=relative.log fifo_gate_make --unheld u.relative && : > "$4" && exec sleep 600' _ \
+  "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/rel" "$WORKDIR/rel.made" 2>/dev/null &
 relowner=$!
-hang_wait '[ -p "$WORKDIR/rel/u.relative" ] && [ -n "$(keeper_of u.relative)" ]'
-keeper="$(keeper_of u.relative)"
+hang_wait '[ -e "$WORKDIR/rel.made" ] && [ -n "$(keeper_of " $relowner .*u.relative")" ]'
+keeper="$(keeper_of " $relowner .*u.relative")"
 waiter r "$WORKDIR/rel/u.relative" "$WORKDIR/u.relative.said" 2>/dev/null &
 relreader=$!
 in_open "$relreader" "$WORKDIR/u.relative.said"
 kill -9 "$keeper" 2>/dev/null
-HANG_S=20 hang_wait '! kill -0 "$keeper" 2>/dev/null'
+hang_wait '! kill -0 "$keeper" 2>/dev/null'
 kill "$relowner" 2>/dev/null
-HANG_S=20 fifo_gate_reap "$relowner" "the shell that made a pipe by a relative path" 2>/dev/null
+fifo_gate_reap "$relowner" "the shell that made a pipe by a relative path" 2>/dev/null
 ( cd "$WORKDIR/elsewhere" && fifo_gate_make "$WORKDIR/after.relative" )
-HANG_S=20 fifo_gate_reap "$relreader" "a reader at a killed keeper's pipe made by a relative path" 2>/dev/null; rc=$?
+fifo_gate_reap "$relreader" "a reader at a killed keeper's pipe made by a relative path" 2>/dev/null; rc=$?
 check_eq "#5053 a killed keeper's pipe made by a relative path is let go and removed by a sweep run in another folder" \
   "found|0|the reader ended 0|gone|0" \
   "$([ -n "$keeper" ] && echo found || echo "no keeper was found")|$rc|$(cat "$WORKDIR/u.relative.said" 2>/dev/null)|$([ -e "$WORKDIR/rel/u.relative" ] && echo there || echo gone)|$(in_kdir)"
@@ -478,16 +521,24 @@ printf '%s\n' '#!/usr/bin/env bash' \
   'sys.argv = sys.argv[1:]' \
   'runpy.run_path(sys.argv[0], run_name="__main__")'"'"' "${@:2}"' > "$WORKDIR/across-bin/python3"
 chmod +x "$WORKDIR/across-bin/python3"
+t0=$SECONDS
 REAL_PYTHON3="$(command -v python3)" PATH="$WORKDIR/across-bin:$PATH" HANG_S=3 fifo_gate_make --unheld "$WORKDIR/u.nolink"; rc=$?
 check_eq "#5053 a pipe the keeper cannot link is still made, with no second name" "0|pipe|0" \
   "$rc|$([ -p "$WORKDIR/u.nolink" ] && echo pipe || echo none)|$(in_kdir -type p)"
 check "#5053 and FIFO_GATE_LOG says it was unlinkable" "$(printf '\tunlinkable\t%s' "$WORKDIR/u.nolink")" "$(cat "$WORKDIR/unlinkable.log" 2>/dev/null)"
 waiter r "$WORKDIR/u.nolink" "$WORKDIR/u.nolink.said" 2>/dev/null &
 lreader=$!
-HANG_S=20 fifo_gate_reap "$lreader" "a reader at a pipe the keeper could not link" 2>/dev/null; rc=$?
-hang_wait '[ ! -e "$WORKDIR/u.nolink" ]'; gone=$?
-check_eq "#5053 and its wait is ended at its limit by its path, as before" "0|the reader ended 0|0" \
-  "$rc|$(cat "$WORKDIR/u.nolink.said" 2>/dev/null)|$gone"
+in_open "$lreader" "$WORKDIR/u.nolink.said"
+if before_limit "$t0" 3; then
+  fifo_gate_reap "$lreader" "a reader at a pipe the keeper could not link" 2>/dev/null; rc=$?
+  hang_wait '[ ! -e "$WORKDIR/u.nolink" ]'; gone=$?
+  check_eq "#5053 and its wait is ended at its limit by its path, as before" "0|the reader ended 0|0" \
+    "$rc|$(cat "$WORKDIR/u.nolink.said" 2>/dev/null)|$gone"
+else
+  echo "SUITE-PART-UNMEASURED whether a wait at a pipe the keeper could not link is ended at its limit, because the reader came only once the pipe's 3 s limit could have passed"
+  kill -KILL "$lreader" 2>/dev/null; wait "$lreader" 2>/dev/null
+  hang_wait '[ ! -e "$WORKDIR/u.nolink" ]'
+fi
 FIFO_GATE_FAILED=""
 FIFO_GATE_KEEPER_DIR="$WORKDIR/plain-file" HANG_S=1 fifo_gate_make --unheld "$WORKDIR/u.nofolder"; rc=$?
 check_eq "#5053 a keeper folder that cannot be used makes no pipe fail, and is logged as unlinkable" "0|yes" \
@@ -519,18 +570,20 @@ case "$own_folder" in
   "$WORKDIR/own-tmp"/*)
     echo "SUITE-PART-UNMEASURED a wait at a pipe removed with the folder TMPDIR named, because this system names no user temp folder (os.confstr 65537 gives none), so the keeper's folder follows TMPDIR: $own_folder" ;;
   *)
-    ( unset FIFO_GATE_KEEPER_DIR; TMPDIR="$WORKDIR/own-tmp" HANG_S=60 fifo_gate_make --unheld "$WORKDIR/own-tmp/u.tmpdir" )
+    ( unset FIFO_GATE_KEEPER_DIR; TMPDIR="$WORKDIR/own-tmp" FIFO_GATE_LOG="$WORKDIR/tmpdir.log" fifo_gate_make --unheld "$WORKDIR/own-tmp/u.tmpdir" )
     waiter r "$WORKDIR/own-tmp/u.tmpdir" "$WORKDIR/u.tmpdir.said" 2>/dev/null &
     oreader=$!
     in_open "$oreader" "$WORKDIR/u.tmpdir.said"
     rm -rf "$WORKDIR/own-tmp"
-    HANG_S=20 fifo_gate_reap "$oreader" "a reader at an unheld pipe in a removed TMPDIR" 2>/dev/null; rc=$?
-    check_eq "#5053 a wait at a pipe removed with the folder TMPDIR named is let go" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.tmpdir.said" 2>/dev/null)" ;;
+    fifo_gate_reap "$oreader" "a reader at an unheld pipe in a removed TMPDIR" 2>/dev/null; rc=$?
+    hang_wait '[ -s "$WORKDIR/tmpdir.log" ]'
+    check_eq "#5053 a wait at a pipe removed with the folder TMPDIR named is let go, by the removal" \
+      "0|the reader ended 0|removed $WORKDIR/own-tmp/u.tmpdir" "$rc|$(cat "$WORKDIR/u.tmpdir.said" 2>/dev/null)|$(ends_in "$WORKDIR/tmpdir.log")" ;;
 esac
 # The pipes made only to sweep were made with a log in WORKDIR, and a keeper writes its last line
 # when its pipe goes: ended now, none can write one into WORKDIR while the exit trap removes it.
 rm -f "$WORKDIR/after.kill" "$WORKDIR/after.kill.2" "$WORKDIR/after.relative"
-HANG_S=20 hang_wait '[ -z "$(pgrep -f "fifo-gate-keeper.py make .*$WORKDIR/after\." 2>/dev/null)" ]'
+hang_wait '[ -z "$(pgrep -f "fifo-gate-keeper.py make .*$WORKDIR/after\." 2>/dev/null)" ]'
 unset FIFO_GATE_KEEPER_DIR
 FIFO_GATE_FAILED=""
 
@@ -736,6 +789,21 @@ else
   if [ "$suites_n" -gt 0 ]; then ok; else bad "#5000 the suites to judge were listed (lib/repo-files.sh gave none for $ROOT, so nothing was read)"; fi
   found="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT")"; rc=$?
   check_eq "#5000 no suite's own shell waits at a pipe with no limit, and #5036 no pipe is made outside the helper unlisted" "0|" "$rc|$found"
+  # The sleep queue suite's one pipe is the far HEAD its hung fetch reads, opened by git and by a
+  # writer, never by the suite's own shell, so only a keeper bounds a wait at it. The pipe has to
+  # wait as a plain one does, so it is unheld: made by the helper, and passed by its own entry.
+  SQ=payload/hooks/test-sleep-queue.sh
+  if [ ! -f "$ROOT/$SQ" ]; then
+    echo "SUITE-PART-UNMEASURED the sleep queue suite's pipe, because $ROOT/$SQ is not there"
+  else
+    awk -F '\t' -v f="$SQ" '$2 != f' "$DIR/lib/fifo-gate-exceptions.tsv" > "$WORKDIR/list-no-sleep-queue.tsv"
+    found="$(printf '%s\n' "$SQ" | python3 "$SCAN" --root "$ROOT" --list "$WORKDIR/list-no-sleep-queue.tsv")"; rc=$?
+    check_eq "#5376 the sleep queue suite makes one pipe, and the scan refuses it where the list has no entry for the suite" "1|1" "$rc|$(printf '%s\n' "$found" | grep -c .)"
+    check "#5376 and that pipe is made by the helper, unheld, so a keeper ends any wait at it" "$SQ:" "$(printf '%s\n' "$found" | grep -F 'an unheld pipe that')"
+    found="$(printf '%s\n' "$SQ" | python3 "$SCAN" --root "$ROOT")"; rc=$?
+    check_eq "#5376 the list's entry for the far HEAD passes it, and nothing else of the suite needs one" "0|" "$rc|$found"
+    check_eq "#5376 the list holds one entry for the sleep queue suite, an unheld one for HEAD" "unheld HEAD" "$(awk -F '\t' -v f="$SQ" '$2 == f { print $1, $3 }' "$DIR/lib/fifo-gate-exceptions.tsv")"
+  fi
 fi
 
 echo "passed: $pass, failed: $fail"

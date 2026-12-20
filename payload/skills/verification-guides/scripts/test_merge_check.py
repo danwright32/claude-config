@@ -7,8 +7,10 @@ hooks/test-require-verification-run.sh, which drives the real hook end to end.
 """
 
 import difflib
+import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,7 @@ OLD = "2222222222222222222222222222222222222222"
 BASE = "3333333333333333333333333333333333333333"
 RID = "20261022T230000Z-1111111-a1b2c3"
 RID_OLD = "20261021T230000Z-2222222-d4e5f6"
+RID_TWIN = "20261022T231500Z-1111111-b2c3d4"  # a second run at HEAD
 SLUG = "acme/widget"
 
 GUIDE = """# Invoices verification guide
@@ -155,13 +158,28 @@ class Fixture:
                "egress": {"verdict": "clean", "why": "the monitor saw no outside host"}}
         rec.update(over)
         rdir = os.path.join(self.home, "receipts", rid)
+        # The run's own record and its log of drive calls, as the runner keeps them, and the copy
+        # of the record it leaves beside the run.
+        write(os.path.join(self.kept(rid), "receipt.json"), json.dumps(rec))
         write(os.path.join(rdir, "receipt.json"), json.dumps(rec))
         if drives is not None:
-            write(os.path.join(rdir, "drives.jsonl"), "".join(json.dumps(d) + "\n" for d in drives))
+            write(os.path.join(self.kept(rid), "drives.jsonl"), "".join(json.dumps(d) + "\n" for d in drives))
         return rdir
 
+    def kept(self, rid=None):
+        """The folder a run keeps for itself, where the app it served can write nothing."""
+        return os.path.join(self.home, "kept", rid or RID)
+
+    def beside(self, rid=None, **said):
+        """Rewrite the receipt beside a run, as the app the run served can, to say `said`."""
+        path = os.path.join(self.home, "receipts", rid or RID, "receipt.json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec.update(said)
+        write(path, json.dumps(rec))
+
     def rendered(self, *records):
-        """Record each one as record render does, beside the receipt it names."""
+        """Record each one as record render does, in the run's own folder."""
         for rec in records:
             v.remember_rendered(rec["receipt_id"], [rec], self.home)
 
@@ -257,6 +275,48 @@ class Judging(unittest.TestCase):
         self.f.receipt(RID, HEAD, egress={"verdict": "dirty", "why": "reached api.stripe.com"})
         self.assertEqual(kinds(self.f.judge()), ["egress-not-clean"])
 
+    # -- the method a run's egress was judged by (claude-config#5393) --
+
+    def judged(self, **egress):
+        self.f.receipt(RID, HEAD, egress=egress)
+        return self.f.judge()
+
+    def test_a_receipt_that_names_no_method_is_read_as_one_that_measured(self):
+        # A receipt from before a run recorded its method. Each verdict reads as it always did, in
+        # the words a receipt that says it measured gets.
+        self.assertEqual(kinds(self.judged(verdict="clean", why="nothing was reached")), [])
+        for verdict, kind in (("unmeasured", "egress-unmeasured"), ("not-clean", "egress-not-clean")):
+            old = self.judged(verdict=verdict, why="said")
+            named = self.judged(verdict=verdict, why="said", method="measure")
+            self.assertEqual((kinds(old), kinds(named)), ([kind], [kind]))
+            self.assertEqual([p["message"] for p in old["problems"]], [p["message"] for p in named["problems"]])
+        self.assertIn("where the egress monitor can measure the whole run",
+                      self.judged(verdict="unmeasured", why="said")["text"])
+
+    def test_a_clean_receipt_of_either_method_passes(self):
+        for method in ("measure", "refuse"):
+            out = self.judged(verdict="clean", why="said", method=method)
+            self.assertEqual((kinds(out), out["passed"]), ([], True), method)
+
+    def test_an_unmeasured_receipt_of_the_method_that_refuses_is_refused_in_that_methods_words(self):
+        out = self.judged(verdict="unmeasured", why="the canary was let through", method="refuse")
+        self.assertEqual((kinds(out), out["decision"]), (["egress-unmeasured"], "refuse"))
+        said = [p["message"] for p in out["problems"]][0]
+        self.assertIn("the canary was let through", said)
+        self.assertIn("refuse", said)
+        self.assertNotIn("can measure the whole run", said)
+
+    def test_a_receipt_of_the_method_that_refuses_with_any_other_verdict_is_not_clean(self):
+        self.assertEqual(kinds(self.judged(verdict="not-clean", why="said", method="refuse")), ["egress-not-clean"])
+
+    def test_a_receipt_naming_a_method_that_is_no_method_reads_unmeasured_whatever_its_verdict(self):
+        for unknown in ("block", "Refuse", "", None, 7, ["refuse"]):
+            for verdict in ("clean", "unmeasured", "not-clean"):
+                out = self.judged(verdict=verdict, why="said", method=unknown)
+                self.assertEqual((kinds(out), out["decision"]), (["egress-unmeasured"], "refuse"), (unknown, verdict))
+                self.assertIn("egress method", out["text"])
+                self.assertIn(json.dumps(unknown), out["text"])
+
     def test_no_stamp_command_is_its_own_message(self):
         self.f.receipt(RID, HEAD, build_stamp=None, build_stamp_source="none")
         out = self.f.judge()
@@ -282,8 +342,66 @@ class Judging(unittest.TestCase):
         self.assertIn("Some-Other-Mac", out["text"])
 
     def test_receipt_unreadable(self):
-        write(os.path.join(self.f.home, "receipts", RID, "receipt.json"), "{not json")
+        write(os.path.join(self.f.kept(), "receipt.json"), "{not json")
         self.assertEqual(kinds(self.f.judge()), ["receipt-unreadable"])
+
+    def test_a_verdict_the_served_app_wrote_beside_the_run_is_refused_and_never_gone_by(self):
+        # The run's own record says its egress was not clean. The receipt beside the run, which the
+        # app it served can write, says it was (claude-config#5370).
+        self.f.receipt(RID, HEAD, egress={"verdict": "dirty", "why": "reached api.stripe.com"})
+        self.f.beside(egress={"verdict": "clean", "why": "the monitor saw no outside host"})
+        out = self.f.judge()
+        self.assertEqual((kinds(out), out["decision"], out["passed"]), (["receipt-disagrees"], "refuse", False))
+        for needle in ("the receipt beside run %s is not the run's own record" % RID, "it disagrees on egress",
+                       "Start a new run"):
+            self.assertIn(needle, out["text"])
+
+    def test_whatever_the_receipt_beside_the_run_is_rewritten_to_say_it_is_refused(self):
+        faults = {"stopped_at": (None, "2026-10-22T23:10:00Z"), "build_stamp": (OLD, HEAD),
+                  "areas": (["clients"], ["invoices"]), "head_sha": (OLD, HEAD), "checkout_sha": (OLD, HEAD)}
+        for key, (own, said) in faults.items():
+            with self.subTest(rewritten=key):
+                self.f.receipt(RID, HEAD, **{key: own})
+                self.f.beside(**{key: said})
+                out = self.f.judge()
+                self.assertEqual((kinds(out), out["decision"]), (["receipt-disagrees"], "refuse"))
+                self.assertIn("it disagrees on %s" % key, out["text"])
+
+    def test_a_receipt_the_runner_found_rewritten_while_the_run_was_live_is_refused(self):
+        self.f.receipt(RID, HEAD, receipt_refused=[{"at": "2026-10-22T23:05:00Z", "how": "it disagrees on egress"}])
+        out = self.f.judge()
+        self.assertEqual((kinds(out), out["decision"]), (["receipt-disagrees"], "refuse"))
+        self.assertIn("it disagrees on egress (found at 2026-10-22T23:05:00Z)", out["text"])
+
+    def test_a_receipt_taken_away_from_beside_its_run_is_refused_as_one_that_disagrees(self):
+        os.remove(os.path.join(self.f.home, "receipts", RID, "receipt.json"))
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["receipt-disagrees"])
+        self.assertIn("it is gone", out["text"])
+
+    def test_a_run_that_keeps_no_record_of_its_own_is_refused_by_name(self):
+        # What a runner from before the run's own folder leaves: a receipt beside the run and nothing kept.
+        self.f.render_all = False
+        shutil.rmtree(self.f.kept())
+        write(os.path.join(self.f.home, "receipts", RID, "rendered.jsonl"), json.dumps(
+            {"schema": v.RENDERED_SCHEMA, "area": "invoices", "digest": v.record_digest(record())}) + "\n")
+        out = self.f.judge()
+        self.assertEqual((kinds(out), out["decision"]), (["run-not-kept"], "refuse"))
+        for needle in ("run %s keeps no record of its own" % RID, "from before", "Start a new run"):
+            self.assertIn(needle, out["text"])
+
+    def test_a_drive_call_logged_only_beside_the_run_is_no_drive_call(self):
+        os.remove(os.path.join(self.f.kept(), "drives.jsonl"))
+        write(os.path.join(self.f.home, "receipts", RID, "drives.jsonl"), json.dumps({"area": "invoices", "exit": 0}) + "\n")
+        self.assertEqual(kinds(self.f.judge()), ["no-drive"])
+
+    def test_a_fingerprint_left_beside_the_run_passes_no_record(self):
+        self.f.render_all = False
+        write(os.path.join(self.f.home, "receipts", RID, "rendered.jsonl"), json.dumps(
+            {"schema": v.RENDERED_SCHEMA, "area": "invoices", "digest": v.record_digest(record())}) + "\n")
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["record-not-rendered"])
+        self.assertIn("in the run's own folder", out["text"])
 
     def test_receipt_not_stopped(self):
         self.f.receipt(RID, HEAD, stopped_at=None)
@@ -331,7 +449,7 @@ class Judging(unittest.TestCase):
 
     def test_an_unreadable_rendered_log_is_said_not_read_as_unrendered(self):
         self.f.render_all = False
-        write(os.path.join(self.f.home, "receipts", RID, "rendered.jsonl"), "{not json\n")
+        write(os.path.join(self.f.kept(), "rendered.jsonl"), "{not json\n")
         out = self.f.judge()
         self.assertEqual(kinds(out), ["receipt-unreadable"])
         self.assertIn("rendered", out["text"])
@@ -566,7 +684,7 @@ class ModelCheckArea(unittest.TestCase):
         """Post the comment the real record render writes for a served run whose receipt holds
         `receipt_guide`, the pull request head's copy of the guide."""
         self.f.render_all = False
-        write(os.path.join(self.f.home, "receipts", RID, "guides", "invoices.md"), receipt_guide)
+        write(os.path.join(self.f.kept(), "guide.invoices.md"), receipt_guide)
         transcripts = os.path.join(self.tmp.name, "projects")
         nonce = v.new_nonce()
         write(os.path.join(transcripts, "p/s/subagents/agent-a9f9.jsonl"),
@@ -1586,8 +1704,9 @@ class WarnNeedsARun(unittest.TestCase):
     """In warn mode a merge goes ahead on a run that failed, never on no run (claude-config#5284): a
     pull request that needs a run, as `need` judges it, with none attempted at its head is refused,
     whichever path reached the merge. A run counts as attempted for an area when a well formed
-    record in the pull request's comments speaks for the head, or this machine holds a receipt
-    run_session.py start wrote at the head naming the area."""
+    record in the pull request's comments speaks for the head, or this machine keeps the record of
+    a run run_session.py start made at the head naming the area, with the receipt beside that run
+    still that record. A run at the head that is refused is no attempt, and is named."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1595,6 +1714,7 @@ class WarnNeedsARun(unittest.TestCase):
         self.f.areas = areas_doc(mode="warn")
         # No run was started at the head on this machine, and none is recorded.
         shutil.rmtree(os.path.join(self.f.home, "receipts", RID))
+        shutil.rmtree(self.f.kept())
         self.f.render_all = False
         self.f.comments = ["Looks good to me"]
 
@@ -1646,9 +1766,65 @@ class WarnNeedsARun(unittest.TestCase):
         self.f.receipt(RID_OLD, OLD)
         self.refused(self.f.judge(), "for invoices")
 
-    def test_a_receipt_that_does_not_read_is_no_attempt(self):
+    def left_out(self, out, kind, *says):
+        """Refused, with the run that was started at the head named and why it is not counted, and
+        never as a head no run was started at."""
+        self.assertEqual(kinds(out), ["no-record"])
+        self.refused(out, "for invoices", "started at this head and is refused", "run %s (%s: " % (RID, kind), *says)
+        self.assertNotIn("no verification run was attempted", out["text"])
+
+    def test_a_receipt_that_does_not_read_is_no_attempt_and_is_named(self):
+        write(os.path.join(self.f.kept(), "receipt.json"), "{oops")
         write(os.path.join(self.f.home, "receipts", RID, "receipt.json"), "{oops")
-        self.refused(self.f.judge(), "for invoices")
+        self.left_out(self.f.judge(), "receipt-not-json")
+
+    def test_a_receipt_the_served_app_rewrote_to_name_the_area_is_no_attempt_and_is_named(self):
+        self.f.receipt(RID, HEAD, areas=["clients"])
+        self.f.beside(areas=["clients", "invoices"])
+        self.left_out(self.f.judge(), "receipt-disagrees", "it disagrees on areas")
+
+    def test_a_run_at_the_head_whose_receipt_was_rewritten_is_refused_by_name_and_not_as_no_run(self):
+        self.f.receipt(RID, HEAD)
+        self.f.beside(egress={"verdict": "clean", "why": "nothing was reached"}, stopped_by="deadline")
+        self.left_out(self.f.judge(), "receipt-disagrees", "is not the run's own record")
+
+    def test_a_run_at_the_head_whose_receipt_was_taken_away_is_refused_by_name_and_not_as_no_run(self):
+        rdir = self.f.receipt(RID, HEAD)
+        os.remove(os.path.join(rdir, "receipt.json"))
+        self.left_out(self.f.judge(), "receipt-disagrees", "it is gone")
+
+    def test_a_run_that_keeps_no_record_of_its_own_is_no_attempt_and_is_named(self):
+        self.f.receipt(RID, HEAD)
+        shutil.rmtree(self.f.kept())
+        self.left_out(self.f.judge(), "run-not-kept", "keeps no record of its own")
+
+    def test_a_refused_run_is_never_counted_toward_a_pass_and_the_tally_says_what_was_seen(self):
+        self.f.receipt(RID, HEAD)
+        self.f.beside(stopped_by="deadline")
+        out = self.f.judge()
+        self.assertFalse(out["passed"])
+        entry = v.tally_read(SLUG, home=self.f.home)[7]
+        self.assertEqual((entry["passed"], entry["kinds"]), (False, ["no-record"]))
+
+    def test_a_refused_run_beside_one_that_reads_does_not_hold_the_merge(self):
+        self.f.receipt(RID, HEAD)
+        self.f.receipt(RID_TWIN, HEAD)
+        self.f.beside(RID_TWIN, stopped_by="deadline")
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["no-record"])
+        self.allowed(out)
+
+    def test_a_record_posted_at_the_head_is_the_attempt_and_its_rewritten_receipt_is_listed(self):
+        self.f.receipt(RID, HEAD)
+        self.f.beside(stopped_by="deadline")
+        self.f.comments = [comment(record())]
+        self.allowed(self.f.judge(), "receipt-disagrees")
+
+    def test_the_rule_the_refusal_states_is_the_one_it_counts_by(self):
+        out = self.f.judge()
+        self.assertIn("this machine keeps the record of a run run_session.py start made at this head naming it, with"
+                      " the receipt beside that run still that record", out["text"])
+        self.assertNotIn("holds a receipt run_session.py start wrote", out["text"])
 
     def test_a_record_at_a_commit_the_area_changed_since_is_no_attempt_at_the_head(self):
         self.f.receipt(RID_OLD, OLD)
@@ -2629,13 +2805,13 @@ class Readers(unittest.TestCase):
         self.assertEqual(v.load_drives(RID, home=self.home), [])
 
     def test_drives_read_every_call(self):
-        write(os.path.join(self.home, "receipts", RID, "drives.jsonl"),
+        write(os.path.join(self.home, "kept", RID, "drives.jsonl"),
               '{"at": "x", "area": "invoices", "args": [], "exit": 0}\n\n{"area": "clients", "exit": 2}\n')
         self.assertEqual([(d["area"], d["exit"]) for d in v.load_drives(RID, home=self.home)],
                          [("invoices", 0), ("clients", 2)])
 
     def test_a_malformed_drive_line_is_named(self):
-        write(os.path.join(self.home, "receipts", RID, "drives.jsonl"), '{"area": 3, "exit": "no"}\n')
+        write(os.path.join(self.home, "kept", RID, "drives.jsonl"), '{"area": 3, "exit": "no"}\n')
         with self.assertRaises(v.VerificationError) as e:
             v.load_drives(RID, home=self.home)
         self.assertEqual(e.exception.problems[0][0], "drives-bad-line")
@@ -3157,15 +3333,15 @@ class NextSteps(unittest.TestCase):
 
     def test_a_receipt_that_could_not_be_read(self):
         f = self.fresh()
-        write(os.path.join(f.home, "receipts", RID, "receipt.json"), "{not json")
+        write(os.path.join(f.kept(), "receipt.json"), "{not json")
         self.says(f.judge(), "receipt-unreadable", "receipt %s could not be read (" % RID, "). " + NEW_RECEIPT)
         f = self.fresh()
-        write(os.path.join(f.home, "receipts", RID, "drives.jsonl"), "{not json\n")
+        write(os.path.join(f.kept(), "drives.jsonl"), "{not json\n")
         self.says(f.judge(), "receipt-unreadable", "the drive log of receipt %s could not be read (" % RID,
                   "). " + NEW_RECEIPT)
         f = self.fresh()
         f.render_all = False
-        write(os.path.join(f.home, "receipts", RID, "rendered.jsonl"), "{not json\n")
+        write(os.path.join(f.kept(), "rendered.jsonl"), "{not json\n")
         self.says(f.judge(), "receipt-unreadable", "the rendered record log of receipt %s could not be read (" % RID,
                   "). " + NEW_RECEIPT)
 
@@ -3970,16 +4146,202 @@ class Need(unittest.TestCase):
                         "    if k in args:\n        sys.stdout.write(out)\n        sys.exit(0)\n"
                         "sys.stderr.write('gh: Not Found (HTTP 404)')\nsys.exit(1)\n" % (sys.executable, answers))
             os.chmod(fake, 0o755)
+            state = os.path.join(tmp, "allowance")
+            os.mkdir(state)
             env = dict(os.environ, PATH=os.path.dirname(fake) + os.pathsep + os.environ.get("PATH", ""),
-                       VERIFICATION_HOME=self.f.home)
+                       VERIFICATION_HOME=self.f.home, GH_ALLOWANCE_RETRIES="0", GH_ALLOWANCE_STATE_DIR=state)
             cli = [sys.executable, os.path.join(HERE, "merge_check.py"), "need", "--repo"]
             r = subprocess.run(cli + [SLUG, "--pr", "7"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(json.loads(r.stdout)["decision"], "merge")
+            # The run's allowance files are kept in this test's own folder, never the Mac's TMPDIR.
+            self.assertTrue(glob.glob(os.path.join(state, "gh-allowance-stop.*")), os.listdir(state))
             r = subprocess.run(cli + ["../x", "--pr", "7"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 4, r.stderr)
             r = subprocess.run(cli + [SLUG, "--pr", "²"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 2, r.stderr)
+
+
+class NeedModes(OlderRecord, unittest.TestCase):
+    """need() asks GitHub for the file modes with the GraphQL document written on the command line
+    (claude-config#5308), where the guard on gh reads it and sees it merges nothing. A document read
+    from a file names no pull request, so the guard held that read as a possible merge."""
+
+    MODES_CALL = re.compile(r"c(\d+):object\(oid:\$c\1\)\{\.\.\. on Commit\{oid ((?:f\d+:file\(path:\$p\d+\)"
+                            r"\{path mode type\} ?)*)\}\}")
+
+    def setUp(self):
+        super().setUp()
+        self.f.rendered(record(sha=OLD, rid=RID_OLD))
+        self.calls = []
+        self.fail_batch = None  # which modes call (counted from 1) GitHub fails, or answers with batch_text
+        self.batch_text = None
+
+    def asked(self, args):
+        """The (commit, path) pairs a modes call asks for, read from its query and variables as
+        GitHub reads them: each commit's object holds the files asked at it."""
+        fields = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "-f")
+        out = set()
+        for c, body in self.MODES_CALL.findall(fields["query"]):
+            for p in re.findall(r"file\(path:\$p(\d+)\)", body):
+                out.add((fields["c" + c], fields["p" + p]))
+        return out
+
+    def modes_calls(self):
+        return [c for c in self.calls if c[:2] == ["api", "graphql"]]
+
+    def gh(self, args):
+        self.calls.append(list(args))
+        f = self.f
+        if args[:2] == ["pr", "view"]:
+            return 0, json.dumps(f.view), ""
+        if args[:2] == ["api", "graphql"]:
+            n = len(self.modes_calls())
+            if n == self.fail_batch and self.batch_text is None:
+                return 1, "", "gh: Server Error (HTTP 502)"
+            if n == self.fail_batch:
+                return 0, self.batch_text, ""
+            return 0, json.dumps(modes_answer({k: f.modes[k] for k in self.asked(args) if k in f.modes})), ""
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if url == "repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, BASE):
+            return 0, json.dumps(f.areas), ""
+        if url == "repos/%s/pulls/7/files?per_page=100" % SLUG:
+            return 0, json.dumps(f.files), ""
+        if url == "repos/%s/issues/7/comments?per_page=100" % SLUG:
+            return 0, json.dumps([{"body": b} for b in f.comments]), ""
+        for a in f.areas["areas"]:
+            if url == "repos/%s/contents/%s?ref=%s" % (SLUG, a["guide"], BASE):
+                return 0, f.guides[a["name"]], ""
+        for sha, answer in f.compares.items():
+            if url == "repos/%s/compare/%s...%s" % (SLUG, sha, HEAD):
+                return 0, json.dumps(answer), ""
+        for (a, b), answer in f.diffs.items():
+            if url == "repos/%s/compare/%s...%s" % (SLUG, a, b):
+                return 0, json.dumps(answer), ""
+        return 1, "", "gh: unexpected call %r" % (args,)
+
+    def need(self, limit=None):
+        if limit is None:
+            return mc.need(SLUG, 7, gh=self.gh, home=self.f.home)
+        saved, mc.MODES_ARGS_MAX = mc.MODES_ARGS_MAX, limit
+        try:
+            return mc.need(SLUG, 7, gh=self.gh, home=self.f.home)
+        finally:
+            mc.MODES_ARGS_MAX = saved
+
+    def two_areas(self):
+        other = "src/clients/list.ts"
+        self.merged(rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *OWN, *MAINS),
+                    more=[(other, rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *OWN, *MAINS))])
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD), record(area="clients", sha=OLD, rid=RID_OLD))]
+        self.f.receipt(RID_OLD, OLD, areas=["invoices", "clients"],
+                       drives=({"area": "invoices", "exit": 0}, {"area": "clients", "exit": 0}))
+        self.f.rendered(record(sha=OLD, rid=RID_OLD), record(area="clients", sha=OLD, rid=RID_OLD))
+        return {(c, p) for c in (MB_THEN, OLD, MB_NOW, HEAD) for p in (PATH, other)}
+
+    @staticmethod
+    def size(args):
+        return sum(len(a.encode("utf-8")) + 1 for a in args)
+
+    def one_file_a_read(self, wanted):
+        """A limit that holds the words asking for any one file's four commits and not for two files."""
+        limit = max(self.size(mc._modes_args(mc._modes_request(SLUG, {w for w in wanted if w[1] == p})))
+                    for p in {p for _, p in wanted})
+        self.assertGreater(self.size(mc._modes_args(mc._modes_request(SLUG, wanted))), limit)
+        return limit
+
+    def test_the_modes_query_is_sent_on_the_command_line_and_answered_as_before(self):
+        self.clean_merge()
+        out = self.need()
+        calls = self.modes_calls()
+        self.assertEqual(len(calls), 1, self.calls)
+        args = calls[0]
+        self.assertNotIn("--input", args)
+        self.assertFalse([a for a in args if a.startswith("@") or "=@" in a], args)
+        self.assertTrue(all(args[i] == "-f" for i in range(2, len(args), 2)), args)
+        query = [a for a in args if a.startswith("query=")]
+        self.assertEqual(len(query), 1, args)
+        self.assertTrue(query[0].startswith("query=query("), query)
+        self.assertIn("owner=acme", args)
+        self.assertIn("name=widget", args)
+        self.assertEqual(self.asked(args), {(c, PATH) for c in (MB_THEN, OLD, MB_NOW, HEAD)})
+        self.assertEqual((out["decision"], out["run_areas"], out["faults"]), ("merge", [], {}))
+
+    def test_a_mode_the_answer_reports_changed_makes_the_record_stale_as_before(self):
+        self.clean_merge()
+        self.modes(PLAIN, PLAIN, PLAIN, EXEC)
+        out = self.need()
+        self.assertEqual(out["run_areas"], ["invoices"])
+        self.assertIn("stale-record", out["faults"]["invoices"])
+
+    def test_a_query_too_long_for_one_call_is_sent_in_several_that_ask_for_every_mode_once(self):
+        wanted = self.two_areas()
+        limit = self.one_file_a_read(wanted)
+        out = self.need(limit=limit)
+        calls = self.modes_calls()
+        self.assertEqual(len(calls), 2)
+        for args in calls:
+            self.assertLessEqual(self.size(args), limit)
+        asked = [self.asked(args) for args in calls]
+        self.assertEqual(set().union(*asked), wanted)
+        self.assertEqual(sum(len(a) for a in asked), len(wanted))
+        self.assertEqual((out["decision"], out["run_areas"]), ("merge", []))
+
+    def test_a_mode_changed_in_the_second_of_two_reads_makes_the_record_stale(self):
+        # Files are asked in the order of their paths, so the later path is in the second read.
+        wanted = self.two_areas()
+        later = max(p for _, p in wanted)
+        self.modes(PLAIN, PLAIN, PLAIN, EXEC, path=later)
+        out = self.need(limit=self.one_file_a_read(wanted))
+        self.assertEqual(len(self.modes_calls()), 2)
+        self.assertIn(later, {p for _, p in self.asked(self.modes_calls()[1])})
+        self.assertEqual(out["run_areas"], ["invoices"] if later == PATH else ["clients"])
+
+    def test_one_modes_call_that_fails_is_a_failed_read(self):
+        wanted = self.two_areas()
+        self.fail_batch = 2
+        with self.assertRaises(v.VerificationError) as e:
+            self.need(limit=self.one_file_a_read(wanted))
+        self.assertEqual(len(self.modes_calls()), 2)
+        self.assertIn("HTTP 502", str(e.exception.problems))
+
+    def test_one_modes_call_answering_an_error_is_refused_as_one_answer_would_be(self):
+        wanted = self.two_areas()
+        self.fail_batch = 2
+        self.batch_text = json.dumps({"data": None, "errors": [{"message": "Something went wrong"}]})
+        with self.assertRaises(v.VerificationError) as e:
+            self.need(limit=self.one_file_a_read(wanted))
+        self.assertIn("reported an error", str(e.exception.problems))
+
+    def test_the_largest_realistic_ask_is_cut_into_calls_under_the_limit(self):
+        # An area's record is judged against GitHub's compares, which list at most COMPARE_FILES_CAP
+        # files, so an area asks at most that many files at its four commits. Here ten areas at ten
+        # different record commits, every path long, all asked in one pass.
+        wanted = set()
+        for area in range(10):
+            commits = ["%040x" % (area * 4 + k + 1) for k in range(3)] + [HEAD]
+            for n in range(mc.COMPARE_FILES_CAP):
+                path = "src/area%d/%s/file%03d.ts" % (area, "deeply/nested/folder/" * 6, n)
+                wanted |= {(c, path) for c in commits}
+        calls = mc._modes_calls(SLUG, sorted(wanted))
+        self.assertGreater(len(calls), 1)
+        got = set()
+        for args in calls:
+            self.assertLessEqual(self.size(args), mc.MODES_ARGS_MAX)
+            got |= self.asked(args)
+        self.assertEqual(got, wanted)
+        self.assertEqual(mc._modes_calls(SLUG, [(HEAD, PATH)]),
+                         [mc._modes_args(mc._modes_request(SLUG, [(HEAD, PATH)]))])
+
+    def test_a_path_holding_a_byte_that_is_not_utf8_is_measured_not_raised_on(self):
+        # A file name git holds as bytes that are not UTF-8 reaches Python as a lone surrogate.
+        odd = "src/caf\udce9.ts"
+        wanted = [(HEAD, PATH), (HEAD, odd)]
+        calls = mc._modes_calls(SLUG, wanted)
+        got = set()
+        for args in calls:
+            got |= self.asked(args)
+        self.assertEqual(got, set(wanted))
 
 
 if __name__ == "__main__":

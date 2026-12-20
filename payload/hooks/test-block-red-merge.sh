@@ -879,6 +879,175 @@ if denied "$out"; then
 else pass; fi
 rm -rf "$dir"
 
+echo "block-red-merge: a workflow that skipped every job tested nothing (claude-config#5018)"
+
+# GitHub lists a job its own condition skipped as SKIPPED and counts it as passing, a required check
+# included. That is right for one job of a workflow whose other jobs ran. A workflow that skipped
+# every job ran nothing on the head, so reading it as green merges a tree nothing tested. The shape
+# is the one GitHub answers: a skipped job is COMPLETED and SKIPPED with a start time, and a skipped
+# matrix job is listed under its unexpanded name.
+refused_skipped() { denied "$1" && holds "$1" "is not green: " && holds "$1" "skipped every job"; }
+PART_RAW='suites part ${{ matrix.part }}'
+SK_DEAL=$(run_json tests deal COMPLETED SKIPPED "$T1")
+SK_PARTS=$(run_json tests "$PART_RAW" COMPLETED SKIPPED "$T1")
+SK_SUITE=$(run_json tests suite COMPLETED SKIPPED "$T1")
+OTHER_GREEN=$(run_json "account limits app" app COMPLETED SUCCESS "$T1")
+
+# 1. The head's only workflow skipped every job: refused, naming the workflow and its jobs.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_skipped "$out"; then pass; else
+  fail "#5018 a pull request whose only workflow skipped every job was let through as green: $out"; fi
+if holds "$out" "tests skipped every job" && holds "$out" "deal" && holds "$out" "suite"; then pass; else
+  fail "#5018 the refusal does not name the workflow that ran nothing and its jobs: $out"; fi
+if holds "$out" "ALLOW_RED_MERGE=1"; then pass; else
+  fail "#5018 the refusal does not name the word that lifts a rule about the checks: $out"; fi
+rm -rf "$dir"
+
+# 2. Another workflow's green check does not answer for it, in either order of the list.
+for order in "$OTHER_GREEN,$SK_DEAL,$SK_PARTS,$SK_SUITE" "$SK_SUITE,$SK_PARTS,$SK_DEAL,$OTHER_GREEN"; do
+  dir=$(make_repo without-tool "$(rollup_of "$order")")
+  out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+  if refused_skipped "$out"; then pass; else
+    fail "#5018 a workflow that skipped every job was let through beside another workflow's green check: $out"; fi
+  if holds "$out" "account limits app skipped"; then
+    fail "#5018 the workflow that ran was named as one that skipped every job: $out"; else pass; fi
+  rm -rf "$dir"
+done
+
+# 3. Control: a workflow with jobs that ran and jobs that were skipped is green, as it was. The
+#    list is the shape of claude-config #5040's.
+dir=$(make_repo without-tool "$(rollup_of \
+  "$(run_json tests suite COMPLETED SUCCESS "$T1")" \
+  "$(run_json "suites at a shifted clock" "the shift on the runner, a year ahead" COMPLETED SUCCESS "$T1")" \
+  "$(run_json "suites at a shifted clock" "the shift on the runner, a day behind" COMPLETED SUCCESS "$T1")" \
+  "$(run_json "suites at a shifted clock" deal COMPLETED SKIPPED "$T1")" \
+  "$(run_json "suites at a shifted clock" 'suites part ${{ matrix.part }}, ${{ needs.deal.outputs.name }}' COMPLETED SKIPPED "$T1")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then
+  fail "#5018 control: a workflow with skipped jobs beside jobs that ran was refused: $out"; else pass; fi
+rm -rf "$dir"
+
+# 4. A later run of the same workflow that ran its jobs and passed is the verdict: the skipped run
+#    before it is superseded check by check, and the matrix job's unexpanded name, which no later
+#    run reports under, does not hold the workflow back.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE" \
+  "$(run_json tests deal COMPLETED SUCCESS "$T2")" "$(run_json tests "suites part 1" COMPLETED SUCCESS "$T2")" \
+  "$(run_json tests suite COMPLETED SUCCESS "$T2")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then
+  fail "#5018 a skipped run superseded by a run that passed was still refused: $out"; else pass; fi
+rm -rf "$dir"
+
+# 5. The later run still going is not green, in the words the gate has for a check still running.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE" \
+  "$(run_json tests deal IN_PROGRESS "" "$T2")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "deal=PENDING"; then pass; else
+  fail "#5018 a skipped run whose later run is still going was not refused as pending: $out"; fi
+rm -rf "$dir"
+
+# 6. A later run that failed is red, not a workflow that skipped.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE" \
+  "$(run_json tests deal COMPLETED SUCCESS "$T2")" "$(run_json tests suite COMPLETED FAILURE "$T2")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "suite=FAILURE"; then pass; else
+  fail "#5018 a skipped run whose later run failed was not refused on the failure: $out"; fi
+rm -rf "$dir"
+
+# 6a. A skipped run's start time does not order it against a run that ran: GitHub can stamp a
+#     draft's skipped job after the start of the run that marking it ready began on the same head.
+#     So a skipped run never answers for a run of the same check that ran, whichever is stamped
+#     later: a pass is the verdict, a failure is the verdict, and one still going is waited on.
+#     With no run that ran, the skipped one stands and the workflow ran nothing.
+STAMP_RAN='2026-09-14T17:49:01Z'; STAMP_SKIP='2026-09-14T17:49:04Z'
+DOC_SKIP=$(run_json "Doc links" "Doc links" COMPLETED SKIPPED "$STAMP_SKIP")
+dir=$(make_repo without-tool "$(rollup_of "$DOC_SKIP" "$(run_json "Doc links" "Doc links" COMPLETED SUCCESS "$STAMP_RAN")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then
+  fail "#5018 a run that passed was refused on a skipped run of the same check stamped after it: $out"; else pass; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$(run_json "Doc links" "Doc links" COMPLETED FAILURE "$STAMP_RAN")" "$DOC_SKIP")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "Doc links=FAILURE"; then pass; else
+  fail "#5018 a run that failed was not refused on its failure beside a skipped run stamped after it: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$DOC_SKIP" "$(run_json "Doc links" "Doc links" IN_PROGRESS "" "$STAMP_RAN")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "Doc links=PENDING"; then pass; else
+  fail "#5018 a run still going was not waited on beside a skipped run stamped after it: $out"; fi
+rm -rf "$dir"
+# A run with no date still makes every run of its check count, a skipped one included, so leaving
+# skipped runs out never hides a failure that an undated run made count.
+dir=$(make_repo without-tool "$(rollup_of "$(run_json "Doc links" "Doc links" COMPLETED FAILURE "$STAMP_RAN")" \
+  "$(run_json "Doc links" "Doc links" COMPLETED SUCCESS "$STAMP_SKIP")" "$(run_json "Doc links" "Doc links" COMPLETED SKIPPED "")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "Doc links=FAILURE"; then pass; else
+  fail "#5018 an undated skipped run let a later pass hide a failure that every run counted for: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$OTHER_GREEN" "$DOC_SKIP")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_skipped "$out" && holds "$out" "Doc links skipped every job (Doc links)"; then pass; else
+  fail "#5018 a skipped run with no run of its check that ran was let through: $out"; fi
+rm -rf "$dir"
+
+# 7. Control: a skipped check that belongs to no workflow (another app's, by its details link) is
+#    read as it was. Only a workflow's jobs are counted, since only a workflow is known to have had
+#    work to run.
+dir=$(make_repo without-tool "$(rollup_of "$(run_json tests suite COMPLETED SUCCESS "$T1")" \
+  '{"__typename":"CheckRun","workflowName":"","name":"preview","status":"COMPLETED","conclusion":"SKIPPED","startedAt":"2026-09-14T17:20:00Z","detailsUrl":"https://preview.example.com/deployments/41"}')")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then
+  fail "#5018 control: a skipped check of no workflow was refused: $out"; else pass; fi
+rm -rf "$dir"
+
+# 9. A skipped job GitHub's answer names no workflow for cannot be placed, so the rule cannot tell
+#    whether its workflow ran anything. It is refused, naming the checks and what could not be read:
+#    a job of an Actions run by its details link, and a check with neither a workflow nor a link.
+unplaced_refused() { denied "$1" && holds "$1" "names no workflow for" && holds "$1" "ALLOW_RED_MERGE=1"; }
+no_wf() {  # $1 = name, $2 = details link ("" for none) ; a skipped check with no workflow name
+  jq -nc --arg n "$1" --arg u "$2" '{__typename:"CheckRun",name:$n,status:"COMPLETED",conclusion:"SKIPPED",startedAt:"2026-09-14T17:20:00Z"}
+    + (if $u == "" then {} else {detailsUrl:$u} end)'
+}
+ACTIONS_JOB="https://github.com/acme/widget/actions/runs/61/job/1"
+dir=$(make_repo without-tool "$(rollup_of "$(no_wf deal "$ACTIONS_JOB")" "$(no_wf suite "$ACTIONS_JOB")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if unplaced_refused "$out" && holds "$out" "deal, suite"; then pass; else
+  fail "#5018 skipped Actions jobs with no workflow name were let through, or the refusal does not name them: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$OTHER_GREEN" "$(no_wf suite "$ACTIONS_JOB")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if unplaced_refused "$out"; then pass; else
+  fail "#5018 a skipped Actions job with no workflow name was let through beside another workflow's green check: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$OTHER_GREEN" "$(no_wf mystery "")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if unplaced_refused "$out" && holds "$out" "mystery"; then pass; else
+  fail "#5018 a skipped check with no workflow name and no details link was let through: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$(no_wf suite "$ACTIONS_JOB")" | jq -c '. + {headRefName: "feat/x"}')")
+if denied "$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --squash --match-head-commit $HEAD_SHA")"; then
+  fail "#5018 the checks' override did not lift the refusal of a skipped job that could not be placed"; else pass; fi
+rm -rf "$dir"
+
+# 10. The rule itself, handed what is not a list of verdicts: an error, never an answer of none,
+#     and a caller that cannot tell which refuses. Read from the copy this suite's gate runs.
+said_rc() { ( . "$(dirname "$HOOK")/lib/merge-read.sh" >/dev/null 2>&1; printf '%s' "$1" | mt_skipped_said >/dev/null 2>&1; echo $? ); }
+for bad in '' 'null' '{}' '[] []' 'not json'; do
+  if [ "$(said_rc "$bad")" = 0 ]; then
+    fail "#5018 mt_skipped_said answered none for [$bad], which is not a list of verdicts"; else pass; fi
+done
+if [ "$(said_rc '[]')" = 0 ]; then pass; else
+  fail "#5018 control: mt_skipped_said did not answer for an empty list of verdicts"; fi
+if [ "$(said_rc '[{"name":"deal","result":"SKIPPED","url":"","workflow":""}]')" = 3 ]; then pass; else
+  fail "#5018 mt_skipped_said did not return 3 for a skipped check it cannot place"; fi
+
+# 11. A rule about the checks, so the checks' own word lifts it, for a merge that pins its head.
+dir=$(make_repo without-tool "$(rollup_of "$SK_DEAL" "$SK_PARTS" "$SK_SUITE" | jq -c '. + {headRefName: "feat/x"}')")
+if denied "$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --squash --match-head-commit $HEAD_SHA")"; then
+  fail "#5018 the checks' override did not lift the rule about a workflow that skipped every job"; else pass; fi
+rm -rf "$dir"
+
 echo "block-red-merge: the pin goes on the gh invocation, not after a pipe (#382)"
 
 # The refusal used to build its suggestion as the whole command plus the flag, so a piped merge came
@@ -2234,30 +2403,74 @@ held_left() {  # $1 = a repo dir ; prints the pids its gh left running, and stop
   done
   printf '%s' "$left"
 }
+# On a loaded Mac the 2 seconds (the suite's setting, not measured) can be spent before the hook
+# reaches its first read (claude-config#5465): it then says gh was not asked, its own answer for a deadline already spent,
+# and lets the merge through with the same notice. Such a run cannot show gh held, so the rows that
+# judge the hold print a SUITE-PART-UNMEASURED line, never a pass, and the notice is judged against
+# what the hook said. Anything else, gh neither held nor said not asked, is judged as before and fails.
+BRM_SPENT="gh was not asked: the 2 seconds block-red-merge.sh gives its reads under ALLOW_RED_MERGE=1 were spent"
+spent_unasked() {  # $1 = a repo dir, $2 = the hook's stdout ; true when gh was never started and the hook said why
+  [ ! -s "$1/gh-held.pids" ] && holds "$2" "$BRM_SPENT"
+}
+judge_never_answers() {  # $1 = a repo dir, $2 = the hook's stdout, $3 = its exit code
+  local dir="$1" out="$2" rc="$3" left
+  if spent_unasked "$dir" "$out"; then
+    echo "SUITE-PART-UNMEASURED #4839 the hook waiting on a gh that never answers and asking it once only, because under load the 2 seconds the override gives its reads were spent before gh was asked, which the hook said (#5465)"
+    if [ "$rc" -eq 0 ] && unchecked "$out"; then pass; else
+      fail "#4839 under the override, with the time for its reads spent before gh was asked, the merge was not let through with a notice saying so (rc=$rc): $out"; fi
+  else
+    if [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
+      fail "#4839 under the override the hook waited on a gh that never answers (rc=$rc, gh ended by itself: $([ -e "$dir/gh-ended" ] && echo yes || echo no)): $out"; fi
+    if unchecked "$out" && says "$out" "did not answer"; then pass; else
+      fail "#4839 under the override a branch that could not be read in time was not let through with a notice saying so: $out"; fi
+    if [ "$(grep -c . "$dir/gh-held.pids" 2>/dev/null)" = 2 ]; then pass; else
+      fail "#4839 once the time for the override's reads was spent, gh was asked again: $(grep -c . "$dir/gh-held.pids" 2>/dev/null) pids, two to a call"; fi
+  fi
+  left="$(held_left "$dir")"
+  if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+}
 dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
 hang_gh "$dir"
 out="$(BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
-if [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
-  fail "#4839 under the override the hook waited on a gh that never answers (rc=$rc, gh ended by itself: $([ -e "$dir/gh-ended" ] && echo yes || echo no)): $out"; fi
-if unchecked "$out" && says "$out" "did not answer"; then pass; else
-  fail "#4839 under the override a branch that could not be read in time was not let through with a notice saying so: $out"; fi
-if [ "$(grep -c . "$dir/gh-held.pids" 2>/dev/null)" = 2 ]; then pass; else
-  fail "#4839 once the time for the override's reads was spent, gh was asked again: $(grep -c . "$dir/gh-held.pids" 2>/dev/null) pids, two to a call"; fi
-left="$(held_left "$dir")"
-if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+judge_never_answers "$dir" "$out" "$rc"
 rm -rf "$dir"
 # A merge through the GitHub API whose pull request GitHub never names ends inside the same time,
-# and is refused as a merge nothing can name.
+# and is refused as a merge nothing can name. Under load the time can be spent before gh is asked,
+# judged as above; the refusal is judged either way.
+judge_never_names() {  # $1 = a repo dir, $2 = the hook's stdout, $3 = its exit code
+  local dir="$1" out="$2" rc="$3" left
+  if spent_unasked "$dir" "$out"; then
+    echo "SUITE-PART-UNMEASURED #4839 the hook waiting on a gh that never names an API merge's pull request, because under load the 2 seconds the override gives its reads were spent before gh was asked, which the hook said (#5465)"
+  elif [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
+    fail "#4839 under the override the hook waited on a gh that never names an API merge's pull request (rc=$rc): $out"; fi
+  if [ "$rc" -eq 0 ] && denied "$out" && holds "$out" "GitHub could not say which pull request that is"; then pass; else
+    fail "#4839 under the override an API merge GitHub never named was not refused: $out"; fi
+  left="$(held_left "$dir")"
+  if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+}
 dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
 hang_gh "$dir"
 out="$(BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "ALLOW_RED_MERGE=1 $(GQL_MUT mergePullRequest "")" 2>/dev/null)"; rc=$?
-if [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
-  fail "#4839 under the override the hook waited on a gh that never names an API merge's pull request (rc=$rc): $out"; fi
-if denied "$out" && holds "$out" "GitHub could not say which pull request that is"; then pass; else
-  fail "#4839 under the override an API merge GitHub never named was not refused: $out"; fi
-left="$(held_left "$dir")"
-if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+judge_never_names "$dir" "$out" "$rc"
 rm -rf "$dir"
+# The branch those rows take under load, forced: the hook's clock started past the 2 seconds (a
+# setting, not measured), as a loaded Mac leaves it, takes the SUITE-PART-UNMEASURED line with no failure and no pass for the
+# hold, so the rows cannot go red on load and cannot read as measured either.
+forced_spent() {  # $1 = a label, $2 = the judge, $3 = the command
+  local dir out rc judged
+  dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+  hang_gh "$dir"
+  out="$(BASH_ENV="$(clock_at 2)" BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "$3" 2>/dev/null)"; rc=$?
+  "$2" "$dir" "$out" "$rc" > "$dir/judged"
+  judged="$(cat "$dir/judged")"
+  case "$judged" in
+    "SUITE-PART-UNMEASURED "*"were spent before gh was asked"*) case "$judged" in *FAIL*) fail "#5465 $1, forced to spend its time before gh was asked, failed: $judged" ;; *) pass ;; esac ;;
+    *) fail "#5465 $1, forced to spend its time before gh was asked, did not say it was unmeasured: $judged (hook said: $out)" ;;
+  esac
+  rm -rf "$dir"
+}
+forced_spent "a gh that never answers" judge_never_answers "$OVER"
+forced_spent "a gh that never names an API merge's pull request" judge_never_names "ALLOW_RED_MERGE=1 $(GQL_MUT mergePullRequest "")"
 # The time the override's reads are given when nothing sets it is 25 seconds (a setting, not
 # measured), inside the 30 the harness gives the hook. Read off the gate with its clock started far
 # past that: no call to gh is made, and the notice names the time that was spent.

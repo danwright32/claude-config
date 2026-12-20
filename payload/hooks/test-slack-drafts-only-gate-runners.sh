@@ -20,6 +20,9 @@
 # lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
 # are the one thing each holds a copy of, below, because the gate reads functions only where they
 # are called.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -141,6 +144,43 @@ for arm in held unheld; do
       "$(if [ "$marks" -gt 2 ]; then echo ok; else echo "it read the file $marks times, so that count reads the same whether or not a reading is held"; fi)"
   fi
 done
+
+echo "slack drafts only: a file sourced from six places is cut into records once (#5387)"
+# Counted from the phase log, which no load can move (L290). A judgement asks for a sourced file's
+# commands once for each place that sources it, and each asking read the text for quoting and cut it
+# into records again. The control is the same script sourcing the file from one place: every_command must
+# be asked more often with six, or the fixture repeats nothing and an equal count proves nothing (L1).
+cat > "$T/held/sourced-lib.sh" <<'LIB'
+greet() {
+  printf '%s\n' "hello 'there'" "a"'b'"c" $'x\ty'
+  local name="${1:-world}"
+  echo "hi ${name}" 'and' "more"'words'
+}
+LIB
+: > "$T/held/sources-1.sh"; : > "$T/held/sources-6.sh"
+for k in 1 2 3 4 5 6; do
+  line="$(printf 'f%s() { . %s/sourced-lib.sh; greet "%s"; }\nf%s' "$k" "$T/held" "$k" "$k")"
+  [ "$k" = 1 ] && printf '%s\n' "$line" >> "$T/held/sources-1.sh"
+  printf '%s\n' "$line" >> "$T/held/sources-6.sh"
+done
+for k in 1 6; do
+  rc="$(held_judged "$HOOK" "sources-$k" "bash $T/held/sources-$k.sh")"
+  eval "rc_$k=\$rc asked_$k=\$(held_n sources-$k sw.every_command) quoted_$k=\$(held_n sources-$k sw._quoting_off_all) cut_$k=\$(held_n sources-$k sw._records)"
+done
+sourced=ok
+[ "$rc_1" = 0 ] && [ "$rc_6" = 0 ] || sourced="a script sourcing one file was refused (exit $rc_1 and $rc_6): $(head -c 300 "$T/held/sources-6.out")"
+if [ "$sourced" = ok ] && { [ -z "$asked_1" ] || [ -z "$asked_6" ] || [ -z "$quoted_1" ] || [ -z "$quoted_6" ] || [ -z "$cut_1" ] || [ -z "$cut_6" ]; }; then
+  sourced="the gate's phases name no every_command, _quoting_off_all or _records ('$asked_1' '$asked_6' '$quoted_1' '$quoted_6' '$cut_1' '$cut_6'), so nothing was counted: $(head -c 300 "$T/held/sources-6.log" 2>&1)"
+fi
+check "a script sourcing one file from six places is allowed, and its readings are counted (#5387)" "$sourced"
+if [ "$sourced" = ok ]; then
+  check "sourcing one file from six places asks for its commands more often than from one, so the counts can differ (#5387)" \
+    "$(if [ "$asked_6" -gt "$asked_1" ]; then echo ok; else echo "every_command was asked $asked_6 times with six places and $asked_1 with one"; fi)"
+  check "a file sourced from six places is read for quoting as often as from one (#5387)" \
+    "$(if [ "$quoted_1" -ge 1 ] && [ "$quoted_6" = "$quoted_1" ]; then echo ok; else echo "_quoting_off_all ran $quoted_6 times with six places and $quoted_1 with one"; fi)"
+  check "a file sourced from six places is cut into records as often as from one (#5387)" \
+    "$(if [ "$cut_6" = "$cut_1" ]; then echo ok; else echo "_records ran $cut_6 times with six places and $cut_1 with one"; fi)"
+fi
 
 echo "slack drafts only: timing the gate's phases changes no verdict (claude-config#3170)"
 
@@ -546,13 +586,26 @@ def medians(calls):
             took[i].append(time.process_time() - t0)
     return [statistics.median(t) for t in took], got
 wrong = []
+# The walk over main's runs reads sh_binds_outside as a share of this limit (#4370), and main's runs
+# land on runners whose cut takes 0.013 to 0.035 s for the same work. So the limit must scale with
+# the cut and nothing else: the same work done k times faster must read the same share (#5428). A
+# fixed margin in seconds is a larger part of a fast runner's limit, so its share reads lower. Over
+# 141 runs of main sh_binds_outside read 0.93 to 1.18 of the cut, so 1.25 leaves no run past it.
+def outside_limit_of(cut):
+    return cut * 1.25
+for k in (0.25, 4.0):
+    if abs(outside_limit_of(0.03 * k) - k * outside_limit_of(0.03)) > 1e-9:
+        wrong.append("the outside limit does not scale with its cut: %.4f s at a cut of %.4f s but %.4f s at %.4f s,"
+                     " so a faster runner reads a different share of it for the same work"
+                     % (outside_limit_of(0.03), 0.03, outside_limit_of(0.03 * k), 0.03 * k))
+        break
 s = 'fz() { local Yq=quiet.sh; echo "' + "Yq=1 " * 1500 + '"; bash "$DIR/$Yq"; }\nfz\n'
 at = s.index("local")
 spans = [(at, s.index(";", at))]
 j = gate.Judge(gate.load_reader())
 (cut, outside), (_, got) = medians([lambda: gate.Judge.sh_binds("Yq", gate.sh_cut_sorted(s, spans)),
                                     lambda: j.sh_binds_outside("Yq", s, spans)])
-outside_limit = cut * 1.25 + 0.01
+outside_limit = outside_limit_of(cut)
 if got is not False or outside > outside_limit:
     wrong.append("sh_binds_outside answered %r in %.3f s where sh_binds over the cut text took %.3f s" % (got, outside, cut))
 line = "echo " + "for format reads export " * 700 + "; read Yz\n"
@@ -585,8 +638,9 @@ if got[0] is None or got[0].start() != m.start() or got[2] != -1 or got[3] is no
 print("; ".join(wrong) or "ok")
 # Each limit is printed beside its reading: tools/gate-cost-rows.py reads both, and the walk over
 # main's runs holds the share of the limit over main's last runs (#4370). It reads nothing after the
-# second limit.
-print("long lines (#4427): sh_binds_outside %.3f s against %.3f s cutting and asking, limit %.3f s; sh_binds %.3f s"
+# second limit. The outside figures take four places: a cut of 0.013 s printed to three is rounded
+# by up to 4 percent, and its share with it (#5428).
+print("long lines (#4427): sh_binds_outside %.4f s against %.4f s cutting and asking, limit %.4f s; sh_binds %.3f s"
       " against %.3f s searching, limit %.3f s; medians of %d readings; inside sh_binds (#4816): sh_quote_open"
       " %.4f s, sh_command_at %.4f s, sh_quoted_word_at %.4f s"
       % (outside, cut, outside_limit, binds, search, binds_limit, ROUNDS, quote_open, command_at, quoted_word),

@@ -90,7 +90,8 @@ t0=$SECONDS
 # down in the file RUNNER_KILL_REPORT names what that ended and, beside it, that it ran.
 [ -z "${RUNNER_KILL_TREE:-}" ] || trap 'bash "$RUNNER_KILL_TREE" "$$" "$RUNNER_KILL_REPORT"; echo ran >> "$RUNNER_KILL_REPORT.ran"' EXIT
 [ -z "${RUNNER_ROOT_LOG:-}" ] || printf '%s\n' "$root" >> "$RUNNER_ROOT_LOG"
-[ -z "${RUNNER_PID_LOG:-}" ] || printf '%s\n' "$$" >> "$RUNNER_PID_LOG"
+# The job the check started it as is its process group, whose first process is not this one.
+[ -z "${RUNNER_PID_LOG:-}" ] || ps -o pgid= -p "$$" | tr -d ' ' >> "$RUNNER_PID_LOG"
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
 echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
 ran=0; failed=0; unmeasured=0; table=""; guessed=""; failed_names=""
@@ -190,8 +191,9 @@ mk(){
     suite_text > "$REPO/tests/test-alpha.sh"; suite_text > "$REPO/tests/test-beta.sh"; suite_text > "$REPO/tests/test-unlisted.sh"
     printf 'SUITE tests/test-alpha.sh\nWHEN-A-SUITE-CHANGES tests/test-beta.sh\n' > "$REPO/scanner-list.txt"
     printf '5\n' > "$REPO/tests/test-unlisted.sh.fails"
-    # It writes down its own process number as well, which is the job the check started it as.
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$1" "$2" >> "$DIRECT_LOG"\nprintf "%%s\\n" "$$" >> "$DIRECT_LOG.pids"\n[ ! -f direct-fails ]\n' > "$REPO/tools/ci-direct.sh"
+    # It writes down the number of its process group as well, which is the job the check started
+    # it as.
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$1" "$2" >> "$DIRECT_LOG"\nps -o pgid= -p "$$" | tr -d " " >> "$DIRECT_LOG.pids"\n[ ! -f direct-fails ]\n' > "$REPO/tools/ci-direct.sh"
     cat > "$REPO/.github/workflows/tests.yml" <<'YML'
 on:
   pull_request:
@@ -475,6 +477,189 @@ check_eq "the verdict is a failure" "1" "$VRC"
 check "naming the suite" "tests/test-beta.sh" "$VOUT"
 
 # ---------------------------------------------------------------------------
+echo "a suite main changed after the branch was cut that reads a library the branch changes is run, with main's new rows (claude-config#5422)"
+# The shape of PR 5453: the branch changed a library, main then added rows to a suite reading it
+# that the branch's library answers differently, and only the merged head shows the two disagree.
+# reader_suite <rows>: a suite holding its rows, each of which must be a line of the library.
+reader_suite(){ printf '%s\n' '#!/usr/bin/env bash' \
+  '# Every row below must be a line of payload/hooks/lib/widget.sh.' \
+  "rows='$1'" \
+  'here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"' \
+  'n=0' \
+  'while IFS= read -r row; do' \
+  '  [ -n "$row" ] || continue' \
+  '  grep -qxF -- "$row" "$here/payload/hooks/lib/widget.sh" || { n=$((n + 1)); echo "FAIL: the row $row"; }' \
+  'done <<< "$rows"' \
+  'printf "SUITE-RESULT passed=1 failed=%s\n" "$n"' \
+  '[ "$n" -eq 0 ]'; }
+# mk_readers <name>: main holds the library, the suite with no rows and a second suite reading the
+# library that main never changes, which fails if run; the branch merges that main in and changes
+# the library.
+mk_readers(){
+  mk "$1"
+  main_moves payload/hooks/lib/widget.sh "answer a"
+  main_moves tests/test-widget-rows.sh "$(reader_suite "")"
+  main_moves tests/test-widget-other.sh "$(reader_suite "answer z")"
+  G fetch -q origin; G merge -q --no-edit origin/main
+  printf 'answer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b"
+  main_moves tests/test-widget-rows.sh "$(reader_suite "answer a")"
+  # It fails if run, so running it would show.
+  main_moves tests/test-elsewhere.sh "$(suite_text)"
+  main_moves tests/test-elsewhere.sh.fails "1"
+}
+mk_readers readers
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it runs the suite main changed beside the ones the push gate lists" "Running 3 whole repository suites" "$OUT"
+check "saying how many it picked, and why" "(2 the push gate lists, 1 more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)" "$OUT"
+check "it names the suite as failed, by its path" "FAILED: tests/test-widget-rows.sh:" "$OUT"
+check "and says the branch is not ready, naming it" "is not ready to open. 1 failed: tests/test-widget-rows.sh" "$OUT"
+check_not "main passes it with main's library, so main is not called red" "MAIN IS RED" "$OUT"
+check_not "a suite reading the library that main did not change is its builder's to run, not run here" "test-widget-other.sh" "$OUT"
+check_not "a suite main changed that reads nothing the branch changes is not run" "test-elsewhere.sh" "$OUT"
+check_not "nor a suite that reads nothing the branch changes" "test-unlisted.sh" "$OUT"
+
+echo "main's changes are counted from the base the branch held before its newest merge of main, the branch's own merge included"
+mk_readers ownmerge
+G fetch -q origin; G merge -q --no-edit origin/main
+run
+check_eq "the check exits 1" "1" "$RC"
+check_not "the branch already held the base, so the check merged nothing" "was brought into feat/x" "$OUT"
+check "and still names the suite main changed" "FAILED: tests/test-widget-rows.sh:" "$OUT"
+
+echo "a branch cut from the base it holds brings nothing of main's, so only the listed suites run"
+mk cutnow
+main_moves payload/hooks/lib/widget.sh "answer a"
+main_moves tests/test-widget-rows.sh "$(reader_suite "answer a")"
+G fetch -q origin; G checkout -q -B feat/x origin/main
+printf 'answer a\nanswer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b too"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "it ran the two suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+
+echo "suites that cost more than a run takes on are refused at once by name, never cut down to what fits (claude-config#5422)"
+# The stand in's deal sets every suite's cost to 1s, not measured, so the three chosen cost 3s.
+mk_readers ceiling
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the check exits 1" "1" "$RC"
+check "it names the cost, what chose the suites and the ceiling" "FAILED: the suites chosen: the 3 suites chosen (2 the push gate lists, 1 more picked for what this branch changes, most of them for payload/hooks/lib/widget.sh (1)) took 3s one after another when last measured on this Mac, past the 2s" "$OUT"
+check "and the deadline that would run them all" "run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=" "$OUT"
+check_not "it runs no suite" "Running 3 whole repository suites" "$OUT"
+check_not "and names no suite as failed" "FAILED: tests/test-widget-rows.sh" "$OUT"
+verdict
+check_eq "no pass is recorded" "1" "$VRC"
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=3 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check "at a ceiling the cost does not pass, the suites run" "Running 3 whole repository suites" "$OUT"
+check_not "and nothing is refused for its cost" "FAILED: the suites chosen" "$OUT"
+
+echo "a suite the push gate does not list that runs a suite the branch changes by name is run, though main changed neither (claude-config#5422)"
+# The shape of PR 5417: a suite that runs other suites by name, the branch changing one of those.
+# The branch is cut from the base it holds, so nothing main changed is picked.
+mk suitereaders
+runs_all='#!/usr/bin/env bash
+# Runs tests/test-walk.sh by name and refuses it where it says forbidden.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+n=0
+grep -q forbidden "$here/tests/test-walk.sh" && { n=1; echo "FAIL: tests/test-walk.sh is refused"; }
+printf "SUITE-RESULT passed=1 failed=%s\n" "$n"
+[ "$n" -eq 0 ]'
+# As the drafts suite reaches its suites, through a pattern of their names that no path names.
+runs_pattern='#!/usr/bin/env bash
+# Refuses each walk suite where it says forbidden.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+n=0
+for s in "$here"/tests/test-walk*.sh; do grep -q forbidden "$s" && { n=$((n + 1)); echo "FAIL: $s is refused"; }; done
+printf "SUITE-RESULT passed=1 failed=%s\n" "$n"
+[ "$n" -eq 0 ]'
+main_moves tests/test-runs-all.sh "$runs_all"
+main_moves tests/test-runs-pattern.sh "$runs_pattern"
+# One that reads every suite through a bare test-*.sh, as the push gate's own suites do: those are
+# the gate's to run when a suite changes, so this one fails if run here.
+main_moves tests/test-every-suite.sh "$(printf '%s\n' '#!/usr/bin/env bash' 'ls tests/test-*.sh >/dev/null' 'echo "FAIL: every suite read"' 'printf "SUITE-RESULT passed=0 failed=1\n"' 'exit 1')"
+main_moves tests/test-walk.sh "$(suite_text)"
+G fetch -q origin; G checkout -q -B feat/x origin/main
+printf '# forbidden\n' >> "$REPO/tests/test-walk.sh"; G commit -q -am "change a suite"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it runs the two suites that run the changed one, by path and by pattern, beside the two listed" "Running 4 whole repository suites" "$OUT"
+check "it names the suite that names it as failed, by its path" "FAILED: tests/test-runs-all.sh:" "$OUT"
+check "and the one that reaches it through a pattern" "FAILED: tests/test-runs-pattern.sh:" "$OUT"
+check_not "a bare test-*.sh pattern picks nothing" "test-every-suite.sh" "$OUT"
+
+echo "with nothing the branch changes read by a suite the gate does not list, only the listed suites run"
+mk noreaders
+main_moves tests/test-runs-all.sh "$runs_all"
+main_moves tests/test-walk.sh "$(suite_text)"
+G fetch -q origin; G merge -q --no-edit origin/main
+printf 'more\n' >> "$REPO/notes.txt"; G commit -q -am "more notes"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "it ran the two suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+
+# ---------------------------------------------------------------------------
+echo "a suite marked to run when a folder changes is run when the branch changes or deletes a file under it, and only then (claude-config#5482)"
+# The shape of the head of 2026-12-19: tests/test-mods-shared-parts.sh reads every mod under
+# payload/mods without naming the file a branch changes, so neither the gate's listing nor a suite
+# naming the file picked it, and CI failed it after the pull request opened. The fixture's mark is
+# the real suite's own line where this runs in a checkout, so the line it carries is the one read.
+MARK_ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+mark_line='OPENING_CHECK_WHEN_CHANGED="payload/mods/"'
+if [ -n "$MARK_ROOT" ] && [ -f "$MARK_ROOT/tests/test-mods-shared-parts.sh" ]; then
+  mark_line="$(grep -m 1 -E '^OPENING_CHECK_WHEN_CHANGED=' "$MARK_ROOT/tests/test-mods-shared-parts.sh")"
+  check "the real tests/test-mods-shared-parts.sh asks to run when payload/mods changes" 'OPENING_CHECK_WHEN_CHANGED="payload/mods/"' "$mark_line"
+fi
+# folder_suite <its mark line>: a suite that passes on main and fails, if run, where a file under
+# payload/mods, or beside it under a name that begins the same way, says forbidden, or where
+# payload/mods/one/old.ts is gone. It fails on the branch alone, so its failure is never main's.
+folder_suite(){ printf '%s\n' '#!/usr/bin/env bash' "$1" \
+  'here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"' \
+  'n=0' \
+  'grep -r -q -s forbidden "$here"/payload/mods* && { n=$((n + 1)); echo "FAIL: a mod says forbidden"; }' \
+  '[ -f "$here/payload/mods/one/old.ts" ] || { n=$((n + 1)); echo "FAIL: old.ts is gone"; }' \
+  'printf "SUITE-RESULT passed=1 failed=%s\n" "$n"' \
+  '[ "$n" -eq 0 ]'; }
+# mk_marked <name>: main holds a suite carrying the mark, one whose mark is only in a comment, and a
+# file under the folder; the branch is cut from main.
+mk_marked(){
+  mk "$1"
+  main_moves tests/test-parts.sh "$(folder_suite "$mark_line")"
+  main_moves tests/test-commented.sh "$(folder_suite "# $mark_line")"
+  main_moves payload/mods/one/old.ts "old"
+  G fetch -q origin; G checkout -q -B feat/x origin/main
+}
+mk_marked markedchange
+mkdir -p "$REPO/payload/mods/one"; printf 'forbidden\n' > "$REPO/payload/mods/one/register.ts"
+G add -A; G commit -q -m "change a mod"
+run
+check_eq "a change under the folder: the check exits 1" "1" "$RC"
+check "it runs the marked suite beside the two listed" "Running 3 whole repository suites" "$OUT"
+check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)" "$OUT"
+check "and names the marked suite as failed, by its path" "FAILED: tests/test-parts.sh:" "$OUT"
+check_not "a mark in a comment is no mark" "test-commented.sh" "$OUT"
+
+mk_marked markeddelete
+G rm -q payload/mods/one/old.ts; G commit -q -m "delete a mod file"
+run
+check_eq "a deletion under the folder: the check exits 1" "1" "$RC"
+check "and names the marked suite as failed" "FAILED: tests/test-parts.sh:" "$OUT"
+
+mk_marked markedoutside
+printf 'forbidden\n' >> "$REPO/notes.txt"; printf 'forbidden\n' > "$REPO/payload/mods-notes.txt"
+G add -A; G commit -q -m "change files outside the folder"
+run
+check_eq "a change outside the folder, one whose path only begins with its name included: the check exits 0" "0" "$RC"
+check "it ran the two suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+check_not "and not the marked suite" "test-parts.sh" "$OUT"
+
+echo "a marked suite's folder is named as what chose it when the suites chosen cost too much (claude-config#5482)"
+mk_marked markedceiling
+mkdir -p "$REPO/payload/mods/one"; printf 'new\n' > "$REPO/payload/mods/one/register.ts"
+G add -A; G commit -q -m "change a mod"
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the check exits 1" "1" "$RC"
+check "naming the folder" "most of them for payload/mods/ (1)" "$OUT"
+
+# ---------------------------------------------------------------------------
 echo "a suite the push gate lists to run at the opening check only is run here (claude-config#5161)"
 mk atopening
 suite_text > "$REPO/tests/test-gamma.sh"; printf '1\n' > "$REPO/tests/test-gamma.sh.fails"
@@ -720,6 +905,86 @@ check_eq "the check exits 1" "1" "$RC"
 check "it names the script" "FAILED: tools/ci-direct.sh: exit 1" "$OUT"
 verdict
 check_eq "the verdict is a failure" "1" "$VRC"
+
+# ---------------------------------------------------------------------------
+echo "a job is judged by the exit it gave, even where the shell no longer holds that exit when it is waited on"
+# The shell drops a finished job's exit once it starts another process under the job's number,
+# and its wait then says the number is not a child of this shell and returns 127 (claude-config#5345).
+# Here wait is a function, read from the file BASH_ENV names, that does the same to the job
+# LOSE_EXIT_OF names, direct (a workflow's script) or runner, every time: it collects the job first,
+# so the wait the check makes finds nothing. With LOSE_EXIT_TOO it also removes the exit the job
+# wrote down for itself, so nothing anywhere says what the job exited with. With LOSE_EXIT_TOO=zero
+# it removes that record and returns 0 saying nothing, as a wait on the number does once the shell
+# has handed it to another of its background jobs that exited 0. Each job it did this to is written
+# to LOSE_EXIT_LOG.
+cat > "$W/lose-wait.sh" <<'EOS'
+wait(){
+  if [ -n "${1:-}" ] && { { [ "${LOSE_EXIT_OF:-}" = direct ] && [ "$1" = "${d_pid:-}" ]; } || { [ "${LOSE_EXIT_OF:-}" = runner ] && [ "$1" = "${runner_pid:-}" ]; }; }; then
+    builtin wait "$1" >/dev/null 2>&1
+    [ -z "${LOSE_EXIT_TOO:-}" ] || rm -f "${work:-/nonexistent}"/*.exit
+    printf '%s\n' "$1" >> "$LOSE_EXIT_LOG"
+    [ "${LOSE_EXIT_TOO:-}" != zero ] || return 0
+    echo "pr-opening-check.sh: line 1: wait: pid $1 is not a child of this shell" >&2
+    return 127
+  fi
+  builtin wait "$@"
+}
+EOS
+lose_run(){   # $1 = direct or runner, $2 = too, zero or nothing -> OUT, RC
+  : > "$W/lose-exit.log"
+  OUT="$(BASH_ENV="$W/lose-wait.sh" LOSE_EXIT_OF="$1" LOSE_EXIT_TOO="${2:-}" LOSE_EXIT_LOG="$W/lose-exit.log" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+  if [ -s "$W/lose-exit.log" ]; then ok; else bad "the stand in for wait never took the $1 job's exit, so the rows after it measured an ordinary run: ${OUT:0:600}"; fi
+}
+mk lost
+lose_run direct
+check_eq "a workflow's script that exited 0 passes the run, though the shell lost its exit" "0" "$RC"
+check_not "and it is not said to have failed" "FAILED: tools/ci-direct.sh" "$OUT"
+check_not "nor the 127 the shell's wait gave said as its exit" "exit 127" "$OUT"
+printf 'x\n' > "$REPO/direct-fails"; G add -A; G commit -q -m "break the direct check"
+lose_run direct
+check_eq "a workflow's script that exited 1 fails the run, though the shell lost its exit" "1" "$RC"
+check "by the exit it gave, never the 127 that begins the same way" "FAILED: tools/ci-direct.sh: exit 1: " "$OUT"
+check "a run with nothing not read counts its failure in its last line as it always has" "is not ready to open. 1 failed: tools/ci-direct.sh. " "$OUT"
+check "and says to fix it with a new commit" "Fix each with a new commit, then run this again: the record is for the exact head." "$OUT"
+check_not "and calls nothing not read" "could not be read" "$OUT"
+G rm -q direct-fails; G commit -q -m "the script passes again"
+lose_run direct too
+check_eq "a workflow's script whose exit nothing holds fails the run: it is not shown to have passed" "1" "$RC"
+check "and is said as not read, never as failed" "NOT READ: tools/ci-direct.sh: " "$OUT"
+check_not "with no exit it did not give" "FAILED: tools/ci-direct.sh" "$OUT"
+check "the run's last line counts it as not read" "is not ready to open. 1 could not be read: tools/ci-direct.sh. " "$OUT"
+check_not "and counts nothing as failed" "1 failed: " "$OUT"
+check "and says only a rerun is needed" "Run this again: a check whose exit could not be read needs no change, only another run." "$OUT"
+check_not "never a new commit" "Fix each with a new commit" "$OUT"
+verdict
+check_eq "and no pass is recorded: the verdict is a failure" "1" "$VRC"
+printf '2\n' > "$REPO/tests/test-beta.sh.fails"; G add -A; G commit -q -m "break beta while the script's exit is lost"
+lose_run direct too
+check_eq "a run with one check not read and one suite failing fails" "1" "$RC"
+check "and its last line counts the two apart" "is not ready to open. 1 failed: tests/test-beta.sh; and 1 could not be read: tools/ci-direct.sh. " "$OUT"
+check "and says the failure needs a new commit" "Fix each with a new commit, then run this again: the record is for the exact head." "$OUT"
+G rm -q tests/test-beta.sh.fails; G commit -q -m "beta passes again"
+G commit -q --allow-empty -m "the runner's exit is lost"
+lose_run runner
+check_eq "a runner whose every suite passed passes the run, though the shell lost its exit" "0" "$RC"
+check "and says they all passed" "All 2 whole repository suites passed" "$OUT"
+check_not "and the runner is not said to have failed" "FAILED: the suite runner" "$OUT"
+G commit -q --allow-empty -m "nothing holds the runner's exit"
+lose_run runner too
+check_eq "a runner whose exit nothing holds fails the run" "1" "$RC"
+check "and is said as not read" "NOT READ: the suite runner: " "$OUT"
+check_not "never as failed" "FAILED: the suite runner" "$OUT"
+printf 'x\n' > "$REPO/direct-fails"; G add -A; G commit -q -m "the script fails, and the wait on its number gives 0"
+lose_run direct zero
+check_eq "a workflow's script that exited 1 and left no record of its exit fails the run, though the wait gave 0" "1" "$RC"
+check "and is said as not read, the 0 not taken as its exit" "NOT READ: tools/ci-direct.sh: " "$OUT"
+check_not "and the run is not said to have passed" "PASSED: " "$OUT"
+verdict
+check_eq "and no pass is recorded for it" "1" "$VRC"
+G rm -q direct-fails; G commit -q -m "the script passes again, and the wait on its number gives 0"
+lose_run direct zero
+check_eq "a 0 from the wait alone passes no script, even one that passed" "1" "$RC"
+check "and that one too is said as not read, needing only a rerun" "Run this again: a check whose exit could not be read needs no change, only another run." "$OUT"
 
 # ---------------------------------------------------------------------------
 echo "a push gate that lists nothing is a failure, never a pass over nothing"
@@ -1101,7 +1366,7 @@ echo "what a job leaves running in its group when it ends is stopped from inside
 mk leaves
 cat > "$REPO/tools/ci-direct.sh" <<'EOS'
 #!/usr/bin/env bash
-printf '%s\n' "$$" >> "$DIRECT_LOG.pids"
+ps -o pgid= -p "$$" | tr -d ' ' >> "$DIRECT_LOG.pids"
 if [ -f leaves-deaf ]; then
   perl -e '$SIG{TERM} = "IGNORE"; sleep 300' </dev/null >/dev/null 2>&1 &
 else

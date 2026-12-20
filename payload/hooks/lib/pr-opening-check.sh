@@ -28,8 +28,11 @@
 #        every suite the head's own push gate selects (payload/hooks/scanners-before-push.sh asked
 #          for its listing), the ones it runs only when a push changes a suite included, since
 #          nothing here has that gate's minute to fit in, and the ones it lists AT-OPENING, too
-#          slow for every push and run here alone (claude-config#5161). The head's own runner
-#          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does;
+#          slow for every push and run here alone (claude-config#5161), and the suites the merge of
+#          main adds (WHAT THE MERGE OF MAIN BRINGS), and the suites marked to run when a folder
+#          the branch changes does (A SUITE THAT READS A WHOLE FOLDER). The head's own runner
+#          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does, unless
+#          their cost is past what a run takes on (THE CEILING);
 #        the floor (.claude/scanners-floor.txt) against that listing, by the head's gate's own
 #          comparison, asked for in the same call: a floor that differs, or that the gate could
 #          not judge, fails with each line named, unless the base's own gate says the same of
@@ -89,6 +92,8 @@
 #   STILL RUNNING   every PR_OPENING_CHECK_BEAT_SECONDS, with how many suites have finished
 #   PASSED          the record holds a pass for the head
 #   FAILED          one line a check that failed, then one saying nothing was recorded as passed
+#   NOT READ        one line a check whose exit could not be read: held against the branch as a
+#                   failure is, and never said as one
 #   STOPPED         it ended its own run at PR_OPENING_CHECK_DEADLINE_SECONDS, naming what it was
 #                   waiting on; everything it started is stopped, and nothing counts as passed
 #                   or it was ended by a signal it could answer: the same, as its last line
@@ -119,7 +124,9 @@
 # itself included, if something is still there five seconds later. It is not the job's child,
 # so the runner's own cleanup of its children on its way out (lib/kill-tree.sh) does not end it.
 # So a workflow script or a runner that exits and leaves a process behind has it stopped then,
-# whatever the script's exit was, and that exit is still the one the run reads. Where ps cannot
+# whatever the script's exit was, and that exit is still the one the run reads. That exit is read
+# from a file the first process of the job's group writes, never from the shell's copy alone,
+# which the shell drops once it hands the job's number to a later child of its own. Where ps cannot
 # be read the watcher cannot tell whether anything was left, and it stops its group all the
 # same: that group holds only what the job started. Each thing it finds and does it says in the
 # job's output. A process that left the group (a session or
@@ -149,6 +156,11 @@ num_or(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; e
 DEADLINE="$(num_or "${PR_OPENING_CHECK_DEADLINE_SECONDS:-}" 1800)"
 BEAT="$(num_or "${PR_OPENING_CHECK_BEAT_SECONDS:-}" 30)"
 POLL="$(num_or "${PR_OPENING_CHECK_POLL_SECONDS:-}" 2)"
+# The seconds of suites, as the runner records each one's time, that one second of a run gets
+# through here, taken below what was measured so a busy Mac still fits. A run takes on suites
+# costing SUITES_AT_ONCE times its deadline. Measure it again when the runner's budget changes.
+SUITES_AT_ONCE=3
+SUITE_CEILING="$(num_or "${PR_OPENING_CHECK_SUITE_SECONDS:-}" $(( DEADLINE * SUITES_AT_ONCE )))"
 RECORD_KEEP_DAYS=14
 PASS_STANDS_SECONDS=86400
 # How long a run waits for a held lock. A lock is held for one read and one write of the record,
@@ -221,6 +233,12 @@ fi
 . "$LIB_DIR/pid-lock.sh" 2>/dev/null || true
 if ! declare -F take_pid_lock pid_lock_unread_sentence pid_lock_remove_words >/dev/null; then
   printf '%s: lib/pid-lock.sh is missing beside it, so the lock on a record could not be taken. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
+  exit 2
+fi
+# shellcheck source=touched-suites.sh
+. "$LIB_DIR/touched-suites.sh" 2>/dev/null || true
+if ! declare -F touched_suites_pick >/dev/null; then
+  printf '%s: lib/touched-suites.sh is missing beside it, so the suites that read what a branch changes could not be picked. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
   exit 2
 fi
 # The process group this reader is in, which it never signals.
@@ -591,6 +609,37 @@ exec @ARGV or exit 127;
 in_own_group(){   # the command to become -> never returns
   exec perl -e "$LEAD_PL" "$WATCH_PL" "$LEFT_LOOK" "$LEFT_LOOKS" "$@"
 }
+# A job whose exit is read is started through this: the first process of its group runs the
+# command as its child, writes what that exited with to the file named, and exits with it. The
+# shell's own copy of a finished job's exit cannot be relied on: the shell drops it once it starts
+# another process under the job's number, which a busy Mac hands it again within one run, and its
+# wait then finds no such child and returns 127 (claude-config#5345).
+EXIT_SH='f=$1; shift; "$@"; rc=$?; printf "%s\n" "$rc" > "$f"; exit "$rc"'
+in_own_group_exit(){   # $1 = the file its exit is written to, then the command -> never returns
+  in_own_group bash -c "$EXIT_SH" pr-opening-check-job "$@"
+}
+# What a job started through in_own_group_exit exited with: what its first process wrote down, or
+# where that wrote nothing (it was killed, or never ran), what the shell's wait gives, so long as
+# that is a failure. A 0 from the wait alone is not read: once the shell has handed the job's
+# number to another of its background jobs, the wait answers for that one, so it may never pass a
+# job. Where neither holds it, job_rc is empty, job_unread says why, and it returns 1. The caller
+# waits on the job itself, by its own name for the pid, with what wait says going to <the file>.wait:
+#   wait "$pid" 2> "$file.wait"; job_exit $? "$file"
+job_rc=""; job_unread=""
+job_exit(){   # $1 = the exit the caller's wait gave, $2 = the file the job's exit was written to
+  local w="$1" said
+  job_rc=""; job_unread=""
+  { read -r job_rc < "$2"; } 2>/dev/null || true
+  case "$job_rc" in ''|*[!0-9]*) job_rc="" ;; *) return 0 ;; esac
+  said="$(tr '\n' ' ' < "$2.wait" 2>/dev/null | cut -c1-300)"
+  if [ -z "$said" ] && [ "$w" = 0 ]; then
+    job_unread="nothing wrote down what it exited with, and the 0 the shell's wait gave is not taken as its exit (once the shell hands the number to another of its jobs, the wait answers for that one)"
+    return 1
+  fi
+  if [ -z "$said" ]; then job_rc="$w"; return 0; fi
+  job_unread="nothing wrote down what it exited with, and the shell's wait could not read it either (it returned $w and said: ${said% })"
+  return 1
+}
 # A workflow script's job is forgotten once it has been waited on or stopped.
 direct_drop(){   # $1 = its pid
   local p kept=""
@@ -770,9 +819,14 @@ say "STARTED: checking $branch at $short against origin/$base (${base_sha:0:7}):
 
 out_of_time(){ [ $(( $(date +%s) - t0 )) -ge "$DEADLINE" ]; }
 failures=""     # one line a failed check: <name><TAB><why>
+unread=""       # the names of those among them whose exit could not be read, one a line
 main_red=""     # one line a suite failing on the base too: <path><TAB><base><TAB><its commit>
 notes=""
 fail_add(){ failures+="$1"$'\t'"$2"$'\n'; say "FAILED: $1: $2"; }
+# A check whose result could not be read: held against the branch as a failure is, and said as
+# what it is, never as a failure it was not seen to give.
+unread_add(){ failures+="$1"$'\t'"$2"$'\n'; unread+="$1"$'\n'; say "NOT READ: $1: $2"; }
+names_of(){ tr '\n' ',' | sed 's/,$//; s/,/, /g'; }
 stopped=""
 
 # --- the lessons review, asked now so it runs beside the suites ---
@@ -817,15 +871,187 @@ floor_words(){
 # judged exactly as a run of the checks judges it. Started in a process group of its own, so a
 # stop takes every suite it started with it.
 runner_deal(){   # $1 = a clone, $2 = a file of suite paths, $3 = where the deal goes -> 0 once dealt
+  runner_list "$1" "$3" && runner_deal_from "$2" "$3"
+}
+# Every suite the runner deals, as it deals them, into <where>.all; what it said into <where>.err.
+runner_list(){   # $1 = a clone, $2 = where the deal goes
   local runner="$1/payload/hooks/run-all-tests.sh"
-  (cd "$1" && HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEAL=1 HOOK_TESTS_SLOT=0 bash "$runner") > "$3.all" 2> "$3.err" </dev/null || return 1
+  (cd "$1" && HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEAL=1 HOOK_TESTS_SLOT=0 bash "$runner") > "$2.all" 2> "$2.err" </dev/null
+}
+runner_deal_from(){   # $1 = a file of suite paths, $2 = where the deal goes, beside its listing
   awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") { mine[$0] = 1; want++ } ; next }
     NF >= 2 && $1 ~ /^[0-9]+$/ { print (($2 in mine) ? 1 : 2) "\t" $2; if ($2 in mine) got++ }
-    END { if (got != want) exit 3 }' "$2" "$3.all" > "$3"
+    END { if (got != want) exit 3 }' "$1" "$2.all" > "$2"
 }
-runner_start(){   # $1 = a clone, $2 = the deal, $3 = where its output goes -> sets runner_pid
+# WHAT THE MERGE OF MAIN BRINGS (claude-config#5422). The push gate lists the suites that scan the
+# whole tree, and the suites that read what the branch changes are its builder's to run. What
+# neither runs is what bringing main in adds, so two picks join the listed suites, each by
+# lib/touched-suites.sh's rule (a suite names a file):
+#   - every suite MAIN changed between the base the branch held before its newest merge of main and
+#     the base it holds now, that names a file the branch changes. Where main was never merged in,
+#     the branch was cut from the base it holds and main brought nothing.
+#   - every suite that names a SUITE the branch changes, a suite being what the head's runner deals.
+# A third pick joins them for what neither rule can see: a suite marked to run when a folder the
+# branch changes does (folder_pick, A SUITE THAT READS A WHOLE FOLDER).
+# What the branch changes is read from where it left the base it now holds, so a file the merge
+# brought in from main is not the branch's.
+# Adds to $work/chosen and sets touched_n to how many it added; returns 1 with touched_why saying
+# what could not be read.
+touched_n=0; touched_why=""; k_listed=0
+# The head's deal: the suites the gate lists and those the merge of main adds. A pick
+# that could not be read fails the check by name and leaves the listed suites to run, so every
+# failure comes back in one round. Returns 1 only when the runner could not deal.
+head_deal(){
+  k_listed="$k"
+  runner_list "$wt" "$work/deal" || return 1
+  touched_add "$wt" "$work/deal.all" \
+    || fail_add "the suites that read what the branch changes" "$touched_why, so none of them was run, only the $k_listed the push gate lists"
+  k="$(grep -c . "$work/chosen" || true)"; k="${k:-0}"
+  runner_deal_from "$work/chosen" "$work/deal"
+}
+# THE CEILING. A run stopped at its deadline counts nothing, so suites that cannot fit are refused
+# before any starts rather than run until stopped. Their cost is the sum of the seconds the
+# runner's own deal records for each, and a cost past SUITE_CEILING is refused naming it and the
+# deadline that would fit, never cut down to what fits.
+ceiling_said=""
+over_ceiling(){
+  local cost need top
+  cost="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") mine[$0] = 1; next } NF >= 3 && ($2 in mine) && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "$work/chosen" "$work/deal.all" 2>/dev/null)"
+  case "$cost" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$cost" -gt "$SUITE_CEILING" ] || return 1
+  # The deadline that would fit: the cost over SUITES_AT_ONCE, a quarter more, in whole minutes.
+  need=$(( (cost * 5 / 4 / SUITES_AT_ONCE + 59) / 60 * 60 ))
+  [ "$need" -gt "$DEADLINE" ] || need=$(( DEADLINE + 600 ))
+  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) && $2 ~ /^names / { f = substr($2, 7); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
+    END { for (f in n) print n[f] "\t" f }' "$work/touched/added" "$work/touched/chosen" 2>/dev/null | LC_ALL=C sort -k1,1nr -k2,2 | head -n 3 | awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $2, $1 }')"
+  ceiling_said="the $k suites chosen ($k_listed the push gate lists, $touched_n more picked for what this branch changes${top:+, most of them for $top}) took $(dur "$cost") one after another when last measured on this Mac, past the $(dur "$SUITE_CEILING") a run of $(dur "$DEADLINE") takes on (PR_OPENING_CHECK_SUITE_SECONDS). So none was run, rather than stopping them at the deadline with nothing counted. To run them all, run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=$need ($(dur "$need"))"
+  return 0
+}
+# The base the branch held before its newest merge of main, into prior: the merge base of that
+# merge's first parent with the base now held, found on the branch's own first parent line. The
+# base itself where the branch never merged main in. Returns 1 with touched_why when unreadable.
+prior=""
+prior_base(){   # $1 = the clone
+  local m p merges parents
+  prior="$base_sha"
+  merges="$(git -C "$1" rev-list --first-parent --merges "$base_sha..$head" 2>/dev/null)" \
+    || { touched_why="the merges on the branch could not be listed"; return 1; }
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    parents="$(git -C "$1" rev-parse "$m^@" 2>/dev/null | tail -n +2)"
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      if git -C "$1" merge-base --is-ancestor "$p" "$base_sha" 2>/dev/null; then
+        prior="$(git -C "$1" merge-base "$m^1" "$base_sha" 2>/dev/null)" \
+          || { touched_why="the base the branch held before it merged ${p:0:7} could not be found"; return 1; }
+        return 0
+      fi
+    done <<< "$parents"
+  done <<< "$merges"
+  return 0
+}
+# touched_suites_pick in one folder, with what it could not name said as a note.
+pick_in(){   # $1 = the clone, $2 = the folder
+  local rc=0 s gone l
+  touched_suites_pick "$2" "$1" "this branch" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) touched_why="the files the branch changed could not be named against the tree at $short"; return 1 ;;
+    3) touched_why="the files the branch deleted could not be named against the tree it left origin/$base at"; return 1 ;;
+    *) touched_why="the suites at $short could not be read to tell which name a file the branch changed"; return 1 ;;
+  esac
+  while IFS=$'\t' read -r s gone; do
+    [ -n "$s" ] || continue
+    case $'\n'"$notes" in *$'\n'"Which suites read $s"[,\ ]*) continue ;; esac
+    if [ -n "$gone" ]; then l="Which suites read $s, which this branch deletes, could not be told: another file in the tree it was deleted from has a path ending the same way, so no suite can name it alone."
+    else l="Which suites read $s could not be told: another file in the tree has a path ending the same way, so no suite can name it alone."; fi
+    notes+="$l"$'\n'; say "$l"
+  done < "$2/cannot"
+}
+# A SUITE THAT READS A WHOLE FOLDER (claude-config#5482), such as every mod under payload/mods, names
+# no file a branch changes, so neither pick above sees it, and the branch's builder has no file name
+# to find it by. Such a suite says so on a line that begins with its mark and a folder, from the
+# root of the repository: `OPENING_CHECK_WHEN_CHANGED="payload/mods/"`, one line for each folder.
+# It is run here when the branch changes or deletes a file under one of them. The mark is read from
+# each suite's whole text, as the push gate reads OPENING_CHECK_ONLY: a line that begins with it
+# cannot be a comment. Writes <suite><TAB>names <folder> by its mark, into <folder>/folder.
+folder_pick(){   # $1 = the clone, $2 = the folder holding suites, changed and deleted
+  local d="$2"
+  : > "$d/folder" 2>/dev/null || { touched_why="no file could be made to pick the suites that read a whole folder in"; return 1; }
+  cat "$d/changed" "$d/deleted" > "$d/folder.files" 2>/dev/null || { touched_why="what the branch changed could not be read to pick the suites that read a whole folder"; return 1; }
+  [ -s "$d/folder.files" ] || return 0
+  sed "s|^|$1/|" "$d/suites" | tr '\n' '\0' | LC_ALL=C xargs -0 awk -v root="$1/" '
+    FILENAME == ARGV[1] { if ($0 != "") f[++nf] = $0; next }
+    FNR == 1 { done = 0 }
+    done { next }
+    /^[[:space:]]*OPENING_CHECK_WHEN_CHANGED=["\047]?[^"\047[:space:]]/ {
+      v = $0; sub(/^[[:space:]]*OPENING_CHECK_WHEN_CHANGED=["\047]?/, "", v); sub(/["\047[:space:]].*$/, "", v)
+      if (v !~ /\/$/) v = v "/"
+      for (i = 1; i <= nf; i++) if (substr(f[i], 1, length(v)) == v) { print substr(FILENAME, length(root) + 1) "\tnames " v " by its mark"; done = 1; break }
+    }' "$d/folder.files" > "$d/folder" \
+    || { touched_why="the suites at $short could not be read for a mark naming a folder the branch changes"; return 1; }
+}
+touched_add(){   # $1 = the clone, $2 = the runner's listing
+  local d="$work/touched" mb
+  touched_n=0; touched_why=""
+  mkdir -p "$d" 2>/dev/null || { touched_why="no folder could be made to pick them in"; return 1; }
+  mb="$(git -C "$1" merge-base "$base_sha" "$head" 2>/dev/null)" || { touched_why="the point where $short left origin/$base could not be found"; return 1; }
+  git -C "$1" ls-tree -r --name-only "$head" > "$d/tree" 2>/dev/null || { touched_why="the tree at $short could not be listed"; return 1; }
+  git -C "$1" diff --name-only --no-renames --diff-filter=d "$mb" "$head" > "$d/changed" 2>/dev/null || { touched_why="what the branch changed could not be listed"; return 1; }
+  git -C "$1" diff --name-only --no-renames --diff-filter=D "$mb" "$head" > "$d/deleted" 2>/dev/null || { touched_why="what the branch deleted could not be listed"; return 1; }
+  if [ -s "$d/deleted" ]; then
+    git -C "$1" ls-tree -r --name-only "$mb" > "$d/tree.base" 2>/dev/null || { touched_why="the tree the branch deleted files from (${mb:0:7}) could not be listed"; return 1; }
+  fi
+  awk -F'\t' 'NF >= 2 && $1 ~ /^[0-9]+$/ { print $2 }' "$2" > "$d/suites" 2>/dev/null || { touched_why="the runner's list of its suites could not be read"; return 1; }
+  prior_base "$1" || return 1
+  # Main's pick: the branch's changes, judged against only the suites main changed since then.
+  mkdir -p "$d/main" "$d/runs" 2>/dev/null || { touched_why="no folder could be made to pick them in"; return 1; }
+  cp "$d/tree" "$d/changed" "$d/deleted" "$d/main/" 2>/dev/null && { [ ! -f "$d/tree.base" ] || cp "$d/tree.base" "$d/main/"; } \
+    || { touched_why="what the branch changed could not be copied to pick from"; return 1; }
+  : > "$d/main/paths"
+  if [ "$prior" != "$base_sha" ]; then
+    git -C "$1" diff --name-only --no-renames --diff-filter=d "$prior" "$base_sha" > "$d/main.changed" 2>/dev/null \
+      || { touched_why="what origin/$base changed since ${prior:0:7} could not be listed"; return 1; }
+    awk 'FILENAME == ARGV[1] { s[$0] = 1; next } ($0 in s)' "$d/suites" "$d/main.changed" > "$d/main/paths" \
+      || { touched_why="the suites origin/$base changed could not be read"; return 1; }
+  fi
+  pick_in "$1" "$d/main" || return 1
+  # The suites that run a suite the branch changes by name.
+  cp "$d/tree" "$d/runs/" 2>/dev/null || { touched_why="the tree at $short could not be copied to pick from"; return 1; }
+  awk 'FILENAME == ARGV[1] { s[$0] = 1; next } ($0 in s)' "$d/suites" "$d/changed" > "$d/runs/changed" \
+    && cp "$d/suites" "$d/runs/paths" 2>/dev/null || { touched_why="the suites the branch changes could not be read"; return 1; }
+  : > "$d/runs/deleted"
+  pick_in "$1" "$d/runs" || return 1
+  # And those that reach a changed suite through a pattern of suite names, such as test-foo-*.sh,
+  # which names no path. A pattern must name something past `test-`: a bare test-*.sh is a suite
+  # reading every suite, which the push gate runs whenever a suite changes, and is written in many
+  # a fixture besides.
+  : > "$d/runs/pattern"
+  if [ -s "$d/runs/changed" ]; then
+    awk -F/ '{ print $NF }' "$d/runs/changed" > "$d/runs/names" \
+      && sed "s|^|$1/|" "$d/suites" | tr '\n' '\0' | xargs -0 awk -v root="$1/" '
+        FILENAME == ARGV[1] { if ($0 != "") want[$0] = 1; next }
+        FNR == 1 { done = 0; me = FILENAME; sub(/.*\//, "", me) }
+        done { next }
+        { line = $0
+          while (match(line, /test-[A-Za-z0-9_.-]+\*[A-Za-z0-9_.*-]*\.sh/)) {
+            g = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+            re = g; gsub(/\./, "\\.", re); gsub(/\*/, "[^/]*", re); re = "^" re "$"
+            for (n in want) if (n != me && n ~ re) { print substr(FILENAME, length(root) + 1) "\tnames " n " by the pattern " g; done = 1; break }
+            if (done) break
+          } }' "$d/runs/names" > "$d/runs/pattern" \
+      || { touched_why="the suites at $short could not be read for a pattern naming a suite the branch changes"; return 1; }
+  fi
+  folder_pick "$1" "$d" || return 1
+  { cat "$d/main/chosen"; awk -F'\t' '$2 ~ /^names /' "$d/runs/chosen" "$d/runs/pattern"; cat "$d/folder"; } | LC_ALL=C sort -u -t "$(printf '\t')" -k1,1 > "$d/chosen" \
+    || { touched_why="the suites picked could not be read"; return 1; }
+  awk -F'\t' 'FILENAME == ARGV[1] { have[$0] = 1; next } $1 != "" && !($1 in have) { print $1 }' "$work/chosen" "$d/chosen" > "$d/added" || { touched_why="the suites picked could not be added to the ones the gate lists"; return 1; }
+  touched_n="$(grep -c . "$d/added" || true)"; touched_n="${touched_n:-0}"
+  cat "$work/chosen" "$d/added" | LC_ALL=C sort -u > "$d/all" && mv "$d/all" "$work/chosen" || { touched_why="the suites picked could not be added to the ones the gate lists"; return 1; }
+}
+runner_start(){   # $1 = a clone, $2 = the deal, $3 = where its output goes, $4 = where its exit goes -> sets runner_pid
   local runner="$1/payload/hooks/run-all-tests.sh"
-  (cd "$1" && in_own_group env -u HOOK_TESTS_DEAL \
+  (cd "$1" && in_own_group_exit "$4" env -u HOOK_TESTS_DEAL \
     HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEALT="$2" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=2 HOOK_TESTS_SLOT=0 \
     HOOK_TESTS_UNMEASURED_FILE="$2.still" bash "$runner") > "$3" 2>&1 </dev/null &
   runner_pid=$!
@@ -1044,11 +1270,13 @@ BAD
     if [ "$list_rc" -ne 0 ] || [ "$k" -eq 0 ]; then
       # Reading nothing and reading everything green look alike, so no listing is a failure.
       fail_add "the push gate's listing" "payload/hooks/scanners-before-push.sh at $short did not list its whole repository suites (exit $list_rc: $(tr '\n' ' ' < "$work/list.head.err" | cut -c1-400)), so none was run"
-    elif ! runner_deal "$wt" "$work/chosen" "$work/deal"; then
-      fail_add "the suite runner" "payload/hooks/run-all-tests.sh at $short could not deal the $k suites the push gate lists ($(tail -n 3 "$work/deal.err" 2>/dev/null | tr '\n' ' ' | cut -c1-300)), so none was run"
+    elif ! head_deal; then
+      fail_add "the suite runner" "payload/hooks/run-all-tests.sh at $short could not deal the $k suites chosen ($(tail -n 3 "$work/deal.err" 2>/dev/null | tr '\n' ' ' | cut -c1-300)), so none was run"
+    elif over_ceiling; then
+      fail_add "the suites chosen" "$ceiling_said"
     else
       n_direct="$(printf '%s' "$direct" | grep -c . || true)"
-      say "Running $k whole repository suites the push gate lists${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
+      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
       i=0
       while IFS=$'\t' read -r d_path d_args; do
         [ -n "$d_path" ] || continue
@@ -1057,7 +1285,7 @@ BAD
         if [ "$d_args" = 2 ]; then set -- "$base_sha" "$head"; else set -- "$base_sha"; fi
         # Nothing is printed between this start and the wait below that reaps it by the same name:
         # the script writes to a file of its own.
-        (cd "$wt" && in_own_group bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
+        (cd "$wt" && in_own_group_exit "$work/direct.$i.exit" bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
         d_pid=$!
         printf '%s\n' "$d_pid" > "$work/direct.$i.pid"
         direct_pids="$direct_pids $d_pid"
@@ -1065,13 +1293,16 @@ BAD
       done <<DIRECT
 $direct
 DIRECT
-      runner_start "$wt" "$work/deal" "$kept"
+      runner_start "$wt" "$work/deal" "$kept" "$work/runner.exit"
       note_group "$runner_pid"
       printf '%s' "$live" | write_record running || say "The record could not be told what this run started, so a later run could not stop it if this one were killed."
       if ! runner_wait "$kept" "$k" "the whole repository suites on $short"; then
         stopped="the whole repository suites ($(finished_in "$kept") of $k had finished)"
       else
-        wait "$runner_pid"; run_rc=$?; runner_pid=""
+        wait "$runner_pid" 2> "$work/runner.exit.wait"
+        job_exit $? "$work/runner.exit" \
+          || unread_add "the suite runner" "$job_unread, so whether it ran every suite it was dealt is not known and none is counted as passed"
+        run_rc="$job_rc"; runner_pid=""
         bad_lines="$(failed_names "$kept")"
         # Every suite listed has a result line of its own in the report, or it is not shown to
         # have run: a report that names one suite as failed says nothing of one it leaves out.
@@ -1082,10 +1313,11 @@ DIRECT
           same="$(awk -v nm="$nm" '{ n = split($0, q, "/"); if (q[n] == nm) c++ } END { print c + 0 }' "$work/chosen")"
           [ "$(lines_in "$kept" "$nm")" -ge "$same" ] || missing+="$p"$'\n'
         done < "$work/chosen"
-        if [ "$run_rc" -eq 0 ] && [ -z "$bad_lines" ] && [ -z "$missing" ] && grep -qxF "ALL $k SUITES PASSED" "$kept"; then
+        if [ "$run_rc" = 0 ] && [ -z "$bad_lines" ] && [ -z "$missing" ] && grep -qxF "ALL $k SUITES PASSED" "$kept"; then
           say "All $k whole repository suites passed on $short."
         elif [ -z "$bad_lines" ] && [ -z "$missing" ]; then
-          fail_add "the suite runner" "it did not report all $k suites passed (exit $run_rc; its last line: $(tail -n 1 "$kept" | cut -c1-200)), and a suite that could not run is not a pass"
+          # An exit not read is said above.
+          [ -z "$run_rc" ] || fail_add "the suite runner" "it did not report all $k suites passed (exit $run_rc; its last line: $(tail -n 1 "$kept" | cut -c1-200)), and a suite that could not run is not a pass"
         else
           # Each failure is held against the branch here unless its run can be compared with a run
           # on the base's own tip; those are listed, <path><TAB><file name><TAB><its line>, and run there.
@@ -1096,7 +1328,7 @@ DIRECT
             paths="$(awk -v nm="$nm" '{ n = split($0, p, "/"); if (p[n] == nm) print }' "$work/chosen")"
             n_paths="$(printf '%s' "$paths" | grep -c . || true)"
             if [ "${n_paths:-0}" -gt 1 ]; then
-              fail_add "$nm" "$why ($n_paths suites the push gate lists share the file name $nm: $(printf '%s' "$paths" | tr '\n' ',' | sed 's/,$//; s/,/, /g'). The runner names a result by the file name alone, so this one could not be matched to one of them, nor compared with a run on origin/$base)"
+              fail_add "$nm" "$why ($n_paths suites chosen here share the file name $nm: $(printf '%s' "$paths" | tr '\n' ',' | sed 's/,$//; s/,/, /g'). The runner names a result by the file name alone, so this one could not be matched to one of them, nor compared with a run on origin/$base)"
               continue
             fi
             p="${paths:-$nm}"
@@ -1123,7 +1355,7 @@ BAD
               kb="$(grep -c . "$work/base.have" || true)"; kb="${kb:-0}"
               if [ "$kb" -gt 0 ] && runner_deal "$bt" "$work/base.have" "$work/base.deal"; then
                 say "Running the $kb suite(s) that failed again on origin/$base itself (${base_sha:0:7}), to tell a red main from a red branch."
-                runner_start "$bt" "$work/base.deal" "$base_out"
+                runner_start "$bt" "$work/base.deal" "$base_out" "$work/base-runner.exit"
                 note_group "$runner_pid"
                 printf '%s' "$live" | write_record running || true
                 if runner_wait "$base_out" "$kb" "the failed suites on origin/$base itself"; then
@@ -1172,7 +1404,7 @@ MISSING
           if [ -z "$failures" ]; then
             n_fail="$(grep -c -E '^  FAIL ' "$kept" || true)"
             total_line="$(grep -E '^[0-9]+ of [0-9]+ SUITES FAILED' "$kept" | tail -n 1)"
-            if [ "$run_rc" -ne 1 ] || [[ "$total_line" != "$n_fail of $k SUITES FAILED"* ]]; then
+            if [ "$run_rc" != 1 ] || [[ "$total_line" != "$n_fail of $k SUITES FAILED"* ]]; then
               fail_add "the suite runner" "its report does not add up, so the suites it does not name as failed are not shown to have passed (exit $run_rc, and its total reads \"${total_line:-no total at all}\"; a run in which $n_fail of the $k suites listed failed exits 1 and says \"$n_fail of $k SUITES FAILED\")"
             fi
           fi
@@ -1194,7 +1426,14 @@ STILL
           "$SLEEP" "$POLL"
         done
         job_running "$d_pid" && continue
-        wait "$d_pid"; d_rc=$?; direct_drop "$d_pid"
+        wait "$d_pid" 2> "$work/direct.$j.exit.wait"
+        if ! job_exit $? "$work/direct.$j.exit"; then
+          direct_drop "$d_pid"
+          { printf '\n==== %s (exit not read) ====\n' "$d_name"; cat "$work/direct.$j.out"; } >> "$kept" 2>/dev/null
+          unread_add "$d_name" "it ended, but $job_unread, so it is not counted as passed. What it printed last: $(tail -n 3 "$work/direct.$j.out" | tr '\n' ' ' | cut -c1-300)"
+          continue
+        fi
+        d_rc="$job_rc"; direct_drop "$d_pid"
         if [ "$d_rc" -ne 0 ]; then
           { printf '\n==== %s (exit %s) ====\n' "$d_name" "$d_rc"; cat "$work/direct.$j.out"; } >> "$kept" 2>/dev/null
           fail_add "$d_name" "exit $d_rc: $(tail -n 3 "$work/direct.$j.out" | tr '\n' ' ' | cut -c1-300)"
@@ -1244,7 +1483,13 @@ esac
 rc=0
 if [ -n "$failures" ]; then
   rc=1
-  say "FAILED: $branch at $short is not ready to open. $(printf '%s' "$failures" | grep -c . || true) failed: $(printf '%s' "$failures" | cut -f1 | tr '\n' ',' | sed 's/,$//; s/,/, /g'). What each said is in ${kept:-the lines above}. Fix each with a new commit, then run this again: the record is for the exact head."
+  failed_only="$(printf '%s' "$failures" | cut -f1 | UNREAD="$unread" awk 'BEGIN { n = split(ENVIRON["UNREAD"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") u[a[i]]++ } u[$0] > 0 { u[$0]--; next } { print }')"
+  came=""
+  [ -z "$failed_only" ] || came="$(printf '%s\n' "$failed_only" | grep -c .) failed: $(printf '%s\n' "$failed_only" | names_of)"
+  [ -z "$unread" ] || came="${came:+$came; and }$(printf '%s' "$unread" | grep -c .) could not be read: $(printf '%s' "$unread" | names_of)"
+  next_step="Fix each with a new commit, then run this again: the record is for the exact head."
+  [ -n "$failed_only" ] || next_step="Run this again: a check whose exit could not be read needs no change, only another run."
+  say "FAILED: $branch at $short is not ready to open. $came. What each said is in ${kept:-the lines above}. $next_step"
 fi
 case "$review_state" in
   passed) ;;

@@ -70,6 +70,12 @@ case "\$*" in
     case " \$* " in *" - "*|*" -") cat > "$STDIN_SEEN" ;; esac
     echo "the stand in gh merged: \$*"
     exit "\${FAKE_MERGE_RC:-0}" ;;
+  "repo view acme/widget --json"*)
+    # The work names guard asks whether the repository is public before it lets a write through,
+    # and reads the work repository list to check the text the write publishes.
+    if [ -f "$WORK/repo-view.json" ]; then cat "$WORK/repo-view.json"; exit 0; fi ;;
+  *"contents/repos.json")
+    if [ -f "$WORK/work-list.json" ]; then cat "$WORK/work-list.json"; exit 0; fi ;;
   *"api graphql"*"@"*|*"api graphql"*"--input"*)
     case " \$* " in *" - "*|*"=@- "*) cat > "$STDIN_SEEN" ;; esac
     echo "the stand in gh sent a document: \$*"
@@ -179,6 +185,128 @@ out="$(through sh -c 'gh api /graphql -f query="query { repository(owner: \"acme
 if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to /graphql was refused as a merge: $out"; else pass; fi
 out="$(through sh -c 'gh api GRAPHQL -f query="query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }"')"
 if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to an address nothing places was refused as a merge: $out"; else pass; fi
+
+# The verification merge check's file mode read, built by merge_check.py itself as need() sends it
+# (claude-config#5308), for files whose paths hold a merge's words, quotes, a space, a newline and
+# gh's own placeholders: the guard reads its document on the command line and lets it through. The
+# same read with its document in a file, as it was sent before, is held, so the row measures the
+# form and not a guard that lets every read by.
+cat > "$FEAT/modes.py" <<'PY'
+import json, os, subprocess, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import merge_check as mc
+paths = ["payload/skills/verification-guides/scripts/merge_check.py", "merge", "src/merge it/it's \"quoted\".ts",
+         "src/mutation {mergePullRequest}.ts", "src/$(x)/{owner}/@x.ts", "src/new\nline.ts", "pr merge 7"]
+body = mc._modes_request("acme/widget", {(c * 40, p) for c in "12" for p in paths})
+if sys.argv[2] == "file":
+    with open("modes.ask", "w", encoding="utf-8", errors="strict") as f:
+        json.dump(body, f)
+    args = ["api", "graphql", "--input", "modes.ask"]
+else:
+    calls = mc._modes_calls("acme/widget", {(c * 40, p) for c in "12" for p in paths})
+    if len(calls) != 1 or calls[0] != mc._modes_args(body):
+        sys.exit("merge_check.py built %d calls, not the one asked for" % len(calls))
+    args = calls[0]
+sys.exit(subprocess.run(["gh"] + args).returncode)
+PY
+MODES_LIB="$HOOK_DIR/../skills/verification-guides/scripts"
+: > "$CALLS"
+out="$(through python3 modes.py "$MODES_LIB" inline)"
+if holds "$out" "exit=0" && ! holds "$out" "was not sent to GitHub"; then pass; else fail "the merge check's file mode read, its document on the command line, was held by the guard: $out"; fi
+if called "api graphql -f query=query(" && ! called "--input"; then pass; else fail "the merge check's file mode read did not reach gh with its document on the command line: $(cat "$CALLS")"; fi
+: > "$CALLS"
+out="$(through python3 modes.py "$MODES_LIB" file)"
+if holds "$out" "was not sent to GitHub" && ! called "--input"; then pass; else fail "control: the file mode read with its document in a file was not held, so the row above measures nothing: $out"; fi
+
+# ---- every call of the verification skill sent from a file or standard input (#5317) ----
+echo "gh-merge-gates: no GitHub call the verification skill or its merge gate makes is held for its form (#5317)"
+# The guard cannot read what gh takes from a file or from standard input, so it may hold such a call
+# as a possible merge, and a held read of the merge check leaves the judge refusing. This scan reads
+# the skill's scripts and the hook that gathers the merge check's answers for the three ways gh
+# takes what it sends from elsewhere (a body by --input, a field's value by =@, a pull request's or
+# an issue's text by --body-file), and runs each call it finds through the real guard as the code
+# builds it. A line it finds and has no way to run fails the scan, so a new such call is put
+# through the guard on the day it is written.
+cat > "$FEAT/fedscan.py" <<'PY'
+import base64, json, os, re, sys
+sys.dont_write_bytecode = True
+lib, hook, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, lib)
+FED = re.compile(r"--input\b|=@|--body-file\b")
+# Each line found that this scan can run, by its file and its text, and what runs it.
+KNOWN = {("screenshots.py", 'args = ["api", "--method", method, path, "--input", "-"]'): "screenshots"}
+# screenshots.py's calls of _api: a read names its address alone, a write names its method too.
+ADDR = r'"([^"]+)"\s*%\s*(?:\([^)]*\)|[\w.]+)'
+READ = re.compile(r"_api\(gh,\s*" + ADDR + r"\s*\)")
+WRITE = re.compile(r"_api\(gh,\s*" + ADDR + r'\s*,\s*"([A-Z]+)"')
+SHA = "a" * 40
+# A body for each write, of the shape screenshots.py sends. The pull request's text holds a merge's
+# words, as a real description often does.
+BODIES = {
+    ("repos/%s/git/blobs", "POST"): {"content": base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(range(256))).decode("ascii"),
+                                     "encoding": "base64"},
+    ("repos/%s/git/trees", "POST"): {"tree": [{"path": "pr-7/%s/list.png" % SHA, "mode": "100644", "type": "blob", "sha": SHA}],
+                                     "base_tree": SHA},
+    ("repos/%s/git/commits", "POST"): {"message": "Pictures for pull request 7", "tree": SHA, "parents": [SHA]},
+    ("repos/%s/git/refs/heads/%s", "PATCH"): {"sha": SHA, "force": False},
+    ("repos/%s/git/refs", "POST"): {"ref": "refs/heads/pr-screenshots", "sha": SHA},
+    ("repos/%s/pulls/%d", "PATCH"): {"body": "Merge it once the run passes: gh pr merge 7 --squash.\n"},
+}
+if mode == "sites":
+    names = sorted(n for n in os.listdir(lib) if not n.startswith("test") and n.endswith((".py", ".sh", ".mjs")))
+    for path in [os.path.join(lib, n) for n in names] + [hook]:
+        with open(path, encoding="utf-8", errors="strict") as f:
+            for n, line in enumerate(f, 1):
+                if FED.search(line):
+                    key = (os.path.basename(path), line.strip())
+                    print(json.dumps({"at": "%s:%d" % (key[0], n), "text": key[1], "runs": KNOWN.get(key)}))
+elif mode == "writes":
+    with open(os.path.join(lib, "screenshots.py"), encoding="utf-8", errors="strict") as f:
+        text = f.read()
+    for m in re.finditer(r"(?<!def )_api\(gh,", text):
+        if READ.match(text, m.start()):
+            continue
+        w = WRITE.match(text, m.start())
+        key = (w.group(1), w.group(2)) if w else None
+        print("\t".join(key) if key in BODIES else "UNKNOWN\t" + text[m.start():m.start() + 120].replace("\n", " "))
+else:
+    import screenshots as s
+    template, method = sys.argv[4], sys.argv[5]
+    fill = iter(["acme/widget", s.BRANCH])
+    address = re.sub(r"%[sd]", lambda m: next(fill) if m.group(0) == "%s" else "7", template)
+    runner = s._gh_exact if "/pulls/" in template else s._gh
+    rc, out, err = s._api(runner, address, method, BODIES[(template, method)])
+    sys.stdout.write(out + err)
+    sys.exit(rc)
+PY
+SCAN_HOOK="$HOOK_DIR/require-verification-run.sh"
+sites="$(cd "$FEAT" && python3 fedscan.py "$MODES_LIB" "$SCAN_HOOK" sites)" || fail "the scan of the verification skill could not read its files: $sites"
+unrun="$(printf '%s\n' "$sites" | jq -r 'select(.runs == null) | "\(.at): \(.text)"')"
+if [ -z "$unrun" ]; then pass; else fail "these calls send what gh reads from a file or standard input, which the guard on gh cannot read. Send it on the command line (-f name=value), as merge_check.py's _modes_args does, or add the call to this scan and run it through the guard: $unrun"; fi
+# The scan must have found the one line it knows, or it read nothing and its pass above is empty.
+if printf '%s\n' "$sites" | jq -e -s 'any(.[]; .runs == "screenshots")' >/dev/null; then pass
+else fail "control: the scan did not find screenshots.py's --input line, so it read nothing: $sites"; fi
+writes="$(cd "$FEAT" && python3 fedscan.py "$MODES_LIB" "$SCAN_HOOK" writes)"
+if holds "$writes" "UNKNOWN"; then fail "screenshots.py sends a body this scan has no row for, so nothing put it through the guard: $writes"; else pass; fi
+if [ "$(printf '%s\n' "$writes" | grep -c .)" -ge 6 ]; then pass; else fail "control: the scan found fewer of screenshots.py's writes than the six it knows, so it read them wrongly: $writes"; fi
+# A public repository, the case where the work names guard reads every word a write sends, with an
+# invented work repository list and project list for it to check them against. The guard reads the
+# project list it is named only under the hooks' test marker.
+printf '%s\n' '{"nameWithOwner":"acme/widget","visibility":"PUBLIC"}' > "$WORK/repo-view.json"
+printf '%s\n' '{"repos":[{"owner":"example-works","name":"example-ledger"}]}' > "$WORK/work-list.json"
+printf '## Projects\n\nOn Dans-MacBook-Pro:\n- `~/Apps/Exampleledger`: an invented project\n\n## Writing Style\n' > "$WORK/projects.md"
+while IFS=$'\t' read -r template method; do
+  [ -n "$template" ] && [ "$template" != UNKNOWN ] || continue
+  : > "$CALLS"
+  out="$(through env HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_LIST="$WORK/projects.md" \
+    python3 fedscan.py "$MODES_LIB" "$SCAN_HOOK" send "$template" "$method")"
+  if called "--method $method repos/acme/widget/"; then pass
+  else fail "screenshots.py's $method of $template, its body on standard input, was held by the guard on gh: $out"; fi
+done <<WRITES
+$writes
+WRITES
+rm -f "$WORK/repo-view.json" "$WORK/work-list.json"
 
 # ---- a merge the call's own words do not name (#4360) ----
 echo "gh-merge-gates: a merge in a file, on standard input or behind a gh alias is refused (#4360)"

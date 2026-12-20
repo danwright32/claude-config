@@ -117,7 +117,8 @@ and a tool update at once) and was the same before.
 
 ### Sending through a self merging pull request (#4675)
 
-main's ruleset requires the `suite` check, with only the admin role on its bypass list. The work
+main's ruleset requires the `tested` commit status the tests workflow's fan in posts (#5018; it does
+so once `tools/main-requires-ci.sh apply` has run), with only the admin role on its bypass list. The work
 MacBook's account has write, so every direct push of its sync commits was refused with GH013 from
 2026-12-05, and on 2026-12-08 seven commits were waiting in its clone. `stuck` called the refusal a
 shared repo that moved, and after a failed `sync` said nothing at all, because the skipped send
@@ -155,8 +156,10 @@ as one commit, which its own run on main tests.
 turning it on is a repository setting this change does not make. So every mutating run asks GitHub
 what became of the pull request (`sync_pr_advance`, at most once a minute) and merges it at the head
 whose tests passed (`--match-head-commit`), and the change watcher's timer ticks on every wake while
-one is open. Passed means the check main's ruleset requires, `suite`, read by name
+one is open. Passed means the tests workflow's fan in check, `suite`, read by name
 (`SYNC_PR_REQUIRED_CHECK`), never any check run: `deal` finishes long before `suite` has a verdict.
+What main's ruleset requires is the `tested` commit status that job posts as its last step, so a
+green `suite` is a head the ruleset lets through (#5018).
 A pull request GitHub reports as conflicting is recorded as `conflict` at once, since GitHub runs no
 checks on one it cannot merge. One a person closed is said, and its commits go out in a new one. Asking is not done by `stuck`, which takes no lock and asks nothing of the network, so
 what it reports is what the last run found.
@@ -1084,7 +1087,7 @@ that is added both fail until this table is updated.
 | Number | Set by | What it is | Measured against | Date |
 | --- | --- | --- | --- | --- |
 | 1 hour | `SYNC_LOCK_MAX_AGE=3600` | A lock is broken as stale | Re-checked 2026-08-21: the payload is 4.9MB, a fresh clone from origin takes 1 second and a whole-payload copy under 1, so the original 6 second figure is conservative and this is at least 600x the slowest real run, proved by #29 | 2026-08-21 |
-| 30 seconds | `SYNC_LOCK_ID_MAX_AGE=30` | A sync lock folder holding no process yet is held until it is this old, then broken as left by a run that died between making the lock and writing its pid | A setting, not a measurement: the gap it covers is one write just after the lock is made, so any run still going fills it long before, and thirty seconds sits well inside the 90 a waiting run waits (`SYNC_LOCK_WAIT`), so the rare lock left by a run that died there is recovered within one ordinary wait. A value under 5 falls back to 30, since at 0 a live run's folder would be broken just after its mkdir. The age is wall clock, so a Mac that sleeps inside that gap wakes with a live run's folder reading as older than this; the gap is one write, so that is left as a known edge rather than guarded. A folder dated more than this far ahead of now (the clock went back) or whose date cannot be read is not judged by age and is broken as a lock with no live owner was before, proved by #4728 | 2026-12-09 |
+| 30 seconds | `SYNC_LOCK_ID_MAX_AGE=30` | A sync lock folder holding no process yet is held until it is this old, then broken as left by a run that died between making the lock and writing its pid | A setting, not a measurement: the gap it covers is one write just after the lock is made, so any run still going fills it long before, and thirty seconds sits well inside the 90 a waiting run waits (`SYNC_LOCK_WAIT`), so the rare lock left by a run that died there is recovered within one ordinary wait. A value under 5 falls back to 30, since at 0 a live run's folder would be broken just after its mkdir. The age is wall clock, so a Mac that sleeps inside that gap wakes with a live run's folder reading as older than this; the gap is one write, so that is left as a known edge rather than guarded. A folder dated more than this far ahead of now (the clock went back) or whose date cannot be read is not judged by age and is broken as a lock with no live owner was before, proved by #4728. The same age ends a `.sync-lock.break` folder left by a run that ended inside a takeover of the lock, which lasts a moment, so it delays the next takeover and never stops one, proved by #5499 | 2026-12-09 |
 | 12 minutes | `SYNC_PULL_LOCK_WAIT=720` | A typed `pull` that has waited this long for a run already holding the sync lock on this Mac stops, naming that run and how long it waited; every other command keeps `SYNC_LOCK_WAIT=90` | The longest part of a send that holds the lock is the suites covering the hooks it publishes, bounded by `SYNC_SEND_TESTS_TIMEOUT` at ten minutes, and two minutes more cover the rest of that send. The run that prompted it held the lock for about six minutes on 2026-10-06. While it waits it says so every `SYNC_LOCK_WAIT_REPORT` seconds (30) and holds the place at the front in `.sync-lock.next`, proved by #850 | 2026-10-06 |
 | 60 days | `SYNC_MAC_RETIRE_AFTER=5184000` | A Mac counts as retired | Re-derived 2026-08-21 by `tools/measure-sync-gaps.sh`: the worst gap either Mac showed in the window is 6.79 days, so 8.8x the longest real absence, and a holiday cannot trip it, proved by #26 | 2026-08-21 |
 | 1 hour on a Mac, 30 minutes on CI | `SUITE_TIMEOUT=3600`, set to 1800 in `.github/workflows/tests.yml` | A suite run is killed after this much wall clock however well it is going | No longer the thing that catches a hang, which is why it is generous: SUITE_STALL_TIMEOUT does that. A full single process run measured 348 seconds idle and 1943 at load 160 to 188 on 2026-08-22, so the old 900 would have killed a healthy run on a busy Mac, proved by #152. It is now bounded from below as well, at twice the stall bound, or the stall can never be reached and every real hang is reported as a ceiling overrun instead, which #112 checks. The RUNNER sets its own, and it was raised from 960 to 1800 on 2026-09-19: the run also fails when its wall clock is more than half the ceiling and its own processor time is what filled it, so 960 put that refusal at 480 seconds, and the sync suite measured 470 on main that day and 485 on a branch adding one section. Main was about ten seconds from red with nothing having changed, and the workflow's own comment still recorded the run as "roughly 200 seconds" from 2026-08-30 (L210, L244). 1800 is roughly 3.7x the measured 485, which puts the refusal back at 900, about 1.9x the real run, and leaves 840 seconds over the 480 second stall bound where 960 sat exactly on its floor. The raise did not hide that growth: #492 tracked the runtime and closed on 2026-09-19 by adding a section time budget that scales with the ceiling (#501), so the section times are now totalled undivided and held to a fraction of whatever ceiling a machine was given, which speaks long before this wall clock number does. The suite itself is not faster, and the budget is what watches it, proved by #167 | 2026-09-19 |
@@ -2359,7 +2362,9 @@ helper's run and its own stop sentence, and the helper may not source what loads
 (#3772), so the two share the gate files and the listing its suite holds it to, and not the asking
 code. What no guard on PATH can see (gh by its full path, curl to the merge
 API inside a program, a session elsewhere) is GitHub's to refuse, through a ruleset on main
-requiring the `suite` check (`tools/main-requires-ci.sh`). That rule also refuses a commit pushed
+requiring the `tested` commit status the tests workflow's fan in posts
+(`tools/main-requires-ci.sh`; a status and not the `suite` check, which a job skipped on a draft
+passes, #5018). That rule also refuses a commit pushed
 straight to main, which is how `claude-sync` published (46 of the 348 commits on main in the two
 weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
 Dan's decision. Once it was applied, with only the admin role on the list, `claude-sync` sends
@@ -3427,6 +3432,90 @@ refused, since the shared reader reads no `cd` there. Not handed to the gate: a 
 piped or sent to the background, which the shared reader does not read as a shell of its own. The
 two other gates the issue asked about are answered in the pull request, from a reading of their
 code.
+
+**The writes a call's words do not show (#5331).** Seven real writes into a config folder were
+let through, each measured on stand in files: `find` with `-delete`, `find` with `-exec rm`, a
+shell and a Python script file that write under their own checkout, `patch` and `git apply`
+handed a diff as a heredoc, and a redirection through a variable set earlier in the same call.
+Each is now read and judged as the same write typed out is. `lib/call-reading.py`, which already
+read a whole call once (#5081), reads the `find`, the variable and the diff; the gate asks it and
+judges each word it names by where it lands, so nothing the gate refused before is let through.
+Four choices, each made to keep a write outside a config folder from being refused:
+
+- A script file is read, not refused. The file is on disk before it runs, and refusing every
+  script the gate cannot judge in full would refuse every suite and tool run. Only a write whose
+  place the file's own text gives is judged: in a shell script, a redirection through a variable
+  set once from the script's own path; in a Python script, a write to a place made of
+  `__file__` and plain text. A place that needs a run to know (a temporary folder, an argument, a
+  variable set twice) is left to the check after the call, as #3689 chose: suites write to
+  `"$FIX/dev/payload/..."` under a temporary folder by the hundred.
+- A write through a variable is judged only where the same word typed out is a write the gate
+  reads, so `chmod` and a copy out of a config folder through a variable get the answer they get
+  typed out.
+- A diff is read only where its text is in the call. `git apply` of a patch file on disk stays
+  with the check after the call, as #3855 ruled.
+- The command a `find` runs is judged as the gate judges it typed out, never as a write because
+  it is unknown: a count over the Bash calls on record found `find` running `cmp`, `cp` out of
+  the folder and a compare in a shell string refused by a first draft that took every command it
+  could not prove harmless for a writer. So code typed into the command is read as it is typed
+  elsewhere (Python after `-c` by every reading the gate gives an inline script typed out,
+  `perl` and `ruby` by `-i`), and a copy writes its last word alone. A shell string is read, with
+  the file standing where `$1` or braces put it. One thing is judged more strictly than typed: a
+  script file handed the file is taken to write it, since what a script does with a word it is
+  given cannot be read from the command. A command whose last word was cut in the middle (a
+  search pattern that holds `find . -exec echo\|` is cut at the bar by the reading of lines) is
+  left out for the same reason: the same count found that search refused in a payload folder.
+
+Still let through, each left to the check after the call: a `find` that searches a folder above
+a config folder, `git am`, a diff fed by `echo` or `printf` through a pipe, a program a shell
+script file runs that writes by its own arguments (#3775), `patch` or `git apply` inside a
+script file, a name set after `&&`, set twice or from `$PWD`, a script file named through a
+variable, and a script file the same call makes or replaces before it runs it (the gate reads
+the file as it is on disk before the call). A call the library cannot read at all (a function,
+a `case`, a `select`) gets none of the name and typed diff readings.
+
+A name the reading cannot work out makes that name unknown and nothing else. The library's
+reading for the gate's other uses gives up on the whole call where a declaring word holds a
+value a command works out, where `PATH` or its like is set, or where a file is read with
+`source`, because there a wrong value would change what the gate is asked. The reading of added
+writes only adds, so it reads on: `export PATH="...:$PATH"` in front of the work is an ordinary
+way for a call to start, and it left `N=<checkout>/payload/hooks; rm -f "$N/x.sh"` after it
+unread. A file read with `source` may set the name again, and the value the call itself wrote
+is still the one judged. In the same way one word the table cannot read (a pattern or braces
+beside the name) no longer drops the command: each word it writes by the gate's plain rule is
+judged with the name written out and the rest as typed. A word that hands the name to a command
+(`"$(dirname "$N")/out.txt"`) is not: what the command answers is the path, the gate lets the same
+word through typed out, and writing the name out inside it refused a write outside payload.
+
+Each new reading of a script file stands beside the old one, never in its place. A `cd` through
+a name the call sets is written out so the script after it can be found, and the call is read as
+typed as well: the gate as it was could not place such a script and refused the call where it
+names a payload path besides (`W=<checkout>; cd "$W" && bash tests/a.sh payload/hooks/x.sh`), and
+that answer is kept, though the script can now be read. A count over the Bash calls on record
+found 10 such calls in 162,346. Letting them through is a refusal lifted, which is Dan's choice
+and not made here. A plain name a script writes after its own `cd` is likewise placed both where
+the shared reader has the folder and where the `cd` worked out puts it.
+
+**The library is read only when a call may need it, and a library that does not match is not
+asked (#5331).** As first built the gate read `lib/call-reading.py` on every Bash call. Python
+reads that source afresh each time, because the gate starts it with `-B` and nothing keeps
+cached bytecode fresh in the installed folder: measured through the whole gate with no cache on
+2026-12-18, a call that holds nothing to read cost about 21 ms more than on main. So the library is now read
+the first time a reading asks it for something, which only a call with a `find`, a name set, a
+typed diff or a script file does. What is left on a call with none of those, about 6 ms, is the
+gate's own reading being longer, which python parses on every call (18.6 ms on main, about 22 ms
+now). Not
+done: moving the script file reading (about 250 lines) into the library, which would take most
+of that back.
+
+A gate with no library beside it, or an older one, used to refuse as untold every call that
+names a payload path and sets a name, reads included (`LC_ALL=C sort payload/hooks/x.sh`). A
+sync can leave exactly that state, a newer gate beside an older lib folder. So the two files
+carry one number (`WRITES_READING`), and where they differ or the library is missing the gate
+answers as it did before it read these writes, and tells each session once (the record is a
+file named for the session, so one that starts after another was told still hears it). Failing closed there
+refused reads without stopping any write the gate had ever stopped. Where the library is in
+place and its reading fails on one call, that call is still refused as untold.
 
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
@@ -6045,6 +6134,44 @@ cannot put it back. The suite logs every fetch a sync, a status, a verify and a 
 behind make in the clone, and checks each holds the lock or writes no FETCH_HEAD. A fetch of the
 shared branch that fails is said as the shared repo not being reached, never as git refusing to
 combine the two sides.
+
+## A receive takes in the head it checked, and leaves a newer one for the next run (#5029)
+
+The #4986 change left each receive fetching the shared branch twice: the run's own `fetch origin`,
+which the CI gate, the ahead and behind counts and the files a pull sets aside were all read from,
+then a fetch of `+refs/heads/<branch>:refs/remotes/origin/<branch>` just before the rebase or fast
+forward. A head pushed between the two was taken in although its test check had judged the earlier
+one; the `git pull` calls before #4986 had the same gap. `status` also moves that ref, without the
+lock, so even one fetch per run left the ref able to change under a receive that read it by name.
+
+Now each receive fetches once. `shared_head_fetched` reads the commit that fetch left at the ref, and
+`do_sync` and `pull_from_repo_or_die` name that commit, by its id, everywhere after: the gate judges
+it (`ci_gate_blocks_pull` takes it as an argument), the send over an untested head builds on it,
+the snapshot drop compares with it and resets onto it, the rebase is onto it, and the fast forward
+and the push's lease name it. The rebase's base is chosen as `git pull --rebase` chooses it
+(`get_rebase_newbase_and_upstream` in git's `builtin/pull.c`): the fork point read from the ref's
+reflog is used, as `--onto <it> <fork point>`, only where the shared branch was rewritten under it,
+and a fork point the head already holds is dropped. That matters: rebase leaves out a commit whose
+change is already upstream under another id only when the upstream it is given is the head, so
+from the fork point it replays that commit, as a conflict or a second copy of the change. Such a
+commit is what this Mac holds after a send on top of an untested head that the adopt step had to
+step aside from. A head that lands later, whether the other Mac pushed it or a status
+run alongside fetched it, is not taken in: the next run fetches it and checks it. The send that went
+with it is refused by the lease, says so, and goes on the next run.
+
+Decided by the coordinating session under Dan's standing rule for this repository to take the
+recommended answer: a receive that finds a newer head than the one it checked leaves it for the
+next run and does not run the test check again in the same run. Checking again would make the
+run's length depend on how often the other Mac pushes, and the next tick is minutes away.
+
+`tests/test-sync-named-upstream.sh` section 8 lands a commit on the shared main just after a typed
+pull's fetch, and, for a watcher tick, just after the tick's test check read its verdict, also
+fetching it into the clone as a status run would. Against the code before this change both receives
+took the newer head in; now each takes in the head it checked, and the next run takes in the newer
+one. Section 7 now fails the receive's fetch, the one the counts and the gate are read from. Section 9 gives
+the clone a commit whose change the shared head holds under another id, with a later shared commit
+changing the same line: the sync leaves it out, with no conflict and no second copy. Against the
+first version of this change, which always rebased from the fork point, it stopped on a conflict.
 
 ## What CI and the merge would find is checked before a pull request opens (#5136)
 
