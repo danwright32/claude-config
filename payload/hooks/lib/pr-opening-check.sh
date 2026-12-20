@@ -29,7 +29,8 @@
 #          for its listing), the ones it runs only when a push changes a suite included, since
 #          nothing here has that gate's minute to fit in, and the ones it lists AT-OPENING, too
 #          slow for every push and run here alone (claude-config#5161), and the suites the merge of
-#          main adds (WHAT THE MERGE OF MAIN BRINGS). The head's own runner
+#          main adds (WHAT THE MERGE OF MAIN BRINGS), and the suites marked to run when a folder
+#          the branch changes does (A SUITE THAT READS A WHOLE FOLDER). The head's own runner
 #          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does, unless
 #          their cost is past what a run takes on (THE CEILING);
 #        the floor (.claude/scanners-floor.txt) against that listing, by the head's gate's own
@@ -890,6 +891,8 @@ runner_deal_from(){   # $1 = a file of suite paths, $2 = where the deal goes, be
 #     the base it holds now, that names a file the branch changes. Where main was never merged in,
 #     the branch was cut from the base it holds and main brought nothing.
 #   - every suite that names a SUITE the branch changes, a suite being what the head's runner deals.
+# A third pick joins them for what neither rule can see: a suite marked to run when a folder the
+# branch changes does (folder_pick, A SUITE THAT READS A WHOLE FOLDER).
 # What the branch changes is read from where it left the base it now holds, so a file the merge
 # brought in from main is not the branch's.
 # Adds to $work/chosen and sets touched_n to how many it added; returns 1 with touched_why saying
@@ -919,7 +922,7 @@ over_ceiling(){
   # The deadline that would fit: the cost over SUITES_AT_ONCE, a quarter more, in whole minutes.
   need=$(( (cost * 5 / 4 / SUITES_AT_ONCE + 59) / 60 * 60 ))
   [ "$need" -gt "$DEADLINE" ] || need=$(( DEADLINE + 600 ))
-  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) && $2 ~ /^names / { f = substr($2, 7); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); n[f]++ }
+  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) && $2 ~ /^names / { f = substr($2, 7); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
     END { for (f in n) print n[f] "\t" f }' "$work/touched/added" "$work/touched/chosen" 2>/dev/null | LC_ALL=C sort -k1,1nr -k2,2 | head -n 3 | awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $2, $1 }')"
   ceiling_said="the $k suites chosen ($k_listed the push gate lists, $touched_n more picked for what this branch changes${top:+, most of them for $top}) took $(dur "$cost") one after another when last measured on this Mac, past the $(dur "$SUITE_CEILING") a run of $(dur "$DEADLINE") takes on (PR_OPENING_CHECK_SUITE_SECONDS). So none was run, rather than stopping them at the deadline with nothing counted. To run them all, run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=$need ($(dur "$need"))"
   return 0
@@ -964,6 +967,29 @@ pick_in(){   # $1 = the clone, $2 = the folder
     else l="Which suites read $s could not be told: another file in the tree has a path ending the same way, so no suite can name it alone."; fi
     notes+="$l"$'\n'; say "$l"
   done < "$2/cannot"
+}
+# A SUITE THAT READS A WHOLE FOLDER (claude-config#5482), such as every mod under payload/mods, names
+# no file a branch changes, so neither pick above sees it, and the branch's builder has no file name
+# to find it by. Such a suite says so on a line that begins with its mark and a folder, from the
+# root of the repository: `OPENING_CHECK_WHEN_CHANGED="payload/mods/"`, one line for each folder.
+# It is run here when the branch changes or deletes a file under one of them. The mark is read from
+# each suite's whole text, as the push gate reads OPENING_CHECK_ONLY: a line that begins with it
+# cannot be a comment. Writes <suite><TAB>names <folder> by its mark, into <folder>/folder.
+folder_pick(){   # $1 = the clone, $2 = the folder holding suites, changed and deleted
+  local d="$2"
+  : > "$d/folder" 2>/dev/null || { touched_why="no file could be made to pick the suites that read a whole folder in"; return 1; }
+  cat "$d/changed" "$d/deleted" > "$d/folder.files" 2>/dev/null || { touched_why="what the branch changed could not be read to pick the suites that read a whole folder"; return 1; }
+  [ -s "$d/folder.files" ] || return 0
+  sed "s|^|$1/|" "$d/suites" | tr '\n' '\0' | LC_ALL=C xargs -0 awk -v root="$1/" '
+    FILENAME == ARGV[1] { if ($0 != "") f[++nf] = $0; next }
+    FNR == 1 { done = 0 }
+    done { next }
+    /^[[:space:]]*OPENING_CHECK_WHEN_CHANGED=["\047]?[^"\047[:space:]]/ {
+      v = $0; sub(/^[[:space:]]*OPENING_CHECK_WHEN_CHANGED=["\047]?/, "", v); sub(/["\047[:space:]].*$/, "", v)
+      if (v !~ /\/$/) v = v "/"
+      for (i = 1; i <= nf; i++) if (substr(f[i], 1, length(v)) == v) { print substr(FILENAME, length(root) + 1) "\tnames " v " by its mark"; done = 1; break }
+    }' "$d/folder.files" > "$d/folder" \
+    || { touched_why="the suites at $short could not be read for a mark naming a folder the branch changes"; return 1; }
 }
 touched_add(){   # $1 = the clone, $2 = the runner's listing
   local d="$work/touched" mb
@@ -1016,7 +1042,8 @@ touched_add(){   # $1 = the clone, $2 = the runner's listing
           } }' "$d/runs/names" > "$d/runs/pattern" \
       || { touched_why="the suites at $short could not be read for a pattern naming a suite the branch changes"; return 1; }
   fi
-  { cat "$d/main/chosen"; awk -F'\t' '$2 ~ /^names /' "$d/runs/chosen" "$d/runs/pattern"; } | LC_ALL=C sort -u -t "$(printf '\t')" -k1,1 > "$d/chosen" \
+  folder_pick "$1" "$d" || return 1
+  { cat "$d/main/chosen"; awk -F'\t' '$2 ~ /^names /' "$d/runs/chosen" "$d/runs/pattern"; cat "$d/folder"; } | LC_ALL=C sort -u -t "$(printf '\t')" -k1,1 > "$d/chosen" \
     || { touched_why="the suites picked could not be read"; return 1; }
   awk -F'\t' 'FILENAME == ARGV[1] { have[$0] = 1; next } $1 != "" && !($1 in have) { print $1 }' "$work/chosen" "$d/chosen" > "$d/added" || { touched_why="the suites picked could not be added to the ones the gate lists"; return 1; }
   touched_n="$(grep -c . "$d/added" || true)"; touched_n="${touched_n:-0}"
@@ -1249,7 +1276,7 @@ BAD
       fail_add "the suites chosen" "$ceiling_said"
     else
       n_direct="$(printf '%s' "$direct" | grep -c . || true)"
-      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites main changed that read it, and suites that run a suite it changes)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
+      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
       i=0
       while IFS=$'\t' read -r d_path d_args; do
         [ -n "$d_path" ] || continue

@@ -15,6 +15,9 @@
 #     since an unread hook cannot be cleared (L247).
 #   - Fixtures prove each verdict, the status bar's own hook as it was before #2726 among them (L1),
 #     and the real tree must have hook files to read, so an empty enumeration cannot pass (L98).
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
