@@ -363,6 +363,14 @@ check_eq "#5018 skipped jobs GitHub's answer names no workflow for stop the run 
 check "#5018 naming the checks that could not be placed" "on #7's head ${OLD:0:7}, GitHub's answer names no workflow for the skipped deal, suite, $SK_PART" "$out"
 check_not "#5018 and never calling the head green" "is green, up to date" "$out"
 
+# A draft's skipped jobs stamped as started after the run that marking it ready began: the run
+# that ran is the verdict, so a head it tested green merges and is not waited on.
+fresh "$OLD" 0 "[$(sk_check suite SKIPPED 2026-12-13T02:40:03Z 61),$(sk_check suite SUCCESS 2026-12-13T02:40:00Z 62)]"
+ex_wf tests.yml "$WF_TESTS"; printf '%s' "$RUNS_SKIPPED_THEN_DONE" > "$ST/runs"
+out="$(MWR_NO_CHECKS_GRACE_SECONDS=600 run 7 --squash)"; rc=$?
+check_eq "#5018 a run that passed merges beside a skipped run of the same check stamped after it" "0 1" "$rc $(count gh-calls 'pr merge')"
+check_not "#5018 and the head is not waited on as a workflow that ran nothing" "a workflow that ran nothing" "$out"
+
 # =================================================================================================
 # 10. The changelog record gate is asked too (claude-config#1178). Nine Slate pull requests merged
 #     through this helper between 2026-10-07 and 2026-10-12 with no changelog/* label: the helper

@@ -711,6 +711,11 @@ mt_view_class() {  # $1 = the envelope mt_pr_view printed
 #      counts, which is what the gate did before.
 #   3. Runs tied on the newest start time all count, so a failure started in the same second as a
 #      pass is not hidden by it.
+#   4. A skipped run never answers for a run of the same check that ran, whichever is dated later.
+#      GitHub stamps a skipped job's start when it records the skip, at or after its completion,
+#      which can be after the start of a run begun later (claude-config#5018), so that date cannot
+#      order the two. With a run that ran, the skipped runs are left out and the rules above pick
+#      among the rest: a pass counts as tested, and a failure is not hidden by a skip beside it.
 mt_check_verdicts() {
   jq -c '
   def dated: (. // "") as $t
@@ -728,8 +733,10 @@ mt_check_verdicts() {
   | map(
       if length == 1 then .
       elif any(.[]; .finished | not) then [first(.[] | select(.finished | not))]
-      elif any(.[]; .started == null) then .
-      else (map(.started) | max) as $newest | map(select(.started == $newest))
+      else (if any(.[]; .result != "SKIPPED") then map(select(.result != "SKIPPED")) else . end)
+        | if any(.[]; .started == null) then .
+          else (map(.started) | max) as $newest | map(select(.started == $newest))
+          end
       end)
   | flatten
   | map({name, result, url, workflow: .key[1]})'

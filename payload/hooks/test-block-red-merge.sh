@@ -955,6 +955,34 @@ if refused_red "$out" && holds "$out" "suite=FAILURE"; then pass; else
   fail "#5018 a skipped run whose later run failed was not refused on the failure: $out"; fi
 rm -rf "$dir"
 
+# 6a. A skipped run's start time does not order it against a run that ran: GitHub can stamp a
+#     draft's skipped job after the start of the run that marking it ready began on the same head.
+#     So a skipped run never answers for a run of the same check that ran, whichever is stamped
+#     later: a pass is the verdict, a failure is the verdict, and one still going is waited on.
+#     With no run that ran, the skipped one stands and the workflow ran nothing.
+STAMP_RAN='2026-09-14T17:49:01Z'; STAMP_SKIP='2026-09-14T17:49:04Z'
+DOC_SKIP=$(run_json "Doc links" "Doc links" COMPLETED SKIPPED "$STAMP_SKIP")
+dir=$(make_repo without-tool "$(rollup_of "$DOC_SKIP" "$(run_json "Doc links" "Doc links" COMPLETED SUCCESS "$STAMP_RAN")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then
+  fail "#5018 a run that passed was refused on a skipped run of the same check stamped after it: $out"; else pass; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$(run_json "Doc links" "Doc links" COMPLETED FAILURE "$STAMP_RAN")" "$DOC_SKIP")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "Doc links=FAILURE"; then pass; else
+  fail "#5018 a run that failed was not refused on its failure beside a skipped run stamped after it: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$DOC_SKIP" "$(run_json "Doc links" "Doc links" IN_PROGRESS "" "$STAMP_RAN")")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out" && holds "$out" "Doc links=PENDING"; then pass; else
+  fail "#5018 a run still going was not waited on beside a skipped run stamped after it: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$(rollup_of "$OTHER_GREEN" "$DOC_SKIP")")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_skipped "$out" && holds "$out" "Doc links skipped every job (Doc links)"; then pass; else
+  fail "#5018 a skipped run with no run of its check that ran was let through: $out"; fi
+rm -rf "$dir"
+
 # 7. Control: a skipped check that belongs to no workflow (another app's, by its details link) is
 #    read as it was. Only a workflow's jobs are counted, since only a workflow is known to have had
 #    work to run.

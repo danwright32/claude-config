@@ -6173,7 +6173,7 @@ deadline, whose stop names it, since a first run has come as late as 43 minutes 
 is said with why ("none of the 3 file(s) this pull request changes match its paths filter"), and with
 nothing expected at all the helper says so and the gates decide. A read it cannot make stops the run
 rather than merging. CI outside GitHub Actions is waited for only where the base's rules require it.
-`block-red-merge.sh` is unchanged and does not wait for these, so a merge typed by hand is not covered.
+`block-red-merge.sh` does not wait for these, so a merge typed by hand is not covered.
 A workflow whose run did come and skipped every job is another matter, read by both (#5018, below).
 A job that waited for a runner is said (claude-config#2714): GitHub
 runs at most 20 jobs at once on the Free plan's hosted runners (docs.github.com/en/actions/reference/limits),
@@ -6784,15 +6784,23 @@ at a time: of 675 merged pull requests read on 2026-12-19 (claude-config's last 
 ovation, overture and PostRoll, and all 36 of downbeat's and 39 of backstage's), 101 had a skipped
 job beside jobs of its workflow that ran (each of PostRoll's 100, and claude-config #5040), which a
 rule about one skipped check would have refused, and none had a workflow whose every job was
-skipped. The repositories of the other two accounts were not read. What the rule does not see:
+skipped. Another 377, in 17 repositories of the other two accounts, were read the same day: 101
+more of the first kind, and one whose workflow skipped its only job while the pull request was a
+draft and ran it on the same head once it was marked ready. That one showed that a skipped run's
+start time cannot order it against a run that ran: in all 305 skipped checks read, GitHub stamped
+the start at or after the completion, later in 132 of them and by up to 2,250 seconds, and there the
+draft's skipped job was stamped 3 seconds after the start of the run that passed. So a skipped run
+never answers for a run of the same check that ran, whichever is stamped later (`mt_check_verdicts`):
+the run that ran is the verdict, pass or fail, and one still going is waited on. What the rule does
+not see:
 another app's skipped check passes as before, two workflows of one name are read as one, and a
 workflow that skips its suites and still runs one job reads as having run, so a workflow that skips
 its work on a condition has to skip every job on it. What it refuses that may be meant: a workflow
 whose only job is skipped on most pull requests (one that starts on a review and runs for a named
-reviewer or bot alone) reads as having tested nothing each time. Two readers that only say or offer,
-never merge, still count such a head as green: `skills/next-issue/old-pull-requests.py` and the
-scope modes mod's `morningwire.ts`. GitHub's own rule on main (`tools/main-requires-ci.sh`) goes on counting a skipped
-`suite` as passing, so this is held on the Mac alone, by the gates a merge passes through here.
+reviewer or bot alone) reads as having tested nothing each time. A reader of the checks that only
+says or offers, and never merges, may still count such a head as green: to find them, search
+`payload` for where SKIPPED is counted with SUCCESS. GitHub's own rule on main
+(`tools/main-requires-ci.sh`) goes on counting a skipped `suite` as passing, so this is held on the Mac alone, by the gates a merge passes through here.
 
 Every outcome is named and none reads as clean by accident: finished with findings, finished clean,
 still running (with elapsed time), did not finish, failed, came back empty, answered in some other
