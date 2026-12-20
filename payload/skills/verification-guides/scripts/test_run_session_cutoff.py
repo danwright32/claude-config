@@ -34,6 +34,10 @@ TIED_CHILD = ("import signal, sys\n"
               "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
               "print('up', flush=True)\n"
               "sys.stdin.read()\n")
+# A test that ends real processes by their pinned start time can measure that only where a start
+# time is read (egress.process_started); elsewhere it reports unmeasured rather than failing.
+NEEDS_START_TIMES = unittest.skipIf(sys.platform != "darwin",
+                                    "UNMEASURED, not passed: a start time is read only on macOS")
 IN_PROCESS_LIMIT_S = 120  # how long a stop or a cut off run inside this process is waited for: a limit, never a wait
 LEAVES_WITHIN_S = 20  # how long a supervisor that must leave is waited for to leave: a limit, never a wait
 
@@ -1799,6 +1803,7 @@ class CutOffTests(RunFixture):
     # -- what a run started outside its process groups is ended with it (claude-config#5444) --
     # Each stand in for such a process is in a session of its own, as `child` makes it.
 
+    @NEEDS_START_TIMES
     def test_a_stop_ends_what_the_run_started_outside_its_groups_and_the_record_names_each(self):
         deaf, obedient = self.child(), self.child("print('up', flush=True)\nimport sys\nsys.stdin.read()\n")
         rdir = self.a_run_on_disk()
@@ -1816,6 +1821,7 @@ class CutOffTests(RunFixture):
         self.assertEqual((monitor.asked, rec["egress"]["verdict"]), (1, "clean"), rec["egress"])
         self.assertIsNone(self.stop_from_another_process(rdir)[1])
 
+    @NEEDS_START_TIMES
     def test_a_process_started_while_the_stop_was_ending_the_others_is_ended_and_named_too(self):
         first, later = self.child(), self.child()
         rdir = self.a_run_on_disk()
@@ -1829,6 +1835,7 @@ class CutOffTests(RunFixture):
         self.assertEqual(monitor.listed, 3)
         self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"])
 
+    @NEEDS_START_TIMES
     def test_a_run_that_starts_a_new_process_at_every_list_ends_the_stop_unlisted_and_never_clean(self):
         monitor = MonitorThatSeesANewOneAtEveryList(self.child)
         rdir = self.a_run_on_disk()
@@ -1858,6 +1865,7 @@ class CutOffTests(RunFixture):
         for p in left:
             self.assertIn("a stand in (process %d)" % p.pid, raised.problems[0][1])
 
+    @NEEDS_START_TIMES
     def test_a_process_left_running_is_still_named_when_the_next_list_cannot_be_made(self):
         left = self.child()
 
@@ -1877,6 +1885,7 @@ class CutOffTests(RunFixture):
         self.assertIn("the process table could not be read: a stand in", rec["left_running_unread"])
         self.assert_the_stop_names_as_left_running(rdir, rec, left)
 
+    @NEEDS_START_TIMES
     def test_processes_left_running_are_still_named_when_the_run_starts_a_new_one_at_every_list(self):
         monitor = MonitorThatSeesANewOneAtEveryList(self.child)
         rdir = self.a_run_on_disk()
@@ -1886,6 +1895,7 @@ class CutOffTests(RunFixture):
         self.assertIn("still starting processes", rec["left_running_unread"])
         self.assert_the_stop_names_as_left_running(rdir, rec, *monitor.all)
 
+    @NEEDS_START_TIMES
     def test_a_process_left_running_is_still_named_when_what_is_new_in_the_next_list_cannot_be_read(self):
         left, later = self.child(), self.child()
         really = run_session.still_there
@@ -1903,6 +1913,7 @@ class CutOffTests(RunFixture):
         self.assertIn("ps could not be started: a stand in", rec["left_running_unread"])
         self.assert_the_stop_names_as_left_running(rdir, rec, left)
 
+    @NEEDS_START_TIMES
     def test_a_cut_off_ends_what_was_started_while_it_was_killing_the_others_too(self):
         first, later = self.child(), self.child()
         rdir = self.a_run_on_disk()
@@ -1912,6 +1923,7 @@ class CutOffTests(RunFixture):
         self.assertEqual([e["pid"] for e in rec["also_ended"]], [first.pid, later.pid], rec)
         self.assertEqual((rec["left_running"], rec["left_running_unread"]), ([], None), rec)
 
+    @NEEDS_START_TIMES
     def test_a_process_the_run_started_that_could_not_be_ended_is_named_and_the_run_never_reads_clean(self):
         left = self.child()
         rdir = self.a_run_on_disk()
@@ -1963,6 +1975,7 @@ class CutOffTests(RunFixture):
         # Nothing is known to be left, so the stop says nothing more than the record does.
         self.assertIsNone(self.stop_from_another_process(rdir)[1])
 
+    @NEEDS_START_TIMES
     def test_a_number_that_another_process_has_by_now_is_not_signalled(self):
         # The process the table showed has gone and its number has come round: the process that
         # has it now started after the table first showed the number.
@@ -1975,6 +1988,7 @@ class CutOffTests(RunFixture):
         self.assertEqual((rec["also_ended"], rec["left_running"], rec["left_running_unread"]), ([], [], None), rec)
         self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"])
 
+    @NEEDS_START_TIMES
     def test_a_process_is_signalled_only_while_it_is_the_one_that_started_when_it_was_pinned(self):
         one = self.child()
         started = run_session.process_started(one.pid)
@@ -1984,6 +1998,7 @@ class CutOffTests(RunFixture):
         self.assertTrue(run_session.signal_started(one.pid, started, signal.SIGKILL))
         self.assertEqual(one.wait(timeout=IN_PROCESS_LIMIT_S), -signal.SIGKILL)
 
+    @NEEDS_START_TIMES
     def test_a_process_that_exited_and_that_nobody_has_collected_is_not_one_left_running(self):
         gone = self.child()
         os.kill(gone.pid, signal.SIGKILL)  # this process's own child, not collected here
@@ -1992,6 +2007,7 @@ class CutOffTests(RunFixture):
         rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatSawStarted(gone))
         self.assertEqual((rec["also_ended"], rec["left_running"], rec["left_running_unread"]), ([], [], None), rec)
 
+    @NEEDS_START_TIMES
     def test_a_cut_off_ends_what_the_run_started_outside_its_groups_too(self):
         serve, helper = self.child(), self.child()
         rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid)
@@ -2002,6 +2018,7 @@ class CutOffTests(RunFixture):
         self.assertEqual([e["pid"] for e in rec["also_ended"]], [helper.pid], rec)
         self.assertEqual((rec["left_running"], rec["left_running_unread"]), ([], None), rec)
 
+    @NEEDS_START_TIMES
     def test_a_cut_off_at_its_limit_still_ends_what_the_run_started_before_it_leaves(self):
         helper = self.child()
         rdir = self.a_run_on_disk()
