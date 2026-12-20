@@ -1582,9 +1582,13 @@ mt__handed_quote() {  # $1 = a word
 # nothing of its own, and what stands in its substitution has records of its own. The same
 # holds for the words of a substitution inside a command, which are passed over to where it
 # closes. And for, select, case, [[ and (( are the shell's own words for a list, a choice and a
-# test: the shell runs none of the words they are written with.
+# test: the shell runs none of the words they are written with. A redirection is no program,
+# so a record whose first word is one (the reader passes a redirection in front of a command
+# over, and a record that still starts with one was read by nothing that does) is handed
+# nothing, and among the words a redirection and the file it names are passed over: the file
+# is never a word the program is handed (`tool > git push` writes to a file named git).
 mt__handed_at() {  # $1 = a record of the reading held, $2 = merge | push | script | any
-  local at n k j w base text kind su=0 inside=""
+  local at n k j w base text kind su=0 inside="" file=0
   MT__HANDED=(); MT__HANDED_NAME=""
   [ -z "${PS__R_TOOL[$1]}" ] && [ -n "${PS__R_CMD[$1]}" ] || return 1
   # The one wrapper read here is a program named by a path, which the reader records as a
@@ -1597,6 +1601,7 @@ mt__handed_at() {  # $1 = a record of the reading held, $2 = merge | push | scri
   MT__HANDED_NAME="${PS__W[$at]}"
   case "$MT__HANDED_NAME" in for|select|case|'[['|'((') return 1 ;; esac
   case "${PS__R_CMD[$1]}" in '('*) return 1 ;; esac
+  ! ps__redirection "$MT__HANDED_NAME" || return 1
   [ -n "${PS__R_WRAP[$1]}" ] || ! mt__handed_inert "$MT__HANDED_NAME" || return 1
   [ "${MT__HANDED_NAME##*/}" != su ] || su=1
   k=$((at + 1))
@@ -1607,6 +1612,24 @@ mt__handed_at() {  # $1 = a record of the reading held, $2 = merge | push | scri
       case "$w" in *"$inside"*) inside="" ;; esac
       k=$((k + 1)); continue
     fi
+    # The file a redirection names, which may open a substitution of its own.
+    if [ "$file" = 1 ]; then
+      file=0
+      case "$w" in
+        *'$('*')'*|*'`'*'`'*) ;;
+        *'$('*) inside=")" ;;
+        *'`'*) inside='`' ;;
+      esac
+      k=$((k + 1)); continue
+    fi
+    case "$w" in '<('*|'>('*) ;; *)
+      if ps__redirection "$w"; then
+        file="$PS__REDIR_FILE"
+        # `>& out.txt` names its file in the next word as `> out.txt` does.
+        case "$w" in *'&') file=1 ;; esac
+        k=$((k + 1)); continue
+      fi ;;
+    esac
     case "$w" in
       *'$('*')'*) ;;
       *'$('*) inside=")"; k=$((k + 1)); continue ;;
@@ -5191,7 +5214,7 @@ mt__push_as_git() {  # $1 = a command, the names it sets already filled in
 }
 
 mt__push_route_read() {  # $1 = command
-  local dir rd rc i end seg loop_input short says front="" kind=""
+  local rc handed
   # The command is held by name from here and no longer as an argument: bash 3.2 copies a
   # function's arguments for every function it calls, and the walk below calls several for each
   # command of a long script. mt__push_fronted reads it by this name.
@@ -5208,9 +5231,22 @@ mt__push_route_read() {  # $1 = command
     return 0
   fi
   if mt__push_handed "$MT__PUSH_WHOLE"; then
-    mt__route_push_unread "" "$MT__PUSH_FRONT" "Write the push itself as the command, as git push origin <branch>."
+    handed="$MT__PUSH_FRONT"
+    # Refused for this either way. The reading of the pushes the reader names is asked first all
+    # the same: where it refuses too, its sentence names the cause more closely (the folder a
+    # push cannot be placed in, what a suite's file lacks for its pass), and this one stands
+    # where it finds nothing.
+    ! mt__push_route_judged || return 0
+    mt__route_push_unread "" "$handed" "Write the push itself as the command, as git push origin <branch>."
     return 0
   fi
+  mt__push_route_judged
+}
+
+# The rest of mt__push_route_read's reading, of the command it holds as MT__PUSH_WHOLE: a push the
+# reader names, placed in its repository and judged against the default branch.
+mt__push_route_judged() {
+  local dir rd rc i end seg loop_input short says front="" kind=""
   ps_is_git_push "$MT__PUSH_WHOLE" || return 1
   if mt__push_elsewhere "$MT__PUSH_WHOLE"; then
     mt__route_push_unread "" "its repository named by $MT__PUSH_ELSE, which no gate follows" "Name the repository with git -C <path> push, or with cd <path> in front of the push."

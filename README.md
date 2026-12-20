@@ -4927,7 +4927,12 @@ the same name in the command takes the name off it. A merge behind a runner whos
 reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
 file the words handed to a function the script itself defines are left unread, as they were:
 this repository's suites hand such words to their own helpers and are run by path. A function's
-name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body.
+name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
+program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
+itself, and `tool > git push` writes to a file named git. Where another reading refuses the
+same command for a push, its sentence is the one said (the folder a push cannot be placed in,
+what a suite's file lacks for its pass), and the handed push is the reason only where nothing
+else refuses.
 `test-merge-handed.sh` holds the cases and a row for every merge gate.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and

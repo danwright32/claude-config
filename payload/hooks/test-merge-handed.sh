@@ -246,6 +246,13 @@ named_script "arch -arm64 git push origin HEAD:main" "arch" "a push behind arch"
 # a branch of its own is not judged either.
 named "op run -- git push origin feature" "op" "a push of the branch itself behind op run"
 named "g() { git \"\$@\"; }; g push origin feature" "g" "a push of the branch itself handed to a function"
+# Where another reading refuses the same command, its sentence names the cause more closely and
+# is the one said. The handed push is the reason only where nothing else refuses.
+saying_script "arch -arm64 git push origin HEAD:main"$'\n'"git -C \"\$T/w\" push origin main" "a folder that cannot be read before the script runs" "a push behind arch beside a push nothing can place"
+saying_script "arch -arm64 git push origin HEAD:main"$'\n'"git push origin HEAD:main" "a command that is not of the harmless set (arch) in front of it" "a push behind arch in front of a push that can reach the default branch"
+saying "arch -arm64 git push origin HEAD:main; git push origin HEAD:main" "a command that is not of the harmless set (arch) in front of it" "the same as typed"
+named_script "arch -arm64 git push origin HEAD:main"$'\n'"git push origin feature" "arch" "a push behind arch beside a push of the branch itself, which nothing else refuses"
+named "arch -arm64 git push origin HEAD:main; git push origin feature" "arch" "the same as typed"
 
 echo "merge-handed: which handed word starts a gh or git command is the shared reader's to say (#5432)"
 
@@ -264,6 +271,58 @@ still "arch -arm64 git status" "a git command that pushes nothing, behind arch"
 still "arch -arm64 gh pr view 7" "a gh command that merges nothing, behind arch"
 still "g() { arch -arm64 git \"\$@\"; }; g status" "a function that hands its words to git behind a program, handed no push"
 still "g() { open \"\$1\" .gitignore; }; g push" "a function that hands a word to a program beside a file named with the letters of git"
+
+echo "merge-handed: a redirection is no program, and the file it names is no handed word (#5432)"
+
+# The merge itself: a merge to both questions that the gates can name, as the same merge typed
+# bare is.
+itself() {  # $1 = command, $2 = what
+  if ! mt_is_pr_merge "$1" "$FEAT"; then fail "$2: mt_is_pr_merge read it as no merge: $1"; return; fi
+  if ! mt_runs_merge "$1" "$FEAT"; then fail "$2: mt_runs_merge read it as no merge: $1"; return; fi
+  if mt_api_merge_untold "$1"; then fail "$2: refused as a merge nothing can name ($MT_API_WHY): $1"; else pass; fi
+}
+itself "2>/dev/null $MERGE 7 --squash" "a merge behind an error redirection"
+itself "> /dev/null $MERGE 7 --squash" "a merge behind an output redirection whose file is the next word"
+itself "</dev/null A=1 $MERGE 7 --squash" "a merge behind input and an assignment"
+itself "&> out.txt $MERGE 7 --squash" "a merge behind a redirection of both outputs"
+itself "2>&1 $MERGE 7 --squash" "a merge behind a redirection to a descriptor"
+itself "2>> log.txt $MERGE 7 --squash" "a merge behind an appending redirection"
+itself "<<< x $MERGE 7 --squash" "a merge behind a here string"
+itself "$MERGE 7 --squash 2>/dev/null" "a merge with an error redirection after it"
+itself "$MERGE 7 --squash >> log.txt 2>&1" "a merge with two redirections after it"
+itself "$MERGE 7 --squash >&2" "a merge with its output sent to a descriptor"
+itself "$MERGE 7 --squash &>> log.txt" "a merge with both outputs appended to a file"
+itself "$MERGE 7 --squash < /dev/null" "a merge with its input named"
+itself "$MERGE 7 --squash <<EOF"$'\n'"x"$'\n'"EOF" "a merge with a heredoc"
+# A redirection beside a program no gate reads changes nothing of what that program is handed.
+named "2>/dev/null arch -arm64 $MERGE 7" "arch" "a merge behind arch, a redirection in front"
+named "> out.txt arch -arm64 $MERGE 7" "arch" "the same, the file the next word"
+named "</dev/null A=1 arch -arm64 $MERGE 7" "arch" "the same, input and an assignment in front"
+named "arch -arm64 $MERGE 7 2>/dev/null" "arch" "a merge behind arch, a redirection after"
+named "arch -arm64 $MERGE 7 >> log.txt 2>&1" "arch" "the same, two redirections after"
+named "arch 2>/dev/null -arm64 $MERGE 7" "arch" "a merge behind arch, a redirection among its options"
+named "arch -arm64 $MERGE 7 <<EOF"$'\n'"x"$'\n'"EOF" "arch" "a merge behind arch, with a heredoc"
+named "mytool 2>&1 $MERGE 7" "mytool" "a merge behind a redirection to a descriptor, which names no file"
+named "mytool > out.txt $MERGE 7" "mytool" "a merge behind a redirection and its file"
+named "mytool > \$(mktemp) $MERGE 7" "mytool" "the same, the file named by a substitution"
+named "mytool >& out.txt $MERGE 7" "mytool" "the same, both outputs in the older spelling"
+named "> out.txt op run -- git push origin HEAD:main" "op" "a push behind op run, a redirection in front"
+named "op run -- git push origin HEAD:main >> log.txt 2>&1" "op" "a push behind op run, redirections after"
+named_script "arch -arm64 $MERGE 7 2>/dev/null" "arch" "a merge behind arch, a redirection after"
+named_script "2>/dev/null arch -arm64 git push origin HEAD:main" "arch" "a push behind arch, a redirection in front"
+# The file a redirection names is never a word the program is handed, whatever it is called.
+still "mytool status > git push" "a file named git that a program's output goes to"
+still "mytool status >> git push" "the same, appended to"
+still "mytool report 2> gh pr merge 7" "a file named gh that a program's errors go to"
+still "mytool report &> gh pr merge 7" "a file named gh that both outputs go to"
+still "mytool report >& gh pr merge 7" "the same, in the older spelling"
+still "mytool list < git push origin HEAD:main" "a file named git that a program reads"
+still "mytool 3<> git push" "a file named git opened both ways"
+still "mytool <<< git push" "a here string that is the word git"
+still "mytool merge > curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge" "a file named curl that a program's output goes to"
+still "mytool >> bash scripts/ship.sh" "a file named bash that a program's output is appended to"
+still "git push origin feature 2>&1 | tee push.log" "a push of the branch itself with a redirection"
+still_script "mytool status > git push" "a file named git that a program's output goes to"
 
 echo "merge-handed: the programs known to run none of their words (#5432)"
 
@@ -472,5 +531,32 @@ ROWS
   done
 done <<< "$merge_gates"
 if [ "$count" -gt 0 ]; then pass; else fail "no merge gate was listed, so the rows above were asked of none"; fi
+
+echo "merge-handed: a reader that passes no redirection over is not answered with a handed program (#5432)"
+
+# A gate's suite proves its reading of a redirection in front of a command by running the case
+# through a copy of the hooks whose reader names the redirection as the command
+# (lib/loose-reader.py), and seeing that copy let the merge through. So a copy's gate must not
+# refuse such a command for words handed to a program. Asked only of a gate that says the handed
+# sentence for arch, so a copy that reads nothing handed proves nothing here.
+if python3 -B "$HOOK_DIR/lib/loose-reader.py" "$HOOK_DIR" "$WORK/loose-redirects" redirects; then pass
+else fail "the loose copy of the hooks is made"; fi
+loose_gate() {  # $1 = the gate's file, $2 = command ; prints the copy's output
+  printf '{"tool_name":"Bash","tool_input":{"command":%s},"cwd":%s}' "$(json "$2")" "$(json "$FEAT")" \
+    | (cd "$FEAT" && HOME="$WORK/home" PATH="$WORK/bin:$PATH" bash "$WORK/loose-redirects/$1" 2>&1)
+}
+HANDED_SAYS="a program or function no gate reads"
+count=0
+while IFS= read -r h; do
+  [ -n "$h" ] || continue
+  out="$(loose_gate "$h" "arch -arm64 $MERGE 7")"
+  holds "$out" "handed to arch, $HANDED_SAYS" || continue
+  count=$((count + 1))
+  for x in "2>/dev/null $MERGE 7 --squash" "> /dev/null $MERGE 7 --squash" "</dev/null A=1 $MERGE 7 --squash"; do
+    out="$(loose_gate "$h" "$x")"
+    if holds "$out" "$HANDED_SAYS"; then fail "the loose copy of $h refuses [$x] for a handed program: $out"; else pass; fi
+  done
+done <<< "$merge_gates"
+if [ "$count" -gt 0 ]; then pass; else fail "no loose copy of a merge gate says the handed sentence for arch, so the rows above were asked of none"; fi
 
 mpr_harness_result
