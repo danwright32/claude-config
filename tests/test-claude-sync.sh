@@ -7357,7 +7357,7 @@ check "#5499 two runs taking over one dead run's lock never remove the lock the 
   "[ ! -f '$RCW/removed-other' ]" "$(cat "$RCW/removed-other" "$WORK/race-b-first.out" 2>/dev/null)"
 : > "$RCW/x-go"
 wait "$RC_X"; rc_rcx=$?
-check "#5499 and the two runs both finish, one after the other, leaving the lock free" \
+check "#5499 and the two runs taking over both finish, one after the other, leaving no lock and no takeover behind" \
   "[ $rc_rcx -eq 0 ] && [ $rc_rcy -eq 0 ] && [ ! -d '$RCL' ] && [ ! -d '$RCL.break' ]" "$(cat "$WORK/race-b-second.out" "$WORK/race-b-first.out")"
 
 # Takeovers go one at a time through the lock's .break folder. One left by a run that ended inside
