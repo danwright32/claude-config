@@ -5091,6 +5091,38 @@ and the band question is removed rather than kept beside it (L29). Three defects
     shell changes itself (`$_`, `REPLY` and the like); and the path that gives matches the reader's.
     Anything else is judged as above. The gap left: a shell function from the profile, run by name,
     that sets the same variable, which no reader of the words can see.
+  - Since #5329, a second exception of the same kind: a word through the variable of a for loop
+    over plain words is judged where each of the loop's words lands, since `for n in 4172 4179; do
+    gh pr view $n; done` beside a read of a memory file was refused as a write that may reach it
+    (10 of the 45 read only commands the guard refused in the 30 days measured). The reader already
+    follows such a loop, but it reads a command once from start to end, so certain is again read by
+    the guard itself (`certainLoopPath`): the variable stands bare exactly once, in `for NAME in`,
+    and is read only whole; every word of the loop is plain text as typed, with no quote, space,
+    glob, substitution, `~` or `..`; the rest of the word is plain text too; the variable is not
+    set in the environment (a loop that never runs leaves the word to it) and is none the shell
+    changes itself; no `eval`, `source` or `.` runs text, nothing names `IFS`, no `printf -v` sets a
+    variable, and no builtin that sets the variable its word names (`read`, `export`, `unset` and
+    the like) is handed a name the shell works out as it runs (`read "$x"`); and the reader's path
+    is where the word lands with one of the loop's words in the variable's place. Three more
+    conditions came from the review of the first version, each for a command it passed that wrote
+    LESSONS.md: no colon stands straight after the variable (`cp $f $f:r` over `LESSONS.md.bak`
+    drops `.bak`, a zsh modifier); no builtin that sets a variable has a word ending in the name
+    after a flag or an escape (`read -an`, `declare -n r=\n`), nor does an expansion give a value
+    through a worked out name (`${(P)V::=x}`); and with any of the word's variables empty, as it
+    is wherever its loop did not run in the shell that reads the word (a loop behind `false &&`,
+    in the background, in a function never called, or a `bash -c` that does not hold it), the
+    word lands on nothing that is lasting memory, does not climb, and is still a path from the
+    root where the whole word was one. A second review added three: a name straight after a brace
+    counts as the variable standing bare, unless the brace is that of `${n}` (`read {n,x}` reads
+    into both names); a word that is nothing but its variables is no word at all once they are
+    empty, and a program's later words then move up, so `cp a b $n` writes `b` (measured in zsh,
+    where a redirect to the same empty word is refused by the shell and writes nothing), which
+    leaves such a word certain only as a redirect's target at every place the command writes it,
+    or as a word handed to a script, whose words are each judged alone; and a word the command
+    writes nowhere as a word of its own is one the reader built, as it builds `$n/notes.md` for
+    `cp notes.md $n`, so where the variable's word stands cannot be read and it is not certain.
+    A word that lands on lasting memory is asked about by that path, as before. The gap left is
+    the one above.
   - **Chosen: when the command mentions no lasting memory anywhere, the write goes through.** Asking
     is the harmless side for one save, but this question would name no file, since there is none to
     name, and would come on Claude's routine writes (`>> "$LOG"`, `> "$tmp"`, `tee "$out"`) many
