@@ -203,10 +203,10 @@ export const checkEndpoint = (repo: string, sha: string, name: string): string =
 export const suiteEndpoint = (repo: string, suite: number): string => `repos/${repo}/check-suites/${suite}/check-runs?per_page=100`
 
 // What the checks of one workflow run say beside a skipped one: the first that failed or timed out
-// (`failed`), the ids of the checks listed when none did (`ids`), or why that could not be read.
-type Beside = { failed: string } | { ids: Set<number> } | { why: string }
-// A canceled check is left out, as it is for a deploy check: a later push cancels a running
-// workflow.
+// (`failed`), one that has not finished (`going`), one that was canceled (`canceled`), the ids of
+// the checks listed when all finished and none of those is among them (`ids`), or why that could
+// not be read.
+type Beside = { failed: string } | { going: string } | { canceled: string } | { ids: Set<number> } | { why: string }
 const BROKE = new Map([
   ['failure', 'failed'],
   ['timed_out', 'timed out'],
@@ -220,17 +220,28 @@ const readSuite = async (repo: string, suite: number, api: GhJson): Promise<Besi
   if (!o || typeof o.total_count !== 'number' || !Array.isArray(o.check_runs)) return unreadable
   const ids = new Set<number>()
   let failed: string | undefined
+  let going: string | undefined
+  let canceled: string | undefined
   for (const run of o.check_runs) {
     const r = record(run)
     if (!r || typeof r.id !== 'number' || typeof r.name !== 'string' || typeof r.status !== 'string') return unreadable
     ids.add(r.id)
-    const broke = r.status === 'completed' && typeof r.conclusion === 'string' ? BROKE.get(r.conclusion) : undefined
+    if (r.status !== 'completed') {
+      going ??= `the check ${r.name} has not finished`
+      continue
+    }
+    const broke = typeof r.conclusion === 'string' ? BROKE.get(r.conclusion) : undefined
     if (broke) failed ??= `the check ${r.name} ${broke}`
+    if (r.conclusion === 'cancelled') canceled ??= `the check ${r.name} was canceled`
   }
-  // A failure listed is a failure though the list was cut short; no failure listed says nothing of
-  // the checks left off.
+  // A failure listed is a failure though the list was cut short, and so is a check still going,
+  // which can yet fail. Neither listed says nothing of the checks left off.
   if (failed) return { failed }
+  if (going) return { going }
   if (o.total_count > o.check_runs.length) return { why: 'GitHub did not list every check of that run' }
+  // A job skipped because the job it needs was canceled did not run, as a canceled deploy check
+  // did not finish.
+  if (canceled) return { canceled }
   return { ids }
 }
 
@@ -248,6 +259,7 @@ const readCheck = async (repo: string, sha: string, name: string, commit: string
   if (!o || typeof o.total_count !== 'number' || !Array.isArray(o.check_runs)) return unreadable
   let newest: Record<string, unknown> | undefined
   let failed: Record<string, unknown> | undefined
+  let going: Record<string, unknown> | undefined
   const skipped: Record<string, unknown>[] = []
   for (const run of o.check_runs) {
     const r = record(run)
@@ -257,14 +269,19 @@ const readCheck = async (repo: string, sha: string, name: string, commit: string
       skipped.push(r)
       continue
     }
+    if (r.status !== 'completed') {
+      if (!going || r.id > (going.id as number)) going = r
+      continue
+    }
     if (!newest || r.id > (newest.id as number)) newest = r
-    if (r.status === 'completed' && typeof r.conclusion === 'string' && FAILED.has(r.conclusion) && (!failed || r.id > (failed.id as number))) failed = r
+    if (typeof r.conclusion === 'string' && FAILED.has(r.conclusion) && (!failed || r.id > (failed.id as number))) failed = r
   }
   // Two workflows can each carry a job of this name, and one workflow can run twice on a commit, so
-  // a newer run that passed does not answer for another that failed, or was skipped beside a
-  // failure.
+  // a newer run that passed does not answer for another that failed, was skipped beside a failure,
+  // or is still going and can yet fail.
   if (failed) return { kind: 'failed', why: `its check ${name} is ${failed.conclusion} on ${commit}` }
   let unread: string | undefined
+  let halted: string | undefined
   for (const r of skipped) {
     const suite = record(r.check_suite)?.id
     let beside: Beside
@@ -275,15 +292,24 @@ const readCheck = async (repo: string, sha: string, name: string, commit: string
       beside = await asked
     }
     if ('failed' in beside) return { kind: 'failed', skipped: true, why: `its check ${name} was skipped on ${commit}, in a run where ${beside.failed}` }
+    if ('going' in beside) {
+      unread ??= `its check ${name} was skipped on ${commit}, in a run where ${beside.going}, so whether a check fails there is not known yet`
+      continue
+    }
+    if ('canceled' in beside) {
+      halted ??= `its check ${name} was skipped on ${commit}, in a run where ${beside.canceled}, so nothing shows the deploy ran`
+      continue
+    }
     const why = 'why' in beside ? beside.why : beside.ids.has(r.id as number) ? undefined : 'GitHub did not list the skipped check among them'
     if (why) unread ??= `its check ${name} was skipped on ${commit}, and whether a check failed in its run could not be read (${why})`
   }
   // Never guessed either way. Another ask may read it, so it is not one waiting will not change.
   if (unread) return { kind: 'unconfirmed', why: unread }
+  if (going) return { kind: 'unconfirmed', why: `its check ${name} is ${going.status} on ${commit}` }
+  if (halted) return { kind: 'unconfirmed', stuck: true, why: halted }
   // The newest run could be one of those left off a list cut short.
   if (o.total_count > o.check_runs.length) return { kind: 'unconfirmed', stuck: true, why: `GitHub did not list every run of its check ${name} on ${commit}` }
   if (!newest) return skipped.length ? { kind: 'skipped' } : { kind: 'unconfirmed', stuck: true, why: `its check ${name} has not reported on ${commit}` }
-  if (newest.status !== 'completed') return { kind: 'unconfirmed', why: `its check ${name} is ${newest.status} on ${commit}` }
   const ended = newest.conclusion
   if (typeof ended !== 'string') return unreadable
   if (PASSED.has(ended)) return { kind: 'passed' }

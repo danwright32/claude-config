@@ -154,10 +154,24 @@ describe("a deploy's outcome, read from GitHub", () => {
     expect((await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', other)))).kind).toBe('live')
   })
 
-  test('where no run of a name failed or was skipped its newest run decides, by its id wherever GitHub lists it', async () => {
-    expect((await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [...RUNNING, ...PASSED])))).kind).toBe('live')
+  test('a run of a listed name still going leaves the deploy unconfirmed, whichever run of that name is newer', async () => {
+    // Two workflows can each carry a job of the listed name, so a newer pass does not answer for a run that can still fail.
+    const name = checkEndpoint('o/r', sha('a'), NAME)
+    const older = { ...mergedPr(10, 'a', []), [name]: listed(run(100, NAME, null), run(101, NAME, 'success', 8)) }
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(older))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app is in_progress on ${on('a')}` })
+    expect((await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [...RUNNING, ...PASSED])))).kind).toBe('unconfirmed')
     expect((await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [...PASSED, ...RUNNING])))).kind).toBe('unconfirmed')
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [['queued'], ...PASSED])))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app is queued on ${on('a')}` })
     const shuffled = { total_count: 2, check_runs: [{ id: 9, name: NAME, status: 'in_progress', conclusion: null }, { id: 4, name: NAME, status: 'completed', conclusion: 'success' }] }
+    expect((await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', shuffled)))).kind).toBe('unconfirmed')
+    // It is one to send again, never one that waiting will not change.
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedAt(older, 10, T - 9 * 3_600_000)))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app is in_progress on ${on('a')}` })
+  })
+
+  test('among runs of a name that all finished, and none failed or was skipped, the newest decides, by its id wherever GitHub lists it', async () => {
+    expect((await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [['completed', 'cancelled'], ...PASSED])))).kind).toBe('live')
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', [...PASSED, ['completed', 'cancelled']])))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app was canceled on ${on('a')}, so nothing shows the deploy is live` })
+    const shuffled = { total_count: 2, check_runs: [{ id: 9, name: NAME, status: 'completed', conclusion: 'cancelled' }, { id: 4, name: NAME, status: 'completed', conclusion: 'success' }] }
     expect((await deployOutcome('o/r', 10, CHECKS, apiOf(mergedPr(10, 'a', shuffled)))).kind).toBe('unconfirmed')
   })
 
@@ -211,9 +225,41 @@ describe("a deploy's outcome, read from GitHub", () => {
     expect(await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf({ ...broken('failure'), [smoke]: runs('Smoke', ...FAILED) }))).toEqual({ kind: 'failed', why: `its check Smoke is failure on ${on('a')}` })
   })
 
-  test('a listed check skipped beside checks that were canceled, passed or still running, and none that failed or timed out, is no failed deploy', async () => {
+  test('a listed check skipped in a run where a check is still going is unconfirmed until that run ends, never a merge that deployed nothing', async () => {
     const smoke = checkEndpoint('o/r', sha('a'), 'Smoke')
-    const besides: unknown[][] = [[run(300, 'Build', 'cancelled')], [run(300, 'Build', 'cancelled'), run(301, 'Lint', 'cancelled')], [run(300, 'Build', 'neutral'), run(301, 'Lint', 'skipped')], [run(300, 'Build', null)], [run(300, 'Build', 'action_required')], []]
+    const why = `its check Deploy app was skipped on ${on('a')}, in a run where the check Build has not finished, so whether a check fails there is not known yet`
+    const going = { ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', null)) }
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(going))).toEqual({ kind: 'unconfirmed', why })
+    // Another listed check that passed does not make it live, and it is one to send again however long ago the merge was.
+    expect(await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf(mergedAt({ ...going, [smoke]: runs('Smoke', ...PASSED) }, 10, T - 9 * 3_600_000)))).toEqual({ kind: 'unconfirmed', why })
+    // A check that already failed there is a failed deploy, and a canceled one beside the one still going waits with it.
+    expect((await deployOutcome('o/r', 10, CHECKS, apiOf({ ...going, [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', null), run(301, 'Lint', 'failure')) }))).kind).toBe('failed')
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf({ ...going, [suiteEndpoint('o/r', SUITE)]: itsRun(run(301, 'Lint', 'cancelled'), run(300, 'Build', null)) }))).toEqual({ kind: 'unconfirmed', why })
+    // A listing cut short that shows one still going says so in those words.
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf({ ...going, [suiteEndpoint('o/r', SUITE)]: { total_count: 140, check_runs: [run(100, NAME, 'skipped'), run(300, 'Build', null)] } }))).toEqual({ kind: 'unconfirmed', why })
+  })
+
+  test('a listed check skipped in a run where a check was canceled, and none failed, is unconfirmed as a canceled deploy check is, and waiting will not change it', async () => {
+    const smoke = checkEndpoint('o/r', sha('a'), 'Smoke')
+    const at = T - 9 * 3_600_000
+    const why = `its check Deploy app was skipped on ${on('a')}, in a run where the check Build was canceled, so nothing shows the deploy ran`
+    for (const beside of [[run(300, 'Build', 'cancelled')], [run(300, 'Build', 'cancelled'), run(301, 'Lint', 'cancelled')], [run(301, 'Lint', 'success'), run(300, 'Build', 'cancelled')]]) {
+      const github = { ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: itsRun(...beside) }
+      expect(await deployOutcome('o/r', 10, CHECKS, apiOf(github))).toEqual({ kind: 'unconfirmed', why })
+      expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedAt(github, 10, at)))).toEqual({ kind: 'unconfirmed', why, since: at })
+      // Another listed check that passed does not make it live.
+      expect(await deployOutcome('o/r', 10, [NAME, 'Smoke'], apiOf(mergedAt({ ...github, [smoke]: runs('Smoke', ...PASSED) }, 10, at)))).toEqual({ kind: 'unconfirmed', why, since: at })
+    }
+    // A check that failed beside the canceled one is a failed deploy.
+    expect((await deployOutcome('o/r', 10, CHECKS, apiOf({ ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', 'cancelled'), run(301, 'Lint', 'timed_out')) }))).kind).toBe('failed')
+    // A listing cut short is one another ask may read whole, so it is not yet one that waiting will not change.
+    const cut = { ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: { total_count: 140, check_runs: [run(100, NAME, 'skipped'), run(300, 'Build', 'cancelled')] } }
+    expect(await deployOutcome('o/r', 10, CHECKS, apiOf(mergedAt(cut, 10, at)))).toEqual({ kind: 'unconfirmed', why: `its check Deploy app was skipped on ${on('a')}, and whether a check failed in its run could not be read (GitHub did not list every check of that run)` })
+  })
+
+  test('a listed check skipped beside checks that all finished, none failed, timed out or canceled, is no failed deploy', async () => {
+    const smoke = checkEndpoint('o/r', sha('a'), 'Smoke')
+    const besides: unknown[][] = [[run(300, 'Build', 'neutral'), run(301, 'Lint', 'skipped')], [run(300, 'Build', 'action_required')], []]
     for (const beside of besides) {
       const github = { ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: itsRun(...beside) }
       // It took no part: another listed check that passed makes the deploy live, and one still running leaves it unconfirmed in that check's words.
@@ -481,6 +527,22 @@ describe('the stop after a failed or unconfirmed overnight deploy', () => {
     const asked: string[] = []
     expect(await judgeDeployStop({ ...ask(13), now: T + RECENT_MS }, f.store, apiOf({ ...openPr(12), ...openPr(13) }, asked))).toEqual(LET)
     expect(asked.filter(e => e.includes('/pulls/10') || e.includes(sha('a')) || e.includes('/check-suites/'))).toEqual([])
+  })
+
+  test('an earlier deploy with a run still going, or skipped in a run not yet ended, holds the next merge and is not kept as ended, so the failure that follows is read', async () => {
+    const name = checkEndpoint('o/r', sha('a'), NAME)
+    const twoRuns = (older: string | null) => ({ ...mergedPr(10, 'a', []), [name]: listed(run(100, NAME, older), run(101, NAME, 'success', 8)), ...openPr(12) })
+    const f = folder(entry(10))
+    const held = refused(await judgeDeployStop(ask(12), f.store, apiOf(twoRuns(null))))
+    expect(held).toMatchObject({ cause: 'unconfirmed', again: true, blocker: 10 })
+    expect(held.why).toBe(`the deploy of PR #10, merged there earlier tonight, is still unconfirmed (its check Deploy app is in_progress on ${on('a')})`)
+    expect(fileOf('o/r', 10, 'ended') in f.files).toBe(false)
+    expect(refused(await judgeDeployStop(ask(12), f.store, apiOf(twoRuns('failure'))))).toMatchObject({ cause: 'failed', again: false, blocker: 10 })
+    const g = folder(entry(10))
+    const going = { ...mergedPr(10, 'a', SKIPPED), [suiteEndpoint('o/r', SUITE)]: itsRun(run(300, 'Build', null)), ...openPr(12) }
+    expect(refused(await judgeDeployStop(ask(12), g.store, apiOf(going)))).toMatchObject({ cause: 'unconfirmed', again: true, blocker: 10 })
+    expect(fileOf('o/r', 10, 'ended') in g.files).toBe(false)
+    expect(refused(await judgeDeployStop(ask(12), g.store, apiOf({ ...going, ...BROKEN })))).toMatchObject({ cause: 'failed', again: false, blocker: 10 })
   })
 
   test('an earlier merge with one deploy check passed and another skipped where no check failed is live and holds nothing', async () => {

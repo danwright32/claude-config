@@ -19056,14 +19056,18 @@ check finished as `failure`, `timed_out`, `action_required` or `startup_failure`
 run of it shows, and also when one was `skipped` in a workflow run where another check finished as
 `failure` or `timed_out`, since GitHub skips a job when a job it needs failed, so a pipeline that
 broke before its deploy job shows only the skip (the refusal and the morning say the check was
-skipped and which check failed beside it, never that it failed). A check skipped in a run where no
-check failed took no part in the merge: it neither fails, confirms nor holds the deploy. A skip
-whose run cannot be read (GitHub does not answer, or lists only part of the run) is unconfirmed
-and may be sent again, however long ago the merge was. Otherwise unconfirmed when the newest run
-of a check is still running or was `cancelled`, or none has reported (nothing then shows the
-deploy is live), and when GitHub could not be asked; live when at least one listed check finished
+skipped and which check failed beside it, never that it failed). A check skipped in a run whose
+checks all finished, none of them failed, timed out or `cancelled`, took no part in the merge: it
+neither fails, confirms nor holds the deploy. A skip whose run cannot be read (GitHub does not
+answer, or lists only part of the run), or whose run holds a check that has not finished and can
+yet fail, is unconfirmed and may be sent again, however long ago the merge was. A skip in a run
+where a check was `cancelled` and none failed is unconfirmed as a canceled deploy check is, since
+GitHub also skips a job when the job it needs was canceled and nothing then shows the deploy ran.
+Otherwise unconfirmed when any run of a check is still running, whichever run of that name is
+newer, when the newest finished run of it was `cancelled`, or none has reported (nothing then shows
+the deploy is live), and when GitHub could not be asked; live when at least one listed check finished
 as `success` or `neutral` and every other did too or was skipped cleanly. Where every listed check
-was skipped cleanly the merge deployed nothing, which stops nothing and is no row of the morning's.
+was skipped cleanly the merge deployed nothing, which stops nothing and puts no row to Dan in the morning.
 Both are final and kept in the record, so GitHub is not asked about that merge again.
 Another pull request let through in the last five minutes that GitHub does not show merged yet is a
 merge on its way, and holds the next one the same way as an unconfirmed deploy; the five minutes
@@ -21509,7 +21513,7 @@ an open pull request, with every check the base branch requires passing on that 
 else failing or still running. A merge sent any other way is refused and told those two forms, and
 a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
 ~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
-with nothing in front of `bash` but `cd <folder> &&` and nothing after the flags but `2>&1`. The
+with nothing in front of it but `cd <folder> &&` and `rtk`, and nothing after the flags but `2>&1`. The
 folder is written in letters, digits and `. _ - /`, with `~/` allowed at its start, or wholly in
 quotes, where spaces are allowed and `~` is not. A pipe such as `| tail` is refused, because it
 hides how the helper ended. The setting is only for an entry that says `"mergeDeploys": true`;
@@ -21529,7 +21533,9 @@ nothing more merges in that repository for the rest of the night, even if GitHub
 A deploy check GitHub shows as skipped counts as a failed deploy only when another check failed in
 the same workflow run, because GitHub skips a deploy job when the build or test job before it
 failed; the refusal and the morning report say it was skipped and which check failed. Skipped in a
-run where nothing failed, it took no part in that merge and stops nothing. There are two
+run that finished with nothing failed or canceled, it took no part in that merge and stops
+nothing. While that run is still going the deploy is unconfirmed, and so is one whose run was
+canceled before its deploy job. There are two
 exceptions to the stop: a pull request that reverts the one whose deploy went wrong (GitHub's
 Revert button writes `Reverts owner/name#N` in its description), and one that carries the line
 `Fixes the overnight deploy of #N`. The line has to show in the description, on a line of its own,

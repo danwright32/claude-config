@@ -2406,16 +2406,22 @@ is still asked once at bedtime and closed if unanswered.
   skips a job when a job it needs failed, so a pipeline that broke before its deploy job shows only
   the skip; the record keeps it as a failure marked `skipped`, and the refusal and the morning row
   say the check was skipped in a run where that check failed and that this is read as a failed
-  deploy, never that it failed. A run skipped where no check of its suite failed took no part in
-  the merge: it neither fails, confirms nor holds the deploy, and the newest run of the name that
-  was not skipped decides. Where the suite cannot be read (GitHub does not answer, names no suite,
-  lists fewer checks than it counts, or does not list the skipped run itself) the reading is
-  unconfirmed and never final, however long ago the merge was. Otherwise the newest run of each
-  name decides. Unconfirmed: one is missing, has not finished, or finished as `cancelled` (said in
-  its own words, since nothing then shows the deploy is live), or GitHub could not be asked or
+  deploy, never that it failed. A run skipped where every check of its suite finished, and none
+  failed, timed out or was `cancelled`, took no part in the merge: it neither fails, confirms nor
+  holds the deploy, and the newest finished run of the name that was not skipped decides. Where
+  the suite cannot be read (GitHub does not answer, names no suite, lists fewer checks than it
+  counts, or does not list the skipped run itself), or holds a check that has not finished and can
+  yet fail, the reading is unconfirmed and never final, however long ago the merge was. Where the
+  suite holds a check that finished as `cancelled` and none that failed, the reading is
+  unconfirmed and one waiting will not change, as for a deploy check that was itself canceled:
+  GitHub skips a job when the job it needs was canceled, so nothing shows the deploy ran. A run
+  of a listed name that has not finished leaves the deploy unconfirmed whichever run of that name
+  is newer, since a second workflow carrying the name can still fail. Otherwise the newest
+  finished run of each name decides. Unconfirmed: one is missing or finished as `cancelled` (said
+  in its own words, since nothing then shows the deploy is live), or GitHub could not be asked or
   answered something unreadable. Live: at least one listed check finished as `success` or
   `neutral` and every other did too or was skipped cleanly. Deployed nothing: every listed check
-  was skipped cleanly, which stops nothing and is no row of the morning's. A failure outranks the
+  was skipped cleanly, which stops nothing and puts no row to Dan in the morning. A failure outranks the
   rest, whatever else is still running. A pull request GitHub shows unmerged deployed nothing.
   Before a merge is let through, every earlier entry of that repository tonight is judged. Live
   and deployed nothing are final: each is written beside the entries (`.ended.json`) and GitHub is
