@@ -68,7 +68,9 @@ signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
 held = []
 # FAKE_CONNECT: "local" reaches this machine only, by TCP over 127.0.0.1 and UDP over ::1;
 # "outside" opens a TCP connection to 192.0.2.1 (TEST-NET-1, reserved for documentation, so no
-# real host ever answers) and holds it open while serve runs.
+# real host ever answers) and holds it open while serve runs. A refused connection ends serve before
+# it is ready, so a measuring test fails on it; only with FAKE_REFUSED_OK set does serve say so in
+# `outside-refused` and serve on, as an app whose call out failed does.
 if os.environ.get("FAKE_CONNECT") == "local":
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.bind(("127.0.0.1", 0))
@@ -84,6 +86,11 @@ elif os.environ.get("FAKE_CONNECT") == "outside":
         s.connect((os.environ.get("FAKE_OUTSIDE", "192.0.2.1"), 9))
     except BlockingIOError:
         pass
+    except PermissionError as e:
+        if not os.environ.get("FAKE_REFUSED_OK"):
+            raise
+        with open(os.path.join(d, "outside-refused"), "w") as f:
+            f.write(str(e))
     held.append(s)
 with open(os.path.join(d, "ready.fifo"), "w") as f:
     f.write("ready")
