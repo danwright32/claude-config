@@ -14377,8 +14377,12 @@ branch's newest commit, not the merge commit GitHub tests. It says:
 - success only when the job's own steps, the deal and every part passed. A run that stood on an
   earlier green run of its tree posts it too, and names that run.
 - failure when any of those failed, because GitHub reads the newest status of a name, and an
-  earlier pass on the same head would otherwise stand.
-- nothing on a canceled run, or on a run whose deal was skipped: neither measured the head.
+  earlier pass on the same head would otherwise stand. A result of `cancelled` is a failure too.
+  GitHub gives that word both to a job it stopped at its own time limit and to a job of a canceled
+  run, and the fan in's steps run after both, so the step cannot tell them apart and takes the side
+  that holds a merge. A canceled run's failure lands on the head that run was for, which a newer
+  push has usually replaced.
+- nothing on a run whose deal was skipped, which measured nothing.
 
 A post GitHub refuses turns `suite` red, so a green `suite` always has its passing status, and
 what reads `suite` by name needs no second reading. A head whose jobs were skipped has no status,
@@ -14395,10 +14399,13 @@ workflow asks for, so its `suite` is red at the last step and its head never car
 account that can push a branch here can change the workflow on that branch to post the status
 without running a suite, as it could add a passing job named `suite` before. The status speaks for
 the head as it was tested against main at the time, and GitHub's rule does not ask for the branch
-to be up to date; the merge helper does. A run canceled by hand leaves an earlier pass on the same
-head standing, which that head earned. A pull request whose newest run is older than the status
-has none until it runs again, and running the old run again does not post one, since a run again
-uses the workflow file it first ran with. And a repository administrator may go past the rule.
+to be up to date; the merge helper does. A run canceled on a head that already passed replaces the
+pass with a failure, so that head waits for a run to finish, which is the wrong side only where the
+run that replaced it for the same head finished first by standing on an earlier green run. A run
+canceled while its fan in is running posts nothing. A pull request whose newest run is older than
+the status has none until it runs again, and running the old run again does not post one, since a
+run again uses the workflow file it first ran with. And a repository administrator may go past the
+rule.
 
 How many parts is worked out on each run (claude-config#4355): as many as keep the largest part
 within `HOOK_TESTS_DEAL_PART_SECONDS` of measured suite time, never more than
@@ -14481,10 +14488,10 @@ A newer push to a pull request's branch cancels the older run, and main is never
 Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
 done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
 never overwritten, and every reader of either takes a run only when it ended green. The fan in
-still starts on a canceled run, and its first step fails there before anything is written. The one
-write outside the run is the `tested` commit status (claude-config#5018), a single request sent by
-the fan in's last step: a cancel lands before it or after it and never part way, the step posts
-nothing when the run was canceled, and a head left with no status is held by main's rule.
+still starts on a canceled run, and its first step fails there. The one write outside the run is
+the `tested` commit status (claude-config#5018), a single request sent by the fan in's last step:
+a cancel lands before it or after it and never part way, a canceled run posts a failure on the
+head it was for, and a head left with no status is held by main's rule.
 `tests/test-ci-workflow.sh` refuses any workflow file that cancels and gains a write permission, a
 secret, a push, or a write through gh or an API (a `gh api` call handed a field or a body sends a
 POST with no `-X`), so the decision is made again when that changes. It lets through that one

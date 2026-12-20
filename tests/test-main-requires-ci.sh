@@ -159,6 +159,10 @@ if [ "$(sent '.bypass_actors | length')" = 0 ]; then ok; else no "--bypass none 
 if holds "$out" "requires: tested from app 15368" && holds "$out" "active" && holds "$out" "nobody"; then ok; else no "apply does not print the live ruleset it read back (the status, its enforcement, who may bypass): $out"; fi
 if grep -q -e "commits/main/statuses" "$CALLS" && ! grep -q -e "check-runs" "$CALLS"; then ok; else no "apply did not read the statuses on main's newest commit, or still read its check runs, which a skipped job passes: $(cat "$CALLS")"; fi
 name="$(sent '.name')"
+# The control for the row above: the stand in keeps a read of a commit's check runs like any other
+# call, so that row would have seen one.
+PATH="$WORK/bin:$PATH" gh api "repos/acme/widget/commits/main/check-runs" > /dev/null 2>&1
+if grep -q -e "check-runs" "$CALLS"; then ok; else no "control: the stand in gh did not keep a read of the check runs, so the row above could not have seen one: $(cat "$CALLS")"; fi
 
 : > "$CALLS"
 tool apply --repo acme/widget --bypass none

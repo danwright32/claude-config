@@ -1372,16 +1372,17 @@ grep -qE 'actions:[[:space:]]*read' <<< "$(wf_job_block "$REAL" deal)" || miss="
 # success (tools/test-ci-reuse-green-tree.sh, "a red run runs the full suite").
 suite_steps="$(steps_of "$REAL" suite)"
 last="$(grep -v -F -e "$STATUS_STEP"$'\t' <<< "$suite_steps" | tail -1)"
-[ "$(grep -c -F -e "$STATUS_STEP"$'\t' <<< "$suite_steps")" = 1 ] && [ "$(tail -2 <<< "$suite_steps" | head -1)" = "$last" ] \
+before_end="$(awk '{ prev = cur; cur = $0 } END { print prev }' <<< "$suite_steps")"
+[ "$(grep -c -F -e "$STATUS_STEP"$'\t' <<< "$suite_steps")" = 1 ] && [ "$before_end" = "$last" ] \
   && check "#5018 the one step after the tree's record is the status" ok \
   || check "#5018 the one step after the tree's record is the status" "the fan in's last two steps are: $(tail -2 <<< "$suite_steps" | tr '\n' '|')"
 suite_code="$(wf_job_block "$REAL" suite)"
 case "$last" in
   "Record that this tree passed	"*"$REUSED == ''"*)
     grep -qE 'name:[[:space:]]*green-tree-\$\{\{ needs\.deal\.outputs\.tree \}\}' <<< "$suite_code" \
-      && check "#2690 the fan in's last step records the tree, only on a full run, under the name the helper looks for" ok \
-      || check "#2690 the fan in's last step records the tree, only on a full run, under the name the helper looks for" "no green-tree-<tree> artifact name" ;;
-  *) check "#2690 the fan in's last step records the tree, only on a full run, under the name the helper looks for" "last step is: $last" ;;
+      && check "#2690 the step just before the status post records the tree, only on a full run, under the name the helper looks for" ok \
+      || check "#2690 the step just before the status post records the tree, only on a full run, under the name the helper looks for" "no green-tree-<tree> artifact name" ;;
+  *) check "#2690 the step just before the status post records the tree, only on a full run, under the name the helper looks for" "last step is: $last" ;;
 esac
 grep -q 'green-tree-' "$DIR/../tools/ci-reuse-green-tree.sh" \
   && check "#2690 the helper looks for the same green-tree- name" ok \
@@ -2794,7 +2795,8 @@ else
   # a deal that did not pass cannot happen while the verdict step stands, and the step is red if
   # it does, since a green fan in with no passing status is the one state that must not exist.
   bad=""
-  for trio in "success|success|failure" "success|failure|success" "success|success|skipped" "success|skipped|skipped" "success||success" "|success|success" "weird|success|success"; do
+  for trio in "success|success|failure" "success|failure|success" "success|success|skipped" "success|skipped|skipped" "success||success" "|success|success" "weird|success|success" \
+    "success|success|cancelled" "success|cancelled|skipped" "cancelled|success|success"; do
     IFS='|' read -r sj sd sp <<< "$trio"
     status_run "$sj" "$sd" "$sp"
     grep -qF -- "-f state=success" "$ST/calls" && bad="$bad job '$sj' deal '$sd' parts '$sp' posted a pass;"
@@ -2803,16 +2805,33 @@ else
   [ -z "$bad" ] \
     && check "#5018 a pass is posted only on all three readings, the job's, the deal's and the parts', and a fan in that reads green without them is turned red" ok \
     || check "#5018 a pass is posted only on all three readings, the job's, the deal's and the parts', and a fan in that reads green without them is turned red" "${bad# }"
+  # GitHub reports a job it stopped at its own time limit as cancelled, the word it uses for a job
+  # of a canceled run, and the fan in's steps run after both. Neither is told from the other
+  # here, and both post a failure: a part that ran out of time must not leave an earlier pass
+  # standing on the head, and a canceled run's failure lands on the head that run was for.
+  status_run failure success cancelled
+  { posted failure && [ "$st_rc" -eq 0 ] && grep -qF 'the parts cancelled' "$ST/calls"; } \
+    && check "#5018 a part GitHub stopped at its time limit, which reads as cancelled, posts a failing status that says so" ok \
+    || check "#5018 a part GitHub stopped at its time limit, which reads as cancelled, posts a failing status that says so" "rc=$st_rc calls=[$(cat "$ST/calls")] $st_out"
   bad=""
-  for trio in "cancelled|success|success" "failure|success|cancelled" "failure|cancelled|skipped" "failure|cancelled|cancelled" "failure|skipped|skipped"; do
+  for trio in "failure|cancelled|skipped" "failure|cancelled|cancelled" "failure|failure|cancelled"; do
+    IFS='|' read -r sj sd sp <<< "$trio"
+    status_run "$sj" "$sd" "$sp"
+    { posted failure && [ "$st_rc" -eq 0 ]; } || bad="$bad job '$sj' deal '$sd' parts '$sp': rc=$st_rc calls=[$(cat "$ST/calls")];"
+  done
+  [ -z "$bad" ] \
+    && check "#5018 a deal that reads as cancelled, with parts that never ran or were cancelled too, posts a failing status" ok \
+    || check "#5018 a deal that reads as cancelled, with parts that never ran or were cancelled too, posts a failing status" "${bad# }"
+  bad=""
+  for trio in "failure|skipped|skipped" "failure|skipped|"; do
     IFS='|' read -r sj sd sp <<< "$trio"
     status_run "$sj" "$sd" "$sp"
     [ "$st_calls" -eq 0 ] || bad="$bad job '$sj' deal '$sd' parts '$sp' called gh [$(cat "$ST/calls")];"
     grep -q 'No status' <<< "$st_out" || bad="$bad job '$sj' deal '$sd' parts '$sp' did not say it posts nothing;"
   done
   [ -z "$bad" ] \
-    && check "#5018 a canceled run, and a run whose deal was skipped, posts nothing and says so" ok \
-    || check "#5018 a canceled run, and a run whose deal was skipped, posts nothing and says so" "${bad# }"
+    && check "#5018 a run whose deal was skipped posts nothing and says so" ok \
+    || check "#5018 a run whose deal was skipped posts nothing and says so" "${bad# }"
   FAKE_GH_FAIL=1 status_run success success success
   { [ "$st_rc" -ne 0 ] && [ "$st_calls" -eq 1 ] && grep -q '::error title=' <<< "$st_out" && grep -q '403' <<< "$st_out"; } \
     && check "#5018 a passing status GitHub refuses turns the fan in red and says what GitHub said, so a green suite always has its status" ok \

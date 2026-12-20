@@ -1246,9 +1246,9 @@ jobs:
           path: ~/.cache/claude-config-untested
           key: claude-config-untested-main-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # LAST, so only a full run whose every step passed records its tree for a later run to stand on
-      # (claude-config#2690), and never a run that itself reused, so a reuse always points at a run
-      # that ran the suites. The record holds the commit this run tested (for a pull request, the
+      # AFTER EVERY STEP BUT THE STATUS POST, so only a full run whose every other step passed
+      # records its tree for a later run to stand on (claude-config#2690), and never a run that
+      # itself reused, so a reuse always points at a run that ran the suites. The record holds the commit this run tested (for a pull request, the
       # merge commit GitHub made), which the helper reads back from GitHub by its sha before trusting
       # it. The name is the tree, the one key a later run can look up. Kept a week: the merge line
       # it serves is hours long, and a missing record only means a full run.
@@ -1299,14 +1299,23 @@ jobs:
       # LAST, and red when GitHub refuses the post, so the status passes exactly when `suite` is
       # green. A pass takes all three readings: this job's own steps, the deal and the parts. A
       # failure is posted too, because GitHub reads the newest status of a name and an earlier pass
-      # on the same head would otherwise stand. A canceled run measured nothing and posts nothing,
-      # and so does a run whose deal was skipped. The tree's record above is uploaded before this,
-      # and a run this step turned red is never stood on: tools/ci-reuse-green-tree.sh takes only a
-      # run that ended in success.
+      # on the same head would otherwise stand. A run whose deal was skipped measured nothing and
+      # posts nothing. The tree's record above is uploaded before this, and a run this step turned
+      # red is never stood on: tools/ci-reuse-green-tree.sh takes only a run that ended in success.
+      #
+      # A RESULT OF cancelled POSTS A FAILURE. GitHub gives that one word to a job it stopped at
+      # its own timeout-minutes and to a job of a canceled run, and this job's steps run after
+      # both: `always()` starts the job in a canceled run, and `cancelled()` is false inside a job
+      # that started after the cancel. So the two cannot be told apart here, and the side that
+      # holds a merge is taken: a part that ran out of time must not leave an earlier pass standing.
+      # A canceled run's failure lands on the head that run was for, which a new push has already
+      # replaced; on a head that is still the newest it holds the merge until a run finishes, as
+      # the red `suite` of that run already did.
       #
       # A superseded run of this workflow is canceled, and this is the one write that survives that
       # decision: it is a single request, so a cancel lands before it or after it and never part
-      # way, and a head left with no status is held by the rule.
+      # way, and a head left with no status is held by the rule. The step's own condition keeps it
+      # from starting once this job itself is being canceled.
       - name: Say on the head whether every suite part passed
         if: ${{ !cancelled() }}
         env:
@@ -1322,11 +1331,11 @@ jobs:
         run: |
           case "$JOB:$DEAL:$PARTS" in
             success:success:success) state=success ;;
-            *cancelled*|*:skipped:*) state="" ;;
+            *:skipped:*) state="" ;;
             *) state=failure ;;
           esac
           if [ -z "$state" ]; then
-            echo "No status is posted: this run was canceled or dealt no suites (the fan in ${JOB:-unknown}, the deal ${DEAL:-unknown}, the parts ${PARTS:-unknown}), so it says nothing about $SHA."
+            echo "No status is posted: this run dealt no suites (the fan in ${JOB:-unknown}, the deal ${DEAL:-unknown}, the parts ${PARTS:-unknown}), so it says nothing about $SHA."
             if [ "$JOB" = success ]; then
               echo "::error title=The fan in read as passing with no suites behind it::The deal ended as ${DEAL:-unknown} and the parts as ${PARTS:-unknown}, so no status was posted, and a green fan in without one would read as tested."
               exit 1
