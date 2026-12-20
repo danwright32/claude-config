@@ -224,10 +224,15 @@ an address that is not this machine's, and nothing is measured:
   outside host uses `measure`.
 - Not covered: a name lookup, which goes through a system service over a local socket, and work
   handed to a program that was not started under the profile.
-- A run under `refuse` does not read `clean` yet (#5393). A stop lists what the run started
-  outside its process groups from the monitor's reading of the process table, which the refusing
-  monitor does not take, so every stop finds that list unread and records `unmeasured` with that
-  reason, though `egress.proof` shows the block proved at both ends.
+- A stop ends what the run started outside its process groups under `refuse` as it does under
+  `measure`, by the same rule: the monitor reads the process table for the whole run, and a list
+  the stop could not read, or a process it could not end, turns a `clean` into `unmeasured` with
+  that reason.
+- A drive call makes no test connection under `refuse`. Before its helper starts it writes which
+  process it runs in to this Mac's ledger of test connections, in a line no run counts as a
+  connection, so what the drive helper starts is tied to the run and no other run on this Mac
+  waits for a report of it. A call that cannot write that line fails (`drive-failed`) and runs no
+  helper.
 
 The merge check reads a receipt by its method. A receipt that names none is from before runs
 recorded one and is read as `measure`, as it always was. A receipt that names a method the check

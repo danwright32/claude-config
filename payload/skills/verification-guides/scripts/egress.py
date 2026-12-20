@@ -1018,7 +1018,9 @@ def no_sandbox_here():
 
 def drive_wrap(receipt_id, folder=None):
     """What a run's monitor said its drive calls run under: {"sandbox": the command and profile a
-    drive call is run under, "ledger": the run's file in the ledger}. `folder` is the run's own
+    drive call is run under, "ledger": the run's file in the ledger, "beats": whether a test
+    connection is made beside each drive call (drive_beat), which a word that does not say is
+    taken to ask for}. `folder` is the run's own
     folder, for a caller that holds it. None when the monitor never
     said, as one that never went live does not. Raises ValueError when what is there cannot be
     read as that: no word means no sandbox to a caller, so nothing unreadable may pass for none."""
@@ -1031,10 +1033,11 @@ def drive_wrap(receipt_id, folder=None):
     except (OSError, ValueError) as e:
         raise ValueError("%s could not be read: %s: %s" % (path, type(e).__name__, e))
     sandbox, ledger = (said.get("sandbox"), said.get("ledger")) if isinstance(said, dict) else (None, None)
+    beats = said.get("beats", True) if isinstance(said, dict) else None
     if not (isinstance(sandbox, list) and len(sandbox) == 3 and all(isinstance(a, str) and a for a in sandbox)
-            and isinstance(ledger, str) and ledger):
+            and isinstance(ledger, str) and ledger and isinstance(beats, bool)):
         raise ValueError("%s does not say what a drive call runs under: %r" % (path, said))
-    return {"sandbox": sandbox, "ledger": ledger}
+    return {"sandbox": sandbox, "ledger": ledger, "beats": beats}
 
 
 def ledger_write(path, key, event, why=None, now=time.time, pid=None):
@@ -1042,7 +1045,8 @@ def ledger_write(path, key, event, why=None, now=time.time, pid=None):
     program never ran, so nothing connected) or `failed` (its program ran and did not succeed, so
     it may have connected), the last two with `why`. One write of one short line, so two
     processes' lines never mix. A line with `pid` says which process made a drive call's test
-    connection (see drive_beat), under a key of its own that ledger_read counts as no connection."""
+    connection (see drive_beat), under a key of its own that ledger_read counts as no connection.
+    A `harness` line is a drive call that made none (drive_harness), and counts as none too."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
@@ -1126,6 +1130,19 @@ def drive_beat(receipt_id, ledger, sandbox, call, side, run=subprocess.run):
         except OSError as e:
             why += "; and %s could not be written: %s" % (ledger, e)
     return why
+
+
+def drive_harness(ledger, call, now=time.time):
+    """Say which process drive call `call` runs in, before its helper starts, for a run whose
+    monitor asks for no test connection beside a drive call (drive_wrap). The line has the key
+    drive_beat's first one would have, which names the calling process, and is no test connection
+    to any reader of the ledger (ledger_read): what the call starts is tied to the run by it
+    (Kernel._roots) and nothing waits for a report. Returns why it could not be written, or None."""
+    try:
+        ledger_write(ledger, "drive-%s-before" % call, "harness", now=now)
+    except OSError as e:
+        return "%s could not be written: %s" % (ledger, e)
+    return None
 
 
 def _ends(name):
@@ -1791,15 +1808,9 @@ class Kernel:
             self.measured = {"macos": None, "nsurlsession": kernel_readings.UNMEASURED, "readings": [],
                              "gap": "the readings of the kernel's connection log could not be consulted: %s: %s"
                                     % (type(e).__name__, e)}
-        if self.table is None:
-            try:
-                self.table = ProcessTable()
-            except OSError as e:
-                raise Unavailable("the process table could not be read: %s" % e)
         # Before the log's settings are judged: what the run starts is watched for in the process
         # table on a Mac whose log cannot stand in too (still_running, claude-config#5444).
-        self.procs = Processes(self.table, self.clock)
-        self.procs.poll(first=True)
+        self._first_look()
         self.before = self.settings()
         why = settings_gap(self.before)
         if why:
@@ -1813,6 +1824,32 @@ class Kernel:
             raise Unavailable("the check of whether a process is under a sandbox said that launchd is, so it cannot"
                               " be relied on to rule a process out")
         self.began = True
+
+    def _first_look(self):
+        """Take the first look at the process table: what is there now was there before the run.
+        Raises Unavailable where there is no table to read."""
+        if self.table is None:
+            try:
+                self.table = ProcessTable()
+            except OSError as e:
+                raise Unavailable("the process table could not be read: %s" % e)
+        self.procs = Processes(self.table, self.clock)
+        self.procs.poll(first=True)
+
+    def watch(self):
+        """Look at the process table from now on and read nothing of the kernel's connection log:
+        for a method whose verdict rests on no line of that log, and whose stop asks what the run
+        started all the same (still_running). Never raises and never fails the monitor: what went
+        wrong is why that list cannot be made, and still_running says it."""
+        try:
+            self._first_look()
+            if self.procs.failure:
+                raise Unavailable(self.procs.failure)
+            self.procs.start()
+        except Unavailable as e:
+            self._fail(str(e))
+        except Exception as e:
+            self._fail("the process table could not be read: %s: %s" % (type(e).__name__, e))
 
     def start(self):
         """Begin, then make connections of this reader's own until the stream shows one. Never
@@ -2521,6 +2558,11 @@ class Kernel:
 
 
 class Monitor:
+    # Whether a drive call makes a test connection right before and right after its helper
+    # (drive_beat), which this monitor's verdict rests on. A monitor that asks for none says so
+    # in its word to the drive call (_say_drive_wrap).
+    drive_beats = True
+
     def __init__(self, rdir, receipt_id, allow, egress_s, setup_allow=None):
         self.rdir = rdir
         self.tag = "vg-egress-" + receipt_id
@@ -2634,9 +2676,12 @@ class Monitor:
         call reads it there and never from the receipt, which serve can rewrite. Said only by a
         monitor that is live: a run with no word is one whose drive calls have no sandbox to run
         under. Raises Unavailable when it cannot be said."""
+        said = {"sandbox": [self.sandbox, "-f", self.drive_profile], "ledger": self.ledger}
+        if not self.drive_beats:
+            # Said only where none is made, so the word of the method that measures is as it was.
+            said["beats"] = False
         try:
-            write_kept(self.drive_wrap_path,
-                       json.dumps({"sandbox": [self.sandbox, "-f", self.drive_profile], "ledger": self.ledger}))
+            write_kept(self.drive_wrap_path, json.dumps(said))
         except OSError as e:
             raise Unavailable("the monitor could not say what a drive call runs under, in %s, and a drive call"
                               " takes no other word for it: %s" % (self.drive_wrap_path, e))
@@ -4219,14 +4264,20 @@ class RefusingMonitor(Monitor):
     connects must each leave a line; where one did not arrive the list says so (`refusals`).
 
     Not started here: the heartbeat, the attach canary, the rounds of measuring canaries, the
-    reader of the kernel's connection log, and the one refusal for the helper browser, which the
-    general refusal covers. Not covered: a name lookup, which goes through a system service over a
-    local socket, and work handed to a program that was not started under the profile."""
+    test connections beside a drive call, the reader of the kernel's connection log, and the one
+    refusal for the helper browser, which the general refusal covers. The process table is read
+    as under the method that measures (Kernel.watch), since a stop asks either monitor what the
+    run started outside its process groups (still_running), and a drive call says which process
+    it runs in (drive_harness). Not covered: a name lookup, which goes through a system service
+    over a local socket, and work handed to a program that was not started under the profile."""
 
     # Made as a Monitor is, by Monitor's own __init__, so what is handed the receipt folder is the
     # one function the scan of test_receipt_folder.py already follows.
     proofs = ()  # each run of the canary, as it is written into the record
     settle_s = SETTLE_S  # how long a line of the canary's still outstanding at the end is waited for
+    # No verdict here rests on a report, and a test connection is made under a profile that lets
+    # it off this machine, where every measuring run on this Mac would count it as its own to see.
+    drive_beats = False
 
     def _start(self):
         # One profile for all three, said before anything can fail: nothing reads them of a
@@ -4261,6 +4312,9 @@ class RefusingMonitor(Monitor):
         # Before the first canary, so the lines of its refused connects can be read. Nothing waits
         # for the stream to attach: a line it misses is the list not measured, as any other is.
         self._open_stream(sandbox_predicate(self.tag))
+        # Before anything runs under the block: whatever is in the process table at this look
+        # was there before the run, and nothing of the run's may be among it.
+        self.kernel.watch()
         self._prove("start")
         self._say_drive_wrap()
         self.started_at = v.utc_now()
@@ -4296,18 +4350,23 @@ class RefusingMonitor(Monitor):
         """Nothing: this method makes no test connection, since no verdict of it rests on a report."""
 
     def serve_started(self, pid):
-        """Nothing: no reader here ties a line to serve's process."""
+        """Serve's own process, which leads its process group: a stop is told what it started by
+        it (still_running). No line of any log is tied to it."""
+        self.kernel.serve(pid)
 
     def setup_started(self, pid):
-        """Setup's own process and the moment it was started, for the record."""
+        """Setup's own process and the moment it was started, for the record and for what a stop
+        is told setup started."""
         self.setup = {"pid": pid, "started_at": v.utc_now(), "ended": None, "ended_at": None, "failure": None,
                       "open": None, "open_failure": None}
+        self.kernel.setup(pid)
 
     def setup_ended(self, failure=None):
         """Setup is over. `failure` is why it did not run to its end, in words, or None. It ran
         under the one profile, so no moment is compared with any report. Never raises."""
         if self.setup is None:
             return
+        self.kernel.setup_end()
         self.setup.update(ended=self.clock(), ended_at=v.utc_now(), failure=failure)
         try:
             self._event({"event": "setup-ended", "at": self.setup["ended_at"], "pid": self.setup["pid"],
@@ -4344,6 +4403,7 @@ class RefusingMonitor(Monitor):
             return self.field("unmeasured", "the egress monitor failed while finishing: %s: %s" % (type(e).__name__, e))
         finally:
             self.stop_stream()
+            self.kernel.close()
             self._end_beat_program()
 
     def _settle_refusals(self):

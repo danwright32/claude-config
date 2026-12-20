@@ -96,6 +96,16 @@ if os.environ.get("FAKE_SERVE_LEAVES"):
     # A helper in a session of its own (FAKE_LEFT), there before serve says it is ready.
     subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_left.py"),
                     "leave", "serve-left"])
+if os.environ.get("FAKE_SERVE_KEEPS"):
+    # The same helper started by serve itself, which outlives it only at a stop: it is in the
+    # process table beside the process that started it for the whole run, with no test
+    # connection to wait for. There before serve says it is ready.
+    import time
+    subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_left.py"),
+                      "stay", "serve-kept"], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while not os.path.exists(os.path.join(d, "serve-kept")):
+        time.sleep(0.05)
 with open(os.path.join(d, "ready.fifo"), "w") as f:
     f.write("ready")
 while True:

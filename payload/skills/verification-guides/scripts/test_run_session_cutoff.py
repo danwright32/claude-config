@@ -2186,15 +2186,17 @@ class DriveCallTests(unittest.TestCase):
             json.dump({"commands": {"drive": "true"}}, f)
         self.order = []
         self.ran = []
+        self.harness_unwritten = None  # why a call could not say which process it runs in
         self.ledgers = os.path.join(self.tmp.name, "ledger")
         self.wrap = ["/stand/in/sandbox-exec", "-f", os.path.join(self.ledgers, self.RID + ".run", "egress-drive.sb")]
 
-    def live(self, text=None):
+    def live(self, text=None, **more):
         """The run's monitor went live, and said in the run's own folder what its drive calls run under."""
         folder = os.path.join(self.ledgers, self.RID + ".run")
         os.makedirs(folder)
+        said = dict({"sandbox": self.wrap, "ledger": "/the/macs/ledger/of/this/run"}, **more)
         with open(os.path.join(folder, "drive.json"), "w") as f:
-            f.write(json.dumps({"sandbox": self.wrap, "ledger": "/the/macs/ledger/of/this/run"}) if text is None else text)
+            f.write(json.dumps(said) if text is None else text)
 
     def drive(self, **over):
         rec = dict(receipt_id=self.RID, areas=["invoices"], worktree=os.path.join(self.rdir, "worktree"),
@@ -2210,10 +2212,16 @@ class DriveCallTests(unittest.TestCase):
         def beat(receipt_id, ledger, sandbox, call, side):
             self.order.append((side, call, receipt_id, ledger, sandbox))
 
+        def harness(ledger, call):
+            if self.harness_unwritten:
+                return self.harness_unwritten
+            self.order.append(("harness", call, ledger))
+
         with mock.patch.dict(os.environ, VERIFICATION_HOME=self.tmp.name), \
                 mock.patch.object(run_session, "supervisor_alive", return_value=True), \
                 mock.patch.object(run_session.subprocess, "run", helper), \
-                mock.patch.object(run_session.egress, "drive_beat", beat):
+                mock.patch.object(run_session.egress, "drive_beat", beat), \
+                mock.patch.object(run_session.egress, "drive_harness", harness):
             run_session.update_receipt(self.rdir, first=True, **rec)
             self.assertEqual(run_session.drive(self.RID, "invoices", ["open", "/"]), 0)
 
@@ -2232,6 +2240,33 @@ class DriveCallTests(unittest.TestCase):
         self.drive()
         self.drive()
         self.assertNotEqual(self.order[0][1], self.order[3][1])
+
+    def test_a_run_whose_monitor_says_drive_calls_make_none_has_none_made_and_its_harness_said_instead(self):
+        # The method that refuses rests no verdict on a report, and a test connection made beside
+        # its drive call would be counted by every other run on this Mac (claude-config#5393).
+        self.live(beats=False)
+        self.drive()
+        said, helper = self.order
+        self.assertEqual((said[0], helper), ("harness", "the helper"), "it was not said before the helper started")
+        self.assertEqual(said[1].split("-")[0], str(os.getpid()), "the call does not name the harness's own process")
+        self.assertEqual(said[2], "/the/macs/ledger/of/this/run")
+        self.assertEqual(self.ran[0][:4], self.wrap + ["/bin/sh"])
+
+    def test_a_drive_call_that_cannot_say_which_process_it_runs_in_runs_no_helper(self):
+        # Nothing else ties what the helper starts to the run, so a stop would leave it running
+        # and the run would still read clean.
+        self.live(beats=False)
+        self.harness_unwritten = "/the/macs/ledger/of/this/run could not be written: No space left on device"
+        why = self.refused()
+        self.assertIn("drive-failed", why)
+        self.assertIn("No space left on device", why)
+        self.assertIn("start a new run", why)
+
+    def test_a_run_whose_monitor_says_drive_calls_make_them_has_them_made(self):
+        self.live(beats=True)
+        self.drive()
+        before, helper, after = self.order
+        self.assertEqual((before[0], helper, after[0]), ("before", "the helper", "after"))
 
     def test_a_run_whose_monitor_could_not_start_makes_none(self):
         # Its verdict is unmeasured already, and there is no sandbox to make one under.

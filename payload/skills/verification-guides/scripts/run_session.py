@@ -2383,9 +2383,19 @@ def drive(rid, area, args):
     # None for a run with no monitor.
     around = said["ledger"] if said else None
     call = "%d-%d" % (os.getpid(), time.time_ns())
+    beats = bool(said) and said["beats"]
+    if said and not beats:
+        # A monitor that asks for no test connection is told which process this call runs in
+        # before the helper starts. Nothing else ties what the helper starts to the run, so a
+        # call that cannot say it runs no helper: a stop would leave what it started running.
+        why = egress.drive_harness(around, call)
+        if why:
+            v.fail("drive-failed", "which process this drive call runs in could not be recorded, so nothing would"
+                                   " tie what the drive helper starts to the run, and the drive helper was not run:"
+                                   " %s. Stop this run and start a new run" % why)
 
     def test_connection(side):
-        why = around and egress.drive_beat(rid, around, wrap[0], call, side)
+        why = beats and egress.drive_beat(rid, around, wrap[0], call, side)
         if why:
             say("verification: the test connection %s this drive call could not be made or recorded: %s" % (side, why))
 

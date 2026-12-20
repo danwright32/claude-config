@@ -28,12 +28,16 @@ sys.path.insert(0, HERE)
 import egress  # noqa: E402
 import verification as v  # noqa: E402
 from run_fixture import FAKE_SERVE, MEASURED, wait_group_empty  # noqa: E402
+from test_egress import FakeTable  # noqa: E402
 
 RID = "20261219T230000Z-1234567-abcdef"
 BEAT = "egress-beat"  # the name the kernel gives the canary's program in a line of the log
 SERVE_LIMIT_S = 120  # how long the fixture serve is waited for: a limit on the condition, never a wait
 
 OUTSIDE = list(egress.REFUSE_CANARY_OUTSIDE)
+# The process table of the stand in tests: the supervisor, and a shell that was there before the run.
+ME, SHELL, SERVE = 100, 160, 200
+TABLE = {1: (0, 1, "launchd"), ME: (1, ME, "Python"), SHELL: (1, SHELL, "zsh")}
 HERE_TOO = egress.REFUSE_CANARY_HERE
 
 
@@ -203,6 +207,11 @@ class Refusing(unittest.TestCase):
         killpg = mock.patch.object(egress.os, "killpg")  # the stream is a stand in with no process
         killpg.start()
         self.addCleanup(killpg.stop)
+        # No thread looks at the process table here: a test moves the table and looks itself.
+        looks = mock.patch.object(egress.Processes, "start")
+        looks.start()
+        self.addCleanup(looks.stop)
+        self.table, self.now = FakeTable(TABLE), [1000.0]
         self.rdir = os.path.join(self.tmp.name, "receipts", RID)
         os.makedirs(self.rdir)
         self.m = self.monitor()
@@ -211,6 +220,7 @@ class Refusing(unittest.TestCase):
     def monitor(self, allow=None, setup_allow=None):
         m = egress.RefusingMonitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS) if allow is None else allow, 30,
                                    setup_allow=setup_allow)
+        m.kernel = egress.Kernel(m, table=self.table, clock=lambda: self.now[0], me=ME)
         m.settle_s = 0.0
         self.addCleanup(m.stop_stream)
         return m
@@ -374,6 +384,159 @@ class Refusing(unittest.TestCase):
         self.assertIsNone(self.m.beat_thread)
         self.assertFalse(self.m.kernel.began)
         self.assertEqual(len(self.ran), 2, "only the two canaries of the block are run")
+
+    # -- what a stop asks of it (claude-config#5444) -------------------------------------------------
+
+    def spawn(self, pid, parent, group=None, name="node", free=False):
+        """A process starts, and the monitor's next look at the process table sees it."""
+        self.table.procs[pid] = (parent, group or self.table.procs.get(parent, (0, parent))[1], name)
+        self.table.starts[pid] = self.now[0]
+        if free:
+            self.table.free.add(pid)
+        self.now[0] += 0.02
+        self.m.look()
+
+    def exits(self, *pids):
+        for pid in pids:
+            del self.table.procs[pid]
+        self.now[0] += 0.02
+        self.m.look()
+
+    def running(self):
+        return sorted((rec["pid"], whose) for rec, whose in self.m.still_running())
+
+    def serving(self):
+        self.go()
+        self.spawn(SERVE, ME, group=SERVE, name="sh")
+        self.m.serve_started(SERVE)
+
+    def test_the_stop_is_given_serve_and_what_it_left_in_a_session_of_its_own(self):
+        self.serving()
+        self.spawn(210, SERVE)
+        self.spawn(211, 210, group=211, name="daemon")
+        self.assertEqual(self.running(), [(SERVE, "run"), (210, "run"), (211, "run")])
+        self.exits(210, SERVE)
+        self.assertEqual(self.running(), [(211, "run")])
+
+    def test_the_stop_is_given_what_setup_left_as_setups(self):
+        self.go()
+        self.spawn(250, ME, group=250, name="sh")
+        self.m.setup_started(250)
+        self.spawn(251, 250, group=251, name="daemon")
+        self.exits(250)
+        self.m.setup_ended()
+        self.assertEqual(self.running(), [(251, "setup")])
+
+    def test_a_later_process_with_setups_number_is_not_given_to_the_stop(self):
+        # Setup's command is collected when setup is over, and its number comes round again.
+        self.go()
+        self.spawn(250, ME, group=250, name="sh")
+        self.m.setup_started(250)
+        self.exits(250)
+        self.m.setup_ended()
+        self.now[0] += 600.0
+        self.spawn(250, SHELL, group=250, name="zsh")
+        self.spawn(255, 250, name="vim")
+        self.assertEqual(self.running(), [])
+
+    def test_the_stop_is_given_what_a_drive_call_left_though_the_call_made_no_test_connection(self):
+        self.serving()
+        self.spawn(700, SHELL, group=700, name="Python", free=True)  # the drive harness
+        self.assertIsNone(egress.drive_harness(self.m.ledger, "700-1", now=lambda: self.now[0]))
+        self.spawn(702, 700, name="sh")  # the helper
+        self.spawn(703, 702, group=703, name="chrome-headless-")
+        self.exits(702, 700, SERVE)
+        self.assertEqual(self.running(), [(703, "run")])
+        self.assertEqual(egress.ledger_read(self.m.ledger), {}, "the line of a harness was read as a test connection")
+
+    def test_a_process_nothing_of_the_run_started_is_not_given_to_the_stop(self):
+        self.serving()
+        self.spawn(800, SHELL, group=800, name="vim", free=True)
+        self.spawn(801, 800, name="node")
+        self.assertEqual(self.running(), [(SERVE, "run")])
+
+    def test_the_process_table_is_first_read_before_anything_runs_under_the_block(self):
+        read = []
+
+        def first():
+            read.append(self.m.kernel.procs is not None)
+            return canary(pid=700)
+
+        self.go(proofs=[first, canary(pid=701)])
+        self.assertEqual(read, [True])
+
+    def test_a_process_table_that_cannot_be_read_leaves_the_monitor_live_and_gives_the_stop_no_list(self):
+        self.m.kernel = egress.Kernel(self.m, me=ME)
+        with mock.patch.object(egress, "ProcessTable", side_effect=OSError("no libproc here")):
+            self.assertIsNone(self.go())
+        with self.assertRaises(egress.Unavailable) as caught:
+            self.m.still_running()
+        self.assertIn("no libproc here", str(caught.exception))
+        self.assertEqual(self.m.finish()["verdict"], "clean", "the block's own verdict rests on the canary alone")
+
+    def test_a_look_that_failed_mid_run_gives_the_stop_no_list(self):
+        self.serving()
+        with mock.patch.object(self.table, "pids", side_effect=OSError("libproc listed 0 processes")):
+            self.m.look()
+        with self.assertRaises(egress.Unavailable) as caught:
+            self.m.still_running()
+        self.assertIn("libproc listed 0 processes", str(caught.exception))
+
+    def test_the_process_table_is_read_no_longer_once_the_run_is_over(self):
+        self.go()
+        self.m.finish()
+        self.assertTrue(self.m.kernel.closed)
+        self.assertTrue(self.m.kernel.procs.stop.is_set())
+
+    def test_a_monitor_that_did_not_start_reads_the_process_table_no_longer(self):
+        self.go(proofs=[canary(o0="through")])
+        self.assertTrue(self.m.kernel.closed)
+        self.assertTrue(self.m.kernel.procs.stop.is_set())
+
+    # -- what a drive call is told -------------------------------------------------------------------
+
+    def test_the_monitors_word_says_a_drive_call_makes_no_test_connection(self):
+        self.go()
+        self.assertIs(egress.drive_wrap(RID)["beats"], False)
+
+    def test_the_measuring_monitors_word_is_as_it_was_and_its_drive_calls_make_them(self):
+        m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        os.makedirs(m.run_dir)
+        m._say_drive_wrap()
+        with open(m.drive_wrap_path) as f:
+            self.assertEqual(sorted(json.load(f)), ["ledger", "sandbox"])
+        self.assertIs(egress.drive_wrap(RID)["beats"], True)
+
+    def said_of_beats(self, **more):
+        egress.write_kept(self.m.drive_wrap_path, json.dumps(
+            dict({"sandbox": [self.m.sandbox, "-f", self.m.profile], "ledger": self.m.ledger}, **more)))
+        return egress.drive_wrap(RID)
+
+    def test_a_word_that_says_nothing_of_test_connections_is_one_whose_drive_calls_make_them(self):
+        # The word of a run that started before a monitor said either way.
+        self.go()
+        self.assertIs(self.said_of_beats()["beats"], True)
+
+    def test_a_word_that_does_not_say_yes_or_no_to_test_connections_is_refused(self):
+        self.go()
+        for odd in (None, 0, "no", []):
+            with self.subTest(beats=odd), self.assertRaises(ValueError):
+                self.said_of_beats(beats=odd)
+
+    def test_the_line_of_a_drive_calls_harness_is_no_test_connection_to_any_reader(self):
+        self.go()
+        self.assertIsNone(egress.drive_harness(self.m.ledger, "700-1"))
+        with open(self.m.ledger) as f:
+            (line,) = [json.loads(line) for line in f]
+        self.assertEqual((line["k"], line["e"]), ("drive-700-1-before", "harness"))
+        self.assertEqual(egress.DRIVE_KEY.match(line["k"]).group(2), "700")
+        self.assertEqual(egress.ledger_read(self.m.ledger), {})
+
+    def test_a_harness_line_that_could_not_be_written_is_said(self):
+        self.go()
+        with mock.patch.object(egress, "ledger_write", side_effect=OSError(28, "No space left on device")):
+            why = egress.drive_harness(self.m.ledger, "700-1")
+        self.assertIn("No space left on device", why)
 
     def test_the_stream_asks_for_this_runs_sandbox_lines_and_no_line_of_the_kernels_connection_log(self):
         started = []

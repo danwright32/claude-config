@@ -17,12 +17,15 @@ sys.path.insert(0, HERE)
 
 import egress  # noqa: E402
 import test_run_session_egress as whole_runs  # noqa: E402
+import test_run_session_left as left_running  # noqa: E402
 from run_fixture import FAKE_SANDBOX, MEASURED, NO_SANDBOX, RunFixture  # noqa: E402
 
 
 class MethodInWholeRuns(RunFixture):
     run_to_receipt = whole_runs.EgressTests.run_to_receipt
     merge_verdict = whole_runs.EgressTests.merge_verdict
+    helper = left_running.LeftRunningTests.helper
+    assert_ended_by_the_stop = left_running.LeftRunningTests.assert_ended_by_the_stop
 
     def started_and_stopped(self):
         """A run of the fixture, which reaches this machine only. Returns the egress field of its
@@ -76,18 +79,35 @@ class MethodInWholeRuns(RunFixture):
         self.assertEqual(([p["kind"] for p in out["problems"]], out["decision"]), (["egress-unmeasured"], "refuse"))
         self.assertIn("egress.method (refuse)", out["problems"][0]["message"])
 
-    # A supervisor's stop lists what the run started outside its process groups by the monitor's
-    # reader of the process table, which the refusing monitor does not start. So every stop under
-    # refuse finds the list unread and turns a block proved at both ends into unmeasured. This
-    # test says what a run under refuse has to read once the stop can list them, and is expected
-    # to fail until then (claude-config#5393).
+    # A stop lists what the run started outside its process groups from the monitor's reading of
+    # the process table, under either method, and a list it could not read is unmeasured.
     @MEASURED
-    @unittest.expectedFailure
     def test_under_refuse_a_run_whose_block_was_proved_at_both_ends_reads_clean_and_may_merge(self):
         rid, sha, rec = self.a_run_whose_app_tries_to_leave_this_mac()
         self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"]["why"])
+        self.assertEqual((rec["left_running"], rec["left_running_unread"]), ([], None), rec)
         out = self.merge_verdict(rid, sha)
         self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
+
+    @MEASURED
+    def test_under_refuse_a_drive_call_leaves_no_test_connection_for_this_macs_other_runs_to_count(self):
+        rid, _, rec = self.a_run_whose_app_tries_to_leave_this_mac()
+        with open(os.path.join(self.ledgers(), rid + ".jsonl")) as f:
+            lines = [json.loads(line) for line in f]
+        self.assertEqual([line["e"] for line in lines], ["harness"], lines)
+        self.assertEqual(egress.ledger_read(os.path.join(self.ledgers(), rid + ".jsonl")), {})
+        self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"]["why"])
+
+    @MEASURED
+    def test_under_refuse_a_helper_serve_left_in_a_session_of_its_own_is_ended_by_the_stop(self):
+        self.doc_over = {"egress": {"method": "refuse"}}
+        self.extra_env = dict(self.extra_env, FAKE_CONNECT="local", FAKE_SERVE_KEEPS="1")
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        pid = self.helper("serve-kept", self.receipt(rid)["serve_pgid"])
+        rec = self.assert_ended_by_the_stop(rid, pid, "run")
+        self.assertEqual((rec["egress"]["method"], rec["egress"]["verdict"]), ("refuse", "clean"), rec["egress"])
 
     @MEASURED
     def test_under_refuse_a_sandbox_that_refuses_nothing_serves_nothing_and_the_receipt_still_says_refuse(self):
