@@ -1195,7 +1195,21 @@ class _Verdict:
         egress = r.get("egress") if isinstance(r.get("egress"), dict) else {}
         verdict = egress.get("verdict")
         why = egress.get("why") or "no reason recorded"
-        if verdict in (None, "unmeasured"):
+        # What a verdict means depends on the method it was reached by, so one reached by a method
+        # this check does not know is no measurement here, whatever it says. A receipt that names
+        # no method is from before a run recorded one, and is read as one that measured.
+        method = v.egress_method(egress)
+        if method is None:
+            self.add("egress-unmeasured", name, "receipt %s records egress under an egress method this check does not"
+                     " know (%s), so its verdict (%s) cannot be read as a measurement: it is taken as unmeasured. The"
+                     " methods are %s. Run the area again with this Mac's verification-guides skill"
+                     % (rid, json.dumps(egress["method"]), verdict, " and ".join(v.EGRESS_METHODS)))
+        elif verdict in (None, "unmeasured") and method == v.EGRESS_REFUSE:
+            self.add("egress-unmeasured", name, "receipt %s records egress as unmeasured (%s), so the run cannot show"
+                     " the sandbox refused every connection off this machine, which is what the project's"
+                     " egress.method (refuse) rests on. Run the area again on a Mac where the block can be proved at"
+                     " both ends of the run" % (rid, why))
+        elif verdict in (None, "unmeasured"):
             self.add("egress-unmeasured", name, "receipt %s records egress as unmeasured (%s), so the run cannot show"
                      " the served app reached nothing outside the project's egress.allow. Run the area again on a Mac"
                      " where the egress monitor can measure the whole run" % (rid, why))

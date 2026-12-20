@@ -405,7 +405,20 @@ class StartSetupFailureTests(RunFixture):
         with self.assertRaises(v.VerificationError) as ctx:
             self.start_in_process(sha, mock.patch.object(run_session.v, "load_guide", side_effect=refusal))
         self.assert_refused(ctx, "guide-unreadable", "the guide could not be read")
-        self.assert_abandoned("start_failed", "the guide could not be read")
+        rec = self.assert_abandoned("start_failed", "the guide could not be read")
+        # A project that names no egress method was to be measured, and the receipt says so.
+        self.assertEqual((rec["egress"]["verdict"], rec["egress"]["method"], rec["egress"]["monitor"]),
+                         ("unmeasured", "measure", run_session.egress.MONITOR))
+
+    def test_a_start_abandoned_under_the_method_that_refuses_says_so_in_its_receipt(self):
+        self.doc_over = {"egress": {"method": "refuse"}}
+        sha = self.commit()
+        refusal = v.VerificationError(("guide-unreadable", "the guide could not be read"))
+        with self.assertRaises(v.VerificationError):
+            self.start_in_process(sha, mock.patch.object(run_session.v, "load_guide", side_effect=refusal))
+        rec = self.assert_abandoned("start_failed", "the guide could not be read")
+        self.assertEqual((rec["egress"]["verdict"], rec["egress"]["method"], rec["egress"]["monitor"]),
+                         ("unmeasured", "refuse", run_session.egress.REFUSING_MONITOR))
 
     def test_a_cleanup_that_fails_is_reported_beside_the_original_error(self):
         sha = self.commit()

@@ -181,7 +181,10 @@ its test connections, #3576) and nothing outside the allowed hosts was reached; 
 names what was; `unmeasured` says why the monitor could not see, a Mac that did not report every
 connection it was asked to among the reasons, and never passes for clean. Drive calls run under a
 second profile that also refuses one kind of connection, the helper browser's UDP connect to port
-443 off this machine, and the receipt counts each refusal in `egress.refused` (#3319).
+443 off this machine, and the receipt counts each refusal in `egress.refused` (#3319). That is the
+method that measures. A project whose areas.json says `egress.method: refuse` is run by the
+monitor that refuses every connection off this machine and measures nothing (egress_monitor is
+where the choice is made), and every receipt names its method in `egress.method` (#5393).
 
 Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read by `start` alone: the
 number of a descriptor that is the read end of a pipe (the lifeline above), or unset for a run with
@@ -1296,6 +1299,29 @@ def remove_beat_program(rec):
     return egress.remove_beat_program(folder)
 
 
+def egress_monitor(rdir, rec, doc):
+    """The run's egress monitor, of the method the project's areas.json names (egress.method): the
+    one place a run's method is chosen. The copy of areas.json a supervisor reads was written by
+    `start`, which refuses a method that is no method, so one found here was put there afterwards:
+    no monitor is made for it, and the run ends before anything of the project is run."""
+    method = v.egress_method(doc["egress"])
+    if method is None:
+        raise NothingRun("the run's copy of areas.json names an egress method that is no method (%r)"
+                         % (doc["egress"]["method"],))
+    made_with = (rec["receipt_id"], doc["egress"]["allow"], doc["timeouts"]["egress_s"])
+    if method == v.EGRESS_REFUSE:
+        return egress.RefusingMonitor(rdir, *made_with, setup_allow=doc["egress"].get("setup_allow"))
+    return egress.Monitor(rdir, *made_with, setup_allow=doc["egress"].get("setup_allow"))
+
+
+def egress_unmeasured(rec, why):
+    """The egress field of a run that no monitor gave a verdict for, under the method its record
+    was started with (see start). A record that names none is of a run started before runs
+    recorded one, and every such run was of the method that measures."""
+    was = rec.get("egress")
+    return egress.unmeasured(why, was["method"] if isinstance(was, dict) and "method" in was else egress.MEASURE)
+
+
 def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
     """The receipt's egress field, and the report stream stopped, whatever state the monitor is in.
 
@@ -1337,7 +1363,7 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
                     egress_why += "; the report stream (process group %s) was killed and had not gone" % pgid
         except v.VerificationError as e:  # ps failed: said beside the reason, and the stop still recorded
             egress_why += "; the report stream (process group %s) may still be running: %s" % (pgid, e)
-    return {"verdict": "unmeasured", "why": egress_why, "monitor": egress.MONITOR}
+    return egress_unmeasured(rec, egress_why)
 
 
 def project_stop(rdir, rec, detail):
@@ -1616,8 +1642,7 @@ def cut_off(rdir, reason, why, detail=None, proc=None, monitor=None, leave=None)
         removed, detail = worktree_gone(rec["repo"], rec["worktree"], detail)
         return update_receipt(rdir, stopped_at=v.utc_now(), stopped_by=reason, stop_detail=detail,
                               serve_exit=serve_exit, stop_command_exit=stop_exit, worktree_removed=removed,
-                              serve_survivors=survivors,
-                              egress={"verdict": "unmeasured", "why": egress_why, "monitor": egress.MONITOR},
+                              serve_survivors=survivors, egress=egress_unmeasured(rec, egress_why),
                               also_ended=also_ended, left_running=left_running, left_running_unread=unlisted)
 
 
@@ -1920,8 +1945,7 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             # profile the app could write this Mac's ledger, which every other run reads before it
             # may read clean, and the run's own folder. Only where the machine has no such sandbox,
             # and so no run that measures, is serve run unwrapped and the verdict left unmeasured.
-            monitor = egress.Monitor(rdir, rec["receipt_id"], doc["egress"]["allow"], doc["timeouts"]["egress_s"],
-                                     setup_allow=doc["egress"].get("setup_allow"))
+            monitor = egress_monitor(rdir, rec, doc)
             unavailable = monitor.start()
             if unavailable and egress.no_sandbox_here() is None:
                 raise NothingRun(unavailable)
@@ -2077,7 +2101,7 @@ def held_by_an_older_run(home, repo):
         os.close(fd)
 
 
-def abandon_start(err, repo, rdir, wt, lock_fd, opened=()):
+def abandon_start(err, repo, rdir, wt, lock_fd, opened=(), *, method):
     """Undo a start whose setup failed, record why, and raise the failure. Never returns.
 
     Runs for every failure, a named refusal or not (claude-config#1570). The original error is never
@@ -2105,8 +2129,8 @@ def abandon_start(err, repo, rdir, wt, lock_fd, opened=()):
         try:
             update_receipt(rdir, first=True, stopped_at=v.utc_now(), stopped_by=stopped_by,
                            worktree_removed=removed, stop_detail="; ".join([detail] + cleanup),
-                           egress={"verdict": "unmeasured", "monitor": egress.MONITOR,
-                                   "why": "setup failed before serve started, so nothing was measured"})
+                           egress=egress.unmeasured("setup failed before serve started, so nothing was measured",
+                                                    method))
         except Exception as e:
             cleanup.append("the stop could not be recorded in %s: %s: %s"
                            % (kept(rdir, RECEIPT), type(e).__name__, e))
@@ -2208,6 +2232,9 @@ def start(repo, sha, areas_csv):
     # refusal, a full disk, an interrupt) gets the same cleanup: nothing else would remove the
     # worktree or record why the run never started (claude-config#1570).
     opened = []  # descriptors and files setup opened, closed again if it fails
+    # The method the run's egress is judged by, which its record names from its first writing: a
+    # stop that has no monitor to ask writes its field under the method the record names.
+    method = doc["egress"]["method"]
     try:
         os.makedirs(rdir)
         # The run's own folder, before anything of the project exists to write in it.
@@ -2224,7 +2251,7 @@ def start(repo, sha, areas_csv):
                        stop_command_exit=None, worktree=wt, worktree_removed=False, supervisor_pid=None,
                        serve_pid=None, serve_pgid=None, setup_pid=None, setup_pgid=None, setup_exit=None,
                        setup_left=None, build_stamp=None, build_stamp_source="none",
-                       egress={"verdict": "unmeasured", "why": EGRESS_WHY}, egress_sandbox=None,
+                       egress={"verdict": "unmeasured", "why": EGRESS_WHY, "method": method}, egress_sandbox=None,
                        egress_drive_sandbox=None, egress_monitor_pgid=None, egress_monitor_started=None,
                        drives="drives.jsonl")
         git(repo, "worktree", "add", "--detach", wt, sha)
@@ -2253,7 +2280,7 @@ def start(repo, sha, areas_csv):
                                start_new_session=True, env=sup_env,
                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=rdir)
     except BaseException as e:
-        abandon_start(e, repo, rdir, wt, lock_fd, opened)
+        abandon_start(e, repo, rdir, wt, lock_fd, opened, method=method)
     os.close(w_fd)
     os.close(lock_fd)  # the supervisor holds the project's lock from here on
     said = b""
@@ -2350,15 +2377,26 @@ def drive(rid, area, args):
                                " keeps its word in, %s, does not say what they run under, so the drive helper was"
                                " not run. Stop this run and start a new run" % (rid, rec.get("run_folder")))
     wrap = said["sandbox"] if said else []
-    # One test connection right before the helper starts and one right after it ends, which the run's
-    # monitor reads from this Mac's ledger (claude-config#3576). A call that is interrupted makes no
-    # second one, and the run then reads unmeasured: what the helper started may still be running.
-    # None for a run with no monitor.
+    # Under a monitor that asks for them (beats), one test connection right before the helper starts
+    # and one right after it ends, which the run's monitor reads from this Mac's ledger
+    # (claude-config#3576). A call that is interrupted makes no second one, and the run then reads
+    # unmeasured: what the helper started may still be running. A monitor that asks for none is told
+    # the call's process instead, below. None for a run with no monitor.
     around = said["ledger"] if said else None
     call = "%d-%d" % (os.getpid(), time.time_ns())
+    beats = bool(said) and said["beats"]
+    if said and not beats:
+        # A monitor that asks for no test connection is told which process this call runs in
+        # before the helper starts. Nothing else ties what the helper starts to the run, so a
+        # call that cannot say it runs no helper: a stop would leave what it started running.
+        why = egress.drive_harness(around, call)
+        if why:
+            v.fail("drive-failed", "which process this drive call runs in could not be recorded, so nothing would"
+                                   " tie what the drive helper starts to the run, and the drive helper was not run:"
+                                   " %s. Stop this run and start a new run" % why)
 
     def test_connection(side):
-        why = around and egress.drive_beat(rid, around, wrap[0], call, side)
+        why = beats and egress.drive_beat(rid, around, wrap[0], call, side)
         if why:
             say("verification: the test connection %s this drive call could not be made or recorded: %s" % (side, why))
 

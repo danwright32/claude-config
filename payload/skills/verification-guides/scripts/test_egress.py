@@ -2602,7 +2602,7 @@ class TheRunsOwnFolder(unittest.TestCase):
         self.assertIsNone(egress.drive_wrap(RID), "it said so before it was live")
         self.assertIsNone(self.start())
         self.assertEqual(egress.drive_wrap(RID),
-                         {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger})
+                         {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger, "beats": True})
 
     def test_a_monitor_that_could_not_start_says_nothing_for_its_drive_calls(self):
         with mock.patch.object(egress.sys, "platform", "linux"):
@@ -2683,7 +2683,7 @@ class TheRunsOwnFolder(unittest.TestCase):
         self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
         self.addCleanup(self.m.stop_stream)
         self.assertIsNone(self.start())
-        self.assertEqual(egress.drive_wrap(RID), {"sandbox": [self.m.sandbox, "-f", self.m.drive_profile], "ledger": self.m.ledger})
+        self.assertEqual(egress.drive_wrap(RID), dict(sandbox=[self.m.sandbox, "-f", self.m.drive_profile], ledger=self.m.ledger, beats=True))
 
     def test_the_beat_program_is_removed_from_the_runs_own_folder(self):
         os.makedirs(self.folder)
