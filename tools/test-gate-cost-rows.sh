@@ -241,6 +241,12 @@ check "#4370 rows reads the budget note and the long lines note" "$([ "$rc" = 0 
 has "#4370 the budget note is a row held to the budget it names" "$(printf 'other-suites.txt\tbudget-test-pr-review\t11\t6.710\t6.710\t')" "$out"
 has "#4370 the long lines note gives the row of its first shortcut" "$(printf 'other-suites.txt\tlong-lines-outside\t0.513\t0.423\t0.423\t')" "$out"
 has "#4370 and of its second" "$(printf 'other-suites.txt\tlong-lines-binds\t0.362\t0.339\t0.339\t')" "$out"
+# Since #5428 the runners suite prints the outside figures to four places, as a cut of 0.013 s
+# printed to three moves its share by up to 4 percent. The fixture's figures are made up.
+LONG_FOUR='          note: long lines (#4427): sh_binds_outside 0.0140 s against 0.0130 s cutting and asking, limit 0.0163 s; sh_binds 0.205 s against 0.204 s searching, limit 0.259 s; medians of 7 readings'
+printf '%s\n' "$LONG_FOUR" > "$WORK/long-four.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/long-four.txt" 2>&1)"
+has "#5428 an outside row printed to four places is read to four places" "$(printf 'long-lines-outside\t0.859\twithin')" "$out"
 # Since #4991 the budget note also times a yardstick by the wall clock, before and after the
 # judgement, and names what one sample of it takes on the personal MacBook. The row is then the
 # judgement's seconds over the median sample, held to the budget over the MacBook's sample: the
