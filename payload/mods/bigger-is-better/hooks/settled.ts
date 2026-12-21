@@ -485,10 +485,24 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     if (typeof last === 'number' && began >= last && began - last < SWEEP_EVERY_MS) return { ran: false, why: 'not-due' }
   }
   const mine = await $.session.id()
-  const lease = await readAt($, SETTLED_KEY)
-  const stamp = stampIn(lease.value)
-  if (stamp.began !== undefined && began - Date.parse(stamp.began) < LEASE_MS && began >= Date.parse(stamp.began)) return { ran: false, why: 'busy' }
-  if (!(await wroteAt($, SETTLED_KEY, { ...stamp, began: new Date(began).toISOString(), by: mine }, lease.version))) return { ran: false, why: 'busy' }
+  // The lease is itself a write, and a store with no room left refuses it. The clearing out then
+  // starts without one and takes it once the first records have left: until then another session
+  // doing the same can write a second archive line for a record, and never remove one unarchived.
+  const leased = async (): Promise<{ stamp: Stamp; held: 'mine' | 'theirs' | 'no-room' }> => {
+    const lease = await readAt($, SETTLED_KEY)
+    const stamp = stampIn(lease.value)
+    if (stamp.began !== undefined && began - Date.parse(stamp.began) < LEASE_MS && began >= Date.parse(stamp.began)) return { stamp, held: 'theirs' }
+    try {
+      return { stamp, held: (await wroteAt($, SETTLED_KEY, { ...stamp, began: new Date(began).toISOString(), by: mine }, lease.version)) ? 'mine' : 'theirs' }
+    } catch (err) {
+      if (overLimit(err) === undefined) throw err
+      return { stamp, held: 'no-room' }
+    }
+  }
+  const first = await leased()
+  if (first.held === 'theirs') return { ran: false, why: 'busy' }
+  const stamp = first.stamp
+  let hasLease = first.held === 'mine'
 
   const deadline = mode === 'full' ? began + RELIEF_MS : undefined
   const late = async () => deadline !== undefined && (await $.clock.now()) > deadline
@@ -514,7 +528,9 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       // record waits out its days.
       let open: Set<string> | null
       try {
-        open = new Set((await openSessions($)).sessions.map(s => s.id))
+        const read = await openSessions($)
+        // A record that does not read as a session may be the record of an open one.
+        open = read.unread > 0 ? null : new Set(read.sessions.map(s => s.id))
       } catch {
         open = null
       }
@@ -549,6 +565,11 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
           sum -= charsOf(m.key, m.value)
           values.delete(m.key)
         }
+        if (!hasLease) {
+          const next = await leased()
+          if (next.held === 'theirs') return false
+          hasLease = next.held === 'mine'
+        }
         return true
       }
       for (const [set, bundle] of bundles.entries()) {
@@ -569,7 +590,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
           continue
         }
         chunk.push(...fresh)
-        if (chunk.length >= CHUNK && !(await flushed())) {
+        if (chunk.length >= (hasLease ? CHUNK : 1) && !(await flushed())) {
           short = true
           break
         }

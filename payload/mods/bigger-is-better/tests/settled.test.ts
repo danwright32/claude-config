@@ -1,0 +1,313 @@
+// What leaves the guard's store and what never does (hooks/settled.ts), driven as sessions drive it:
+// records are made through the guard's own tools, sessions start and close, days pass, and the store
+// and the archive file are read afterwards.
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { CLOSED_KEEP_MS, KEEP_DAYS } from '../hooks/settled.ts'
+import { TWO } from './fixtures.ts'
+import { APP, KIT, T0, answered, ask, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+
+const DAY = 24 * 60 * 60 * 1000
+const HOUR = 60 * 60 * 1000
+const FILE = `${APP}/src/report.ts`
+const CLAIM = 'mcp__bigger-is-better__claim'
+const COVER = 'mcp__bigger-is-better__cover'
+const DISPATCH = 'mcp__bigger-is-better__dispatch'
+const URGENT = 'mcp__bigger-is-better__urgent'
+const BILLING = '/w/billing'
+const BROKEN = 'Sign in fails for every agent since the 2 PM deploy.'
+const iso = (ms: number) => new Date(ms).toISOString()
+
+const tool = async ($: T$, name: string, input: object, extra: object = {}) => (await $.tool.call({ tool: name, tool_use_id: 't1', ...input, ...extra } as never)) as R
+/** A world with the invented app checked out on a branch, and session s1 started. */
+const app = async ($: T$, on: Parameters<typeof treeWorld>[1], branch = '12-faster-report', issues = [12]) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch(branch, issues)
+  await start($, w)
+  return w
+}
+/** A session start under another session's name: a new session, or one resumed. */
+const again = async ($: T$, w: TW, session: string) => {
+  w.tctl.session = session
+  await start($, w)
+}
+/** The record Claude Code keeps of each session open on the Mac. */
+const open = (...ids: string[]) => ids.map((sessionId, i) => ({ pid: 500 + i, sessionId, cwd: APP, procStart: 'Tue Dec  1 09:00:00 2026', version: '2.1.320', kind: 'interactive', entrypoint: 'cli', name: 'Report work' }))
+const keys = (w: TW, prefix: string) => Object.keys(w.store).filter(k => k.startsWith(prefix)).sort()
+const swept = (w: TW) => w.events().filter(l => l.kind === 'swept')
+const archived = (w: TW) => w.archive().map(l => String(l.key))
+/** A result as the store holds one, met unless told otherwise. */
+const result = (id: string, over: object = {}) => ({
+  v: 1, offer: id, subject: `${APP}@7-old-report`, main: APP, shown: '7-old-report in app', at: iso(T0), session: 's1', headless: false,
+  kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', promised: { text: 'the report loads in 2 seconds', number: 2, unit: 'seconds', direction: 'lower' },
+  label: 'measured', verdict: 'met', shipped: false, basis: 'timed over 20 loads', measured: { text: 'it loads in 1.8 seconds', number: 1.8 }, ...over,
+})
+
+// ---- The closed session rule ----
+
+test('#5555: an offer of a session that has closed is moved out a day after it is first seen closed, an offer of a session still open stays, and the closed session resumed is told no offer is stored and gets no pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.ctl.sessions = open('s1', 's2')
+  await answered($, w, 'o1', TWO, 'As asked')
+  const picker = handed(await offer($, TWO, 'p1'))
+  await again($, w, 's2')
+  await answered($, w, 'o2', TWO, 'As asked')
+  // Session s1 closes. Well inside the days an offer is kept, another session starts.
+  w.ctl.sessions = open('s2')
+  await w.clock.advance(2 * DAY)
+  await again($, w, 's3')
+  expect(keys(w, 'offer:')).toEqual(['offer:o1', 'offer:o2', 'offer:p1'])
+  expect(w.archive()).toEqual([])
+  await w.clock.advance(CLOSED_KEEP_MS + HOUR)
+  await again($, w, 's4')
+  expect(keys(w, 'offer:')).toEqual(['offer:o2'])
+  expect(archived(w).filter(k => k.startsWith('offer:')).sort()).toEqual(['offer:o1', 'offer:p1'])
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'start', offers: 2, short: false })
+  // The closed session is resumed: its pick and its waiting offer are in the archive, not the store.
+  w.tctl.session = 's1'
+  const claim = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(claim.deny).toContain('No offer is stored under o1. Make the offer with mcp__bigger-is-better__offer and ask Dan first.')
+  w.ctl.answer = 'Bigger (Recommended)'
+  const late = await ask($, picker)
+  expect(late.deny).toContain('No offer is stored under p1')
+  expect(w.kept('pass:')).toEqual([])
+  expect(keys(w, 'offer:')).toEqual(['offer:o2'])
+})
+
+test('#5555: where the sessions open on the Mac cannot be read, or one of their records does not read, no session is taken for closed and every offer waits out its days', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.ctl.sessions = open('s1')
+  await answered($, w, 'o1', TWO, 'As asked')
+  w.ctl.sessions = undefined
+  w.ctl.sessionsFail = 'ls: sessions: Permission denied'
+  await w.clock.advance(2 * DAY)
+  await again($, w, 's2')
+  await w.clock.advance(CLOSED_KEEP_MS + HOUR)
+  await again($, w, 's3')
+  expect(keys(w, 'offer:')).toEqual(['offer:o1'])
+  w.ctl.sessionsFail = undefined
+  w.ctl.sessions = ['{"pid":'] as unknown[]
+  await w.clock.advance(CLOSED_KEEP_MS + HOUR)
+  await again($, w, 's4')
+  await w.clock.advance(CLOSED_KEEP_MS + HOUR)
+  await again($, w, 's5')
+  expect(keys(w, 'offer:')).toEqual(['offer:o1'])
+  expect(w.archive()).toEqual([])
+  // Read again, the session is first seen closed only now, and the offer goes a day after that.
+  w.ctl.sessions = []
+  await w.clock.advance(CLOSED_KEEP_MS + HOUR)
+  await again($, w, 's6')
+  expect(keys(w, 'offer:')).toEqual(['offer:o1'])
+  await w.clock.advance(CLOSED_KEEP_MS + HOUR)
+  await again($, w, 's7')
+  expect(keys(w, 'offer:')).toEqual([])
+  expect(archived(w)).toContain('offer:o1')
+})
+
+// ---- What the old sweep removed and a reader still needed ----
+
+test('#5555: an offer whose result still waits on Dan is kept past its days, with the result, whatever sessions have closed, while one whose result was met goes', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  w.store['result:o1'] = result('o1', { verdict: 'short', question: 'q1', measured: { text: 'it loads in 2.6 seconds', number: 2.6 } })
+  w.store['result:o2'] = result('o2')
+  await w.clock.advance((KEEP_DAYS + 2) * DAY)
+  await again($, w, 's2')
+  await w.clock.advance(2 * DAY)
+  await again($, w, 's3')
+  expect(keys(w, 'offer:')).toEqual(['offer:o1'])
+  expect(keys(w, 'result:')).toEqual(['result:o1'])
+  expect(archived(w)).toEqual(['result:o2', 'offer:o2'])
+})
+
+test('#5555: an offer a dispatch names is kept while the dispatch is, though the offer itself is past its days and its result is settled', KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('main', [])
+  w.trees[`${APP}/.claude/worktrees/agent-a1`] = onBranch('worktree-agent-a1', [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
+  w.ctl.sessions = open('s1')
+  await start($, w)
+  await answered($, w, 'o1')
+  w.store['result:o1'] = result('o1')
+  await w.clock.advance((KEEP_DAYS - 1) * DAY)
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o1', path: APP })).deny).toBeUndefined()
+  await w.clock.advance(3 * DAY)
+  await again($, w, 's2')
+  expect(keys(w, 'dispatch:')).toHaveLength(1)
+  expect(keys(w, 'offer:')).toEqual(['offer:o1'])
+  expect(keys(w, 'result:')).toEqual(['result:o1'])
+  expect(w.archive()).toEqual([])
+  // The control: once the dispatch is past its own days, all three go, the offer last.
+  await w.clock.advance(KEEP_DAYS * DAY)
+  await again($, w, 's3')
+  expect(keys(w, 'offer:')).toEqual([])
+  expect(archived(w).map(k => k.split(':')[0])).toEqual(['result', 'dispatch', 'offer'])
+})
+
+test('#5555: an ended pass an urgent patch still waits on is kept past its days, so a start in its repository can still make the deeper fix due', KIT, async ($, on) => {
+  const w = await app($, on, 'hotfix-signin', [])
+  const OTHER = BILLING
+  w.trees[OTHER] = onBranch('main', [], { main: OTHER })
+  expect((await tool($, URGENT, { broken: BROKEN, path: FILE })).deny).toBeUndefined()
+  const [passKey] = keys(w, 'pass:')
+  const [owedKey] = keys(w, 'owed:')
+  // The patch merged an hour on, seen by a session that did not get as far as the question.
+  w.store[passKey as string] = { ...(w.store[passKey as string] as object), ended: { at: iso(T0 + HOUR), why: 'merged', pr: 31 } }
+  await w.clock.advance((KEEP_DAYS + 2) * DAY)
+  // A session in another repository clears the store out, and lists none of this repository's questions.
+  w.tctl.session = 's2'
+  await $.session.start({ cwd: OTHER, surface: 'cli', isInteractive: true } as never)
+  await w.clock.settle()
+  expect(swept(w)).toHaveLength(1)
+  expect(keys(w, 'pass:')).toEqual([passKey])
+  expect((w.store[owedKey as string] as { due?: unknown }).due).toBeUndefined()
+  await w.clock.advance(HOUR)
+  await again($, w, 's3')
+  expect((w.store[owedKey as string] as { due?: { by?: string } }).due).toMatchObject({ by: 'merged' })
+})
+
+// ---- The archive line first, and the removal only of what was read ----
+
+test('#5555: a record another write changes after it was judged settled stays as that write left it, with no archive line, and a clearing out another session has under way is left to that session', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', TWO, 'As asked')
+  await answered($, w, 'o2', TWO, 'As asked')
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  const theirs = { ...(w.store['offer:o1'] as object), note: 'changed since it was judged' }
+  w.tctl.raceAtRead = { key: 'offer:o1', value: theirs }
+  // Another session took the clearing out a minute ago and has not finished it.
+  w.store['sweep:settled'] = { v: 1, closed: {}, began: iso(w.clock.now() - 60_000), by: 'other' }
+  await again($, w, 's2')
+  expect(swept(w)).toEqual([])
+  expect(keys(w, 'offer:')).toEqual(['offer:o1', 'offer:o2'])
+  // That session never finished: half an hour on, this one takes the clearing out over.
+  await w.clock.advance(31 * 60_000)
+  await again($, w, 's3')
+  expect(w.store['offer:o1']).toEqual(theirs)
+  expect(keys(w, 'offer:')).toEqual(['offer:o1'])
+  expect(archived(w)).toEqual(['offer:o2'])
+  expect(swept(w).at(-1)).toMatchObject({ offers: 1, raced: 1, short: false })
+})
+
+// ---- A store that is full ----
+
+/** Offers Dan answered as asked in a session long closed, written as the first of them is kept. */
+const oldOffers = (w: TW, from: string, count: number, name = 'old') => {
+  for (let i = 0; i < count; i++) w.store[`offer:${name}${i}`] = { ...(structuredClone(w.store[`offer:${from}`]) as object), id: `${name}${i}` }
+}
+
+test('#5555: a write the store refuses for size moves what is settled out to the archive and lands at the second try, and where nothing is settled the refusal says how full the store is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'seed', TWO, 'As asked')
+  await answered($, w, 'big')
+  oldOffers(w, 'seed', 12)
+  // A day short of the days kept a clearing out finds nothing settled; the offers come of age an hour after it.
+  await w.clock.advance(KEEP_DAYS * DAY - HOUR)
+  await again($, w, 's2')
+  expect(w.archive()).toEqual([])
+  await w.clock.advance(2 * HOUR)
+  const size = () => JSON.stringify(w.store).length
+  w.ctl.storeLimit = size() + 500
+  const made = await offer($, TWO, 'new')
+  expect(made.deny).toBeUndefined()
+  expect(keys(w, 'offer:')).toEqual(['offer:big', 'offer:new'])
+  expect(archived(w).filter(k => k.startsWith('offer:'))).toHaveLength(13)
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'full', offers: 13, short: false, limit: 4_194_304 })
+  expect(size()).toBeLessThan(w.ctl.storeLimit)
+  // Nothing left is settled: the pick of the bigger version has no result, and the new offer waits on Dan.
+  w.ctl.storeLimit = size() + 500
+  const before = structuredClone(w.store)
+  const refused = await offer($, TWO, 'more')
+  expect(said(refused)).toContain(`its store is full: this write would bring it to `)
+  expect(said(refused)).toContain(`characters, and it can hold ${w.ctl.storeLimit.toLocaleString('en-US')}. Nothing in it is finished and could be moved out to make room, so tell Dan`)
+  expect(w.store['offer:more']).toBeUndefined()
+  expect(w.store['offer:big']).toEqual(before['offer:big'])
+  expect(w.store['offer:new']).toEqual(before['offer:new'])
+})
+
+test('#5555: a clearing out of a full store that runs out of the time a tool call has says it is still moving records out, carries on after the call, and the same write sent again lands', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'seed', TWO, 'As asked')
+  oldOffers(w, 'seed', 60)
+  await w.clock.advance(KEEP_DAYS * DAY - HOUR)
+  await again($, w, 's2')
+  await w.clock.advance(2 * HOUR)
+  w.ctl.storeLimit = JSON.stringify(w.store).length + 500
+  // Each read of an offer takes a fifth of a second, as a read of the live store can.
+  w.ctl.offerReadMs = 200
+  const first = await offer($, TWO, 'new')
+  w.ctl.offerReadMs = undefined
+  expect(said(first)).toContain('It is moving finished records out to its archive file now, which can take a few minutes: send this again then')
+  expect(w.store['offer:new']).toBeUndefined()
+  await w.clock.settle()
+  expect(swept(w).filter(l => l.mode !== 'start').map(l => [l.mode, l.short])).toEqual([['full', true], ['late', false]])
+  expect(keys(w, 'offer:')).toEqual([])
+  expect((await offer($, TWO, 'new')).deny).toBeUndefined()
+  expect(keys(w, 'offer:')).toEqual(['offer:new'])
+})
+
+// ---- The store filled past its limit ----
+
+test('#5555: a store filled past its limit with finished and unfinished work of many sessions comes back under the limit at the next write, and every hold, pass and open question is still in it, unchanged', KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  w.trees[`${APP}/.claude/worktrees/agent-a1`] = onBranch('worktree-agent-a1', [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
+  w.trees[BILLING] = onBranch('hotfix-signin', [], { main: BILLING })
+  w.ctl.sessions = open('s1')
+  await start($, w)
+  // Finished: offers answered as asked, some claimed and merged, and a result that was met.
+  await answered($, w, 'seed', TWO, 'As asked')
+  await answered($, w, 'done', TWO, 'As asked')
+  expect((await tool($, COVER, { offer: 'done', issues: [31, 32, 33, 34, 35, 36], path: APP })).deny).toBeUndefined()
+  for (const key of keys(w, 'pass:')) w.store[key] = { ...(w.store[key] as object), ended: { at: iso(T0 + HOUR), why: 'merged', pr: 40 } }
+  await answered($, w, 'met')
+  w.store['result:met'] = result('met')
+  oldOffers(w, 'seed', 90)
+  const finished = Object.keys(w.store).filter(k => !k.startsWith('sweep:') && k !== 'baseline:seeded' && k !== 'unguarded:said')
+  // The same closed sessions left offers behind that Dan never answered.
+  await again($, w, 's0')
+  for (let i = 0; i < 10; i++) expect((await offer($, TWO, `left${i}`)).deny).toBeUndefined()
+  finished.push(...keys(w, 'offer:left'))
+
+  await w.clock.advance(20 * DAY)
+  w.ctl.sessions = open('s9')
+  await again($, w, 's8')
+  await w.clock.advance(CLOSED_KEEP_MS + HOUR)
+  // Unfinished, each of a kind the store must go on holding.
+  w.tctl.session = 's9'
+  await start($, w)
+  const settledAtStart = new Set(archived(w))
+  await answered($, w, 'big')
+  expect((await tool($, CLAIM, { offer: 'big', path: FILE })).deny).toBeUndefined()
+  await answered($, w, 'short')
+  w.store['result:short'] = result('short', { verdict: 'short', question: 'q-short', measured: { text: 'it loads in 2.6 seconds', number: 2.6 }, at: iso(w.clock.now()), session: 's9' })
+  await answered($, w, 'sent')
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'sent', path: APP })).deny).toBeUndefined()
+  const waiting = handed(await offer($, TWO, 'waiting'))
+  expect((await tool($, URGENT, { broken: BROKEN, path: `${BILLING}/src/pay.ts` })).deny).toBeUndefined()
+  const unfinished = Object.keys(w.store).filter(k => !finished.includes(k) && !k.startsWith('sweep:'))
+  expect(unfinished.map(k => k.split(':')[0]).filter((p, i, all) => all.indexOf(p) === i).sort()).toEqual(expect.arrayContaining(['claimed', 'dispatch', 'offer', 'owed', 'pass', 'result']))
+  const held = structuredClone(Object.fromEntries(unfinished.map(k => [k, w.store[k]])))
+
+  // The finished work is put back as it was before that start moved it out, and more of it besides:
+  // the store is past its limit, as the live one was.
+  expect(settledAtStart.size).toBeGreaterThan(90)
+  for (const l of w.archive()) w.store[String(l.key)] = l.value
+  w.appended[Object.keys(w.appended).find(f => f.endsWith('archive.jsonl')) as string] = ''
+  const size = () => JSON.stringify(w.store).length
+  const limit = Math.round(size() * 0.6)
+  w.ctl.storeLimit = limit
+  expect(size()).toBeGreaterThan(limit)
+
+  const made = await offer($, TWO, 'next')
+  expect(made.deny).toBeUndefined()
+  expect(size()).toBeLessThan(limit)
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'full', short: false })
+  for (const key of unfinished) expect([key, w.store[key]]).toEqual([key, held[key]])
+  expect(archived(w).filter(k => unfinished.includes(k))).toEqual([])
+  expect(archived(w).length).toBeGreaterThan(100)
+  // The holds still hold: the offer that waits can still be answered, and the claim still passes its branch.
+  w.ctl.answer = 'Bigger (Recommended)'
+  expect((await ask($, waiting)).deny).toBeUndefined()
+  expect((await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })).deny).toBeUndefined()
+})
