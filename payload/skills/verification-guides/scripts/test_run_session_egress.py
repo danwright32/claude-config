@@ -22,7 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import egress  # noqa: E402
 from run_fixture import (  # noqa: E402
-    HERE, MEASURED, NO_SANDBOX, SERVE, SETUP_COMMAND, RunFixture, live_members, wait_for_file, wait_not_running,
+    HERE, MEASURED, NO_SANDBOX, SERVE, SETUP_COMMAND, RunFixture, live_members, wait_for, wait_for_file,
+    wait_group_empty, wait_not_running,
 )
 import children  # noqa: E402
 
@@ -33,6 +34,8 @@ tearDownModule = children.end_of_suite
 # The monitor's words for a Mac that did not write every sandbox report it asked for (claude-config#3576).
 WITHHELD = "this Mac did not report every connection it was asked to report"
 WITHHELD_AFTER_S = 3  # a report arrived within 5 ms when it arrived at all (420 rounds, 2026-11-24)
+# A setup time limit no run of a test reaches: past every wait a test makes (chosen, not measured).
+SETUP_NEVER_S = 10 ** 6
 
 # A program that tries to change a file in the ledger's folder, one way for each word it is given,
 # and says what the kernel did with each: `DONE`, or the name of the error. It is handed the file
@@ -1563,17 +1566,25 @@ class SetupTests(RunFixture):
 
     def start_held_in_setup(self, **timeouts):
         """A `start` not waited for, of a run whose setup is held until this test lets go: the
-        process, and the run's receipt id once setup has said it is running."""
+        process, the run's receipt id and setup's pid, once setup has said it is running and the
+        run's record names it."""
         self.hold()
         sha = self.commit(**self.setting_up("held", **timeouts))
         starting = children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
                                   env=self.env(), pass_fds=self.tie[:1], stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True, errors="replace")
-        self.assertIsNotNone(wait_for_file(os.path.join(self.fake, "setup.pid"), 120), "setup never started")
-        return starting, self.only_receipt_id()
+        said = wait_for_file(os.path.join(self.fake, "setup.pid"), 120)
+        self.assertIsNotNone(said, "setup never started")
+        setup_pid, rid = int(said), self.only_receipt_id()
+        # Setup can say it runs before the supervisor has written its number into the run's record,
+        # and a record read then names no setup at all.
+        named = wait_for(lambda: self.receipt(rid).get("setup_pgid") == setup_pid, 120)
+        self.assertTrue(named, "the run's record never named setup (process %d): %s" % (setup_pid, self.receipt(rid)))
+        self.assert_held_setup_running(setup_pid)
+        return starting, rid, setup_pid
 
     def test_the_caller_going_away_while_setup_runs_ends_setup_and_starts_no_serve(self):
-        starting, rid = self.start_held_in_setup()
+        starting, rid, _ = self.start_held_in_setup()
         self.cut_lifeline()
         out, err = starting.communicate(timeout=300)
         self.assertNotEqual(starting.returncode, 0, out)
@@ -1583,12 +1594,10 @@ class SetupTests(RunFixture):
             self.assertIn("a stop was asked for while it was still running", rec["egress"]["why"])
 
     def test_a_stop_asked_for_while_setup_runs_ends_setup_and_starts_no_serve(self):
-        # A limit long enough that only the stop can be what ended setup inside the wait below.
-        starting, rid = self.start_held_in_setup(setup_s=300)
-        asked = time.monotonic()
+        # A limit far past every wait in this test, so only the stop can be what ends setup.
+        starting, rid, _ = self.start_held_in_setup(setup_s=SETUP_NEVER_S)
         s = self.run_cli("stop", rid)
         out, err = starting.communicate(timeout=300)
-        self.assertLess(time.monotonic() - asked, 150, "the stop did not end setup; its time limit did")
         self.assertNotEqual(starting.returncode, 0, out)
         rec = self.receipt(rid)
         self.assert_nothing_was_served(rec, stopped_by="stop")
@@ -1597,20 +1606,32 @@ class SetupTests(RunFixture):
             self.assertIn("a stop was asked for while it was still running", rec["egress"]["why"])
 
     def test_a_stop_after_the_supervisor_was_killed_while_setup_ran_ends_setup_and_reads_unmeasured(self):
-        starting, rid = self.start_held_in_setup()
+        starting, rid, setup_pid = self.start_held_in_setup()
         before = self.receipt(rid)
-        self.assertEqual(before["setup_pgid"], before["setup_pid"], before)
+        self.assertEqual((before["setup_pid"], before["setup_pgid"]), (setup_pid, setup_pid), before)
         os.kill(before["supervisor_pid"], signal.SIGKILL)
         out, err = starting.communicate(timeout=300)
         self.assertNotEqual(starting.returncode, 0, out)
-        self.assertNotEqual(live_members(before["setup_pid"]), [], "nothing was left for the stop to end, so this"
-                            " run shows nothing about it")
+        self.assert_held_setup_running(setup_pid)  # else the stop has nothing to end, and this run shows nothing
         s = self.run_cli("stop", rid)
         rec = self.receipt(rid)
         self.assertEqual((rec["stopped_by"], rec["serve_pid"]), ("recovered", None), (s.stderr, rec))
-        self.assertEqual(live_members(before["setup_pid"]), [], "setup outlived the stop of its run")
+        self.assertEqual(live_members(setup_pid), [], "setup outlived the stop of its run")
         self.assertFalse(os.path.exists(os.path.join(self.fake, "serve.pid")), "serve was started")
         self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+
+    def test_a_held_setup_that_ends_while_its_test_still_holds_it_is_named_with_why(self):
+        starting, rid, setup_pid = self.start_held_in_setup()
+        os.kill(setup_pid, signal.SIGTERM)  # the planted early end
+        self.assertEqual(wait_group_empty(setup_pid), [], "the planted end did not end setup")
+        out, err = starting.communicate(timeout=300)  # the run ends itself, its setup having failed
+        self.assertNotEqual(starting.returncode, 0, out)
+        said = "ended while its test still held it: signal %d" % signal.SIGTERM
+        with self.assertRaisesRegex(AssertionError, said):
+            self.assert_held_setup_running(setup_pid)
+        # The same check tearDown makes, which fails a test that never looked.
+        with self.assertRaisesRegex(AssertionError, said):
+            self.let_go()
 
     def test_what_setup_leaves_running_in_its_own_group_is_ended_before_serve_is_started(self):
         r = self.start(self.commit(**self.setting_up("leave")))
