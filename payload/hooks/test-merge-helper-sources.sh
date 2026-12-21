@@ -65,6 +65,13 @@ else fail "lib/merge-sleep-mode.sh is not installed with the merge helper, so ev
 if ( MWR_LIB="$HOOK_DIR/lib"; . "$HOOK_DIR/lib/merge-sleep-mode.sh" >/dev/null 2>&1 \
   && declare -F bypass_sleep >/dev/null && declare -F deploy_stop >/dev/null ); then pass
 else fail "lib/merge-sleep-mode.sh did not load, or lacks one of bypass_sleep and deploy_stop, which the merge helper calls"; fi
+# The wait on a run testing the tree an update would make lives in its own file for the same reason
+# (#5589), and the helper stops early without it too.
+if [ -f "$WORK/lib/merge-run-wait.sh" ]; then pass
+else fail "lib/merge-run-wait.sh is not installed with the merge helper, so every merge stops early saying it is missing"; fi
+if ( MWR_LIB="$HOOK_DIR/lib"; num_or_get(){ num_r="$2"; }; . "$HOOK_DIR/lib/merge-run-wait.sh" >/dev/null 2>&1 \
+  && declare -F run_wait >/dev/null ); then pass
+else fail "lib/merge-run-wait.sh did not load, or lacks run_wait, which the merge helper calls"; fi
 if grep -q -E '^(bypass_sleep|deploy_stop|deploy_ask)\(\)' "$HOOK_DIR/lib/merge-when-ready.sh"; then
   fail "lib/merge-when-ready.sh defines bypass_sleep, deploy_stop or deploy_ask itself, which lib/merge-sleep-mode.sh holds: one of the two copies is not the one that runs"
 else pass; fi

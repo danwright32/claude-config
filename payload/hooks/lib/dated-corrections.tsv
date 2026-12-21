@@ -20,7 +20,6 @@ fact	an accessibility press can be a silent no-op	-	-	-	How macOS accessibility 
 decision	These come from a 2026-07-06 audit	-	-	-	Where the section's rules come from.
 fact	`bbedit` is NOT on PATH.	-	-	-	How BBEdit's helper behaves on these Macs.
 fact	pre-push hook rejects the ENTIRE Bash call	-	-	-	How a hook of this setup reads a chained command.
-decision	Before: `// Fixed the double send bug	-	-	-	The date is part of an example of a comment not to write.
 fact	A checkout can be shared by concurrent sessions	-	-	-	How git shares a working tree and the stash between sessions.
 fact	In a worktree, judge git and gh by the state they leave	-	-	-	How git and gh report in a worktree.
 decision	Never weaken a security control	-	-	-	A rule of Dan's, with the push that showed why.
