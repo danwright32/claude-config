@@ -28,9 +28,10 @@
 #        every suite the head's own push gate selects (payload/hooks/scanners-before-push.sh asked
 #          for its listing), the ones it runs only when a push changes a suite included, since
 #          nothing here has that gate's minute to fit in, and the ones it lists AT-OPENING, too
-#          slow for every push and run here alone (claude-config#5161), and the suites the merge of
-#          main adds (WHAT THE MERGE OF MAIN BRINGS), and the suites marked to run when a folder
-#          the branch changes does (A SUITE THAT READS A WHOLE FOLDER). The head's own runner
+#          slow for every push and run here alone (claude-config#5161), and the suites the branch
+#          changes or that name a file it changes (WHAT READS THE BRANCH'S CHANGES), and the suites
+#          marked to run when a folder the branch changes does (A SUITE THAT READS A WHOLE FOLDER).
+#          The head's own runner
 #          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does, unless
 #          their cost is past what a run takes on (THE CEILING);
 #        the floor (.claude/scanners-floor.txt) against that listing, by the head's gate's own
@@ -883,22 +884,21 @@ runner_deal_from(){   # $1 = a file of suite paths, $2 = where the deal goes, be
     NF >= 2 && $1 ~ /^[0-9]+$/ { print (($2 in mine) ? 1 : 2) "\t" $2; if ($2 in mine) got++ }
     END { if (got != want) exit 3 }' "$1" "$2.all" > "$2"
 }
-# WHAT THE MERGE OF MAIN BRINGS (claude-config#5422). The push gate lists the suites that scan the
-# whole tree, and the suites that read what the branch changes are its builder's to run. What
-# neither runs is what bringing main in adds, so two picks join the listed suites, each by
-# lib/touched-suites.sh's rule (a suite names a file):
-#   - every suite MAIN changed between the base the branch held before its newest merge of main and
-#     the base it holds now, that names a file the branch changes. Where main was never merged in,
-#     the branch was cut from the base it holds and main brought nothing.
-#   - every suite that names a SUITE the branch changes, a suite being what the head's runner deals.
-# A third pick joins them for what neither rule can see: a suite marked to run when a folder the
+# WHAT READS THE BRANCH'S CHANGES (claude-config#5515). The push gate lists the suites that scan the
+# whole tree. CI runs every other suite on the head as well, and nothing else is certain to have
+# run one of them on this head first, so the listed suites are joined by every suite the head's
+# runner deals that the branch changes, and every one that names a file the branch changes or
+# deletes, by lib/touched-suites.sh's rule. Whether main changed the suite makes no difference: a
+# suite main changed since the branch was cut is one of them, read as the merged head holds it.
+# Two more picks join them for what naming a file cannot see: a suite that reaches a suite the
+# branch changes through a pattern of suite names, and a suite marked to run when a folder the
 # branch changes does (folder_pick, A SUITE THAT READS A WHOLE FOLDER).
 # What the branch changes is read from where it left the base it now holds, so a file the merge
 # brought in from main is not the branch's.
 # Adds to $work/chosen and sets touched_n to how many it added; returns 1 with touched_why saying
 # what could not be read.
 touched_n=0; touched_why=""; k_listed=0
-# The head's deal: the suites the gate lists and those the merge of main adds. A pick
+# The head's deal: the suites the gate lists and those that read what the branch changes. A pick
 # that could not be read fails the check by name and leaves the listed suites to run, so every
 # failure comes back in one round. Returns 1 only when the runner could not deal.
 head_deal(){
@@ -927,29 +927,6 @@ over_ceiling(){
   ceiling_said="the $k suites chosen ($k_listed the push gate lists, $touched_n more picked for what this branch changes${top:+, most of them for $top}) took $(dur "$cost") one after another when last measured on this Mac, past the $(dur "$SUITE_CEILING") a run of $(dur "$DEADLINE") takes on (PR_OPENING_CHECK_SUITE_SECONDS). So none was run, rather than stopping them at the deadline with nothing counted. To run them all, run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=$need ($(dur "$need"))"
   return 0
 }
-# The base the branch held before its newest merge of main, into prior: the merge base of that
-# merge's first parent with the base now held, found on the branch's own first parent line. The
-# base itself where the branch never merged main in. Returns 1 with touched_why when unreadable.
-prior=""
-prior_base(){   # $1 = the clone
-  local m p merges parents
-  prior="$base_sha"
-  merges="$(git -C "$1" rev-list --first-parent --merges "$base_sha..$head" 2>/dev/null)" \
-    || { touched_why="the merges on the branch could not be listed"; return 1; }
-  while IFS= read -r m; do
-    [ -n "$m" ] || continue
-    parents="$(git -C "$1" rev-parse "$m^@" 2>/dev/null | tail -n +2)"
-    while IFS= read -r p; do
-      [ -n "$p" ] || continue
-      if git -C "$1" merge-base --is-ancestor "$p" "$base_sha" 2>/dev/null; then
-        prior="$(git -C "$1" merge-base "$m^1" "$base_sha" 2>/dev/null)" \
-          || { touched_why="the base the branch held before it merged ${p:0:7} could not be found"; return 1; }
-        return 0
-      fi
-    done <<< "$parents"
-  done <<< "$merges"
-  return 0
-}
 # touched_suites_pick in one folder, with what it could not name said as a note.
 pick_in(){   # $1 = the clone, $2 = the folder
   local rc=0 s gone l
@@ -969,7 +946,7 @@ pick_in(){   # $1 = the clone, $2 = the folder
   done < "$2/cannot"
 }
 # A SUITE THAT READS A WHOLE FOLDER (claude-config#5482), such as every mod under payload/mods, names
-# no file a branch changes, so neither pick above sees it, and the branch's builder has no file name
+# no file a branch changes, so no pick above sees it, and the branch's builder has no file name
 # to find it by. Such a suite says so on a line that begins with its mark and a folder, from the
 # root of the repository: `OPENING_CHECK_WHEN_CHANGED="payload/mods/"`, one line for each folder.
 # It is run here when the branch changes or deletes a file under one of them. The mark is read from
@@ -1003,32 +980,20 @@ touched_add(){   # $1 = the clone, $2 = the runner's listing
     git -C "$1" ls-tree -r --name-only "$mb" > "$d/tree.base" 2>/dev/null || { touched_why="the tree the branch deleted files from (${mb:0:7}) could not be listed"; return 1; }
   fi
   awk -F'\t' 'NF >= 2 && $1 ~ /^[0-9]+$/ { print $2 }' "$2" > "$d/suites" 2>/dev/null || { touched_why="the runner's list of its suites could not be read"; return 1; }
-  prior_base "$1" || return 1
-  # Main's pick: the branch's changes, judged against only the suites main changed since then.
-  mkdir -p "$d/main" "$d/runs" 2>/dev/null || { touched_why="no folder could be made to pick them in"; return 1; }
-  cp "$d/tree" "$d/changed" "$d/deleted" "$d/main/" 2>/dev/null && { [ ! -f "$d/tree.base" ] || cp "$d/tree.base" "$d/main/"; } \
-    || { touched_why="what the branch changed could not be copied to pick from"; return 1; }
-  : > "$d/main/paths"
-  if [ "$prior" != "$base_sha" ]; then
-    git -C "$1" diff --name-only --no-renames --diff-filter=d "$prior" "$base_sha" > "$d/main.changed" 2>/dev/null \
-      || { touched_why="what origin/$base changed since ${prior:0:7} could not be listed"; return 1; }
-    awk 'FILENAME == ARGV[1] { s[$0] = 1; next } ($0 in s)' "$d/suites" "$d/main.changed" > "$d/main/paths" \
-      || { touched_why="the suites origin/$base changed could not be read"; return 1; }
-  fi
-  pick_in "$1" "$d/main" || return 1
-  # The suites that run a suite the branch changes by name.
-  cp "$d/tree" "$d/runs/" 2>/dev/null || { touched_why="the tree at $short could not be copied to pick from"; return 1; }
-  awk 'FILENAME == ARGV[1] { s[$0] = 1; next } ($0 in s)' "$d/suites" "$d/changed" > "$d/runs/changed" \
-    && cp "$d/suites" "$d/runs/paths" 2>/dev/null || { touched_why="the suites the branch changes could not be read"; return 1; }
-  : > "$d/runs/deleted"
-  pick_in "$1" "$d/runs" || return 1
+  # Every suite the branch changes, and every suite that names a file it changes or deletes.
+  mkdir -p "$d/reads" 2>/dev/null || { touched_why="no folder could be made to pick them in"; return 1; }
+  cp "$d/tree" "$d/changed" "$d/deleted" "$d/reads/" 2>/dev/null && { [ ! -f "$d/tree.base" ] || cp "$d/tree.base" "$d/reads/"; } \
+    && cp "$d/suites" "$d/reads/paths" 2>/dev/null || { touched_why="what the branch changed could not be copied to pick from"; return 1; }
+  pick_in "$1" "$d/reads" || return 1
   # And those that reach a changed suite through a pattern of suite names, such as test-foo-*.sh,
   # which names no path. A pattern must name something past `test-`: a bare test-*.sh is a suite
   # reading every suite, which the push gate runs whenever a suite changes, and is written in many
   # a fixture besides.
-  : > "$d/runs/pattern"
-  if [ -s "$d/runs/changed" ]; then
-    awk -F/ '{ print $NF }' "$d/runs/changed" > "$d/runs/names" \
+  awk 'FILENAME == ARGV[1] { s[$0] = 1; next } ($0 in s)' "$d/suites" "$d/changed" > "$d/changed.suites" \
+    || { touched_why="the suites the branch changes could not be read"; return 1; }
+  : > "$d/pattern"
+  if [ -s "$d/changed.suites" ]; then
+    awk -F/ '{ print $NF }' "$d/changed.suites" > "$d/names" \
       && sed "s|^|$1/|" "$d/suites" | tr '\n' '\0' | xargs -0 awk -v root="$1/" '
         FILENAME == ARGV[1] { if ($0 != "") want[$0] = 1; next }
         FNR == 1 { done = 0; me = FILENAME; sub(/.*\//, "", me) }
@@ -1039,11 +1004,11 @@ touched_add(){   # $1 = the clone, $2 = the runner's listing
             re = g; gsub(/\./, "\\.", re); gsub(/\*/, "[^/]*", re); re = "^" re "$"
             for (n in want) if (n != me && n ~ re) { print substr(FILENAME, length(root) + 1) "\tnames " n " by the pattern " g; done = 1; break }
             if (done) break
-          } }' "$d/runs/names" > "$d/runs/pattern" \
+          } }' "$d/names" > "$d/pattern" \
       || { touched_why="the suites at $short could not be read for a pattern naming a suite the branch changes"; return 1; }
   fi
   folder_pick "$1" "$d" || return 1
-  { cat "$d/main/chosen"; awk -F'\t' '$2 ~ /^names /' "$d/runs/chosen" "$d/runs/pattern"; cat "$d/folder"; } | LC_ALL=C sort -u -t "$(printf '\t')" -k1,1 > "$d/chosen" \
+  cat "$d/reads/chosen" "$d/pattern" "$d/folder" | LC_ALL=C sort -u -t "$(printf '\t')" -k1,1 > "$d/chosen" \
     || { touched_why="the suites picked could not be read"; return 1; }
   awk -F'\t' 'FILENAME == ARGV[1] { have[$0] = 1; next } $1 != "" && !($1 in have) { print $1 }' "$work/chosen" "$d/chosen" > "$d/added" || { touched_why="the suites picked could not be added to the ones the gate lists"; return 1; }
   touched_n="$(grep -c . "$d/added" || true)"; touched_n="${touched_n:-0}"
@@ -1276,7 +1241,7 @@ BAD
       fail_add "the suites chosen" "$ceiling_said"
     else
       n_direct="$(printf '%s' "$direct" | grep -c . || true)"
-      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
+      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
       i=0
       while IFS=$'\t' read -r d_path d_args; do
         [ -n "$d_path" ] || continue
