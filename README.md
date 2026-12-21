@@ -1531,7 +1531,8 @@ let through by the reading.
 
 The gate asks that file for the writes a call's words do not show (#5331). Each is handed to the
 gate as a word to judge beside what it reads itself, so this only adds refusals. The file is
-read only by a call that holds a `find`, a name set (`NAME=`), or a diff typed beside `patch` or
+read only by a call that holds a `find`, a name set (`NAME=`), a ripgrep search that may hold
+`--pre` (#5556), or a diff typed beside `patch` or
 `git apply`, or that runs a script file: python reads its source afresh each time (about 20 ms,
 measured 2026-12-18), and most calls hold none of those. A library that is missing, or that holds another reading of
 these writes than the gate asks for (`WRITES_READING`, the same number in both files), is not
@@ -1552,6 +1553,32 @@ asked: the gate answers as it did before #5331 and says so once to each session 
   it, and as typed (as `rm` of it is) where the call does not set it. A `find` that searches a
   folder above a config folder is judged by the folder it names, as `rm -r` of that folder is,
   so it is let through.
+- A search told to run a program on each file it opens (#5556): `rg --pre <program>` runs the
+  program on every file it searches, and `git grep -O<program>` (`--open-files-in-pager`) on
+  every file that matches. It is judged as a remove of each place it searches, and of the
+  `payload` folder directly inside each place, so the commonest form, a search with no folder
+  named, run at the top of a checkout, is refused too (a `find` is not judged that way). A
+  program the shared table proves only reads (`rg --pre cat`) adds nothing; any other program
+  (a writer, a script file, one the table does not know, one only the shell can name) is taken
+  to write what it is handed. The option is read as ripgrep reads it: after two dashes, or as
+  the value of `-e`, the text `--pre` is a pattern, so a search for that text is let through.
+  An option the reading does not know, or a word only the shell can work out, ends that
+  certainty: from there any word that is the option counts, and the folder the search runs in
+  is judged as well. The option under a variable the call sets is read with the value written
+  out. Where a word of the search is one only the shell can work out and another command of
+  the call holds the text `--pre` (a value the shell cuts into words, `set --`, a list), the
+  search is taken to run a program on every word it holds, on the words beside that text and
+  on the folder it runs in. Options ripgrep reads from the file `RIPGREP_CONFIG_PATH` names
+  count too: the file is read where the hook runs with that name set, and a file the call
+  names itself (`=` or `+=`), or one named by a path not written in full, is taken to name a
+  program. The words of a search are patterns and places, so a search for the text of the
+  option, or for the text that sets the name, is let through. A git search is read as git
+  reads it: `-O` as the value of `-e` or after two dashes is a pattern or a place, and a place
+  that starts with a colon (`:/`, `:(top)`) has the top of the work tree judged too.
+  `--no-pre` and `--no-config` are not read. With the library missing or older, a search holding the option is refused where it
+  may reach a config folder, the one case where the gate does not answer as it did before. Not
+  read: such a search inside a script file (as an `rm` in one is not), the decompressors
+  `--search-zip` runs, and `--hostname-bin`.
 - A write through a variable the call sets once, at the top, to a plain value
   (`N=<checkout>/payload/hooks; echo x > "$N/a.sh"`) is judged with the value written out. So is
   one set by `export`, `declare`, `typeset`, `readonly` or `local`, and one made of names set
@@ -6299,7 +6326,30 @@ update: an update makes GitHub cancel that run, which then reads as cancelled, a
 once spent a whole new run before the same red showed (claude-config#4604). Each check is judged
 by its newest run, by the same function `block-red-merge.sh` judges a merge by (`mt_check_verdicts`
 in `lib/merge-read.sh`, #382), so a failure a later run passed, or one whose rerun is still running,
-does not stop it. Jobs still running or queued do not stop it either. An answer with no list of
+does not stop it. Jobs still running or queued do not stop it either, but a run still going whose
+base has not moved is waited on rather than canceled (claude-config#5589, `lib/merge-run-wait.sh`).
+A pull request's run tests GitHub's merge commit of the head into main as main was when the run
+started, which is the tree the update makes while main has not moved, so updating then cancels a
+run of that same tree, and the new run, with no green run of its tree to stand on, runs every suite
+again (25 of the 89 extra runs main moving caused from 2026-12-16 to 12-21, #5014). So before an
+update the helper reads the log of the first finished job of each run still going on the head: the
+checkout's `HEAD is now at <short> Merge <head> into <base>` line names the base that run tests,
+and the `This run tests commit <sha>, tree <tree>.` line says its run records its tree for a later
+run to stand on. When both are there, the head is this one and the base is main's tip now, it waits
+for that run: a failure then stops it as above, and a pass is followed by the update, still needed
+for the up to date rule, whose run stands on the one waited for. That the run passed is read from
+the run itself through the runs API once no job of it is listed as going, since tests.yml's `suite`
+job, which uploads the tree's record, is created only after every part has finished; any other end
+(canceled, for one, which the failed job check does not count) updates as before and says how it
+ended. Main moving past the run's base, a
+log that cannot be read or lacks either line (a repository whose runs record no tree, where waiting
+would only add a second full run), and the wait's limit (`MWR_RUN_WAIT_SECONDS`, else the longest
+of the repository's recent check runs and 5 minutes more, or 30 minutes when those were not
+measured, never past an hour) each update as before, saying why. A run none of whose jobs has
+finished has no log yet, and is waited on for `MWR_RUN_LEARN_SECONDS` (5 minutes) at most until one
+has, but only when its workflow's file on the base (read in the checkout, `origin/<base>`) prints
+the tree line: a run of any other workflow, or in a repository none of whose workflows does, never
+holds the update. An answer with no list of
 checks at all (no `statusCheckRollup` array) stops it as unread, never as no failure, while an
 empty list, as for a head just pushed, holds no failed job, so the helper updates and waits. A red the pull request did not cause is not stopped on (claude-config#4777): when every failed
 job is a part whose runner named its failed suites (the `Suites failed` annotation, which
