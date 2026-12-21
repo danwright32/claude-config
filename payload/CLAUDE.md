@@ -127,18 +127,13 @@ Dan does not write code or live in the terminal. When a step genuinely requires 
 - TypeScript everywhere. Avoid `any`.
 - **Consolidate from the start.** Before building something, check whether it duplicates logic that already exists (or that you are about to write twice) and reuse/share one implementation instead. Do not create a second copy of the same behavior and leave consolidation as a later cleanup. Dan has flagged repeated "two things doing the same job" more than once.
 - **Interlocking screen state goes in a tested reducer.** When a screen holds many pieces of state that change together (roughly ten or more, or a multi step flow with loading, failed and retry states), keep the rules for how it changes in one pure function the UI only sends events to, and test that function directly. A simple form or a few independent values stays as plain state. (Dan, 2026-10-16. Evaluation issues in the personal app repos may refine this.)
-- **Code comments** (Dan, 2026-11-27, claude-config#3857). The standard for new and changed code only, with no cleanup sweep of old comments:
-  - Write a comment only for something the code cannot show: a hidden constraint, an invariant, a workaround, behavior that would surprise a reader.
-  - Give the reason and leave out the story: the bug, the task, the fix, the date, who asked. One issue number is allowed as a pointer when the reason is a past failure.
-  - Cite nothing a reader cannot look up from the repository, lesson ids in app code included.
-  - Never state a count or a list of other code as fact.
-  - A comment that puts work off names its issue, and is deleted when the work is done or dropped.
-  - No commented out code.
-  - When code changes, the comment on it is updated or deleted in the same change.
-  - Leave the comments on code you did not change as they are, and never delete a comment that gives a reason in order to have fewer comments.
-  - A file header says what the file is for and what callers can rely on, and holds no history.
-  - In tests, the behavior goes in the test name.
-  - Before: `// Fixed the double send bug, 2026-11-03.` After: `// A retried job reaches this row again, so a row already sent is skipped.`
+- **Code comments** (Dan, 2026-12-21, replacing the standard of 2026-11-27, claude-config#3857). This is the same rule as the Code comments section of the shared rules every work repository receives, so a change to one is made to both. Do not write code comments. Names, types, structure, tests, and commit messages carry intent. Comments go stale and mislead future agents. The only comments allowed:
+  - **External blocker or dependency note with a link.** The code is shaped by something outside the repo: an upstream bug, a vendor API change, a pending decision, or a known issue. The comment states the constraint in one line and links the source (GitHub issue, Slack URL, Linear ticket, vendor changelog). Delete it when the blocker is resolved.
+  - **Tool directives** that change tool behavior: `eslint-disable`, `@ts-expect-error`, `biome-ignore`, `# noqa`, `# type: ignore`, `//go:build`, `# shellcheck disable`, shebangs, `/** @jsxImportSource */`, JSDoc `@type` annotations in checked JS, and similar.
+  - **License or copyright headers.**
+  - **Public API docs**: docstrings/JSDoc on symbols a published package exports for outside consumers (SDKs, libraries).
+  - **Text consumed at runtime**: docstrings or descriptions that a framework reads, such as LLM tool descriptions, Pydantic/Zod schema descriptions, CLI help, and OpenAPI summaries. These are data, not comments.
+  - Never leave commented-out code, TODOs without a linked ticket, section banners, or comments restating what the code does. When you touch code that has a disallowed comment, delete the comment.
 
 ## Bug Fixes & Learning
 
