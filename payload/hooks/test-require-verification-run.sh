@@ -82,7 +82,7 @@ export MT_SIGNIN_LEDGER_DIR="$WORK/gh-signin"
 
 echo "require-verification-run: the read budget's clock is held still unless a case names another (#5527)"
 # bash takes SECONDS from its environment, so a gate started with SECONDS=1000 finds its own clock
-# already past the 15 second budget without anything waiting. The held clock must win over it, and
+# already past the 15 second budget (chosen, not measured) without anything waiting. The held clock must win over it, and
 # the same run with the seam emptied must refuse, or the first half passes because SECONDS was never
 # read at all.
 setup '{}'
