@@ -404,12 +404,20 @@ soft_refused "a write through that link is still a write to the file with two na
 says "#5433 for its names" "more than one name"
 soft_refused "a forced link over a file with two names is still refused" "ln -sf $FIX/elsewhere/once.txt $FIX/links/twice-again.txt"
 says "#5433 for the names of the file at the link's own path" "more than one name"
-if [ "$(stat -c %h /usr/bin/grep 2>/dev/null || stat -f %l /usr/bin/grep 2>/dev/null || echo 1)" -gt 1 ]; then
+# The rows under tool_has_names are about a system tool that has several names. Where the tool
+# has one name its count of names refuses nothing, so a row there would be let through, or
+# refused for something else in its call. The file with two names made above stands in for the
+# tool on every system.
+TOOL_NAMES="$(stat -c %h /usr/bin/grep 2>/dev/null || stat -f %l /usr/bin/grep 2>/dev/null || echo 1)"
+tool_has_names(){ # tool_has_names <what the rows measure>: false, and says so, where it has one
+  [ "$TOOL_NAMES" -gt 1 ] && return 0
+  echo "SUITE-PART-UNMEASURED #5433 $1: /usr/bin/grep has one name here, so its count of names refuses nothing"
+  return 1
+}
+if tool_has_names "a link in a scratch folder to a system tool with several names"; then
   soft_allowed "a link in a scratch folder to a system tool with several names" "ln -sf /usr/bin/grep $N/grep"
   soft_allowed "the same with the link's own path relative" "ln -sf /usr/bin/grep nopy/grep" "$FIX/scratch"
   soft_refused "the same after a cd and before other work, as it was logged" "cd $FIX/scratch && ln -sf /usr/bin/grep nopy/grep && echo made"
-else
-  echo "test-payload-write-gate-real-path: /usr/bin/grep has one name here, so the system tool rows were not measured (the stand in with two names was)" >&2
 fi
 
 # A file with a name in another folder may have one under payload, and the link to it is one more
@@ -466,7 +474,7 @@ soft_refused "the same with the link made by install -l s" "install -l s $T $N/k
 soft_refused "the same with the second name put together when the call runs" "L=$FIX/links; ln -s $T $N/k1 && sort -o \$L/hard.md $FIX/elsewhere/a.txt"
 soft_refused "the same with the write made by a script file" "ln -s $T $N/k1 && python3 $FIX/scratch/through.py"
 soft_refused "a link to the file with two names, then work that names no such file" "ln -s $T $N/k5 && cat $T && sort -o $FIX/elsewhere/a.txt $FIX/elsewhere/once.txt && ls $N | wc -l"
-if [ "$(stat -c %h /usr/bin/grep 2>/dev/null || stat -f %l /usr/bin/grep 2>/dev/null || echo 1)" -gt 1 ]; then
+if tool_has_names "a link to a system tool with several names, then other work"; then
   soft_refused "a link to a system tool, then sort writing a second name of a payload file" "ln -s /usr/bin/grep $N/k6 && sort -o $H $FIX/elsewhere/a.txt"
   soft_refused "a link to a system tool, then the tool folder put first on the path and used" "cd $FIX/scratch && ln -sf /usr/bin/grep nopy/grep && PATH=nopy:/usr/bin:/bin ls nopy && echo done"
 fi
@@ -505,7 +513,10 @@ soft_refused "the same in node" "node -e 'const fs = require(\"fs\"); fs.symlink
 soft_refused "the same in node with a stream opened to write" "node -e 'const fs = require(\"fs\"); fs.symlinkSync(\"/usr/bin/grep\", \"$N/g\"); fs.createWriteStream(\"$H\").end(\"x\")'"
 soft_refused "a script that makes the link, then sort writing its output there" "python3 -c \"import os; os.symlink('/usr/bin/grep','$N/g')\" && sort -o '$H' '$FIX/elsewhere/a.txt'"
 soft_refused "a script that makes the link, then a database made there" "python3 -c \"import os; os.symlink('/usr/bin/grep','$N/g')\" && sqlite3 '$H' 'create table t(x)'"
-soft_refused "a script that runs ln -s as one string and truncates there" "python3 -c \"import os; os.system('ln -s /usr/bin/grep $N/g'); os.truncate('$H', 0)\""
+if tool_has_names "a script that runs ln -s to a system tool as one string"; then
+  soft_refused "a script that runs ln -s as one string and truncates there" "python3 -c \"import os; os.system('ln -s /usr/bin/grep $N/g'); os.truncate('$H', 0)\""
+  says "#5433 for the names of the tool the string links to" "a write to /usr/bin/grep, a file with more than one name"
+fi
 soft_refused "a script that runs ln -s from a list of words and truncates there" "python3 -c \"import subprocess, os; subprocess.run(['ln', '-s', '/usr/bin/grep', '$N/g']); os.truncate('$H', 0)\""
 soft_refused "a script that runs ln -s from a list of words and truncates the file with two names" "python3 -c \"import subprocess, os; subprocess.run(['ln', '-s', '$FIX/elsewhere/a.txt', '$N/q2']); os.truncate('$T', 0)\""
 soft_refused "a list of words that another program is given, the words of ln -s among them" "python3 -c \"import subprocess; subprocess.run(['tee', 'ln', '-s', '$T', '$N/q3'])\""
@@ -603,7 +614,10 @@ soft_refused "a forced link over a second name of a payload file through a link 
 # puts its link in payload/hooks once the first has run.
 soft_refused "a link made through a link of the call and two dots" "ln -s $FIX/dev/tools $SC/aa && ln -s $T $SC/aa/../payload/hooks/g"
 says "#5433 for the names of the file the second link points at" "more than one name"
-soft_refused "the same forced over a payload file, to a system tool" "ln -s $FIX/dev/tools $SC/aa && ln -sf /usr/bin/grep $SC/aa/../payload/hooks/x.sh"
+if tool_has_names "a link to a system tool made through a link of the call and two dots"; then
+  soft_refused "the same forced over a payload file, to a system tool" "ln -s $FIX/dev/tools $SC/aa && ln -sf /usr/bin/grep $SC/aa/../payload/hooks/x.sh"
+  says "#5433 for the names of the tool, through a link of the call and two dots" "a write to /usr/bin/grep, a file with more than one name"
+fi
 soft_refused "the same with the first link given one name" "ln -s $FIX/dev/tools && ln -s $T tools/../payload/hooks/g" "$SC"
 soft_refused "a link by cp -s made through a link of the call" "ln -s $FIX/dev $SC/aa && cp -s $T $SC/aa/payload/hooks/g"
 soft_refused "the same forced over a payload file" "ln -s $FIX/dev $SC/aa && cp -sf $T $SC/aa/payload/hooks/x.sh"
@@ -665,7 +679,10 @@ ln -s "$SC/n2" "$SC/dl3"
 soft_refused "install -l s over a standing link to a folder, then a link made through it" "install -l s $FIX/links $SC/dl3 && ln -s $T $SC/dl3/dirlink/g"
 says "#5433 for the names of the file the link after install points at" "more than one name"
 soft_refused "the same with a semicolon between" "install -l s $FIX/links $SC/dl3 ; ln -s $T $SC/dl3/dirlink/g"
-soft_refused "the same forced over a payload file, to a system tool" "install -l s $FIX/links $SC/dl3 && ln -sf /usr/bin/grep $SC/dl3/dirlink/x.sh"
+if tool_has_names "a link to a system tool made through a link install -l s puts in a folder"; then
+  soft_refused "the same forced over a payload file, to a system tool" "install -l s $FIX/links $SC/dl3 && ln -sf /usr/bin/grep $SC/dl3/dirlink/x.sh"
+  says "#5433 for the names of the tool, through a link install -l s puts in a folder" "a write to /usr/bin/grep, a file with more than one name"
+fi
 soft_refused "the same with the second link made by cp -s" "install -l s $FIX/links $SC/dl3 && cp -s $T $SC/dl3/dirlink/g"
 soft_refused "the same with the second link made by install -l s" "install -l s $FIX/links $SC/dl3 && install -l s $T $SC/dl3/dirlink/x.sh"
 soft_refused "the same with the letters of install joined" "install -ls $FIX/links $SC/dl3 && ln -s $T $SC/dl3/dirlink/g"
