@@ -753,7 +753,7 @@ known_of(){ [ -f "$KNOWN" ] && awk -F'\t' -v m="$1" '$1 == m { print $2 "\t" $3 
 # the pinned tsconfig with each dependency added to "types", and each dependency's contract, the
 # file its own plugin.json names as "types", copied from this folder. A dependency naming none adds
 # nothing to `$`, so it is left out. Dies with the reason when a dependency is not in this folder,
-# names a file that is not there, or a manifest cannot be read.
+# names a file that is not there, or a manifest cannot be read. No word behind the -- is a switch.
 lay_deps(){   # $1 = mod dir  $2 = the scratch copy's types folder
   perl -MJSON::PP -MFile::Copy -MFile::Path=make_path -e '
     my ($pinned, $mod, $dir, $out) = @ARGV;
@@ -774,7 +774,7 @@ lay_deps(){   # $1 = mod dir  $2 = the scratch copy's types folder
     open(my $w, ">", "$out/tsconfig.json") or die "could not write its tsconfig.json: $!\n";
     print $w JSON::PP->new->pretty->canonical->encode($cfg);
     close $w or die "could not write its tsconfig.json: $!\n";
-  ' "$PINNED" "$1" "$dir" "$2"
+  ' -- "$PINNED" "$1" "$dir" "$2"
 }
 typed=0
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-mods.XXXXXX" 2>/dev/null)" || scratch=""
