@@ -132,6 +132,57 @@ refused_untold "echo HEAD:main | xargs git $P origin" "a push whose refspec xarg
 unplaced "printf '%s' '$P $TO' | xargs -n 3 git" "$XARGS" "xargs with an option of its own"
 unplaced "set -- $P $TO; git \"\$@\"" "$WORD" "the shell's own arguments, set in the command"
 
+echo "merge-unplaced-git: the shell's own arguments beside a function or a pair of parentheses (#5456)"
+
+# "$@" is the words of a call only inside the braces of a function the command defines. A pair
+# of parentheses anywhere else in the text, or a function that does not hold the git command,
+# leaves the words the shell's own.
+OWN="set -- $P; git \"\$@\" $TO"
+unplaced "$OWN; echo \"()\"" "$WORD" "own arguments, with a pair of parentheses in another command's word"
+unplaced "$OWN; echo \"( )\"" "$WORD" "own arguments, with a spaced pair of parentheses in another command's word"
+unplaced "$OWN; echo function x" "$WORD" "own arguments, with the word function as an argument"
+unplaced "$OWN # ()" "$WORD" "own arguments, with a pair of parentheses in a comment"
+unplaced "a=(); $OWN" "$WORD" "own arguments, after an empty array"
+unplaced "set -- $P; git \"\$@\" origin \"\$()\"HEAD:main" "$WORD" "own arguments, with an empty substitution"
+unplaced "set -- $P; git \$1 $TO; echo \"()\"" "$WORD" "the first own argument, with a pair of parentheses in an echo"
+unplaced "set -- p; git -c alias.p=$P \"\$@\" $TO; echo \"()\"" "$WORD" "own arguments behind an alias set on the command line, with a pair of parentheses in an echo"
+unplaced "f() { :; }; $OWN" "$WORD" "own arguments, after a function that does not hold the git command"
+unplaced "f() { :; }; set -- p; git -c alias.p=$P \"\$@\" $TO" "$WORD" "own arguments behind an alias, after a function that does not hold the git command"
+unplaced "f() { git \"\$@\"; }; $OWN" "$WORD" "own arguments, after a function that runs git with the words of its call"
+unplaced "function f { :; }; $OWN" "$WORD" "own arguments, after a function written with the word function"
+unplaced "f() ( : ); $OWN" "$WORD" "own arguments, after a function whose body is a subshell"
+unplaced "f() if true; then :; fi; $OWN" "$WORD" "own arguments, after a function whose body opens no brace"
+unplaced "f() { :; } 2>/dev/null; $OWN" "$WORD" "own arguments, after a function closed with a redirection"
+unplaced "f() { { :; }; }; $OWN" "$WORD" "own arguments, after a function that holds a group"
+unplaced "f() { case x in a) :;; esac; }; $OWN" "$WORD" "own arguments, after a function that holds a case"
+unplaced "{ $OWN; }" "$WORD" "own arguments in a group that is no function's"
+unplaced "echo 'f() { git \"\$@\"; }'; $OWN" "$WORD" "own arguments, after a function written inside a quoted word"
+unplaced $'f() {\n  git "$@"\n}\nf status\nset -- '"$P"$'\ngit "$@" '"$TO" "$WORD" "own arguments on a line after a function written over lines"
+unplaced $'set -- '"$P"$'\ngit "$@" '"$TO"$'\nf() {\n  git "$@"\n}' "$WORD" "own arguments on a line before a function written over lines"
+# Inside the braces, a body that gives itself other arguments does not run the words of its call.
+unplaced "f() { set -- $P; git \"\$@\" $TO; }; f" "$WORD" "a function that sets its own arguments"
+unplaced "f() { set $P; git \"\$@\" $TO; }; f" "$WORD" "a function that sets its own arguments with no double dash"
+unplaced "f() { builtin set -- $P; git \"\$@\" $TO; }; f" "$WORD" "a function that sets its own arguments behind builtin"
+unplaced "f() { eval 'set -- $P'; git \"\$@\" $TO; }; f" "$WORD" "a function that runs an eval, which may set its arguments"
+unplaced $'f() {\n  set -- '"$P"$'\n  git "$@" '"$TO"$'\n}\nf' "$WORD" "a function over lines that sets its own arguments"
+# A body the function scan does not bound is placed nowhere, so git with own arguments in it
+# is refused whatever the call hands it.
+unplaced "f() ( git \"\$@\" ); f status" "$WORD" "a function whose body is a subshell"
+unplaced "f() if true; then git \"\$@\"; fi; f status" "$WORD" "a function whose body opens no brace"
+# The construct the rule stands down for: the words of a call, read where the call is.
+still "f() { git \"\$@\"; }; f status" "a function that runs git with the words of its call"
+still "f() { git \"\$@\"; }" "a function that runs git with the words of its call, not called"
+still $'f() {\n  git "$@"\n}\nf status' "a function over lines that runs git with the words of its call"
+still "function f { git \"\$@\"; }; f status" "a function written with the word function"
+still "f() { { git \"\$@\"; }; }; f status" "git with the words of the call, in a group inside the function"
+still "f() { g() { git \"\$@\"; }; g \"\$@\"; }; f status" "git with the words of the call, in a function inside the function"
+still "f() { :; }; g() { git \"\$@\"; }; g status" "the second of two functions"
+still "f() { git \"\$1\"; }; f status" "a function that runs git with the first word of its call"
+still "f() { set -e; git \"\$@\"; }; f status" "a function that sets an option of the shell"
+still "f() { set -euo pipefail; git \"\$@\"; }; f status" "a function that sets options of the shell, one with a name"
+still "f() { local d=\"\$1\"; shift; git -C \"\$d\" \"\$@\"; }; f . status" "a function that shifts its arguments"
+refused_untold "f() { git \"\$@\"; }; f $P $TO" "a call that hands a function the words of a push, which the reading of calls refuses"
+
 echo "merge-unplaced-git: in a script file (#5456)"
 
 refused_script "git pus{h..h} $TO" "a subcommand of git written with a brace" "a brace range"

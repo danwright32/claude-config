@@ -5099,8 +5099,14 @@ command and after the push reading of a script file, so a command another readin
 refuses keeps that reading's sentence. Each sentence says how to write the command. Left as they
 were: a suite with its pass, and in a script file a subcommand that is the script's or a
 function's own arguments (`git "$@"`), with the words handed to a function of the script's own.
+In a typed command `git "$@"` is left to the reading of its calls only inside the braces of a
+function the command defines, and only where that body gives itself no other arguments (a `set`
+that names any, an `eval`). Anywhere else it is refused: at the top level, whatever else the text
+holds (`set -- push; git "$@" origin HEAD:main; echo "()"`), and in a body that is a subshell or
+opens no brace, which the function scan does not bound (`f() ( git "$@" ); f status`).
 Not read, and passing as before: an unplaced subcommand among the words handed to a function
-(`g() { git "$@"; }; g p origin HEAD:main`) or to a program no gate reads (`op run -- git p
+(`g() { git "$@"; }; g p origin HEAD:main`, and the shell's own arguments handed to one, `g "$@"`)
+or to a program no gate reads (`op run -- git p
 origin HEAD:main`), where only the word push is looked for, a program named by a variable in
 front of one (`G=git; $G p origin HEAD:main`), zsh's `=git`, and, with no python3, an alias,
 git's name in capitals and the words xargs hands in. Measured on 2026-12-21 over the 745 shell scripts under `payload/`, asked as a
