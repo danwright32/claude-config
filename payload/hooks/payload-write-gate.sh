@@ -1306,16 +1306,20 @@ ONE_VALUE = re.compile(r"\"\$(?:[0-9]|\{[A-Za-z0-9_]+\}|[A-Za-z_])[A-Za-z0-9_./:
 # Code that turns the edit on with no switch word: the variable each program keeps the switch
 # in, and a first line perl reads switches from.
 IN_PLACE_CODE = re.compile(r"\^I|INPLACE_EDIT|\$-i|inplace_mode|#!")
+# The shell cuts the words of a command on a space, a tab and a line break alone. Any other white
+# space (a form feed, a vertical tab, a carriage return, a no break space) is a letter of the word
+# it stands in, so a word cut on it would end where the word the shell cuts goes on.
+BLANKS = " \t\n"
+NOT_BLANKS = re.compile("[^" + BLANKS + "]+")
 
 def no_in_place_switch(text):
     """Whether text, one command of a script file as the shared reader gives it (a word cut by
     quoting written plain), is perl or ruby run on code that follows -e, in single quotes, with
     no word that can be the in place switch."""
-    first = text.split(None, 1)
-    if not first or first[0] not in SWITCHES:
+    words = [(m.group(), m.end()) for m in NOT_BLANKS.finditer(text)]
+    if not words or words[0][0] not in SWITCHES:
         return False
-    alone, valued, onward, coded = SWITCHES[first[0]]
-    words = [(m.group(), m.end()) for m in re.finditer(r"\S+", text)]
+    alone, valued, onward, coded = SWITCHES[words[0][0]]
     k, code_at = 1, None
     while code_at is None:
         if k >= len(words) or not SWITCH_WORD.match(words[k][0]):
@@ -1342,11 +1346,13 @@ def no_in_place_switch(text):
                 else:
                     return False
         k += 1
-    rest = text[code_at:].lstrip()
+    rest = text[code_at:].lstrip(BLANKS)
     end = rest.find("\x27", 1)
-    if rest[:1] != "\x27" or end < 0 or not (end + 1 == len(rest) or rest[end + 1].isspace()):
+    if rest[:1] != "\x27" or end < 0 or not (end + 1 == len(rest) or rest[end + 1] in BLANKS):
         return False
-    code, behind = rest[1:end], rest[end + 1:].split()
+    code, behind = rest[1:end], NOT_BLANKS.findall(rest[end + 1:])
+    # The code is no word of the shell. It is cut on any white space, which starts a word wherever
+    # a cut on blanks does, so it can only say no more often.
     if IN_PLACE_CODE.search(code) or any(IN_PLACE_WORD.match(w) for w in code.split() + behind):
         return False
     if not behind or behind[0] == "--" or FILE_WORD.match(behind[0]):

@@ -11,8 +11,8 @@
 #      a payload path: let through, with the documented call of tools/check-mods.sh among them;
 #   2. every spelling of the in place switch beside such a word, which stays refused;
 #   3. a command where which word is a switch cannot be told (a value, a quoted or built word, a
-#      switch this reading does not know, a word behind the code that may be one), which stays
-#      refused;
+#      switch this reading does not know, a word behind the code that may be one, white space the
+#      shell cuts no word on), which stays refused;
 #   4. switches that reach the program from outside its words (PERL5OPT, RUBYOPT, a function or
 #      alias of its name, code that turns the edit on itself), which stay refused;
 #   5. commands this reading is not asked about, which are read as they were: one typed in the
@@ -130,6 +130,14 @@ script code-joined.sh "perl -MFile::Find -pe 's/a/b/ if 1'x \"\$1\" \"\$2\""
 one ends-switches.sh "perl -MFile::Find -- -i"
 one ends-switches-behind.sh "perl -MFile::Find -e 'print 1' -- -i"
 script redirected.sh "perl -MFile::Find -e 'print 1' \"\$1\" 2>/dev/null"
+# White space the shell cuts no word on, behind the code: the shell joins the word behind it to
+# the code, where the # makes it a comment, so "-i" is the first word behind the code and a switch.
+blank_behind(){ script "$1" "perl -MFile::Find -pe 's/a/b/;#'$2$3 \"-i\" \"\$1\""; }
+blank_behind form-feed.sh $'\f' --
+blank_behind vertical-tab.sh $'\v' --
+blank_behind vertical-tab-name.sh $'\v' list.txt
+blank_behind no-break-space.sh $'\xc2\xa0' --
+blank_behind carriage-return.sh $'\r' --
 # 4. Switches from outside the words of the command.
 one option-prefix.sh "PERL5OPT=-Mstrict perl -MFile::Find -pe 's/a/b/'"
 script option-exported.sh 'export PERL5OPT=-Mstrict' "perl -MFile::Find -pe 's/a/b/' \"\$1\""
@@ -249,7 +257,12 @@ for row in "c1 value-first.sh:a value in front of the module" "c2 value-behind-m
   "c16 launcher.sh:env in front of perl" "c17 no-code.sh:a program file in place of code" \
   "c18 code-double.sh:code in double quotes" "c19 code-glued.sh:code joined to its switch" \
   "c20 code-joined.sh:a letter joined to the code, with two words behind it" "c21 ends-switches.sh:-- and then -i, with no code" \
-  "c22 ends-switches-behind.sh:-i behind --" "c23 redirected.sh:a redirection behind the one word"; do
+  "c22 ends-switches-behind.sh:-i behind --" "c23 redirected.sh:a redirection behind the one word" \
+  "c24 form-feed.sh:a form feed behind the code, then -- and a switch in quotes" \
+  "c25 vertical-tab.sh:a vertical tab behind the code, then -- and a switch in quotes" \
+  "c26 vertical-tab-name.sh:a vertical tab behind the code, then a file name and a switch in quotes" \
+  "c27 no-break-space.sh:a no break space behind the code, then -- and a switch in quotes" \
+  "c28 carriage-return.sh:a carriage return behind the code, then -- and a switch in quotes"; do
   name="${row%%:*}"
   handed "${name#* }"
   as_a_write "${name%% *}: ${row#*:}"
@@ -321,6 +334,7 @@ draft nothing-set-where-the-gate-runs '            told = not (os.environ.get("P
 draft nothing-from-outside '                        or any(SWITCHES_ELSEWHERE.search(t) for t in (AS_TYPED, call) + texts)' '                        or False'
 draft the-crude-cut-is-the-file '                        or any(_sw.read_crudely(t, folder) for t in (call,) + texts))' '                        or False)'
 draft every-switch-reads '    if head in ("perl", "ruby") and not reads and any(' '    if head in ("perl", "ruby") and any(IN_PLACE_WORD.match(w) for w in args):'
+draft any-white-space-cuts-a-word 'BLANKS = "' 'BLANKS = " \t\n\r\x0b\x0c\xa0"'
 
 KEPT_GATE="${GATE:-}"
 GATE="$DRAFTS/i-stands-with-the-others/payload-write-gate.sh"
@@ -370,6 +384,15 @@ allowed "a draft that takes a crude cut for the file lets e3 through"
 GATE="$DRAFTS/every-switch-reads/payload-write-gate.sh"
 handed module.sh
 as_a_write "a draft that never asks this reading refuses a1"
+GATE="$DRAFTS/any-white-space-cuts-a-word/payload-write-gate.sh"
+handed form-feed.sh
+allowed "a draft that cuts a word on any white space lets c24 through"
+handed vertical-tab-name.sh
+allowed "the same draft lets c26 through"
+handed no-break-space.sh
+allowed "the same draft lets c27 through"
+handed carriage-return.sh
+allowed "the same draft lets c28 through"
 GATE="$KEPT_GATE"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in

@@ -1941,10 +1941,12 @@ plain file name, `--`, or one word in double quotes that starts with a value (`"
 and stays refused: any spelling of `-i`, in front of the code or behind it; a switch in a value,
 in quotes or put together from pieces; a switch this reading does not know (`-s`, `-x`, `-d`);
 two or more words behind the code with no `--` in front of them, since the first may be a
-switch when the script runs; a launcher or a path in front of the program; a program file in
-place of code; code that names the in place variable or opens with a `#!` line, which perl
-reads switches from; `PERL5OPT` or `RUBYOPT`, or a function or alias named `perl` or `ruby`,
-anywhere in the call or a script file it runs; and a script file the reader could only cut
+switch when the script runs; a word joined to the code by white space the shell cuts no word on
+(a form feed, a vertical tab, a carriage return, a no break space), since the words are cut on
+a space, a tab and a line break alone, as the shell cuts them; a launcher or a path in front of
+the program; a program file in place of code; code that names the in place variable or opens
+with a `#!` line, which perl reads switches from; `PERL5OPT` or `RUBYOPT`, or a function or
+alias named `perl` or `ruby`, anywhere in the call or a script file it runs; and a script file the reader could only cut
 crudely. A script that hands several words to such a command writes `--` in front of them, as
 `lay_deps` in `tools/check-mods.sh` does. The reading is asked only of a script file on disk:
 the same command typed in the call, or in a script the call writes and then runs, is read as
