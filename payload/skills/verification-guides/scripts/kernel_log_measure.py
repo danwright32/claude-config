@@ -487,14 +487,15 @@ EXT_ESCAPE = re.compile("%([ %])")  # the space and the percent sign such a comm
 def flag_values(words):
     """What the words of an `ext::` command hand its flags: what follows the = of a word that starts
     with a dash, the word after one with no =, and what follows the letter of a single dash flag
-    (`-tVALUE`). Which flags take a value cannot be known here, so each of those is taken for one."""
+    (`-tVALUE`). Which flags take a value cannot be known here, so each of those is taken for one.
+    A word of nothing but dashes ends the flags, and is neither a flag nor a value."""
     for at, word in enumerate(words):
         if not word.startswith("-") or not word.strip("-"):
             continue
         _, equals, value = word.partition("=")
         if equals:
             yield value
-        elif at + 1 < len(words):
+        elif at + 1 < len(words) and words[at + 1].strip("-"):
             yield words[at + 1]
         if not word.startswith("--"):
             yield word[2:]
@@ -615,13 +616,21 @@ def written(char):
     return tuple(dict.fromkeys(ways))
 
 
+# Chosen, not measured: a secret of fewer characters than this is hidden only where it stands as a
+# word of its own, so that a short user name or password (`git`, `me`) is not taken out of every
+# longer word that holds its letters.
+WHOLE_WORD_UNDER = 8
+
+
 def any_spelling(reading):
     """A pattern for one reading of a secret with each of its characters written any way of
     `written`, or None for a reading that is nothing but white space, which would be found
     everywhere. A run of white space is matched by any shorter run as well, and one at either end
     by none at all, since a message can reach unsaid with each run of its white space made one
     space and none left at its ends. Of bytes that are no UTF-8 standing together, each after the
-    first may be missing, since a reader puts one replacement character for several."""
+    first may be missing, since a reader puts one replacement character for several. A reading
+    shorter than WHOLE_WORD_UNDER, counted as the shortest text it matches unescaped, is found only
+    with no letter, digit or underscore on either side."""
     runs = re.split(r"(\s+)", reading)  # the runs of white space are the odd ones
     if not "".join(runs[::2]):
         return None
@@ -635,6 +644,8 @@ def any_spelling(reading):
         for before, char in zip(" " + run, run):
             follows_one = "\udc80" <= before <= "\udcff" and "\udc80" <= char <= "\udcff"
             spelled.append("(?:%s)%s" % ("|".join(written(char)), "?" if follows_one else ""))
+    if len(" ".join(reading.split())) < WHOLE_WORD_UNDER:
+        return "(?<!\\w)(?:%s)(?!\\w)" % "".join(spelled)
     return "".join(spelled)
 
 

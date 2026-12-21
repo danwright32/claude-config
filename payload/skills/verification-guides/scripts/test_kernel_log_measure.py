@@ -974,6 +974,10 @@ NAMED_BY_THE_ISSUE = {("https://fake-user:fake%09t0ken@example.invalid/o/r.git",
                       ("fake-user:fake@t0ken@example.invalid:o/r.git", "the remote refused fake@t0ken at the door")}
 
 
+# Names nothing an address here carries, in words that hold the letters of what they do carry.
+ORDINARY = "git exited 128: fatal: the remote end hung up on 2 fakers and their t0kens"
+
+
 def unsaid_each(messages, origin):
     """What unsaid makes of each of `messages`, asked once for them all: they go to it with a NUL
     between them, which no secret here holds and nothing unsaid looks for can match."""
@@ -988,24 +992,33 @@ class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
     (addresses_carrying_a_secret), and named by a failure message in each spelling (spellings), with
     the message's white space as written and collapsed (messages_naming).
 
+    Each message must come back with nothing but the stand in where the secret was, and a message
+    that names no secret (ORDINARY) must come back as it went.
+
     Not covered, because nothing tells the address from one that carries no secret: a user name
     holding an unescaped / ? or #, a password holding one after nothing or after only digits, a
     scp style password holding an unescaped slash or beginning with a colon (after `user::` git
-    reads an address for a helper), and a user name holding an unescaped colon."""
+    reads an address for a helper), a user name holding an unescaped colon, and a scp style user
+    name holding an unescaped @ beside a password (the first @ ends it)."""
 
     def test_no_spelling_of_a_secret_survives_in_a_failure_message_on_any_address(self):
-        ran, shown, styles, named = 0, [], collections.Counter(), set()
+        ran, shown, styles, named, changed = 0, [], collections.Counter(), set(), []
         for style, built, origin, messages in every_case():
-            said = unsaid_each([message for _, message, _ in messages], origin)
+            said = unsaid_each([message for _, message, _ in messages] + [ORDINARY], origin)
             if sum(styles.values()) % 100 == 0:  # unsaid_each is held to what unsaid makes of each message alone
-                self.assertEqual(said, [klm.unsaid(message, origin) for _, message, _ in messages], origin)
+                alone = [klm.unsaid(message, origin) for _, message, _ in messages] + [klm.unsaid(ORDINARY, origin)]
+                self.assertEqual(said, alone, origin)
             styles[style] += 1
+            if said.pop() != ORDINARY:
+                changed.append("%s, a secret with %s: %r" % (style, built, klm.unsaid(ORDINARY, origin)))
             for (what, message, hidden), left in zip(messages, said):
                 ran += 1
                 named.add((origin, message) if (origin, message) in NAMED_BY_THE_ISSUE else None)
                 if squeezed(left) != squeezed(hidden):
                     shown.append("%s, a secret with %s, %s: %r" % (style, built, what, left))
         self.assertEqual(shown[:5], [], "%d of %d messages still show a secret" % (len(shown), ran))
+        self.assertEqual(changed[:5], [], "%d of %d addresses hide words of a message that names no secret"
+                         % (len(changed), sum(styles.values())))
         self.assertEqual((len(styles), sum(styles.values()), ran), (34, 9954, 195442))
         self.assertEqual(min(styles.values()), 211, "the address style fewest secrets fit: %s" % (styles.most_common()[-1],))
         self.assertEqual(named - {None}, NAMED_BY_THE_ISSUE)
@@ -1035,6 +1048,35 @@ class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
     def test_a_password_holding_an_unescaped_at_sign_is_hidden_in_a_scp_style_address(self):
         origin = "fake-user:fake@t0ken-raw@example.invalid:o/r.git"
         self.assertEqual(klm.unsaid(REFUSED % "fake@t0ken-raw", origin), REFUSED % "<hidden>")
+
+    def test_a_word_that_only_holds_the_letters_of_a_short_secret_is_left_as_it_is(self):
+        said = klm.unsaid("git exited 128: github.invalid and the digit 7 are legit, said 'git'",
+                          "https://git:fake-t0ken-plain@example.invalid/o/r.git")
+        self.assertEqual(said, "<hidden> exited 128: github.invalid and the digit 7 are legit, said '<hidden>'")
+
+    def test_a_secret_is_hidden_inside_a_word_from_the_length_chosen_and_alone_at_any_length(self):
+        long = "f4ke-t0ken-long"[:klm.WHOLE_WORD_UNDER]
+        for secret, inside in ((long, "key<hidden>id"), (long[:-1], "key%sid" % long[:-1])):
+            for origin in ("https://fake-user:%s@example.invalid/o/r.git" % secret, "https://%s@example.invalid/o/r.git" % secret,
+                           "ext::fake-helper --token %s example.invalid" % secret):
+                self.assertEqual(klm.unsaid("refused key%sid, then %s." % (secret, secret), origin),
+                                 "refused %s, then <hidden>." % inside, origin)
+
+    def test_a_short_secret_is_measured_as_it_reads_and_not_as_the_address_escapes_it(self):
+        origin = "https://%67%69%74:fake-t0ken-plain@example.invalid/o/r.git"
+        self.assertEqual(klm.unsaid("git and %67%69%74 were refused by github.invalid", origin),
+                         "<hidden> and <hidden> were refused by github.invalid")
+
+    def test_an_address_with_an_at_sign_in_its_path_carries_no_secret(self):
+        for origin in ("https://example.invalid/o/r@v2.git", "https://example.invalid:8443/o/r@v2.git",
+                       "https://[::1]:8443/o/r@v2.git", "https://example.invalid/@fake-org/r.git",
+                       "ssh://git@example.invalid:22/o/r@v2.git", "git@example.invalid:r@v2.git",
+                       "example.invalid:o/r@v2.git", "/srv/git/o/r@v2.git"):
+            self.assertEqual(klm.carried(origin), [], origin)
+
+    def test_the_mark_that_ends_the_flags_of_an_ext_command_is_no_flag_and_no_flags_value(self):
+        self.assertEqual(klm.carried("ext::ssh -v -- example.invalid git-upload-pack o/r.git"), [])
+        self.assertEqual(klm.carried("ext::fake-helper -- --token fake-t0ken-flag"), ["fake-t0ken-flag"] * 2)
 
     def test_the_spellings_built_for_a_secret_with_escapes_differ_from_one_another(self):
         forms = spellings("fake%40t0ken%2fwith%3Aescapes")
