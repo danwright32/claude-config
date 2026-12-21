@@ -249,6 +249,112 @@ check_eq "#4604 a stale lib/merge-read.sh stops the helper, with no update" "1 0
 check "#4604 naming the missing function" "mt_check_verdicts" "$out"
 rm -rf "$stale"
 
+# =================================================================================================
+# 4c. A run still testing the tree an update would make is waited on, not canceled (claude-config#5589).
+#     A pull request's run tests GitHub's merge commit of its head into main as main was when the run
+#     started, which is the tree an update makes while main has not moved, so updating then cancels a
+#     run of that same tree. The run's base is read from its first finished job's log.
+# =================================================================================================
+TIP="abcdefabcdefabcdefabcdefabcdefabcdefabcd"
+EARLIER_TIP="0123401234012340123401234012340123401234"
+LATER_TIP="9876598765987659876598765987659876598765"
+# The lines a tests.yml deal job's log holds, as a real one printed them on 2026-12-21, the step's own
+# echo command included, which names no commit: actions/checkout's line naming the merge commit's
+# head and base, and the reuse step's line naming the commit and tree it tests. With "no" as $3 the
+# second is left out, as in a repository whose runs record no tree for a later run to stand on.
+deal_log(){ # deal_log <head> <base> [no]
+  printf '2026-12-21T17:59:42.0290469Z HEAD is now at da9a281 Merge %s into %s\n' "$1" "$2"
+  printf '%s\n' '2026-12-21T17:59:42.0493370Z [36;1mecho "This run tests commit $sha, tree $tree."[0m'
+  [ "${3:-}" = no ] || printf '%s\n' '2026-12-21T17:59:42.0610114Z This run tests commit da9a2819ae6bf2b6f612630594845d9e23465cfd, tree b658f96681b7df263106783d0f2cda2315405f3f.'
+}
+RUN_GOING="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" IN_PROGRESS "" 91))"
+RUN_PASSED="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" COMPLETED SUCCESS 91))"
+RUN_FAILED="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" COMPLETED FAILURE 91))"
+RUN_QUEUED="$(jq -sc . <(mwr_job deal QUEUED "" 90))"
+# A step for on-sleep: how many updates had been made when it ran, written to $1.
+updates_then(){ printf "n=\$(grep -c 'pr update-branch' \"\$ST/gh-calls\" 2>/dev/null); printf '%%s' \"\${n:-0}\" > \"\$ST/%s\"" "$1"; }
+run_world(){ # run_world <rollup> <log base> [no]: behind, main at TIP, the deal job's log as given
+  fresh "$OLD" 4 "$1"
+  printf '%s' "$TIP" > "$ST/main-tip"
+  deal_log "$OLD" "$2" "${3:-}" > "$ST/joblog-90"
+  printf '%s\n' "$NEW" > "$ST/next-heads"
+  printf '%s' "$GREEN" > "$ST/rollup-after-update"
+}
+
+# Main has not moved since the run started: no update while it runs; once it passes, one update.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n%s\n' ":" "$(updates_then updates-at-pass); printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a behind head whose run tests main's tip is merged" "0" "$rc"
+check_eq "#5589 and is not updated while that run is going" "0" "$(cat "$ST/updates-at-pass" 2>/dev/null)"
+check "#5589 saying it waits for the run rather than cancel it" "so it is waited on rather than canceled by an update" "$out"
+check "#5589 naming the run" "https://github.com/acme/widget/actions/runs/5001" "$out"
+check_eq "#5589 once it passed, one update and no other" "1" "$(count gh-calls 'pr update-branch 7')"
+check "#5589 saying the new head's run can stand on the one that passed" "its run passed with main at ${TIP:0:7}" "$out"
+check "#5589 merging the updated head" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
+check_eq "#5589 the log is read once for the run, not at every look" "1" "$(count gh-calls 'actions/jobs/90/logs')"
+
+# The run fails while waited on: stopped on the failure as before, with no update.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n%s\n' ":" "printf '%s' '$RUN_FAILED' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 the waited run failing stops it, with no update" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#5589 naming the failed job" "suites part 1 (https://github.com/acme/widget/actions/runs/5001/job/91)" "$out"
+check_eq "#5589 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
+
+# Main moves while the run is waited on: the run no longer tests the tree an update makes, so the
+# head is updated as before (once main has settled), with that run still going.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n' "printf '%s' '$LATER_TIP' > \"\$ST/main-tip\"; printf 5 > \"\$ST/behind\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 main moving during the wait updates the head, then merges" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 having waited first" "so it is waited on rather than canceled by an update" "$out"
+check "#5589 and saying main moved past the run's base" "and main has moved to ${LATER_TIP:0:7} since" "$out"
+
+# The wait has a limit: past it the head is updated as before, and it says so.
+run_world "$RUN_GOING" "$TIP"
+out="$(MWR_RUN_WAIT_SECONDS=90 run 7 --squash)"; rc=$?
+check_eq "#5589 a run still going at the wait's limit is updated past, then merged" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying the limit was reached and the update cancels the run" "the limit of 1m 30s (MWR_RUN_WAIT_SECONDS), so the branch is updated now as before, which cancels that run" "$out"
+check_eq "#5589 the update comes at the limit, not before" "1" "$(awk '$1 >= 1000090' "$ST/update-times" | wc -l | tr -d ' ')"
+
+# No job of the run has finished yet, so its base cannot be read: waited on until one has, then as above.
+run_world "$RUN_QUEUED" "$TIP"
+printf '%s\n%s\n' "printf '%s' '$RUN_GOING' > \"\$ST/rollup\"" "$(updates_then updates-at-pass); printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a run with no job finished is waited on, then merged" "0" "$rc"
+check_eq "#5589 with no update before the run passed" "0" "$(cat "$ST/updates-at-pass" 2>/dev/null)"
+check "#5589 saying why it waits" "has not finished a job yet, so which tree it tests cannot be read yet" "$out"
+check_eq "#5589 and one update after" "1" "$(count gh-calls 'pr update-branch 7')"
+
+# Controls: each is updated at once, as before, and says why.
+run_world "$RUN_GOING" "$EARLIER_TIP"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a run testing an earlier main is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying main moved past the run's base" "and main has moved to ${TIP:0:7} since" "$out"
+check_not "#5589 and never that it waited" "waited on rather than canceled" "$out"
+
+run_world "$RUN_GOING" "$TIP" no
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a run recording no tree to stand on is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying its log names no tree" "does not say it records its tree" "$out"
+
+run_world "$RUN_GOING" "$TIP"
+printf 'gh: Not Found (HTTP 404)\n' > "$ST/joblog-fails"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a run whose log cannot be read is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying the log could not be read" "could not be read (gh: Not Found (HTTP 404)" "$out"
+
+# A log naming another head (an earlier run GitHub still lists) is never read as this head's.
+run_world "$RUN_GOING" "$TIP"
+deal_log "$NEWER" "$TIP" > "$ST/joblog-90"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a log naming another head is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+
 
 # =================================================================================================
 # 5. Every way it stops without merging, each in its own words.

@@ -6210,7 +6210,24 @@ update: an update makes GitHub cancel that run, which then reads as cancelled, a
 once spent a whole new run before the same red showed (claude-config#4604). Each check is judged
 by its newest run, by the same function `block-red-merge.sh` judges a merge by (`mt_check_verdicts`
 in `lib/merge-read.sh`, #382), so a failure a later run passed, or one whose rerun is still running,
-does not stop it. Jobs still running or queued do not stop it either. An answer with no list of
+does not stop it. Jobs still running or queued do not stop it either, but a run still going whose
+base has not moved is waited on rather than canceled (claude-config#5589, `lib/merge-run-wait.sh`).
+A pull request's run tests GitHub's merge commit of the head into main as main was when the run
+started, which is the tree the update makes while main has not moved, so updating then cancels a
+run of that same tree, and the new run, with no green run of its tree to stand on, runs every suite
+again (25 of the 89 extra runs main moving caused from 2026-12-16 to 12-21, #5014). So before an
+update the helper reads the log of the first finished job of each run still going on the head: the
+checkout's `HEAD is now at <short> Merge <head> into <base>` line names the base that run tests,
+and the `This run tests commit <sha>, tree <tree>.` line says its run records its tree for a later
+run to stand on. When both are there, the head is this one and the base is main's tip now, it waits
+for that run: a failure then stops it as above, and a pass is followed by the update, still needed
+for the up to date rule, whose run stands on the one waited for. Main moving past the run's base, a
+log that cannot be read or lacks either line (a repository whose runs record no tree, where waiting
+would only add a second full run), and the wait's limit (`MWR_RUN_WAIT_SECONDS`, else the longest
+of the repository's recent check runs and 5 minutes more, or 30 minutes when those were not
+measured, never past an hour) each update as before, saying why. A run none of whose jobs has
+finished has no log yet, and is waited on for `MWR_RUN_LEARN_SECONDS` (5 minutes) at most until one
+has. An answer with no list of
 checks at all (no `statusCheckRollup` array) stops it as unread, never as no failure, while an
 empty list, as for a head just pushed, holds no failed job, so the helper updates and waits. A red the pull request did not cause is not stopped on (claude-config#4777): when every failed
 job is a part whose runner named its failed suites (the `Suites failed` annotation, which
