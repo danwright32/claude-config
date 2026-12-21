@@ -2441,6 +2441,7 @@ wait_for_base(){
       if [ "$base_pr_author" != "$opener" ]; then
         stop 1 "Stopped: #$pr is based on $base, not $repo_default, and #$base_pr, the pull request for $base (\"$base_pr_title\"), was opened by $base_pr_author, not by $opener, so nothing here merges it and this would wait on them. Nothing was merged; once #$base_pr has merged, run the same command again, or $how"
       fi
+      [ "$base_pr_held" != "is a draft" ] || base_draft_held || return 0
       if [ -n "$base_pr_held" ]; then
         fix="mark #$base_pr ready for review once it is ready and run the same command again"
         case "$base_pr_held" in
@@ -3433,6 +3434,8 @@ EOF_VIEW
   # Not behind: a settle wait still open ended without this run's update (the branch was brought up
   # to date some other way), so it ends at this look rather than at the run's end.
   tm_settle_end current
+  # A draft where drafts wait for their turn is marked ready now (#5018, merge-when-ready-line.sh).
+  [ "$(printf '%s' "$view" | jq -r '.isDraft // false' 2>/dev/null)" != true ] || draft_ready || continue
   # Holding the turn and up to date: the run next behind can test on top of this head now
   # (claude-config#4772, see ahead_hint_moved).
   [ -z "$ahead_on" ] || [ "$turn_state" != held ] || turn_hint_write "$head"

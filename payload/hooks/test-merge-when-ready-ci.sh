@@ -342,6 +342,99 @@ check_eq "#5018 a draft whose workflow skipped every job stops and merges nothin
 check "#5018 saying it is a draft and which workflow ran nothing" "Stopped: #7 is a draft, and $SK_SAID on its head ${OLD:0:7}" "$out"
 check "#5018 and how to get it tested" "gh pr ready 7 --repo acme/widget" "$out"
 check_not "#5018 without waiting for a run that cannot come" "waiting, a workflow that ran nothing" "$out"
+check_eq "#5018 a repository with no drafts switch: the draft is never marked ready here" "0" "$(count gh-calls 'pr ready')"
+check_eq "#5018 and the switch was asked once" "1" "$(count gh-calls 'contents/.claude/drafts-until-turn.json')"
+
+# =================================================================================================
+# 9f. Phase 3 (claude-config#5018): where the repository opens its pull requests as drafts
+#     (.claude/drafts-until-turn.json says enabled), the helper marks a draft ready at its turn, once
+#     it is up to date with its base, and then waits for the run that starts and merges on it.
+# =================================================================================================
+DUT_ON='{"enabled": true}'
+SK_GREEN="[$(sk_check deal SUCCESS 2026-12-13T02:40:00Z 62),$(sk_check 'suites part 1' SUCCESS 2026-12-13T02:40:30Z 62),$(sk_check suite SUCCESS 2026-12-13T02:55:00Z 62)]"
+RUNS_DONE='{"total_count":1,"workflow_runs":[{"id":62,"name":"tests","path":".github/workflows/tests.yml","status":"completed","conclusion":"success"}]}'
+draft_world(){ # draft_world <behind>: a draft whose tests workflow skipped every job, switch on
+  fresh "$OLD" "$1" "$SKIPPED_ALL"
+  ex_wf tests.yml "$WF_TESTS"; printf '%s' "$RUNS_SKIPPED" > "$ST/runs"; : > "$ST/draft"
+  printf '%s' "$DUT_ON" > "$ST/dut"
+  printf '%s' "$SK_GREEN" > "$ST/rollup-after-ready"; printf '%s' "$RUNS_DONE" > "$ST/runs-after-ready"
+}
+
+# Up to date: marked ready at once, then merged on the run that marking it ready started.
+draft_world 0
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: an up to date draft where drafts wait for their turn is marked ready once and merged" "0 1 1" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p3: the ready names the pull request and the repository" "pr ready 7 --repo acme/widget" "$(cat "$ST/gh-calls")"
+check_eq "#5018 p3: marked ready before the merge" "yes" "$([ "$(line_of 'pr ready')" -lt "$(line_of 'pr merge')" ] && echo yes || echo no)"
+check "#5018 p3: it says it marked the draft ready at its turn, and why" "#7 is a draft in acme/widget, which opens its pull requests as drafts that wait for their turn, so it was marked ready for review now" "$out"
+check_not "#5018 p3: never the stop a held draft meets" "Stopped: #7 is a draft" "$out"
+
+# Behind: brought up to date first, while still a draft, so the run marking it ready starts is never
+# cancelled by an update after it, and the run tests the tree that merges.
+draft_world 2
+printf '%s\n' "$NEW" > "$ST/next-heads"; printf '%s' "$SKIPPED_ALL" > "$ST/rollup-after-update"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: a draft behind its base is updated once, marked ready once and merged" "0 1 1 1" "$rc $(count gh-calls 'pr update-branch') $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check_eq "#5018 p3: the update comes before the ready" "yes" "$([ "$(line_of 'pr update-branch')" -lt "$(line_of 'pr ready')" ] && echo yes || echo no)"
+check "#5018 p3: the run that starts is said to test the updated head" "the run that tests head ${NEW:0:7} starts now" "$out"
+
+# Not its turn yet: another helper on this Mac holds the turn, so the draft is not marked ready.
+draft_world 0
+"$BIN/take-turn" acme/widget 9
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5018 p3: a draft waiting in line is not marked ready, and is still waiting when its looks run out" "3 0" "$rc $(count gh-calls 'pr ready')"
+
+# A switch that says off leaves a draft held, as in a repository with none.
+draft_world 0; printf '{"enabled": false}' > "$ST/dut"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: switched off, the draft stops as a held one and is not marked ready" "1 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p3: with the stop it always met" "Stopped: #7 is a draft, and $SK_SAID" "$out"
+
+# A switch that could not be read is not read as off: the draft is not marked ready and the stop says why.
+draft_world 0; printf 'gh: Bad credentials (HTTP 401)\n' > "$ST/dut-down"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: an unread switch marks nothing ready and merges nothing" "1 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p3: the stop names the switch it could not read and gh's words" "whether acme/widget opens its pull requests as drafts that are marked ready at their turn (.claude/drafts-until-turn.json on its default branch) could not be read: gh exited 1: gh: Bad credentials (HTTP 401)" "$out"
+
+# GitHub refuses the ready: stopped, saying so, nothing merged.
+draft_world 0; printf 'GraphQL: Resource not accessible by integration (markPullRequestReadyForReview)\n' > "$ST/ready-down"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: a refused ready stops and merges nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5018 p3: naming GitHub's refusal" "Stopped: GitHub refused to mark #7 ready for review at its turn: GraphQL: Resource not accessible by integration" "$out"
+
+# GitHub accepts the ready but goes on showing a draft: one ready only, a bounded wait, then a stop.
+draft_world 0; : > "$ST/ready-unseen"
+out="$(MWR_HEAD_LAG_SECONDS=300 MWR_POLL_SECONDS=60 run 7 --squash)"; rc=$?
+check_eq "#5018 p3: a ready GitHub does not show is sent once, and nothing merges" "1 1 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p3: the stop says GitHub still shows a draft after it was marked ready" "Stopped: #7 was marked ready for review at its turn 5m ago, and GitHub still shows it as a draft" "$out"
+
+# Stacked on a draft (claude-config#3118, #5106): where drafts wait for their turn, a draft base is
+# one that merges at its own turn, so the pull request stacked on it waits for it rather than stop.
+# The base's answer is in the shape test-merge-when-ready-untested.sh gives it.
+DRAFT_BASE='[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":true,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'
+fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"; printf '%s\n' "$DRAFT_BASE" > "$ST/base-prs"
+printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s\n' 'printf main > "$ST/base-ref"' > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: a draft base where drafts wait for their turn is waited for, and it merges once moved onto main" "0 1" "$rc $(count gh-calls 'pr merge')"
+check "#5018 p3: the wait names the base it waits for" "Waiting for #6 (feat/base) to merge" "$out"
+check_not "#5018 p3: never the stop for a held base" ", is a draft, so it will not merge" "$out"
+# The switch could not be read: the stacked pull request stops rather than read a draft base either way.
+fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"; printf '%s\n' "$DRAFT_BASE" > "$ST/base-prs"
+printf 'gh: Bad credentials (HTTP 401)\n' > "$ST/dut-down"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: an unread switch with a draft base stops and merges nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5018 p3: naming the base draft and the switch it could not read" "#6, the pull request for feat/base, is a draft, and whether acme/widget opens its pull requests as drafts that are marked ready at their turn" "$out"
+# With no switch, a draft base is held, as it always was.
+fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"; printf '%s\n' "$DRAFT_BASE" > "$ST/base-prs"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3 control: with no switch a draft base stops it, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5018 p3 control: saying the base is a draft" '#6, the pull request for feat/base ("Base change"), is a draft' "$out"
+
+# A pull request that is not a draft never has the switch asked for.
+fresh "$OLD" 0 "$GREEN"; printf '%s' "$DUT_ON" > "$ST/dut"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3 control: a pull request that is not a draft merges with no switch read and no ready" "0 0 0" "$rc $(count gh-calls 'drafts-until-turn') $(count gh-calls 'pr ready')"
 
 # Control: a workflow with a job that ran beside one that was skipped is ready as it was.
 fresh "$OLD" 0 "$SOME_SKIPPED"

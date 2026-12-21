@@ -439,3 +439,57 @@ ahead_missed(){
   say "The merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have ($MAH_TALLY)."
   [ -z "$MAH_MISS_NOTE" ] || ahead_spool "merge-when-ready.sh: the merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have (every merge by what the line did: $MAH_TALLY). Each was next behind a run holding the turn with the line switched on and had no answer from it, or left no timing record. The merges are unaffected; the line's tick (lib/merge-ahead.sh) is where to look."
 }
+
+# A DRAFT IS MARKED READY AT ITS TURN (claude-config#5018, phase 3), here for the size reason above.
+# In a repository that opens its pull requests as drafts (.claude/drafts-until-turn.json on its
+# default branch, judged by lib/drafts_until_turn.py, the one reading the opening step and the old
+# pull request sorter ask too), a draft's suites skip, so nothing has tested it on GitHub before its
+# turn. merge-when-ready.sh calls this holding the turn and up to date with its base, so the run that
+# marking it ready starts tests the tree that merges, and no update after it cancels that run.
+# Anywhere else a draft still means held, and it goes on to the stop it always met. The switch is
+# read once a run, and only for a draft. Returns 0 to go on as before, 1 to look again.
+DUT_LIB="$MWR_LIB/drafts_until_turn.py"
+DUT_FILE=".claude/drafts-until-turn.json"
+dut_verdict=""; ready_for=""; ready_at=0
+# dut_read <which draft, as the stop names it>: sets dut_verdict to on or off, once a run. Returns 1
+# when paused for the rate limit, to look again; a switch that could not be read stops the run.
+dut_read(){
+  local out rc ans
+  [ -z "$dut_verdict" ] || return 0
+  out="$(gh_as api "repos/$slug/contents/$DUT_FILE" -H "Accept: application/vnd.github.raw" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ] && ghp_rate_limited "$out"; then rate_pause "whether $slug opens its pull requests as drafts" "$out"; return 1; fi
+  ans="$(printf '%s' "$out" | python3 "$DUT_LIB" judge --rc "$rc" 2>&1)"
+  case "$ans" in
+    on) dut_verdict=on ;;
+    off|"off "*) dut_verdict=off ;;
+    *) stop 1 "Stopped: $1 is a draft, and whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read: ${ans#unread }. Nothing was merged; run the same command again." ;;
+  esac
+}
+# A base pull request that is a draft (wait_for_base) is held only where a draft means held: where
+# drafts wait for their turn it merges at its own, so the pull request stacked on it waits for it.
+# Returns 1 to look again.
+base_draft_held(){
+  dut_read "#$base_pr, the pull request for $base," || return 1
+  [ "$dut_verdict" != on ] || base_pr_held=""
+}
+draft_ready(){
+  local out h="${head:0:7}"
+  dut_read "#$pr" || return 1
+  [ "$dut_verdict" = on ] || return 0
+  if [ "$ready_for" = "$head" ]; then
+    now_get
+    [ $(( now_r - ready_at )) -lt "$LAG_WAIT" ] \
+      || stop 1 "Stopped: #$pr was marked ready for review at its turn $(mins "$LAG_WAIT") ago, and GitHub still shows it as a draft on head $h, so the run that tests it may never start. Nothing was merged; look at it on GitHub, then run the same command again."
+    out_of_time "was marked ready for review, waiting for GitHub to show it"
+    wait_a_look "ready:$head" "Head $h: marked ready for review at its turn; waiting up to $(mins "$LAG_WAIT") for GitHub to show it as ready."
+    return 1
+  fi
+  if ! out="$(gh_as pr ready "$pr" --repo "$slug" 2>&1)"; then
+    if ghp_rate_limited "$out"; then rate_pause "marking #$pr ready for review" "$out"; return 1; fi
+    stop 1 "Stopped: GitHub refused to mark #$pr ready for review at its turn: ${out:0:300}. It is still a draft, so no run has tested head $h on GitHub. Nothing was merged."
+  fi
+  ready_for="$head"; now_get; ready_at="$now_r"
+  say "#$pr is a draft in $slug, which opens its pull requests as drafts that wait for their turn, so it was marked ready for review now, at its turn and up to date with $base: the run that tests head $h starts now. Waiting for its checks and lessons review."
+  rest "$POLL"
+  return 1
+}

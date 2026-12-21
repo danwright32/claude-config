@@ -422,6 +422,27 @@ case "$*" in
     [ -e "$ST/switch" ] && { cat "$ST/switch"; exit 0; }
     printf '%s\n' '{"message":"Not Found","status":"404"}'
     echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  # Whether the repository opens its pull requests as drafts that wait for their turn
+  # (claude-config#5018, lib/drafts_until_turn.py): dut holds the file as the raw media type gives
+  # it, and with none GitHub answers 404. dut-fails and dut-down make the read fail.
+  "api repos/acme/widget/contents/.claude/drafts-until-turn.json"*)
+    fail_read dut
+    [ -e "$ST/dut" ] && { cat "$ST/dut"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'
+    echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  # Marking the pull request ready for review (claude-config#5018): it is no longer a draft, and the
+  # run that a draft skipped starts, as GitHub starts one on ready_for_review: rollup-after-ready and
+  # runs-after-ready, when set, are what the checks and the runs then show. ready-fails and
+  # ready-down make it fail, and ready-unseen accepts it while GitHub goes on showing a draft.
+  "pr ready"*)
+    fail_read ready
+    printf '%s\n' "$(rd clock)" >> "$ST/ready-times"
+    [ -e "$ST/ready-unseen" ] && exit 0
+    rm -f "$ST/draft"
+    [ -e "$ST/rollup-after-ready" ] && cp "$ST/rollup-after-ready" "$ST/rollup"
+    [ -e "$ST/runs-after-ready" ] && cp "$ST/runs-after-ready" "$ST/runs"
+    printf '%s\n' 'Pull request acme/widget#7 is marked as "ready for review"'
+    ;;
   # The branches under merge-line/ (claude-config#4770): line-refs holds GitHub's answer, none when
   # unset, and line-refs-fails and line-refs-down make the read fail.
   "api repos/acme/widget/git/matching-refs/heads/merge-line/"*)

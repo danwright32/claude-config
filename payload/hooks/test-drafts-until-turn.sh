@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Tests for lib/drafts_until_turn.py, the one reading of whether a repository opens its pull
+# requests as drafts that the merge helper marks ready at their turn (claude-config#5018, phase 3).
+# The session's opening step, the merge helper and the old pull request sorter all ask it, so a
+# repository where a draft means "held" is never read as one where it means "waiting for its turn".
+#
+# gh is a stand in (DRAFTS_UNTIL_TURN_GH) that answers the one contents read from files in a folder
+# this suite owns, so nothing here asks GitHub.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB="$DIR/lib/drafts_until_turn.py"
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+pass=0; fail=0
+ok(){ pass=$((pass + 1)); }
+bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
+check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
+check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
+
+# The stand in gh: records each call, answers the switch from $WORKDIR/switch (404 when absent),
+# and fails as GitHub does when $WORKDIR/down holds the words it prints.
+cat > "$WORKDIR/gh" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$W/calls"
+case "$*" in
+  "api repos/o/r/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw")
+    [ -s "$W/down" ] && { cat "$W/down" >&2; exit 1; }
+    [ -e "$W/switch" ] && { cat "$W/switch"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
+esac
+EOS
+chmod +x "$WORKDIR/gh"
+export W="$WORKDIR"
+read_it(){ DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r 2>&1; }
+reset(){ rm -f "$WORKDIR/switch" "$WORKDIR/down" "$WORKDIR/calls"; }
+
+if [ ! -f "$LIB" ]; then
+  bad "#5018 lib/drafts_until_turn.py is there"
+  echo; printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"; exit 1
+fi
+
+# ---- read: one call to the default branch's copy of the switch, nothing else ----
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"
+out="$(read_it)"; rc=$?
+check_eq "#5018 a switch saying enabled true is on" "0 on" "$rc $out"
+check_eq "#5018 it is one read of the file, naming no ref, so the default branch answers" \
+  "api repos/o/r/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw" "$(cat "$WORKDIR/calls")"
+
+reset
+out="$(read_it)"; rc=$?
+check_eq "#5018 a repository with no switch (GitHub's 404) is off, said as no switch" "0 off no-switch" "$rc $out"
+
+reset; printf '{"enabled": false}\n' > "$WORKDIR/switch"
+out="$(read_it)"; rc=$?
+check_eq "#5018 a switch saying enabled false is off, said as switched off" "0 off switched-off" "$rc $out"
+
+reset; printf '{"enabled": "true"}\n' > "$WORKDIR/switch"
+out="$(read_it)"; rc=$?
+check_eq "#5018 only the JSON true turns it on, never the word in a string" "0 off switched-off" "$rc $out"
+
+reset; printf '{}\n' > "$WORKDIR/switch"
+out="$(read_it)"; rc=$?
+check_eq "#5018 a switch with no enabled is off" "0 off switched-off" "$rc $out"
+
+reset; printf 'enabled: true\n' > "$WORKDIR/switch"
+out="$(read_it)"; rc=$?
+check_eq "#5018 a file that is not JSON is off, said as malformed" "0 off malformed" "$rc $out"
+
+reset; printf '[{"enabled": true}]\n' > "$WORKDIR/switch"
+out="$(read_it)"; rc=$?
+check_eq "#5018 JSON that is not an object is off, said as malformed" "0 off malformed" "$rc $out"
+
+# ---- a read that failed is unread, never off: off would read every draft there as held ----
+reset; printf 'gh: Bad credentials (HTTP 401)\n' > "$WORKDIR/down"
+out="$(read_it)"; rc=$?
+check_eq "#5018 a read that failed for another reason exits 2" "2" "$rc"
+check_eq "#5018 and says unread with gh's own words" "unread gh exited 1: gh: Bad credentials (HTTP 401)" "$out"
+
+reset
+out="$(DRAFTS_UNTIL_TURN_GH="$WORKDIR/no-such-gh" python3 "$LIB" read --repo o/r 2>&1)"; rc=$?
+check_eq "#5018 a gh that cannot be run is unread too" "2" "$rc"
+check "#5018 saying it could not run gh" "unread could not run gh" "$out"
+
+# ---- judge: the same verdict from output another caller already read (the merge helper's own gh) ----
+out="$(printf '{"enabled": true}' | python3 "$LIB" judge --rc 0)"; rc=$?
+check_eq "#5018 judge: on from a clean read" "0 on" "$rc $out"
+out="$(printf '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)\n' | python3 "$LIB" judge --rc 1)"; rc=$?
+check_eq "#5018 judge: a 404 is off, no switch" "0 off no-switch" "$rc $out"
+out="$(printf 'error connecting to api.github.com\n' | python3 "$LIB" judge --rc 1)"; rc=$?
+check_eq "#5018 judge: any other failure is unread, exit 2" "2 unread gh exited 1: error connecting to api.github.com" "$rc $out"
+
+# ---- usage ----
+python3 "$LIB" read >/dev/null 2>&1; rc=$?
+check_eq "#5018 read with no repository is a usage error" "64" "$rc"
+reset
+DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo 'not a repo' >/dev/null 2>&1; rc=$?
+check_eq "#5018 a repository that is not owner/name is a usage error" "64" "$rc"
+check_eq "#5018 and nothing is asked" "no" "$([ -e "$WORKDIR/calls" ] && echo yes || echo no)"
+python3 "$LIB" judge < /dev/null >/dev/null 2>&1; rc=$?
+check_eq "#5018 judge with no exit code is a usage error" "64" "$rc"
+
+# ---- this repository's own switch, where the suite runs from the repository ----
+ROOT="$(cd "$DIR/../.." && pwd)"
+if [ -f "$ROOT/claude-sync" ]; then
+  out="$(python3 "$LIB" judge --rc 0 < "$ROOT/.claude/drafts-until-turn.json" 2>&1)"
+  check_eq "#5018 claude-config's own switch is on" "on" "$out"
+fi
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[[ "$fail" -eq 0 ]]
