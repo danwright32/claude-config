@@ -47,6 +47,27 @@ suite_isolation_no_bytecode(){
   export PYTHONDONTWRITEBYTECODE
 }
 
+# Takes git's own repository settings out of the environment, whatever was inherited
+# (claude-config#5058). Git hands these to every hook it runs, and a GIT_DIR outranks every git -C, so
+# a suite started from a hook, or from anything a hook started, makes its fixture checkouts' commits,
+# branches and worktrees in the hook's repository. Called by the runner at its top, before its own
+# git calls, and by every suite arming its deadline, so a suite that makes a fixture checkout is
+# covered however it is started; test-suite-deadline.sh refuses a suite that runs git before it arms.
+# GIT_CONFIG_COUNT goes, which leaves any GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n unread.
+# GIT_ALLOW_PROTOCOL stays: it only narrows what git may fetch. The names are written out, never read
+# from a list, so a reader of the scripts that call it can still follow their variables;
+# suite_isolation_git_repo_vars prints the same names for a check that plants each one.
+suite_isolation_no_git_repo(){
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+    GIT_CONFIG_COUNT
+}
+suite_isolation_git_repo_vars(){
+  printf '%s\n' GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+    GIT_CONFIG_COUNT
+}
+
 # One seam per line: the variable, then where it points inside the throwaway folder.
 suite_isolation_seams(){
   printf '%s\n' \

@@ -14444,6 +14444,17 @@ drop the variable, so `test-lib-bytecode-importers.sh` still asks for `-B` on an
 from lib, following a shell variable to the path it was assigned. A suite whose check is about
 bytecode unsets it after arming, so the check can still see a writer.
 
+It also takes git's own repository settings out of every suite, from the runner (before the run's
+first git call) and from arming alike: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_PREFIX`,
+`GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_QUARANTINE_PATH`,
+`GIT_NAMESPACE`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` (claude-config#5058). Git hands these
+to every hook it runs, and a `GIT_DIR` outranks every `git -C`, so a suite started from a hook made
+its fixture checkouts' commits, branches and worktrees in the hook's repository, and the runner
+listed that repository's folders as the ones holding suites. `GIT_ALLOW_PROTOCOL` is kept: it only
+narrows what git may fetch. A suite about these settings sets its own after arming, and
+`test-suite-deadline.sh` refuses a suite that runs git before it arms (`suite_git_before_arm` in
+`hooks/lib/suite-arms-check.sh`).
+
 A record with no variable is not covered by the list, and this finds one:
 
 ```bash
