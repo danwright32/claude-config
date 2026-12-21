@@ -1559,7 +1559,8 @@ def linux_process_started(pid, proc="/proc"):
 def process_started(pid):
     """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
     process has that pid. A pid with its start time names one process for good: the system hands
-    a freed number to a new process with a later start time. Raises OSError when it cannot be read.
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read,
+    and on Linux ValueError for a /proc line it cannot parse.
 
     On Linux it is read from /proc, to the clock tick, so that a run there pins its numbers too:
     every signal to a number the run recorded waits on this reading (run_session.why_unpinned)."""

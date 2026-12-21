@@ -879,8 +879,8 @@ def signal_group(pgid, sig):
 def process_started(pid):
     """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
     process has that pid. A pid with its start time names one process for good: the system hands
-    a freed number to a new process with a later start time. Raises OSError when it cannot be read.
-    The monitor's reader of the process table knows serve by the same reading (egress.py)."""
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read,
+    and on Linux ValueError for a /proc line it cannot parse. The monitor's reader of the process table knows serve by the same reading (egress.py)."""
     return egress.process_started(pid)
 
 
@@ -2274,6 +2274,22 @@ def caller_lifeline():
     return fd
 
 
+def end_unready(rdir, t, attempts, last):
+    """End a run whose ready command never succeeded, and refuse as ready-timeout. A stop that could
+    not signal the supervisor keeps its own refusal first, for its exit code (the app may still be
+    running), with the ready-timeout and serve.log after it."""
+    def ready_timeout():
+        return ("ready-timeout", "the ready command never succeeded in %d attempts over %ss; last output: %s;"
+                " serve.log: %s" % (attempts, t["ready_s"], last[-200:] or "(none)", tail(rdir, "serve.log")))
+
+    try:
+        request_stop(rdir, "ready_failed")
+    except v.VerificationError as e:
+        raise v.VerificationError(e.problems + [ready_timeout()])
+    wait_for_supervisor(rdir, timeout_s=stop_wait_s(t))
+    raise v.VerificationError(ready_timeout())
+
+
 def start(repo, sha, areas_csv):
     if not v.SHA_RE.match(sha or ""):
         v.fail("bad-sha", "%r is not a full 40 character commit SHA (use the PR's headRefOid)" % sha)
@@ -2414,10 +2430,7 @@ def start(repo, sha, areas_csv):
         if i < attempts - 1:
             nap(t["ready_interval_s"])
     if not ready:
-        request_stop(rdir, "ready_failed")
-        wait_for_supervisor(rdir, timeout_s=stop_wait_s(t))
-        v.fail("ready-timeout", "the ready command never succeeded in %d attempts over %ss; last output: %s;"
-               " serve.log: %s" % (attempts, t["ready_s"], last[-200:] or "(none)", tail(rdir, "serve.log")))
+        end_unready(rdir, t, attempts, last)
 
     stamp, source = None, "none"
     if doc["commands"].get("stamp"):

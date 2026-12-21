@@ -2493,6 +2493,38 @@ class PinnedSignalTests(unittest.TestCase):
         self.assertIsNone(pinned)
 
 
+class UnreadyRunTests(unittest.TestCase):
+    """How `start` ends a run whose ready command never succeeded (run_session.end_unready)."""
+
+    T = {"ready_s": 5, "stop_s": 1}
+
+    def test_a_stop_that_cannot_signal_the_supervisor_still_reports_the_ready_timeout(self):
+        def refused(rdir, reason):
+            v.fail("supervisor-unconfirmed", "the supervisor was not signalled")
+
+        with mock.patch.object(run_session, "request_stop", refused), \
+                mock.patch.object(run_session, "wait_for_supervisor", lambda rdir, timeout_s: None), \
+                mock.patch.object(run_session, "tail", lambda rdir, name: "listening on 3000"), \
+                self.assertRaises(v.VerificationError) as raised:
+            run_session.end_unready("/nowhere", self.T, 3, "connection refused")
+        kinds = [k for k, _ in raised.exception.problems]
+        self.assertEqual(kinds, ["supervisor-unconfirmed", "ready-timeout"])
+        self.assertEqual(raised.exception.code, 8)
+        self.assertIn("listening on 3000", str(raised.exception))
+
+    def test_a_stop_that_ends_the_run_reports_the_ready_timeout_alone(self):
+        # The control.
+        asked = []
+        with mock.patch.object(run_session, "request_stop", lambda rdir, reason: asked.append(reason)), \
+                mock.patch.object(run_session, "wait_for_supervisor", lambda rdir, timeout_s: None), \
+                mock.patch.object(run_session, "tail", lambda rdir, name: "listening on 3000"), \
+                self.assertRaises(v.VerificationError) as raised:
+            run_session.end_unready("/nowhere", self.T, 3, "connection refused")
+        self.assertEqual(asked, ["ready_failed"])
+        self.assertEqual([k for k, _ in raised.exception.problems], ["ready-timeout"])
+        self.assertIn("connection refused", str(raised.exception))
+
+
 class DriveCallTests(unittest.TestCase):
     """A drive call has a test connection made right before the helper starts and right after it ends
     (claude-config#3576): the helper runs in a process the supervisor's heartbeat knows nothing of,
