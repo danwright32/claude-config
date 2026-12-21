@@ -6719,10 +6719,11 @@ def spread(a, line, written):
 def folded(p):
     return unicodedata.normalize("NFD", unicodedata.normalize("NFD", p).casefold())
 
-# The system gives up on a path once it has followed a set count of links in all (32 on a Mac,
-# 40 on Linux), wherever on the path they stand. The walk below counts the same way. Counting
-# only links inside links, it walked standing links that each hold the one before twice (a1 a
-# link to a0/../a0, a2 to a1/../a1) two to the power of their count times.
+# The most links one walk follows, counted over the whole path and every link inside a link.
+# Links can each hold the one before twice (a1 a link to a0/../a0, a2 to a1/../a1), and the
+# links to follow then double with each one, so a bound on how deep links nest does not end
+# the walk. The count is a limit set here, not measured: past it the path is one the walk
+# does not place.
 LINKS_MAX = 40
 
 def trail(p, looked, left=None):

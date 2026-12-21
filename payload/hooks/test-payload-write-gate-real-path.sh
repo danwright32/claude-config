@@ -468,7 +468,7 @@ soft_refused "the same with the write made by a script file" "ln -s $T $N/k1 && 
 soft_refused "a link to the file with two names, then work that names no such file" "ln -s $T $N/k5 && cat $T && sort -o $FIX/elsewhere/a.txt $FIX/elsewhere/once.txt && ls $N | wc -l"
 if [ "$(stat -c %h /usr/bin/grep 2>/dev/null || stat -f %l /usr/bin/grep 2>/dev/null || echo 1)" -gt 1 ]; then
   soft_refused "a link to a system tool, then sort writing a second name of a payload file" "ln -s /usr/bin/grep $N/k6 && sort -o $H $FIX/elsewhere/a.txt"
-  soft_refused "a link to a system tool, then the tool folder put first on the path and used" "cd$FIX/scratch && ln -sf /usr/bin/grep nopy/grep && PATH=nopy:/usr/bin:/bin ls nopy && echo done"
+  soft_refused "a link to a system tool, then the tool folder put first on the path and used" "cd $FIX/scratch && ln -sf /usr/bin/grep nopy/grep && PATH=nopy:/usr/bin:/bin ls nopy && echo done"
 fi
 
 # A link an inline script makes is no link command typed alone: a script may write anywhere, by a
@@ -805,10 +805,10 @@ soft_refused "the same reaching a payload file, with nothing else in the call" "
 soft_allowed "control: such a text that reaches a file with one name outside any checkout" "ln -s plain.txt $SC/tosub/../q && ln -sf $T $N/k5"
 soft_allowed "control: such a text that reaches nothing" "ln -s nothing.md $SC/tosub/../q && ln -sf $T $N/k5"
 soft_allowed "control: such a text that reaches the file with two names, both in its own folder" "ln -s tool $SC/totoolsin/../k"
-# The walk that places links and texts follows no more links in all than the system does.
-# Each link of chain holds the one before it twice, so a walk that counted only links inside
-# links took two to the power of forty steps for a40. The gate is given 60 seconds to answer,
-# a limit set here and not measured.
+# The walk that places links and texts is bounded by the links it follows in all. Each link
+# of chain holds the one before it twice, so the links to follow for a40 are two to the power
+# of forty, and a walk with no such bound does not end. The gate is given 60 seconds to
+# answer, a limit set here and not measured.
 mkdir -p "$FIX/chain/a0"
 n=1
 while [ "$n" -le 40 ]; do ln -s "a$((n - 1))/../a$((n - 1))" "$FIX/chain/a$n"; n=$((n + 1)); done
