@@ -80,10 +80,25 @@ export MT_SIGNIN_LEDGER_DIR="$WORK/gh-signin"
   exit 1
 }
 
+echo "require-verification-run: the read budget's clock is held still unless a case names another (#5527)"
+# bash takes SECONDS from its environment, so a gate started with SECONDS=1000 finds its own clock
+# already past the 15 second budget (chosen, not measured) without anything waiting. The held clock must win over it, and
+# the same run with the seam emptied must refuse, or the first half passes because SECONDS was never
+# read at all.
+setup '{}'
+held="$(SECONDS=1000 run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+setup '{}'
+own="$(SECONDS=1000 VR_CLOCK="" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+if [ -n "$held" ]; then fail "#5527 the fixture's default did not hold the gate's clock still: a clock past the budget refused: ${held:0:400}"
+elif ! says "$own" "read budget of 15 seconds was spent"; then fail "#5527 control: the gate's own clock past the budget did not refuse, so SECONDS never reached it: ${own:0:400}"
+else pass; fi
+
 echo "require-verification-run: a repository whose base branch holds no areas.json is untouched"
+# The one gate run left on the real clock, so the path every merge outside these suites takes stays
+# exercised. It is the cheapest run here, two reads, so the least likely to spend the budget.
 setup '{"areas": "absent"}'
-out="$(run_hook "$MERGE 7 --squash")"; rc=$?
-expect_allow "no areas.json at the base commit" "$out"
+out="$(VR_CLOCK="" run_hook "$MERGE 7 --squash")"; rc=$?
+expect_allow "no areas.json at the base commit, on the gate's real clock (kept on it on purpose)" "$out"
 [ "$rc" = 0 ] && pass || fail "the no op exited $rc"
 calls="$(grep -c . "$FAKE/log")"
 # The whole cost of the no op: the pull request read once and the file looked for once at its base.
@@ -247,15 +262,12 @@ expect_allow "a record from an older commit whose later patch leaves the area al
 echo "require-verification-run: a merge of main after the run, where main changed a file the pull request changes (claude-config#3574)"
 MB_THEN="4444444444444444444444444444444444444444"
 MB_NOW="5555555555555555555555555555555555555555"
-# The gate's read budget is timed on its own clock (VR_CLOCK), so a mode read case never waits on
-# real time (#5475): clock-still holds it at 0 however busy the Mac is, and clock-trips reads 16, past
-# the budget the gate sets (15 seconds, chosen, not measured), once the fake GitHub has been asked for
-# CLOCK_TRIPS_AT.
-printf '#!/usr/bin/env bash\necho 0\n' > "$WORK/clock-still"
+# The fixture holds the gate's clock still. clock-trips reads 16, past the budget the gate sets (15
+# seconds, chosen, not measured), once the fake GitHub has been asked for CLOCK_TRIPS_AT.
 printf '#!/usr/bin/env bash\nif grep -qF -- "$CLOCK_TRIPS_AT" "$FAKE/log" 2>/dev/null; then echo 16; else echo 0; fi\n' > "$WORK/clock-trips"
-chmod +x "$WORK/clock-still" "$WORK/clock-trips"
+chmod +x "$WORK/clock-trips"
 setup '{"older": true, "merged": "clean"}'
-out="$(VR_CLOCK="$WORK/clock-still" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_allow "#3574 the pull request's own patch is unchanged, so the record still describes the head" "$out"
 # What it costs: three compares more than the one every older record takes, each asked once.
 compares="$(grep -c "/compare/" "$FAKE/log")"
@@ -320,7 +332,7 @@ done
 # each one within merge_check.py's limit, every pair asked once, and their answers joined (#5317).
 LONG="src/invoices/$(printf 'a%.0s' $(seq 1 101000)).ts"
 setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\"}"
-out="$(VR_CLOCK="$WORK/clock-still" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_allow "#5317 a mode read split in parts, every part answering an ordinary file" "$out"
 modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
 [ "$modes_asked" = 4 ] && pass || fail "#5317 the long path's modes were asked in $modes_asked reads, wanted one for each of the four commits"
