@@ -31,6 +31,12 @@ const again = async ($: T$, w: TW, session: string) => {
   w.tctl.session = session
   await start($, w)
 }
+/** A session start in another repository: it clears the store out, and lists none of the app's questions. */
+const elsewhere = async ($: T$, w: TW, session: string) => {
+  w.tctl.session = session
+  await $.session.start({ cwd: BILLING, surface: 'cli', isInteractive: true } as never)
+  await w.clock.settle()
+}
 /** The record Claude Code keeps of each session open on the Mac. */
 const open = (...ids: string[]) => ids.map((sessionId, i) => ({ pid: 500 + i, sessionId, cwd: APP, procStart: 'Tue Dec  1 09:00:00 2026', version: '2.1.320', kind: 'interactive', entrypoint: 'cli', name: 'Report work' }))
 const keys = (w: TW, prefix: string) => Object.keys(w.store).filter(k => k.startsWith(prefix)).sort()
@@ -112,13 +118,41 @@ test('#5555: an offer whose result still waits on Dan is kept past its days, wit
   await answered($, w, 'o2')
   w.store['result:o1'] = result('o1', { verdict: 'short', question: 'q1', measured: { text: 'it loads in 2.6 seconds', number: 2.6 } })
   w.store['result:o2'] = result('o2')
+  w.trees[BILLING] = onBranch('main', [], { main: BILLING })
+  // Sessions in another repository clear the store out, so no question is made for the short result:
+  // it is the result itself, not yet settled, that keeps its offer.
   await w.clock.advance((KEEP_DAYS + 2) * DAY)
-  await again($, w, 's2')
+  await elsewhere($, w, 's2')
   await w.clock.advance(2 * DAY)
-  await again($, w, 's3')
+  await elsewhere($, w, 's3')
+  expect(keys(w, 'owed:')).toEqual([])
   expect(keys(w, 'offer:')).toEqual(['offer:o1'])
   expect(keys(w, 'result:')).toEqual(['result:o1'])
   expect(archived(w)).toEqual(['result:o2', 'offer:o2'])
+})
+
+test('#5555: a pass that ended under a pick of the bigger version stays past its days, with its offer, until the result of the pick is settled', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const [passKey] = keys(w, 'pass:')
+  // The pull request merged an hour on: the pass and the job it was claimed for both say so.
+  w.store[passKey as string] = { ...(w.store[passKey as string] as object), ended: { at: iso(T0 + HOUR), why: 'merged', pr: 34 } }
+  const claimed = w.store['claimed:o1'] as { jobs: object[] }
+  w.store['claimed:o1'] = { ...claimed, jobs: claimed.jobs.map(j => ({ ...j, ended: { at: iso(T0 + HOUR), pr: 34 } })) }
+  w.trees[BILLING] = onBranch('main', [], { main: BILLING })
+  await w.clock.advance((KEEP_DAYS + 2) * DAY)
+  await elsewhere($, w, 's2')
+  expect(swept(w)).toHaveLength(1)
+  expect(keys(w, 'pass:')).toEqual([passKey])
+  expect(keys(w, 'offer:')).toEqual(['offer:o1'])
+  expect(w.archive()).toEqual([])
+  w.store['result:o1'] = result('o1', { subject: `${APP}@12-faster-report`, shown: '12-faster-report in app' })
+  await w.clock.advance(DAY + HOUR)
+  await elsewhere($, w, 's3')
+  expect(keys(w, 'pass:')).toEqual([])
+  expect(keys(w, 'offer:')).toEqual([])
+  expect(archived(w).map(k => k.split(':')[0])).toEqual(['pass', 'claimed', 'result', 'offer'])
 })
 
 test('#5555: an offer a dispatch names is kept while the dispatch is, though the offer itself is past its days and its result is settled', KIT, async ($, on) => {
@@ -146,8 +180,7 @@ test('#5555: an offer a dispatch names is kept while the dispatch is, though the
 
 test('#5555: an ended pass an urgent patch still waits on is kept past its days, so a start in its repository can still make the deeper fix due', KIT, async ($, on) => {
   const w = await app($, on, 'hotfix-signin', [])
-  const OTHER = BILLING
-  w.trees[OTHER] = onBranch('main', [], { main: OTHER })
+  w.trees[BILLING] = onBranch('main', [], { main: BILLING })
   expect((await tool($, URGENT, { broken: BROKEN, path: FILE })).deny).toBeUndefined()
   const [passKey] = keys(w, 'pass:')
   const [owedKey] = keys(w, 'owed:')
@@ -155,9 +188,7 @@ test('#5555: an ended pass an urgent patch still waits on is kept past its days,
   w.store[passKey as string] = { ...(w.store[passKey as string] as object), ended: { at: iso(T0 + HOUR), why: 'merged', pr: 31 } }
   await w.clock.advance((KEEP_DAYS + 2) * DAY)
   // A session in another repository clears the store out, and lists none of this repository's questions.
-  w.tctl.session = 's2'
-  await $.session.start({ cwd: OTHER, surface: 'cli', isInteractive: true } as never)
-  await w.clock.settle()
+  await elsewhere($, w, 's2')
   expect(swept(w)).toHaveLength(1)
   expect(keys(w, 'pass:')).toEqual([passKey])
   expect((w.store[owedKey as string] as { due?: unknown }).due).toBeUndefined()

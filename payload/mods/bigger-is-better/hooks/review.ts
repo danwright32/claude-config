@@ -36,7 +36,7 @@ export const NOT_WRITTEN_YET: readonly string[] = []
 /** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
   decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
-  events: ['loaded', OFF_KIND, 'refused', WOULD_HOLD_KIND, HOLD_KIND, LET_THROUGH_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read'],
+  events: ['loaded', OFF_KIND, 'refused', WOULD_HOLD_KIND, HOLD_KIND, LET_THROUGH_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read', 'swept'],
   errors: ['error'],
 } as const
 /** How long Claude Code waits for a guard to answer before it refuses the call. */
@@ -113,6 +113,8 @@ export type Tallies = {
   judged: { count: number; median: number; p90: number; max: number }
   /** The reads of the stored offers a merge judgment timed, and the slowest of them with how many offers it read. */
   offersRead: { count: number; slowest?: { ms: number; offers: number } }
+  /** How full the store was at the newest clearing out that went through all of it, however long ago, and when that was. */
+  store?: { chars: number; limit: number; at: number }
   errors: number
 }
 
@@ -191,6 +193,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let typedTimes = 0
   const typedAt = new Set<string>()
   const offersRead: Tallies['offersRead'] = { count: 0 }
+  let store: Tallies['store']
 
   const each =(name: keyof Records, take: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
     const src = records[name]
@@ -334,6 +337,11 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
         offersRead.count += 1
         if (offersRead.slowest === undefined || ms > offersRead.slowest.ms) offersRead.slowest = { ms, offers }
       }
+    } else if (kind === 'swept') {
+      // One cut short counted only the records it got to, so its figure is no size of the store.
+      const chars = count(l.chars)
+      const limit = count(l.limit)
+      if (chars !== undefined && limit !== undefined && limit > 0 && l.short === false && t <= o.now && (store === undefined || t > store.at)) store = { chars, limit, at: t }
     }
   })
 
@@ -491,6 +499,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     mergesNoResult,
     judged: { count: times.length, median: at(0.5), p90: at(0.9), max: times[times.length - 1] ?? 0 },
     offersRead,
+    ...(store !== undefined ? { store } : {}),
     errors,
   }
 }
@@ -617,6 +626,12 @@ export const reviewLines = (t: Tallies): string[] => {
     slowest !== undefined
       ? `  Reads of the stored offers before a merge: ${t.offersRead.count} timed, the slowest ${slowest.ms} ms over ${many(slowest.offers, 'offer')}.`
       : '  Reads of the stored offers before a merge: not measured (no merge was judged against stored offers in these records).',
+  )
+  const days = t.store === undefined ? 0 : Math.floor((t.now - t.store.at) / DAY_MS)
+  out.push(
+    t.store !== undefined
+      ? `  The guard's store: ${t.store.chars.toLocaleString('en-US')} of the ${t.store.limit.toLocaleString('en-US')} characters it can hold (${Math.round((t.store.chars / t.store.limit) * 100)}%), read ${days === 0 ? 'today' : `${many(days, 'day')} ago`}, when it last moved finished records out to its archive file.`
+      : "  The guard's store: not measured (no clearing out of it went through the whole store in these records).",
   )
   out.push(`  Errors of the mod's own: ${t.errors}.`)
   return out

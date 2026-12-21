@@ -144,7 +144,7 @@ export const askedIn = (kept: unknown): string | undefined => {
   return typeof kept.v === 'number' ? ASK_READERS.get(kept.v)?.(kept) : undefined
 }
 
-reads('ask', (_pairing, kept) => {
+reads('pairingAsk', (_pairing, kept) => {
   const question = askedIn(kept)
   return question === undefined ? undefined : { question }
 })

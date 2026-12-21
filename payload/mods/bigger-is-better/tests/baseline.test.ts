@@ -521,6 +521,36 @@ test('a branch that already holds a live pass keeps it, and one whose pass ended
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 0, standing: 1, ended: 1 })
 })
 
+// Two passes moved out of the store to the archive file, as the clearing out writes them: one that
+// had ended on 8-old-job, and one for a single session, left unused, on 12-faster-report.
+const moved = async (w: TW) => {
+  const ended = { v: 1, subject: `${APP}@8-old-job`, kind: 'released', from: 'tool', at: iso(T0 - 40 * DAY), session: 's0', headless: true, agent: null, lasting: true, used: iso(T0 - 40 * DAY), ended: { at: iso(T0 - 30 * DAY), why: 'released' } }
+  const unused = { v: 1, subject: `${APP}@12-faster-report`, kind: 'exempt', from: 'tool', at: iso(T0 - 40 * DAY), session: 's0', headless: false, agent: null, lasting: false, used: iso(T0 - 40 * DAY), exempt: { reason: 'small mechanical edit', why: 'renaming one helper' } }
+  const line = (key: string, value: object) => `${JSON.stringify({ v: 1, kind: 'archived', at: iso(T0 - 10 * DAY), session: 's0', headless: false, key, value })}\n`
+  w.appended[`${w.dir}/archive.jsonl`] = line(await passKey(ended.subject, true, 's0'), ended) + line(await passKey(unused.subject, false, 's0'), unused)
+  w.tctl.aheadOf = { [APP]: ['12-faster-report', '8-old-job'] }
+}
+
+test('#5555: a branch whose ended pass was moved out to the archive gets no fresh pass from the baseline, and one whose archived pass had not ended does', KIT, async ($, on) => {
+  const w = mac($, on)
+  await moved(w)
+  await start($, w)
+  expect(passes(w).map(p => [p.subject, p.kind])).toEqual([[`${APP}@12-faster-report`, 'predates-guard']])
+  expect(seededLines(w).map(l => l.subject)).toEqual([`${APP}@12-faster-report`])
+  expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, standing: 0, ended: 1 })
+  expect(failures(w)).toEqual([])
+})
+
+test('#5555: where the archive cannot be searched for ended passes, no branch without a pass gets one from the baseline, it is said, and a first change there is refused', KIT, async ($, on) => {
+  const shut = mac($, on, '8-old-job', [8])
+  await moved(shut)
+  shut.ctl.archiveSearchFails = 'grep: archive.jsonl: Permission denied'
+  await start($, shut)
+  expect(passes(shut)).toEqual([])
+  expect(failures(shut).join(' ')).toContain('keep a pass for 2 jobs already under way (archive.jsonl could not be searched: grep: archive.jsonl: Permission denied)')
+  expect((await edit(shut, $, `${APP}/src/old.ts`)).deny).toContain('8-old-job in app, which has no pass')
+})
+
 test('only a seeded pass passes a branch that names no issue from its branch\'s own key: another kind kept there passes nothing', KIT, async ($, on) => {
   const w = treeWorld($, on)
   w.trees[APP] = onBranch('spike-layout', [])

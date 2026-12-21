@@ -9750,7 +9750,10 @@ test bars below are measured and set by #4186.
   [the watcher reads what a command changed](#the-watcher-reads-what-a-command-changed-4206).
   A tool that names a path and only reads it, and is not in the watcher's list of readers, is
   logged as a write.
-- **What ends a stored offer, so the store cannot fill.** At a session start, when the store
+- **What ends a stored offer, so the store cannot fill.** This paragraph is how the sweep was
+  first built; the store filled all the same on 2026-12-21, and what removes a record now is
+  [one table of rules](#settled-records-leave-the-store-by-one-table-5555-built-2026-12-21).
+  As first built: at a session start, when the store
   holds an offer or a pass and no sweep has finished in the last day, `swept` removes a pass
   `KEEP_DAYS` days after it ended, a pass that does not last that many days after its last use,
   and then an offer last touched longer ago than that which no remaining pass names and under
@@ -9909,9 +9912,11 @@ on a merge that grew past the version picked.
   every other call on. Of two hooks on one tool the engine asks the one registered first, so
   `hooks/register.ts` lists this part ahead of passes, as
   [what was measured](#what-was-measured-of-passes-and-the-watcher) shows.
-- **What ends a record.** At a session start, where no clearing out of them has finished in the
-  last day, `sweptDispatches` removes a record `KEEP_DAYS` days after it was written, and writes
-  a `dispatches-swept` line with what it removed, kept and could not read. A record is of use
+- **What ends a record.** The store's one clearing out
+  ([#5555](#settled-records-leave-the-store-by-one-table-5555-built-2026-12-21)) moves a dispatch
+  record to the archive file `KEEP_DAYS` days after it was written, or a day after its session is
+  first seen closed, and counts it in the `swept` line (`dispatches`); `sweptDispatches` and its
+  `dispatches-swept` line are gone. A record is of use
   only to the session that wrote it, and `decisions.jsonl` keeps every dispatch. Reusing
   `KEEP_DAYS` is this part's choice. Dan's answer of 2026-12-02 quoted above was about offers and
   passes, and was not asked about these records.
@@ -10029,10 +10034,11 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
   said once a session, in one line of its own, by whichever patch meets it first (the session's
   `handedUnreadTold` state); a new session says it again once. Where that state cannot be read
   or kept, it is said again rather than left unsaid.
-- **What ends a record.** `sweptDispatches` clears the records beside a pass with the dispatch
-  records: one is removed once it is `KEEP_DAYS` days old and its pass is gone, replaced or
-  ended, and kept at any age while its pass stands. One that does not read is counted in the
-  `dispatches-swept` line and stays.
+- **What ends a record.** The store's one clearing out
+  ([#5555](#settled-records-leave-the-store-by-one-table-5555-built-2026-12-21)) moves a record
+  beside a pass to the archive file once it is `KEEP_DAYS` days old and its pass is gone, replaced
+  or ended, and keeps it at any age while its pass stands, or while an urgent patch it names still
+  waits on its merge. One that does not read is counted in the `swept` line (`unread`) and stays.
 - **The review** counts a release and a dispatched agent's claim under it as one release, and an
   urgent patch handed to an agent as one patch.
 - **What this part does not see or stop.** An urgent question already dispatched by a version
@@ -10203,8 +10209,10 @@ due, and records only his own choice.
   nobody at the prompt, or the Mac asleep, gets a release, until #5019 lands (`owed.ts`
   `AWAY_ISSUE`). The `released` line keeps what was
   read (`absent`, `read`), so a release made under a mode a session set would be on record.
-- **The list at a session start.** `listed` runs under the sweep. It removes an answered question
-  `KEEP_DAYS` days after its answer and never an unanswered one. In an interactive session, awake
+- **The list at a session start.** `listed` runs before the store's clearing out, which moves an
+  answered question to the archive file `ANSWERED_KEEP_DAYS` after its answer, without the words
+  Dan typed at it, and never an unanswered one
+  ([#5555](#settled-records-leave-the-store-by-one-table-5555-built-2026-12-21)). In an interactive session, awake
   and home, it says to Dan what is due in this repository, what is still waiting on a merge,
   and what has no GitHub remote.
   Asleep, each due question goes to the morning report once (`scopeModes.sleepNote`). Away or
@@ -10240,7 +10248,8 @@ due, and records only his own choice.
   version.
 - **Volume.** A question is written for each urgent patch and each release, so a handful a week
   is expected; no rate is measured and no cap is built. An unanswered question is kept until
-  Dan answers it. `swept`'s count of the store's bytes does not include `owed:` records.
+  Dan answers it. The `swept` line's count of the store's characters covers every record, these
+  included (#5555).
 - **Engine calls the pinned types do not know**, each reached by a cast:
   `$.scopeModes.isAsleep`, `isAway` and `sleepNote`, `$.isItLive.verdict`, and
   `stop_hook_active` on the `classic.Stop` event. Run on Claude Code 2.1.335 with only mod-kit
@@ -13826,6 +13835,78 @@ of open ones left it out. The run started because the branch changes a workflow 
   declare its exemption.
 - Not measured by the proofs: an interactive session, a real screen, Remote Control and the
   personal MacBook.
+
+### Settled records leave the store by one table (#5555), built 2026-12-21
+
+On 2026-12-21 the guard's store reached the 4,194,304 characters Claude Code lets a mod's store
+hold, and every write was refused (`$.store.set: the store would be 4196083 characters, over the
+4194304 limit`). Read that day, the store held 3,746 keys and 3,725,388 characters. Dan chose the
+bigger version of the fix, and that archived records stay readable for one year.
+
+- **One table.** `REMOVAL_RULES` in `hooks/settled.ts` gives every prefix of a store key its rule:
+  archived when settled, archived with its offer, removed, or never. `put` and `setAt` in
+  `hooks/versions.ts` are the only writers a feature may call, and each throws for a key no rule
+  covers before the store is asked. `tests/test-bigger-is-better-store-keys.sh` reads every text
+  in the hooks that could be a key and fails for one under no rule, for a rule no hook spells,
+  and for a hook that calls the store's own write.
+- **Each feature reads its own records.** A feature registers a reader for its kind of record
+  (`reads` in `settled.ts`), which answers only what the judging needs: when it was last touched,
+  whether it is answered, what it names. `judged` is one pure function over those views. The
+  removals each feature had of its own (`sweptDispatches`, the results' and the questions' own)
+  are deleted, so there is one place a record can leave from.
+- **What is never settled.** A question Dan has not answered; a pass that still passes and
+  lasts; an offer waiting on him whose session is open; a pick of the bigger version with no
+  settled result, and the pass claimed under it, ended or not; a result waiting on him; a
+  dispatch of an open session under `KEEP_DAYS` days; and whatever a record that stays names
+  (an offer a pass, a dispatch, a question or a later offer names leaves after them, its own
+  key last). The old sweep could remove an offer whose result was unsettled or that a dispatch
+  named, and an ended pass an urgent patch still waited on; each now has a test.
+- **A closed session.** An offer with what is kept beside it, a claim and a dispatch count as
+  settled once every session that touched them has closed. The open sessions are Claude Code's
+  own records under `~/.claude/sessions`, through the one reader in `hooks/sessions.ts`. A
+  session is taken for closed a day after a clearing out first finds it gone (`CLOSED_KEEP_MS`),
+  so one that restarts or resumes within the day finds its records. Where the records cannot be
+  read, or one of them does not read as a session, no session is taken for closed. A session
+  resumed after its offer was archived is told "No offer is stored" and asks Dan again: a
+  record leaving costs a question and releases no hold.
+- **The archive line first.** A settled set is read again at its version just before its lines
+  are written to `archive.jsonl`; a record another write has changed since stays, with all that
+  was to leave with it. The lines are written by one call, and each record is then removed at
+  the version read. A removal another write beat leaves the record in the store, and the line
+  already written is superseded by whatever line that record gets later. One session clears
+  out at a time, by a lease on `sweep:settled` that lapses after 30 minutes. The words Dan typed
+  at a question are left out of its archive line, and `archive.jsonl` is pruned once a day of
+  lines over `ARCHIVE_KEEP_DAYS` (365) old and of any typed words an older line holds.
+- **When it runs.** The brief was to archive on every write. What it costs decided otherwise:
+  on the live store a versioned read took 25 to 308 ms on 2026-12-21 (the middle one 46 ms), the
+  old daily sweep's roughly 1,900 reads took 2 to 10 minutes on 2026-12-18 to 20, and Claude
+  Code gives a hook 10 seconds. So every write checks, by one read of the session's own state,
+  whether a clearing out is due; records are moved at a session start, or after a write of a
+  session open longer than a day, at most once a day; and at once when the store refuses a
+  write for size.
+- **A store that is full.** A write refused for size starts a clearing out with 4 seconds to
+  finish (`RELIEF_MS`), and is then sent once more. Where the clearing out needs longer it
+  carries on after the call, and the session is told to send the call again in a few minutes.
+  Only where nothing settled could be moved does the session read that the store is full, with
+  the characters the write needed and the limit. A store with no room for the clearing out's
+  own lease is cleared without one until the first records have left. No refusal is weakened:
+  a write that cannot be kept is refused as before.
+- **Said to Dan.** A session is told once when the store is past 80% of its limit after a
+  clearing out (`STORE_WARN_SHARE`), in place of the 3 MiB line. Each clearing out writes a
+  `swept` line with its mode, what it moved by kind, what it could not read, the characters and
+  keys left and how long it took; the review prints the newest whole one as how full the store
+  is. The weekly Slack line is unchanged.
+- **The baseline.** A branch whose pass ended and was archived must get no fresh pass when a Mac
+  is seeded again, so the seeder searches `archive.jsonl` for ended passes where a branch holds
+  none in the store. Where the file cannot be searched the branch gets no pass and it is said.
+- **Known limits.** A pick of the bigger version that is never built and never given a result
+  stays in the store for good; 27 were in the live store when this was built. The warning at
+  80% is what says so. An ended pass's archive line is dropped after a year, and a seeding again
+  after that could give its branch a pass. How long an unversioned read takes on the live store
+  is not measured; the clearing out makes one for each key, then versioned reads only of what
+  it moves. The first clearing out of the live store was estimated, from a copy read on
+  2026-12-21, to free about 1.6 million characters and leave the store near half full; that is
+  an estimate until the first `swept` line with mode and characters is written there.
 
 ## Not design decisions
 

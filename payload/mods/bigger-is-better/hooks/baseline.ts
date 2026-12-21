@@ -85,7 +85,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { isCount, isTime } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'
 import { GIT_MS, PASS_PREFIX, base, heldAt, iso, keepPass, live, readPass, seededKey, type Pass } from './passes.ts'
-import { DECISIONS, EVENTS, event, headlessOf, logged, readRecords } from './records.ts'
+import { DECISIONS, EVENTS, archivedEnded, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 import { inTemp } from './watcher.ts'
@@ -564,14 +564,28 @@ type Count = { jobs: number; standing: number; ended: number; old: number; merge
 // One job's pass, kept unless its branch holds a pass already, and what came of it: `given`,
 // `stood` where the branch held one, or `withheld` where it held none and `mayGive` says no, the
 // job not being one a later seeding gives a pass. `mayGive` is asked only of a branch that holds
-// none. Throws where the store fails.
-async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<Pass, 'subject'>, count: Count, mayGive: () => Promise<boolean>): Promise<'given' | 'stood' | 'withheld'> {
+// none. A pass that ended and was since moved out of the store to the archive file stands against
+// a fresh one as it did in the store: `movedOut` gives the keys of those. Throws where the store
+// fails or the archive file cannot be searched.
+async function seedOne(
+  $: EngineInterface,
+  r: Repository,
+  job: Job,
+  fresh: Omit<Pass, 'subject'>,
+  count: Count,
+  mayGive: () => Promise<boolean>,
+  movedOut: () => Promise<ReadonlySet<string>>,
+): Promise<'given' | 'stood' | 'withheld'> {
   const subject = `${r.main}@${job.branch}`
   const key = await seededKey(subject)
   const had = (await heldAt($, key, subject)).pass
   if (had !== undefined) {
     if (live(had)) count.standing += 1
     else count.ended += 1
+    return 'stood'
+  }
+  if ((await movedOut()).has(key)) {
+    count.ended += 1
     return 'stood'
   }
   if (!(await mayGive())) return 'withheld'
@@ -690,6 +704,9 @@ async function passesGiven($: EngineInterface, found: Found, fresh: Omit<Pass, '
     unchecked: [],
     unkept: [],
   }
+  // Searched once, and only where a branch holds no pass in the store.
+  let ended: Promise<ReadonlySet<string>> | undefined
+  const movedOut = () => (ended ??= archivedEnded($))
   for (const [root, why] of found.unplaced) {
     if (isSaid) await fault($, `find the repository of ${base(root)}`, HELD, new Error(why))
     s.unread.push(root)
@@ -716,7 +733,7 @@ async function passesGiven($: EngineInterface, found: Found, fresh: Omit<Pass, '
       const subject = `${r.main}@${job.branch}`
       try {
         // A commit from before the day can be the tip of a branch made after it.
-        const came = await seedOne($, r, job, fresh, s.count, async () => !since.has(job.branch) && (!byTip.has(job.branch) || (await wasHeadBy($, r.main, job.branch, asOf))))
+        const came = await seedOne($, r, job, fresh, s.count, async () => !since.has(job.branch) && (!byTip.has(job.branch) || (await wasHeadBy($, r.main, job.branch, asOf))), movedOut)
         if (came === 'given') s.added.add(subject)
         else if (came === 'withheld') s.since += 1
       } catch (err) {

@@ -82,7 +82,7 @@ export type Views = {
   dispatch: DispatchView
   handed: HandedView
   owed: OwedView
-  ask: { question: string }
+  pairingAsk: { question: string }
   shown: { shown: string[] }
   page: { at: number; session: string }
   built: { root: string }
@@ -136,7 +136,7 @@ export const REMOVAL_RULES: readonly Rule[] = [
     removal: 'archived when settled',
     when: 'ANSWERED_KEEP_DAYS after Dan answered it, once every result that names it holds his answer, no released job still passes on its subject, and the offer it is about reads. One he has not answered never leaves. His typed words are left out of the archive line.',
   },
-  { key: 'pairing-ask:', kind: 'ask', removal: 'archived when settled', when: 'Once the question it points to is answered or gone.' },
+  { key: 'pairing-ask:', kind: 'pairingAsk', removal: 'archived when settled', when: 'Once the question it points to is answered or gone.' },
   { key: 'built-on-no-branch:', kind: 'built', removal: 'archived when settled', when: 'Once the worktree it names is no longer on disk: one made again at that path is another worktree.' },
   { key: 'published:', kind: 'kept', removal: 'never', when: 'A published page stays published, so the record of who published it stays.' },
   { key: 'merged-sought', whole: true, kind: 'kept', removal: 'never', when: 'One record, which its own writer prunes of every subject not asked about for a day.' },
@@ -226,8 +226,8 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
       const v = read('owed')
       if (v !== undefined) owed.set(id, { key: r.key, v })
       else held.passes = held.groups = held.handed = held.asks = true
-    } else if (rule.kind === 'ask') {
-      const v = read('ask')
+    } else if (rule.kind === 'pairingAsk') {
+      const v = read('pairingAsk')
       if (v !== undefined) asks.push({ key: r.key, v })
     } else {
       const g = group(id)

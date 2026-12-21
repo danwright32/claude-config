@@ -20774,16 +20774,31 @@ can hold a `claude -p` exit past the line, up to those limits (a git read 10 sec
 of a merge 20, mod-kit's git 3); bounding them is #5009. A session with no call
 waiting ends as it did. What
 was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)" and "The programs
-an end waits on stop with its wait (#5005)". At a session
-start, where no sweep has finished in the last day, the mod removes ended passes, passes their
-session left behind and offers no pass
-names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code
-allows; `decisions.jsonl` keeps every offer whole. The records are kept in
-`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value that
+an end waits on stop with its wait (#5005)". The store
+holds 4,194,304 characters and Claude Code refuses every write past that, so the mod clears it out
+(#5555): every kind of record it keeps has one removal rule, in the table `REMOVAL_RULES` of
+`hooks/settled.ts`, and a write to a key with no rule there throws before the store is asked
+(`tests/test-bigger-is-better-store-keys.sh` reads the keys out of the hooks and fails for one the
+table does not cover). A record that is settled by its rule is written whole to `archive.jsonl`
+and only then removed, at the version it was read at; the words Dan typed at a question are left
+out of the archive line. What is never settled: a question Dan has not answered, a pass that
+still passes for more than one session, an offer waiting on him in a session still open, a pick
+of the bigger version with no settled result, a result waiting on him, and anything a record
+that stays still names. An offer, a claim or a dispatch of a session that has closed is settled
+a day after the session is first seen closed (the sessions open are read from
+`~/.claude/sessions`), and otherwise `KEEP_DAYS` days after it was last touched. The clearing out
+runs at a session start, or after a write of a session open longer, at most once a day, and at
+once when the store refuses a write for size: that write is then tried once more, and only a
+second refusal reaches the session, saying how full the store is. A session is told once when
+the store is past 80% of its limit after a clearing out. A session resumed after its offer was
+archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
+The records are kept in
+`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves every file, and a value that
 is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
-moved aside whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`,
-written by a call of its own. Beside them is `pages/`, one page an offer Dan asked to have
+moved aside whole into `rotated/` at a session start once it is over 4 MiB; `errors.jsonl`,
+written by a call of its own; and `archive.jsonl`, one line a record moved out of the store,
+whose lines are dropped once they are a year old (Dan, 2026-12-21). Beside them is `pages/`, one page an offer Dan asked to have
 explained, written whole each time and never removed by the guard. Every line of the three files
 carries a format version and whether the session was headless. Every step of a hook that can fail
 (the reading of one checkout, one merge, the turn end's reading of what is owed) runs through
@@ -21124,9 +21139,10 @@ The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file: what
 followed each would have held line, picks by pairing, exemptions, every exempt pairing with the jobs
-it let through, questions unanswered, merges with no result, judgement time and how long each
+it let through, questions unanswered, merges with no result, judgement time, how long each
 merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
-merge command, with its milliseconds, the offers it read and the picks it looked up, #4811). A
+merge command, with its milliseconds, the offers it read and the picks it looked up, #4811), and
+how full the store was at its newest clearing out (the `swept` line's characters and limit, #5555). A
 count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than the
 test bar as not yet measured. The end of turn issue review carries one line about the guard, at most
 once a week
