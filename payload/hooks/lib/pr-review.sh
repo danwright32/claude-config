@@ -182,6 +182,12 @@ PRR_LIB="$(cd "${PRR_LIB:-/}" && pwd)"
   echo "The lessons review could not run: $PRR_LIB/ar-review-start.sh is missing, so a review cannot be started or handed over. Nothing was reviewed. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the merge command>."
   exit 1
 }
+# The building of a review's diff, kept out of ai-review-common.sh for the same reason (#5550).
+# shellcheck source=ar-review-diff.sh
+. "$PRR_LIB/ar-review-diff.sh" 2>/dev/null || {
+  echo "The lessons review could not run: $PRR_LIB/ar-review-diff.sh is missing, so the branch's diff cannot be read. Nothing was reviewed. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the merge command>."
+  exit 1
+}
 
 # The one test of a whole number above zero, 00 included as zero (claude-config#1948). Missing, the
 # review cannot read its own settings or a group count, so it stops, as it does above.
