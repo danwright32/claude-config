@@ -8,6 +8,8 @@ pids and ports changed. No loss event could be read there (none in three days of
 one here carries only what the reader relies on, its eventType.
 """
 
+import collections
+import functools
 import json
 import os
 import re
@@ -772,77 +774,317 @@ class TheOriginUnsaid(unittest.TestCase):
             self.assertEqual(klm.unsaid("git exited 128", origin), "git exited 128", scheme)
 
 
-# Invented, and none is a credential anywhere: one with no escape, ones whose escapes are written in
-# upper and in lower case, one with characters outside ASCII, one escaped twice, one with a percent
-# sign that starts no escape, one whose escapes decode to no UTF-8.
-FAKE_SECRETS = ("fake-t0ken-plain", "fake%40t0ken%2Fwith%3Aescapes", "fake%2ft0ken%3dlower", "f%C3%A4ke-t%c3%b6ken",
-                "fake%2540twice", "fake%t0ken%zz", "fake%FFbyte%fe")
+# Everything a secret is built from here is invented, and none is a credential anywhere. A part is
+# something a secret can hold between its plain letters, listed in each way an address can write it.
+PARTS = (
+    ("no more than a dash", ("-",)),
+    ("a space", (" ", "%20")),
+    ("a tab", ("\t", "%09")),
+    ("a line end", ("\n", "%0A", "%0a")),
+    ("two spaces", ("  ", "%20%20", " %20")),
+    ("a run of white space", ("%20%09%0D%0A", " \t\r\n")),
+    ("an at sign", ("@", "%40")),
+    ("a colon", (":", "%3A", "%3a")),
+    ("a slash", ("/", "%2F", "%2f")),
+    ("a question mark and a hash", ("?#", "%3F%23")),
+    ("an equals sign", ("=", "%3d")),
+    ("a plus sign", ("+", "%2B")),
+    ("a single quote", ("'", "%27")),
+    ("a double quote", ('"', "%22")),
+    ("a backslash", ("\\", "%5C")),
+    ("an exclamation mark", ("!", "%21")),
+    ("a percent sign that starts no escape", ("%", "%25")),
+    ("an escape escaped again", ("%2540", "%252f")),
+    ("a letter outside ASCII", ("\u00e4", "%C3%A4", "%c3%a4")),
+    ("a byte that is no UTF-8", ("%FF", "%ff")),
+    ("two bytes that are no UTF-8 character", ("%E4%B8",)),
+    ("a control character", ("%01", "\x01")),
+)
 ESCAPE = re.compile("%[0-9A-Fa-f]{2}")
 REFUSED = "git clone exited 128: fatal: unable to access the remote, which refused %s at the door"
+# Where a message can name a secret: between words, first, last (where the white space at a
+# message's end is lost), inside quotes, and with letters on both sides.
+PLACES = ("the remote refused %s at the door", "%s was refused at the door", "fatal: the remote refused %s",
+          "fatal: no password for '%s'", "remote: key%sid was refused")
+
+
+def secrets():
+    """(what the secret is built from, the secret as an address writes it): each way of writing each
+    part between plain letters, the same at both ends of them, and each two parts together."""
+    for what, ways in PARTS:
+        for way in ways:
+            yield "%s written %r" % (what, way), "fake" + way + "t0ken"
+            yield "%s written %r, at both ends" % (what, way), way + "fake-t0ken" + way
+    for first, (what, ways) in enumerate(PARTS):
+        for second in range(first + 1, len(PARTS)):
+            other, others = PARTS[second]
+            one, two = ways[(first + second) % len(ways)], others[(first + second) % len(others)]
+            yield "%s written %r and %s written %r" % (what, one, other, two), "fake" + one + "t0k" + two + "en"
+
+
+def without(characters):
+    return lambda secret: not any(c in secret for c in characters)
+
+
+def anything(secret):
+    return True
+
+
+def no_port(secret):
+    """What stands before the first unescaped / ? or # of a password must be no port number, or
+    nothing tells the address from one with a host, a port and a path."""
+    return not re.match("[0-9]*[/?#]", secret)
+
+
+def as_it_is(secret):
+    return secret
+
+
+def as_ext_writes(secret):
+    return secret.replace("%", "%%").replace(" ", "% ")
+
+
+def stays_one_word(secret):
+    """An ext:: command can hold this secret as it is, and that is not how ext:: writes it: git ends
+    a word at a space, and reads a percent sign before one as part of the word."""
+    return " " not in secret and not secret.endswith("%") and as_ext_writes(secret) != secret
+
+
+URL_PLACES = (("as the password", "://fake-user:{}@example.invalid/o/r.git", no_port),
+              ("as the user name beside a password", "://{}:fake-pa55@example.invalid/o/r.git", without(":/?#")),
+              ("as the user name alone", "://{}@example.invalid/o/r.git", without(":/?#")))
+EXT_PLACES = (("as the user name of an ssh word", "ssh {}@example.invalid %S o/r.git", without(":/")),
+              ("as the password of an address word", "fake-helper https://fake-user:{}@example.invalid/o/r.git", no_port),
+              ("as the value after a flag", "fake-helper --token {} example.invalid %S o/r.git", anything),
+              ("as the value a flag is set to", "fake-helper --token={} example.invalid %S o/r.git", anything),
+              ("as the value after a one letter flag", "fake-helper -t {} example.invalid %S o/r.git", anything),
+              ("as the value joined to a one letter flag", "fake-helper -t{} example.invalid %S o/r.git", anything),
+              ("as the password of an address a flag is set to",
+               "fake-helper --url=https://fake-user:{}@example.invalid/o/r.git %S", no_port))
 
 
 def addresses_carrying_a_secret():
-    """(what the address is, the address with {} where the secret goes), for every address style and
-    every place in it a secret is hidden from."""
+    """(what the address is, the address with {} where the secret goes, whether that place can hold
+    a secret as written, how the address writes the secret there, the places of a message that name
+    it), for every address style and every place in it a secret is hidden from. A place cannot hold
+    a secret whose unescaped characters would end the place early: a user name ends at a colon, and
+    at a slash the address reads as any other with a path. Every address is named between the words
+    of a message; the other places of PLACES are tried on the commonest address and on one that
+    holds every secret."""
+    between_words, elsewhere = PLACES[:1], PLACES[1:]
     for scheme in ("https", "http", "ssh", "git+ssh", "ssh+git"):
-        yield scheme + ", as the password", scheme + "://fake-user:{}@example.invalid/o/r.git"
-        yield scheme + ", as the user name beside a password", scheme + "://{}:fake-pa55@example.invalid/o/r.git"
-    for scheme in ("https", "http"):
-        yield scheme + ", as the user name alone", scheme + "://{}@example.invalid/o/r.git"
-    yield "scp style, as the password", "fake-user:{}@example.invalid:o/r.git"
-    yield "scp style, as the user name beside a password", "{}:fake-pa55@example.invalid:o/r.git"
-    yield "https::, as the password", "https::https://fake-user:{}@example.invalid/o/r.git"
-    yield "https::, as the user name beside a password", "https::https://{}:fake-pa55@example.invalid/o/r.git"
-    yield "https::, as the user name alone", "https::https://{}@example.invalid/o/r.git"
-    yield "https::, as the user name alone before no scheme", "https::{}@example.invalid/o/r.git"
-    yield "ext::, as the user name of an ssh word", "ext::ssh {}@example.invalid %S o/r.git"
-    yield "ext::, as the password of an address word", "ext::fake-helper https://fake-user:{}@example.invalid/o/r.git"
+        for place, rest, holds in URL_PLACES:
+            if "alone" not in place or scheme in ("https", "http"):  # a plain ssh user name is shown
+                yield "%s, %s" % (scheme, place), scheme + rest, holds, as_it_is, between_words
+    yield ("scp style, as the password", "fake-user:{}@example.invalid:o/r.git",
+           lambda secret: "/" not in secret and not secret.startswith(":"), as_it_is, between_words)
+    yield ("scp style, as the user name beside a password", "{}:fake-pa55@example.invalid:o/r.git", without(":/@"),
+           as_it_is, between_words)
+    for place, rest, holds in URL_PLACES:
+        yield "https::, " + place, "https::https" + rest, holds, as_it_is, between_words
+    yield ("https::, as the user name alone before no scheme", "https::{}@example.invalid/o/r.git", without(":/"),
+           as_it_is, between_words)
+    for place, rest, holds in EXT_PLACES:
+        yield "ext::, " + place, "ext::" + rest, holds, as_ext_writes, between_words
+        yield ("ext::, %s, its percent signs written as they are" % place, "ext::" + rest,
+               lambda secret, holds=holds: holds(secret) and stays_one_word(secret), as_it_is, between_words)
+    yield ("https, as the password, named in each other place of a message", "https" + URL_PLACES[0][1], no_port,
+           as_it_is, elsewhere)
+    yield ("ext::, as the value after a flag, named in each other place of a message", "ext::" + EXT_PLACES[2][1],
+           anything, as_ext_writes, elsewhere)
 
 
-def spellings(secret):
-    """{what the spelling is: the secret spelled that way}, for every spelling this suite builds."""
-    decoded = urllib.parse.unquote(secret)
-    forms = {"as written": secret,
-             "percent decoded": decoded,
-             "re encoded, reserved characters escaped": urllib.parse.quote(decoded, safe=""),
-             "re encoded, every character escaped": "".join("%%%02X" % b for b in decoded.encode()),
-             "re encoded, every second character escaped": "".join(
-                 c if i % 2 else "".join("%%%02X" % b for b in c.encode()) for i, c in enumerate(decoded))}
-    for what, form in list(forms.items()):
-        forms[what + ", escapes in upper case"] = ESCAPE.sub(lambda m: m.group(0).upper(), form)
-        forms[what + ", escapes in lower case"] = ESCAPE.sub(lambda m: m.group(0).lower(), form)
+def until_no_escape_is_left(raw):
+    while urllib.parse.unquote_to_bytes(raw) != raw:
+        raw = urllib.parse.unquote_to_bytes(raw)
+    return raw
+
+
+def as_git_quotes_a_path(raw):
+    named = {7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r", 34: '"', 92: "\\"}
+    return "".join("\\" + named[b] if b in named else "\\%03o" % b if b < 32 or b > 126 else chr(b) for b in raw)
+
+
+def escaped(raw):
+    return "".join("%%%02X" % b for b in raw)
+
+
+@functools.lru_cache(maxsize=None)
+def spellings(secret, in_the_address=None):
+    """{the secret spelled one way: what that way is}, for every spelling this suite builds: each
+    of what the address writes, what an ext:: command is handed, that percent decoded once and
+    decoded until no escape is left, written out in each way a program writes a string, each of
+    those with its percent escapes as they came, in upper case and in lower case. One spelling
+    reached two ways is one spelling."""
+    values = (("as the address writes it", (in_the_address or secret).encode()),
+              ("as the secret is", secret.encode()),
+              ("percent decoded", urllib.parse.unquote_to_bytes(secret)),
+              ("decoded until no escape is left", until_no_escape_is_left(secret.encode())))
+    forms = {}
+    for what, raw in values:
+        text = raw.decode("utf-8", "replace")
+        ways = (("as it is", text),
+                ("reserved characters escaped", urllib.parse.quote(raw, safe="")),
+                ("reserved characters escaped once a byte that is no UTF-8 was replaced", urllib.parse.quote(text, safe="")),
+                ("every byte escaped", escaped(raw)),
+                ("every second character escaped", "".join(c if i % 2 else escaped(c.encode()) for i, c in enumerate(text))),
+                ("as a form writes it", urllib.parse.quote_plus(raw)),
+                ("as git quotes a path", as_git_quotes_a_path(raw)),
+                ("as Python writes a string", repr(text)[1:-1]),
+                ("as git quotes for a shell", text.replace("'", "'\\''").replace("!", "'\\!'")),
+                ("as Python quotes for a shell", text.replace("'", "'\"'\"'")))
+        for how, form in ways:
+            for case, cased in (("", form), (", escapes in upper case", ESCAPE.sub(lambda m: m.group(0).upper(), form)),
+                                (", escapes in lower case", ESCAPE.sub(lambda m: m.group(0).lower(), form))):
+                forms.setdefault(cased, "%s, %s%s" % (what, how, case))
     return forms
 
 
-class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
-    """Generated. Each secret of FAKE_SECRETS is put into each address of addresses_carrying_a_secret
-    (https, http, ssh, git+ssh, ssh+git, scp style, https:: and ext::; as the password, as the user
-    name beside a password and, where the address is no plain ssh one, as the user name alone), and
-    a failure message then names it in each spelling of spellings: as the origin writes it, percent
-    decoded, re encoded with only the reserved characters escaped, with every character escaped and
-    with every second character escaped, each of those five also with its escapes in upper case and
-    in lower case.
+def squeezed(text):
+    return "".join(text.split())
 
-    Not covered, because unsaid does not hide it: a secret an ext:: command carries anywhere but in
-    a word that is an address (a flag's value), and a password holding an unescaped @."""
+
+def messages_naming(secret, in_the_address, places):
+    """(what the message is, the message, the message with the secret hidden), for each spelling of
+    the secret in each of `places`, as a program wrote it and as record_reading reads git, with
+    every run of white space made one space and none at either end."""
+    for form, spelling in spellings(secret, in_the_address).items():
+        for place in places:
+            message = place % form
+            for read, text in {message: "as written", " ".join(message.split()): "white space collapsed"}.items():
+                yield "%s, in %r, %s" % (spelling, place, text), read, place % "<hidden>"
+
+
+def every_case():
+    """(the address style, what the secret is built from, the origin address, its messages)."""
+    for built, secret in secrets():
+        for style, address, holds, writes, places in addresses_carrying_a_secret():
+            if holds(secret):
+                written = writes(secret)
+                yield style, built, address.replace("{}", written), list(messages_naming(secret, written, places))
+
+
+# What #5534 found unsaid letting through, each as (the origin address, the message) the generator
+# has to make of it: white space collapsed, the value of a flag of an ext:: command, and an
+# unescaped @ in a scp style password.
+NAMED_BY_THE_ISSUE = {("https://fake-user:fake%09t0ken@example.invalid/o/r.git",
+                       "the remote refused fake t0ken at the door"),
+                      ("ext::fake-helper --token fake-t0ken example.invalid %S o/r.git",
+                       "the remote refused fake-t0ken at the door"),
+                      ("fake-user:fake@t0ken@example.invalid:o/r.git", "the remote refused fake@t0ken at the door")}
+
+
+def unsaid_each(messages, origin):
+    """What unsaid makes of each of `messages`, asked once for them all: they go to it with a NUL
+    between them, which no secret here holds and nothing unsaid looks for can match."""
+    said = klm.unsaid("\0".join(messages), origin).split("\0")
+    assert len(said) == len(messages), (len(said), len(messages))
+    return said
+
+
+class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
+    """Generated, by combining what a message can mix and never from a list of cases. A secret is
+    built from PARTS (secrets), put into each place of each address style that can hold it
+    (addresses_carrying_a_secret), and named by a failure message in each spelling (spellings), with
+    the message's white space as written and collapsed (messages_naming).
+
+    Each message must come back with nothing but the stand in where the secret was.
+
+    Not covered, because nothing tells the address from one that carries no secret: a user name
+    holding an unescaped / ? or #, a password holding one after nothing or after only digits, a
+    scp style password holding an unescaped slash or beginning with a colon (after `user::` git
+    reads an address for a helper), a user name holding an unescaped colon, and a scp style user
+    name holding an unescaped @ beside a password (the first @ ends it)."""
 
     def test_no_spelling_of_a_secret_survives_in_a_failure_message_on_any_address(self):
-        ran = 0
-        for style, address in addresses_carrying_a_secret():
-            for secret in FAKE_SECRETS:
-                for spelling, form in spellings(secret).items():
-                    ran += 1
-                    with self.subTest(address=style, secret=secret, spelling=spelling):
-                        said = klm.unsaid(REFUSED % form, address.format(secret))
-                        self.assertNotIn(form, said)
-                        self.assertEqual(said, REFUSED % "<hidden>")
-        self.assertEqual(ran, 20 * len(FAKE_SECRETS) * 15)
+        ran, shown, styles, named = 0, [], collections.Counter(), set()
+        for style, built, origin, messages in every_case():
+            said = unsaid_each([message for _, message, _ in messages], origin)
+            if sum(styles.values()) % 100 == 0:  # unsaid_each is held to what unsaid makes of each message alone
+                self.assertEqual(said, [klm.unsaid(message, origin) for _, message, _ in messages], origin)
+            styles[style] += 1
+            for (what, message, hidden), left in zip(messages, said):
+                ran += 1
+                named.add((origin, message) if (origin, message) in NAMED_BY_THE_ISSUE else None)
+                if squeezed(left) != squeezed(hidden):
+                    shown.append("%s, a secret with %s, %s: %r" % (style, built, what, left))
+        self.assertEqual(shown[:5], [], "%d of %d messages still show a secret" % (len(shown), ran))
+        self.assertEqual((len(styles), sum(styles.values()), ran), (34, 9954, 195442))
+        self.assertEqual(min(styles.values()), 211, "the address style fewest secrets fit: %s" % (styles.most_common()[-1],))
+        self.assertEqual(named - {None}, NAMED_BY_THE_ISSUE)
+
+    def test_a_secret_is_built_for_each_way_of_writing_each_part_and_for_each_two_parts_together(self):
+        built = [what for what, _ in secrets()]
+        ways = sum(len(ways) for _, ways in PARTS)
+        self.assertEqual(len(built), 2 * ways + len(PARTS) * (len(PARTS) - 1) // 2)
+        self.assertEqual(len(set(built)), len(built))
+        self.assertEqual(len({secret for _, secret in secrets()}), len(built))
+        for at, (one, _) in enumerate(PARTS):
+            for two, _ in PARTS[at + 1:]:
+                together = [what for what in built if what.startswith(one + " written") and " and %s written" % two in what]
+                self.assertEqual(len(together), 1, (one, two))
+
+    def test_a_secret_holding_white_space_is_hidden_from_a_message_whose_white_space_was_collapsed(self):
+        for secret in ("fake%09t0ken%0Awith-both", "fake%20%20t0ken-two-spaces", "fake%0D%0At0ken-line-end"):
+            origin = "https://fake-user:%s@example.invalid/o/r.git" % secret
+            message = " ".join((REFUSED % urllib.parse.unquote(secret)).split())  # as record_reading reads git
+            self.assertEqual(klm.unsaid(message, origin), REFUSED % "<hidden>", secret)
+
+    def test_a_token_given_as_the_value_of_a_flag_of_an_ext_command_is_hidden(self):
+        for flag in ("--token %s", "--token=%s", "-t %s", "-t%s"):
+            origin = "ext::fake-helper %s example.invalid %%S o/r.git" % (flag % "fake-t0ken-flag")
+            self.assertEqual(klm.unsaid(REFUSED % "fake-t0ken-flag", origin), REFUSED % "<hidden>", flag)
+
+    def test_a_password_holding_an_unescaped_at_sign_is_hidden_in_a_scp_style_address(self):
+        origin = "fake-user:fake@t0ken-raw@example.invalid:o/r.git"
+        self.assertEqual(klm.unsaid(REFUSED % "fake@t0ken-raw", origin), REFUSED % "<hidden>")
+
+    def test_a_short_secret_is_hidden_inside_a_longer_word_too(self):
+        said = klm.unsaid("git exited 128: github.invalid and the digit 7 are legit, said 'git'",
+                          "https://git:fake-t0ken-plain@example.invalid/o/r.git")
+        self.assertEqual(said, "<hidden> exited 128: <hidden>hub.invalid and the di<hidden> 7 are le<hidden>, said '<hidden>'")
+
+    def test_a_secret_of_any_length_is_hidden_inside_a_word_and_alone(self):
+        for secret in ("f4ke-t0ken-long", "f4ke-t0", "f4"):
+            for origin in ("https://fake-user:%s@example.invalid/o/r.git" % secret, "https://%s@example.invalid/o/r.git" % secret,
+                           "ext::fake-helper --token %s example.invalid" % secret):
+                self.assertEqual(klm.unsaid("refused key%sid, then %s." % (secret, secret), origin),
+                                 "refused key<hidden>id, then <hidden>.", origin)
+
+    def test_a_short_secret_the_address_escapes_is_hidden_inside_a_longer_word_too(self):
+        origin = "https://%67%69%74:fake-t0ken-plain@example.invalid/o/r.git"
+        self.assertEqual(klm.unsaid("git and %67%69%74 were refused by github.invalid", origin),
+                         "<hidden> and <hidden> were refused by <hidden>hub.invalid")
+
+    def test_an_address_with_an_at_sign_in_its_path_carries_no_secret(self):
+        for origin in ("https://example.invalid/o/r@v2.git", "https://example.invalid:8443/o/r@v2.git",
+                       "https://[::1]:8443/o/r@v2.git", "https://example.invalid/@fake-org/r.git",
+                       "ssh://git@example.invalid:22/o/r@v2.git", "git@example.invalid:r@v2.git",
+                       "example.invalid:o/r@v2.git", "/srv/git/o/r@v2.git"):
+            self.assertEqual(klm.carried(origin), [], origin)
+
+    def test_the_mark_that_ends_the_flags_of_an_ext_command_is_no_flag_and_no_flags_value(self):
+        self.assertEqual(klm.carried("ext::ssh -v -- example.invalid git-upload-pack o/r.git"), [])
+        self.assertEqual(klm.carried("ext::fake-helper -- --token fake-t0ken-flag"), ["fake-t0ken-flag"] * 2)
 
     def test_the_spellings_built_for_a_secret_with_escapes_differ_from_one_another(self):
-        forms = spellings("fake%40t0ken%2Fwith%3Aescapes")
-        self.assertEqual(forms["percent decoded"], "fake@t0ken/with:escapes")
-        self.assertEqual(forms["as written, escapes in lower case"], "fake%40t0ken%2fwith%3aescapes")
-        self.assertEqual(len(set(forms.values())), 7, sorted(set(forms.values())))
+        forms = spellings("fake%40t0ken%2fwith%3Aescapes")
+        self.assertEqual(forms["fake@t0ken/with:escapes"], "percent decoded, as it is")
+        self.assertEqual(forms["fake%40t0ken%2Fwith%3Aescapes"], "as the address writes it, as it is, escapes in upper case")
+        self.assertEqual(forms["fake%2540t0ken%252fwith%253Aescapes"],
+                         "as the address writes it, reserved characters escaped")
+        self.assertEqual(forms["%66a%6be%40t%30k%65n%2fw%69t%68:%65s%63a%70e%73"],
+                         "percent decoded, every second character escaped, escapes in lower case")
+        self.assertEqual(len(forms), 13, sorted(forms))
+
+    def test_a_secret_no_program_writes_as_it_is_gets_a_spelling_from_each_way_of_writing_a_string(self):
+        forms = spellings("fake%09'%FF!t0ken")
+        for form in ("fake\\t'\\377!t0ken", "fake\\t'\ufffd!t0ken", "fake\t'\\''\ufffd'\\!'t0ken", "fake\t'\"'\"'\ufffd!t0ken",
+                     "fake%09%27%FF%21t0ken", "fake%09%27%EF%BF%BD%21t0ken"):
+            self.assertIn(form, forms)
+        self.assertEqual(spellings("fake%2540t0ken")["fake@t0ken"], "decoded until no escape is left, as it is")
+        self.assertEqual(spellings("fake t0ken")["fake+t0ken"], "as the address writes it, as a form writes it")
+        self.assertEqual(spellings("fake%t0ken", "fake%%t0ken")["fake%%t0ken"], "as the address writes it, as it is")
 
     def test_a_plain_ssh_address_with_no_password_keeps_its_user_name_while_its_origin_is_hidden(self):
         for origin in ("ssh://git@example.invalid/o/r.git", "git+ssh://git@example.invalid/o/r.git",
@@ -856,8 +1098,9 @@ class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
             self.assertEqual(said, "fake-user and fake%2Duser were refused", origin)
 
     def test_a_message_naming_nothing_the_origin_carries_is_left_as_it_is(self):
-        for style, address in addresses_carrying_a_secret():
-            said = klm.unsaid("git exited 128: fatal: the remote end hung up", address.format(FAKE_SECRETS[1]))
+        for style, address, _, writes, _ in addresses_carrying_a_secret():
+            origin = address.replace("{}", writes("fake%40t0ken%2Fwith%3Aescapes"))
+            said = klm.unsaid("git exited 128: fatal: the remote end hung up", origin)
             self.assertEqual(said, "git exited 128: fatal: the remote end hung up", style)
 
 
