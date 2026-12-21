@@ -1468,12 +1468,23 @@ be read the command is read as it always was. Its rows:
   expression the shell fills in (a value or a substitution in double quotes, an unquoted
   pattern), no expression of the command is text, since which word is a file can then no longer
   be told. The delimiter of each `s` command is one plain ASCII character. sed is named bare,
-  runs at the top of the command, is piped nowhere and has nothing piped into it, and before it
-  stands nothing but a `cd` to one folder written out and another `sed -i ''` of this kind: any
-  other command there may give sed another meaning. After it stands nothing but another such
-  sed and a pipeline of the readers above (`grep`, `head`, `cat`), whose words may hold a bar in
-  quotes: a write the gate does not read when it stands alone (`sort -o`, a sed `w` command)
-  was refused beside the expression, and is not let through because of this row. Every file word
+  runs at the top of the command, is piped nowhere and has nothing piped into it, and before the
+  first such sed stands nothing but a `cd` to one folder written out: any other command there
+  may give sed another meaning. After it stands nothing but another such sed, a pipeline of the
+  readers above (`grep`, `head`, `cat`), whose words may hold a bar in quotes, and the plain
+  copy described next: a write the gate does not read when it stands alone (`sort -o`, a sed `w`
+  command) was refused beside the expression, and is not let through because of this row. After the
+  first such sed, and so before a later one, a pipeline of those readers may stand, and so may
+  a plain copy (#5390): `cp` by its bare name and two places, each a full path written out, with
+  no option, no redirection and nothing piped to or from it. Both places of the copy are judged
+  as they are when it stands alone. The second place is neither a folder nor spelled as one,
+  since a copy into a folder lands under the name of its source, which the place does not
+  spell. Neither place may have as its last name, as spelled or once every link in it is
+  followed, a program the row takes at its word (`sed`, `cd`, `cp` and the readers), which is
+  how a copy could give a later sed another meaning. The row does not look for a second name (a
+  hard link) of such a program. A copy or a reader before the first such sed, a copy with an
+  option, a relative place or a folder to land in, and any other command keep the call read as
+  before. Every file word
   is judged as before and is written out, as is the folder of a `cd`, and the expression is still judged as the name of a file in every folder
   the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
   expression as a file to edit. What the row stops reading is only what the shell never fills
