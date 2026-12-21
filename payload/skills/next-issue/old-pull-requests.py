@@ -34,6 +34,10 @@ BUCKETS. Each old pull request is sorted into one of three, by the first rule th
          or that would not be in the merge bucket itself, or of no open pull request (the
          watcher stops on both), or its base could not be read.
   merge  none of those: it has no conflict and every check on it is green.
+A draft is a question only where a draft means held. In a repository whose drafts wait for their
+merge turn (.claude/drafts-until-turn.json, read by hooks/lib/drafts_until_turn.py as the merge
+helper and the opening step read it, #5018), every pull request opens as a draft and the helper
+marks it ready at its turn, so there the rules above decide it as if it were not one.
 A section of its description saying why it is held (Held as a draft, Before merging) is quoted in
 the question and moves no pull request out of merge (Dan, 2026-12-15).
 What a pull request changes is not judged here. Dan's rule: "if it's ready to merge and all checks

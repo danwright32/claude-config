@@ -5656,6 +5656,17 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   so only a draft, a conflict, a check that did not pass, a review, or a description that waits
   on Dan keeps it from the watcher. One of those is said with what keeps it, for the session to
   put right or ask Dan about.
+- **A draft means held only where drafts do not wait for their turn (#5018, phase 3).** Dan's
+  decision on 2026-12-19 made every pull request in this repository open as a draft that the merge
+  helper marks ready at its turn, so read as before every one of them would be a question for him,
+  and a session's own pull request would never reach the watcher. A draft was a hold everywhere,
+  and still is in every other repository, so the rule is per repository: the switch
+  `.claude/drafts-until-turn.json`, read through `hooks/lib/drafts_until_turn.py`, the one reading
+  the opening step and the merge helper ask too (L261). Where it is on, being a draft decides
+  nothing and the other rules sort the pull request; a hold for Dan is said in the description,
+  which the sign off rule already reads. A switch that could not be read is not read as on: the
+  draft is a question, saying why. The other way was to stop reading drafts as held everywhere,
+  which would have changed what a draft means in repositories that never opened drafts by design.
 - **The check reads the repository it is told.** `check` read the pull request of whatever
   repository the command ran in, and the Stop hook's command had no folder, so from another
   repository's checkout it judged that repository's pull request of the same number and the
@@ -6182,6 +6193,35 @@ decided, and why:
   the test, a held after-update is asked again at the next look and is no fault of the line, and a
   held sweep leaves what it would clean up for a later sweep. Taking any of them off the floor
   would be a direct read the scan refuses until it is entered in its exemptions.
+
+## A pull request is tested on GitHub once, at its turn: drafts until then (#5018, phase 3)
+
+Counted on 2026-12-21 after phase 2, a pull request here was still tested 1.68 times on GitHub, and
+its first run was cancelled on 7 of 19, every one by the update that brought main in. Dan's
+decision of 2026-12-19: pull requests open as drafts, the opening check's local run is what a
+reviewer reads before the turn, and the helper marks the pull request ready at its turn. Phase 2
+already skips a draft's suites and keeps the `tested` status off it, so the merge button cannot
+merge one untested.
+
+- **Ready after the update, never before.** At its turn the helper first brings a draft behind main
+  up to date, which starts no suite since it is still a draft, and only then marks it ready. Marked
+  ready first, the update would cancel the run that marking it ready started, which is the first
+  cause the 2026-12-21 count found.
+- **One predicate, three readers.** The opening step, the helper and the old pull request sorter
+  each act on whether a draft means "waiting for its turn" or "held". They read one switch through
+  one file, `hooks/lib/drafts_until_turn.py` (L261), so a repository is never read one way by the
+  helper and the other by the sorter. The switch is a file of its own on the default branch, not a
+  key of `.claude/merge-ahead.json`, which the reuse decision reads as an input: drafts need no merge
+  line, and a change to them should not restart every reuse.
+- **A failed read is not off.** Off makes every draft a held one, which in a repository whose drafts
+  wait for their turn would stop every merge there quietly as a hold. So a read that failed stops
+  the helper, naming it, and makes the sorter ask, saying why.
+- **The helper still stops on a draft where drafts mean held.** A draft was the way a session held
+  a pull request for Dan (1 of 51 old pull requests on 2026-12-08), and the helper's stop on one is
+  part of that hold. Marking any draft ready wherever the helper runs would have released those.
+- **Gates unchanged.** Nothing refuses a pull request opened ready where the switch is on, and the
+  merge line's ahead test still refuses a draft. Both change what a gate or the line allows, so they
+  were left for a decision of their own (the pull request for this phase names them).
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
