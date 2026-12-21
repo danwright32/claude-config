@@ -185,6 +185,13 @@ QUOTED_LOG_MOST = 4096
 QUOTED_HOW_MOST = 2 * QUOTED_VALUE_MOST
 
 
+def app_json(text):
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("it holds lists or objects nested deeper than can be read") from None
+
+
 def quoted(value, most=QUOTED_VALUE_MOST, end=False, written=False):
     if isinstance(value, str) and not written:
         text = value
@@ -195,7 +202,8 @@ def quoted(value, most=QUOTED_VALUE_MOST, end=False, written=False):
             text = "(a %s nested too deep to write out)" % type(value).__name__
     kept, size = [], 0
     for c in reversed(text) if end else text:
-        piece = c if c in "\n\t" or c.isprintable() else c.encode("unicode_escape").decode("ascii")
+        piece = (c if c in "\n\t" or c.isprintable()
+                 else c.encode("unicode_escape", errors="backslashreplace").decode("ascii", errors="replace"))
         if size + len(piece) > most:
             break
         kept.append(piece)
@@ -286,7 +294,7 @@ def parse_areas(text, root=None):
     Returns the document with `timeouts` filled from the defaults.
     """
     try:
-        doc = json.loads(text)
+        doc = app_json(text)
     except ValueError as e:
         fail("areas-not-json", "areas.json is not JSON: %s" % e)
     if not isinstance(doc, dict):

@@ -929,7 +929,7 @@ def differs(rdir, texts):
     if there in texts:
         return None
     try:
-        said, own = json.loads(there), json.loads(texts[0])
+        said, own = v.app_json(there), json.loads(texts[0])
     except ValueError:
         return "it is not JSON"
     if not isinstance(said, dict):
@@ -1016,7 +1016,7 @@ def keep_guides(rdir, guides):
             shutil.copyfileobj(f, out)
 
 
-QUOTED_MOST = v.QUOTED_LOG_MOST  # how much of the end of a log is read to be quoted, and the most quoted of it
+QUOTED_MOST = v.QUOTED_LOG_MOST
 
 
 def shown_end(rdir, name, most=QUOTED_MOST):
@@ -1057,7 +1057,7 @@ def drive_wrap(receipt_id, folder=None):
     path = os.path.join(folder or run_folder(receipt_id), DRIVE_WRAP)
     try:
         with open(path, errors="replace") as f:
-            said = json.load(f)
+            said = v.app_json(f.read())
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:

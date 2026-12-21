@@ -467,7 +467,7 @@ def not_kept(rdir):
         there = egress.beside(rdir)
         if there is None:
             v.fail("receipt-missing", "no receipt %s at %s" % (run_id(rdir), egress.shown(rdir, RECEIPT)))
-        said = json.loads(there)
+        said = v.app_json(there)
         said = said if isinstance(said, dict) else {}
         claims = "; ".join("%s %s" % (what, v.quoted(said.get(key), written=True)) for what, key in (
             ("it stopped at", "stopped_at"), ("its supervisor was process", "supervisor_pid"),

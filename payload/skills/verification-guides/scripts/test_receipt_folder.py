@@ -1279,7 +1279,7 @@ ELSEWHERE = {
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
            "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
            "v.parse_guide", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
-           "v.egress_method", "v.names_this_machine", "v.quoted", "shots.parse_block", "shots.ui_areas")
+           "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "shots.parse_block", "shots.ui_areas")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
 # one of these reaches a receipt folder by none of the names the scan follows.
 ONLY_IN = {
@@ -1821,13 +1821,10 @@ QUOTED_KEYS = ("stopped_at", "supervisor_pid", "serve_pgid", "egress_monitor_pgi
 
 
 def unprinted(text):
-    """The characters of `text` a terminal would act on and not show, a line break and a tab aside."""
     return sorted({c for c in text if not c.isprintable() and c not in "\n\t"})
 
 
 class QuotedTests(unittest.TestCase):
-    """verification.quoted, which every refusal quotes what the served app wrote through."""
-
     def test_what_fits_is_quoted_as_it_is(self):
         for text in ("/a/folder/it/names", "x" * v.QUOTED_VALUE_MOST, "two lines\nand\ta tab", "caf" + chr(0xE9)):
             with self.subTest(text=text[:20]):
@@ -1880,9 +1877,6 @@ class QuotedTests(unittest.TestCase):
 
 
 class QuotedRefusalTests(unittest.TestCase):
-    """No file the served app can write fills a refusal that quotes it, or redraws the terminal
-    the refusal is read in."""
-
     RID, OLD = "20260101T000000Z-0000000-abcdef", "20260101T000000Z-1111111-abcdef"
 
     def setUp(self):
@@ -1908,8 +1902,6 @@ class QuotedRefusalTests(unittest.TestCase):
             f.write(raw)
 
     def receipts(self):
-        """{what it holds: a receipt of exactly the most bytes one is read at}, as the served app
-        can leave beside a run."""
         room = egress.BESIDE_MAX
         each = room // (len(QUOTED_KEYS) + 1)
 
@@ -1932,6 +1924,7 @@ class QuotedRefusalTests(unittest.TestCase):
             "keys that redraw a terminal": sized(redrawn),
             "a list": sized(["A" * (room - 100)]),
             "no JSON": b"{" + b"A" * (room - 1),
+            "lists nested deeper than JSON is read": b"[" * room,
         }
         for what, raw in made.items():
             self.assertEqual(len(raw), room, what)
@@ -2144,8 +2137,6 @@ class QuotedRefusalTests(unittest.TestCase):
 
 
 class QuotedRefusalRunTests(runs.RunFixture):
-    """The same, through a run started and refused as a person would see it."""
-
     def test_a_serve_that_floods_its_log_and_ends_is_refused_in_a_fixed_size(self):
         os.makedirs(os.path.join(self.repo, "scripts"))
         with open(os.path.join(self.repo, "scripts", "flood.py"), "w") as f:
@@ -2163,7 +2154,7 @@ class QuotedRefusalRunTests(runs.RunFixture):
         sha = self.commit()
         kept = egress.kept_root(self.home)
         os.makedirs(os.path.join(kept, "locks"))
-        os.chmod(kept, 0o500)  # the project's lock can still be taken, and no run's folder made
+        os.chmod(kept, 0o500)
         try:
             r = self.start(sha)
         finally:
