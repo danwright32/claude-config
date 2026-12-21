@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L942. Store every key, token or password in a hosting env store as its encrypted secret type; plain text is readable to anyone with dashboard access.
 - L935. A trusted process must never delete, kill or excuse on the word of a file a less trusted one can write, since that file then decides for it.
 - L923. Read a test switch's marker from somewhere the guarded caller cannot set, or any program reaching the guard turns on every test seam behind it.
 - L912. A CI job that runs pull request code holds no write permission; do the writes in a separate job that runs none of that code.
