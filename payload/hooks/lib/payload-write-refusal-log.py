@@ -83,7 +83,7 @@ READINGS = {
     "unread call": "no reading: the tool call itself could not be read",
     "failed reading": "no reading: the reading of where the command writes failed partway",
 }
-MARKS = "\x01\x02\x03\x04\x05"
+MARKS = "\x01\x02\x03\x04\x05\x07\x08"
 OUT_OF_TIME = "the writer ran out of its time"
 # What the time limit's handler needs: the sentence once it is known, the log folder where one was
 # named, when the refusal was, and whether its record is in the log yet.
@@ -117,10 +117,12 @@ def readings_of(origins, line, explicit, tool):
     by = origins.get("by") if isinstance(origins.get("by"), dict) else {}
     found = by.get(line)
     if found is None:
+        # A reading marks the path a link is made at and the text a link holds, and the real
+        # path step hands the same path on without its mark.
         plain = {}
         for k, v in by.items():
-            plain.setdefault(k.lstrip("\x03\x05"), v)
-        found = plain.get(line.lstrip("\x03\x05"))
+            plain.setdefault(k.lstrip("\x03\x05\x07\x08"), v)
+        found = plain.get(line.lstrip("\x03\x05\x07\x08"))
     if isinstance(found, str):
         found = [found]
     found = [r for r in (found or []) if isinstance(r, str)]

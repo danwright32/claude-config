@@ -264,7 +264,7 @@ if [ "$got" = "src/send.ts payload/hooks/poll.sh " ]; then pass=$((pass+1)); els
 got="$(bash "$LIB" files < "$WORK/diff" | tr '\n' ' ')"
 if [ "$got" = "$want" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: 'failure-handling.sh files' listed [$got], expected [$want]"; fi
 # The lessons review's input carries whole files after the diff, each headed `===== FULL FILE`
-# (lib/ai-review-common.sh). Their lines are not added lines, even one that happens to begin with +.
+# (lib/ar-review-diff.sh). Their lines are not added lines, even one that happens to begin with +.
 cat > "$WORK/fulldiff" <<'FULL'
 diff --git a/src/clean.ts b/src/clean.ts
 --- a/src/clean.ts

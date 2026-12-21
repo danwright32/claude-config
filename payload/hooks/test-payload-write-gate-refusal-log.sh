@@ -182,6 +182,50 @@ refused "n06: a script file that links into payload is refused"
 last_says "n06: it names the script file reading" "(script files)"
 field_is "n06: the record names the same" "$LOG" '"script files" in r["readings"]' "True"
 
+# The reading marks the path a typed symbolic link is made at, and the text the link holds, and
+# the real path step hands each on without its mark. The refusal names the reading that found
+# the path all the same, as it does for a hard link, whose words carry no mark.
+fresh
+runbash "ln $FIX/elsewhere/a.txt $FIX/dev/payload/hooks/hard.sh"
+refused "n11: a hard link made in a payload folder is refused"
+READING11="$(field "$LOG" 'r["readings"]')"
+fresh
+runbash "ln -s $FIX/elsewhere/a.txt $FIX/dev/payload/hooks/new.sh"
+refused "n12: a typed symbolic link made in a payload folder is refused"
+field_is "n12: the record names the reading that found the path of the link, as for the hard link" "$LOG" 'r["readings"]' "$READING11"
+field_is "n12: and that is the reading of the lines of the command" "$LOG" 'r["readings"]' "['lines']"
+last_says "n12: its last line names the same" "(lines)"
+field_is "n12: what was refused is the path of the link, with no mark on it" "$LOG" 'r["what"]' "$FIX/dev/payload/hooks/new.sh"
+fresh
+runbash "ln -s $FIX/dev/payload/LESSONS.md $FIX/elsewhere/to-lessons"
+refused "n13: a typed symbolic link whose text is a payload file is refused"
+field_is "n13: the record names the reading that found the text of the link" "$LOG" 'r["readings"]' "['lines']"
+last_says "n13: its last line names the same" "(lines)"
+field_is "n13: what was refused is the payload file, with no mark on it" "$LOG" 'r["what"]' "$FIX/dev/payload/LESSONS.md"
+fresh
+runbash "ln -s payload/LESSONS.md ../elsewhere/to-lessons" "$FIX/dev"
+refused "n14: the same with the text and the link named from where the call runs"
+field_is "n14: the record names a reading of the command, never the real path reading alone" "$LOG" 'r["readings"] != ["real path"] and r["readings"] != ["unknown"]' "True"
+# Where the real path step does not run, a line reaches the writer with its mark still on it.
+# The writer is run here as the gate runs it, on such a line, with the origins keyed by it. What
+# it recorded is compared with its control characters written out, so a mark left on shows.
+writer_given(){ # writer_given <line> <reading>: the writer on one line, the Bash call a stand in
+  python3 -c '
+import json, sys
+print(json.dumps({"by": {sys.argv[1]: [sys.argv[2]]}}))
+' "$1" "$2" > "$FIX/origins.json"
+  bashcall "true" | env PWG_LOG="$LOG" PWG_READING="" PWG_LINE="$1" PWG_TOOL=Bash PWG_GATE="$HOOK" \
+    PWG_REDACT="$DIR/lib/ai-review-common.sh" python3 -B -I "$DIR/lib/payload-write-refusal-log.py" 3< "$FIX/origins.json" > "$FIX/writer.out" 2>/dev/null
+}
+fresh
+writer_given $'\x07'"$FIX/dev/payload/hooks/new.sh" lines
+field_is "n15: a line still marked as the path a link is made at is recorded as that path" "$LOG" 'r["what"].encode("unicode_escape").decode()' "$FIX/dev/payload/hooks/new.sh"
+field_is "n15: under the reading that found it" "$LOG" 'r["readings"]' "['lines']"
+fresh
+writer_given $'\x03\x08'"$FIX/dev/payload/LESSONS.md" lines
+field_is "n16: a line still marked as the text a link holds is recorded as that path" "$LOG" 'r["what"].encode("unicode_escape").decode()' "$FIX/dev/payload/LESSONS.md"
+field_is "n16: under the reading that found it" "$LOG" 'r["readings"]' "['lines']"
+
 fresh
 mkdir -p "$FIX/nolib/lib"
 cp "$HOOK" "$FIX/nolib/payload-write-gate.sh"

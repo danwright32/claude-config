@@ -412,7 +412,7 @@ fh_files() {
     # name is what stands before the first tab (a path holding a tab itself git writes quoted).
     /^\+\+\+ / { f = substr($0, 5); sub(/\t.*$/, "", f); sub(/^b\//, "", f); if (f == "/dev/null") f = ""; next }
     /^diff --git / { f = ""; next }
-    # The lessons review appends whole files AFTER its diff (lib/ai-review-common.sh), so the first
+    # The lessons review appends whole files AFTER its diff (lib/ar-review-diff.sh), so the first
     # such header ends the diff. Their text is not added lines, even a line beginning with + or a
     # diff header quoted inside a test file, so nothing past it is read.
     /^===== FULL FILE / { exit }

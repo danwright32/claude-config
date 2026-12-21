@@ -72,6 +72,7 @@ reading that showed something is recorded: none, silent or stream-loss.
 import argparse
 import collections
 import datetime
+import functools
 import json
 import os
 import re
@@ -478,8 +479,49 @@ SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
 
 SCHEME = "[A-Za-z][A-Za-z0-9+.-]*"
 HELPER_ADDRESS = re.compile("(%s)::(.*)" % SCHEME, re.DOTALL)  # what git hands to a remote helper
-URL_ADDRESS = re.compile("(%s)://([^/?#]*)" % SCHEME)
-ESCAPE = re.compile("(%[0-9A-Fa-f]{2})")
+URL_ADDRESS = re.compile("(%s)://(([^/?#]*).*)" % SCHEME, re.DOTALL)  # the scheme, all after it, the host's part of that
+EXT_WORD = re.compile("(?:%.|[^ ])+", re.DOTALL)  # git splits an ext:: command at a space no percent sign stands before
+EXT_ESCAPE = re.compile("%([ %])")  # the space and the percent sign such a command writes behind a percent sign
+
+
+def flag_values(words):
+    """What the words of an `ext::` command hand its flags: what follows the = of a word that starts
+    with a dash, the word after one with no =, and what follows the letter of a single dash flag
+    (`-tVALUE`). Which flags take a value cannot be known here, so each of those is taken for one.
+    A word of nothing but dashes ends the flags, and is neither a flag nor a value."""
+    for at, word in enumerate(words):
+        if not word.startswith("-") or not word.strip("-"):
+            continue
+        _, equals, value = word.partition("=")
+        if equals:
+            yield value
+        elif at + 1 < len(words) and words[at + 1].strip("-"):
+            yield words[at + 1]
+        if not word.startswith("--"):
+            yield word[2:]
+
+
+def userinfos(address):
+    """(the scheme `address` is read under, what it writes before each @ that can end its user's
+    part). An address with no scheme is scp style, which git reads as ssh: there an @ after a slash
+    is inside a path and names no user, and a colon after the first @ stands before a path, so what
+    follows it is no password. Under a scheme the user's part ends at the last @ before the first
+    / ? or #, and a password is read up to every later @ as well, since one can hold any of those
+    unescaped. With no @ before them, what follows a colon there is taken for the start of such a
+    password when it can be no port number, and for a port, with nothing carried, when it can."""
+    url = URL_ADDRESS.match(address)
+    if not url:
+        colon_first = ":" in address.partition("@")[0]
+        befores = [address[:at.start()] for at in re.finditer("@", address)]
+        return "ssh", [before for before in befores if "/" not in before and (colon_first or ":" not in before)]
+    after_scheme, host_part = url.group(2), url.group(3)
+    if "@" in host_part:
+        password = ":" in host_part.rpartition("@")[0]
+    else:
+        port = host_part.partition(":")[2]
+        password = bool(port) and not re.fullmatch("[0-9]*", port) and not host_part.startswith("[")
+    ends = [at.start() for at in re.finditer("@", after_scheme)]
+    return url.group(1).lower(), [after_scheme[:end] for end in ends if password or end < len(host_part)]
 
 
 def carried(origin):
@@ -487,56 +529,137 @@ def carried(origin):
     address writes it. The one user name left out is a plain ssh address's with no password, even an
     empty one (`git` in ssh://git@host or git@host:path), since there the key is the secret and the
     user name a common word that hiding would take out of every message. A plain ssh address has an
-    ssh scheme or is scp style (user@host:path), which git reads as ssh; one behind a helper
-    (`https::`, `ext::`) is not plain, and every word of an `ext::` command is read as an address.
-    What stands between a colon and the @ of a scp style address is taken for a password though git
-    reads none there, so that a mistyped address hides more and never less."""
+    ssh scheme or is scp style (user@host:path); one behind a helper (`https::`, `ext::`) is not
+    plain. Every word of an `ext::` command is read as an address, and so is each value it hands a
+    flag (see flag_values), which is carried whole as well: a token is passed that way. What such a
+    command writes behind a percent sign is carried both ways.
+    What stands between a colon and an @ of a scp style address is taken for a password though git
+    reads none there, and a password is read up to each @ it could end at (see userinfos), so that a
+    mistyped address hides more and never less."""
     helper = HELPER_ADDRESS.fullmatch(origin)
+    ext = bool(helper) and helper.group(1).lower() == "ext"
+    found = []
     if not helper:
         addresses = [origin]
-    elif helper.group(1).lower() == "ext":
-        addresses = helper.group(2).split()
+    elif ext:
+        addresses = EXT_WORD.findall(helper.group(2))
+        found = list(flag_values(addresses))
+        addresses = addresses + found
     else:
         addresses = [helper.group(2)]
-    found = []
     for address in addresses:
-        url = URL_ADDRESS.match(address)
-        if url:
-            scheme, (userinfo, at, _) = url.group(1).lower(), url.group(2).rpartition("@")
-        else:
-            scheme, (userinfo, at, _) = "ssh", address.partition("@")
-            if "/" in userinfo:  # an @ inside a path names no user
-                continue
-        if not at:
-            continue
-        user, colon, password = userinfo.lstrip("[").partition(":")
-        found.append(password)
-        if colon or helper or scheme not in SSH_SCHEMES:
-            found.append(user)
+        scheme, befores = userinfos(address)
+        for before in befores:
+            user, colon, password = before.lstrip("[").partition(":")
+            found.append(password)
+            if colon or helper or scheme not in SSH_SCHEMES:
+                found.append(user)
+    if ext:
+        found = found + [EXT_ESCAPE.sub(r"\1", secret) for secret in found]
     return [secret for secret in found if secret]
 
 
-def any_spelling(secret):
-    """A pattern for `secret` as the address writes it and percent decoded, with any of its
-    characters escaped or not and each escape in either case: git and the programs it runs print an
-    address's parts decoded or encoded again, and urlsplit style parsing alone sees one spelling.
-    The spelling as written is matched apart from the decoded one because an escape that decodes to
-    no UTF-8 has no character to stand for it."""
-    written = "".join("(?i:%s)" % part if ESCAPE.fullmatch(part) else re.escape(part) for part in ESCAPE.split(secret))
-    return "%s|%s" % (written, "".join(
-        "(?:%s|(?i:%s))" % (re.escape(c), "".join("%%%02x" % b for b in c.encode("utf-8", "replace")))
-        for c in urllib.parse.unquote(secret)))
+def readings(secret):
+    """`secret` as the address writes it, percent decoded, and decoded again until no escape is
+    left: a program may print it having decoded it any number of times. A byte that decodes to no
+    UTF-8 is kept as the lone surrogate Python's surrogateescape stands for it."""
+    read = [secret]
+    while True:
+        raw = urllib.parse.unquote_to_bytes(read[-1].encode("utf-8", "surrogateescape"))
+        again = raw.decode("utf-8", "surrogateescape")
+        if again == read[-1]:
+            return read
+        read.append(again)
+
+
+BACKSLASHED = {"\a": "\\a", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\v": "\\v", "\f": "\\f", "\r": "\\r",
+               "\\": "\\\\", '"': '\\"', "'": "\\'"}
+
+
+BEGINS_ITS_OWN_ESCAPE = "%\\'"
+
+
+def in_hex(text):
+    """A pattern for `text`, which writes numbers in lower case hexadecimal, in either case."""
+    return "".join("[%s%s]" % (c, c.upper()) if c in "abcdef" else re.escape(c) for c in text)
+
+
+@functools.lru_cache(maxsize=None)
+def written(char):
+    """Patterns for the ways a message writes one character of a secret: as itself; percent
+    escaped; behind a backslash as git quotes a path and Python writes a string (by name, by its
+    bytes in octal or hexadecimal, by its number); as a shell's single quotes are left for a quote
+    or an exclamation mark; and a space as the plus sign a form makes of it. A byte that is no
+    UTF-8 is also written as the replacement character a reader puts in its place. The character
+    itself comes first, but for a percent sign, a backslash and a single quote, which come last:
+    each begins a longer way of writing itself, and the longer one is to be found."""
+    raw = char.encode("utf-8", "surrogateescape")
+    no_utf8 = "\udc80" <= char <= "\udcff"
+    ways = list(written("\ufffd")) if no_utf8 else []
+    ways.append(in_hex("".join("%%%02x" % byte for byte in raw)))
+    if char in BACKSLASHED:
+        ways.append(re.escape(BACKSLASHED[char]))
+    if not (char.isascii() and char.isprintable()):
+        ways.append(re.escape("".join("\\%03o" % byte for byte in raw)))
+        ways.append(in_hex("".join("\\x%02x" % byte for byte in raw)))
+        if not no_utf8:
+            ways.append(in_hex(("\\x%02x" if ord(char) < 0x100 else "\\u%04x" if ord(char) < 0x10000 else "\\U%08x")
+                               % ord(char)))
+    if char == "'":
+        ways += [re.escape("'\\''"), re.escape("'\"'\"'")]
+    if char == "!":
+        ways.append(re.escape("'\\!'"))
+    if char == " ":
+        ways.append(re.escape("+"))
+    if not no_utf8:
+        ways.insert(len(ways) if char in BEGINS_ITS_OWN_ESCAPE else 0, re.escape(char))
+    return tuple(dict.fromkeys(ways))
+
+
+def any_spelling(reading):
+    """A pattern for one reading of a secret with each of its characters written any way of
+    `written`, or None for a reading that is nothing but white space, which would be found
+    everywhere. A run of white space is matched by any shorter run as well, and one at either end
+    by none at all, since a message can reach unsaid with each run of its white space made one
+    space and none left at its ends. Of bytes that are no UTF-8 standing together, each after the
+    first may be missing, since a reader puts one replacement character for several. A reading of
+    any length is found wherever it stands, inside a longer word too: a short one costs a message
+    some of its words, and shows nothing."""
+    runs = re.split(r"(\s+)", reading)  # the runs of white space are the odd ones
+    if not "".join(runs[::2]):
+        return None
+    spelled = []
+    for at, run in enumerate(runs):
+        if at % 2:
+            at_an_end = (at == 1 and not runs[0]) or (at == len(runs) - 2 and not runs[-1])
+            escaped = sorted({way for char in run for way in written(char)[1:]})
+            spelled.append("(?:%s){%d,%d}" % ("|".join(["\\s"] + escaped), 0 if at_an_end else 1, len(run)))
+            continue
+        for before, char in zip(" " + run, run):
+            follows_one = "\udc80" <= before <= "\udcff" and "\udc80" <= char <= "\udcff"
+            spelled.append("(?:%s)%s" % ("|".join(written(char)), "?" if follows_one else ""))
+    return "".join(spelled)
 
 
 def unsaid(text, origin):
     """`text` with the origin address taken out, and with it every spelling of the passwords and
-    user names it carries (see carried and any_spelling): an address can hold a token."""
+    user names it carries (see carried, readings and any_spelling): an address can hold a token.
+    The address is found whatever a reader made of its white space."""
     if not origin:
         return text
-    secrets = sorted(set(carried(origin)), key=lambda s: (-len(urllib.parse.unquote(s)), s))
-    # One pass over the text, so a later secret is never looked for inside an earlier one's stand in.
-    spelled = re.compile("|".join([re.escape(origin)] + [any_spelling(s) for s in secrets]))
-    return spelled.sub(lambda m: "<its origin>" if m.group(0) == origin else "<hidden>", text)
+    secrets = {reading for secret in carried(origin) for reading in readings(secret)}
+    hide = [("\\s+".join(re.escape(part) for part in origin.split()), "<its origin>")]
+    hide += [(any_spelling(secret), "<hidden>") for secret in sorted(secrets, key=lambda s: (-len(s), s))]
+    # Every match is taken from the text as it came, so no secret is looked for inside another's
+    # stand in, and of two that start together the origin's and then the longer secret's names it.
+    found = sorted((match.start(), rank, match.end()) for rank, (pattern, _) in enumerate(hide) if pattern
+                   for match in re.finditer(pattern, text) if match.end() > match.start())
+    said, done = [], 0
+    for start, rank, end in found:
+        if start >= done:
+            said += [text[done:start], hide[rank][1]]
+        done = max(done, end)
+    return "".join(said) + text[done:]
 
 
 def record_reading(plan, rec, say, env=None, parent=None, run=subprocess.run, library=None):
