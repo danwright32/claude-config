@@ -1590,7 +1590,9 @@ mt__handed_quote() {  # $1 = a word
 mt__handed_at() {  # $1 = a record of the reading held, $2 = merge | push | script | any
   local at n k j w base text kind su=0 inside="" file=0
   MT__HANDED=(); MT__HANDED_NAME=""
-  [ -z "${PS__R_TOOL[$1]}" ] && [ -n "${PS__R_CMD[$1]}" ] || return 1
+  # A name in capitals the reader marks (capitals_field) is a program handed words like any other.
+  case "${PS__R_TOOL[$1]}" in ''|capitals$'\x1d'*) ;; *) return 1 ;; esac
+  [ -n "${PS__R_CMD[$1]}" ] || return 1
   # The one wrapper read here is a program named by a path, which the reader records as a
   # script file run by it.
   case "${PS__R_WRAP[$1]}" in ''|direct$'\x1d'*) ;; *) return 1 ;; esac
@@ -1770,7 +1772,7 @@ mt__fn_scan() {
       git$'\x1d'*)
         sub="${PS__R_TOOL[$i]#git$'\x1d'}"
         case "${sub%%$'\x1d'*}" in *'$'*|*'`'*) hand=1 ;; esac ;;
-      '')
+      ''|capitals$'\x1d'*)
         if [ -z "${PS__R_WRAP[$i]}" ]; then
           case "${PS__R_WORDS[$i]}" in
             *'$@'*|*'$*'*|*'${@'*|*'${*'*|*'$'[0-9]*|*'${'[0-9]*)
@@ -1916,7 +1918,9 @@ mt__unread_route() {  # $1 = command
   local key="$MT_SESSION_DIR"$'\x1f'"$1"
   if [ "$MT__ROUTE_CMD" = "$key" ] && [ -n "$1" ]; then return "$MT__ROUTE_RC"; fi
   MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
-  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__handed_script_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1"
+  # A git command whose subcommand nothing places is asked last, so a command another route
+  # refuses keeps that route's sentence (mt__git_unplaced_route, claude-config#5456).
+  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__handed_script_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1" || mt__git_unplaced_route "$1"
   MT__ROUTE_RC=$?
   MT__ROUTE_CMD="$key"
   return "$MT__ROUTE_RC"
@@ -2445,6 +2449,17 @@ def run_args(t, name):
 FROM_FILE = re.compile(r"\$\(\s*(?:cat\s|<\s*[^<(\s])|`\s*cat\s")
 MAX_MATCHES = 32
 unread = []
+# The texts that hold a git command whose subcommand nothing places (claude-config#5456), which
+# mt__git_unplaced then reads: the reader marks one in its field, and a record that runs no git
+# by its reading can still be git in capitals or a name in braces no reading works out. Only
+# which texts are read for a push hangs on this; the refusal is that function alone.
+odd_git = set()
+def git_odd(rest, field, wrapper, why):
+    if field.startswith("git\x1d"):
+        return field.split("\x1d")[2] not in ("", "own")
+    if field:
+        return field.startswith("capitals\x1d")
+    return wrapper == sw.BRACE and why == sw.WHY_BRACE
 def fed_file(rest):
     # The script file a shell whose input is redirected runs, where its words say: the file it is
     # handed, or with none the one file its input comes from. None where its commands come down a
@@ -2861,6 +2876,8 @@ def walk(text, d, depth, me):
     for rd, t, wrapper, why, _ in every:
         rest, assigns, field = sw.program_field(t)
         fields.append((t.strip(), rest.strip(), assigns, field))
+        if git_odd(rest, field, wrapper, why):
+            odd_git.add(me)
     ctx = contexts([f[0] for f in fields])
     texts[me] = (text, fields, ctx)
     for f, here in zip(fields, ctx):
@@ -2925,9 +2942,10 @@ def walk(text, d, depth, me):
 def pushing(key):
     # The whole script, where a command of it names a push: a push is judged by the commands before
     # it and the folder each runs in, which a cut to single lines would lose. A name given the
-    # value push counts as naming one: it can be the subcommand of git on another line.
+    # value push counts as naming one: it can be the subcommand of git on another line. So does
+    # a git command whose subcommand nothing places (git_odd), which names none and may run one.
     text, fields, _ = texts[key]
-    return text if any("push" in rest or "=push" in re.sub("[\"\x27]", "", t) for t, rest, _, _ in fields) else ""
+    return text if key in odd_git or any("push" in rest or "=push" in re.sub("[\"\x27]", "", t) for t, rest, _, _ in fields) else ""
 walk(cmd, cwd, 0, "")
 out = [(p, reduced(p), pushing(p)) for p in order]
 clean = lambda s: s.replace("\x00", " ").replace("\x1d", " ").replace("\x1e", " ").replace("\x1f", " ")
@@ -3283,7 +3301,9 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
     dir="${rest%%$'\x1d'*}"
     case "$dir" in "") dir="$base" ;; /*) ;; *) dir="$base/$dir" ;; esac
     MT_SESSION_DIR="$dir"
-    if mt__push_route_read "$3"; then
+    # A git command of the file's whose subcommand nothing places is asked last, so a refusal of
+    # the push reading keeps its own sentence (claude-config#5456).
+    if mt__push_route_read "$3" || mt__git_unplaced "$3"; then
       MT_ROUTE_KIND=script
       MT_ROUTE_WHY="this command runs the script file $1, which ${MT_ROUTE_WHY#this command }"
       return 0
@@ -4998,7 +5018,7 @@ mt__push_handed() {  # $1 = command
       git$'\x1d'*)
         sub="${PS__R_TOOL[$i]#git$'\x1d'}"; sub="${sub%%$'\x1d'*}"
         case "$sub" in *'$'*|*'`'*) subs[${#subs[@]}]="$sub" ;; esac ;;
-      '')
+      ''|capitals$'\x1d'*)
         if [ -z "${PS__R_WRAP[$i]}" ]; then
           case $'\x1f'"${PS__R_WORDS[$i]}"$'\x1f' in
             *$'\x1f'push$'\x1f'*) [ "$MT__PUSH_SCRIPT" = 1 ] || calls[${#calls[@]}]="$i" ;;
@@ -5140,6 +5160,114 @@ MTEOF
     if git -C "$dir" rev-parse --verify --quiet "refs/remotes/$c" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
   done
   return 1
+}
+
+# ---- a git command whose subcommand cannot be placed (claude-config#5456) ----
+# Every reading above asks whether a git command's subcommand is the word push. A subcommand the
+# reader cannot place is none it can ask that of, and review after review found one more
+# spelling of a push to the default branch written that way. So the spellings are not taught:
+# a git command whose subcommand is not read as a plain word naming a command of git's own is
+# refused by name, whatever it would have run. lib/shell-words.py says which those are, in the
+# command's field (git_unplaced):
+#
+#   word    the subcommand is made by the shell as it runs: a brace range (`git pus{h..h}`), a
+#           substitution, a variable, a pattern
+#   front   a substitution written bare stands in front of it, whose output the shell cuts
+#           into words, so which word is the subcommand is not known
+#   option  an option in front of it is none of git's the reader knows, and may take the next
+#           word as its value
+#   alias   it is a plain word that is no command of git's own, which a setting of git's can
+#           make another name for push (`git -c alias.p=push p`)
+#   xargs   xargs hands git words nothing reads, with no subcommand written or with a push
+#   own     it is the arguments of the function or script it stands in ("$@"). A function a
+#           typed command defines is read where it is called (mt__push_handed), and in a script
+#           file the words handed to a function of the script's own are left unread (#4563),
+#           so this is refused only in a typed command that defines no function, where the
+#           words are the shell's own
+#
+# Two more are refused, from a record that runs no git by the reader's reading: git's name in
+# capitals, which a file system that ignores capitals runs as git and the reader marks in a
+# field of its own (capitals_field), and a program whose name is in braces the reader does not
+# work out (a range, braces inside braces), which can spell git with no word of the line naming
+# it and which the reader gives as the wrapper of the record.
+#
+# Asked last, as a route of its own for a typed command (mt__git_unplaced_route) and after the
+# push reading of a script file (mt__script_pushes), so a command another reading refuses keeps
+# that reading's sentence. A suite with
+# its pass (mt__push_in_suite) keeps every push on this machine whatever its subcommands are
+# made of, and is not refused here.
+mt__route_git_unplaced() {  # $1 = what the command runs, and why it cannot be placed, $2 = how to write it
+  MT_ROUTE_KIND=push
+  MT_ROUTE_WHY="this command runs $1, so whether it pushes another branch onto the default branch cannot be read before the command runs, and it is refused by name. $2 A push that lands another branch on the default branch is refused then as well: open a pull request for the branch and merge it with gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+}
+
+mt__git_unplaced() {  # $1 = command
+  local rc i end tool sub code name what="" how=""
+  case "$1" in *[Gg][Ii][Tt]*) ;; *) ps__may_build "$1" || return 1 ;; esac
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || return 1
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    tool="${PS__R_TOOL[$i]}"
+    case "$tool" in
+      git$'\x1d'*)
+        tool="${tool#git$'\x1d'}"; sub="${tool%%$'\x1d'*}"; tool="${tool#*$'\x1d'}"; code="${tool%%$'\x1d'*}"
+        case "$code" in
+          own)
+            if [ "$MT__PUSH_SCRIPT" = 0 ]; then
+              case "$1" in
+                *'()'*|*'( )'*|*function[[:space:]]*) ;;
+                *) code=word ;;
+              esac
+            fi ;;
+        esac
+        case "$code" in
+          word)
+            what="git with a subcommand that is not written as a plain word ($sub), which the shell makes as it runs"
+            how="Write the subcommand as the plain word it is, as git status or git push origin <branch>." ;;
+          front)
+            what="git with a word in front of its subcommand that the shell fills in as it runs (a substitution written bare, whose output is cut into words), which leaves the subcommand unknown"
+            how="Put the substitution in double quotes, which keeps what it prints one word, as git -C \"\$(pwd)\" status, or write its value out." ;;
+          option)
+            what="git with an option in front of its subcommand that no reading knows, which may take the next word as its value"
+            how="Write the command with no such option in front of its subcommand, as git push origin <branch>." ;;
+          alias)
+            what="git with the subcommand $sub, which is no command of git's own and which a setting of git's (an alias) can make another name for push"
+            how="Write git's own name for the command, as git push origin <branch>. A program git runs under that name is run by its own name in its place, as git-$sub." ;;
+          xargs)
+            what="git with its words handed in by xargs, which nothing here reads"
+            how="Write the git command with its words on the command itself, as git push origin <branch>." ;;
+        esac ;;
+      capitals$'\x1d'*)
+        # The reader's mark for git's name in capitals (capitals_field), typed bare or behind a
+        # runner, rtk among them.
+        name="${tool#capitals$'\x1d'}"; name="${name%%$'\x1d'*}"
+        what="a program named $name, git's name in capitals, which a file system that ignores capitals runs as git and no gate reads as git"
+        how="Write git's name in small letters, as git push origin <branch>." ;;
+      '')
+        case "${PS__R_WRAP[$i]}" in
+          brace$'\x1d'"its name is written with braces"*)
+            what="a program whose name is written with braces the shell expands, in a form no reading works out, which can spell git"
+            how="Write the program's name out, as git push origin <branch>." ;;
+        esac ;;
+    esac
+    if [ -n "$what" ]; then
+      ! mt__push_in_suite || return 1
+      mt__route_git_unplaced "$what" "$how"
+      # A suite that lacks one thing for its pass is told what (mt__push_suite_says).
+      ! mt__push_suite_says || MT_ROUTE_WHY+=" $MT__SUITE_SAYS"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  return 1
+}
+
+# The route of its own for a typed command, the last one asked (mt__unread_route). A script
+# file's commands are asked where they are read (mt__script_pushes).
+mt__git_unplaced_route() {  # $1 = command
+  [ -n "$MT_SESSION_DIR" ] || return 1
+  mt__git_unplaced "$1"
 }
 
 # The push read as written, then with each name the command sets to plain text filled in, every

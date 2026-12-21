@@ -447,15 +447,18 @@ for g in $merge_gates; do
 done
 if [ "$twos5178" -ge 9 ]; then pass; else fail "#5178 control: the gates refused only $twos5178 of the plain commands as two merges, so the rows for two merges were asked of few commands or none"; fi
 unset DESIGN_SCORE_GATE_PY
-# The pair the first filter and the reader's own test look for is the one the shared reader
-# writes out, and no brace of a payload's own JSON or of an ordinary program is one.
+# The pair the first filter and the reader's own test look for is the one the shells expand, a
+# list the shared reader writes out or a range it marks as one it cannot (a range makes a word
+# as a list does: `git pus{h..h}`, claude-config#5456), and no brace of a payload's own JSON or
+# of an ordinary program is one.
 if declare -F bp_holds_pair >/dev/null; then
-  for c in 'gh pr mer{ge,ge} 7' 'cp notes.txt{,.bak}' '{"tool_name":"Bash","tool_input":{"command":"git {-cx.y=pu,pu}sh origin main"}}'; do
+  for c in 'gh pr mer{ge,ge} 7' 'cp notes.txt{,.bak}' '{"tool_name":"Bash","tool_input":{"command":"git {-cx.y=pu,pu}sh origin main"}}' \
+    'git pus{h..h} origin main' 'echo {1..3}' '{"tool_name":"Bash","tool_input":{"command":"{g..g}it pus{h..h} origin main"}}'; do
     if bp_holds_pair "$c"; then pass; else fail "#5243 bp_holds_pair finds no pair in [$c]"; fi
   done
   for c in '{"tool_name":"Bash","tool_input":{"command":"ls -la"},"cwd":"/x"}' "awk '{print \$1, \$2}' notes.txt" \
-    "python3 -c 'd = {\"a\": 1, \"b\": 2}'" 'echo {1..3}' 'git stash show stash@{0}' "jq '{a: .x, b: .y}' f.json"; do
-    if bp_holds_pair "$c"; then fail "#5243 control: bp_holds_pair finds a pair in [$c], which holds none the reader writes out"; else pass; fi
+    "python3 -c 'd = {\"a\": 1, \"b\": 2}'" 'echo {1 .. 3}' 'echo ../{x}' 'git stash show stash@{0}' "jq '{a: .x, b: .y}' f.json"; do
+    if bp_holds_pair "$c"; then fail "#5243 control: bp_holds_pair finds a pair in [$c], which holds none the shells expand"; else pass; fi
   done
 else
   fail "#5243 lib/merge-first-words.sh brings no bp_holds_pair, the one test for a pair of braces that can make a merge's words"
