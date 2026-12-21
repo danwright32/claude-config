@@ -52,20 +52,26 @@ suite_isolation_no_bytecode(){
 # a suite started from a hook, or from anything a hook started, makes its fixture checkouts' commits,
 # branches and worktrees in the hook's repository. Called by the runner at its top, before its own
 # git calls, and by every suite arming its deadline, so a suite that makes a fixture checkout is
-# covered however it is started; test-suite-deadline.sh refuses a suite that runs git before it arms.
-# GIT_CONFIG_COUNT goes, which leaves any GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n unread.
+# covered however it is started; suite_git_before_arm (lib/suite-arms-check.sh) refuses a suite whose
+# own lines run git before it arms, in the full suite and before a push.
+# The names are every one `git rev-parse --local-env-vars` prints, which test-suite-deadline.sh holds
+# them to, plus the quarantine path and namespace a receiving hook is handed. GIT_CONFIG_COUNT goes,
+# which leaves any GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n unread. GIT_CONFIG_GLOBAL, _SYSTEM and
+# _NOSYSTEM, the GIT_CEILING_ ones and the author and committer ones stay: suites set them on purpose.
 # GIT_ALLOW_PROTOCOL stays: it only narrows what git may fetch. The names are written out, never read
 # from a list, so a reader of the scripts that call it can still follow their variables;
 # suite_isolation_git_repo_vars prints the same names for a check that plants each one.
 suite_isolation_no_git_repo(){
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
-    GIT_CONFIG_COUNT
+    GIT_CONFIG_COUNT GIT_CONFIG GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE \
+    GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE
 }
 suite_isolation_git_repo_vars(){
   printf '%s\n' GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
-    GIT_CONFIG_COUNT
+    GIT_CONFIG_COUNT GIT_CONFIG GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE \
+    GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE
 }
 
 # One seam per line: the variable, then where it points inside the throwaway folder.

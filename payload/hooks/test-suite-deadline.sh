@@ -753,17 +753,20 @@ arms_deadline "$TMPROOT/probe-armed.sh" \
 # Git hands GIT_DIR and the rest to every hook it runs, and a GIT_DIR outranks every git -C, so a
 # suite started from a hook made its fixture checkouts' commits, branches and worktrees in the hook's
 # repository. Arming clears them, the runner clears them too, and every suite arms (above), so the
-# one way left to reach them is a git command before the arm, which the scan below refuses. The
+# one way left to reach them is git run before the arm, which the scan below refuses as far as a
+# plain reading of the suite's own lines can see (lib/suite-arms-check.sh says what it reads). The
 # names are written out here rather than read from lib/suite-isolation.sh, so one dropped there
 # fails here. GIT_ALLOW_PROTOCOL is kept: it narrows what git may fetch.
-GE_NAMES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT"
+GE_NAMES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE"
 ge_git(){ ( for n in $GE_NAMES; do unset "$n"; done; git "$@" ); }
 mk_armed "$TMPROOT/git-env.sh" "for n in $GE_NAMES GIT_ALLOW_PROTOCOL; do printf '%s=%s\n' \"\$n\" \"\${!n-<unset>}\"; done"
 ge_out="$(GIT_DIR="$TMPROOT/nowhere/.git" GIT_WORK_TREE="$TMPROOT/nowhere" GIT_INDEX_FILE="$TMPROOT/nowhere/index" \
   GIT_PREFIX=sub/ GIT_COMMON_DIR="$TMPROOT/nowhere/.git" GIT_OBJECT_DIRECTORY="$TMPROOT/nowhere/objects" \
   GIT_ALTERNATE_OBJECT_DIRECTORIES="$TMPROOT/nowhere/objects" GIT_QUARANTINE_PATH="$TMPROOT/nowhere/objects" \
   GIT_NAMESPACE=decoy GIT_CONFIG_PARAMETERS="'user.name'='decoy'" GIT_CONFIG_COUNT=1 GIT_ALLOW_PROTOCOL=file \
-  SUITE_WALL_POLL=1 bash "$TMPROOT/git-env.sh" 2>&1)"
+  GIT_CONFIG="$TMPROOT/nowhere/config" GIT_SHALLOW_FILE="$TMPROOT/nowhere/shallow" \
+  GIT_GRAFT_FILE="$TMPROOT/nowhere/grafts" GIT_IMPLICIT_WORK_TREE=0 GIT_NO_REPLACE_OBJECTS=1 \
+  GIT_REPLACE_REF_BASE=refs/decoy/ SUITE_WALL_POLL=1 bash "$TMPROOT/git-env.sh" 2>&1)"
 ge_left=""
 for n in $GE_NAMES; do grep -qx "$n=<unset>" <<< "$ge_out" || ge_left="$ge_left $n"; done
 grep -q '^finished$' <<< "$ge_out" && [ -z "$ge_left" ] \
@@ -785,6 +788,16 @@ ge_kept="$( . "$DIR/lib/suite-isolation.sh" || exit 1
 [ -n "$ge_listed" ] && [ -z "$ge_kept" ] \
   && check "#5058 and suite_isolation_no_git_repo clears every name it lists" ok \
   || check "#5058 and suite_isolation_no_git_repo clears every name it lists" "left set: ${ge_kept:-(nothing was listed)}"
+# Git's own list of the settings that belong to one repository, from the git on the machine running
+# this, so a name a later git adds fails here rather than passing through to every suite.
+ge_local="$(git rev-parse --local-env-vars 2>/dev/null)"
+ge_missing=""
+for n in $ge_local; do
+  case " $ge_listed " in *" $n "*) ;; *) ge_missing="$ge_missing $n" ;; esac
+done
+[ -n "$ge_local" ] && [ -z "$ge_missing" ] \
+  && check "#5058 the list covers every name git rev-parse --local-env-vars prints" ok \
+  || check "#5058 the list covers every name git rev-parse --local-env-vars prints" "missing:${ge_missing:- nothing, but git printed no names}"
 
 # End to end, against a decoy named by GIT_DIR as a git hook names its own repository: a fixture
 # checkout's init, commit, branch and worktree, made first by a script that does not arm (the
@@ -842,6 +855,102 @@ git_before_arm "$TMPROOT/probe-not-there.sh" > /dev/null; ge_rc=$?
 [ "$ge_rc" -eq 2 ] \
   && check "#5058 a suite it cannot read is reported unread, not judged" ok \
   || check "#5058 a suite it cannot read is reported unread, not judged" "returned $ge_rc"
+
+# One row per shape (claude-config#5058, review 1). Each probe is a whole suite text; the arm is the
+# real two lines. refused_shape and accepted_shape say what the scan must answer for it.
+mk_shape(){ { printf '#!/usr/bin/env bash\n'; cat; } > "$TMPROOT/shape-$1.sh"; }
+refused_shape(){   # refused_shape <shape> <description>
+  local rc; git_before_arm "$TMPROOT/shape-$1.sh" > /dev/null; rc=$?
+  [ "$rc" -eq 0 ] && check "#5058 the scan refuses $2" ok || check "#5058 the scan refuses $2" "returned $rc"
+}
+accepted_shape(){   # accepted_shape <shape> <description>
+  local rc; git_before_arm "$TMPROOT/shape-$1.sh" > /dev/null; rc=$?
+  [ "$rc" -eq 1 ] && check "#5058 the scan accepts $2" ok || check "#5058 the scan accepts $2" "returned $rc"
+}
+mk_shape args <<EOF
+git "\$@"
+$ARM_LINES
+EOF
+refused_shape args 'git "$@" before the arm'
+mk_shape abs <<EOF
+/usr/bin/git init -q fx
+$ARM_LINES
+EOF
+refused_shape abs 'git by an absolute path before the arm'
+mk_shape quoted <<EOF
+"git" init -q fx
+$ARM_LINES
+EOF
+refused_shape quoted 'a quoted git before the arm'
+mk_shape var <<EOF
+G=git
+\$G init -q fx
+$ARM_LINES
+EOF
+refused_shape var 'git through a variable set to git, before the arm'
+mk_shape array <<EOF
+G=(/usr/bin/git -C fx)
+"\${G[@]}" init -q
+$ARM_LINES
+EOF
+refused_shape array 'git through an array set to git, before the arm'
+mk_shape notgit <<EOF
+G=gitk
+\$G --version
+$ARM_LINES
+EOF
+accepted_shape notgit 'a variable set to something other than git'
+mk_shape fn-after <<EOF
+mkfx() {
+  git init -q "\$1"
+}
+$ARM_LINES
+mkfx fx
+EOF
+accepted_shape fn-after 'git inside a function defined before the arm and called after it'
+mk_shape fn-before <<EOF
+mkfx() {
+  git init -q "\$1"
+}
+mkfx fx
+$ARM_LINES
+EOF
+refused_shape fn-before 'a call before the arm to a function of the suite that runs git'
+mk_shape fn-oneline <<EOF
+mkfx(){ git init -q "\$1"; }
+mkfx fx
+$ARM_LINES
+EOF
+refused_shape fn-oneline 'a call before the arm to a one line function that runs git'
+mk_shape arm-in-fn-late <<EOF
+setup() {
+  . "\$DIR/lib/suite-deadline.sh" || exit 1
+  suite_deadline_arm || exit \$?
+}
+git init -q fx
+setup
+EOF
+refused_shape arm-in-fn-late 'git before the call to a function that arms'
+mk_shape arm-in-fn-early <<EOF
+setup() {
+  . "\$DIR/lib/suite-deadline.sh" || exit 1
+  suite_deadline_arm || exit \$?
+}
+setup
+git init -q fx
+EOF
+accepted_shape arm-in-fn-early 'git after the call to a function that arms'
+# A file the suite sources is not read, and the message says so rather than claiming it (the limit
+# is pinned here so a change to it is a decision, not a drift).
+mk_shape sourced <<EOF
+. "\$DIR/lib/makes-a-fixture.sh"
+$ARM_LINES
+EOF
+accepted_shape sourced 'a helper sourced before the arm, which it does not read'
+case "$SUITE_GIT_BEFORE_ARM_WHY" in
+  *"Not read: git run by a file the suite sources before it arms"*) check "#5058 and its message says it does not read a sourced file" ok ;;
+  *) check "#5058 and its message says it does not read a sourced file" "message: $SUITE_GIT_BEFORE_ARM_WHY" ;;
+esac
 
 # The suites are the ones the RUNNER runs, asked of the runner itself, so the scan and the runner
 # cannot disagree about what a suite is (L41, L247).

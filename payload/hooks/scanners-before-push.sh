@@ -154,7 +154,8 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   exit 2
 }
 # shellcheck source=lib/suite-arms-check.sh
-{ . "$HOOK_DIR/lib/suite-arms-check.sh" 2>/dev/null && declare -F suite_arms_deadline >/dev/null; } || {
+{ . "$HOOK_DIR/lib/suite-arms-check.sh" 2>/dev/null && declare -F suite_arms_deadline >/dev/null \
+    && declare -F suite_git_before_arm >/dev/null; } || {
   payload="$(ps_read_payload)"
   case "$payload" in *SKIP_SCANNERS_CHECK=1*) exit 0 ;; esac
   case "$payload" in *push*) ;; *) exit 0 ;; esac
@@ -801,7 +802,7 @@ $PC_FILES
 EOF
 fi
 if [ -n "$_sc_new_suites" ]; then
-  _sc_unarmed=""; _sc_unread=""
+  _sc_unarmed=""; _sc_unread=""; _sc_git_early=""
   _sc_tree="$(pc_push_tree)"
   _sc_blob="$(mktemp "${TMPDIR:-/tmp}/scanners-suite.XXXXXXXX" 2>/dev/null)" || _sc_blob=""
   while IFS= read -r _f; do
@@ -816,11 +817,20 @@ if [ -n "$_sc_new_suites" ]; then
       1) _sc_unarmed="$_sc_unarmed  $_f"$'\n' ;;
       *) _sc_unread="$_sc_unread  $_f"$'\n' ;;
     esac
+    # And whether it runs git before it arms, the same library's answer the full suite asks
+    # (claude-config#5058). A suite already refused as unarmed is named once, there.
+    [ "$_sc_arm_rc" -eq 0 ] || continue
+    _sc_git_line="$(suite_git_before_arm "$_sc_blob")"
+    case $? in
+      0) _sc_git_early="$_sc_git_early  $_f line $_sc_git_line"$'\n' ;;
+      1) ;;
+      *) _sc_unread="$_sc_unread  $_f"$'\n' ;;
+    esac
   done <<EOF
 $_sc_new_suites
 EOF
   [ -n "$_sc_blob" ] && rm -f "$_sc_blob"
-  if [ -n "$_sc_unarmed" ] || [ -n "$_sc_unread" ]; then
+  if [ -n "$_sc_unarmed" ] || [ -n "$_sc_git_early" ] || [ -n "$_sc_unread" ]; then
     {
       if [ -n "$_sc_unarmed" ]; then
         echo "PUSH BLOCKED: test suites this push adds or changes $SUITE_ARMS_WHY (claude-config#465, #2330):"
@@ -830,8 +840,15 @@ EOF
         echo "to run when it is missing, then call suite_deadline_arm || exit \$?. test-suite-deadline.sh"
         echo "refuses the same suites in the full suite."
       fi
-      if [ -n "$_sc_unread" ]; then
+      if [ -n "$_sc_git_early" ]; then
         [ -n "$_sc_unarmed" ] && echo ""
+        echo "PUSH BLOCKED: test suites this push adds or changes $SUITE_GIT_BEFORE_ARM_WHY (claude-config#5058):"
+        printf '%s' "$_sc_git_early"
+        echo ""
+        echo "Move the arm above that line. test-suite-deadline.sh refuses the same suites in the full suite."
+      fi
+      if [ -n "$_sc_unread" ]; then
+        [ -n "$_sc_unarmed$_sc_git_early" ] && echo ""
         echo "PUSH BLOCKED: these test suites this push adds or changes could not be read from the tree it"
         echo "delivers, so whether they arm their own deadline was not judged (claude-config#2330):"
         printf '%s' "$_sc_unread"

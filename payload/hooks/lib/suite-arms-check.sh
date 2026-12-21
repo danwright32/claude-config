@@ -28,21 +28,73 @@ suite_arms_deadline() {
   return 0
 }
 
-# Why a suite that runs git before it arms is refused (claude-config#5058).
-SUITE_GIT_BEFORE_ARM_WHY="run git before they call suite_deadline_arm, which is what takes git's own repository settings (GIT_DIR and the rest, handed down by any git hook) out of the suite, so that git can act on the repository a hook named; arm first"
+# Why a suite that runs git before it arms is refused (claude-config#5058). It claims only what the
+# reading below sees in the suite's own lines.
+SUITE_GIT_BEFORE_ARM_WHY="run git on a line of their own (git by name, quoted, by an absolute path, or through a variable the file sets to git), or call one of their own functions that does, before they call suite_deadline_arm, which is what takes git's own repository settings (GIT_DIR and the rest, handed down by any git hook) out of the suite, so that git can act on the repository a hook named; arm first. Not read: git run by a file the suite sources before it arms"
 
-# suite_git_before_arm <suite file> -> 0, printing the line number, when a line of code runs git
-# before the first line calling suite_deadline_arm (or in a suite that never calls it); 1 when none
-# does; 2 when the file cannot be read. Read from the text, as suite_arms_deadline is: git is a
-# command word after the start of a line, a space, a ; & | ( { or a backquote, or opening a $( ),
-# optionally behind `command`. A comment line is not code. A message before the arm that uses git
-# as a command word would read as one, and is reworded rather than exempted.
+# suite_git_before_arm <suite file> -> 0, printing the line number, when a line of the suite's own
+# code runs git before the suite arms (or in a suite that never arms); 1 when none does; 2 when the
+# file cannot be read. A plain reading of the text, as suite_arms_deadline is:
+#   - git runs where the word git, "git", 'git', an absolute path ending /git, or $V, ${V} or
+#     "${V[@]}" for a variable V the file sets to one of those, stands as a command word: after the
+#     start of a line, a space, a ; & | ( { ! or a backquote, or opening a $( ).
+#   - A function's lines (from its `name()` line to the } at that line's indent, or that one line)
+#     run when a line outside every function calls it, never where it is defined. A function that
+#     calls suite_deadline_arm arms the suite where it is first called.
+#   - Comment lines are not code. Prose before the arm using git as a command word reads as a run,
+#     and is reworded rather than exempted.
+# Not read: a file the suite sources, and a function called from inside another function.
 suite_git_before_arm() {
   [ -f "$1" ] && [ -r "$1" ] || return 2
   awk '
-    /^[[:space:]]*#/ { next }
-    /^[[:space:]]*suite_deadline_arm([[:space:]]|$)/ { exit }
-    /(^|[[:space:];&|({`]|\$\()(command[[:space:]]+)?git[[:space:]]+[-a-zA-Z]/ { print NR; found = 1; exit }
+    BEGIN {
+      sq = "\047"
+      lead = "(^|[[:space:];&|({`!]|\\$\\()"
+      tail = "([[:space:];)|&<>]|$)"
+    }
+    function cleaned(s) { gsub(/[A-Za-z_][A-Za-z0-9_]*=\([^)]*\)/, "", s); return s }
+    FNR == 1 { pass++ }
+    pass == 1 {
+      if ($0 ~ /^[[:space:]]*#/) next
+      if (match($0, /^[[:space:]]*((export|local|readonly)[[:space:]]+|declare[[:space:]]+-[A-Za-z]+[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=/)) {
+        vname = substr($0, 1, RLENGTH - 1); sub(/^.*[[:space:]]/, "", vname)
+        val = substr($0, RLENGTH + 1); gsub(/["(]/, "", val); gsub(sq, "", val)
+        if (val ~ /^(\/[^[:space:]]*\/)?git([[:space:])]|$)/) vars[vname] = 1
+      }
+      if (open) {
+        infn[FNR] = fname
+        if ($0 ~ ("^" oind "\\}")) open = 0
+        next
+      }
+      if ($0 ~ /^[[:space:]]*[A-Za-z_][A-Za-z0-9_:-]*[[:space:]]*\(\)/ || $0 ~ /^[[:space:]]*function[[:space:]]+[A-Za-z_]/) {
+        match($0, /^[[:space:]]*/); oind = substr($0, 1, RLENGTH)
+        fname = $0; sub(/^[[:space:]]*/, "", fname); sub(/^function[[:space:]]+/, "", fname); sub(/[[:space:]({].*$/, "", fname)
+        infn[FNR] = fname
+        if ($0 ~ /\{/ && $0 ~ /\}[[:space:]]*;?[[:space:]]*$/) next
+        open = 1
+      }
+      next
+    }
+    pass == 2 && !built {
+      g = "(git|\"git\"|" sq "git" sq "|\"?/[^[:space:]\"" sq "]*/git\"?|" sq "/[^[:space:]" sq "]*/git" sq
+      for (v in vars) g = g "|\"?\\$" v "\"?|\"?\\$\\{" v "(\\[@\\])?\\}\"?"
+      gitre = lead g ")" tail
+      built = 1
+    }
+    pass == 2 {
+      if ($0 ~ /^[[:space:]]*#/) next
+      s = cleaned($0)
+      if (FNR in infn) {
+        f = infn[FNR]
+        if (s ~ gitre) fngit[f] = 1
+        if ($0 ~ /(^|[[:space:];{])suite_deadline_arm([[:space:];}]|$)/) fnarm[f] = 1
+        next
+      }
+      if ($0 ~ /^[[:space:]]*suite_deadline_arm([[:space:]]|$)/) exit
+      for (f in fnarm) if (s ~ (lead f tail)) exit
+      if (s ~ gitre) { print FNR; found = 1; exit }
+      for (f in fngit) if (s ~ (lead f tail)) { print FNR; found = 1; exit }
+    }
     END { exit found ? 0 : 1 }
-  ' "$1" 2>/dev/null
+  ' "$1" "$1" 2>/dev/null
 }
