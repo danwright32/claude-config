@@ -5926,6 +5926,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L942. Every credential put in a hosting platform's environment settings is stored as its encrypted secret type, never plain text, because the dashboard shows plain text values to everyone with access and nothing in the repository records which type a value has.**
+  (project-enrollment-tracker#2194, 2026-12-21)
+  NO CHECK: the type lives in the hosting dashboard, not the repository; a type check is filed as PET #2194
+  SHORT: Store every key, token or password in a hosting env store as its encrypted secret type; plain text is readable to anyone with dashboard access.
 - **L935. A trusted process must never delete, kill or excuse on the word of a file a less trusted one can write, since that file then decides for it.**
   (claude-config#5352, 2026-12-17)
   NO CHECK: which side can write a file is a property of each design, not of any code pattern a scan can find
@@ -9316,6 +9320,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L941. A limit that bounds a total across a burst must keep its count where every spender reads and writes it, because a counter that starts at zero inside each call gives every step, retry or concurrent request its own whole allowance, so the limit holds only when one caller acts alone.**
+  (slate#6486, 2026-12-20)
+  NO CHECK: whether a counter must be shared is intent that no static scan can read
+  SHORT: A limit on a total must count where every spender sees it: a counter started inside each call hands every step or concurrent request a whole allowance.
 - **L926. Rerunning a CI deploy run deploys that run's own commit, not the branch's newest, so a rerun after a later deploy succeeded rolls production back; to retry a deploy, dispatch a fresh run on the branch instead.**
   (claude-config#5210, 2026-12-15)
   NO CHECK: a hook can hold it but is not built yet, filed as claude-config#5210
