@@ -4847,6 +4847,11 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L910. An all clear for a fault that hits only some cases needs a success of a case like the one that failed; any other success is no evidence.**
   (bidspoke#4893, 2026-12-09)
   NO CHECK: which cases a fault hits is domain knowledge no scan can read
+
+- **L944. A rate alert must divide only by members that could have reached the numerator, because a denominator holding ineligible members moves with the population mix, so a shift in who arrives pages as a fault that does not exist.**
+  (bidspoke#5797, 2026-12-21)
+  NO CHECK: eligibility of a denominator is a domain judgment no scan can read.
+  SHORT: A rate alert divides only by members that could reach the numerator, or a change in who arrives pages as a fault that does not exist.
 ## State and identity
 
 - **L1046. An action pressed from a field that saves on leaving must wait for that save and stop if it fails, or it acts on the old value.**
