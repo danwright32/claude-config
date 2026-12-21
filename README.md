@@ -6221,13 +6221,19 @@ checkout's `HEAD is now at <short> Merge <head> into <base>` line names the base
 and the `This run tests commit <sha>, tree <tree>.` line says its run records its tree for a later
 run to stand on. When both are there, the head is this one and the base is main's tip now, it waits
 for that run: a failure then stops it as above, and a pass is followed by the update, still needed
-for the up to date rule, whose run stands on the one waited for. Main moving past the run's base, a
+for the up to date rule, whose run stands on the one waited for. That the run passed is read from
+the run itself through the runs API once no job of it is listed as going, since tests.yml's `suite`
+job, which uploads the tree's record, is created only after every part has finished; any other end
+(canceled, for one, which the failed job check does not count) updates as before and says how it
+ended. Main moving past the run's base, a
 log that cannot be read or lacks either line (a repository whose runs record no tree, where waiting
 would only add a second full run), and the wait's limit (`MWR_RUN_WAIT_SECONDS`, else the longest
 of the repository's recent check runs and 5 minutes more, or 30 minutes when those were not
 measured, never past an hour) each update as before, saying why. A run none of whose jobs has
 finished has no log yet, and is waited on for `MWR_RUN_LEARN_SECONDS` (5 minutes) at most until one
-has. An answer with no list of
+has, but only when its workflow's file on the base (read in the checkout, `origin/<base>`) prints
+the tree line: a run of any other workflow, or in a repository none of whose workflows does, never
+holds the update. An answer with no list of
 checks at all (no `statusCheckRollup` array) stops it as unread, never as no failure, while an
 empty list, as for a head just pushed, holds no failed job, so the helper updates and waits. A red the pull request did not cause is not stopped on (claude-config#4777): when every failed
 job is a part whose runner named its failed suites (the `Suites failed` annotation, which

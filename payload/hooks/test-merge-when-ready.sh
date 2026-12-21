@@ -270,9 +270,24 @@ deal_log(){ # deal_log <head> <base> [no]
 RUN_GOING="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" IN_PROGRESS "" 91))"
 RUN_PASSED="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" COMPLETED SUCCESS 91))"
 RUN_FAILED="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" COMPLETED FAILURE 91))"
+RUN_CANCELED="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" COMPLETED CANCELLED 91))"
 RUN_QUEUED="$(jq -sc . <(mwr_job deal QUEUED "" 90))"
 # A step for on-sleep: how many updates had been made when it ran, written to $1.
 updates_then(){ printf "n=\$(grep -c 'pr update-branch' \"\$ST/gh-calls\" 2>/dev/null); printf '%%s' \"\${n:-0}\" > \"\$ST/%s\"" "$1"; }
+# A step for on-sleep: run 5001 itself, as GitHub's runs API answers for it, with status $1 and
+# conclusion $2. Every job of a run can be finished while the run is not: tests.yml's `suite` job,
+# which uploads the tree's record, is created only once every part has finished.
+run_end(){ printf "printf '%%s' '{\"id\":5001,\"status\":\"%s\",\"conclusion\":\"%s\"}' > \"\$ST/runjson-5001\"" "$1" "$2"; }
+# The checkout's origin/main holding a workflow named "tests" whose run prints the tree line, as
+# tests.yml does, so the repository records trees; tree_workflow_off takes it away again.
+tree_workflow_on(){
+  local blob tree commit
+  blob="$(printf '%s\n' 'name: tests' 'jobs:' '  deal:' '    steps:' '      - run: echo "This run tests commit $sha, tree $tree."' | git -C "$REPO" hash-object -w --stdin)"
+  tree="$(GIT_INDEX_FILE="$WORKDIR/tree-workflow.index" git -C "$REPO" update-index --add --cacheinfo "100644,$blob,.github/workflows/tests.yml" && GIT_INDEX_FILE="$WORKDIR/tree-workflow.index" git -C "$REPO" write-tree)"
+  commit="$(git -C "$REPO" commit-tree "$tree" -m 'workflows')"
+  git -C "$REPO" update-ref refs/remotes/origin/main "$commit"
+}
+tree_workflow_off(){ git -C "$REPO" update-ref -d refs/remotes/origin/main; rm -f "$WORKDIR/tree-workflow.index"; }
 run_world(){ # run_world <rollup> <log base> [no]: behind, main at TIP, the deal job's log as given
   fresh "$OLD" 4 "$1"
   printf '%s' "$TIP" > "$ST/main-tip"
@@ -282,11 +297,13 @@ run_world(){ # run_world <rollup> <log base> [no]: behind, main at TIP, the deal
 }
 
 # Main has not moved since the run started: no update while it runs; once it passes, one update.
+# Between, every job listed has finished while the run itself has not (the gap before `suite`).
 run_world "$RUN_GOING" "$TIP"
-printf '%s\n%s\n' ":" "$(updates_then updates-at-pass); printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"" > "$ST/on-sleep"
+printf '%s\n%s\n%s\n' ":" "printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"; $(run_end in_progress "")" \
+  "$(updates_then updates-at-pass); $(run_end completed success)" > "$ST/on-sleep"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5589 a behind head whose run tests main's tip is merged" "0" "$rc"
-check_eq "#5589 and is not updated while that run is going" "0" "$(cat "$ST/updates-at-pass" 2>/dev/null)"
+check_eq "#5589 and is not updated while that run is going, its jobs all finished or not" "0" "$(cat "$ST/updates-at-pass" 2>/dev/null)"
 check "#5589 saying it waits for the run rather than cancel it" "so it is waited on rather than canceled by an update" "$out"
 check "#5589 naming the run" "https://github.com/acme/widget/actions/runs/5001" "$out"
 check_eq "#5589 once it passed, one update and no other" "1" "$(count gh-calls 'pr update-branch 7')"
@@ -301,6 +318,23 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#5589 the waited run failing stops it, with no update" "1 0" "$rc $(count gh-calls 'pr update-branch')"
 check "#5589 naming the failed job" "suites part 1 (https://github.com/acme/widget/actions/runs/5001/job/91)" "$out"
 check_eq "#5589 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
+
+# The waited run ends canceled, which no failed job check counts: never said to have passed, and
+# updated as before.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n%s\n' ":" "printf '%s' '$RUN_CANCELED' > \"\$ST/rollup\"; $(run_end completed cancelled)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a waited run ending canceled is updated past, then merged" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying how it ended" "ended cancelled, not a pass, so the branch is updated now as before" "$out"
+check_not "#5589 and never that it passed" "its run passed" "$out"
+
+# A waited run GitHub will not answer for once its jobs end: not said to have passed either.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n' ":" "printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a waited run that cannot be read is updated past, then merged" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying whether it passed is not known" "so whether it passed is not known" "$out"
+check_not "#5589 and never that it passed" "its run passed" "$out"
 
 # Main moves while the run is waited on: the run no longer tests the tree an update makes, so the
 # head is updated as before (once main has settled), with that run still going.
@@ -318,14 +352,38 @@ check_eq "#5589 a run still going at the wait's limit is updated past, then merg
 check "#5589 saying the limit was reached and the update cancels the run" "the limit of 1m 30s (MWR_RUN_WAIT_SECONDS), so the branch is updated now as before, which cancels that run" "$out"
 check_eq "#5589 the update comes at the limit, not before" "1" "$(awk '$1 >= 1000090' "$ST/update-times" | wc -l | tr -d ' ')"
 
-# No job of the run has finished yet, so its base cannot be read: waited on until one has, then as above.
+# No job of the run has finished yet, so its base cannot be read: in a repository whose "tests"
+# workflow prints the tree line, a run of that workflow is waited on until one has, then as above.
+tree_workflow_on
 run_world "$RUN_QUEUED" "$TIP"
-printf '%s\n%s\n' "printf '%s' '$RUN_GOING' > \"\$ST/rollup\"" "$(updates_then updates-at-pass); printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"" > "$ST/on-sleep"
+printf '%s\n%s\n' "printf '%s' '$RUN_GOING' > \"\$ST/rollup\"" "$(updates_then updates-at-pass); printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"; $(run_end completed success)" > "$ST/on-sleep"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5589 a run with no job finished is waited on, then merged" "0" "$rc"
 check_eq "#5589 with no update before the run passed" "0" "$(cat "$ST/updates-at-pass" 2>/dev/null)"
 check "#5589 saying why it waits" "has not finished a job yet, so which tree it tests cannot be read yet" "$out"
 check_eq "#5589 and one update after" "1" "$(count gh-calls 'pr update-branch 7')"
+
+# That wait has its own limit, MWR_RUN_LEARN_SECONDS: past it the head is updated as before.
+run_world "$RUN_QUEUED" "$TIP"
+out="$(MWR_RUN_LEARN_SECONDS=60 run 7 --squash)"; rc=$?
+check_eq "#5589 a run with no job finished by the learn limit is updated past, then merged" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying the learn limit was reached" "has not finished a job, so which tree it tests is not known, after 1m 00s of waiting, the limit of 1m 00s (MWR_RUN_LEARN_SECONDS), so the branch is updated now as before" "$out"
+check_eq "#5589 the update comes at the learn limit, not before" "1" "$(awk '$1 >= 1000060' "$ST/update-times" | wc -l | tr -d ' ')"
+
+# A run of another workflow, one that prints no tree line, never holds the update.
+run_world "$(jq -c '.[0].workflowName = "suites at a shifted clock"' <<<"$RUN_QUEUED")" "$TIP"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a queued run of a workflow that records no tree is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check_not "#5589 and never waited on" "has not finished a job yet" "$out"
+tree_workflow_off
+
+# A repository none of whose workflows prints the tree line never waits for a run to finish a job.
+run_world "$RUN_QUEUED" "$TIP"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a queued run in a repository that records no tree is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check_not "#5589 and never waited on there" "has not finished a job yet" "$out"
 
 # Controls: each is updated at once, as before, and says why.
 run_world "$RUN_GOING" "$EARLIER_TIP"
