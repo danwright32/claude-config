@@ -2390,13 +2390,13 @@ def script_strings_as_text(cmd):
 #         flag writes a file, the e command or flag of GNU sed runs one, and neither is text.
 #         The delimiter of each s command is one plain ASCII character.
 #      b. sed is named bare, runs at the top of the command, piped nowhere and with nothing
-#         piped into it. Before it stands nothing but a cd to one folder written out and
-#         another sed -i of this kind, so nothing in the command can make sed something else.
-#         After it stands nothing but another such sed and a pipeline of the readers of row
-#         2: a write this gate does not read when it stands alone (sort -o, a sed w command)
-#         was refused beside the expression, and is not let through because of this row. A
-#         word of such a reader may hold a bar, which inside a word is in quotes: no file was
-#         copied here that a reader could hand on.
+#         piped into it. Before the first such sed stands nothing but a cd to one folder
+#         written out, so nothing in the command can make sed something else. After it stands
+#         nothing but another such sed, a pipeline of the readers of row 2 and the plain copy
+#         of c: a write this gate does not read when it stands alone (sort -o, a sed w
+#         command) was refused beside the expression, and is not let through because of this
+#         row. A word of such a reader may hold a bar, which inside a word is in quotes: no
+#         body is copied to a file here, as one is in row 2, that a reader could hand on.
 #      c. After the first such sed, and so before a later one, a pipeline of those readers may
 #         stand, and so may a plain copy (copies_aside, claude-config#5390): cp by its bare
 #         name and two places, each a full path written out, with no option, no redirection

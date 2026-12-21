@@ -27,6 +27,12 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/payload-write-gate.sh"
+# Started from a git hook the suite inherits git's own variables, and a GIT_DIR there outranks
+# the -C its fixture checkouts are made with: the init, commit and worktree add below would land
+# in the repository the hook belongs to. So none of them is carried.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+  GIT_CONFIG_COUNT
 
 pass=0
 fail=0
@@ -1125,8 +1131,8 @@ for joined in 'echo x &&' 'echo x ;' 'echo x ||' 'true &'; do
   runbash "$joined sed -i '' 's#a#\"\$W/payload/b\"#' $FIX/dev/tests/a.sh"
   refused "twin: sed -i with $joined in front of it keeps the old reading"
 done
-# After the sed, nothing but a reader and another sed -i of this kind: a write the gate does
-# not read when it stands alone was refused beside the expression, and stays refused.
+# After the sed, nothing but a reader, a plain copy and another sed -i of this kind: a write the
+# gate does not read when it stands alone was refused beside the expression, and stays refused.
 for after in 'sort -o @DEV@/payload/hooks/x.sh @DEV@/tests/a.sh' 'curl -s -o @DEV@/payload/hooks/x.sh file:///etc/hosts' \
              "sed -n 'w @DEV@/payload/hooks/x.sh' @DEV@/tests/a.sh" 'tar -xf @ELSE@/x.tar -C @DEV@/payload' \
              'unzip -o @ELSE@/x.zip -d @DEV@/payload' 'xargs touch < @ELSE@/list.txt' 'sed -n 2p @DEV@/tests/a.sh' \
