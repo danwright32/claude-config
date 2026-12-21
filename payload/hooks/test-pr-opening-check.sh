@@ -477,9 +477,11 @@ check_eq "the verdict is a failure" "1" "$VRC"
 check "naming the suite" "tests/test-beta.sh" "$VOUT"
 
 # ---------------------------------------------------------------------------
-echo "a suite main changed after the branch was cut that reads a library the branch changes is run, with main's new rows (claude-config#5422)"
+echo "every suite that names a library the branch changes is run, with the rows main added since the branch was cut (claude-config#5422, #5515)"
 # The shape of PR 5453: the branch changed a library, main then added rows to a suite reading it
 # that the branch's library answers differently, and only the merged head shows the two disagree.
+# And the shape of PR 5503: a second suite naming the library, which main never changed, fails on
+# the branch's library too, and CI was the first to run it.
 # reader_suite <rows>: a suite holding its rows, each of which must be a line of the library.
 reader_suite(){ printf '%s\n' '#!/usr/bin/env bash' \
   '# Every row below must be a line of payload/hooks/lib/widget.sh.' \
@@ -493,13 +495,13 @@ reader_suite(){ printf '%s\n' '#!/usr/bin/env bash' \
   'printf "SUITE-RESULT passed=1 failed=%s\n" "$n"' \
   '[ "$n" -eq 0 ]'; }
 # mk_readers <name>: main holds the library, the suite with no rows and a second suite reading the
-# library that main never changes, which fails if run; the branch merges that main in and changes
-# the library.
+# library that main never changes, which passes with main's library and fails with the branch's;
+# the branch merges that main in and changes the library.
 mk_readers(){
   mk "$1"
   main_moves payload/hooks/lib/widget.sh "answer a"
   main_moves tests/test-widget-rows.sh "$(reader_suite "")"
-  main_moves tests/test-widget-other.sh "$(reader_suite "answer z")"
+  main_moves tests/test-widget-other.sh "$(reader_suite "answer a")"
   G fetch -q origin; G merge -q --no-edit origin/main
   printf 'answer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b"
   main_moves tests/test-widget-rows.sh "$(reader_suite "answer a")"
@@ -510,24 +512,25 @@ mk_readers(){
 mk_readers readers
 run
 check_eq "the check exits 1" "1" "$RC"
-check "it runs the suite main changed beside the ones the push gate lists" "Running 3 whole repository suites" "$OUT"
-check "saying how many it picked, and why" "(2 the push gate lists, 1 more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)" "$OUT"
-check "it names the suite as failed, by its path" "FAILED: tests/test-widget-rows.sh:" "$OUT"
-check "and says the branch is not ready, naming it" "is not ready to open. 1 failed: tests/test-widget-rows.sh" "$OUT"
-check_not "main passes it with main's library, so main is not called red" "MAIN IS RED" "$OUT"
-check_not "a suite reading the library that main did not change is its builder's to run, not run here" "test-widget-other.sh" "$OUT"
-check_not "a suite main changed that reads nothing the branch changes is not run" "test-elsewhere.sh" "$OUT"
+check "it runs the two suites that name the library beside the ones the push gate lists" "Running 4 whole repository suites" "$OUT"
+check "saying how many it picked, and why" "(2 the push gate lists, 2 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
+check "it names the suite main changed as failed, by its path" "FAILED: tests/test-widget-rows.sh:" "$OUT"
+check "and the suite naming the library that main never changed (claude-config#5515)" "FAILED: tests/test-widget-other.sh:" "$OUT"
+check "and says the branch is not ready, counting both" "is not ready to open. 2 failed: " "$OUT"
+check_not "main passes both with main's library, so main is not called red" "MAIN IS RED" "$OUT"
+check_not "a suite main changed that names nothing the branch changes is not run" "test-elsewhere.sh" "$OUT"
 check_not "nor a suite that reads nothing the branch changes" "test-unlisted.sh" "$OUT"
 
-echo "main's changes are counted from the base the branch held before its newest merge of main, the branch's own merge included"
+echo "a branch that merged main in itself has the suites naming its library run the same"
 mk_readers ownmerge
 G fetch -q origin; G merge -q --no-edit origin/main
 run
 check_eq "the check exits 1" "1" "$RC"
 check_not "the branch already held the base, so the check merged nothing" "was brought into feat/x" "$OUT"
 check "and still names the suite main changed" "FAILED: tests/test-widget-rows.sh:" "$OUT"
+check "and the one main never changed" "FAILED: tests/test-widget-other.sh:" "$OUT"
 
-echo "a branch cut from the base it holds brings nothing of main's, so only the listed suites run"
+echo "a branch cut from the base it holds, which main has brought nothing to, still has the suite naming its library run (claude-config#5515)"
 mk cutnow
 main_moves payload/hooks/lib/widget.sh "answer a"
 main_moves tests/test-widget-rows.sh "$(reader_suite "answer a")"
@@ -535,26 +538,41 @@ G fetch -q origin; G checkout -q -B feat/x origin/main
 printf 'answer a\nanswer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b too"
 run
 check_eq "the check exits 0" "0" "$RC"
-check "it ran the two suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+check "it ran the suite naming the library beside the two the gate lists" "All 3 whole repository suites passed" "$OUT"
 
 echo "suites that cost more than a run takes on are refused at once by name, never cut down to what fits (claude-config#5422)"
-# The stand in's deal sets every suite's cost to 1s, not measured, so the three chosen cost 3s.
+# The stand in's deal sets every suite's cost to 1s, not measured, so the four chosen cost 4s.
 mk_readers ceiling
-OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=3 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check_eq "the check exits 1" "1" "$RC"
-check "it names the cost, what chose the suites and the ceiling" "FAILED: the suites chosen: the 3 suites chosen (2 the push gate lists, 1 more picked for what this branch changes, most of them for payload/hooks/lib/widget.sh (1)) took 3s one after another when last measured on this Mac, past the 2s" "$OUT"
+check "it names the cost, what chose the suites and the ceiling" "FAILED: the suites chosen: the 4 suites chosen (2 the push gate lists, 2 more picked for what this branch changes, most of them for payload/hooks/lib/widget.sh (2)) took 4s one after another when last measured on this Mac, past the 3s" "$OUT"
 check "and the deadline that would run them all" "run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=" "$OUT"
-check_not "it runs no suite" "Running 3 whole repository suites" "$OUT"
+check_not "it runs no suite" "Running 4 whole repository suites" "$OUT"
 check_not "and names no suite as failed" "FAILED: tests/test-widget-rows.sh" "$OUT"
 verdict
 check_eq "no pass is recorded" "1" "$VRC"
-OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=3 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
-check "at a ceiling the cost does not pass, the suites run" "Running 3 whole repository suites" "$OUT"
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=4 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check "at a ceiling the cost does not pass, the suites run" "Running 4 whole repository suites" "$OUT"
 check_not "and nothing is refused for its cost" "FAILED: the suites chosen" "$OUT"
+
+echo "a suite the push gate does not list that the branch itself changes is run (claude-config#5515)"
+# The shape of test-merge-helper-sources.sh on PR 5503: the branch changed the suite, no other
+# suite names it, and CI was the first to run it on the branch's head.
+mk changedsuite
+main_moves tests/test-own.sh "$(suite_text)"
+G fetch -q origin; G checkout -q -B feat/x origin/main
+printf '%s\n' '#!/usr/bin/env bash' 'echo "FAIL: the row the branch added"' 'printf "SUITE-RESULT passed=1 failed=1\n"' 'exit 1' > "$REPO/tests/test-own.sh"
+G commit -q -am "add a row to a suite"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it runs the changed suite beside the two listed" "Running 3 whole repository suites" "$OUT"
+check "and names it as failed, by its path" "FAILED: tests/test-own.sh:" "$OUT"
+check_not "main's copy of it passes, so main is not called red" "MAIN IS RED" "$OUT"
 
 echo "a suite the push gate does not list that runs a suite the branch changes by name is run, though main changed neither (claude-config#5422)"
 # The shape of PR 5417: a suite that runs other suites by name, the branch changing one of those.
-# The branch is cut from the base it holds, so nothing main changed is picked.
+# The branch is cut from the base it holds. The suite it changes is run with them, being a suite
+# of the head that the branch changed.
 mk suitereaders
 runs_all='#!/usr/bin/env bash
 # Runs tests/test-walk.sh by name and refuses it where it says forbidden.
@@ -581,7 +599,7 @@ G fetch -q origin; G checkout -q -B feat/x origin/main
 printf '# forbidden\n' >> "$REPO/tests/test-walk.sh"; G commit -q -am "change a suite"
 run
 check_eq "the check exits 1" "1" "$RC"
-check "it runs the two suites that run the changed one, by path and by pattern, beside the two listed" "Running 4 whole repository suites" "$OUT"
+check "it runs the changed suite and the two that run it, by path and by pattern, beside the two listed" "Running 5 whole repository suites" "$OUT"
 check "it names the suite that names it as failed, by its path" "FAILED: tests/test-runs-all.sh:" "$OUT"
 check "and the one that reaches it through a pattern" "FAILED: tests/test-runs-pattern.sh:" "$OUT"
 check_not "a bare test-*.sh pattern picks nothing" "test-every-suite.sh" "$OUT"
@@ -611,11 +629,13 @@ fi
 # folder_suite <its mark line>: a suite that passes on main and fails, if run, where a file under
 # payload/mods, or beside it under a name that begins the same way, says forbidden, or where
 # payload/mods/one/old.ts is gone. It fails on the branch alone, so its failure is never main's.
+# It names no file under the folder as a whole path, as a suite that reads a whole folder does not,
+# so nothing but its mark can pick it.
 folder_suite(){ printf '%s\n' '#!/usr/bin/env bash' "$1" \
   'here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"' \
   'n=0' \
   'grep -r -q -s forbidden "$here"/payload/mods* && { n=$((n + 1)); echo "FAIL: a mod says forbidden"; }' \
-  '[ -f "$here/payload/mods/one/old.ts" ] || { n=$((n + 1)); echo "FAIL: old.ts is gone"; }' \
+  '[ -f "$here/payload/mods/one/"old.ts ] || { n=$((n + 1)); echo "FAIL: old.ts is gone"; }' \
   'printf "SUITE-RESULT passed=1 failed=%s\n" "$n"' \
   '[ "$n" -eq 0 ]'; }
 # mk_marked <name>: main holds a suite carrying the mark, one whose mark is only in a comment, and a
@@ -633,7 +653,7 @@ G add -A; G commit -q -m "change a mod"
 run
 check_eq "a change under the folder: the check exits 1" "1" "$RC"
 check "it runs the marked suite beside the two listed" "Running 3 whole repository suites" "$OUT"
-check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites main changed that read it, suites that run a suite it changes, and suites marked to run when a folder it changes does)" "$OUT"
+check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
 check "and names the marked suite as failed, by its path" "FAILED: tests/test-parts.sh:" "$OUT"
 check_not "a mark in a comment is no mark" "test-commented.sh" "$OUT"
 
