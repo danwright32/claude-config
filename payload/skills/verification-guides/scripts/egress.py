@@ -1533,19 +1533,22 @@ def own_address(ip):
         return False
 
 
-def linux_process_started(pid):
+def linux_process_started(pid, proc="/proc"):
     """process_started on Linux: the boot time /proc/stat gives, plus the start in clock ticks after
-    boot that /proc/<pid>/stat gives as its 22nd field, or None when no process has that pid."""
+    boot that /proc/<pid>/stat gives as its 22nd field, or None when no process has that pid. A
+    /proc that is not mounted raises OSError, since every pid would otherwise read as no process."""
     try:
-        with open("/proc/%d/stat" % pid, "rb") as f:
+        with open(os.path.join(proc, "%d" % pid, "stat"), "rb") as f:
             stat = f.read()
     except (FileNotFoundError, ProcessLookupError):
+        if not os.path.isdir(os.path.join(proc, "self")):
+            raise OSError(errno.ENOENT, "%s is not mounted, so no process's start time can be read" % proc)
         return None
     # The 2nd field is the program's name in parentheses, which may itself hold spaces and ")".
     # Whatever cannot be parsed is said as a ValueError, which a reader takes as an unpinned number.
     try:
         ticks = int(stat[stat.rindex(b")") + 2:].split()[19])
-        with open("/proc/stat", "rb") as f:
+        with open(os.path.join(proc, "stat"), "rb") as f:
             boot = next(int(line.split()[1]) for line in f if line.startswith(b"btime "))
     except (IndexError, StopIteration) as e:
         raise ValueError("/proc for process %d could not be parsed: %r" % (pid, e))

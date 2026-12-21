@@ -4620,5 +4620,36 @@ class KernelStarting(unittest.TestCase):
         self.assertEqual(self.k.field()["test_connections"], {"made": 3, "logged": 2})
 
 
+class LinuxStartTimeTests(unittest.TestCase):
+    """linux_process_started read from a /proc laid out in a folder, so it runs on any system."""
+
+    def setUp(self):
+        self.proc = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.proc)
+
+    def mounted(self):
+        os.mkdir(os.path.join(self.proc, "self"))
+        with open(os.path.join(self.proc, "stat"), "w") as f:
+            f.write("cpu  1 2 3\nbtime 1700000000\n")
+
+    def test_a_pid_with_no_entry_under_a_mounted_proc_is_no_process(self):
+        self.mounted()
+        self.assertIsNone(egress.linux_process_started(4242, proc=self.proc))
+
+    def test_a_proc_that_is_not_mounted_is_an_error_and_never_no_process(self):
+        # No process would let a stop treat every recorded number as gone and signal nothing.
+        with self.assertRaises(OSError):
+            egress.linux_process_started(4242, proc=self.proc)
+
+    def test_the_start_is_the_boot_time_plus_the_ticks_after_it(self):
+        # The control, with a program name holding a space and a closing parenthesis.
+        self.mounted()
+        os.mkdir(os.path.join(self.proc, "42"))
+        with open(os.path.join(self.proc, "42", "stat"), "w") as f:
+            f.write("42 (a) b) S" + " 1" * 18 + " 12345 0 0\n")
+        with mock.patch.object(egress.os, "sysconf", return_value=100):
+            self.assertEqual(egress.linux_process_started(42, proc=self.proc), "1700000123.450000")
+
+
 if __name__ == "__main__":
     unittest.main()

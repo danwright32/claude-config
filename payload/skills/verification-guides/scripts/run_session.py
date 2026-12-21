@@ -100,9 +100,9 @@ removes it as its first act when it begins to end its children, in a stop and in
 before the project's stop command, which is often what ends the app, and before any signal.
 Removing a file works on a disk with no room left, where nothing new can be written. While the
 file is there, the supervisor was killed outright, or left having signalled nothing (the next
-paragraph), and `stop` goes by the numbers in the run's own record (the report stream's only where
-the process under it started when the record says, and the stream also ends by itself once its supervisor is
-gone). Once it is gone, the supervisor ended those groups itself or left, the numbers may be anybody's, and
+paragraph), and `stop` goes by the numbers in the run's own record, each one (setup's, serve's,
+the report stream's) only where the process under it started when the record says (why_unpinned);
+the stream also ends by itself once its supervisor is gone. Once it is gone, the supervisor ended those groups itself or left, the numbers may be anybody's, and
 `stop` signals nothing: it records the run as `recovered` and unmeasured, stop_detail names the
 groups it did not signal, and `stop` exits 8 as `serve-unconfirmed` where one of them was serve's,
 because the app may still be running. The price is a supervisor killed outright after it removed
@@ -663,9 +663,9 @@ def request_stop(rdir, reason):
         why = signal_pinned(pid, started, signal.SIGTERM)
         if why is not None and started is None:
             v.fail("supervisor-unconfirmed", "the supervisor of %s (process %s) was not signalled: %s. Its lock is"
-                   " still held, so it, or a `stop` recovering the run, may still be running. A run whose record"
-                   " holds no start time for its supervisor was started by a version of the harness that recorded"
-                   " none. Look with ps -o lstart=,command= -p %s before ending anything by hand, then run stop"
+                   " still held, so it, or a `stop` recovering the run, may still be running. A run's record"
+                   " holds no start time for its supervisor when a version of the harness that recorded none"
+                   " started it, or when the supervisor's own start time could not be read as it began. Look with ps -o lstart=,command= -p %s before ending anything by hand, then run stop"
                    " again" % (run_id(rdir), pid, why, pid))
         if why is not None:
             say("verification: the supervisor (process %s) was not signalled: %s" % (pid, why))

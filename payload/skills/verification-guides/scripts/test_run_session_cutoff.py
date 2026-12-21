@@ -928,6 +928,8 @@ class CutOffTests(RunFixture):
         self.assertEqual((raised.exception.problems[0][0], raised.exception.code), ("supervisor-unconfirmed", 8))
         self.assertIn(str(other.pid), str(raised.exception))
         self.assertIn("holds no start time", str(raised.exception))
+        # A current run records none too when the supervisor's own start could not be read.
+        self.assertIn("could not be read", str(raised.exception))
 
     def test_a_stop_signals_the_supervisor_that_started_when_the_record_says(self):
         # The control.
