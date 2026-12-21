@@ -95,9 +95,14 @@ check_eq "#2204 the install refuses a helper sourcing a file its folder does not
 # run a script file, merge-first-words.sh says which addresses may be GraphQL's, and
 # brace-pair.sh says which texts hold a pair of braces the shells expand.
 said="$(python3 "$INSTALL" "$DIR/lib" "$TMPROOT/mt" merge-target.sh 2>&1)"; rc=$?
-check_eq "#2204 #2561 #3772 #4599 #5178 #5410 installing merge-target.sh brings every helper it sources" \
-  "0 ai-review-common.sh brace-pair.sh gh-poll.sh hook-notice.sh merge-first-words.sh merge-read.sh merge-target.sh merge-turn.sh push-scope.sh script-run-words.sh this-mac.sh whole-number.sh " \
+check_eq "#2204 #2561 #3772 #4599 #5178 #5536 installing merge-target.sh brings every helper it sources" \
+  "0 ai-review-common.sh brace-pair.sh gh-poll.sh hook-notice.sh merge-first-words.sh merge-read.sh merge-target.sh push-scope.sh script-run-words.sh this-mac.sh whole-number.sh " \
   "$rc $(ls "$TMPROOT/mt" | tr '\n' ' ')${said:+ said: $said}"
+# The review start code reads a process's start time through merge-turn.sh, so that helper arrives
+# with the start library, which since #5536 is the one that sources it.
+said="$(python3 "$INSTALL" "$DIR/lib" "$TMPROOT/rs" ar-review-start.sh 2>&1)"; rc=$?
+check_eq "#5410 #5536 installing ar-review-start.sh brings merge-turn.sh, which it sources" \
+  "0 yes" "$rc $([ -f "$TMPROOT/rs/merge-turn.sh" ] && echo yes || echo no)${said:+ said: $said}"
 # Every shell helper in lib/ installs on its own: each source line in every one resolves.
 every_sh="$(cd "$DIR/lib" && ls -- *.sh)"
 said="$(cd "$DIR/lib" && python3 "$INSTALL" "$DIR/lib" "$TMPROOT/allsh" $every_sh 2>&1)"; rc=$?
