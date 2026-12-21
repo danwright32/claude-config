@@ -46,7 +46,7 @@ def start_times_unread():
     or None where it can."""
     try:
         run_session.process_started(os.getpid())
-    except OSError as e:
+    except (OSError, ValueError) as e:
         return "UNMEASURED, not passed: a start time cannot be read on this machine (%s)" % e
     return None
 
