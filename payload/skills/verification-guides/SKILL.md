@@ -500,16 +500,19 @@ stop, status and screenshots, `screenshots.py shoot`, and `verification.py` reco
 receipt show hand themselves to that copy before anything else of theirs loads, and the commands
 above are typed as they are. The copy is made whole or not at all, and a copy missing the script
 asked for is refused as `run-copy-incomplete` (exit 8). A run with no copy, started before this, is
-run by whatever is installed. A config pull while a run is going can still reach these, and
-nothing else of it:
+run by whatever is installed. The base run of a comparison is started with `--scripts-of <head
+receipt id>` (#5468): that start is run by the head run's copy, and the base keeps no copy of its
+own, only a link to the head's, so the two runs run one version and keep one copy between them. A
+head run that keeps no copy is refused as `run-copy-missing` (exit 3), and `run_session.py
+screenshots` refuses a base run not run by the head run's copy as `runs-not-one-version` (exit 6).
+A config pull while a run is going can still reach these, and nothing else of it:
 
 - `shoot_web.mjs` and `shoot_native.py`, which a project's drive helper calls by their installed
   path. The helper runs under the run's sandbox, which refuses every read under `kept/`, so it
   cannot be pointed at the copy.
 - `screenshots.py publish`, which is not handed off. No step of a run calls it.
-- The base run in `run_session.py screenshots`, which is read by the head run's copy, not its own.
-- `start` itself: it loads its code from the installed folder and copies the skill from disk a
-  moment later, so a pull landing in between gives the run a copy of the newer version.
+- `start` of a head run itself: it loads its code from the installed folder and copies the skill
+  from disk a moment later, so a pull landing in between gives the run a copy of the newer version.
 - The merge check, which is not a step of a run and always runs as installed.
 
 See [scripts/pinned.py](scripts/pinned.py).
@@ -803,7 +806,7 @@ The runner's brief:
 >    When `stop` exits non zero, report its refusal word for word in your hand back and start no
 >    further run: the app may still be running and holding its port.
 > 7. When step 5 listed pictures, take the base's and write the section. Start a run of the base
->    (`git -C <path> fetch origin <base sha>`, then `run_session.py start --repo <path> --sha <base sha> --areas <a,b>`),
+>    (`git -C <path> fetch origin <base sha>`, then `run_session.py start --repo <path> --sha <base sha> --areas <a,b> --scripts-of <head receipt id>`),
 >    shoot it (`screenshots.py shoot <base receipt id> --side base --areas-file <scratch>/areas.json`)
 >    and stop it, always. Then
 >    `python3 ~/.claude/skills/verification-guides/scripts/run_session.py screenshots <head receipt id> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <base receipt id>`
@@ -848,7 +851,7 @@ the runner's brief are these, in the same run:
    scale of 1, 2 or 3, and reported at least the minimum rows; a run of zero tests passes, so the
    picture is the proof. A SwiftPM command needs `--disable-sandbox`, since the run's own sandbox
    already wraps it.
-2. Shoot the base: `run_session.py start` at the PR's `baseRefOid` (fetch it first), `shoot ... --side base`,
+2. Shoot the base: `run_session.py start ... --scripts-of <head receipt id>` at the PR's `baseRefOid` (fetch it first), `shoot ... --side base`,
    then `run_session.py stop`. One run at a time per project, so the base run follows the head run's stop.
 3. Write the section: `run_session.py screenshots <head receipt id> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <id>`.
    It publishes the pictures, then writes the `## Screenshots` block into the description on

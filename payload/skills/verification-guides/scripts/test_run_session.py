@@ -502,6 +502,68 @@ class RunKeepsItsOwnScriptsTests(RunFixture):
         own = os.path.join(self.home, "kept", rid, "skill", "scripts", "run_session.py")
         self.assertIn(own + " _supervise", out.stdout)
 
+    def start_base(self, sha, head):
+        r = self.installed_cli("run_session.py", "start", "--repo", self.repo, "--sha", sha, "--areas", "invoices",
+                               "--scripts-of", head)
+        if r.returncode == 0:
+            self.started.append(json.loads(r.stdout)["receipt_id"])
+        return r
+
+    def test_a_base_run_started_after_a_pull_runs_wholly_by_the_head_runs_copy(self):
+        import pinned
+        sha = self.commit()
+        r = self.start(sha)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        head = json.loads(r.stdout)["receipt_id"]
+        stopped = self.installed_cli("run_session.py", "stop", head)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        install_a_later_version(self.skill)
+
+        r = self.start_base(sha, head)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        base = json.loads(r.stdout)["receipt_id"]
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(self.receipt(base)["supervisor_pid"])],
+                             capture_output=True, text=True, errors="replace")
+        self.assertIn(os.path.join(self.home, "kept", base, "skill", "scripts", "run_session.py") + " _supervise",
+                      out.stdout)
+        steps = [
+            ("drive", self.installed_cli("run_session.py", "drive", base, "--area", "invoices", "--", "open", "/")),
+            ("shoot", self.installed_cli("screenshots.py", "shoot", base, "--side", "base", "--areas-file",
+                                         os.path.join(self.repo, v.AREAS_PATH))),
+            ("status", self.installed_cli("run_session.py", "status", base)),
+            ("stop", self.installed_cli("run_session.py", "stop", base)),
+        ]
+        for step, done in steps:
+            self.assertEqual(done.returncode, 0, "%s: %s" % (step, done.stderr))
+        self.assert_fully_stopped(self.receipt(base), "stop")
+        ran = os.path.join(self.fake, "installed-ran")
+        self.assertFalse(os.path.exists(ran), "the later install ran for the base run: %s"
+                         % (open(ran).read() if os.path.exists(ran) else ""))
+
+        shared, own = pinned.copy_folder(base, self.home), pinned.copy_folder(head, self.home)
+        self.assertTrue(os.path.islink(shared), "the base run made a copy of its own")
+        self.assertTrue(os.path.samefile(shared, own))
+
+    def test_a_base_run_of_a_head_that_keeps_no_copy_is_refused_and_nothing_is_started(self):
+        sha = self.commit()
+        r = self.start_base(sha, HandOffTests.RID)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("run-copy-missing", r.stderr)
+        self.assertIn(HandOffTests.RID, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was started")
+        r = self.start_base(sha, "../" + HandOffTests.RID)
+        self.assertIn("receipt-bad-id", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was started")
+
+    def test_a_base_run_of_a_head_whose_copy_lacks_the_script_is_refused_by_name(self):
+        os.makedirs(os.path.join(self.home, "kept", HandOffTests.RID, "skill", "scripts"))
+        r = self.start_base(self.commit(), HandOffTests.RID)
+        self.assertEqual(r.returncode, 8, r.stderr)
+        self.assertIn("run-copy-incomplete", r.stderr)
+        self.assertIn(HandOffTests.RID, r.stderr)
+        self.assertIn("run_session.py", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was started")
+
 
 class HandOffTests(unittest.TestCase):
     """pinned.py's copy of the skill and its hand off, without a run (claude-config#5419)."""
@@ -556,7 +618,7 @@ class HandOffTests(unittest.TestCase):
                 ([], None)):
             self.assertEqual(pinned.run_named(words), want, words)
 
-    def hand_off(self, argv, commands, render=False, stdin=b""):
+    def hand_off(self, argv, commands, render=False, stdin=b"", options=None):
         """Call the hand off of an installed script beside no copy and return the program it ran,
         or None when it went on itself."""
         from unittest import mock
@@ -570,7 +632,7 @@ class HandOffTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"VERIFICATION_HOME": self.home}), \
                 mock.patch.object(pinned.os, "execv", side_effect=lambda exe, args: ran.append(args[1])), \
                 mock.patch.object(pinned.sys, "stdin", fake_stdin):
-            pinned.hand_off(entry, argv, commands, render=render)
+            pinned.hand_off(entry, argv, commands, render=render, options=options or {})
             left = pinned.stdin_bytes()
         return (ran[0] if ran else None), left
 
@@ -649,6 +711,52 @@ class HandOffTests(unittest.TestCase):
         self.assertIn(self.RID, err.getvalue())
         self.assertIn("run_session.py", err.getvalue())
 
+    BASE = "20261219T020304Z-1234567-abcdef"
+
+    def test_a_shared_copy_is_one_link_to_the_head_runs_copy_and_never_a_second_copy(self):
+        import pinned
+        copy = self.make_copy()
+        dest = pinned.copy_folder(self.BASE, self.home)
+        os.makedirs(os.path.dirname(dest))
+        self.assertEqual(pinned.share(dest, pinned.copy_folder(self.RID, self.home)), os.path.join(dest, "scripts"))
+        self.assertTrue(os.path.islink(dest))
+        self.assertFalse(os.path.isabs(os.readlink(dest)), "a link that names the folder whole breaks if it moves")
+        self.assertTrue(os.path.samefile(os.path.join(dest, "scripts", "run_session.py"), copy))
+        with self.assertRaises(FileExistsError):
+            pinned.share(dest, pinned.copy_folder(self.RID, self.home))
+
+    def test_a_run_sharing_a_copy_that_is_gone_refuses_by_name(self):
+        import io
+        import pinned
+        from contextlib import redirect_stderr
+        dest = pinned.copy_folder(self.BASE, self.home)
+        os.makedirs(os.path.dirname(dest))
+        pinned.share(dest, pinned.copy_folder(self.RID, self.home))
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            self.hand_off(["stop", self.BASE], (("stop",),))
+        self.assertEqual(ctx.exception.code, 8)
+        self.assertIn("run-copy-incomplete", err.getvalue())
+        self.assertIn(self.BASE, err.getvalue())
+
+    def test_a_base_start_not_run_by_the_head_runs_copy_is_refused(self):
+        from unittest import mock
+        self.make_copy()
+        with mock.patch.dict(os.environ, {"VERIFICATION_HOME": self.home}), \
+                self.assertRaises(v.VerificationError) as ctx:
+            run_session.running_copy_of(self.RID)
+        kind, message = ctx.exception.problems[0]
+        self.assertEqual(kind, "run-copy-missing")
+        self.assertIn("not by the copy run %s keeps" % self.RID, message)
+
+    def test_a_start_naming_a_head_run_is_run_by_that_runs_copy(self):
+        copy = self.make_copy()
+        options = {"start": "--scripts-of"}
+        for argv in (["start", "--repo", "r", "--sha", "s", "--areas", "a", "--scripts-of", self.RID],
+                     ["start", "--scripts-of=%s" % self.RID, "--repo", "r"]):
+            self.assertEqual(self.hand_off(argv, (("stop",),), options=options)[0], copy, argv)
+        self.assertEqual(self.hand_off(["start", "--repo", "r"], (("stop",),), options=options), (None, b""))
+
 
 # A stand in for a run's copy of an entry script: it says which script ran and with what, and exits 0.
 COPY_SAYS = "import os, sys\nopen(os.environ['COPY_RAN'], 'a').write(os.path.basename(__file__) + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
@@ -681,7 +789,8 @@ class EveryStepHandsOffTests(unittest.TestCase):
                 ("run_session.py", ["status", rid], None),
                 ("run_session.py", ["screenshots", rid, "--areas-file", "f", "--repo", "o/r", "--pr", "1",
                                     "--base-receipt", rid], None),
-                ("screenshots.py", ["shoot", rid, "--side", "head", "--areas-file", "f"], None),
+                ("run_session.py", ["start", "--repo", "r", "--sha", "s", "--areas", "a", "--scripts-of", rid], None),
+                ("screenshots.py",["shoot", rid, "--side", "head", "--areas-file", "f"], None),
                 ("verification.py", ["receipt", "show", rid], None),
                 ("verification.py", ["record", "render", "--pr-body", "b"], draft)):
             if os.path.exists(self.said):

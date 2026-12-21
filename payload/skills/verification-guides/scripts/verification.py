@@ -137,10 +137,10 @@ BLAMES = ("code", "guide")
 
 EXIT_BY_KIND = {
     "usage": 2,
-    "areas-missing": 3, "record-none": 3, "receipt-missing": 3, "agent-not-found": 3,
+    "areas-missing": 3, "record-none": 3, "receipt-missing": 3, "agent-not-found": 3, "run-copy-missing": 3,
     "commit-missing": 3,
     "agent-ambiguous": 5, "run-busy": 5, "record-held": 5,
-    "record-other-sha": 6,
+    "record-other-sha": 6, "runs-not-one-version": 6,
     "bucket-unowned": 7, "bucket-ambiguous": 7,
     # a model check guide whose area has changed since it was last checked, or never checked
     "guide-stale": 9,
