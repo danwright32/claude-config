@@ -684,12 +684,13 @@ def requested_reason(rdir, unrecorded="stop"):
 # ---------------------------------------------------------------------------------------------
 # whether a later `stop` may recover a run by the numbers in its record (the third #3807 review)
 #
-# `stop`, finding the supervisor gone with no ending recorded, can only go by the two process group
-# numbers the run's record holds, and nothing pins those. That is sound for one case alone: a supervisor
-# killed outright before it began to end its children, whose serve is as a rule still running and
-# still has its number. A supervisor that began to end its groups itself, in a stop or a cut off,
-# and then died or left before it could record an ending (a full disk is enough) leaves the same two
-# numbers in the receipt with nothing behind them, and a signal to one lands on whatever has it now.
+# `stop`, finding the supervisor gone with no ending recorded, can only go by the process group
+# numbers the run's record holds (setup's, serve's, the report stream's). Each is signaled only while
+# its leader started when the record says (why_unpinned), but a leader that has gone pins nothing.
+# That is sound for one case alone: a supervisor killed outright before it began to end its children,
+# whose serve is as a rule still running and still has its number. A supervisor that began to end its
+# groups itself, in a stop or a cut off, and then died or left before it could record an ending (a
+# full disk is enough) leaves the same numbers in the receipt with nothing behind them.
 #
 # So the supervisor says which case it is, in a file in the run's own folder. It makes the file before
 # it starts its first child, while a write can still be refused loudly, and REMOVES it as its first
