@@ -99,6 +99,43 @@ has "drafts wait: from the repository the listing runs in" "api repos/{owner}/{r
 run check 51 --now "$NOW"
 same "drafts wait: check passes a draft there" 0 "$code"
 
+# A draft whose title or description says it is held is still a question where drafts wait for
+# their turn: being a draft no longer holds it, so those words are the only hold it has.
+reset
+printf '{"enabled": true}\n' > "$G/drafts-o_r"
+prs prs.json '{"number":61,"isDraft":true,"body":"## Do not merge\n\nThe second migration is not written."}' \
+  '{"number":62,"isDraft":true,"body":"Please don\u0027t merge this yet."}' \
+  '{"number":63,"isDraft":true,"body":"## Held as a draft\n\nIt waits on #5600."}' \
+  '{"number":64,"isDraft":true,"body":"This pull request is held until the vendor answers."}' \
+  '{"number":65,"isDraft":true,"body":"Hold this until the count is in."}' \
+  '{"number":66,"isDraft":true,"body":"Draft until the migration lands."}' \
+  '{"number":67,"isDraft":true,"title":"WIP: Change 67"}' \
+  '{"number":68,"isDraft":true,"body":"Work in progress: the second half is not written."}' \
+  '{"number":69,"isDraft":true,"body":"It is on hold for now."}' \
+  '{"number":70,"isDraft":true,"body":"The lock is held until the hook deadline cuts it, and the rules hold. The old check exiting 0 on HOLD as on FREE is gone."}'
+run list --now "$NOW"
+same "draft held by its words: exits 0" 0 "$code"
+has "draft held by its words: a Do not merge heading is asked about" "OLD PR #61 [7 days, draft] ask: it is a draft whose description holds it (\"do not merge\")" "$(row 61)"
+has "draft held by its words: don't merge" "OLD PR #62 [7 days, draft] ask: it is a draft whose description holds it (\"don't merge\")" "$(row 62)"
+has "draft held by its words: a Held as a draft heading" "OLD PR #63 [7 days, draft] ask: it is a draft whose description holds it (\"held\")" "$(row 63)"
+has "draft held by its words: this pull request is held" "OLD PR #64 [7 days, draft] ask: it is a draft whose description holds it (\"held\")" "$(row 64)"
+has "draft held by its words: hold this until" "OLD PR #65 [7 days, draft] ask: it is a draft whose description holds it (\"hold\")" "$(row 65)"
+has "draft held by its words: draft until" "OLD PR #66 [7 days, draft] ask: it is a draft whose description holds it (\"draft until\")" "$(row 66)"
+has "draft held by its words: WIP in its title" "OLD PR #67 [7 days, draft] ask: it is a draft whose title holds it (\"WIP\")" "$(row 67)"
+has "draft held by its words: work in progress" "OLD PR #68 [7 days, draft] ask: it is a draft whose description holds it (\"work in progress\")" "$(row 68)"
+has "draft held by its words: on hold" "OLD PR #69 [7 days, draft] ask: it is a draft whose description holds it (\"on hold\")" "$(row 69)"
+has "draft held by its words: held and hold in sentences about code hold nothing, so it merges" "OLD PR #70 [7 days, draft] merge: " "$(row 70)"
+run check 61 --now "$NOW"
+same "draft held by its words: check refuses it" 4 "$code"
+
+# A switch file that is there but says neither on nor off is not off: the draft is a question
+# naming what is wrong with the file.
+reset
+printf 'enabled: true\n' > "$G/drafts-o_r"
+prs prs.json '{"number":51,"isDraft":true}'
+run list --now "$NOW"
+has "drafts broken switch: the draft is asked about, naming the file's fault" "OLD PR #51 [7 days, draft] ask: it is a draft, and this repository's drafts switch (.claude/drafts-until-turn.json) says neither on nor off: the file is not JSON" "$(row 51)"
+
 # The switch off, or no switch: a draft is a question, as it always was.
 reset
 printf '{"enabled": false}\n' > "$G/drafts-o_r"

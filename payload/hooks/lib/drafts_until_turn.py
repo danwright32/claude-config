@@ -10,9 +10,10 @@ reading, so the three never disagree about what a draft means in a repository.
 
 THE SWITCH is the file .claude/drafts-until-turn.json on the repository's default branch, read raw
 through the contents API in one call that names no ref. Only a JSON object whose enabled is the
-JSON true is on. A repository with no such file (GitHub's 404), one that says anything else, and a
-file that is not a JSON object are off. A read that failed any other way is unread, never off: the
-caller says so rather than read every draft there as held.
+JSON true is on, and one whose enabled is the JSON false is off. A repository with no such file
+(GitHub's 404) is off. A file that is there but says neither (empty, not JSON, not an object, or
+with no enabled set to true or false) is broken, and a read that failed any other way is unread:
+neither is off, because off reads every draft there as held, and the caller says which it was.
 
     drafts_until_turn.py read --repo <owner/name>   asks GitHub with gh (DRAFTS_UNTIL_TURN_GH names
                                                     another gh), as the account GH_TOKEN names or
@@ -20,8 +21,8 @@ caller says so rather than read every draft there as held.
     drafts_until_turn.py judge --rc <gh's exit>     judges a read another caller made, from gh's
                                                     output and error on standard input
 
-Prints one line: `on`, `off <no-switch|switched-off|malformed>` or `unread <why>`. Exits 0 for on
-and off, 2 for unread, 64 for a usage error.
+Prints one line: `on`, `off <no-switch|switched-off>`, `broken <why>` or `unread <why>`. Exits 0
+for on and off, 2 for broken and unread, 64 for a usage error.
 """
 import json
 import os
@@ -40,21 +41,27 @@ def api_args(repo):
 
 
 def judge(rc, text):
-    """(verdict, why) from gh's exit and what it printed: ("on", ""), ("off", <reason>) or
-    ("unread", <gh's first line>)."""
+    """(verdict, why) from gh's exit and what it printed: ("on", ""), ("off", <reason>),
+    ("broken", <what is wrong with the file>) or ("unread", <gh's last line>)."""
     text = text or ""
     if rc != 0:
         if "(HTTP 404)" in text:
             return "off", "no-switch"
         lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
         return "unread", f"gh exited {rc}: {lines[-1] if lines else 'it printed nothing'}"
+    if not text.strip():
+        return "broken", "the file is empty"
     try:
         data = json.loads(text)
     except ValueError:
-        return "off", "malformed"
+        return "broken", "the file is not JSON"
     if not isinstance(data, dict):
-        return "off", "malformed"
-    return ("on", "") if data.get("enabled") is True else ("off", "switched-off")
+        return "broken", "the file is not a JSON object"
+    if data.get("enabled") is True:
+        return "on", ""
+    if data.get("enabled") is False:
+        return "off", "switched-off"
+    return "broken", "the file has no enabled set to true or false"
 
 
 def read(repo, gh=None, env=None):
@@ -67,6 +74,9 @@ def read(repo, gh=None, env=None):
         return "unread", f"could not run gh ({e})"
     except subprocess.TimeoutExpired:
         return "unread", f"gh did not answer within {READ_SECONDS} seconds"
+    if proc.returncode == 0:
+        # A clean read is the file on standard output; gh may still print a notice on its error.
+        return judge(0, proc.stdout)
     return judge(proc.returncode, proc.stdout + ("\n" if proc.stdout else "") + proc.stderr)
 
 
@@ -92,7 +102,7 @@ def main(argv):
     else:
         return usage("usage: read --repo <owner/name> | judge --rc <gh's exit>")
     print(line(verdict, why))
-    return 2 if verdict == "unread" else 0
+    return 2 if verdict in ("unread", "broken") else 0
 
 
 if __name__ == "__main__":

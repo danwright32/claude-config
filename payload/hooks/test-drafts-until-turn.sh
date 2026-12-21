@@ -34,6 +34,7 @@ printf '%s\n' "$*" >> "$W/calls"
 case "$*" in
   "api repos/o/r/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw")
     [ -s "$W/down" ] && { cat "$W/down" >&2; exit 1; }
+    [ -s "$W/noise" ] && cat "$W/noise" >&2
     [ -e "$W/switch" ] && { cat "$W/switch"; exit 0; }
     printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
@@ -64,21 +65,26 @@ reset; printf '{"enabled": false}\n' > "$WORKDIR/switch"
 out="$(read_it)"; rc=$?
 check_eq "#5018 a switch saying enabled false is off, said as switched off" "0 off switched-off" "$rc $out"
 
-reset; printf '{"enabled": "true"}\n' > "$WORKDIR/switch"
-out="$(read_it)"; rc=$?
-check_eq "#5018 only the JSON true turns it on, never the word in a string" "0 off switched-off" "$rc $out"
+# A file that is there but says neither on nor off is broken, never off: where the switch was on,
+# off would stop every draft as held and send the session to mark it ready outside its turn.
+broken_row(){ # <name> <file contents> <expected why>
+  reset; printf '%s' "$2" > "$WORKDIR/switch"
+  out="$(read_it)"; rc=$?
+  check_eq "#5018 $1 exits 2" "2" "$rc"
+  check_eq "#5018 $1 is broken, saying why" "broken $3" "$out"
+}
+broken_row "an empty file" "" "the file is empty"
+broken_row "a file of only blank lines" $'\n \n' "the file is empty"
+broken_row "a file that is not JSON" $'enabled: true\n' "the file is not JSON"
+broken_row "JSON that is not an object" $'[{"enabled": true}]\n' "the file is not a JSON object"
+broken_row "an object with no enabled" $'{}\n' "the file has no enabled set to true or false"
+broken_row "enabled as the word in a string, never the JSON true" $'{"enabled": "true"}\n' "the file has no enabled set to true or false"
 
-reset; printf '{}\n' > "$WORKDIR/switch"
+# A read gh made cleanly is judged by what it printed on standard output alone.
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; echo "A new release of gh is available" > "$WORKDIR/noise"
 out="$(read_it)"; rc=$?
-check_eq "#5018 a switch with no enabled is off" "0 off switched-off" "$rc $out"
-
-reset; printf 'enabled: true\n' > "$WORKDIR/switch"
-out="$(read_it)"; rc=$?
-check_eq "#5018 a file that is not JSON is off, said as malformed" "0 off malformed" "$rc $out"
-
-reset; printf '[{"enabled": true}]\n' > "$WORKDIR/switch"
-out="$(read_it)"; rc=$?
-check_eq "#5018 JSON that is not an object is off, said as malformed" "0 off malformed" "$rc $out"
+check_eq "#5018 a clean read with words on standard error is still on" "0 on" "$rc $out"
+rm -f "$WORKDIR/noise"
 
 # ---- a read that failed is unread, never off: off would read every draft there as held ----
 reset; printf 'gh: Bad credentials (HTTP 401)\n' > "$WORKDIR/down"
@@ -96,6 +102,8 @@ out="$(printf '{"enabled": true}' | python3 "$LIB" judge --rc 0)"; rc=$?
 check_eq "#5018 judge: on from a clean read" "0 on" "$rc $out"
 out="$(printf '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)\n' | python3 "$LIB" judge --rc 1)"; rc=$?
 check_eq "#5018 judge: a 404 is off, no switch" "0 off no-switch" "$rc $out"
+out="$(printf '' | python3 "$LIB" judge --rc 0)"; rc=$?
+check_eq "#5018 judge: an empty file is broken, exit 2" "2 broken the file is empty" "$rc $out"
 out="$(printf 'error connecting to api.github.com\n' | python3 "$LIB" judge --rc 1)"; rc=$?
 check_eq "#5018 judge: any other failure is unread, exit 2" "2 unread gh exited 1: error connecting to api.github.com" "$rc $out"
 

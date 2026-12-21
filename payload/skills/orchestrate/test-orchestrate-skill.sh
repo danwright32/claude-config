@@ -430,6 +430,8 @@ check "#4011 the section says every reviewer reports the checks" "$(holds "$chec
 # sorter ask too, and the helper marks it ready at its turn.
 check "#5018 the opening step asks the one reading of the drafts switch" "$(holds "$reports" 'python3 ~/.claude/hooks/lib/drafts_until_turn.py read --repo <owner>/<name>' 'section 5 opens no pull request as a draft by the switch')"
 check "#5018 and opens with --draft where it prints on" "$(holds "$reports" 'where it prints `on`, open it with `--draft`' 'section 5 does not open a draft where the switch is on')"
+check "#5018 the opening step says what to do when the switch stays unread or is broken" "$(holds "$reports" 'or prints `broken` (the file is there but says neither on nor off), open it with `--draft` and tell Dan' 'section 5 says nothing of a switch that stays unread or is broken')"
+check "#5018 the opening step says a draft holds nothing where drafts wait, so a hold is said in words" "$(holds "$reports" 'being a draft holds nothing there' 'section 5 does not say how to hold a pull request where drafts wait')"
 check "#5018 the merge step says the helper marks a draft ready at its turn" "$(holds "$reports" 'marks it ready for review at its turn' 'section 5 does not say the helper marks a draft ready')"
 check "#5018 the checks section says a draft's skipped suites are not a pass" "$(holds "$checks_rule" "a draft's suites skip until the merge helper marks it ready at its turn" 'the checks section does not say how a draft reads')"
 rules_report="$(awk '$0 == "## Your report" { on = 1; next } on && /^## / { exit } on { print }' "$RULES" 2>/dev/null)"

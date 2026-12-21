@@ -747,6 +747,39 @@ def named(names, verb_one, verb_many):
 # Whether each repository's drafts wait for their merge turn (#5018, phase 3), read once a run.
 DRAFTS = {}
 
+# The words that hold a draft where being a draft holds nothing (#5018, phase 3): each a name and the
+# pattern for it, read in the title and the description. "held" and "hold" count only said of the
+# pull request, never bare: bare, they are in 57 of the last 100 merged descriptions here, about
+# locks, clocks and rules, which would make every draft a question.
+HOLD_WORDS = (
+    ("do not merge", r"\bdo not merge\b"),
+    ("don't merge", r"\bdon[\u2019']?t merge\b"),
+    ("not ready to merge", r"\bnot (?:yet )?ready to merge\b"),
+    ("draft until", r"\bdraft until\b"),
+    ("work in progress", r"\bwork in progress\b"),
+    ("WIP", r"(?-i:\bWIP\b)"),
+    ("on hold", r"(?-i:\b[Oo]n hold\b)"),
+    ("held", r"\b(?:this|the) (?:pull request|PR|draft|change|branch|merge) (?:is|stays) held\b|"
+             r"\bheld (?:as a draft|for (?:Dan|review|(?:a |his )?sign[ -]?off))\b|\bheld back from merging\b"),
+    ("hold", r"\bhold (?:this|it) (?:as a draft|back|until|for)\b|\bhold off (?:on )?merging\b"),
+)
+HOLD_PATTERNS = tuple((name, re.compile(p, re.I)) for name, p in HOLD_WORDS)
+
+
+def draft_held_by(pr):
+    """(where, word) for the first hold word in the pull request's title, then its description, or
+    a heading of its description that says it is held (HELD_TOPIC); None when nothing holds it."""
+    for place, text in (("title", pr.get("title")), ("description", pr.get("body"))):
+        text = str(text or "")
+        for name, pattern in HOLD_PATTERNS:
+            if pattern.search(text):
+                return place, name
+    for line in str(pr.get("body") or "").splitlines():
+        topic = heading_text(line)
+        if topic is not None and HELD_TOPIC.match(topic.strip()):
+            return "description", "held"
+    return None
+
 
 def draft_turn(where):
     """For a draft: (the words a merge bucket adds, why it is asked about). Where the repository's
@@ -764,6 +797,8 @@ def draft_turn(where):
     verdict, why = DRAFTS[key]
     if verdict == "on":
         return "; it is a draft, which the merge helper marks ready at its turn, starting the run that tests it", ""
+    if verdict == "broken":
+        return "", f"it is a draft, and this repository's drafts switch ({drafts_until_turn.SWITCH}) says neither on nor off: {why}"
     if verdict == "unread":
         return "", f"it is a draft, and whether this repository's drafts wait for their merge turn could not be read ({why})"
     return "", "it is a draft"
@@ -796,15 +831,18 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     closed, unread = closed_issues(pr, where)
     if closed:
         return CLOSING, closed, True
-    turn = ""
+    turn, held = "", None
     if pr.get("isDraft"):
         turn, why = draft_turn(where)
         if not turn:
             return ASK, why, True
+        held = draft_held_by(pr)
     if unread:
         return ASK, unread, False
     if waits_on_sign_off(pr.get("body") or ""):
         return ASK, "its description mentions Dan's sign off and has no line recording it as given", True
+    if held:
+        return ASK, f'it is a draft whose {held[0]} holds it ("{held[1]}")', True
     if pr.get("reviewDecision") == "CHANGES_REQUESTED":
         return ASK, "a reviewer asked for changes", True
     if pr.get("reviewDecision") == "REVIEW_REQUIRED":

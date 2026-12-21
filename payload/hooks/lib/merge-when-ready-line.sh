@@ -462,12 +462,13 @@ dut_read(){
   case "$ans" in
     on) dut_verdict=on ;;
     off|"off "*) dut_verdict=off ;;
+    "broken "*) stop 1 "Stopped: $1 is a draft, and $slug's drafts switch ($DUT_FILE on its default branch) says neither on nor off: ${ans#broken }. Nothing was merged; fix the file on $slug's default branch, then run the same command again." ;;
     *) stop 1 "Stopped: $1 is a draft, and whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read: ${ans#unread }. Nothing was merged; run the same command again." ;;
   esac
 }
-# A base pull request that is a draft (wait_for_base) is held only where a draft means held: where
-# drafts wait for their turn it merges at its own, so the pull request stacked on it waits for it.
-# Returns 1 to look again.
+# A base pull request held only by being a draft (wait_for_base names a conflict or a failed check
+# first) is held only where a draft means held: where drafts wait for their turn it merges at its
+# own, so the pull request stacked on it waits for it. Returns 1 to look again.
 base_draft_held(){
   dut_read "#$base_pr, the pull request for $base," || return 1
   [ "$dut_verdict" != on ] || base_pr_held=""
@@ -476,6 +477,9 @@ draft_ready(){
   local out h="${head:0:7}"
   dut_read "#$pr" || return 1
   [ "$dut_verdict" = on ] || return 0
+  # A run going on with no turn never reaches this draft's turn, so it is not marked ready.
+  [ "$turn_state" != off ] \
+    || stop 1 "Stopped: #$pr is a draft in $slug, whose drafts are marked ready only at their turn to merge, and this run could not take a turn ($TURN_ERR), so it was not marked ready. Nothing was merged; run the same command again."
   if [ "$ready_for" = "$head" ]; then
     now_get
     [ $(( now_r - ready_at )) -lt "$LAG_WAIT" ] \

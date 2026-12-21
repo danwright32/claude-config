@@ -2388,10 +2388,10 @@ BASE_PR_JQ="$FAILED_ENDING_JQ"'if type == "array" then
   | ((($own | map(select(.state == "OPEN")) | sort_by(.number)) + ($own | map(select(.state == "MERGED"))) + ($own | map(select(.state == "CLOSED"))))[0] // {})
   | ([(.statusCheckRollup // [])[] | select(failed_ending) | (.name // .context // "?")] | unique) as $failed
   | (if .state != "OPEN" then ""
-     elif .isDraft == true then "is a draft"
      elif .mergeable == "CONFLICTING" then "conflicts with its base"
      elif ($failed | length) == 1 then "has a check that did not pass (\($failed[0]))"
      elif ($failed | length) > 1 then "has checks that did not pass (\($failed | join(", ")))"
+     elif .isDraft == true then "is a draft"
      else "" end) as $held
   | "\(.number // "") \(.state // "")\n\($held)\n\((.title // "") | gsub("[\\n\\r\\t]"; " "))\n\(.author.login // "")" else error("not a list") end'
 read_base_pr(){

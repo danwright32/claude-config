@@ -5663,9 +5663,14 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   and still is in every other repository, so the rule is per repository: the switch
   `.claude/drafts-until-turn.json`, read through `hooks/lib/drafts_until_turn.py`, the one reading
   the opening step and the merge helper ask too (L261). Where it is on, being a draft decides
-  nothing and the other rules sort the pull request; a hold for Dan is said in the description,
-  which the sign off rule already reads. A switch that could not be read is not read as on: the
-  draft is a question, saying why. The other way was to stop reading drafts as held everywhere,
+  nothing and the other rules sort the pull request; a hold for Dan is said in the title or the
+  description, and `HOLD_WORDS` reads it there beside the sign off rule. "held" and "hold" count
+  only said of the pull request ("this pull request is held", "held for Dan", "hold this until"):
+  bare, they were in 57 of the last 100 merged descriptions, about locks, clocks and rules, and
+  would have made every draft a question again. Narrowed, they and the other words matched 27 of
+  the last 400 descriptions, all of them but one a pull request held for Dan. A switch that could
+  not be read, or that says neither on nor off, is not read as on: the draft is a question, saying
+  why. The other way was to stop reading drafts as held everywhere,
   which would have changed what a draft means in repositories that never opened drafts by design.
 - **The check reads the repository it is told.** `check` read the pull request of whatever
   repository the command ran in, and the Stop hook's command had no folder, so from another
@@ -6213,15 +6218,24 @@ merge one untested.
   helper and the other by the sorter. The switch is a file of its own on the default branch, not a
   key of `.claude/merge-ahead.json`, which the reuse decision reads as an input: drafts need no merge
   line, and a change to them should not restart every reuse.
-- **A failed read is not off.** Off makes every draft a held one, which in a repository whose drafts
-  wait for their turn would stop every merge there quietly as a hold. So a read that failed stops
-  the helper, naming it, and makes the sorter ask, saying why.
+- **A failed read is not off, and neither is a broken file.** Off makes every draft a held one,
+  which in a repository whose drafts wait for their turn would stop every merge there as a hold and
+  send the session to mark the draft ready outside its turn. So a read that failed, and a file that
+  is there but says neither on nor off (empty, not JSON, no `enabled` set to true or false), stop the
+  helper, naming which, and make the sorter ask, saying why. Only a missing file is off.
+- **Marked ready only at its turn.** A run that cannot take a turn goes on without one, which never
+  reaches the draft's turn, so where drafts wait for their turn it stops instead of marking it ready.
+- **A draft base is held by its conflict or its red check first.** The base pull request's hold is
+  named conflict first, then a failed check, then a draft. Named draft first, the switch would clear
+  a conflicting or red draft base and the stacked pull request would wait hours on a base that
+  cannot merge, the wait #5106 stopped.
 - **The helper still stops on a draft where drafts mean held.** A draft was the way a session held
   a pull request for Dan (1 of 51 old pull requests on 2026-12-08), and the helper's stop on one is
   part of that hold. Marking any draft ready wherever the helper runs would have released those.
 - **Gates unchanged.** Nothing refuses a pull request opened ready where the switch is on, and the
   merge line's ahead test still refuses a draft. Both change what a gate or the line allows, so they
-  were left for a decision of their own (the pull request for this phase names them).
+  were put to Dan: on 2026-12-21 he chose to enforce drafts in a follow up (#5605) and to keep the
+  ahead test's draft clause as it is.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 

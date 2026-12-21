@@ -384,6 +384,24 @@ draft_world 0
 out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
 check_eq "#5018 p3: a draft waiting in line is not marked ready, and is still waiting when its looks run out" "3 0" "$rc $(count gh-calls 'pr ready')"
 
+# No turn could be taken: the run would go on without one, so it is never this draft's turn and it
+# is not marked ready; it stops saying why, merging nothing.
+draft_world 0; : > "$WORKDIR/turns-not-a-folder"
+out="$(MWR_TURN_DIR="$WORKDIR/turns-not-a-folder" run 7 --squash)"; rc=$?
+check_eq "#5018 p3: with no turn to take, a draft is not marked ready and nothing merges" "1 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p3: the stop says no turn could be taken, and why" "Stopped: #7 is a draft in acme/widget, whose drafts are marked ready only at their turn to merge, and this run could not take a turn (could not make $WORKDIR/turns-not-a-folder/acme/widget)" "$out"
+rm -f "$WORKDIR/turns-not-a-folder"
+
+# A switch file that is there but says neither on nor off is not off: nothing is marked ready, and
+# the stop names what is wrong with the file.
+draft_world 0; printf '' > "$ST/dut"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: an empty switch file marks nothing ready and merges nothing" "1 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p3: the stop says the switch says neither on nor off, and why" "Stopped: #7 is a draft, and acme/widget's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off: the file is empty." "$out"
+draft_world 0; printf 'enabled: true' > "$ST/dut"
+out="$(run 7 --squash)"; rc=$?
+check "#5018 p3: and a switch that is not JSON says so" "says neither on nor off: the file is not JSON." "$out"
+
 # A switch that says off leaves a draft held, as in a repository with none.
 draft_world 0; printf '{"enabled": false}' > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
@@ -425,6 +443,18 @@ printf 'gh: Bad credentials (HTTP 401)\n' > "$ST/dut-down"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3: an unread switch with a draft base stops and merges nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
 check "#5018 p3: naming the base draft and the switch it could not read" "#6, the pull request for feat/base, is a draft, and whether acme/widget opens its pull requests as drafts that are marked ready at their turn" "$out"
+# A draft base that conflicts, or has a check that did not pass, will not merge at its turn either,
+# so where drafts wait for their turn it still stops the stacked pull request at once (#5106).
+fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s\n' '[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":true,"mergeable":"CONFLICTING","statusCheckRollup":[]}]' > "$ST/base-prs"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5018 p3: a draft base that conflicts stops it at once, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5018 p3: naming the base's conflict" '#6, the pull request for feat/base ("Base change"), conflicts with its base, so it will not merge while this waits' "$out"
+fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s\n' '[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":true,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"deal","status":"COMPLETED","conclusion":"FAILURE"}]}]' > "$ST/base-prs"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5018 p3: a draft base with a check that did not pass stops it at once, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5018 p3: naming the base's failed check" '#6, the pull request for feat/base ("Base change"), has a check that did not pass (deal), so it will not merge while this waits' "$out"
 # With no switch, a draft base is held, as it always was.
 fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"; printf '%s\n' "$DRAFT_BASE" > "$ST/base-prs"
 out="$(run 7 --squash)"; rc=$?
