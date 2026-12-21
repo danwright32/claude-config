@@ -467,9 +467,9 @@ def not_kept(rdir):
         there = egress.beside(rdir)
         if there is None:
             v.fail("receipt-missing", "no receipt %s at %s" % (run_id(rdir), egress.shown(rdir, RECEIPT)))
-        said = json.loads(there)
+        said = v.app_json(there)
         said = said if isinstance(said, dict) else {}
-        claims = "; ".join("%s %r" % (what, said.get(key)) for what, key in (
+        claims = "; ".join("%s %s" % (what, v.quoted(said.get(key), written=True)) for what, key in (
             ("it stopped at", "stopped_at"), ("its supervisor was process", "supervisor_pid"),
             ("serve's process group was", "serve_pgid"), ("the report stream's process group was", "egress_monitor_pgid"),
             ("its worktree was", "worktree")))
@@ -525,6 +525,9 @@ def update_receipt(rdir, first=False, **fields):
     try:
         lock = open(kept(rdir, RECEIPT_LOCK), "a", errors="replace")
     except FileNotFoundError:
+        if first:
+            v.fail("start-error", "the run's own folder, %s, could not be made, so run %s has no record and this could"
+                   " not be written in one" % (egress.kept_folder(rdir), run_id(rdir)))
         not_kept(rdir)
     with lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -573,7 +576,8 @@ def refused(rec):
     return ("receipt-disagrees", "the receipt beside run %s was not the run's own record: %s. Nothing in it was"
             " gone by: what was removed, signaled and run came from the run's own folder, and the receipt was"
             " written again from it. The app this run served can write that receipt, so stop this run and start"
-            " a new run" % (rec.get("receipt_id"), "; ".join("%s (found at %s)" % (r["how"], r["at"]) for r in found)))
+            " a new run" % (rec.get("receipt_id"), "; ".join(
+                "%s (found at %s)" % (v.quoted(r["how"], v.QUOTED_HOW_MOST), r["at"]) for r in found)))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2196,7 +2200,7 @@ def held_by_an_older_run(home, repo):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return os.read(fd, 200).decode(errors="replace").strip() or "unknown"
+            return v.quoted(os.read(fd, 200).decode(errors="replace").strip()) or "unknown"
         return None
     finally:
         os.close(fd)
