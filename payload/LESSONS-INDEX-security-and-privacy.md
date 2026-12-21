@@ -64,3 +64,4 @@ which is NOT loaded into the session.
 - L807. A scanner's canary proves it ran, not that its rules see your credential shapes; a pinned version ages, so plant one canary per shape you store.
 - L824. Redaction keyed on a field's NAME misses a secret under any other name; redact by the value's source, and test with an unlisted name.
 - L1037. A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
+- L945. A filter refusing self-named bots must first list each route's machine senders, since platform webhooks name themselves bots and cannot send your key.

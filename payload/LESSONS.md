@@ -6502,6 +6502,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#3603, 2026-11-12)
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
+- **L945. Before refusing callers whose user agent names a bot, list the machine senders each covered route already serves and give each a way through it can actually send, because platform webhooks name themselves bots and cannot add your key.**
+  (bidspoke#5799, 2026-12-21)
+  NO CHECK: which senders a route really serves is a fact of live traffic, not of the code.
+  SHORT: A filter refusing self-named bots must first list each route's machine senders, since platform webhooks name themselves bots and cannot send your key.
+
 ## UX completeness
 - **L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.**
   (bidspoke#5069, 2026-12-11)
