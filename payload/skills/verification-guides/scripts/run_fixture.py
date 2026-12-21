@@ -274,12 +274,32 @@ if "stay" in how:
     subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_left.py"),
                     "leave", "setup-stayed"])
 if "held" in how:
+    # Says why it ended while held, in setup-ended, whenever that is something it can see: the
+    # fixture fails a test whose held setup ended while the test still held it. Only a signal it
+    # cannot catch (SIGKILL) or a crash ends it unsaid. Once let go it says nothing: the test's
+    # folder is being taken away by then.
+    def ended(why):
+        with open(os.path.join(d, "setup-ended.tmp"), "w") as f:
+            f.write(why)
+        os.rename(os.path.join(d, "setup-ended.tmp"), os.path.join(d, "setup-ended"))
+
+    def signaled(signum, frame):
+        ended("signal %d" % signum)
+        os._exit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT, signal.SIGPIPE, signal.SIGALRM,
+                signal.SIGUSR1, signal.SIGUSR2):
+        signal.signal(sig, signaled)
     said = os.path.join(d, "setup.pid")
     with open(said + ".tmp", "w") as f:
         f.write(str(os.getpid()))
     os.rename(said + ".tmp", said)
-    with open(os.path.join(d, "hold.lock")) as lock:
-        fcntl.flock(lock, fcntl.LOCK_SH)
+    try:
+        with open(os.path.join(d, "hold.lock")) as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+    except BaseException as e:
+        ended("%s: %s" % (type(e).__name__, e))
+        raise
 if "hang" in how:
     signal.pause()
 sys.exit(3 if "fail" in how else 0)
@@ -377,6 +397,16 @@ def wait_for_file(path, limit_s):
             time.sleep(0.05)
 
 
+def wait_for(condition, limit_s):
+    """Wait on the condition, a call returning true, and return whether it held by the limit."""
+    deadline = time.monotonic() + limit_s
+    while not condition():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def wait_group_empty(pgid, limit_s=30):
     """Wait on the condition, no live member in the process group, and return those left at the limit."""
     deadline = time.monotonic() + limit_s
@@ -416,6 +446,10 @@ FAKE_SANDBOX = '#!/bin/sh\nshift 2\nexec "$@"\n'
 # run_session: the `stop` that reads it can be a later version than the supervisor that wrote it,
 # so the name and the words are a contract, and a test that borrowed them could not see one change.
 RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS = "recover-by-receipt", "held\n"
+# What a test is told when its held setup stand in ended while the test still held it.
+HELD_SETUP_ENDED = "the held setup ended while its test still held it: %s"
+HELD_SETUP_KILLED = ("it said nothing of why, which only an end it cannot see leaves: a signal it cannot catch,"
+                     " such as SIGKILL, or a crash")
 
 
 class RunFixture(unittest.TestCase):
@@ -452,9 +486,34 @@ class RunFixture(unittest.TestCase):
         fcntl.flock(self.held, fcntl.LOCK_EX)
 
     def let_go(self):
-        if self.held is not None:
-            os.close(self.held)
-            self.held = None
+        """Let go of the lock, and fail when a held setup said it ended while the lock was still held."""
+        ended = self.release()
+        if ended is not None:
+            self.fail(HELD_SETUP_ENDED % ended)
+
+    def release(self):
+        """Let go of the lock, and return why a held setup said it ended while it was still held, or None."""
+        if self.held is None:
+            return None
+        ended = self.held_setup_ended()
+        os.close(self.held)
+        self.held = None
+        return ended
+
+    def held_setup_ended(self):
+        """Why the held setup stand in said it ended, or None while it has said nothing."""
+        try:
+            with open(os.path.join(self.fake, "setup-ended"), errors="replace") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def assert_held_setup_running(self, pid):
+        """Fail, naming why, when the held setup stand in, process `pid`, is gone."""
+        if not live_members(pid):
+            ended = self.held_setup_ended()
+            self.fail("setup (process %d) is gone: %s"
+                      % (pid, HELD_SETUP_KILLED if ended is None else HELD_SETUP_ENDED % ended))
 
     def stand_in(self, name, text):
         """Write an executable stand in named `name` into the folder path_first() puts on the PATH."""
@@ -470,7 +529,7 @@ class RunFixture(unittest.TestCase):
         return os.path.join(self.fake, "bin") + os.pathsep + os.environ.get("PATH", "")
 
     def tearDown(self):
-        self.let_go()  # before the stops below: a supervisor a stand in holds cannot finish one
+        ended = self.release()  # before the stops below: a supervisor a stand in holds cannot finish one
         for rid in self.started:
             r = subprocess.run(self.cli("stop", rid), capture_output=True, text=True, errors="replace",
                                env=self.env())
@@ -480,6 +539,8 @@ class RunFixture(unittest.TestCase):
             for fd in self.tie:
                 os.close(fd)
         self.tmp.cleanup()
+        if ended is not None:
+            self.fail(HELD_SETUP_ENDED % ended)
 
     def commit(self, **commands):
         cmds = {
