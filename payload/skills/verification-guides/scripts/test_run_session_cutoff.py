@@ -810,6 +810,68 @@ class CutOffTests(RunFixture):
         self.assert_says_serve_unconfirmed(raised, serve.pid)
         self.assertEqual([p.poll() for p in (setup, serve, stream)], [None, None, None])
 
+    def assert_says_group_unconfirmed(self, raised, rec, named):
+        """`stop` refused by name: a group it did not signal still has something in it."""
+        self.assertIsNotNone(raised, "stop returned 0 for a run whose group it did not signal and may still run")
+        problems = dict(raised.problems)
+        self.assertIn("group-unconfirmed", problems, raised)
+        self.assertEqual(raised.code, 8, raised)
+        self.assertIn(named, problems["group-unconfirmed"])
+        self.assertIn(named, rec["stop_detail"])
+
+    def test_a_recovering_stop_exits_8_naming_a_setup_group_it_did_not_signal_that_still_has_a_member(self):
+        # A supervisor killed in the middle of setup, before serve was recorded: setup's leader
+        # has gone and a member of its group has not, so nothing pins the number and nothing is
+        # signalled, and what is left may be setup's.
+        setup = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid, setup_started=RECORDED_START)
+        with self.no_signal_reaches(setup.pid) as asked:
+            rec, raised = self.stop_from_another_process(
+                rdir, process_started=lambda pid: None,
+                live_members=lambda pgid: [setup.pid] if pgid == setup.pid else [])
+        self.assertEqual(asked, [])
+        self.assert_says_group_unconfirmed(raised, rec, "setup's process group (%s)" % setup.pid)
+
+    def test_a_recovering_stop_exits_8_naming_an_older_harnesss_setup_group_that_is_still_there(self):
+        setup = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid)
+        with self.no_signal_reaches(setup.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(asked, [])
+        self.assert_says_group_unconfirmed(raised, rec, "setup's process group (%s)" % setup.pid)
+
+    def test_a_recovering_stop_exits_8_naming_an_older_harnesss_report_stream_that_is_still_there(self):
+        # A stream from a harness that recorded no start time outlives its supervisor, on a run
+        # with nothing served.
+        stream = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, egress_monitor_pgid=stream.pid)
+        with self.no_signal_reaches(stream.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(asked, [])
+        self.assert_says_group_unconfirmed(raised, rec, "the report stream's process group (%s)" % stream.pid)
+
+    def test_a_recovering_stop_returns_0_for_a_setup_group_it_did_not_signal_that_is_empty(self):
+        # The control: nothing is in a group under the number, so nothing of setup can be running.
+        nobody = 4194303
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=nobody)
+        with self.no_signal_reaches(nobody) as asked:
+            rec, raised = self.stop_from_another_process(rdir, live_members=lambda pgid: [])
+        self.assertEqual(asked, [])
+        self.assertIsNone(raised)
+        self.assertIn("setup's process group (%s)" % nobody, rec["stop_detail"])
+
+    def test_a_recovering_stop_exits_8_where_what_is_under_a_refused_number_cannot_be_read(self):
+        setup = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid)
+
+        def unreadable(pgid):
+            raise v.VerificationError(("ps-failed", "ps could not list processes: a stand in"))
+
+        with self.no_signal_reaches(setup.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir, live_members=unreadable)
+        self.assertEqual(asked, [])
+        self.assert_says_group_unconfirmed(raised, rec, "setup's process group (%s)" % setup.pid)
+
     def test_a_recovering_stop_signals_no_group_of_a_record_that_holds_no_start_time(self):
         # A run started by a harness that recorded no start times: nothing pins its numbers, so
         # none is signaled, and each is named as left unsignaled.
@@ -2268,35 +2330,44 @@ class CutOffTests(RunFixture):
 
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
-# Every function in this folder's scripts that may send a signal itself, with why the number it
-# signals is one nothing else can hold (claude-config#5491). A signal to a number read from a run's
-# record, or from the monitor's record of the process table, goes through run_session.signal_pinned,
-# signal_started or end_pinned_group, which send nothing unless the process under the number started
-# when the record says. A program kept as text and run as a process of its own is not read here.
+# Every function in this folder's scripts that may send a signal itself, how many signal sites it
+# holds, and why the number it signals is one nothing else can hold (claude-config#5491). A signal
+# to a number read from a run's record, or from the monitor's record of the process table, goes
+# through run_session.signal_pinned, signal_started or end_pinned_group, which send nothing unless
+# the process under the number started when the record says.
 MAY_SIGNAL = {
-    ("run_session.py", "signal_group"): "the primitive, called only by the functions below",
-    ("run_session.py", "signal_pinned"): "the shared check: sends only after why_unpinned says nothing against it",
-    ("run_session.py", "end_pinned_group"): "the shared check's SIGKILL, right after the pinned group was seen with"
-                                            " a member, so its number cannot have been handed on",
-    ("run_session.py", "signal_own"): "a child this process holds uncollected, which pins its number",
-    ("run_session.py", "leave_now"): "this process's own group",
-    ("egress.py", "Monitor._end_beat_program"): "the monitor's own child, after a timed out wait on it",
-    ("egress.py", "Monitor.stop_stream"): "the monitor's own child, after a poll or a timed out wait on it",
-    ("pinned.py", "hand_off"): "this process itself",
-    ("kernel_log_measure.py", "Stream.stop"): "the measuring tool's own child, after a timed out wait on it",
-    ("shoot_native.py", "_group_alive"): "signal 0, which sends nothing, to its own child's group",
-    ("shoot_native.py", "_stop_group"): "its own child's group, read from no record",
-    ("children.py", "signal_group"): "a test helper's primitive, for children a test holds",
-    ("children.py", "_on_signal"): "this process itself",
-    ("children.py", "Registry.signal"): "a child a test holds unreaped",
-    ("children.py", "Registry.stop_pids.send"): "a test run's own leftovers, found by its own mark",
+    ("run_session.py", "signal_group"): (1, "the primitive, called only by the functions below"),
+    ("run_session.py", "signal_pinned"): (2, "the shared check: sends only after why_unpinned says nothing against it"),
+    ("run_session.py", "end_pinned_group"): (1, "the shared check's SIGKILL, right after the pinned group was seen"
+                                                " with a member, so its number cannot have been handed on"),
+    ("run_session.py", "signal_own"): (1, "a child this process holds uncollected, which pins its number"),
+    ("run_session.py", "leave_now"): (1, "this process's own group"),
+    ("run_session.py", "wake_main"): (1, "this process's own main thread"),
+    ("egress.py", "Monitor._end_beat_program"): (1, "the monitor's own child, after a timed out wait on it"),
+    ("egress.py", "Monitor.stop_stream"): (2, "the monitor's own child, after a poll or a timed out wait on it"),
+    ("pinned.py", "hand_off"): (1, "this process itself"),
+    ("kernel_log_measure.py", "Stream.stop"): (1, "the measuring tool's own child, after a timed out wait on it"),
+    ("shoot_native.py", "_group_alive"): (1, "signal 0, which sends nothing, to its own child's group"),
+    ("shoot_native.py", "_stop_group"): (1, "its own child's group, read from no record"),
+    ("children.py", "signal_group"): (1, "a test helper's primitive, for children a test holds"),
+    ("children.py", "_on_signal"): (1, "this process itself"),
+    ("children.py", "Registry.signal"): (2, "a child a test holds unreaped"),
+    ("children.py", "Registry.stop_pids.send"): (1, "a test run's own leftovers, found by its own mark"),
 }
+SIGNALS = ("kill", "killpg")
 
 
 def signal_sites(source, name):
-    """(file, function, line) of each call in `source` that sends a signal: os.kill, os.killpg, kill
-    or killpg imported from os, and any function named signal_group. `function` is dotted through
-    the classes and functions it is in, or <module>."""
+    """(file, function, line) of each place in `source` that sends a signal or can be made to:
+    a call of os.kill or os.killpg, any other use of them (an alias such as `k = os.killpg`, or
+    getattr(os, "kill")), kill or killpg imported from os under any name, a call of anything named
+    pthread_kill, and a call of any function named signal_group. `function` is dotted through the
+    classes and functions it is in, or <module>.
+
+    What this cannot see: a signal sent through a callable that reached the code by another way
+    (an argument, an attribute of some other object), a `kill` command run as a program, a
+    subprocess.Popen's own send_signal, kill or terminate, which act on a child object the code
+    holds and not on a recorded number, and a program kept as text and run as a process of its own."""
     found = []
 
     def walk(node, where):
@@ -2307,10 +2378,19 @@ def signal_sites(source, name):
             if isinstance(child, ast.Call):
                 f = child.func
                 called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
-                on_os = isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "os"
-                bare = isinstance(f, ast.Name) and called in ("kill", "killpg")
-                if (on_os and called in ("kill", "killpg")) or bare or called == "signal_group":
+                bare = isinstance(f, ast.Name) and called in SIGNALS
+                if bare or called in ("signal_group", "pthread_kill"):
                     found.append((name, where, child.lineno))
+                elif (isinstance(f, ast.Name) and f.id == "getattr" and len(child.args) >= 2
+                      and isinstance(child.args[0], ast.Name) and child.args[0].id == "os"
+                      and isinstance(child.args[1], ast.Constant) and child.args[1].value in SIGNALS):
+                    found.append((name, where, child.lineno))
+            elif (isinstance(child, ast.Attribute) and child.attr in SIGNALS and isinstance(child.value, ast.Name)
+                  and child.value.id == "os"):
+                found.append((name, where, child.lineno))  # a call of it, or an alias made of it
+            elif isinstance(child, ast.ImportFrom) and child.module == "os" and any(
+                    a.name in SIGNALS or a.name == "*" for a in child.names):
+                found.append((name, where, child.lineno))
             walk(child, inner)
 
     walk(ast.parse(source), "<module>")
@@ -2318,9 +2398,18 @@ def signal_sites(source, name):
 
 
 def unlisted_signals(sources):
-    """Each signal site in `sources`, a text by file name, in a function MAY_SIGNAL does not name."""
-    return ["%s:%d, in %s" % (name, line, where) for name, text in sorted(sources.items())
-            for _, where, line in signal_sites(text, name) if (name, where) not in MAY_SIGNAL]
+    """Each place in `sources`, a text by file name, that signals from a function MAY_SIGNAL does
+    not name, or from one that holds more signal sites than MAY_SIGNAL allows it."""
+    said = []
+    for name, text in sorted(sources.items()):
+        by_function = {}
+        for _, where, line in signal_sites(text, name):
+            by_function.setdefault(where, []).append(line)
+        for where, lines in sorted(by_function.items(), key=lambda item: item[1][0]):
+            allowed = MAY_SIGNAL.get((name, where), (0, None))[0]
+            if len(lines) > allowed:
+                said.append("%s:%s, in %s" % (name, ",".join(map(str, lines)), where))
+    return said
 
 
 class SignalScanTests(unittest.TestCase):
@@ -2336,15 +2425,19 @@ class SignalScanTests(unittest.TestCase):
 
     def test_every_signal_in_the_scripts_is_sent_from_a_function_listed_with_its_reason(self):
         self.assertEqual(unlisted_signals(self.scripts()), [],
-                         "a signal is sent from a function MAY_SIGNAL does not name. A number read from a run's"
-                         " record must be signaled through run_session.signal_pinned, signal_started or"
-                         " end_pinned_group, which check the process under it is the one that started when"
-                         " the record says")
+                         "a signal is sent from a function MAY_SIGNAL does not name, or a listed function sends"
+                         " more than it lists. A number read from a run's record must be signaled through"
+                         " run_session.signal_pinned, signal_started or end_pinned_group, which check the process"
+                         " under it is the one that started when the record says")
 
-    def test_every_function_listed_as_sending_a_signal_still_sends_one(self):
+    def test_every_function_listed_as_sending_a_signal_sends_as_many_as_it_lists(self):
         sources = self.scripts()
-        sites = {(name, where) for name, text in sources.items() for _, where, _ in signal_sites(text, name)}
-        self.assertEqual(sorted(set(MAY_SIGNAL) - sites), [], "MAY_SIGNAL names a function that sends no signal")
+        counts = {}
+        for name, text in sources.items():
+            for _, where, _ in signal_sites(text, name):
+                counts[(name, where)] = counts.get((name, where), 0) + 1
+        stale = sorted((key, counts.get(key, 0)) for key in MAY_SIGNAL if counts.get(key, 0) != MAY_SIGNAL[key][0])
+        self.assertEqual(stale, [], "MAY_SIGNAL lists more signal sites for a function than it holds")
 
     def test_a_signal_to_a_recorded_number_that_skips_the_check_is_found(self):
         sources = self.scripts()
@@ -2353,7 +2446,49 @@ class SignalScanTests(unittest.TestCase):
                                       "    signal_group(rec['setup_pgid'], signal.SIGKILL)\n")
         sources["egress.py"] += "\n\nfrom os import kill\nkill(RECORDED, 9)\n"
         self.assertEqual([site.split(", in ")[1] for site in unlisted_signals(sources)],
-                         ["<module>", "stop_by_record", "stop_by_record"])
+                         ["<module>", "stop_by_record"])
+
+    def test_an_alias_of_a_signal_call_is_found(self):
+        sources = self.scripts()
+        sources["run_session.py"] += ("\n\ndef by_alias(rec):\n"
+                                      "    k = os.killpg\n"
+                                      "    k(rec['serve_pgid'], signal.SIGTERM)\n")
+        sources["egress.py"] += "\n\nfrom os import killpg as kp\n"
+        self.assertEqual([site.split(", in ")[1] for site in unlisted_signals(sources)], ["<module>", "by_alias"])
+
+    def test_a_signal_to_a_thread_is_found(self):
+        sources = self.scripts()
+        sources["egress.py"] += "\n\ndef poke(rec):\n    signal.pthread_kill(rec['thread'], signal.SIGTERM)\n"
+        self.assertEqual([site.split(", in ")[1] for site in unlisted_signals(sources)], ["poke"])
+
+    def test_a_new_signal_inside_a_function_already_listed_is_found(self):
+        sources = self.scripts()
+        listed = "def signal_own(child, sig):\n"
+        self.assertEqual(sources["run_session.py"].count(listed), 1)
+        sources["run_session.py"] = sources["run_session.py"].replace(
+            listed, listed + "    os.killpg(child.pid, sig)\n")
+        self.assertEqual([site.split(", in ")[1] for site in unlisted_signals(sources)], ["signal_own"])
+
+
+class PinnedSignalTests(unittest.TestCase):
+    """The one check every signal to a recorded number goes through (run_session.why_unpinned)."""
+
+    def test_a_start_time_that_cannot_be_parsed_reads_as_unpinned_and_sends_nothing(self):
+        sent = []
+
+        def unparsable(pid):
+            raise ValueError("invalid literal for int() with base 10: b'?'")  # as a /proc line read short gives
+
+        with mock.patch.object(run_session, "process_started", unparsable), \
+                mock.patch.object(run_session.os, "kill", lambda pid, sig: sent.append((pid, sig))), \
+                mock.patch.object(run_session.os, "killpg", lambda pgid, sig: sent.append((pgid, sig))):
+            why = run_session.signal_pinned(4194303, RECORDED_START, signal.SIGTERM)
+            group_why = run_session.signal_pinned(4194303, RECORDED_START, signal.SIGTERM, group=True)
+            pinned = run_session.pinned_start(4194303)
+        self.assertEqual(sent, [])
+        self.assertIn("could not be read", why)
+        self.assertIn("could not be read", group_why)
+        self.assertIsNone(pinned)
 
 
 class DriveCallTests(unittest.TestCase):

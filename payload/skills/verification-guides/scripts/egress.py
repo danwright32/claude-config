@@ -1542,9 +1542,13 @@ def linux_process_started(pid):
     except (FileNotFoundError, ProcessLookupError):
         return None
     # The 2nd field is the program's name in parentheses, which may itself hold spaces and ")".
-    ticks = int(stat[stat.rindex(b")") + 2:].split()[19])
-    with open("/proc/stat", "rb") as f:
-        boot = next(int(line.split()[1]) for line in f if line.startswith(b"btime "))
+    # Whatever cannot be parsed is said as a ValueError, which a reader takes as an unpinned number.
+    try:
+        ticks = int(stat[stat.rindex(b")") + 2:].split()[19])
+        with open("/proc/stat", "rb") as f:
+            boot = next(int(line.split()[1]) for line in f if line.startswith(b"btime "))
+    except (IndexError, StopIteration) as e:
+        raise ValueError("/proc for process %d could not be parsed: %r" % (pid, e))
     hz = os.sysconf("SC_CLK_TCK")
     return "%d.%06d" % (boot + ticks // hz, (ticks % hz) * 1000000 // hz)
 

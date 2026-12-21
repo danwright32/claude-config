@@ -890,7 +890,7 @@ def pinned_start(pid):
     nothing is then ever signaled by that number from the record (see why_unpinned)."""
     try:
         return process_started(pid)
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -912,7 +912,7 @@ def why_unpinned(number, started):
         return "the run's record holds no start time for it, so nothing pins the number"
     try:
         now = process_started(number)
-    except OSError as e:
+    except (OSError, ValueError) as e:
         return "when the process under it started could not be read (%s), so nothing pins the number" % e
     if now is None:
         return NO_PROCESS
@@ -953,6 +953,16 @@ def end_pinned_group(pgid, started, first, limit_s):
     if first != signal.SIGKILL and not wait_gone(pgid, limit_s):
         signal_group(pgid, signal.SIGKILL)
     return None, wait_gone(pgid, limit_s)
+
+
+def may_still_run(pgid):
+    """Whether something may still be running in a process group under `pgid`, which was not
+    signaled: a member ps lists, or a list that cannot be made. A stop names such a group and
+    exits 8 (group-unconfirmed), since what is left of the run may be in it."""
+    try:
+        return bool(live_members(pgid))
+    except (v.VerificationError, OSError, subprocess.SubprocessError):
+        return True
 
 
 # A NUMBER IS SIGNALLED ONLY WHILE SOMETHING THIS PROCESS HOLDS PINS IT TO ITS OWN CHILD (the second
@@ -1184,7 +1194,7 @@ def pin_started(monitor):
         entry = {"pid": pid, "process": rec.get("name") or "a process with no name", "whose": whose}
         try:
             started = process_started(pid)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             unread.append(dict(entry, why="when it started could not be read, so nothing pinned its number and it"
                                           " was not signalled: %s" % e))
             continue
@@ -1246,7 +1256,7 @@ def end_started(rdir, monitor, grace_s, kill_only=False):
                 there = wait_ended(new, there, grace_s)
             killed.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGKILL))
             there = wait_ended(new, there, COLLECT_S)
-        except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
+        except (v.VerificationError, OSError, ValueError, subprocess.SubprocessError) as e:
             for pid, started in new.items():
                 signal_started(pid, started, signal.SIGKILL)
             return not_whole("which of the processes the run started (%s) were still running could not be read, so"
@@ -1395,7 +1405,7 @@ def egress_unmeasured(rec, why):
     return egress.unmeasured(why, was["method"] if isinstance(was, dict) and "method" in was else egress.MEASURE)
 
 
-def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False, unsent=None):
+def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False, unsent=None, unconfirmed=None):
     """The receipt's egress field, and the report stream stopped, whatever state the monitor is in.
 
     With a monitor (the supervisor's own path) its end canary is fired now, after serve's whole
@@ -1408,7 +1418,8 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False, unsent=None)
     when egress_monitor_started says (end_pinned_group). A number that no process has is a stream
     that ended as it should; one held by another program, or one the record holds no start time
     for (a run started by an older harness), is not signaled, and is said in the egress reason and
-    added to `unsent`. Without by_receipt and without a monitor nothing is signaled. The monitor's
+    added to `unsent`, and to `unconfirmed` where something may still run under the number
+    (may_still_run). Without by_receipt and without a monitor nothing is signaled. The monitor's
     beat program ended by itself when the supervisor's death closed its input; the copy of it left
     in the run's own folder is removed here (claude-config#3576).
     """
@@ -1428,6 +1439,8 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False, unsent=None)
                 egress_why += "; the report stream (process group %s) was not signalled: %s" % (pgid, why)
                 if unsent is not None:
                     unsent.append("the report stream's process group (%s): %s" % (pgid, why))
+                if unconfirmed is not None and may_still_run(pgid):
+                    unconfirmed.append("the report stream's process group (%s)" % pgid)
         except v.VerificationError as e:  # ps failed: said beside the reason, and the stop still recorded
             egress_why += "; the report stream (process group %s) may still be running: %s" % (pgid, e)
     return egress_unmeasured(rec, egress_why)
@@ -1522,7 +1535,7 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     look_now(monitor)
     stop_exit, detail, stop_s = project_stop(rdir, rec, detail)
     wt = rec["worktree"]
-    serve_exit, survivors, unsent = None, [], []
+    serve_exit, survivors, unsent, unconfirmed = None, [], [], []
     if proc is not None:
         signal_own(proc, signal.SIGTERM)
         if not exited(proc, stop_s):
@@ -1574,14 +1587,16 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
                 continue
             why = end_pinned_group(pgid, rec.get(key + "_started"), first, stop_s)[0]
             if why == NO_PROCESS:
-                if not live_members(pgid):
+                if not may_still_run(pgid):
                     why = None  # nothing of the run, or of anything else, is under that number
                 else:
                     why = "its leader has gone, and what is still in a group under that number may be another program's"
             if why is not None:
                 unsent.append("%s process group (%s): %s" % (what, pgid, why))
                 if key == "serve":
-                    survivors = None
+                    survivors = None  # serve-unconfirmed says this one
+                elif may_still_run(pgid):
+                    unconfirmed.append("%s process group (%s)" % (what, pgid))
             elif key == "serve":
                 survivors = live_members(pgid)
     elif rec.get("serve_pgid"):
@@ -1590,7 +1605,7 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     # once everything the run started has been ended.
     also_ended, left_running, unlisted = end_started(rdir, None if by_receipt else monitor, stop_s)
     egress_field = finish_egress(rdir, rec, monitor, egress_why or EGRESS_RECOVERED, by_receipt=by_receipt,
-                                 unsent=unsent)
+                                 unsent=unsent, unconfirmed=unconfirmed)
     if unsent:
         detail = ((detail + "; " if detail else "") + "not signalled: %s. Anything left of the run under such a"
                   " number may still be running" % "; and ".join(unsent))
@@ -1613,7 +1628,7 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     return record_ending(rdir, stopped_by=reason, stop_detail=detail,
                          serve_exit=serve_exit, stop_command_exit=stop_exit, worktree_removed=removed,
                          serve_survivors=survivors, egress=egress_field, also_ended=also_ended,
-                         left_running=left_running, left_running_unread=unlisted)
+                         left_running=left_running, left_running_unread=unlisted, groups_unconfirmed=unconfirmed)
 
 
 def end_held(rdir, proc, monitor):
@@ -2586,6 +2601,16 @@ def stop(rid):
                                               for e in rec["left_running"][:LEFT_NAMED]),
                ", and there may be more, since its list of them was not a whole one (%s)"
                % rec["left_running_unread"] if rec.get("left_running_unread") else "")))
+    # A group the stop did not signal, because nothing pinned its number to this run, that still
+    # had something in it or could not be read.
+    if rec.get("groups_unconfirmed"):
+        left.insert(0, (
+            "group-unconfirmed", "the run is recorded as ended (%s), and the stop did not signal %s: nothing pinned"
+            " the number to this run, and something was still in a group under it or what was there could not be"
+            " read, so what is left of the run may still be running. stop_detail says why: %s. Look with"
+            " ps -o pid,pgid,lstart,command -g <number> before ending anything by hand: the number may by now be"
+            " another program's" % (rec.get("stopped_by"), " and ".join(rec["groups_unconfirmed"]),
+                                    rec.get("stop_detail"))))
     if rec.get("serve_survivors"):
         raise v.VerificationError([("serve-survived", "serve processes %s outlived the stop" % rec["serve_survivors"])]
                                   + left + rewritten)
