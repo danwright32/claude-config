@@ -462,14 +462,15 @@ def not_kept(rdir):
 
     A run started by a harness from before the run's own folder has only the receipt beside it,
     which the app it served can rewrite. Nothing there is acted on: what it names is quoted, so a
-    person can look before ending anything by hand."""
+    person can look before ending anything by hand, and each value is quoted at no more than the
+    size a runner writes one (v.quoted)."""
     try:
         there = egress.beside(rdir)
         if there is None:
             v.fail("receipt-missing", "no receipt %s at %s" % (run_id(rdir), egress.shown(rdir, RECEIPT)))
         said = json.loads(there)
         said = said if isinstance(said, dict) else {}
-        claims = "; ".join("%s %r" % (what, said.get(key)) for what, key in (
+        claims = "; ".join("%s %s" % (what, v.quoted(said.get(key), written=True)) for what, key in (
             ("it stopped at", "stopped_at"), ("its supervisor was process", "supervisor_pid"),
             ("serve's process group was", "serve_pgid"), ("the report stream's process group was", "egress_monitor_pgid"),
             ("its worktree was", "worktree")))
@@ -515,7 +516,9 @@ def append_line(fd, line):
 def update_receipt(rdir, first=False, **fields):
     """Merge fields into the run's own record under its lock, written whole and renamed into place,
     and leave a copy beside the run for a reader. Only `start` makes a record (`first`): for any
-    other caller a run that keeps none is refused by name (not_kept).
+    other caller a run that keeps none is refused by name (not_kept). `start` makes the run's own
+    folder just before its first record, so a first record with no folder to go in is a folder
+    that could not be made, said as that and never as a run that keeps none.
 
     Before the copy is written over, what is beside the run is compared with the record, and a
     receipt something else rewrote is refused by name in the record itself (receipt_refused): the
@@ -525,6 +528,9 @@ def update_receipt(rdir, first=False, **fields):
     try:
         lock = open(kept(rdir, RECEIPT_LOCK), "a", errors="replace")
     except FileNotFoundError:
+        if first:
+            v.fail("start-error", "the run's own folder, %s, could not be made, so run %s has no record and this could"
+                   " not be written in one" % (egress.kept_folder(rdir), run_id(rdir)))
         not_kept(rdir)
     with lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -573,7 +579,8 @@ def refused(rec):
     return ("receipt-disagrees", "the receipt beside run %s was not the run's own record: %s. Nothing in it was"
             " gone by: what was removed, signaled and run came from the run's own folder, and the receipt was"
             " written again from it. The app this run served can write that receipt, so stop this run and start"
-            " a new run" % (rec.get("receipt_id"), "; ".join("%s (found at %s)" % (r["how"], r["at"]) for r in found)))
+            " a new run" % (rec.get("receipt_id"), "; ".join(
+                "%s (found at %s)" % (v.quoted(r["how"], v.QUOTED_HOW_MOST), r["at"]) for r in found)))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2196,7 +2203,7 @@ def held_by_an_older_run(home, repo):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return os.read(fd, 200).decode(errors="replace").strip() or "unknown"
+            return v.quoted(os.read(fd, 200).decode(errors="replace").strip()) or "unknown"
         return None
     finally:
         os.close(fd)

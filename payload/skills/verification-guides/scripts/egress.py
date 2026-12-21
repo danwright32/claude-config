@@ -919,7 +919,7 @@ def differs(rdir, texts):
     """How the receipt beside the run differs from the run's own record, in words, or None when it
     is that record. `texts` is the record as it stands and as it stood one write before: a
     supervisor killed between writing the record and copying it leaves the older copy beside the
-    run, which nothing rewrote."""
+    run, which nothing rewrote. Never longer than v.QUOTED_HOW_MOST, whatever the receipt holds."""
     try:
         there = beside(rdir)
     except ValueError as e:
@@ -934,8 +934,24 @@ def differs(rdir, texts):
         return "it is not JSON"
     if not isinstance(said, dict):
         return "it is not a receipt"
-    fields = sorted(k for k in set(said) | set(own) if k not in said or k not in own or said[k] != own[k])
-    return "it disagrees on %s" % ", ".join(fields) if fields else "it is written another way"
+    # The served app chooses the receipt's keys, and what this returns is kept in the record and
+    # repeated in every refusal after. So only the record's own keys are named, as many as fit in
+    # the size of one quoted value, and whatever else the receipt holds is counted.
+    fields = sorted(k for k in own if k not in said or said[k] != own[k])
+    theirs = sum(1 for k in said if k not in own)
+    named = []
+    for key in fields:
+        if named and len(", ".join(named + [key])) > v.QUOTED_VALUE_MOST:
+            break
+        named.append(key)
+    parts = []
+    if fields:
+        more = len(fields) - len(named)
+        parts.append("it disagrees on %s%s" % (", ".join(named), " and %d more of the record's keys" % more if more else ""))
+    if theirs:
+        parts.append("%s %d key%s the record does not have" % ("holds" if fields else "it holds", theirs,
+                                                               "" if theirs == 1 else "s"))
+    return ", and ".join(parts) or "it is written another way"
 
 
 def write_shown(rdir, name, text, mode):
@@ -1003,13 +1019,15 @@ def keep_guides(rdir, guides):
             shutil.copyfileobj(f, out)
 
 
-QUOTED_MOST = 4096  # how much of the end of a log is read to be quoted
+QUOTED_MOST = v.QUOTED_LOG_MOST  # how much of the end of a log is read to be quoted, and the most quoted of it
 
 
 def shown_end(rdir, name, most=QUOTED_MOST):
     """The end of something left in the receipt folder, as text for a message and nothing else:
-    serve can rewrite it. Raises OSError when it cannot be read (read_shown)."""
-    return read_shown(rdir, name, most, end=True).decode("utf-8", "replace")
+    serve can rewrite it, so it is quoted as whatever the served app wrote is (v.quoted), and is
+    never more than `most` characters and the note of what was left out. Raises OSError when it
+    cannot be read (read_shown)."""
+    return v.quoted(read_shown(rdir, name, most, end=True).decode("utf-8", "replace"), most, end=True)
 
 
 def shown_tail(rdir, name, limit=300):
@@ -1053,7 +1071,7 @@ def drive_wrap(receipt_id, folder=None):
     beats = said.get("beats", True) if isinstance(said, dict) else None
     if not (isinstance(sandbox, list) and len(sandbox) == 3 and all(isinstance(a, str) and a for a in sandbox)
             and isinstance(ledger, str) and ledger and isinstance(beats, bool)):
-        raise ValueError("%s does not say what a drive call runs under: %r" % (path, said))
+        raise ValueError("%s does not say what a drive call runs under: %s" % (path, v.quoted(said, written=True)))
     return {"sandbox": sandbox, "ledger": ledger, "beats": beats}
 
 
