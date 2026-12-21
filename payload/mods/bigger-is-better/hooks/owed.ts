@@ -60,7 +60,6 @@ import { among, isCount, isTime, isWords as words } from './kept-values.ts'
 import {
   CLAIM_TOOL,
   GIT_MS,
-  KEEP_DAYS,
   PASS_FORMAT,
   PATH_THERE,
   SUBAGENT,
@@ -89,7 +88,7 @@ import {
   type Pass,
   type Subject,
 } from './passes.ts'
-import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
+import { ARCHIVE, DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { TRIES } from './versions.ts'
 
@@ -783,12 +782,12 @@ const keyOf = (id: string) => `${PREFIX}${id}`
 /** What a stored question that does not read is thrown as, apart from a store that failed: sending the same call again reads it no better. */
 export class QuestionUnread extends Error {}
 
-async function owedAt($: EngineInterface, id: string): Promise<{ version: number; owed?: Owed }> {
+async function owedAt($: EngineInterface, id: string): Promise<{ version: number; owed?: Owed; value?: unknown }> {
   const r = await storeRead($, keyOf(id))
   if (r.value === undefined || r.value === null) return { version: r.version }
   const read = readOwed(id, r.value)
   if ('unread' in read) throw new QuestionUnread(`what the store holds as question ${id} no longer reads as one: ${read.unread}`)
-  return { version: r.version, owed: read.owed }
+  return { version: r.version, owed: read.owed, value: r.value }
 }
 
 // Every question the store holds. The ids come from the store's keys, never from a stored value.
@@ -1523,10 +1522,15 @@ async function mainAt($: EngineInterface, cwd: string): Promise<string | null> {
 /** What another feature has waiting on Dan in this repository at a session start: the lines to say, each count for the list's own line in the events file, and what that feature does once its lines have been said. */
 export type Waiting = { lines: string[]; counts: Record<string, number>; said?: () => Promise<void> }
 
+// The store must stay under its size limit, and the weekly review reads the decisions file, not the store.
+export const ANSWERED_KEEP_DAYS = 1
+
 /**
  * The session start's list, the one place the guard says what waits on Dan: an answered question
- * is removed once it is KEEP_DAYS old, and the questions still open in this repository are listed
- * to Dan where he is there to read them, or noted for the morning report while the Mac is asleep.
+ * is written whole to the archive file and then removed once its answer is ANSWERED_KEEP_DAYS (1 day)
+ * old, and stays in the store where the archive line could not be written. The questions still open
+ * in this repository are listed to Dan where he is there to read them, or noted for the morning
+ * report while the Mac is asleep.
  * What another feature has waiting (`more`) is said after them, to the same reader, and the urgent
  * patches whose checkout has no GitHub remote are named last: that line asks nothing of him now.
  * Never throws.
@@ -1537,10 +1541,12 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
     if (all.unread) await fault($, `read ${all.unread} of the questions it owes Dan`, 'what could not be read is not listed, held for or asked', new Error(all.why))
     const now = await $.clock.now()
     for (const o of all.owed) {
-      if (o.answer === undefined || now - Date.parse(o.answer.at) <= KEEP_DAYS * DAY_MS) continue
+      if (o.answer === undefined || now - Date.parse(o.answer.at) <= ANSWERED_KEEP_DAYS * DAY_MS) continue
       const held = await owedAt($, o.id)
-      if (held.owed?.answer === undefined || !(await storeRemove($, keyOf(o.id), held.version))) continue
-      await event($, 'owed-removed', { owed: o.id, owedKind: o.kind, chose: o.answer.chose, answered: o.answer.at, keepDays: KEEP_DAYS })
+      if (held.owed?.answer === undefined) continue
+      const kept = await logged($, ARCHIVE, 'archived', { key: keyOf(o.id), value: held.value }, `write the archive line of answered question ${o.id}`, 'the question stays in the store, and the next session start tries again')
+      if (!kept || !(await storeRemove($, keyOf(o.id), held.version))) continue
+      await event($, 'owed-removed', { owed: o.id, owedKind: o.kind, chose: o.answer.chose, answered: o.answer.at, keepDays: ANSWERED_KEEP_DAYS })
     }
     const open = all.owed.filter(o => o.answer === undefined)
     if (!open.length && !more.lines.length) return

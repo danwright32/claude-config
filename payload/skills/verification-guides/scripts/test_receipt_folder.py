@@ -1733,5 +1733,83 @@ class NothingReadBackTests(unittest.TestCase):
                 self.assertTrue([line for line in found if "cannot be followed" in line], found)
 
 
+class PictureLimitTests(unittest.TestCase):
+    """A picture a drive call left is read up to egress.PICTURE_MAX and no further, because the
+    served app writes the receipt folder and so decides how large it is (claude-config#5382)."""
+
+    A = "20261220T000000Z-0123456-a1b2c3"
+    # The largest screenshot this Mac's kept verification runs held, measured 2026-12-20.
+    LARGEST_REAL = 972665
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.rdir = os.path.join(self.home, "receipts", self.A)
+        os.makedirs(self.rdir)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def leave(self, name, size):
+        """A file of `size` bytes left under `name`, sparse, so a large one costs no disk."""
+        path = os.path.join(self.rdir, name)
+        with open(path, "wb") as f:
+            f.write(b"\x89PNG")
+            f.truncate(size)
+        return path
+
+    def test_a_picture_over_the_limit_is_refused_by_name_and_size_without_being_read(self):
+        size = egress.PICTURE_MAX * 4
+        self.leave("huge.png", size)
+        import tracemalloc
+        tracemalloc.start()
+        try:
+            with self.assertRaises(v.VerificationError) as refused:
+                shots.picture(self.A, "huge.png", self.home)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        kind, said = refused.exception.problems[0]
+        self.assertEqual(kind, "screenshots-picture-too-large")
+        self.assertIn("huge.png", said)
+        self.assertIn(str(size), said)
+        self.assertLess(peak, 1 << 20, "the refused picture was read into memory: peak %d bytes" % peak)
+
+    def test_a_picture_that_grows_past_the_limit_while_read_is_refused(self):
+        path = self.leave("growing.png", 100)
+        real = os.fdopen
+
+        class Growing:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def fileno(self):
+                return self.f.fileno()
+
+            def read(self, n=-1):
+                with open(path, "ab") as more:
+                    more.write(b"\0" * 2000)
+                return self.f.read(n)
+
+        with mock.patch.object(egress, "PICTURE_MAX", 1000), \
+                mock.patch.object(egress.os, "fdopen", lambda *a, **k: Growing(real(*a, **k))):
+            with self.assertRaises(OSError) as refused:
+                egress.read_left(self.rdir, "growing.png")
+        self.assertEqual(refused.exception.errno, errno.EFBIG)
+        self.assertIn("growing.png", str(refused.exception))
+
+    def test_a_picture_the_size_of_the_largest_real_screenshot_is_read_whole(self):
+        self.leave("tall.png", self.LARGEST_REAL)
+        data = shots.picture(self.A, "tall.png", self.home)
+        self.assertEqual(len(data), self.LARGEST_REAL)
+        self.assertEqual(data[:4], b"\x89PNG")
+
+
 if __name__ == "__main__":
     unittest.main()

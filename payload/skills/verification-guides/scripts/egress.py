@@ -838,15 +838,32 @@ def in_shown(rdir, name, flags, mode=0o600):
     return alone(rdir, name, flags, mode)
 
 
+# The most of a picture read_left reads. The served app writes the receipt folder, so it decides
+# how large a picture there is. The largest screenshot this Mac's kept runs held, measured on
+# 2026-12-20, was 972665 bytes (a 1440 by 900 sign-in page), and the densest held 0.76 bytes a
+# pixel. The headroom, about seventeen times that, is chosen, not measured: at that density it
+# holds a full page shot 1440 wide and about three times as tall as the tallest kept (5051 px).
+PICTURE_MAX = 16 << 20
+
+
 def read_left(rdir, name):
     """All of a file a drive call left in the receipt folder under a name of its own, such as a
     picture. To be passed on and for nothing else: the served app wrote it. Opened as a file
     alone (alone): raises OSError when no file of that name is there, and ValueError for a name
-    that is a path, which would be followed through whatever folders it names."""
+    that is a path, which would be followed through whatever folders it names. Nothing past
+    PICTURE_MAX is read: a larger file, or one that grows past it while read, raises OSError
+    with errno EFBIG naming the file and its size."""
     if os.path.basename(name) != name or name in ("", ".", ".."):
         raise ValueError("%r is a path, not the name of a file in a receipt folder" % (name,))
     with os.fdopen(alone(rdir, name, os.O_RDONLY), "rb") as f:
-        return f.read()
+        size = os.fstat(f.fileno()).st_size
+        if size <= PICTURE_MAX:
+            data = f.read(PICTURE_MAX)
+            size = max(size, len(data), os.fstat(f.fileno()).st_size)
+            if size <= PICTURE_MAX:
+                return data
+    raise OSError(errno.EFBIG, "%s is %d bytes, more than the %d a picture may be, so it was not read"
+                  % (name, size, PICTURE_MAX), name)
 
 
 def in_kept(rdir, name, flags, mode=0o600):

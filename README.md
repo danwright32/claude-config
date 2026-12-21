@@ -1937,6 +1937,35 @@ as the same loop at the top of a file does. And a function called with `"$@"` be
 words, or with `$*`, is called with words whose places cannot be told.
 `hooks/test-payload-write-gate-script-arguments.sh` holds the cases, on stand in files.
 
+A perl or ruby command of a script file is taken to write the word it is handed only where one
+of its words can be the in place switch (#5458). The gate takes any word of a dash, letters and
+an `i` for that switch, which is also the value of a switch that has one (`-MFile::Find`,
+`-Ilib`, ruby's `-rfileutils`), so `bash tools/check-mods.sh payload/mods` was refused from the
+primary checkout for a script that only reads. A command of a script file on disk is now read
+as perl and ruby read it, and that test is left out where no word can be the switch: the
+command starts with `perl` or `ruby` itself, every word in front of the code is a plain switch
+word this reading knows (`-M`, `-m` and `-I` for perl, `-I` and `-r` for ruby, each with its
+value, and `-a`, `-l`, `-n`, `-p`, `-w` and `-0` with its digits), the code follows `-e` (or
+perl's `-E`) as one string in single quotes, and what stands behind the code is nothing, a
+plain file name, `--`, or one word in double quotes that starts with a value (`"$1"`,
+`"$dir/hooks"`), which is a switch or a file and never both. Everything else is read as before
+and stays refused: any spelling of `-i`, in front of the code or behind it; a switch in a value,
+in quotes or put together from pieces; a switch this reading does not know (`-s`, `-x`, `-d`);
+two or more words behind the code with no `--` in front of them, since the first may be a
+switch when the script runs; a word joined to the code by white space the shell cuts no word on
+(a form feed, a vertical tab, a carriage return, a no break space), since the words are cut on
+a space, a tab and a line break alone, as the shell cuts them; a launcher or a path in front of
+the program; a program file in place of code; code that names the in place variable or opens
+with a `#!` line, which perl reads switches from; `PERL5OPT` or `RUBYOPT`, or a function or
+alias named `perl` or `ruby`, anywhere in the call or a script file it runs; and a script file the reader could only cut
+crudely. A script that hands several words to such a command writes `--` in front of them, as
+`lay_deps` in `tools/check-mods.sh` does. The reading is asked only of a script file on disk:
+the same command typed in the call, or in a script the call writes and then runs, is read as
+before, because a text of the call may stand inside a string of it. Not read, as before: what
+the code itself does (`open`, `copy`, `unlink`) and what a module does when it loads, with or
+without a switch that names one, and a function named `perl` that a file sourced by a name
+only the run knows defines. `hooks/test-payload-write-gate-switch-words.sh` holds the cases.
+
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
 folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
 payload`, typed outside every checkout, was judged where the session was and went through with no
