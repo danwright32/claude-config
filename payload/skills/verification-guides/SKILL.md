@@ -879,12 +879,16 @@ the runner's brief are these, in the same run:
    `run_session.py compare <head receipt id> --base <the PR's baseRefOid> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n>`.
    One run at a time per project, so it refuses a head run that has not stopped (`head-running`,
    exit 5), and a base run is never taken at the head, so it refuses a `--base` at the head run's
-   commit (`base-is-head`, exit 6); neither runs anything, and neither does an areas file whose
-   run areas declare no screens (`screenshots-no-screens`). It fetches the base commit from origin
-   where the checkout lacks it (`base-fetch-failed`, exit 3, when it cannot), starts the base run
-   with `--scripts-of <head receipt id>`, shoots it with `--side base`, and stops it whatever the
-   shoot did: a stop that refuses is said first, with anything the shoot refused after it, and
-   nothing is written. It prints what the start, the stop and the write each print, in that order.
+   commit (`base-is-head`, exit 6); neither runs anything, and neither does an areas file that
+   names none of the head run's areas (`base-areas-none`) or whose run areas declare no screens
+   (`screenshots-no-screens`). It fetches the base commit from origin where the checkout lacks it
+   (`base-fetch-failed`, exit 3, when it cannot), starts the base run with `--scripts-of <head
+   receipt id>` and only the head run's areas the areas file names (an area the pull request adds
+   has no base picture), shoots it with `--side base`, and stops it whatever the shoot did: a stop
+   that refuses is said first, with what the shoot refused or did not save after it, and nothing is
+   written. A SIGTERM or SIGHUP while the base run is shot ends the shoot; one while it starts or
+   stops waits for that to finish; either way the base run is stopped, `compare-signalled` is said
+   and nothing is written. It prints what the start, the stop and the write each print, in that order.
    Where only the write is refused, a last line, `base-run-kept`, names the rerun:
    `run_session.py compare <head receipt id> --base-receipt <base receipt id> ...` with the rest
    as before, which writes from that kept base run without running it again. It refuses a base

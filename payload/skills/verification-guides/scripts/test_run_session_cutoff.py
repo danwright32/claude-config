@@ -2915,6 +2915,7 @@ class CompareTests(unittest.TestCase):
         self.head_rdir = os.path.join(self.home, "receipts", self.ts.RID_H)
         run_session.update_receipt(self.head_rdir, repo=self.repo)
         self.steps = []
+        self.start_does = lambda: None
         self.shoot_does = lambda: []
         self.stop_does = lambda: 0
 
@@ -2922,6 +2923,7 @@ class CompareTests(unittest.TestCase):
 
     def fake_start(self, repo, sha, areas_csv, scripts_of=None):
         self.steps.append(("start", repo, sha, areas_csv, scripts_of))
+        self.start_does()
         return self.ts.RID_B
 
     def fake_shoot(self, rid, side, areas, *a, **k):
@@ -3094,6 +3096,95 @@ class CompareTests(unittest.TestCase):
         self.assertIn("verification: base-running:", err)
         self.assertIn("run_session.py stop %s" % self.ts.RID_B, err)
         self.assert_nothing_written()
+
+    def noted_signals(self):
+        def note(signum, frame):
+            self.noted.append(signum)
+        self.noted = []
+        for s in (signal.SIGTERM, signal.SIGHUP):
+            self.addCleanup(signal.signal, s, signal.signal(s, note))
+        return note
+
+    def test_a_stop_signal_while_the_base_is_shot_stops_it_and_writes_nothing(self):
+        note = self.noted_signals()
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=signum):
+                self.steps = []
+
+                def signalled(signum=signum):
+                    os.kill(os.getpid(), signum)
+                    return []
+                self.shoot_does = signalled
+                code, out, err = self.run_it("--base", self.base)
+                self.assertEqual(self.steps[-1], ("stop", self.ts.RID_B))
+                self.assertEqual(code, 4)
+                self.assertIn("verification: compare-signalled:", err)
+                self.assertIn(self.ts.RID_B, err)
+                self.assert_nothing_written()
+                self.assertIs(signal.getsignal(signum), note)
+        self.assertEqual(self.noted, [])
+
+    def test_a_stop_signal_while_the_base_starts_stops_it_once_started_and_shoots_nothing(self):
+        note = self.noted_signals()
+        self.start_does = lambda: os.kill(os.getpid(), signal.SIGHUP)
+        code, out, err = self.run_it("--base", self.base)
+        self.assertEqual(self.steps, [("start", self.repo, self.base, "invoices", self.ts.RID_H),
+                                      ("stop", self.ts.RID_B)])
+        self.assertIn("verification: compare-signalled:", err)
+        self.assert_nothing_written()
+        self.assertIs(signal.getsignal(signal.SIGHUP), note)
+
+    def test_a_stop_signal_while_the_base_stops_lets_the_stop_finish(self):
+        note = self.noted_signals()
+
+        def stopping():
+            os.kill(os.getpid(), signal.SIGTERM)
+            self.steps.append("stop finished")
+            return 0
+        self.stop_does = stopping
+        code, out, err = self.run_it("--base", self.base)
+        self.assertEqual(self.steps[-2:], [("stop", self.ts.RID_B), "stop finished"])
+        self.assertIn("verification: compare-signalled:", err)
+        self.assert_nothing_written()
+        self.assertIs(signal.getsignal(signal.SIGTERM), note)
+
+    def test_the_base_runs_only_the_head_areas_the_base_has(self):
+        run_session.update_receipt(self.head_rdir, areas=["invoices", "reports"])
+        code, _, err = self.run_it("--base", self.base)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.steps[0], ("start", self.repo, self.base, "invoices", self.ts.RID_H))
+
+    def test_a_head_whose_areas_the_base_has_none_of_is_refused_before_any_run(self):
+        run_session.update_receipt(self.head_rdir, areas=["reports"])
+        code, out, err = self.run_it("--base", self.base)
+        self.assertEqual(out, "")
+        self.assertIn("verification: base-areas-none:", err)
+        self.assertIn("reports", err)
+        self.assertEqual(self.steps, [])
+        self.assert_nothing_written()
+
+    def test_pictures_not_taken_and_a_stop_that_refuses_are_both_said(self):
+        missing = [s for s in run_session.shots.required_shots(self.ts.areas_doc(), ["invoices"])
+                   if s["side"] == "base"][:1]
+        self.shoot_does = lambda: missing
+        self.stop_does = lambda: v.fail("serve-survived", "serve processes [4242] outlived the stop")
+        code, out, err = self.run_it("--base", self.base)
+        self.assertEqual((code, out), (8, ""))
+        self.assertIn("verification: drive-failed:", err)
+        self.assertLess(err.index("serve-survived"), err.index("drive-failed"))
+        self.assert_nothing_written()
+
+    def test_the_rerun_line_quotes_what_the_caller_gave_it(self):
+        import shlex
+        spaced = os.path.join(self.tmp.name, "base areas $(x).json")
+        with open(spaced, "w") as f:
+            json.dump(self.ts.areas_raw(), f)
+        self.gh.edit_fails = "gh: Bad Gateway (HTTP 502)"
+        link = "https://claude.ai/code/artifact/0b9f7a2c-1111-4222-8333-444455556666"
+        code, _, err = self.run_it("--base", self.base, "--link", link, areas_file=spaced)
+        self.assertEqual(code, 4, err)
+        self.assertIn("--areas-file %s --repo %s --pr 7 --link %s" % (shlex.quote(spaced), self.ts.SLUG, shlex.quote(link)),
+                      err)
 
     def test_a_base_and_a_kept_base_run_together_or_neither_are_a_usage_error(self):
         for how in ((), ("--base", self.base, "--base-receipt", self.ts.RID_B)):

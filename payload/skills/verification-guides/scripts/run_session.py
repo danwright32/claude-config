@@ -195,7 +195,7 @@ method that measures. A project whose areas.json says `egress.method: refuse` is
 monitor that refuses every connection off this machine and measures nothing (egress_monitor is
 where the choice is made), and every receipt names its method in `egress.method` (#5393).
 
-Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read by `start` alone: the
+Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read by `start` alone, the start of the base run `compare` makes included: the
 number of a descriptor that is the read end of a pipe (the lifeline above), or unset for a run with
 none; anything else is refused as `lifeline-bad` before a run starts.
 
@@ -222,6 +222,7 @@ import os
 import secrets
 import select
 import shutil
+import shlex
 import signal
 import stat
 import subprocess
@@ -2752,9 +2753,16 @@ def not_the_head(head, sha, what):
                % (what, sha, head.get("receipt_id")))
 
 
-def shoot_and_stop(base_rid, areas):
+def shoot_and_stop(base_rid, areas, phase):
     try:
-        failed = shots.shoot(base_rid, "base", areas)
+        try:
+            phase["now"] = "shooting"
+            if phase["signal"] is not None:
+                phase["now"] = "stopping"
+                raise StopRequested()
+            failed = shots.shoot(base_rid, "base", areas)
+        finally:
+            phase["now"] = "stopping"
     except BaseException as e:
         try:
             stop(base_rid)
@@ -2763,15 +2771,49 @@ def shoot_and_stop(base_rid, areas):
                 raise v.VerificationError(s.problems + e.problems) from None
             raise
         raise
-    stop(base_rid)
-    if failed:
-        v.fail("drive-failed", "the drive helper did not save %s in the base run %s, which is stopped, so nothing was"
-               " written" % ("; ".join(shots.label(s) for s in failed), base_rid))
+    missing = [] if not failed else [(
+        "drive-failed", "the drive helper did not save %s in the base run %s, which is stopped, so nothing was"
+        " written" % ("; ".join(shots.label(s) for s in failed), base_rid))]
+    try:
+        stop(base_rid)
+    except v.VerificationError as s:
+        raise v.VerificationError(s.problems + missing) from None
+    if missing:
+        raise v.VerificationError(missing)
+
+
+def run_base(rid, head, base_sha, wanted, areas):
+    phase = {"now": "starting", "signal": None}
+
+    def on_signal(signum, frame):
+        phase["signal"] = signum
+        if phase["now"] == "shooting":
+            phase["now"] = "stopping"
+            raise StopRequested()
+
+    was = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        base_rid = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid)
+        try:
+            shoot_and_stop(base_rid, areas, phase)
+        except StopRequested:
+            pass
+    finally:
+        for s, handler in was.items():
+            signal.signal(s, handler)
+    if phase["signal"] is not None:
+        v.fail("compare-signalled", "compare was sent signal %d while the base run %s ran, and stopped that run, so"
+               " nothing was written" % (phase["signal"], base_rid))
+    return base_rid
 
 
 def compare(rid, areas_file, slug, pr, base_sha=None, base_rid=None, link=None):
     head = stopped_record(rid, "head")
     areas = v.load_areas(areas_file)
+    wanted = [a for a in head.get("areas", []) if a in v.area_names(areas)]
+    if not wanted:
+        v.fail("base-areas-none", "none of run %s's areas (%s) is named in %s, the base's areas.json, so the base has"
+               " nothing to picture and no base run was started" % (rid, ", ".join(head.get("areas", [])), areas_file))
     if not shots.required_shots(areas, head.get("areas", [])):
         v.fail("screenshots-no-screens", "run %s covers %s, and none of them declares screens in %s, so there is"
                " nothing to picture and no base run was started" % (rid, ", ".join(head.get("areas", [])), areas_file))
@@ -2787,13 +2829,13 @@ def compare(rid, areas_file, slug, pr, base_sha=None, base_rid=None, link=None):
         if fetched.returncode != 0:
             v.fail("base-fetch-failed", "commit %s is not in %s and could not be fetched from origin (%s), so no base"
                    " run was started" % (base_sha, repo, fetched.stderr.strip()[:300]))
-    base_rid = start(repo, base_sha, ",".join(head["areas"]), scripts_of=rid)
-    shoot_and_stop(base_rid, areas)
+    base_rid = run_base(rid, head, base_sha, wanted, areas)
     try:
         return write_screenshots(rid, areas_file, slug, pr, base_rid, link)
     except v.VerificationError as e:
         again = "run_session.py compare %s --base-receipt %s --areas-file %s --repo %s --pr %d%s" % (
-            rid, base_rid, areas_file, slug, pr, "" if link is None else " --link %s" % link)
+            rid, base_rid, shlex.quote(areas_file), shlex.quote(slug), pr,
+            "" if link is None else " --link %s" % shlex.quote(link))
         raise v.VerificationError(e.problems + [(
             "base-run-kept", "the base run %s was shot and stopped and is kept, so once the refusal above is dealt"
             " with, the section is written from it without running the base again by: %s" % (base_rid, again))])

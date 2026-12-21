@@ -37,9 +37,11 @@ CLI (every refusal prints `verification: <kind>: <message>` on stderr):
                          --head-receipt <id> [--link <private Artifact URL>]      manifest on stdout
   screenshots.py render --manifest <f> --body <f>          the new PR body on stdout
 
-Neither publish nor render edits a pull request. The runner does, with `run_session.py screenshots`
-(claude-config#5227), which calls write_section here: publish, then the block written into the body
-GitHub holds, only the block changed, and the edit read back.
+Neither publish nor render edits a pull request. The runner does, with `run_session.py compare`
+(claude-config#5277), which runs the base and then writes as `run_session.py screenshots` does
+(claude-config#5227), the command for a write by hand from runs already shot. Both call
+write_section here: publish, then the block written into the body GitHub holds, only the block
+changed, and the edit read back.
 """
 
 import argparse
