@@ -821,10 +821,7 @@ class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
     a failure message then names it in each spelling of spellings: as the origin writes it, percent
     decoded, re encoded with only the reserved characters escaped, with every character escaped and
     with every second character escaped, each of those five also with its escapes in upper case and
-    in lower case.
-
-    Not covered, because unsaid does not hide it: a secret an ext:: command carries anywhere but in
-    a word that is an address (a flag's value), and a password holding an unescaped @."""
+    in lower case."""
 
     def test_no_spelling_of_a_secret_survives_in_a_failure_message_on_any_address(self):
         ran = 0
@@ -837,6 +834,21 @@ class EverySpellingOfAnOriginsSecretUnsaid(unittest.TestCase):
                         self.assertNotIn(form, said)
                         self.assertEqual(said, REFUSED % "<hidden>")
         self.assertEqual(ran, 20 * len(FAKE_SECRETS) * 15)
+
+    def test_a_secret_holding_white_space_is_hidden_from_a_message_whose_white_space_was_collapsed(self):
+        for secret in ("fake%09t0ken%0Awith-both", "fake%20%20t0ken-two-spaces", "fake%0D%0At0ken-line-end"):
+            origin = "https://fake-user:%s@example.invalid/o/r.git" % secret
+            message = " ".join((REFUSED % urllib.parse.unquote(secret)).split())  # as record_reading reads git
+            self.assertEqual(klm.unsaid(message, origin), REFUSED % "<hidden>", secret)
+
+    def test_a_token_given_as_the_value_of_a_flag_of_an_ext_command_is_hidden(self):
+        for flag in ("--token %s", "--token=%s", "-t %s", "-t%s"):
+            origin = "ext::fake-helper %s example.invalid %%S o/r.git" % (flag % "fake-t0ken-flag")
+            self.assertEqual(klm.unsaid(REFUSED % "fake-t0ken-flag", origin), REFUSED % "<hidden>", flag)
+
+    def test_a_password_holding_an_unescaped_at_sign_is_hidden_in_a_scp_style_address(self):
+        origin = "fake-user:fake@t0ken-raw@example.invalid:o/r.git"
+        self.assertEqual(klm.unsaid(REFUSED % "fake@t0ken-raw", origin), REFUSED % "<hidden>")
 
     def test_the_spellings_built_for_a_secret_with_escapes_differ_from_one_another(self):
         forms = spellings("fake%40t0ken%2Fwith%3Aescapes")

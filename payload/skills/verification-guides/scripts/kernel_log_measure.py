@@ -480,6 +480,24 @@ SCHEME = "[A-Za-z][A-Za-z0-9+.-]*"
 HELPER_ADDRESS = re.compile("(%s)::(.*)" % SCHEME, re.DOTALL)  # what git hands to a remote helper
 URL_ADDRESS = re.compile("(%s)://([^/?#]*)" % SCHEME)
 ESCAPE = re.compile("(%[0-9A-Fa-f]{2})")
+EXT_WORD = re.compile("(?:%.|[^ ])+", re.DOTALL)  # git splits an ext:: command at a space no percent sign stands before
+EXT_ESCAPE = re.compile("%([ %])")  # the space and the percent sign such a command writes behind a percent sign
+
+
+def flag_values(words):
+    """What the words of an `ext::` command hand its flags: what follows the = of a word that starts
+    with a dash, the word after one with no =, and what follows the letter of a single dash flag
+    (`-tVALUE`). Which flags take a value cannot be known here, so each of those is taken for one."""
+    for at, word in enumerate(words):
+        if not word.startswith("-") or not word.strip("-"):
+            continue
+        _, equals, value = word.partition("=")
+        if equals:
+            yield value
+        elif at + 1 < len(words):
+            yield words[at + 1]
+        if not word.startswith("--"):
+            yield word[2:]
 
 
 def carried(origin):
@@ -488,31 +506,40 @@ def carried(origin):
     empty one (`git` in ssh://git@host or git@host:path), since there the key is the secret and the
     user name a common word that hiding would take out of every message. A plain ssh address has an
     ssh scheme or is scp style (user@host:path), which git reads as ssh; one behind a helper
-    (`https::`, `ext::`) is not plain, and every word of an `ext::` command is read as an address.
-    What stands between a colon and the @ of a scp style address is taken for a password though git
-    reads none there, so that a mistyped address hides more and never less."""
+    (`https::`, `ext::`) is not plain. Every word of an `ext::` command is read as an address, and
+    so is each value it hands a flag (see flag_values), which is carried whole as well: a token is
+    passed that way. What such a command writes behind a percent sign is carried both ways.
+    What stands between the first colon and an @ of a scp style address is taken for a password
+    though git reads none there, and up to each @ no slash stands before, since a password can hold
+    one, so that a mistyped address hides more and never less."""
     helper = HELPER_ADDRESS.fullmatch(origin)
+    ext = bool(helper) and helper.group(1).lower() == "ext"
+    found = []
     if not helper:
         addresses = [origin]
-    elif helper.group(1).lower() == "ext":
-        addresses = helper.group(2).split()
+    elif ext:
+        addresses = EXT_WORD.findall(helper.group(2))
+        found = list(flag_values(addresses))
+        addresses = addresses + found
     else:
         addresses = [helper.group(2)]
-    found = []
     for address in addresses:
         url = URL_ADDRESS.match(address)
         if url:
-            scheme, (userinfo, at, _) = url.group(1).lower(), url.group(2).rpartition("@")
+            scheme, userinfos = url.group(1).lower(), [url.group(2).rpartition("@")[0]] if "@" in url.group(2) else []
         else:
-            scheme, (userinfo, at, _) = "ssh", address.partition("@")
-            if "/" in userinfo:  # an @ inside a path names no user
-                continue
-        if not at:
-            continue
-        user, colon, password = userinfo.lstrip("[").partition(":")
-        found.append(password)
-        if colon or helper or scheme not in SSH_SCHEMES:
-            found.append(user)
+            # An @ after a slash is inside a path and names no user, and a colon after the first @
+            # stands before a path, so what follows it is no password.
+            scheme, user_ends = "ssh", ":" in address.partition("@")[0]
+            userinfos = [address[:at.start()] for at in re.finditer("@", address)]
+            userinfos = [u for u in userinfos if "/" not in u and (user_ends or ":" not in u)]
+        for userinfo in userinfos:
+            user, colon, password = userinfo.lstrip("[").partition(":")
+            found.append(password)
+            if colon or helper or scheme not in SSH_SCHEMES:
+                found.append(user)
+    if ext:
+        found = found + [EXT_ESCAPE.sub(r"\1", secret) for secret in found]
     return [secret for secret in found if secret]
 
 
@@ -521,11 +548,26 @@ def any_spelling(secret):
     characters escaped or not and each escape in either case: git and the programs it runs print an
     address's parts decoded or encoded again, and urlsplit style parsing alone sees one spelling.
     The spelling as written is matched apart from the decoded one because an escape that decodes to
-    no UTF-8 has no character to stand for it."""
+    no UTF-8 has no character to stand for it. A run of white space in the decoded secret is matched
+    by any shorter run as well, and one at either end by none at all, since a message can reach
+    unsaid with each run of its white space made one space and none left at its ends."""
     written = "".join("(?i:%s)" % part if ESCAPE.fullmatch(part) else re.escape(part) for part in ESCAPE.split(secret))
-    return "%s|%s" % (written, "".join(
-        "(?:%s|(?i:%s))" % (re.escape(c), "".join("%%%02x" % b for b in c.encode("utf-8", "replace")))
-        for c in urllib.parse.unquote(secret)))
+    decoded = urllib.parse.unquote(secret)
+    if not decoded.strip():  # nothing but white space would be matched by nothing at all, everywhere
+        return written
+
+    def either(c):
+        return "(?:%s|(?i:%s))" % (re.escape(c), "".join("%%%02x" % b for b in c.encode("utf-8", "replace")))
+    runs = re.split(r"(\s+)", decoded)  # the runs of white space are the odd ones
+    spelled = ""
+    for at, run in enumerate(runs):
+        if at % 2:
+            at_an_end = (at == 1 and not runs[0]) or (at == len(runs) - 2 and not runs[-1])
+            escaped = sorted({"(?i:%s)" % "".join("%%%02x" % b for b in c.encode("utf-8")) for c in run})
+            spelled += "(?:%s){%d,%d}" % ("|".join(["\\s"] + escaped), 0 if at_an_end else 1, len(run))
+        else:
+            spelled += "".join(either(c) for c in run)
+    return "%s|%s" % (written, spelled)
 
 
 def unsaid(text, origin):
