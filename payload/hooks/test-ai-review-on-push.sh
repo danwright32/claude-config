@@ -1781,29 +1781,41 @@ GW worktree remove --force "$WT_AGENT" 2>/dev/null
 misses="$(python3 "$DIR/lib/ai-review-placement.py" --state-dir "$AI_REVIEW_STATE_DIR" --misses 2>&1)"
 check "#2236 with the worktree gone, its quote miss is listed with the repository" "${wt_final[0]##*/} (example/repo) src/a.ts:1: " "$misses"
 
-# The start of a pull request review and its hand over live in lib/ar-review-start.sh, which only the
-# files that call them load (claude-config#5536): ai-review-common.sh is sourced by many hooks, and
-# the Slack drafts gate walks each function it holds again in every one of them. The start library's
-# functions are read from the library, and its callers from each hook's own lines, never from a list
-# here (L96).
-start_fns="$(bash -c '. "$1" && declare -F' _ "$DIR/lib/ar-review-start.sh" 2>/dev/null | awk '{ print $3 }')"
+# Code only some hooks use lives in a library of its own, which only the files that call it load:
+# ai-review-common.sh is sourced by many hooks, and the Slack drafts gate walks each function it
+# holds again in every one of them. The start of a pull request review and its hand over are in
+# lib/ar-review-start.sh (claude-config#5536), and the building of a review's diff in
+# lib/ar-review-diff.sh (#5550). Each library's functions are read from the library, and its
+# callers from each hook's own lines, never from a list here (L96).
+# Each library is sourced by a path written out in full, which the Slack drafts gate can follow.
 common_fns="$(bash -c '. "$1" && declare -F' _ "$DIR/lib/ai-review-common.sh" 2>/dev/null | awk '{ print $3 }')"
-if [ -z "$start_fns" ] || [ -z "$common_fns" ]; then
-  bad "#5536 lib/ar-review-start.sh and lib/ai-review-common.sh each load and define functions"
-else
+start_fns="$(bash -c '. "$1" && declare -F' _ "$DIR/lib/ar-review-start.sh" 2>/dev/null | awk '{ print $3 }')"
+diff_fns="$(bash -c '. "$1" && declare -F' _ "$DIR/lib/ar-review-diff.sh" 2>/dev/null | awk '{ print $3 }')"
+# split_lib_check <issue> <library> <the functions it defines> <its functions, plural> <who then does not load them> <its code> <a caller>
+split_lib_check(){
+  local tag="$1" lib="$2" lib_fns="$3" fns_name="$4" spared="$5" code="$6" caller="$7" both fn lib_re lib_esc callers loaders
+  if [ -z "$lib_fns" ] || [ -z "$common_fns" ]; then
+    bad "$tag lib/$lib and lib/ai-review-common.sh each load and define functions"
+    return
+  fi
   both=""
-  for fn in $start_fns; do
+  for fn in $lib_fns; do
     case $'\n'"$common_fns"$'\n' in *$'\n'"$fn"$'\n'*) both="$both $fn" ;; esac
   done
-  check_eq "#5536 ai-review-common.sh defines none of the review start functions, so a hook that never starts a review does not load them" "" "$both"
-  start_re="$(printf '%s\n' "$start_fns" | paste -s -d '|' -)"
+  check_eq "$tag ai-review-common.sh defines none of the $fns_name, so $spared" "" "$both"
+  lib_re="$(printf '%s\n' "$lib_fns" | paste -s -d '|' -)"
   # Every shell file of the config, hooks, skills and mods alike, read from the folder above the
   # hooks, which is payload/ in a checkout and ~/.claude once installed. Suites are left out.
-  callers="$(cd "$DIR/.." && grep -r -l -E --include='*.sh' --exclude-dir=node_modules "^[^#]*(^|[^A-Za-z0-9_])($start_re)([^A-Za-z0-9_]|\$)" -- agents audits commands hooks mods skills 2>/dev/null | grep -v -E '(^|/)test-[^/]*$' | grep -v -x 'hooks/lib/ar-review-start\.sh' | LC_ALL=C sort | paste -s -d ' ' -)"
-  loaders="$(cd "$DIR/.." && grep -r -l -E --include='*.sh' --exclude-dir=node_modules '^[^#]*\. .*/ar-review-start\.sh' -- agents audits commands hooks mods skills 2>/dev/null | grep -v -E '(^|/)test-[^/]*$' | LC_ALL=C sort | paste -s -d ' ' -)"
-  check "#5536 the review start code has callers, so the comparison below read something" "hooks/lib/pr-review.sh" "$callers"
-  check_eq "#5536 only the files that call the review start code load lib/ar-review-start.sh" "$callers" "$loaders"
-fi
+  callers="$(cd "$DIR/.." && grep -r -l -E --include='*.sh' --exclude-dir=node_modules "^[^#]*(^|[^A-Za-z0-9_])($lib_re)([^A-Za-z0-9_]|\$)" -- agents audits commands hooks mods skills 2>/dev/null | grep -v -E '(^|/)test-[^/]*$' | grep -v -x -F "hooks/lib/$lib" | LC_ALL=C sort | paste -s -d ' ' -)"
+  lib_esc="$(printf '%s' "$lib" | sed 's/\./\\./g')"
+  loaders="$(cd "$DIR/.." && grep -r -l -E --include='*.sh' --exclude-dir=node_modules "^[^#]*\\. .*/$lib_esc" -- agents audits commands hooks mods skills 2>/dev/null | grep -v -E '(^|/)test-[^/]*$' | LC_ALL=C sort | paste -s -d ' ' -)"
+  check "$tag the $code has callers, so the comparison below read something" "$caller" "$callers"
+  check_eq "$tag only the files that call the $code load lib/$lib" "$callers" "$loaders"
+}
+split_lib_check "#5536" ar-review-start.sh "$start_fns" "review start functions" "a hook that never starts a review does not load them" \
+  "review start code" "hooks/lib/pr-review.sh"
+split_lib_check "#5550" ar-review-diff.sh "$diff_fns" "functions that build a review's diff" "a hook that never builds one does not load them" \
+  "review diff code" "hooks/ai-review-on-push.sh hooks/lessons-advisory.sh hooks/lib/pr-review.sh"
 
 echo
 echo "passed: $pass, failed: $fail"
