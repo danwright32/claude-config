@@ -503,6 +503,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   if (first.held === 'theirs') return { ran: false, why: 'busy' }
   const stamp = first.stamp
   let hasLease = first.held === 'mine'
+  let isTheirs = false
 
   const deadline = mode === 'full' ? began + RELIEF_MS : undefined
   const late = async () => deadline !== undefined && (await $.clock.now()) > deadline
@@ -567,7 +568,10 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
         }
         if (!hasLease) {
           const next = await leased()
-          if (next.held === 'theirs') return false
+          if (next.held === 'theirs') {
+            isTheirs = true
+            return false
+          }
           hasLease = next.held === 'mine'
         }
         return true
@@ -599,8 +603,14 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     }
   } finally {
     // The lease is given up however the clearing out ended, so a failed one runs again at once.
+    // One that never held it writes only over a record no session has taken since it was read.
     const closed = judging?.closed ?? stamp.closed
-    await wrote($, SETTLED_KEY, { v: 1, closed, ...(short ? {} : { chars: wholeOf(sum), unread: judging?.unread ?? 0 }) } satisfies Stamp).catch(() => undefined)
+    const left = { v: 1, closed, ...(short ? {} : { chars: wholeOf(sum), unread: judging?.unread ?? 0 }) } satisfies Stamp
+    if (hasLease) await wrote($, SETTLED_KEY, left).catch(() => undefined)
+    else if (!isTheirs)
+      await readAt($, SETTLED_KEY)
+        .then(now => (stampIn(now.value).began === stamp.began ? wroteAt($, SETTLED_KEY, left, now.version) : false))
+        .catch(() => undefined)
   }
   // Written once the store has been gone through, so one cut short runs again at the next start.
   if (!short) await wrote($, SWEPT_KEY, began)

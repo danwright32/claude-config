@@ -277,6 +277,26 @@ test('#5555: a clearing out of a full store that runs out of the time a tool cal
   expect(keys(w, 'offer:')).toEqual(['offer:new'])
 })
 
+test('#5555: a clearing out begun with no room for its lease stops where another session takes the lease, and leaves that lease as it found it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'seed', TWO, 'As asked')
+  oldOffers(w, 'seed', 12)
+  await w.clock.advance(KEEP_DAYS * DAY - HOUR)
+  await again($, w, 's2')
+  await w.clock.advance(2 * HOUR)
+  // Not one character of room: the lease itself is refused, so the clearing out starts without it.
+  w.ctl.storeLimit = JSON.stringify(w.store).length
+  // Once its first record has left it asks for the lease again, and another session holds it by then.
+  const theirs = { v: 1, closed: {}, began: iso(w.clock.now()), by: 'other' }
+  w.tctl.raceAtRead = { key: 'sweep:settled', value: theirs, skip: 1 }
+  await offer($, TWO, 'new')
+  await w.clock.settle()
+  expect(w.tctl.raceAtRead).toBeUndefined()
+  expect(archived(w).filter(k => k.startsWith('offer:'))).toHaveLength(1)
+  expect(w.store['sweep:settled']).toEqual(theirs)
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'full', offers: 1, short: true })
+})
+
 // ---- The store filled past its limit ----
 
 test('#5555: a store filled past its limit with finished and unfinished work of many sessions comes back under the limit at the next write, and every hold, pass and open question is still in it, unchanged', KIT, async ($, on) => {
