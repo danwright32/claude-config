@@ -821,13 +821,16 @@ def grep(args):
     return Roles(roles + [(w.raw, READ) for w in pos])
 
 
+RG_FLAGS = "inwvcloFSsuxHN.L"
+RG_VALUED = {"e": TEXT, "f": READ, "g": TEXT, "t": TEXT, "T": TEXT, "m": TEXT, "A": TEXT, "B": TEXT, "C": TEXT, "M": TEXT}
+RG_LONGS = ("--hidden", "--files", "--count", "--no-ignore", "--fixed-strings", "--line-number",
+            "--files-with-matches", "--ignore-case", "--no-heading", "--json", "--multiline")
+RG_LONG_VALUED = {"--glob": TEXT, "--type": TEXT, "--max-count": TEXT, "--context": TEXT,
+                  "--max-columns": TEXT, "--regexp": TEXT}
+
+
 def rg(args):
-    pos, roles, used = options(args, "inwvcloFSsuxHN.L", {"e": TEXT, "f": READ, "g": TEXT, "t": TEXT, "T": TEXT,
-                               "m": TEXT, "A": TEXT, "B": TEXT, "C": TEXT, "M": TEXT},
-                               ("--hidden", "--files", "--count", "--no-ignore", "--fixed-strings", "--line-number",
-                                "--files-with-matches", "--ignore-case", "--no-heading", "--json", "--multiline"),
-                               {"--glob": TEXT, "--type": TEXT, "--max-count": TEXT, "--context": TEXT,
-                                "--max-columns": TEXT, "--regexp": TEXT}, numeric=True)
+    pos, roles, used = options(args, RG_FLAGS, RG_VALUED, RG_LONGS, RG_LONG_VALUED, numeric=True)
     if not ({"e", "f", "--regexp"} & used) and pos and "--files" not in used:
         roles.append((pos[0].raw, TEXT))
         pos = pos[1:]
@@ -1973,6 +1976,8 @@ def verdict(text, ask):
 # beside what the gate reads itself, so it can only ever add a refusal:
 #   find_words     a find that deletes, or runs a command not proven only to read: the folders
 #                  it searches, since every file it matches is under one of them;
+#   rg_words       a ripgrep search told to run a program not proven only to read on each file
+#                  it opens: the folders it searches, for the same reason;
 #   added_writes   "set": a write through a name the call sets once, at the top, to a plain
 #                  value, as the word with the value written out;
 #                  "patch": a file named by the diff a patch or a git apply is handed in the call.
@@ -2124,6 +2129,143 @@ def find_words(text, asks=None):
     if midword and len(words) > 1:
         words = list(words[:-1]) + [Word(words[-1].raw, 0, 0, CUT, [])]
     return find_writes(words[1:], asks)
+
+
+# WHAT A RIPGREP SEARCH WRITES (claude-config#5556). --pre names a program ripgrep runs on every
+# file it searches, with the file as its one word, so a search with it writes wherever that
+# program does: the folders it searches. The program is asked of the table as a command a find
+# runs is, with no caller to ask, so only one proven to read (cat) writes nothing.
+#
+# Which words are the option is read as ripgrep reads them, and only as far as that is sure:
+# after two dashes every word is a pattern or a place, and the word after an option that takes
+# a value is that value, two dashes included. An option not listed here, or a word only the
+# shell can work out (it may be an option, several words or none), ends that: from there on any
+# word that is the option counts, and every word that is no option is taken for a place
+# searched, with the folder the search runs in. The options --no-pre and --no-config are not
+# read, so a search holding the option is judged by it wherever they stand.
+#
+# ripgrep reads options from the file RIPGREP_CONFIG_PATH names before those of the command. Its
+# caller says what that file holds (RG_CONFIG): None for no file, its lines, or True for a file
+# the caller has not read, which is taken to name a program.
+RG_CONFIG = [None]
+RG_PRE = re.compile(r"--pre(?![A-Za-z-])")
+# An option name the shell puts together from a value, a substitution, braces or a pattern.
+RG_ASSEMBLED = re.compile(r"-(?:[$`{*?\[]|-[^=]*[$`{*?\[])|\{.*-")
+# The options a pattern is given by, after which no word of the command is one.
+RG_PATTERN = ("e", "f", "--regexp", "--files")
+RG_SEARCH_VALUED = dict(RG_LONG_VALUED, **{"--pre-glob": TEXT})
+
+
+def hands_writes(program):
+    """Whether a program run with a file as its one word may write that file. None is a program
+    this reading cannot name."""
+    if program is None:
+        return True
+    words, handed = ran_writes([Word(shlex.quote(program), 0, 0, program, []), Word(FOUND, 0, 0, FOUND, [])])
+    return handed or bool(words)
+
+
+def rg_named(word, after):
+    """The program a word that is the option names: its own value, or the word after it. None
+    where that cannot be told."""
+    rest = word[len("--pre"):]
+    if rest.startswith("="):
+        return rest[1:]
+    return after if not rest else None
+
+
+def rg_writes(args, sure=True):
+    """The words a ripgrep search writes, from its words after its name: the places it searches
+    where it is told to run a program that may write the file it is handed, or the folder it
+    runs in where it names none. No word for any other search. sure: the words are read as
+    ripgrep reads them until one of them cannot be."""
+    programs, places, named, i = [], [], False, 0
+    while i < len(args):
+        w = args[i]
+        lit = w.literal
+        nxt = args[i + 1] if i + 1 < len(args) else None
+        i += 1
+        if lit is None:
+            sure = False
+            bare = re.sub(r"[\"'\\]", "", w.raw)
+            if "--pre" in bare or RG_ASSEMBLED.match(bare):
+                programs.append(None)
+            if not bare.startswith("-"):
+                places.append(w.raw)
+            continue
+        if sure and lit == "--":
+            places += [x.raw for x in args[i:]]
+            break
+        if RG_PRE.match(lit):
+            programs.append(rg_named(lit, nxt.literal if nxt is not None else None))
+            if lit == "--pre" and sure:
+                if nxt is not None and nxt.literal is not None:
+                    i += 1
+                else:
+                    sure = False
+            continue
+        if not lit.startswith("-") or lit == "-":
+            places.append(w.raw)
+            continue
+        if not sure:
+            continue
+        takes = False
+        if lit.startswith("--"):
+            name, eq, _ = lit.partition("=")
+            named = named or name in RG_PATTERN
+            if name in RG_SEARCH_VALUED:
+                takes = not eq
+            elif name not in RG_LONGS or eq:
+                sure = False
+        else:
+            for j in range(1, len(lit)):
+                if lit[j] in RG_VALUED:
+                    named = named or lit[j] in RG_PATTERN
+                    takes = j + 1 == len(lit)
+                    break
+                if lit[j] not in RG_FLAGS:
+                    sure = False
+                    break
+        if takes:
+            # The next word is the value, whatever it holds. One only the shell can work out may
+            # stand for no word at all, and the word after it would be taken instead.
+            if nxt is not None and nxt.literal is not None:
+                i += 1
+            else:
+                sure = False
+    config = RG_CONFIG[0]
+    if config is True:
+        programs.append(None)
+    else:
+        for k, line in enumerate(config or ()):
+            if RG_PRE.match(line):
+                programs.append(rg_named(line, config[k + 1] if k + 1 < len(config) else None))
+    if not any(hands_writes(p) for p in programs):
+        return []
+    if not sure:
+        return places + ["."]
+    return (places if named else places[1:]) or ["."]
+
+
+def rg_words(text):
+    """rg_writes for a ripgrep command given as text, its name first. Text this reading cannot
+    read (a quote left open by a cut) is read word by word at its spaces, none of it for sure:
+    a word with a quote left open, or one only the shell can work out, is no word it can name."""
+    try:
+        call = read_call(text)
+        andor, _ = call.items[0]
+        node = andor.items[0].items[0]
+        if len(call.items) != 1 or len(andor.items) != 1 or len(andor.items[0].items) != 1 or node.kind != "simple":
+            raise Unread("more than one command")
+        words = node.words
+    except (Unread, RecursionError, IndexError):
+        words = []
+        for t in text.split():
+            bare = re.sub(r"\\.", "", t)
+            cut = bare.count("'") % 2 or bare.count('"') % 2 or re.search(r"[$`{*?\[~]", t)
+            words.append(Word(t, 0, 0, None if cut else re.sub(r"[\"'\\]", "", t), []))
+        return rg_writes(words[1:], False)
+    return rg_writes(words[1:])
 
 
 def diff_paths(text, strip):
@@ -2559,12 +2701,17 @@ class Added:
                     self.through(ctxs, w.raw if part is None else shlex.quote(part), True, program=name, loose=True)
         if name == "find":
             roles = [(w, WRITE) for w in find_writes(args, self.asks)]
+        if name == "rg":
+            roles = [(w, WRITE) for w in rg_writes(args)]
         typed = dict((r.raw, w.raw) for w, r in zip(node.words, words))
         for raw, role in roles:
-            if role == WRITE and name == "find" and ("$" in raw or "`" in raw):
-                # A folder a find searches under a value this reading cannot work out is given
-                # as typed, for the caller to judge as it judges any such word.
+            if role == WRITE and name in ("find", "rg") and ("$" in raw or "`" in raw):
+                # A folder a find or a search searches under a value this reading cannot work
+                # out is given as typed, for the caller to judge as it judges any such word.
                 self.emit(ctxs, "set", word=raw, program=name, typed=raw)
+            elif role == WRITE and name == "rg":
+                # The option may be what was written out, and then no word typed shows the write.
+                self.through(ctxs, raw, bool(out_of), program=name, typed=typed.get(raw, raw))
             elif role == WRITE and name == "find":
                 self.through(ctxs, raw, raw in out_of, program=name, typed=typed.get(raw, raw))
             elif role == WRITE:
