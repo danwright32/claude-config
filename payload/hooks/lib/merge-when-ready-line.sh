@@ -454,9 +454,15 @@ dut_verdict=""; ready_for=""; ready_at=0
 # dut_read <which draft, as the stop names it>: sets dut_verdict to on or off, once a run. Returns 1
 # when paused for the rate limit, to look again; a switch that could not be read stops the run.
 dut_read(){
-  local out rc ans
+  local out err ef rc ans
   [ -z "$dut_verdict" ] || return 0
-  out="$(gh_as api "repos/$slug/contents/$DUT_FILE" -H "Accept: application/vnd.github.raw" 2>&1)"; rc=$?
+  # The file is judged from gh's standard output alone: gh can print a notice on its error output
+  # after a clean read. Its error output is read only when the read failed.
+  ef="$(mktemp "${TMPDIR:-/tmp}/mwr-dut.XXXXXX" 2>/dev/null)" || ef=""
+  [ -n "$ef" ] || stop 1 "Stopped: $1 is a draft, and whether $slug opens its pull requests as drafts that are marked ready at their turn could not be read: no file could be made for gh's error output. Nothing was merged; run the same command again."
+  out="$(gh_as api "repos/$slug/contents/$DUT_FILE" -H "Accept: application/vnd.github.raw" 2>"$ef")"; rc=$?
+  err="$(cat "$ef" 2>/dev/null)"; rm -f "$ef"
+  [ "$rc" -eq 0 ] || out="$out${out:+$'\n'}$err"
   if [ "$rc" -ne 0 ] && ghp_rate_limited "$out"; then rate_pause "whether $slug opens its pull requests as drafts" "$out"; return 1; fi
   ans="$(printf '%s' "$out" | python3 "$DUT_LIB" judge --rc "$rc" 2>&1)"
   case "$ans" in

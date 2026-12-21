@@ -37,7 +37,9 @@ BUCKETS. Each old pull request is sorted into one of three, by the first rule th
 A draft is a question only where a draft means held. In a repository whose drafts wait for their
 merge turn (.claude/drafts-until-turn.json, read by hooks/lib/drafts_until_turn.py as the merge
 helper and the opening step read it, #5018), every pull request opens as a draft and the helper
-marks it ready at its turn, so there the rules above decide it as if it were not one.
+marks it ready at its turn, so there being a draft holds nothing: the rules above decide it, and
+so do HOLD_WORDS, a draft whose title or description holds it ("Do not merge", "Held for Dan",
+"Draft until ...", WIP) being a question.
 A section of its description saying why it is held (Held as a draft, Before merging) is quoted in
 the question and moves no pull request out of merge (Dan, 2026-12-15).
 What a pull request changes is not judged here. Dan's rule: "if it's ready to merge and all checks
@@ -782,10 +784,11 @@ def draft_held_by(pr):
 
 
 def draft_turn(where):
-    """For a draft: (the words a merge bucket adds, why it is asked about). Where the repository's
-    switch is on (hooks/lib/drafts_until_turn.py, the reading the merge helper and the opening step
-    share), the merge helper marks the draft ready at its turn, so being a draft holds nothing and
-    the first is set; anywhere else it is a question, and so is a switch that could not be read."""
+    """For a draft: (the words a merge bucket adds, why it is asked about, sure as bucket() means
+    it). Where the repository's switch is on (hooks/lib/drafts_until_turn.py, the reading the merge
+    helper and the opening step share), the merge helper marks the draft ready at its turn, so being
+    a draft holds nothing and the first is set; anywhere else it is a question, and so is a switch
+    that says neither on nor off, or could not be read, which a later reading may answer."""
     key = where.repo or ""
     if key not in DRAFTS:
         try:
@@ -796,12 +799,12 @@ def draft_turn(where):
         DRAFTS[key] = (verdict, why)
     verdict, why = DRAFTS[key]
     if verdict == "on":
-        return "; it is a draft, which the merge helper marks ready at its turn, starting the run that tests it", ""
+        return "; it is a draft, which the merge helper marks ready at its turn, starting the run that tests it", "", True
     if verdict == "broken":
-        return "", f"it is a draft, and this repository's drafts switch ({drafts_until_turn.SWITCH}) says neither on nor off: {why}"
+        return "", f"it is a draft, and this repository's drafts switch ({drafts_until_turn.SWITCH}) says neither on nor off: {why}", True
     if verdict == "unread":
-        return "", f"it is a draft, and whether this repository's drafts wait for their merge turn could not be read ({why})"
-    return "", "it is a draft"
+        return "", f"it is a draft, and whether this repository's drafts wait for their merge turn could not be read ({why})", False
+    return "", "it is a draft", True
 
 
 def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
@@ -833,9 +836,9 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
         return CLOSING, closed, True
     turn, held = "", None
     if pr.get("isDraft"):
-        turn, why = draft_turn(where)
+        turn, why, sure = draft_turn(where)
         if not turn:
-            return ASK, why, True
+            return ASK, why, sure
         held = draft_held_by(pr)
     if unread:
         return ASK, unread, False
@@ -855,7 +858,7 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     stacked = stack_why(pr, base, lone_why, base_unread, where, own, under, patience)
     if stacked:
         pr["stack"] = ""
-        return (stacked[0], stacked[1] + turn, stacked[2]) if stacked[0] == MERGE else stacked
+        return stacked
     ready = conflict == "none" and green and not pending
     if own and not ready:
         # The watcher waits on what has not finished, but the words claim nothing GitHub has not said.

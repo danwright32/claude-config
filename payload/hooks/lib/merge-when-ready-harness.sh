@@ -427,6 +427,7 @@ case "$*" in
   # it, and with none GitHub answers 404. dut-fails and dut-down make the read fail.
   "api repos/acme/widget/contents/.claude/drafts-until-turn.json"*)
     fail_read dut
+    [ -s "$ST/dut-noise" ] && cat "$ST/dut-noise" >&2
     [ -e "$ST/dut" ] && { cat "$ST/dut"; exit 0; }
     printf '%s\n' '{"message":"Not Found","status":"404"}'
     echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;

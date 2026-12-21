@@ -2375,8 +2375,9 @@ move_stacked(){   # $1 = pull request number; 0 moved here, 2 already moved, 1 r
 # (MWR_HEAD_LAG_SECONDS, the same allowance a head lagging its branch gets).
 # An open base pull request that will not merge while this waits stops it at once, naming that pull
 # request and what holds it, since the wait would only run out the time in line (claude-config#5106):
-# a draft, one that conflicts with its base, one with a check that did not pass, or one another
-# account opened, which nothing here merges (Dan, 2026-12-15). Checks still running and a conflict
+# one that conflicts with its base, one with a check that did not pass, a draft where drafts do not
+# wait for their turn (base_draft_held), or one another account opened, which nothing here merges
+# (Dan, 2026-12-15). Checks still running and a conflict
 # GitHub has not worked out are waited for. old-pull-requests.py sorts a stacked pull request by the
 # same rules, so the one it puts in the merge bucket is one this waits on.
 base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""; base_pr_author=""; stacked_since=""; stacked_merged_at=""; stacked_on=""

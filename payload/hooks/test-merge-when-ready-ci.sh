@@ -402,6 +402,13 @@ draft_world 0; printf 'enabled: true' > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
 check "#5018 p3: and a switch that is not JSON says so" "says neither on nor off: the file is not JSON." "$out"
 
+# gh prints a notice on its error output after a clean read: the switch is judged by the file alone.
+draft_world 0; printf 'A new release of gh is available: 2.99.0\n' > "$ST/dut-noise"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p3: a switch read with a notice on gh's error output is still on: marked ready once and merged" "0 1 1" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check_not "#5018 p3: and the notice is never read as a broken switch" "says neither on nor off" "$out"
+rm -f "$ST/dut-noise"
+
 # A switch that says off leaves a draft held, as in a repository with none.
 draft_world 0; printf '{"enabled": false}' > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?

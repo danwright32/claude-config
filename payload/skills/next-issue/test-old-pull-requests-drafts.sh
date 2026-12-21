@@ -155,6 +155,15 @@ prs prs.json '{"number":51,"isDraft":true}'
 run list --now "$NOW"
 has "drafts unread: the draft is asked about, saying the switch could not be read" "OLD PR #51 [7 days, draft] ask: it is a draft, and whether this repository's drafts wait for their merge turn could not be read (" "$(row 51)"
 
+# An unread switch is something a later reading may answer differently, so the end of turn check
+# never tells a session's own draft as waiting on Dan for it.
+reset
+touch "$G/drafts-o_r.fail"
+prs prs-o_r.json '{"number":51,"isDraft":true}'
+run mine --pr o/r#51
+has "drafts unread: mine says whether it may merge could not be read" "FAILED	o/r#51	it is open, but whether it may merge could not be read: it is a draft, and whether this repository's drafts wait for their merge turn could not be read (" "$out"
+lacks "drafts unread: mine never tells it as an ask" "OPEN	o/r#51	ask" "$out"
+
 # No draft: the switch is never asked for.
 reset
 printf '{"enabled": true}\n' > "$G/drafts-o_r"
