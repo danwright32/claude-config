@@ -1565,10 +1565,17 @@ asked: the gate answers as it did before #5331 and says so once to each session 
   An option the reading does not know, or a word only the shell can work out, ends that
   certainty: from there any word that is the option counts, and the folder the search runs in
   is judged as well. The option under a variable the call sets is read with the value written
-  out. Options ripgrep reads from the file `RIPGREP_CONFIG_PATH` names count too: the file is
-  read where the hook runs with that name set, and a file the call names itself, or one named
-  by a path not written in full, is taken to name a program. `--no-pre` and `--no-config` are
-  not read. With the library missing or older, a search holding the option is refused where it
+  out. Where a word of the search is one only the shell can work out and another command of
+  the call holds the text `--pre` (a value the shell cuts into words, `set --`, a list), the
+  search is taken to run a program on every word it holds, on the words beside that text and
+  on the folder it runs in. Options ripgrep reads from the file `RIPGREP_CONFIG_PATH` names
+  count too: the file is read where the hook runs with that name set, and a file the call
+  names itself (`=` or `+=`), or one named by a path not written in full, is taken to name a
+  program. The words of a search are patterns and places, so a search for the text of the
+  option, or for the text that sets the name, is let through. A git search is read as git
+  reads it: `-O` as the value of `-e` or after two dashes is a pattern or a place, and a place
+  that starts with a colon (`:/`, `:(top)`) has the top of the work tree judged too.
+  `--no-pre` and `--no-config` are not read. With the library missing or older, a search holding the option is refused where it
   may reach a config folder, the one case where the gate does not answer as it did before. Not
   read: such a search inside a script file (as an `rm` in one is not), the decompressors
   `--search-zip` runs, and `--hostname-bin`.

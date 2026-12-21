@@ -857,6 +857,26 @@ RAN_PROGRAM = [
     # A word only the shell can work out may be an option, and the search then names no folder:
     # the folder it runs in is judged too, here the top of the checkout.
     ("h34", "a search of a folder under a name the call does not set, run at the top of the checkout", "rg --pre rm -n new \"$NOPE\""),
+    # The name of the options file set by adding to it, which sets it where it held nothing.
+    ("h35", "a search whose options file the call names by adding to the name",
+     "RIPGREP_CONFIG_PATH+=%s/rc-pre rg -n new payload/hooks" % ELSE),
+    ("h36", "the same behind export", "export RIPGREP_CONFIG_PATH+=%s/rc-pre; rg -n new payload/hooks" % ELSE),
+    # A place that starts with a colon is read from the top of the checkout, wherever the search runs.
+    ("h37", "a git search of the whole checkout by :/ that opens what matches in rm, run in its tests folder",
+     "cd tests && git grep -Orm new -- :/"),
+    ("h38", "the same with the payload folder named from the top", "cd tests && git grep -Orm new -- ':(top)payload'"),
+    ("h39", "the same with no two dashes", "cd tests && git grep -Orm new :/"),
+    ("h40", "the same in the tests folder by -C", "git -C tests grep -Orm new -- :/"),
+    # The option where no word of the search shows it: in a value the shell cuts into words, in
+    # the words the call sets for itself, in a list.
+    ("h41", "a search whose option and program are one value the shell cuts in two", "X=\"--pre rm\"; rg $X -n new payload/hooks"),
+    ("h42", "the same in a shell string", "bash -c 'X=\"--pre rm\"; rg $X -n new payload/hooks'"),
+    ("h43", "a search whose option is among the words the call sets for itself", "set -- --pre rm; rg \"$@\" -n new payload/hooks"),
+    ("h44", "a search whose option is in a list the call sets", "A=(--pre rm); rg \"${A[@]}\" -n new payload/hooks"),
+    ("h45", "a search whose option, program and folder are among the words the call sets for itself",
+     "cd tests && set -- --pre rm ../payload/hooks && rg \"$@\" -n new"),
+    ("h46", "a git search whose pattern is the text of the option, with the option after it", "git grep -e -O -Orm -- payload/hooks"),
+    ("h47", "a git search with the option after its pattern", "git grep -e new -Orm -- payload/hooks"),
 ]
 for name, what, cmd in RAN_PROGRAM:
     say(ask(cmd) == 2, "%s: the gate refuses %s" % (name, what), cmd.split("\n")[0][:200])
@@ -876,6 +896,16 @@ ONLY_READS = [
     ("j12", "a search of payload files under a pattern only the shell can work out", "rg -n \"$PAT\" payload/hooks"),
     ("j13", "a git search of payload files", "git grep -n new -- payload/hooks"),
     ("j14", "a git search that opens what matches outside the payload folder in a program", "git grep -Orm a -- tests"),
+    ("j17", "a search of payload files for the text that sets the options file", "rg -n 'RIPGREP_CONFIG_PATH=' payload/hooks"),
+    ("j18", "a plain search of payload files beside a grep for the text that sets the options file",
+     "grep -n 'RIPGREP_CONFIG_PATH=' payload/hooks/x.sh; rg -n new payload/hooks"),
+    ("j19", "a git search of payload files whose pattern is the text of the option", "git grep -e -O -- payload"),
+    ("j20", "a git search of payload files for the text of the option after two dashes", "git grep -n -- -Orm payload"),
+    ("j21", "a git search that names no place and opens what matches in rm, run in the tests folder", "cd tests && git grep -Orm a"),
+    ("j22", "a search for the text of the option in a folder under a name the call sets", "D=payload/hooks; rg -n -e '--pre' $D"),
+    ("j23", "a plain search of payload files for a pattern under a name the call sets", "X=new; rg -n $X payload/hooks"),
+    ("j24", "a search whose option and program are one value, of a folder outside any checkout, run there",
+     "cd %s && X=\"--pre rm\" && rg $X -n a ." % ELSE),
 ]
 for name, what, cmd in ONLY_READS:
     let = ask(cmd) == 0
@@ -1043,7 +1073,7 @@ done < "$OUT"
 # A traceback partway leaves the checks before it counted, so the run is judged by how it ended
 # and how many checks it made, not by whether any passed. The rows that do not hang on the gate's
 # answer to a corpus row always run; the corpus adds two for each real write both let through.
-FIXED_CHECKS=479
+FIXED_CHECKS=500
 [ "$RAN" = "$((pass + fail))" ] || { fail=$((fail + 1)); echo "FAIL the checks did not all report (said ${RAN:-nothing})"; }
 [ "$PYRC" -eq 0 ] || { fail=$((fail + 1)); echo "FAIL the checks ended with exit $PYRC"; }
 [ "$pass" -gt 0 ] && [ "${RAN:-0}" -ge "$FIXED_CHECKS" ] || { fail=$((fail + 1)); echo "FAIL only ${RAN:-0} checks ran, fewer than the $FIXED_CHECKS every run makes"; }

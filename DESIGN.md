@@ -3520,7 +3520,7 @@ place and its reading fails on one call, that call is still refused as untold.
 **A search told to run a program is read as a write (#5556).** `rg --pre rm -n pattern <config
 folder>` was let through: the gate took `rg` for a reader, and `--pre` runs its program on every
 file searched. Measured on stand in files on 2026-12-21, the search removed both files it was
-pointed at. So did `git grep -Orm`, which opens every file that matches in the program. Four
+pointed at. So did `git grep -Orm`, which opens every file that matches in the program. Five
 choices:
 
 - The program decides, and only a proven reader is let off. The shared table is asked about the
@@ -3543,6 +3543,14 @@ choices:
   folders run from the top of a checkout. `--no-pre` and `--no-config` are never honored.
 - With no library the search is refused, not answered as before. For a `find` the old answer
   is kept so no read is refused for want of the library; here the old answer is the hole.
+- What the call tells ripgrep away from the search is read from the call with the words of its
+  searches left out. That is the name of the options file, and the text `--pre` in a command
+  beside a search holding a word only the shell can work out (`X="--pre rm"; rg $X`, `set --`,
+  a list). The words of an `rg`, a `grep` or a `git grep` are patterns and places and set
+  nothing, so reading the whole call refused a search for either text, which is how this code
+  is worked on. The hidden option is not read precisely: which words it leaves as places cannot
+  be told, so every word of the search, the words beside the text and the folder the search
+  runs in are judged, a reader such as `cat` included.
 
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell

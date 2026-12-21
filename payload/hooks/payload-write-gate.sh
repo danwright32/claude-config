@@ -1247,6 +1247,15 @@ def within(folder, tree):
     a, b = os.path.realpath(folder), os.path.realpath(tree).rstrip("/")
     return a == b or a.startswith(b + "/")
 
+def tree_top(folder):
+    """The top of the checkout a folder is in, by the .git it holds, or None."""
+    d = folder
+    while d and d != "/":
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        d = os.path.dirname(d)
+    return None
+
 def git_writes(found, base, before=()):
     """Each path a git command rewrites, with the directory it resolves in. found is what
     git_command read: the subcommand, the options before it and the words after it. before is
@@ -1260,10 +1269,11 @@ def git_writes(found, base, before=()):
         if front[i] == "-C" and i + 1 < len(front):
             gbase = move(front[i + 1], gbase)
         i += 2 if front[i] in GIT_VALUED else 1
+    from_top = False
     if sub == "grep":
         # A search that opens the files that match in a program writes where it searches
         # (git_grep_hands, claude-config#5556).
-        rest = git_grep_hands(rest)
+        rest, from_top = git_grep_hands(rest)
     elif sub not in GIT_WRITERS:
         return []
     # checkout and restore name a branch or commit before the -- separator, and only the paths
@@ -1295,6 +1305,12 @@ def git_writes(found, base, before=()):
                                                 "writes in: " + unread[1], unread[2])), gbase))
     elif tree and (gbase.startswith(UNKNOWN) or not within(gbase, tree)):
         out += [(w, tree) for w, _ in list(out)]
+    if from_top and not unread:
+        # A place of a search that starts with a colon may be read from the top of the work
+        # tree (:/, :(top)), wherever in the tree the search runs, so the top is judged too.
+        top = tree or (None if gbase.startswith(UNKNOWN) else tree_top(gbase))
+        if top:
+            out += [(w, top) for w in with_below(["."])]
     return out
 
 # THE SWITCH WORDS OF PERL AND RUBY, READ AS THOSE PROGRAMS READ THEM (claude-config#5458).
@@ -1538,14 +1554,63 @@ def find_writes(args):
 # missing, older or fails, such a search is taken to run a program on every word it holds that is
 # no option and on the folder it runs in: answering as before would let the program run.
 #
-# A git search is read here, by its own words alone: any word that is the option counts, whatever
-# program it names, and the places are the words after two dashes, or every word that is no
-# option and the folder it runs in where there are none.
+# A git search is read here, by its own words alone, as git reads them: the word after -e, -f or
+# an option that takes a number is its value, and after two dashes every word is a place. Any
+# other word that is the option counts, whatever program it names. The places are the words after
+# two dashes, or every word that is no option and the folder it runs in where there are none. A
+# place that starts with a colon may be read from the top of the work tree (:/, :(top)), so the
+# top is judged as well (git_writes).
+#
+# Two things ripgrep is told are read from the whole call and not from the words of the search:
+# the name of its options file, where the call sets it, and the option itself, where a word of
+# the search is one only the shell can work out and another command of the call holds the text
+# of the option (a value the shell cuts into words, the words the call sets for itself, a list).
+# Both are asked of the call with the words of its searches left out (outside_searches): those
+# words are patterns and places, so a search for either text is no reason to refuse.
 RG_MAY_RUN = re.compile(r"--pre|\A-.*[$`{*?\[]|\A\{")
-RG_SETS_CONFIG = re.compile(r"RIPGREP_CONFIG_PATH[\"\x27\]\s]*[=:,]")
+RG_SETS_CONFIG = re.compile(r"RIPGREP_CONFIG_PATH[\"\x27\]\s]*(?:\+?=|[:,])")
 RG_CONFIG_MAX = 65536
 RG_CONFIG = []
-GIT_GREP_OPENS = re.compile(r"-[A-Za-z0-9]*O")
+RG_HIDDEN = []
+SEARCHES = ("rg", "grep", "egrep", "fgrep")
+GIT_GREP_VALUED = "efABCm"
+def outside_searches(text):
+    """The commands of a call, each with the words after the name of an rg, a grep or a git grep
+    left out. A search whose words hold a substitution is kept whole, since that runs a command
+    of its own, and so is a call that cannot be cut."""
+    try:
+        kept = []
+        for seg in re.split(SEP, text):
+            words = seg.split()
+            k = 0
+            while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*\+?=", words[k]):
+                k += 1
+            rest = None
+            if k < len(words):
+                found = git_command(words[k:])
+                if found:
+                    rest = found[2] if found[0] == "grep" else None
+                else:
+                    head, args = past_launchers(words[k:])
+                    rest = args if head in SEARCHES else None
+            if rest and words[-len(rest):] == list(rest) and not any(re.search(r"`|\$\(|[<>]\(", w) for w in rest):
+                seg = " ".join(words[:-len(rest)])
+            kept.append(seg)
+        return kept
+    except Exception:
+        return [text]
+def rg_hidden():
+    """The words of each command of the call, searches aside, that holds the text of the option:
+    it may reach a search through a word only the shell can work out, and a place may come with
+    it. [] where no command holds it."""
+    if not RG_HIDDEN:
+        words = []
+        if "--pre" in re.sub(r"[\"\x27\\]", "", cmd):
+            for seg in outside_searches(cmd):
+                if "--pre" in re.sub(r"[\"\x27\\]", "", seg):
+                    words += [w for w in (x.strip("\"\x27()") for x in seg.split()) if w and not w.startswith("-")]
+        RG_HIDDEN.append(words)
+    return RG_HIDDEN[0]
 class Below(str):
     """The payload folder directly inside a place a search hands to a program. It is judged only
     where it is a folder that is there when the call is read."""
@@ -1566,7 +1631,8 @@ def rg_config():
     that cannot be opened holds no option for ripgrep either."""
     if not RG_CONFIG:
         found, path = None, os.environ.get("RIPGREP_CONFIG_PATH", "")
-        if RG_SETS_CONFIG.search(cmd) or (path and not path.startswith("/")):
+        sets = RG_SETS_CONFIG.search(cmd) and any(RG_SETS_CONFIG.search(seg) for seg in outside_searches(cmd))
+        if sets or (path and not path.startswith("/")):
             found = True
         elif path:
             try:
@@ -1583,29 +1649,51 @@ def rg_config():
         RG_CONFIG.append(found)
     return RG_CONFIG[0]
 def rg_writes(args):
-    if rg_config() is None and not any(RG_MAY_RUN.search(re.sub(r"[\"\x27\\]", "", w)) for w in args):
+    bare = [re.sub(r"[\"\x27\\]", "", w) for w in args]
+    hidden = rg_hidden() if any("$" in w or "`" in w for w in args) else []
+    if hidden:
+        # Which words of the search the hidden option leaves as places cannot be told, so every
+        # word that is no option is one, with the words beside the hidden option and the
+        # folder the search runs in.
+        return with_below([w for w, b in zip(args, bare) if not b.startswith("-")] + hidden + ["."])
+    if rg_config() is None and not any(RG_MAY_RUN.search(b) for b in bare):
         return []
     try:
         places = _cr.rg_words("rg " + " ".join(args))
     except Exception:
-        places = [w for w in args if not w.startswith("-")] + ["."]
+        places = [w for w, b in zip(args, bare) if not b.startswith("-")] + ["."]
     return with_below(places)
 def git_grep_hands(rest):
-    """The places a git grep hands to a program, or [] where no word of it is the option that
-    opens the files that match in one. git takes the long option cut short as well."""
+    """(the places a git grep hands to a program, whether one of them may be read from the top
+    of the work tree), or ([], False) where no word of it is the option that opens the files
+    that match in a program. git takes the long option cut short as well."""
     bare = [re.sub(r"[\"\x27\\]", "", w) for w in rest]
-    def opens(w):
+    opens, after, i = False, 0, 0
+    while i < len(bare):
+        w = bare[i]
+        i += 1
+        if w == "--":
+            after = i
+            break
         if w.startswith("--"):
             name = w.split("=", 1)[0]
-            return len(name) > 3 and "--open-files-in-pager".startswith(name)
-        return bool(GIT_GREP_OPENS.match(w))
-    if not any(opens(w) for w in bare):
-        return []
-    after = bare.index("--") + 1 if "--" in bare else 0
+            opens = opens or (len(name) > 3 and "--open-files-in-pager".startswith(name))
+        elif w.startswith("-"):
+            for j in range(1, len(w)):
+                if w[j] == "O":
+                    opens = True
+                    break
+                if w[j] in GIT_GREP_VALUED:
+                    # The rest of the word is its value, or the next word where it ends here.
+                    i += j + 1 == len(w)
+                    break
+    if not opens:
+        return [], False
     places = [w for w, b in list(zip(rest, bare))[after:] if not b.startswith("-")]
-    if not after or not places or any(b.startswith(":") for b in bare[after:]):
+    top = any(b.startswith(":") for b in bare[after:])
+    if not after or not places or top:
         places.append(".")
-    return with_below(places)
+    return with_below(places), top
 
 # A SYMBOLIC LINK READS ITS TARGET FROM ITS OWN FOLDER (claude-config#3855). The system resolves a
 # relative target from the folder the link is in, never from where the command ran, and every word
@@ -4460,15 +4548,6 @@ def redirection_told(r, values=None):
 SCRIPT_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 SETS_A_NAME = re.compile(r"(?:^|[\s;&|({])(?:for|select)\s+(" + SCRIPT_NAME + r")\b|(?:^|[\s;&|({\"\x27])(" + SCRIPT_NAME + r")\+?=")
 NAMES_ITS_WORDS = re.compile(r"(?:^|[\s;&|({])(?:read|getopts|mapfile|readarray|unset|printf\s+-v|local|declare|typeset|export|readonly)\s([^;&|]*)")
-
-def tree_top(folder):
-    """The top of the checkout a folder is in, by the .git it holds, or None."""
-    d = folder
-    while d and d != "/":
-        if os.path.lexists(os.path.join(d, ".git")):
-            return d
-        d = os.path.dirname(d)
-    return None
 
 def script_value(raw, known, own, base, depth=0):
     """What one word of a script file stands for, with no run: its text, or None. known: the names
