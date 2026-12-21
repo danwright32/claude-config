@@ -790,9 +790,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // A writer that got to a key first: its value lands before the next conditional delete there,
     // once, or before every one where `always` is set.
     raceAtDelete?: { key: string; value: unknown; always?: true }
-    // A writer that got to a key first, once: its value lands before the next versioned read there,
-    // or before the one after `skip` more of them.
-    raceAtRead?: { key: string; value: unknown; skip?: number }
+    raceAtRead?: { key: string; value: unknown; skip?: number; landsAt?: string }
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
     // The one versioned read the store refuses, counted from the next: 1 is the next one.
@@ -1013,9 +1011,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     }
     if (tctl.raceAtRead !== undefined && tctl.raceAtRead.key === e.key && (tctl.raceAtRead.skip ?? 0) > 0) tctl.raceAtRead.skip = (tctl.raceAtRead.skip ?? 0) - 1
     else if (tctl.raceAtRead !== undefined && tctl.raceAtRead.key === e.key) {
-      const first = ver(e.key)
-      store[e.key] = copy(tctl.raceAtRead.value)
-      versions[e.key] = first + 1
+      const landsAt = tctl.raceAtRead.landsAt ?? e.key
+      const first = ver(landsAt)
+      store[landsAt] = copy(tctl.raceAtRead.value)
+      versions[landsAt] = first + 1
       tctl.raceAtRead = undefined
     }
     return tctl.noVersions ? { value: copy(store[e.key]) } : { value: copy(store[e.key]), version: ver(e.key) }

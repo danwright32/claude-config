@@ -20783,13 +20783,28 @@ table does not cover). A record that is settled by its rule is written whole to 
 and only then removed, at the version it was read at; the words Dan typed at a question are left
 out of the archive line. What is never settled: a question Dan has not answered, a pass that
 still passes for more than one session, an offer waiting on him in a session still open, a pick
-of the bigger version with no settled result, a result waiting on him, and anything a record
-that stays still names. An offer, a claim or a dispatch of a session that has closed is settled
+of the bigger version a job was claimed under whose result is not settled, a result waiting on
+him, and anything a record that stays still names. A pick of the bigger version that nothing was
+ever claimed under and that has no result is moved to the archive 90 days after Dan picked it
+(`UNBUILT_BIGGER_PICK_KEEP_DAYS`; Dan, 2026-12-21), and the `swept` line counts those as
+`unbuiltPicks`. An offer, a claim or a dispatch of a session that has closed is settled
 a day after the session is first seen closed (the sessions open are read from
-`~/.claude/sessions`), and otherwise `KEEP_DAYS` days after it was last touched. The clearing out
+`~/.claude/sessions`), and otherwise `KEEP_DAYS` days after it was last touched. The list of open
+sessions is believed only when it reads whole and names the session doing the clearing out;
+otherwise no session is taken for closed. A session that starts takes itself out of the sessions
+seen closed, and one that has touched a record since it was seen closed is counted closed only
+from the clearing out that next finds it closed, so a session resumed and quit again keeps what
+it made for a day more. The record of a worktree built on no branch leaves `KEEP_DAYS` after its
+folder is first seen gone. One session clears out at a time: its turn is free to take once it is
+30 minutes old or the session holding it is no longer open. The clearing out
 runs at a session start, or after a write of a session open longer, at most once a day, and at
 once when the store refuses a write for size: that write is then tried once more, and only a
-second refusal reaches the session, saying how full the store is. A session is told once when
+second refusal reaches the session, saying how full the store is and which of five things
+happened (records are still moving out, another session holds the turn and since when, records
+moved out and it is still full, nothing in it is finished, or the clearing out failed). The
+`swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the
+platform's own figures from the refusal (`platformWould`, `platformLimit`) and the size of the
+write (`writeChars`). A session is told once when
 the store is past 80% of its limit after a clearing out. A session resumed after its offer was
 archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
 The records are kept in
@@ -20798,7 +20813,10 @@ is not an absolute path is refused, never resolved): `decisions.jsonl`, never ro
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
 moved aside whole into `rotated/` at a session start once it is over 4 MiB; `errors.jsonl`,
 written by a call of its own; and `archive.jsonl`, one line a record moved out of the store,
-whose lines are dropped once they are a year old (Dan, 2026-12-21). Beside them is `pages/`, one page an offer Dan asked to have
+whose lines are dropped once they are a year old, but for the line of a pass that ended, which is
+kept for good because it is what stops a branch getting a fresh pass if the guard seeds its store
+again (Dan, 2026-12-21). The search for those lines reads the archive file and the copy a pruning
+moves aside (`archive.jsonl.pruning`), and gives no answer where either moved while it read. Beside them is `pages/`, one page an offer Dan asked to have
 explained, written whole each time and never removed by the guard. Every line of the three files
 carries a format version and whether the session was headless. Every step of a hook that can fail
 (the reading of one checkout, one merge, the turn end's reading of what is owed) runs through

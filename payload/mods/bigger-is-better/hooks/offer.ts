@@ -656,7 +656,13 @@ reads('offer', (id, kept) => {
   }
   if (s === undefined) return undefined
   const answers = [s.picked, s.declined].filter(a => a !== undefined)
-  return { state: s.state, bigger: s.picked?.picked === 'bigger', touchedAt: Math.max(Date.parse(s.at), ...answers.map(a => Date.parse(a.at))), sessions: [...new Set([s.session, ...answers.map(a => a.session)])] }
+  return {
+    state: s.state,
+    bigger: s.picked?.picked === 'bigger',
+    touchedAt: Math.max(Date.parse(s.at), ...answers.map(a => Date.parse(a.at))),
+    ...(s.picked !== undefined ? { pickedAt: Date.parse(s.picked.at) } : {}),
+    sessions: [...new Set([s.session, ...answers.map(a => a.session)])],
+  }
 })
 
 // The label Dan chose on an answered offer. An offer still waiting has none, and saying one for it

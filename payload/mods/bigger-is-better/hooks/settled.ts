@@ -23,7 +23,7 @@ import { isFields } from './offer-format-4.ts'
 import { ARCHIVE_KEEP_DAYS, archivePruned, archivedAway, event } from './records.ts'
 import { openSessions } from './sessions.ts'
 import { step } from './step.ts'
-import { deleteAt, readAt, wrote, wroteAt } from './store-calls.ts'
+import { TRIES, deleteAt, readAt, wrote, wroteAt } from './store-calls.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** The characters the store can hold, as Claude Code counts them: the whole store as one JSON text. */
@@ -32,6 +32,7 @@ export const STORE_LIMIT = 4_194_304
 export const STORE_WARN_SHARE = 0.8
 /** The days an offer nobody picked up, a pass that ended and a dispatch are kept while their session is still open. */
 export const KEEP_DAYS = 14
+export const UNBUILT_BIGGER_PICK_KEEP_DAYS = 90
 /** The days an answered question is kept, so the session that asked can still read the answer back. */
 export const ANSWERED_KEEP_DAYS = 1
 /** How long a session has been seen closed before its records count as settled: a session quit and resumed within it finds them. */
@@ -57,7 +58,7 @@ const CHUNK = 40
 /** A pass: `bigger` where it was claimed under a pick of the bigger version, `at` as the record words when it was kept. */
 export type PassView = { subject: string; lasting: boolean; session: string; at: string; kind: string; live: boolean; endedAt?: number; usedAt: number; offer?: string; bigger: boolean }
 /** An offer: `bigger` where Dan picked its bigger version, `sessions` the one that made it and the one he answered in. */
-export type OfferView = { state: 'pending' | 'picked' | 'declined'; bigger: boolean; touchedAt: number; sessions: string[] }
+export type OfferView = { state: 'pending' | 'picked' | 'declined'; bigger: boolean; touchedAt: number; pickedAt?: number; sessions: string[] }
 /** A result: `settled` where nothing of it waits on Dan, and each question of his it names, with whether his answer was copied into it. */
 export type ResultView = { settled: boolean; touchedAt: number; questions: { owed: string; answered: boolean }[] }
 /** The record beside a result: each entry of words Dan typed, as the record of what he was shown names one, and the question of its judge step. */
@@ -121,7 +122,7 @@ export const REMOVAL_RULES: readonly Rule[] = [
     key: 'offer:',
     kind: 'offer',
     removal: 'archived when settled',
-    when: 'Dan answered it, it was last touched KEEP_DAYS ago or its sessions have closed, any result under it is settled with what he typed shown to him, and no pass, dispatch, question or agent branch still names it. One he has not answered leaves only once its session has closed, and a pick of the bigger version with no result never leaves unless it was offered again and answered.',
+    when: 'Dan answered it, it was last touched KEEP_DAYS ago or its sessions have closed, any result under it is settled with what he typed shown to him, and no pass, dispatch, question or agent branch still names it. One he has not answered leaves only once its session has closed. A pick of the bigger version with no result leaves once it was offered again and answered, or, where no job was ever claimed under it, UNBUILT_BIGGER_PICK_KEEP_DAYS after Dan picked it.',
   },
   { key: 'result:', kind: 'result', removal: 'archived with its offer', when: 'With the offer it is the result of, or by the same rule where that offer is gone.' },
   { key: 'resultAsked:', kind: 'asked', removal: 'archived with its offer', when: 'With the result it is kept beside, without the words Dan typed.' },
@@ -169,7 +170,7 @@ export type JudgedAt = { now: number; mine: string; open: ReadonlySet<string> | 
  * remove them; how many records did not read; when each session a record names was first seen
  * closed; every pass that read; and each record of a worktree, which leaves if its folder is gone.
  */
-export type Judged = { bundles: string[][]; unread: number; closed: Record<string, string>; passes: PassView[]; onDisk: { key: string; root: string }[] }
+export type Judged = { bundles: string[][]; unread: number; closed: Record<string, string>; passes: PassView[]; onDisk: { key: string; root: string }[]; unbuiltPicksPastTheirKeep: string[] }
 
 /**
  * Which of `records` are settled at `at`. Pure. A record that does not read stays, and so does
@@ -236,7 +237,7 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
       const v = read(rule.kind)
       if (v === undefined) {
         g.unread = true
-        if (rule.kind === 'result') held.owed = true
+        if (rule.kind === 'result' || rule.kind === 'asked') held.owed = true
         if (rule.kind === 'claimed') held.passes = true
         if (rule.kind === 'replaced') held.groups = true
       } else if (rule.kind === 'offer') g.offer = v as OfferView
@@ -248,14 +249,27 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
     }
   }
 
-  // When each session a record names was first seen closed. A session open again is forgotten, and
-  // where the open sessions could not be read nothing new is taken for closed.
-  const closed: Record<string, string> = {}
   const sessionsOf = (g: Group): string[] => [...(g.offer?.sessions ?? []), ...(g.claimed?.jobs.map(j => j.session) ?? []), ...(g.replaced !== undefined ? [g.replaced.session] : []), ...(g.page !== undefined ? [g.page.session] : [])]
-  for (const s of [...passes.map(p => p.v.session), ...dispatches.map(d => d.v.session), ...[...groups.values()].flatMap(sessionsOf)]) {
+  const lastTouchBy = new Map<string, number>()
+  const touchedBy = (session: string, ms: number) => lastTouchBy.set(session, Math.max(lastTouchBy.get(session) ?? -Infinity, ms))
+  for (const p of passes) touchedBy(p.v.session, p.v.usedAt)
+  for (const d of dispatches) touchedBy(d.v.session, d.v.at)
+  for (const g of groups.values()) {
+    for (const s of g.offer?.sessions ?? []) touchedBy(s, g.offer?.touchedAt ?? -Infinity)
+    for (const j of g.claimed?.jobs ?? []) touchedBy(j.session, j.at)
+    if (g.replaced !== undefined) touchedBy(g.replaced.session, g.replaced.at)
+    if (g.page !== undefined) touchedBy(g.page.session, g.page.at)
+  }
+  const closed: Record<string, string> = {}
+  for (const [s, lastTouch] of lastTouchBy) {
     if (s === at.mine || at.open?.has(s) === true) continue
-    const since = at.closed[s] ?? (at.open === null ? undefined : new Date(at.now).toISOString())
-    if (since !== undefined) closed[s] = since
+    const firstSeenClosed = at.closed[s]
+    if (at.open === null) {
+      if (firstSeenClosed !== undefined) closed[s] = firstSeenClosed
+      continue
+    }
+    const wasOpenSince = firstSeenClosed !== undefined && lastTouch > Date.parse(firstSeenClosed)
+    closed[s] = firstSeenClosed === undefined || wasOpenSince ? new Date(at.now).toISOString() : firstSeenClosed
   }
   const shut = (sessions: readonly string[]): boolean =>
     at.open !== null &&
@@ -267,6 +281,7 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
 
   const nodes = new Map<string, Node>()
   const groupNode = (id: string) => `offer:${id}`
+  const unbuiltPicks: { node: string; key: string }[] = []
 
   // A subject an urgent patch still waits on: its own, and each branch an agent built it on.
   const urgent = new Set<string>()
@@ -316,7 +331,14 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
     if (g.offer === undefined) ok = timed && resultDone
     else if (g.offer.state === 'pending') ok = shut(sessions)
     else if (g.offer.state === 'declined') ok = timed
-    else if (g.offer.bigger) ok = timed && typedSeen && (g.result !== undefined ? g.result.settled : g.replaced !== undefined && answered(g.replaced.by))
+    else if (g.offer.bigger && g.result !== undefined) ok = timed && typedSeen && g.result.settled
+    else if (g.offer.bigger) {
+      const isOfferedAgainAndAnswered = g.replaced !== undefined && answered(g.replaced.by)
+      const isNeverBuilt = (g.claimed?.jobs.length ?? 0) === 0
+      const isPastItsKeep = g.offer.pickedAt !== undefined && at.now - g.offer.pickedAt > UNBUILT_BIGGER_PICK_KEEP_DAYS * DAY_MS
+      ok = typedSeen && ((timed && isOfferedAgainAndAnswered) || (isNeverBuilt && isPastItsKeep))
+      if (ok && !isOfferedAgainAndAnswered && g.offerKey !== undefined) unbuiltPicks.push({ node: groupNode(id), key: g.offerKey })
+    }
     else ok = timed && resultDone
     const subjects = new Set(g.claimed?.jobs.map(j => j.subject) ?? [])
     nodes.set(groupNode(id), {
@@ -396,7 +418,7 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
     sets.set(top, set)
   }
   const bundles = [...[...sets.values()].map(s => [...s.first, ...s.last]), ...retired.map(key => [key])].filter(b => b.length > 0)
-  return { bundles, unread, closed, passes: passes.map(p => p.v), onDisk }
+  return { bundles, unread, closed, passes: passes.map(p => p.v), onDisk, unbuiltPicksPastTheirKeep: unbuiltPicks.filter(p => nodes.get(p.node)?.ok === true).map(p => p.key) }
 }
 
 // ---- The clearing out ----
@@ -417,65 +439,69 @@ const forArchive = (key: string, value: unknown): unknown => {
   return value
 }
 
-type Stamp = { v: 1; began?: string; by?: string; chars?: number; unread?: number; closed: Record<string, string> }
+type Stamp = { v: 1; began?: string; by?: string; closed: Record<string, string>; gone: Record<string, string> }
+const datesIn = (kept: unknown): Record<string, string> => {
+  const dates: Record<string, string> = {}
+  if (isFields(kept)) for (const [name, at] of Object.entries(kept)) if (typeof at === 'string' && !Number.isNaN(Date.parse(at))) dates[name] = at
+  return dates
+}
 const stampIn = (kept: unknown): Stamp => {
-  const closed: Record<string, string> = {}
-  if (!isFields(kept) || kept.v !== 1) return { v: 1, closed }
-  if (isFields(kept.closed)) for (const [s, since] of Object.entries(kept.closed)) if (typeof since === 'string' && !Number.isNaN(Date.parse(since))) closed[s] = since
-  return {
-    v: 1,
-    closed,
-    ...(typeof kept.began === 'string' && !Number.isNaN(Date.parse(kept.began)) && typeof kept.by === 'string' ? { began: kept.began, by: kept.by } : {}),
-    ...(typeof kept.chars === 'number' ? { chars: kept.chars } : {}),
-    ...(typeof kept.unread === 'number' ? { unread: kept.unread } : {}),
-  }
+  if (!isFields(kept) || kept.v !== 1) return { v: 1, closed: {}, gone: {} }
+  const isLeased = typeof kept.began === 'string' && !Number.isNaN(Date.parse(kept.began)) && typeof kept.by === 'string'
+  return { v: 1, closed: datesIn(kept.closed), gone: datesIn(kept.gone), ...(isLeased ? { began: kept.began as string, by: kept.by as string } : {}) }
 }
 
-// What one record adds to the store's size: its key, the colon, its value and the comma after it.
-const charsOf = (key: string, value: unknown): number => JSON.stringify(key).length + 1 + (JSON.stringify(value) ?? 'null').length + 1
-// The store's size from the sum of its records: the two braces, less the comma the last record has none of.
-const wholeOf = (sum: number): number => Math.max(2, sum + 1)
+export const charsOf = (key: string, value: unknown): number => JSON.stringify(key).length + 1 + (JSON.stringify(value) ?? 'null').length + 1
+const wholeStoreChars = (sumOfRecords: number): number => Math.max(2, sumOfRecords + 1)
 
-/**
- * Why a clearing out is run: `start` and `write` are the daily one, at a session start or after a
- * write of a session that has been open past a day; `full` is for a write that found the store
- * full, inside the time a hook has; `late` carries a `full` one on, off the hook's path.
- */
 export type Mode = 'start' | 'write' | 'full' | 'late'
-/**
- * What a clearing out came to. `short` is set where it stopped before going through everything
- * settled (out of time, or an archive line could not be written), and it then runs again at the
- * next start. `chars` is the size of the store after it, counted as the store counts it.
- */
 export type Cleared =
-  | { ran: false; why: 'nothing-kept' | 'not-due' | 'busy' }
-  | { ran: true; short: boolean; archived: Record<string, number>; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; chars: number; keys: number; ms: number }
+  | { ran: false; why: 'nothing-kept' | 'not-due' }
+  | { ran: false; why: 'busy'; leaseBegan: number; isThisSessions: boolean }
+  | { ran: true; short: boolean; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
 
 const settledRef = { plugin: 'bigger-is-better', key: 'settled' } as const
 
-// The line a session is told once the store is past STORE_WARN_SHARE.
 export const fullLine = (chars: number, unread: number): string =>
   `${GUARD_SAID}'s store is filling: it holds about ${chars.toLocaleString('en-US')} of the ${STORE_LIMIT.toLocaleString('en-US')} characters it can (${Math.round((chars / STORE_LIMIT) * 100)}%), after everything finished was moved out to its archive file. Once it is full no new offer, pass or question can be kept. What is left still waits on something: a pick of a bigger version with no result recorded, a pass on a branch still open, a question not yet answered.${unread > 0 ? ` ${unread === 1 ? '1 record in it does not read, and holds' : `${unread} records in it do not read, and hold`} back the records beside ${unread === 1 ? 'it' : 'them'}.` : ''} Tell Dan.`
 
-// Says once to a session that the store is filling. Never throws.
 async function fullSaid($: EngineInterface, chars: number, unread: number): Promise<void> {
   if (chars < STORE_LIMIT * STORE_WARN_SHARE) return
-  try {
+  const isToldAlready = async (): Promise<boolean> => {
     const session = await $.session.id()
     const held = (await $.state.get(settledRef)).value
-    if (held?.session === session && held.fullTold) return
+    if (held?.session === session && held.fullTold) return true
     await $.state.set(settledRef, { session, looked: held?.session === session ? held.looked : await $.clock.now(), fullTold: true })
-  } catch {
-    // A session whose state cannot be kept is told again: a line said twice costs less than one never said.
+    return false
   }
+  if (await isToldAlready().catch(() => false)) return
   await $.ui.log(fullLine(chars, unread))
 }
 
-/**
- * Clears the store out: reads every record once, judges which are settled, writes each settled set
- * to the archive file and then removes it, at the version it was read at just before. One session
- * clears out at a time. Throws where the store fails; a record is never removed unarchived.
- */
+async function openSessionsIfTheListCanBeTrusted($: EngineInterface, mine: string): Promise<Set<string> | null> {
+  try {
+    const read = await openSessions($)
+    const isWhole = read.unread === 0 && read.sessions.some(s => s.id === mine)
+    return isWhole ? new Set(read.sessions.map(s => s.id)) : null
+  } catch {
+    return null
+  }
+}
+
+async function seenOpenAgain($: EngineInterface): Promise<void> {
+  const hasNoClearingOutEverRun = !(await $.store.keys()).includes(SETTLED_KEY)
+  if (hasNoClearingOutEverRun) return
+  const mine = await $.session.id()
+  for (let tries = 0; tries < TRIES; tries++) {
+    const kept = await readAt($, SETTLED_KEY)
+    const stamp = stampIn(kept.value)
+    if (stamp.closed[mine] === undefined) return
+    const { [mine]: _mine, ...closed } = stamp.closed
+    if (await wroteAt($, SETTLED_KEY, { ...stamp, closed }, kept.version)) return
+  }
+  throw new Error(`the record of sessions seen closed changed under ${TRIES} tries to take this session out of it`)
+}
+
 export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleared> {
   const began = await $.clock.now()
   const keys = await $.store.keys()
@@ -485,22 +511,31 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     if (typeof last === 'number' && began >= last && began - last < SWEEP_EVERY_MS) return { ran: false, why: 'not-due' }
   }
   const mine = await $.session.id()
-  // The lease is itself a write, and a store with no room left refuses it. The clearing out then
-  // starts without one and takes it once the first records have left: until then another session
-  // doing the same can write a second archive line for a record, and never remove one unarchived.
-  const leased = async (): Promise<{ stamp: Stamp; held: 'mine' | 'theirs' | 'no-room' }> => {
-    const lease = await readAt($, SETTLED_KEY)
-    const stamp = stampIn(lease.value)
-    if (stamp.began !== undefined && began - Date.parse(stamp.began) < LEASE_MS && began >= Date.parse(stamp.began)) return { stamp, held: 'theirs' }
+  let openList: Promise<Set<string> | null> | undefined
+  const openSessionsOrNull = () => (openList ??= openSessionsIfTheListCanBeTrusted($, mine))
+  const myLease = { began: new Date(began).toISOString(), by: mine }
+  const isHeldByALiveClearingOut = async (stamp: Stamp): Promise<boolean> => {
+    if (stamp.began === undefined || stamp.by === undefined) return false
+    const age = began - Date.parse(stamp.began)
+    if (age < 0 || age >= LEASE_MS) return false
+    const open = await openSessionsOrNull()
+    return open === null || open.has(stamp.by)
+  }
+  type Leased = { stamp: Stamp; held: 'mine' | 'no-room' } | { stamp: Stamp; held: 'theirs'; leaseBegan: number; isThisSessions: boolean }
+  const leased = async (): Promise<Leased> => {
+    const kept = await readAt($, SETTLED_KEY)
+    const stamp = stampIn(kept.value)
+    if (await isHeldByALiveClearingOut(stamp)) return { stamp, held: 'theirs', leaseBegan: Date.parse(stamp.began as string), isThisSessions: stamp.by === mine }
     try {
-      return { stamp, held: (await wroteAt($, SETTLED_KEY, { ...stamp, began: new Date(began).toISOString(), by: mine }, lease.version)) ? 'mine' : 'theirs' }
+      if (await wroteAt($, SETTLED_KEY, { ...stamp, ...myLease }, kept.version)) return { stamp, held: 'mine' }
+      return { stamp, held: 'theirs', leaseBegan: began, isThisSessions: false }
     } catch (err) {
       if (overLimit(err) === undefined) throw err
       return { stamp, held: 'no-room' }
     }
   }
   const first = await leased()
-  if (first.held === 'theirs') return { ran: false, why: 'busy' }
+  if (first.held === 'theirs') return { ran: false, why: 'busy', leaseBegan: first.leaseBegan, isThisSessions: first.isThisSessions }
   const stamp = first.stamp
   let hasLease = first.held === 'mine'
   let isTheirs = false
@@ -509,9 +544,12 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   const late = async () => deadline !== undefined && (await $.clock.now()) > deadline
   const archived: Record<string, number> = {}
   let raced = 0
+  let unbuiltPicks = 0
   let short = false
   let sum = 0
+  let charsBefore: number | null = null
   let judging: Judged | undefined
+  let gone = stamp.gone
   const values = new Map<string, unknown>()
   try {
     for (const [i, key] of keys.entries()) {
@@ -525,22 +563,16 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       sum += charsOf(key, value)
     }
     if (!short) {
-      // The sessions open now. Where they cannot be read no session is taken for closed, so every
-      // record waits out its days.
-      let open: Set<string> | null
-      try {
-        const read = await openSessions($)
-        // A record that does not read as a session may be the record of an open one.
-        open = read.unread > 0 ? null : new Set(read.sessions.map(s => s.id))
-      } catch {
-        open = null
-      }
-      const found = (judging = judged([...values].map(([key, value]) => ({ key, value })), { now: began, mine, open, closed: stamp.closed }))
+      charsBefore = wholeStoreChars(sum)
+      const found = (judging = judged([...values].map(([key, value]) => ({ key, value })), { now: began, mine, open: await openSessionsOrNull(), closed: stamp.closed }))
       const bundles = [...found.bundles]
+      gone = {}
       for (const w of found.onDisk) {
-        // A worktree whose folder cannot be looked for is taken to be there still.
-        const there = await $.fs.exists(w.root).catch(() => true)
-        if (!there) bundles.push([w.key])
+        const isThereOrCannotBeLookedFor = await $.fs.exists(w.root).catch(() => true)
+        if (isThereOrCannotBeLookedFor) continue
+        const firstSeenGone = stamp.gone[w.key] ?? new Date(began).toISOString()
+        gone[w.key] = firstSeenGone
+        if (began - Date.parse(firstSeenGone) > KEEP_DAYS * DAY_MS) bundles.push([w.key])
       }
       let chunk: { key: string; value: unknown; version: number; set: number }[] = []
       const flushed = async (): Promise<boolean> => {
@@ -551,20 +583,20 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
           archivedAway($, moving.map(m => ({ key: m.key, value: forArchive(m.key, m.value) }))),
         )
         if ('said' in kept) return false
-        // A set whose removal another write beat stops there: what was to leave after the record
-        // that stayed, its offer last of all, stays with it, so nothing left names a record gone.
-        const stopped = new Set<number>()
+        const setsCutShortByAnotherWrite = new Set<number>()
         for (const m of moving) {
-          if (stopped.has(m.set)) continue
+          if (setsCutShortByAnotherWrite.has(m.set)) continue
           if (!(await deleteAt($, m.key, m.version))) {
             raced += 1
-            stopped.add(m.set)
+            setsCutShortByAnotherWrite.add(m.set)
             continue
           }
           const prefix = ruleOf(m.key)?.key ?? m.key
           archived[prefix] = (archived[prefix] ?? 0) + 1
+          if (found.unbuiltPicksPastTheirKeep.includes(m.key)) unbuiltPicks += 1
           sum -= charsOf(m.key, m.value)
           values.delete(m.key)
+          delete gone[m.key]
         }
         if (!hasLease) {
           const next = await leased()
@@ -581,19 +613,17 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
           short = true
           break
         }
-        // Read again at its version just before its line is written: a record another write has
-        // changed since it was judged stays, with everything that was to leave with it.
-        const fresh: { key: string; value: unknown; version: number; set: number }[] = []
+        const unchangedSinceJudged: { key: string; value: unknown; version: number; set: number }[] = []
         for (const key of bundle) {
           const now = await readAt($, key)
           if (JSON.stringify(now.value) !== JSON.stringify(values.get(key))) break
-          fresh.push({ key, value: now.value, version: now.version, set })
+          unchangedSinceJudged.push({ key, value: now.value, version: now.version, set })
         }
-        if (fresh.length !== bundle.length) {
+        if (unchangedSinceJudged.length !== bundle.length) {
           raced += 1
           continue
         }
-        chunk.push(...fresh)
+        chunk.push(...unchangedSinceJudged)
         if (chunk.length >= (hasLease ? CHUNK : 1) && !(await flushed())) {
           short = true
           break
@@ -602,30 +632,47 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       if (!(await flushed())) short = true
     }
   } finally {
-    // The lease is given up however the clearing out ended, so a failed one runs again at once.
-    // One that never held it writes only over a record no session has taken since it was read.
-    const closed = judging?.closed ?? stamp.closed
-    const left = { v: 1, closed, ...(short ? {} : { chars: wholeOf(sum), unread: judging?.unread ?? 0 }) } satisfies Stamp
-    if (hasLease) await wrote($, SETTLED_KEY, left).catch(() => undefined)
-    else if (!isTheirs)
-      await readAt($, SETTLED_KEY)
-        .then(now => (stampIn(now.value).began === stamp.began ? wroteAt($, SETTLED_KEY, left, now.version) : false))
-        .catch(() => undefined)
+    await step($, 'give up its turn at clearing out the store', `no other session clears the store out until that turn is ${LEASE_MS / 60_000} minutes old`, async () => {
+      let readRefused: unknown
+      for (let tries = 0; tries < TRIES; tries++) {
+        let kept: Awaited<ReturnType<typeof readAt>>
+        try {
+          kept = await readAt($, SETTLED_KEY)
+        } catch (err) {
+          readRefused = err
+          continue
+        }
+        const current = stampIn(kept.value)
+        const isStillThisRunsToWrite = hasLease ? current.began === myLease.began && current.by === mine : !isTheirs && current.began === stamp.began && current.by === stamp.by
+        if (!isStillThisRunsToWrite) return
+        const tookItselfOutSince = (session: string) => stamp.closed[session] !== undefined && current.closed[session] === undefined
+        const closed = Object.fromEntries(Object.entries(judging?.closed ?? stamp.closed).filter(([session]) => !tookItselfOutSince(session)))
+        try {
+          if (await wroteAt($, SETTLED_KEY, { v: 1, closed, gone } satisfies Stamp, kept.version)) return
+        } catch (err) {
+          if (overLimit(err) === undefined) throw err
+          return
+        }
+      }
+      if (readRefused !== undefined) throw readRefused
+      throw new Error(`the record of whose turn it is changed under ${TRIES} tries to write it`)
+    })
   }
-  // Written once the store has been gone through, so one cut short runs again at the next start.
   if (!short) await wrote($, SWEPT_KEY, began)
   const passes = judging?.passes ?? []
   const count = (prefix: string) => [...values.keys()].filter(k => k.startsWith(prefix)).length
-  const chars = wholeOf(sum)
+  const chars = wholeStoreChars(sum)
   const done: Cleared = {
     ran: true,
     short,
     archived,
+    unbuiltPicks,
     raced,
     unread: judging?.unread ?? 0,
     idle: passes.filter(p => p.live && p.lasting),
     keptPasses: count('pass:'),
     keptOffers: count('offer:'),
+    charsBefore,
     chars,
     keys: values.size,
     ms: (await $.clock.now()) - began,
@@ -634,12 +681,15 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   return done
 }
 
-/** The line of the events file a clearing out writes: what it moved out by kind, what it left, and how full the store is after it. */
-export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & { ran: true }, idle: number): Promise<void> {
+export type RefusedForSize = { chars: number; limit: number; writeChars: number }
+
+export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & { ran: true }, idle: number, refused?: RefusedForSize): Promise<void> {
   const of = (prefix: string) => c.archived[prefix] ?? 0
+  const counted = ['offer:', 'pass:', 'claimed:', 'replaced:', 'result:', 'dispatch:', 'handed:', 'owed:']
   await event($, 'swept', {
     mode,
     offers: of('offer:'),
+    unbuiltPicks: c.unbuiltPicks,
     passes: of('pass:'),
     jobs: of('claimed:'),
     offeredAgain: of('replaced:'),
@@ -647,26 +697,24 @@ export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & {
     dispatches: of('dispatch:'),
     handed: of('handed:'),
     owed: of('owed:'),
-    other: Object.entries(c.archived).reduce((n, [prefix, moved]) => (['offer:', 'pass:', 'claimed:', 'replaced:', 'result:', 'dispatch:', 'handed:', 'owed:'].includes(prefix) ? n : n + moved), 0),
+    other: Object.entries(c.archived).reduce((n, [prefix, moved]) => (counted.includes(prefix) ? n : n + moved), 0),
     unread: c.unread,
     idle,
     kept: c.keptPasses + c.keptOffers,
     raced: c.raced,
     short: c.short,
+    charsBefore: c.charsBefore,
     chars: c.chars,
     limit: STORE_LIMIT,
+    ...(refused !== undefined ? { platformWould: refused.chars, platformLimit: refused.limit, writeChars: refused.writeChars } : {}),
     keys: c.keys,
     ms: c.ms,
     keepDays: KEEP_DAYS,
   })
 }
 
-/**
- * The daily clearing out, at a session start or after a write of a session open past a day, and
- * what goes with it once a day: the count of lasting passes gone idle, and the pruning of the
- * archive file. Never throws.
- */
 export async function clearedDaily($: EngineInterface, mode: 'start' | 'write'): Promise<void> {
+  if (mode === 'start') await step($, 'take this session out of the sessions it has seen closed', 'its offers still waiting can be moved out a day after it was first seen closed', () => seenOpenAgain($))
   await step($, 'clear out its store', 'nothing more was moved out, and the store grows until a later clearing out', async () => {
     const cleared = await clearedOut($, mode)
     if (!cleared.ran) return
@@ -679,43 +727,55 @@ export async function clearedDaily($: EngineInterface, mode: 'start' | 'write'):
   })
 }
 
-// The rest of a clearing out a full store began, off any hook's path. Never throws.
-async function clearedLater($: EngineInterface): Promise<void> {
+async function clearedLater($: EngineInterface, refused: RefusedForSize): Promise<void> {
   const s = await step($, 'clear out its store', 'nothing more was moved out, and the store grows until a later clearing out', () => clearedOut($, 'late'))
-  if ('value' in s && s.value.ran) await clearedSaid($, 'late', s.value, 0)
+  if ('value' in s && s.value.ran) await clearedSaid($, 'late', s.value, 0, refused)
 }
 
-/** What the store said of a write it refused for size: how many characters the store would hold, and how many it can. */
 export const overLimit = (err: unknown): { chars: number; limit: number } | undefined => {
   const m = /\$\.store\.set: the store would be (\d+) characters, over the (\d+) limit/.exec(err instanceof Error ? err.message : typeof err === 'string' ? err : '')
   return m === null ? undefined : { chars: Number(m[1]), limit: Number(m[2]) }
 }
 
-/** A write the store refused for size twice: once as it stood, and once more after what was settled had been moved out. */
+export type Relief =
+  | { state: 'still-moving-records-out' }
+  | { state: 'another-clearing-out-holds-the-turn'; minutesAgo: number; isThisSessions: boolean }
+  | { state: 'moved-out-and-still-full' }
+  | { state: 'nothing-finished' }
+  | { state: 'failed' }
+
+const reliefSaid = (relief: Relief): string => {
+  if (relief.state === 'still-moving-records-out') return 'It is moving finished records out to its archive file now, which can take a few minutes: send this again then'
+  if (relief.state === 'another-clearing-out-holds-the-turn')
+    return `${relief.isThisSessions ? 'It' : 'Another session'} began moving finished records out to its archive file ${relief.minutesAgo < 1 ? 'just now' : `${relief.minutesAgo} ${relief.minutesAgo === 1 ? 'minute' : 'minutes'} ago`}: send this again in a few minutes`
+  if (relief.state === 'moved-out-and-still-full') return 'What was finished has been moved out to its archive file and it is still full, so tell Dan'
+  if (relief.state === 'failed') return 'It could not move finished records out to make room, so tell Dan'
+  return 'Nothing in it is finished and could be moved out to make room, so tell Dan'
+}
+
 export class StoreFull extends Error {
-  constructor(over: { chars: number; limit: number }, clearing: boolean) {
-    super(
-      `its store is full: this write would bring it to ${over.chars.toLocaleString('en-US')} characters, and it can hold ${over.limit.toLocaleString('en-US')}. ` +
-        (clearing ? 'It is moving finished records out to its archive file now, which can take a few minutes: send this again then' : 'Nothing in it is finished and could be moved out to make room, so tell Dan'),
-    )
+  constructor(over: { chars: number; limit: number }, relief: Relief) {
+    super(`its store is full: this write would bring it to ${over.chars.toLocaleString('en-US')} characters, and it can hold ${over.limit.toLocaleString('en-US')}. ${reliefSaid(relief)}`)
   }
 }
 
-/**
- * Makes room for a write the store refused for size: clears the store out inside the time a hook
- * has, and where that is not enough carries on off the hook's path. Answers whether a clearing out
- * is still under way, here or in another session. Never throws.
- */
-export async function relieved($: EngineInterface): Promise<boolean> {
+export async function relieved($: EngineInterface, refused: RefusedForSize): Promise<Relief> {
   const s = await step($, 'move finished records out of its full store', 'the write that found it full is tried once more with the store as it stands', () => clearedOut($, 'full'))
-  if ('said' in s) return false
-  if (!s.value.ran) return s.value.why === 'busy'
-  await clearedSaid($, 'full', s.value, 0)
-  if (!s.value.short) return false
-  $.clock.after(0, () => {
-    void clearedLater($)
-  })
-  return true
+  if ('said' in s) return { state: 'failed' }
+  const cleared = s.value
+  if (!cleared.ran) {
+    if (cleared.why !== 'busy') return { state: 'nothing-finished' }
+    return { state: 'another-clearing-out-holds-the-turn', minutesAgo: Math.floor(((await $.clock.now()) - cleared.leaseBegan) / 60_000), isThisSessions: cleared.isThisSessions }
+  }
+  await clearedSaid($, 'full', cleared, 0, refused)
+  if (cleared.short) {
+    $.clock.after(0, () => {
+      void clearedLater($, refused)
+    })
+    return { state: 'still-moving-records-out' }
+  }
+  const moved = Object.values(cleared.archived).reduce((n, count) => n + count, 0)
+  return { state: moved > 0 ? 'moved-out-and-still-full' : 'nothing-finished' }
 }
 
 /**

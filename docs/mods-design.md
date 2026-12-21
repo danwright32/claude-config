@@ -13855,18 +13855,31 @@ bigger version of the fix, and that archived records stay readable for one year.
   removals each feature had of its own (`sweptDispatches`, the results' and the questions' own)
   are deleted, so there is one place a record can leave from.
 - **What is never settled.** A question Dan has not answered; a pass that still passes and
-  lasts; an offer waiting on him whose session is open; a pick of the bigger version with no
-  settled result, and the pass claimed under it, ended or not; a result waiting on him; a
+  lasts; an offer waiting on him whose session is open; a pick of the bigger version a job was
+  claimed under whose result is not settled, and the pass claimed under it, ended or not; a
+  result waiting on him; a
   dispatch of an open session under `KEEP_DAYS` days; and whatever a record that stays names
   (an offer a pass, a dispatch, a question or a later offer names leaves after them, its own
   key last). The old sweep could remove an offer whose result was unsettled or that a dispatch
-  named, and an ended pass an urgent patch still waited on; each now has a test.
+  named, and an ended pass an urgent patch still waited on; each now has a test. A record
+  beside a result (`resultAsked:`) that does not read holds every answered question, as an
+  unread result does, since it may name one whose answer it was not yet given.
+- **A bigger pick never built.** A pick of the bigger version that nothing was ever claimed
+  under and that has no result is moved to the archive `UNBUILT_BIGGER_PICK_KEEP_DAYS` (90)
+  after Dan picked it, keyed on the pick's own time (Dan, 2026-12-21: "Expire after 90 days").
+  It is archived, never deleted, and the `swept` line counts these as `unbuiltPicks`. One a job
+  was claimed under still waits for its result.
 - **A closed session.** An offer with what is kept beside it, a claim and a dispatch count as
   settled once every session that touched them has closed. The open sessions are Claude Code's
   own records under `~/.claude/sessions`, through the one reader in `hooks/sessions.ts`. A
   session is taken for closed a day after a clearing out first finds it gone (`CLOSED_KEEP_MS`),
   so one that restarts or resumes within the day finds its records. Where the records cannot be
-  read, or one of them does not read as a session, no session is taken for closed. A session
+  read, one of them does not read as a session, or the list does not name the session doing the
+  clearing out (an empty or short list), no session is taken for closed. A session that starts
+  takes its own id out of the sessions seen closed, whether or not a clearing out is due, and a
+  session that touched a record after it was first seen closed has that time set again at the
+  clearing out that next finds it closed: without both, a session seen closed, resumed and quit
+  again lost its records at the next daily clearing out. A session
   resumed after its offer was archived is told "No offer is stored" and asks Dan again: a
   record leaving costs a question and releases no hold.
 - **The archive line first.** A settled set is read again at its version just before its lines
@@ -13874,9 +13887,16 @@ bigger version of the fix, and that archived records stay readable for one year.
   was to leave with it. The lines are written by one call, and each record is then removed at
   the version read. A removal another write beat leaves the record in the store, and the line
   already written is superseded by whatever line that record gets later. One session clears
-  out at a time, by a lease on `sweep:settled` that lapses after 30 minutes. The words Dan typed
+  out at a time, by a lease on `sweep:settled` that lapses after 30 minutes, or at once where
+  the session holding it is not in a list of open sessions that can be believed. The lease is
+  given up by a versioned write, only where the record is still that run's to write, so a lease
+  another session took after a run overran is left as that session wrote it. The words Dan typed
   at a question are left out of its archive line, and `archive.jsonl` is pruned once a day of
-  lines over `ARCHIVE_KEEP_DAYS` (365) old and of any typed words an older line holds.
+  lines over `ARCHIVE_KEEP_DAYS` (365) old and of any typed words an older line holds. The line
+  of a pass that ended is never pruned (Dan, 2026-12-21: "Keep them for good").
+- **A worktree built on no branch.** Its record leaves `KEEP_DAYS` after a clearing out first
+  finds its folder gone (kept as `gone` on `sweep:settled`), and a folder found again clears
+  that time, so a volume out of sight for a while does not cost the record that refuses a push.
 - **When it runs.** The brief was to archive on every write. What it costs decided otherwise:
   on the live store a versioned read took 25 to 308 ms on 2026-12-21 (the middle one 46 ms), the
   old daily sweep's roughly 1,900 reads took 2 to 10 minutes on 2026-12-18 to 20, and Claude
@@ -13888,7 +13908,13 @@ bigger version of the fix, and that archived records stay readable for one year.
   finish (`RELIEF_MS`), and is then sent once more. Where the clearing out needs longer it
   carries on after the call, and the session is told to send the call again in a few minutes.
   Only where nothing settled could be moved does the session read that the store is full, with
-  the characters the write needed and the limit. A store with no room for the clearing out's
+  the characters the write needed and the limit. The refusal names which of five things
+  happened: records are still moving out; another clearing out holds the turn, with whose it is
+  and since when; records moved out and the store is still full; nothing in it is finished; or
+  the clearing out failed. It never says records are moving when none are. The `swept` line of
+  such a clearing out records the platform's own figures from the refusal (`platformWould`,
+  `platformLimit`) and the size of the write (`writeChars`) beside the guard's count before it
+  moved anything (`charsBefore`). A store with no room for the clearing out's
   own lease is cleared without one until the first records have left. No refusal is weakened:
   a write that cannot be kept is refused as before.
 - **Said to Dan.** A session is told once when the store is past 80% of its limit after a
@@ -13899,10 +13925,20 @@ bigger version of the fix, and that archived records stay readable for one year.
 - **The baseline.** A branch whose pass ended and was archived must get no fresh pass when a Mac
   is seeded again, so the seeder searches `archive.jsonl` for ended passes where a branch holds
   none in the store. Where the file cannot be searched the branch gets no pass and it is said.
-- **Known limits.** A pick of the bigger version that is never built and never given a result
-  stays in the store for good; 27 were in the live store when this was built. The warning at
-  80% is what says so. An ended pass's archive line is dropped after a year, and a seeding again
-  after that could give its branch a pass. How long an unversioned read takes on the live store
+  The daily pruning moves `archive.jsonl` aside to `archive.jsonl.pruning` while it writes the
+  kept lines to a new file, so the search reads both files and fails, giving no pass, where
+  either was moved while it read. Refusing whenever the aside file exists was not chosen: a
+  pruning stopped partway leaves that file until the next one, and every seeding in between
+  would give no pass.
+- **Known limits.** A pick of the bigger version a job was claimed under and that is never given
+  a result stays in the store for good. The warning at 80% is what says so. Two things
+  the review of this change found are left as they are. Where the store is full and nothing in
+  it is finished, every refused write reads the whole store again, for up to `RELIEF_MS`, inside
+  the 10 seconds Claude Code gives the hook; the write is refused either way. And a line
+  appended to the archive file a pruning moved aside, between the pruning's last check of that
+  file's size and its removal, is lost; only a clearing out running without the lease, on a
+  store too full to hold one, can append then. How long an
+  unversioned read takes on the live store
   is not measured; the clearing out makes one for each key, then versioned reads only of what
   it moves. The first clearing out of the live store was estimated, from a copy read on
   2026-12-21, to free about 1.6 million characters and leave the store near half full; that is

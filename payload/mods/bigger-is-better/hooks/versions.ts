@@ -14,39 +14,36 @@
 // throwing StoreFull, which says how full the store is.
 
 import type { EngineInterface } from 'claude-code'
-import { StoreFull, declared, looked, overLimit, relieved } from './settled.ts'
+import { StoreFull, charsOf, declared, looked, overLimit, relieved } from './settled.ts'
 import { wrote, wroteAt } from './store-calls.ts'
 
 export { STORE_VERSIONS_SINCE, TRIES, deleteAt, readAt, versioned } from './store-calls.ts'
 
-// One write, tried once more where the store refused it for size and a clearing out could make
-// room. The refusal the caller's hook then makes is the one it makes for any write that failed.
-async function written<T>($: EngineInterface, key: string, write: () => Promise<T>): Promise<T> {
+async function written<T>($: EngineInterface, key: string, value: unknown, write: () => Promise<T>): Promise<T> {
   declared(key)
   let kept: T
   try {
     kept = await write()
   } catch (err) {
-    if (overLimit(err) === undefined) throw err
-    const clearing = await relieved($)
+    const over = overLimit(err)
+    if (over === undefined) throw err
+    const relief = await relieved($, { ...over, writeChars: charsOf(key, value) })
     try {
       kept = await write()
     } catch (again) {
-      const over = overLimit(again)
-      if (over === undefined) throw again
-      throw new StoreFull(over, clearing)
+      const stillOver = overLimit(again)
+      if (stillOver === undefined) throw again
+      throw new StoreFull(stillOver, relief)
     }
   }
   await looked($)
   return kept
 }
 
-/** A write that lands only over the version it names, and whether it landed. */
 export async function setAt($: EngineInterface, key: string, value: unknown, version: number): Promise<boolean> {
-  return written($, key, () => wroteAt($, key, value, version))
+  return written($, key, value, () => wroteAt($, key, value, version))
 }
 
-/** A write over whatever the key holds, for a record no two sessions can lose a change of. */
 export async function put($: EngineInterface, key: string, value: unknown): Promise<void> {
-  return written($, key, () => wrote($, key, value))
+  return written($, key, value, () => wrote($, key, value))
 }
