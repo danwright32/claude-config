@@ -129,7 +129,7 @@
 # through it with a stand-in reviewer: 3.7 s to plan, two groups of 30 and 21 files, inputs of 306
 # and 304 KB.
 # EMBEDDED BASE64 is left out of everything a review reads, its size included (claude-config#2307,
-# ar_elide_embedded in lib/ai-review-common.sh): a data URI's payload of 100 or more characters and
+# ar_elide_embedded in lib/ar-review-diff.sh): a data URI's payload of 100 or more characters and
 # any unbroken run of 1,000 or more is replaced by a note naming its file, line and size, and every
 # replacement is named in the start line, the reviewer's input and every verdict. A file whose own
 # diff is still over what a group holds is cut into consecutive parts, each a group of its own, so
