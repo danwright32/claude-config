@@ -133,7 +133,15 @@ says the run was cut off and why, and `egress` reads `unmeasured`, never a verdi
 means `stop` found the supervisor gone with no ending recorded. `stop` then ends the run's process
 groups by the numbers in the run's own record only if the supervisor was killed outright before it began to
 end them itself, which the file `recover-by-receipt` in the run's own folder says for as long as it is
-there. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
+there. Even then each group is signaled only while its leader is the process that started when the
+record says (`setup_started`, `serve_started`, `egress_monitor_started`), and a running supervisor is
+asked to stop only while its number is the one `supervisor_started` names. A number another program
+has now, or one the record holds no start time for (a run started by an older harness), is signaled
+by nothing and named in `stop_detail`. Where serve's group is one of them `stop` exits 8 with
+`serve-unconfirmed`; where setup's group or the report stream's is one, and `ps` still lists a
+member under that number or cannot list the group, the receipt names it in `groups_unconfirmed` and
+`stop` exits 8 with `group-unconfirmed`; a supervisor with no start time recorded makes `stop` exit
+8 with `supervisor-unconfirmed`. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
 by then be another program's: `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
 with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
