@@ -106,7 +106,8 @@ def shot_command(rdir):
     except (OSError, UnicodeDecodeError) as e:
         raise Usage("the run's areas.json in %s could not be read: %s" % (rdir, e))
     except v.VerificationError as e:
-        raise Usage("the run's areas.json is not valid: %s" % "; ".join(m for _, m in e.problems))
+        raise Usage("the run's areas.json is not valid: %s"
+                    % v.quoted("; ".join(m for _, m in e.problems), v.QUOTED_LOG_MOST))
     cmd = doc["commands"].get("native_shot")
     if not cmd:
         raise Usage("the run's areas.json has no commands.native_shot, the command that runs the offscreen test")
@@ -147,11 +148,12 @@ def _remove(path):
 
 def _tail(path):
     try:
-        with open(path, errors="replace") as f:
-            lines = f.read().splitlines()
+        with open(path, "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - v.QUOTED_LOG_MOST))
+            lines = f.read(v.QUOTED_LOG_MOST).decode("utf-8", "replace").splitlines()
     except OSError:
         return "(no output was kept)"
-    return "\n".join(lines[-LOG_TAIL:]) or "(it printed nothing)"
+    return v.quoted("\n".join(lines[-LOG_TAIL:]), v.QUOTED_LOG_MOST, end=True) or "(it printed nothing)"
 
 
 def _group_alive(pgid):

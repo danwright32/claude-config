@@ -463,6 +463,17 @@ a file and as nothing else: a symlink or a pipe the served app left under one of
 refused as any failed write is, and never waited on. The same holds for what is quoted from
 there, which is the last few kilobytes of a log and nothing more.
 
+What a refusal quotes of a file the served app can write is held to a size (#5383), so no such
+file fills the refusal or the record that keeps it. A value of the receipt beside a run is quoted
+at no more than 256 characters, about twice the longest path a runner writes, and says how many
+characters it left out. The end of a log is read and quoted at no more than its last 4096
+characters, cut to its last lines, with no count of what came before. Each writes a character a
+terminal would act on as its escape, and a file nested deeper than JSON can be read is refused
+as not JSON, never a crash. `receipt-disagrees` names only the record's own keys, as
+many as fit in 256 characters, and counts the rest along with every key the record does not have,
+which the served app chooses. A `start` that cannot make the run's folder under `kept` exits 8
+with `start-error` and names that folder; it is never reported as `run-not-kept`.
+
 The receipt folder itself cannot be swapped for another (#5352). Every profile refuses the
 renaming, removing, replacing and making of each receipt folder's name, of the folder they are
 all in, and of each run's `worktree`, so no app can leave a symlink where the harness then writes
