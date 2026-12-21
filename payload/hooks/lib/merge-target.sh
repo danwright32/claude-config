@@ -1710,53 +1710,11 @@ mt__handed_reads() {  # $1 = a text, $2.. = gh | git
 # function whose body is a subshell is named on the reading's first command, so every command
 # counts for it, which refuses more, and a header that opens no brace is given the commands up
 # to the next header.
-#
-# MT__FN_BODIES places each command that stands inside the braces of a function's body, as
-# `<its place in the reading, counted from 0>:<the function>` with a blank either side. Only
-# braces bound a body there: a body that is a subshell or opens no brace is placed nowhere, so
-# a caller that leaves a body's commands to the reading of its calls leaves fewer. MT__FN_SETS
-# names the functions whose body gives itself other arguments than its call's (a set that
-# names any, or an eval, which may run one), so "$@" there is not the words of the call.
-MT__FN_DEFS=" "; MT__FN_HANDS=" "; MT__FN_READ=0; MT__FN_BODIES=" "; MT__FN_SETS=" "
-mt__sets_arguments() {  # $1 = a record of the reading held
-  local k n
-  case "${PS__R_CMD[$1]}" in *set*|*eval*) ;; *) return 1 ;; esac
-  ps__words_at "$1"
-  n="${#PS__W[@]}"; k="${PS__R_AT[$1]-}"
-  if [ -z "$k" ]; then
-    # No reading of where the command's own name stands: either word anywhere counts.
-    k=0
-    while [ "$k" -lt "$n" ]; do
-      case "${PS__W[$k]}" in set|eval) return 0 ;; esac
-      k=$((k + 1))
-    done
-    return 1
-  fi
-  while [ "$k" -lt "$n" ]; do
-    case "${PS__W[$k]}" in builtin|command) k=$((k + 1)) ;; *) break ;; esac
-  done
-  case "${PS__W[$k]-}" in
-    eval) return 0 ;;
-    set) ;;
-    *) return 1 ;;
-  esac
-  k=$((k + 1))
-  while [ "$k" -lt "$n" ]; do
-    case "${PS__W[$k]}" in
-      --) return 0 ;;
-      # An option that takes a name (`-o pipefail`, `-euo pipefail`): the next word is its value.
-      [-+]*o) k=$((k + 1)) ;;
-      [-+]*) ;;
-      *) return 0 ;;
-    esac
-    k=$((k + 1))
-  done
-  return 1
-}
+MT__FN_DEFS=" "; MT__FN_HANDS=" "; MT__FN_READ=0
 mt__fn_scan() {
   local i first end mv mark near firsts="" hand sub e k n w depth=0 opens edges="" fname text loose=""
   local -a own=() from=() fm=() asks=() askers=()
-  MT__FN_DEFS=" "; MT__FN_HANDS=" "; MT__FN_READ=0; MT__FN_BODIES=" "; MT__FN_SETS=" "
+  MT__FN_DEFS=" "; MT__FN_HANDS=" "; MT__FN_READ=0
   first="${PS__M_FIRST[$PS__HIT]}"; end=$((first + PS__M_COUNT[PS__HIT])); i="$first"
   while [ "$i" -lt "$end" ]; do
     mv="${PS__R_MOVE[$i]-}"; hand=0; fname=""; opens=0; fm=()
@@ -1810,12 +1768,6 @@ mt__fn_scan() {
     near="$fname"
     [ -n "$near" ] || { [ "$depth" -eq 0 ] || near="${own[$depth]-}"; }
     [ -n "$near" ] || near="$loose"
-    if [ "$depth" -gt 0 ] && [ -n "${own[$depth]-}" ]; then
-      MT__FN_BODIES+="$((i - first)):${own[$depth]} "
-      if mt__sets_arguments "$i"; then
-        case "$MT__FN_SETS" in *" ${own[$depth]} "*) ;; *) MT__FN_SETS+="${own[$depth]} " ;; esac
-      fi
-    fi
     case "${PS__R_TOOL[$i]}" in
       git$'\x1d'*)
         sub="${PS__R_TOOL[$i]#git$'\x1d'}"
@@ -5227,14 +5179,11 @@ MTEOF
 #   alias   it is a plain word that is no command of git's own, which a setting of git's can
 #           make another name for push (`git -c alias.p=push p`)
 #   xargs   xargs hands git words nothing reads, with no subcommand written or with a push
-#   own     it is the arguments of the function or script it stands in ("$@"). A function a
-#           typed command defines is read where it is called (mt__push_handed), and in a script
-#           file the words handed to a function of the script's own are left unread (#4563).
-#           So in a typed command this is left alone only where the git command stands inside
-#           the braces of a function the command defines (MT__FN_BODIES) whose body gives
-#           itself no other arguments (MT__FN_SETS), and refused anywhere else: at the top
-#           level, where the words are the shell's own, in a body that is a subshell or opens
-#           no brace, which the function scan does not bound, and after a set or an eval
+#   own     it is the arguments of the function or script it stands in ("$@"). In a typed
+#           command this is refused wherever the git command stands, in a function's body as
+#           at the top level: no reading tells where a body starts and ends well enough to
+#           say whose arguments they are. In a script file it is left alone, with the words
+#           handed to a function of the script's own (#4563)
 #
 # Two more are refused, from a record that runs no git by the reader's reading: git's name in
 # capitals, which a file system that ignores capitals runs as git and the reader marks in a
@@ -5253,7 +5202,7 @@ mt__route_git_unplaced() {  # $1 = what the command runs, and why it cannot be p
 }
 
 mt__git_unplaced() {  # $1 = command
-  local rc i end tool sub code name what="" how="" at scanned=0
+  local rc i end tool sub code name what="" how=""
   case "$1" in *[Gg][Ii][Tt]*) ;; *) ps__may_build "$1" || return 1 ;; esac
   ps__read "$1"; rc=$?
   [ "$rc" -ne 1 ] || return 1
@@ -5264,34 +5213,15 @@ mt__git_unplaced() {  # $1 = command
       git$'\x1d'*)
         tool="${tool#git$'\x1d'}"; sub="${tool%%$'\x1d'*}"; tool="${tool#*$'\x1d'}"; code="${tool%%$'\x1d'*}"
         case "$code" in
-          own)
-            # The shell's own arguments are the words of a call only inside the braces of a
-            # function this command defines, whose calls are read (mt__push_handed), and only
-            # where that body gives itself no others. Anywhere else nothing reads them. The
-            # function scan can ask the reader about other texts and drop this reading, which
-            # is then read again and this command found at the same place in it.
-            if [ "$MT__PUSH_SCRIPT" = 0 ]; then
-              at=$((i - PS__M_FIRST[PS__HIT]))
-              if [ "$scanned" = 0 ]; then
-                scanned=1
-                mt__fn_scan
-                if [ "$MT__FN_READ" = 1 ]; then
-                  ps__read "$1"
-                  i=$((PS__M_FIRST[PS__HIT] + at)); end=$((PS__M_FIRST[PS__HIT] + PS__M_COUNT[PS__HIT]))
-                fi
-              fi
-              case "$MT__FN_BODIES" in
-                *" $at:"*)
-                  name="${MT__FN_BODIES#*" $at:"}"; name="${name%% *}"
-                  case "$MT__FN_SETS" in *" $name "*) code=word ;; esac ;;
-                *) code=word ;;
-              esac
-            fi ;;
+          # In a typed command nothing reads the shell's own arguments, in a function's body
+          # as at the top level. A script file's are left as they were.
+          own) [ "$MT__PUSH_SCRIPT" = 1 ] || code=arguments ;;
         esac
         case "$code" in
-          word)
+          word|arguments)
             what="git with a subcommand that is not written as a plain word ($sub), which the shell makes as it runs"
-            how="Write the subcommand as the plain word it is, as git status or git push origin <branch>." ;;
+            how="Write the subcommand as the plain word it is, as git status or git push origin <branch>."
+            [ "$code" = word ] || how+=" A function that runs git with the words it is called with is refused the same way: write the git command out where the function is called." ;;
           front)
             what="git with a word in front of its subcommand that the shell fills in as it runs (a substitution written bare, whose output is cut into words), which leaves the subcommand unknown"
             how="Put the substitution in double quotes, which keeps what it prints one word, as git -C \"\$(pwd)\" status, or write its value out." ;;

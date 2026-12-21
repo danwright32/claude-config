@@ -5145,20 +5145,23 @@ the command's field, where a gh command's action stands (`git_unplaced`), and gi
 capitals in a field of its own (`capitals_field`), so no gate compares a word with git's name by
 hand. `mt__git_unplaced` in `lib/merge-target.sh` refuses, as the last route asked of a typed
 command and after the push reading of a script file, so a command another reading
-refuses keeps that reading's sentence. Each sentence says how to write the command. Left as they
-were: a suite with its pass, and in a script file a subcommand that is the script's or a
-function's own arguments (`git "$@"`), with the words handed to a function of the script's own.
-In a typed command `git "$@"` is left to the reading of its calls only inside the braces of a
-function the command defines, and only where that body gives itself no other arguments (a `set`
-that names any, an `eval`). Anywhere else it is refused: at the top level, whatever else the text
-holds (`set -- push; git "$@" origin HEAD:main; echo "()"`), and in a body that is a subshell or
-opens no brace, which the function scan does not bound (`f() ( git "$@" ); f status`).
+refuses keeps that reading's sentence. Each sentence says how to write the command.
+In a typed command a subcommand that is the shell's own arguments (`git "$@"`, `git $*`,
+`git "$1"`, `git -C "$1" "${@:2}"`) is refused wherever the git command stands: at the top level
+(`set -- push; git "$@" origin HEAD:main`) and inside a function's body, whatever the call hands
+the function (`f() { git "$@"; }; f status`, `f() ( git "$@" ); f status`, `bash -c 'git "$@"' _
+status`). No reading tells where a body starts and ends well enough to say whose arguments they
+are (a count of braces is wrong after `f() { echo {a,b}; }` or `f() { X={ true; }`), so none is
+tried, and the sentence says to write the git command out where the function is called.
+Left as they were: a suite with its pass, and in a script file a subcommand that is the script's
+or a function's own arguments, with the words handed to a function of the script's own.
 Not read, and passing as before: an unplaced subcommand among the words handed to a function
-(`g() { git "$@"; }; g p origin HEAD:main`, and the shell's own arguments handed to one, `g "$@"`)
-or to a program no gate reads (`op run -- git p
-origin HEAD:main`), where only the word push is looked for, a program named by a variable in
-front of one (`G=git; $G p origin HEAD:main`), zsh's `=git`, and, with no python3, an alias,
-git's name in capitals and the words xargs hands in. Measured on 2026-12-21 over the 746 shell scripts under `payload/`, asked as a
+that runs its words as a command (`run() { "$@"; }; run git p origin HEAD:main`) or to a program
+no gate reads (`op run -- git p origin HEAD:main`), where only the word push is looked for, the
+arguments a script file is run with where the file holds `git "$@"` (`bash own.sh push origin
+HEAD:main`), a program named by a variable in front of one (`G=git; $G p origin HEAD:main`),
+zsh's `=git`, and, with no python3, an alias, git's name in capitals and the words xargs hands
+in. Measured on 2026-12-21 over the 746 shell scripts under `payload/`, asked as a
 plain run by path: 7 are refused before this change and 8 after, none that was refused passes,
 and the one more is `hooks/lib/disk-clean-predicates.sh` (`git -C "$dir" "${DC_GIT_FIXED[@]}"
 config ...`), a library that is sourced and that nothing runs by its path. A suite a session
