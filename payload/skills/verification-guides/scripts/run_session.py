@@ -7,6 +7,8 @@
     run_session.py status <receipt id>
     run_session.py screenshots <head receipt id> --areas-file <base areas.json> --repo <owner/name>
                                --pr <n> --base-receipt <id> [--link <private Artifact URL>]
+    run_session.py compare <head receipt id> --areas-file <base areas.json> --repo <owner/name> --pr <n>
+                           (--base <40 hex base> | --base-receipt <id>) [--link <private Artifact URL>]
 
 `start` checks out the PR head in a DETACHED worktree under the run's receipt folder, starts the
 project's serve command under a supervisor, waits for the project's ready command, and prints the
@@ -235,8 +237,9 @@ import pinned  # noqa: E402
 # Before anything else beside this file is imported: a command naming a run is run by the copy of
 # this file that run keeps, so a later install does not reach a run already going (pinned.py).
 SHARED = {"start": "--scripts-of"}  # the option naming the run whose copy a base run's start is run by
+NAMING_A_RUN = (("drive",), ("stop",), ("status",), ("screenshots",), ("compare",))
 if __name__ == "__main__":
-    pinned.hand_off(__file__, sys.argv[1:], (("drive",), ("stop",), ("status",), ("screenshots",)), options=SHARED)
+    pinned.hand_off(__file__, sys.argv[1:], NAMING_A_RUN, options=SHARED)
 import egress  # noqa: E402
 import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
@@ -2453,7 +2456,7 @@ def start(repo, sha, areas_csv, scripts_of=None):
         v.fail("serve-stopped", "serve stopped as it became ready (%s)" % rec.get("stopped_by"))
     print(json.dumps({"receipt_id": rid, "receipt_dir": rdir, "url": doc.get("url"), "worktree": wt,
                       "build_stamp": stamp, "build_stamp_source": source}))
-    return 0
+    return rid
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2732,6 +2735,70 @@ def write_screenshots(rid, areas_file, slug, pr, base_rid, link=None):
     return 0
 
 
+def stopped_record(rid, which):
+    rec = update_receipt(v.receipt_dir(rid))
+    if refused(rec):
+        v.fail(*refused(rec))
+    if not rec.get("stopped_at"):
+        v.fail("%s-running" % which, "the %s run %s has not stopped, so nothing was run or written: stop it first"
+               " with run_session.py stop %s" % (which, rid, rid))
+    return rec
+
+
+def not_the_head(head, sha, what):
+    if sha == head.get("head_sha"):
+        v.fail("base-is-head", "%s is at %s, the commit the head run %s was taken at. A base run is taken at the pull"
+               " request's base commit (its baseRefOid), never at its head, so nothing was run or written"
+               % (what, sha, head.get("receipt_id")))
+
+
+def shoot_and_stop(base_rid, areas):
+    try:
+        failed = shots.shoot(base_rid, "base", areas)
+    except BaseException as e:
+        try:
+            stop(base_rid)
+        except v.VerificationError as s:
+            if isinstance(e, v.VerificationError):
+                raise v.VerificationError(s.problems + e.problems) from None
+            raise
+        raise
+    stop(base_rid)
+    if failed:
+        v.fail("drive-failed", "the drive helper did not save %s in the base run %s, which is stopped, so nothing was"
+               " written" % ("; ".join(shots.label(s) for s in failed), base_rid))
+
+
+def compare(rid, areas_file, slug, pr, base_sha=None, base_rid=None, link=None):
+    head = stopped_record(rid, "head")
+    areas = v.load_areas(areas_file)
+    if not shots.required_shots(areas, head.get("areas", [])):
+        v.fail("screenshots-no-screens", "run %s covers %s, and none of them declares screens in %s, so there is"
+               " nothing to picture and no base run was started" % (rid, ", ".join(head.get("areas", [])), areas_file))
+    if base_rid is not None:
+        not_the_head(head, stopped_record(base_rid, "base").get("head_sha"), "the base run %s" % base_rid)
+        return write_screenshots(rid, areas_file, slug, pr, base_rid, link)
+    if not v.SHA_RE.match(base_sha):
+        v.fail("bad-sha", "--base %r is not a full 40 character commit SHA (use the PR's baseRefOid)" % base_sha)
+    not_the_head(head, base_sha, "--base")
+    repo = head["repo"]
+    if git(repo, "cat-file", "-e", base_sha + "^{commit}", check=False).returncode != 0:
+        fetched = git(repo, "fetch", "origin", base_sha, check=False)
+        if fetched.returncode != 0:
+            v.fail("base-fetch-failed", "commit %s is not in %s and could not be fetched from origin (%s), so no base"
+                   " run was started" % (base_sha, repo, fetched.stderr.strip()[:300]))
+    base_rid = start(repo, base_sha, ",".join(head["areas"]), scripts_of=rid)
+    shoot_and_stop(base_rid, areas)
+    try:
+        return write_screenshots(rid, areas_file, slug, pr, base_rid, link)
+    except v.VerificationError as e:
+        again = "run_session.py compare %s --base-receipt %s --areas-file %s --repo %s --pr %d%s" % (
+            rid, base_rid, areas_file, slug, pr, "" if link is None else " --link %s" % link)
+        raise v.VerificationError(e.problems + [(
+            "base-run-kept", "the base run %s was shot and stopped and is kept, so once the refusal above is dealt"
+            " with, the section is written from it without running the base again by: %s" % (base_rid, again))])
+
+
 def main(argv):
     # SIGCHLD is set back to its default. Where the system acts on an ignored SIGCHLD it collects
     # every child of the process the moment the child exits, and then no child would pin its number
@@ -2770,16 +2837,28 @@ def main(argv):
         s.add_argument(k, required=True)
     s.add_argument("--pr", required=True, type=int)
     s.add_argument("--link")
+    s = sub.add_parser("compare")
+    s.add_argument("receipt_id")
+    for k in ("--areas-file", "--repo"):
+        s.add_argument(k, required=True)
+    s.add_argument("--pr", required=True, type=int)
+    s.add_argument("--link")
+    base = s.add_mutually_exclusive_group(required=True)
+    base.add_argument("--base")
+    base.add_argument("--base-receipt")
     a = ap.parse_args(argv) if argv_drive is None else None
     try:
         if argv_drive is not None:
             return drive(argv_drive[1], argv_drive[3], argv_drive[5:])
         if a.cmd == "start":
-            return start(a.repo, a.sha, a.areas, a.scripts_of)
+            start(a.repo, a.sha, a.areas, a.scripts_of)
+            return 0
         if a.cmd == "stop":
             return stop(a.receipt_id)
         if a.cmd == "screenshots":
             return write_screenshots(a.receipt_id, a.areas_file, a.repo, a.pr, a.base_receipt, a.link)
+        if a.cmd == "compare":
+            return compare(a.receipt_id, a.areas_file, a.repo, a.pr, a.base, a.base_receipt, a.link)
         return status(a.receipt_id)
     except v.VerificationError as e:
         for kind, msg in e.problems:
