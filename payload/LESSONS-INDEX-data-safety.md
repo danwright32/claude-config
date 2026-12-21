@@ -25,6 +25,7 @@ which is NOT loaded into the session.
 - L168. A parameter a function needs to be CORRECT must never default to a value standing for absent, or a forgetful caller gets missing data, not an error.
 - L174. Shortening a retention or expiry window makes every later step keyed to a longer one unreachable, while it still reads as an active safeguard.
 - L191. A write into a CAPPED or rolling store EVICTS the oldest real records, so a cheap writer destroys the expensive observations the store exists to hold.
+- L943. A capped store needs a removal rule per record kind from day one, keyed to settled state and sized to its fill rate; full must not block the fix.
 - L202. Evidence attached to a record swept on a retention schedule inherits that lifetime, so it is gone before the investigation that needs it arrives.
 - L211. A cleanup deleting whatever its read did not mention must refuse on a SHORT read, not only a failed one, or incompleteness becomes permanent deletion.
 - L219. A test that drives a real browser and does not assert on its CONSOLE discards a diagnosis the browser already made
