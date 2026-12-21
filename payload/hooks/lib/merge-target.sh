@@ -1155,6 +1155,27 @@ MTEOF
   mt__hvar_set "${cmd%%=*}=$value"
 }
 
+# Every value a whole command gives a name, from the reader's records or, where no reader reads
+# the command, from the crude cut's pieces, and the filling started over (mt__fill_word).
+mt__hv_gather() {  # $1 = command
+  local rc i end seg cut all="$1"
+  MT__HV_NAMES=(); MT__HV_VALS=(); MT__HV_AT=(); MT__HV_HOT=""
+  # A function's arguments are copied each time it calls another, and the walk below calls one
+  # for each record of the command.
+  set --
+  ps__read "$all"; rc=$?
+  if [ "$rc" -ne 1 ]; then
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+    while [ "$i" -lt "$end" ]; do mt__hv_gather_at "$i"; i=$((i + 1)); done
+  else
+    cut="$(ps__crude_cut "$all")"
+    while IFS= read -r seg; do mt__crude_set "$seg"; done <<MTEOF
+$cut
+MTEOF
+  fi
+  MT__CH_NAMES=(); MT__CH_PICK=(); MT__CH_COUNT=(); MT__FILL_RUNS=0
+}
+
 # The value the filling in hand gives a name, into MT__HV_VAL; fails for a name the command never
 # sets. A name met for the first time joins the filling with its first value.
 mt__hv_pick() {  # $1 = a name
@@ -2454,12 +2475,19 @@ unread = []
 # by its reading can still be git in capitals or a name in braces no reading works out. Only
 # which texts are read for a push hangs on this; the refusal is that function alone.
 odd_git = set()
+# git as a word of its own, as mt__names_git asks it.
+GIT_WORD = re.compile(r"(?:^|[^A-Za-z0-9_.])[Gg][Ii][Tt](?:$|[^A-Za-z0-9_@.:])")
+TRAP_HEAD = re.compile(r"(?:(?:builtin|command)\s+)*trap\s")
 def git_odd(rest, field, wrapper, why):
     if field.startswith("git\x1d"):
         return field.split("\x1d")[2] not in ("", "own")
     if field:
         return field.startswith("capitals\x1d")
-    return wrapper == sw.BRACE and why == sw.WHY_BRACE
+    if wrapper == sw.BRACE and why == sw.WHY_BRACE:
+        return True
+    # The action of a trap, and a string eval or a shell is handed that is made as the script
+    # runs: mt__git_unplaced reads the first as a command of its own and refuses the second.
+    return bool(GIT_WORD.search(rest)) and (why == sw.WHY_VARIABLE or bool(TRAP_HEAD.match(rest)))
 def fed_file(rest):
     # The script file a shell whose input is redirected runs, where its words say: the file it is
     # handed, or with none the one file its input comes from. None where its commands come down a
@@ -5193,19 +5221,76 @@ MTEOF
 #
 # Asked last, as a route of its own for a typed command (mt__git_unplaced_route) and after the
 # push reading of a script file (mt__script_pushes), so a command another reading refuses keeps
-# that reading's sentence. A suite with
-# its pass (mt__push_in_suite) keeps every push on this machine whatever its subcommands are
-# made of, and is not refused here.
+# that reading's sentence. A suite with its pass (mt__push_in_suite) keeps every push on this
+# machine whatever its subcommands are made of, and is not refused here.
+#
+# The rule is asked of the texts the push reading looks in: a string eval or a shell's -c is
+# handed is read by the reader as commands of its own, and a trap's action, which the reader
+# leaves as a word, is asked here as a command of its own (mt__trap_action). A string a
+# variable or a substitution makes as the command runs is read by nothing, so one handed to
+# eval, a shell or a trap is refused where it names git (mt__names_git).
 mt__route_git_unplaced() {  # $1 = what the command runs, and why it cannot be placed, $2 = how to write it
   MT_ROUTE_KIND=push
   MT_ROUTE_WHY="this command runs $1, so whether it pushes another branch onto the default branch cannot be read before the command runs, and it is refused by name. $2 A push that lands another branch on the default branch is refused then as well: open a pull request for the branch and merge it with gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
 }
 
+# Does a text name git as a word of its own, in any capitals? A longer name that holds the
+# letters (github), a .git folder and a GIT_ setting are not it.
+mt__names_git() {  # $1 = a text
+  local re='(^|[^A-Za-z0-9_.])[Gg][Ii][Tt]($|[^A-Za-z0-9_@.:])'
+  [[ "$1" =~ $re ]]
+}
+
+# The action a trap sets, a text the shell runs later, into MT__TRAP_ACTION. Fails for a record
+# that is no trap, and for a trap that lists, puts a signal back or has it ignored.
+#
+# Where two words or more stand behind the action, all of them with it go into MT__TRAP_WORDS:
+# a variable written bare is cut into words by bash and kept one word by zsh, so once its value
+# is filled in, the words behind the first may be the rest of the action. The push reading
+# reads a trap's whole text the same way (mt__push_hidden).
+MT__TRAP_ACTION=""
+MT__TRAP_WORDS=""
+mt__trap_action() {  # $1 = a record of the reading held
+  local k="${PS__R_AT[$1]}" n j
+  MT__TRAP_ACTION=""; MT__TRAP_WORDS=""
+  case "${PS__R_CMD[$1]}" in *trap[[:space:]]*) ;; *) return 1 ;; esac
+  ps__words_at "$1"; n="${#PS__W[@]}"
+  # From the command's own name where the reader gives its place, and from the first word where
+  # it gives none. builtin and command run the trap that stands behind them.
+  case "$k" in ''|*[!0-9]*) k=0 ;; esac
+  while [ "$k" -lt "$n" ]; do
+    case "${PS__W[$k]}" in
+      trap) break ;;
+      builtin|command) k=$((k + 1)) ;;
+      *) return 1 ;;
+    esac
+  done
+  k=$((k + 1))
+  while [ "$k" -lt "$n" ] && [ "${PS__W[$k]}" = "--" ]; do k=$((k + 1)); done
+  [ "$k" -lt "$n" ] || return 1
+  case "${PS__W[$k]}" in
+    ''|-|-l|-p|-lp|-pl) return 1 ;;
+  esac
+  # One word alone is a signal put back, unless the shell makes the word as it runs.
+  if [ "$((k + 1))" -ge "$n" ]; then
+    case "${PS__W[$k]}" in *'$'*|*'`'*) ;; *) return 1 ;; esac
+  fi
+  MT__TRAP_ACTION="${PS__W[$k]}"
+  if [ "$((k + 2))" -lt "$n" ]; then
+    MT__TRAP_WORDS="${PS__W[$k]}"
+    j=$((k + 1))
+    while [ "$j" -lt "$n" ]; do MT__TRAP_WORDS+=" ${PS__W[$j]}"; j=$((j + 1)); done
+  fi
+}
+
 mt__git_unplaced() {  # $1 = command
-  local rc i end tool sub code name what="" how=""
+  local rc i end tool sub code name what="" how="" act acts=() q="'" esc="'\\''"
   case "$1" in *[Gg][Ii][Tt]*) ;; *) ps__may_build "$1" || return 1 ;; esac
   ps__read "$1"; rc=$?
   [ "$rc" -ne 1 ] || return 1
+  # A function's arguments are copied each time it calls another, and the walk below calls one
+  # for each record of what may be a whole script.
+  set --
   i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
   while [ "$i" -lt "$end" ]; do
     tool="${PS__R_TOOL[$i]}"
@@ -5224,7 +5309,7 @@ mt__git_unplaced() {  # $1 = command
             [ "$code" = word ] || how+=" A function that runs git with the words it is called with is refused the same way: write the git command out where the function is called." ;;
           front)
             what="git with a word in front of its subcommand that the shell fills in as it runs (a substitution written bare, whose output is cut into words), which leaves the subcommand unknown"
-            how="Put the substitution in double quotes, which keeps what it prints one word, as git -C \"\$(pwd)\" status, or write its value out." ;;
+            how="Put the substitution in double quotes, which keeps what it prints one word, as git -C \"\$(pwd)\" status, or write its value out. A variable that holds a substitution is quoted the same way where it is used, as git -C \"\$dir\" status." ;;
           option)
             what="git with an option in front of its subcommand that no reading knows, which may take the next word as its value"
             how="Write the command with no such option in front of its subcommand, as git push origin <branch>." ;;
@@ -5248,6 +5333,16 @@ mt__git_unplaced() {  # $1 = command
             how="Write the program's name out, as git push origin <branch>." ;;
         esac ;;
     esac
+    if [ -z "$what" ]; then
+      # The reader's reason for a string handed to eval or a shell that it cannot read.
+      case "${PS__R_WRAP[$i]}" in
+        *$'\x1d'"its command is a variable or a substitution, known only as it runs")
+          if mt__names_git "${PS__R_TEXT[$i]}"; then
+            what="a text handed to ${PS__R_WRAP[$i]%%$'\x1d'*} that names git and that a variable or a substitution makes as the command runs, which nothing here reads"
+            how="Write the git command out as a command of its own, as git status or git push origin <branch>."
+          fi ;;
+      esac
+    fi
     if [ -n "$what" ]; then
       ! mt__push_in_suite || return 1
       mt__route_git_unplaced "$what" "$how"
@@ -5255,16 +5350,51 @@ mt__git_unplaced() {  # $1 = command
       ! mt__push_suite_says || MT_ROUTE_WHY+=" $MT__SUITE_SAYS"
       return 0
     fi
+    # Kept until the walk is over: asking about an action reads another text, which this
+    # reading's records do not outlast.
+    if mt__trap_action "$i"; then
+      acts+=("$MT__TRAP_ACTION")
+      [ -z "$MT__TRAP_WORDS" ] || acts+=("$MT__TRAP_WORDS")
+    fi
     i=$((i + 1))
+  done
+  # A trap's action is asked as the string eval would be handed, so the reader reads it as the
+  # commands it is, and one it cannot read is refused as eval's is.
+  for act in ${acts[@]+"${acts[@]}"}; do
+    case "$act" in *[Gg][Ii][Tt]*) ;; *) ps__may_build "$act" || continue ;; esac
+    mt__git_unplaced "eval '${act//$q/$esc}'" && return 0
   done
   return 1
 }
 
 # The route of its own for a typed command, the last one asked (mt__unread_route). A script
 # file's commands are asked where they are read (mt__script_pushes).
+#
+# Asked of the command as written, then with each name the command sets filled in, every
+# combination in turn as the push reading fills them (mt__push_route): a git command held in a
+# variable is run by eval, a shell's -c or a trap, and a program named by one may be git. A
+# command that names git with more combinations than are read is refused as unread.
 mt__git_unplaced_route() {  # $1 = command
+  local all next
   [ -n "$MT_SESSION_DIR" ] || return 1
-  mt__git_unplaced "$1"
+  mt__git_unplaced "$1" && return 0
+  case "$1" in *'$'*) ;; *) return 1 ;; esac
+  case "$1" in *[Gg][Ii][Tt]*) ;; *) ps__may_build "$1" || return 1 ;; esac
+  all="$1"; set --
+  mt__hv_gather "$all"
+  [ "${#MT__HV_NAMES[@]}" -gt 0 ] || return 1
+  while :; do
+    mt__fill_word "$all"
+    # No name the command sets stands in it: the filled text is the command as written.
+    [ "${#MT__CH_NAMES[@]}" -gt 0 ] || return 1
+    mt__git_unplaced "$MT__FILLED" && return 0
+    next=0; mt__fillings_next || next=$?
+    case "$next" in
+      1) return 1 ;;
+      2) mt__route_git_unplaced "git beside words built from variables this command sets in more combinations than are read" "Write each value out where its variable stands."
+         return 0 ;;
+    esac
+  done
 }
 
 # The push read as written, then with each name the command sets to plain text filled in, every
@@ -5280,7 +5410,7 @@ MT__PUSH_STRICT=0; MT__PUSH_EXACT=0; MT__PUSH_CAND=""
 # 1 while a script file's commands are read (mt__script_pushes), 0 for the command itself.
 MT__PUSH_SCRIPT=0
 mt__push_route() {  # $1 = command
-  local rc i end seg cut next all
+  local next all
   [ -n "$MT_SESSION_DIR" ] || return 1
   # The word may stand in quotes where it is handed to a function (`g . "pu""sh" origin`), which is
   # no push to ps_is_git_push: the text is asked for the word's letters (mt__push_lettered).
@@ -5291,18 +5421,7 @@ mt__push_route() {  # $1 = command
   MT__PUSH_STRICT=0
   mt__push_route_read "$all" && return 0
   case "$all" in *'$'*|*'`'*) ;; *) return 1 ;; esac
-  MT__HV_NAMES=(); MT__HV_VALS=(); MT__HV_AT=(); MT__HV_HOT=""
-  ps__read "$all"; rc=$?
-  if [ "$rc" -ne 1 ]; then
-    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
-    while [ "$i" -lt "$end" ]; do mt__hv_gather_at "$i"; i=$((i + 1)); done
-  else
-    cut="$(ps__crude_cut "$all")"
-    while IFS= read -r seg; do mt__crude_set "$seg"; done <<MTEOF
-$cut
-MTEOF
-  fi
-  MT__CH_NAMES=(); MT__CH_PICK=(); MT__CH_COUNT=(); MT__FILL_RUNS=0
+  mt__hv_gather "$all"
   MT__PUSH_STRICT=1
   while :; do
     mt__fill_word "$all"

@@ -4785,7 +4785,7 @@ MacBook's session records hold, 3,716 of them holding a git push: 42 calls hold 
 substitution among a push's words, none of them outside the claude-config project's own
 sessions, and none with it in the destination or as the whole refspec. A subcommand in a
 variable the command never sets, in a command that spells push nowhere (`git $P origin HEAD:main`
-alone), left at the first filter until claude-config#5456 and is refused by name since, as a git
+alone), was left at the first filter until claude-config#5456 and is refused by name since, as a git
 command whose subcommand nothing places (below). The repository a push runs in is read from a `cd` and
 from `git -C`, and from nothing else: a command that pushes and names a repository with git's
 `--git-dir` or `--work-tree` on the push, with `GIT_DIR` or `GIT_WORK_TREE` set anywhere in it, or
@@ -5147,21 +5147,43 @@ hand. `mt__git_unplaced` in `lib/merge-target.sh` refuses, as the last route ask
 command and after the push reading of a script file, so a command another reading
 refuses keeps that reading's sentence. Each sentence says how to write the command.
 In a typed command a subcommand that is the shell's own arguments (`git "$@"`, `git $*`,
-`git "$1"`, `git -C "$1" "${@:2}"`) is refused wherever the git command stands: at the top level
-(`set -- push; git "$@" origin HEAD:main`) and inside a function's body, whatever the call hands
-the function (`f() { git "$@"; }; f status`, `f() ( git "$@" ); f status`, `bash -c 'git "$@"' _
-status`). No reading tells where a body starts and ends well enough to say whose arguments they
-are (a count of braces is wrong after `f() { echo {a,b}; }` or `f() { X={ true; }`), so none is
-tried, and the sentence says to write the git command out where the function is called.
+`git "$1"`, `git -C "$1" "${@:2}"`) is refused at the top level (`set -- push; git "$@" origin
+HEAD:main`) and inside a function's body, whatever the call hands the function (`f() { git "$@";
+}; f status`, `f() ( git "$@" ); f status`). No reading tells where a body starts and ends well
+enough to say whose arguments they are (a count of braces is wrong after `f() { echo {a,b}; }`
+or `f() { X={ true; }`), so none is tried, and the sentence says to write the git command out
+where the function is called.
+The rule is asked of the texts the push reading looks in, the shell's own arguments and the
+other causes alike. A string written out for eval or a shell's `-c` is read as the commands it
+holds (`bash -c 'git "$@"' _ status`, `eval 'git p origin HEAD:main'`). A trap's action is asked
+as a command of its own (`trap 'git p origin HEAD:main' EXIT`, `mt__trap_action`), and again
+with the words behind it where two or more stand there, since a variable written bare is one
+word to zsh (`c='git p origin HEAD:main'; trap $c EXIT`). The command is asked again with each
+name it sets filled in, as the push reading fills them, which is how a text held in a variable
+is read where eval, a shell or a trap runs it (`c='git "$@"'; eval "$c"`, `G=git; $G p origin
+HEAD:main`). A string that a substitution makes, or a variable the command
+does not set, is read by nothing, so one handed to eval, a shell or a trap is refused where it
+names git as a word of its own (`eval "$(echo 'git p origin HEAD:main')"`, `mt__names_git`). That
+refuses an eval of what a git command prints (`eval "$(git for-each-ref --shell ...)"`), and a
+filling refuses a folder in a variable that holds a substitution and is used bare (`d=$(pwd);
+git -C $d status`; `"$d"` passes).
 Left as they were: a suite with its pass, and in a script file a subcommand that is the script's
-or a function's own arguments, with the words handed to a function of the script's own.
+or a function's own arguments, with the words handed to a function of the script's own. A script
+file's names are not filled in, as for a push.
 Not read, and passing as before: an unplaced subcommand among the words handed to a function
 that runs its words as a command (`run() { "$@"; }; run git p origin HEAD:main`) or to a program
-no gate reads (`op run -- git p origin HEAD:main`), where only the word push is looked for, the
-arguments a script file is run with where the file holds `git "$@"` (`bash own.sh push origin
-HEAD:main`), a program named by a variable in front of one (`G=git; $G p origin HEAD:main`),
-zsh's `=git`, and, with no python3, an alias, git's name in capitals and the words xargs hands
-in. Measured on 2026-12-21 over the 746 shell scripts under `payload/`, asked as a
+no gate reads (`op run -- git p origin HEAD:main`, `arch -arm64 git p origin HEAD:main`), where
+only the word push is looked for; the arguments a script file is run or sourced with where the
+file holds `git "$@"` (`bash own.sh push origin HEAD:main`); a program named by a variable the
+command does not set to plain text, by a substitution or by an alias (`$G p origin HEAD:main`,
+`"$(command -v git)" "$@"`, `alias g=git; g "$@"`) and zsh's `=git`; a text handed to eval, a
+shell or a trap that names no git where it is written (`eval "$c"` with `c` set nowhere in the
+command); five places where a push written out was seen to pass too, a variable handed bare to
+a shell's `-c` (`c='git p origin HEAD:main'; zsh -c $c`), an array run as a command (`c=(git p
+origin HEAD:main); "${c[@]}"`), a shell alias (`alias x='git p origin HEAD:main'; x`), a text
+set as `PROMPT_COMMAND` and a command handed to ssh; and, with no python3, an alias, git's
+name in capitals and the words xargs hands in.
+Measured on 2026-12-21 over the 746 shell scripts under `payload/`, asked as a
 plain run by path: 7 are refused before this change and 8 after, none that was refused passes,
 and the one more is `hooks/lib/disk-clean-predicates.sh` (`git -C "$dir" "${DC_GIT_FIXED[@]}"
 config ...`), a library that is sourced and that nothing runs by its path. A suite a session

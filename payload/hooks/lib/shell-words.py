@@ -3444,8 +3444,8 @@ def git_unplaced(rest, passed=None):
     on (command_rest) and the runners passed over in front of it, or "" where it can:
 
       word    the subcommand is no plain word: the shell makes it as it runs
-      own     the subcommand is the arguments of the function or script it stands in, which a
-              gate reads where the function is called
+      own     the subcommand is the arguments of the function or script it stands in. A gate
+              refuses it in a typed command and leaves it alone in a script file
       front   a word in front of the subcommand is a substitution written bare, or a word
               whose end cannot be told
       option  an option in front of the subcommand is none of git's that this reading knows
