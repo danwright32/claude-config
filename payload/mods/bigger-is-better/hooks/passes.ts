@@ -1,28 +1,3 @@
-// The passes feature: what a change is about (its subject), the pass a subject carries, and the
-// tools that write one. The first half is pure: the subject of a checkout, a pass as the
-// store holds it and the reader of each format, the lines Dan is shown, and what each tool refuses.
-// The second half is the store and the tools.
-//
-// It holds and refuses no edit. What it refuses is its own tools' input. The watcher (watcher.ts)
-// reads a pass through passFor and only records what it finds.
-//
-// A subject is a branch of a repository (`<main working tree>@<branch>`), one issue of it
-// (`issue:<main working tree>#<number>`), or a checkout on no branch (`tree:<its root>`). A pass
-// on a branch that names an issue, and one on an issue, lasts past its session. Any other pass is
-// kept under its session as well as its subject, so another session never finds it. A checkout on
-// no branch has no pull request a merge could end a pass at and no place a result could be
-// recorded for, so no claim is kept for one: the main session's is refused, and a dispatched
-// agent's is kept for its issue (agents.ts). An exemption may still be kept for one.
-//
-// A caller can rely on: subjectAt asking mod-kit which branch a checkout is on at every change,
-// giving a checkout mid rebase the branch being rebased, and giving a checkout on no branch
-// its repository's main working tree as `main`; readPass giving a
-// pass whole or the reason it is none, by the reader of the format that wrote it; passFor giving
-// the live pass a change is made under, or saying whether one ended; a pass written from Dan's
-// answer never being replaced by one a tool wrote; placedThere and notOnDisk refusing a path that
-// is not on disk, so no pass is kept for the checkout above a worktree that is not made yet; and
-// swept never throwing.
-
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterSubjects } from '../types/index.d.ts'
 import { CLAIMED_FORMAT, CLAIMED_PREFIX, claimedKey, noted, readClaimed, takenBack, unmarked, writtenOver, type Claimed, type ClaimedJob, type ClaimedPass } from './claimed.ts'
@@ -530,7 +505,6 @@ export const sha256 = async (s: string): Promise<string> => {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
 export const PASS_PREFIX = 'pass:'
-/** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */
 export const passKey = async (subject: string, lasting: boolean, session: string): Promise<string> => `${PASS_PREFIX}${await sha256(lasting ? subject : `${subject}\n${session}`)}`
 /** The key the pass seeded for a branch under way before the guard refused is kept under: its branch's alone, whichever session works there and whether or not the branch names an issue. */
 export const seededKey = (subject: string): Promise<string> => passKey(subject, true, '')
@@ -987,8 +961,6 @@ export async function storeRemove($: EngineInterface, key: string, version: numb
   return deleteAt($, key, version)
 }
 
-// ---- What ends a stored offer and a pass nobody ends ----
-
 reads('pass', (_key, kept) => {
   const read = isFields(kept) && typeof kept.subject === 'string' ? readPass(kept.subject, kept) : undefined
   if (read === undefined || 'unread' in read) return undefined
@@ -1011,11 +983,6 @@ reads('claimed', (offer, kept) => {
   return 'unread' in read ? undefined : { jobs: read.claimed.jobs.map(j => ({ subject: j.subject, bigger: j.picked === 'bigger', ended: j.ended !== undefined, session: j.session, at: Date.parse(j.at) })) }
 })
 
-/**
- * The store's clearing out, at a session start where none has finished within SWEEP_EVERY_MS:
- * every record that is settled by its rule in settled.ts is written to the archive file and
- * removed. What cannot be read is left where it is and counted. Never throws.
- */
 export async function swept($: EngineInterface): Promise<void> {
   await clearedDaily($, 'start')
 }

@@ -230,125 +230,72 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const logs: string[] = []
   const debug: string[] = []
   const appended: Record<string, string> = {}
-  // Every page the mod wrote, by its path.
   const pages: Record<string, string> = {}
-  // Every file searched for the guard's mark, by its path, in the order searched.
   const marksSought: string[] = []
   const ran: string[][] = []
   const asked: Sent[] = []
   const tools: { name: string; description: string; inputSchema: unknown; isDeferred: unknown }[] = []
   const typed: Record<string, unknown>[] = []
-  // Every picker the dialog was asked, whole, as it arrived beneath the mod.
   const sentWhole: Record<string, unknown>[] = []
   const ctl: {
-    // Dan's answer in the dialog: a label, words he typed, the dialog closing by itself, or nothing.
     answer?: string | 'afk'
-    // Dan's answer to each question of a call of several, by the question's words; in place of `answer`.
     answers?: Record<string, unknown>
-    // The dialog refused beneath this mod, as another guard or Dan's Esc refuses it.
     askDenied?: string
-    // The dialog answering for other words than it was sent, as a hook beneath that reworded the question would make it.
     drawnAs?: string
-    // What another session does while the dialog is open, before Dan answers it.
     whileOpen?: () => void
-    // The same, for what another session does through calls of its own, which take time.
     whileOpenAsync?: () => Promise<void>
-    // The session the calls come from and the folder it works in, where they are not the world's own.
     session?: string
     cwd?: string
-    // The process the session runs in, where it is not OWN_PROCESS; the other processes running,
-    // by number, with when each started; and ps failing at every look or at one process's.
     process?: { pid: number; started: string }
     running: Record<number, string>
     psFails?: PsFails
-    // What another session does while ps is asked about a process, by that process's number.
     onLook?: (pid: number) => void
-    // Claude Code's own record of each session open on the Mac, as its file holds it; none where
-    // unset. And the read of those records, or of which sessions the events files name, failing
-    // with these words.
     sessions?: unknown[]
     sessionsFail?: string
     seenFails?: string
-    // The store failing: every read, or every write from now on.
     getFails?: boolean
     setFails?: boolean
-    // A write the store takes and does not keep, as a store another process replaced would.
     setLost?: boolean
-    // The most characters the store holds, counted as Claude Code counts them (the whole store as
-    // one JSON text): a write that would pass it is refused in the engine's own words. No limit
-    // where unset.
     storeLimit?: number
-    // The record files that cannot be appended to, by name (decisions.jsonl, events.jsonl, errors.jsonl, archive.jsonl).
     appendFails: string[]
-    // The pruning of the archive file, or the search of it for ended passes, failing with these words on stderr.
     archivePruneFails?: string
     archiveSearchFails?: string
-    // The rotation failing, with these words on stderr; and the files a rotation moved, by name.
     rotateFails?: string
     rotated: Record<string, string>
-    // mod-kit's screen refusing a call that carries these words, and its typed answer member failing.
     screenRefuses?: string
     typedFails?: boolean
-    // The engine refusing to register the tool.
     registerFails?: boolean
-    // The engine refusing to keep the mod's state.
     stateFails?: boolean
-    // The keys of the mod's state the engine refuses to read.
     stateUnread?: string[]
-    // One read of the mod's state answered late: the nth read of `key` from now (1 is the next) gets
-    // what the state held when it was asked, and gets it only once `until` resolves.
     stateLate?: { key: string; nth: number; until: Promise<void> }
-    // The next write of the mod's state at `key` kept as `change` makes it, as a store written by an
-    // earlier build of the mod would hold it.
     stateWritten?: { key: string; change: (value: unknown) => unknown }
-    // The keys of the mod's state whose writes made at a version are refused, as by a store that
-    // will not take the write: nothing is kept, and the write answers that it was not set.
     stateRefused?: string[]
-    // The next write of the mod's state at `key` made at a version loses to another call: `value`
-    // is kept first, so the engine refuses the write as one made at a version since passed.
     stateRaced?: { key: string; value: unknown }
-    // What a hook beneath the mod answers a turn's end with, as another mod's hold would.
     stopBlock?: string
-    // The record files failing every read.
     recordsUnread?: boolean
-    // The write of a page that explains an offer failing.
     pageFails?: boolean
-    // The links on the disk, each by its full path with what it points at; and the read of where
-    // paths really are failing.
     links?: Record<string, string>
     realFails?: boolean
-    // The tools the session has, by name: left unset, a session with the Artifact tool; null, a
-    // Claude Code that cannot list them.
     tools?: string[] | null
-    // The Claude Code this world says it is: left unset, one whose store answers with versions;
-    // null, one that cannot say which it is.
     release?: string | null
-    // How far the test clock moves while the store answers one read of a stored offer.
     offerReadMs?: number
   } = { appendFails: [], rotated: {}, running: {} }
-  // Every read the store answered, by key, and how often it was asked for every key it holds.
   const storeAsks = { gets: {} as Record<string, number>, keys: 0 }
-  // Every process the guard asked ps about, by number.
   const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : init.env?.[e.name] }) as never)
   on('session.id', () => ({ value: ahead.session?.() ?? ctl.session ?? 's1' }) as never)
   on('session.cwd', () => ({ value: ctl.cwd ?? '/w/app' }) as never)
   on('session.version', () => (ctl.release === null ? { deny: 'the release could not be read' } : { value: { version: ctl.release ?? RELEASE } }) as never)
-  // The version each key is held at, as the engine's store counts it: 0 for a key that holds
-  // nothing, 1 once it holds something, and one more with each write after.
   const versions = ahead.versions ?? {}
   const ver = (key: string) => (store[key] === undefined ? 0 : (versions[key] ??= 1))
   const copy = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
-  /** Another writer's value landing under `key`: kept, and the key's version moved as any write moves it. */
   const land = (key: string, value: unknown) => {
     const before = ver(key)
     store[key] = copy(value)
     versions[key] = before + 1
   }
   on('store.get', ($, e) => {
-    // Answered apart from every count and fault a test sets on the store, so the start's one
-    // reading of this record moves none of them.
     if (e.key === BASELINE_KEY && init.unseeded !== true && store[e.key] === undefined) return { value: copy(SEEDED_BEFORE), ...((e as StoreAsk).isVersioned ? { version: 1 } : {}) } as never
     storeAsks.gets[e.key] = (storeAsks.gets[e.key] ?? 0) + 1
     if (ctl.getFails) return { deny: 'the store could not be read' } as never
@@ -367,10 +314,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     if (first !== undefined) return first as never
     const before = ver(e.key)
     const at = (e as StoreAsk).ifVersion
-    // A write sent on a version lands only over that version, and answers whether it did.
     if (at !== undefined && at !== before) return { value: { isSet: false, version: before } } as never
     if (!ctl.setLost) store[e.key] = copy(e.value)
-    // A write with no condition still moves the version a conditional writer read.
     if (at !== undefined || before !== 0) versions[e.key] = before + 1
     return { value: at === undefined ? undefined : { isSet: true, version: before + 1 } } as never
   })
@@ -378,7 +323,6 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   on('store.delete', ($, e) => {
     const first = ahead.storeDelete?.(e)
     if (first !== undefined) return first as never
-    // A removal sent on a version lands only over that version, and answers whether it did.
     const at = (e as StoreAsk).ifVersion
     if (at !== undefined && at !== ver(e.key)) return { value: { isDeleted: false, version: ver(e.key) } } as never
     delete store[e.key]
@@ -467,11 +411,6 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       if (argv[4] !== undefined) ctl.onLook?.(Number(argv[4]))
       return answer(processLook(argv, own, ctl.running, ctl.psFails))
     }
-    // The start's look for sessions the guard is not loaded in: each session's record on a line of
-    // its own, then which of the sessions asked about the events files name at the head of a line,
-    // the rotated files included. The real scripts are proved against a real shell by
-    // tests/test-bigger-is-better-unguarded.sh. Neither is counted among the programs a test ran,
-    // since every start with somebody at the prompt runs the first.
     if (argv[0] === '/bin/sh' && argv[2] === SESSION_RECORDS_SCRIPT) {
       if (ctl.sessionsFail !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.sessionsFail })
       return answer(ok((ctl.sessions ?? []).map(s => (typeof s === 'string' ? s : JSON.stringify(s)) + '\n').join('')))
@@ -487,15 +426,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     ran.push(argv)
     if (argv[0] === '/bin/sh' && argv[2] === APPEND_SCRIPT) {
       const file = argv[5] as string
-      // The folder is made by the script, so a path that is not absolute is one the real shell would
-      // resolve against wherever the engine runs: the mod must never hand one over.
       if (!file.startsWith('/')) throw new Error(`an append to a path that is not absolute: ${file}`)
       if (ctl.appendFails.some(name => file.endsWith(`/${name}`))) return answer({ exitCode: 1, stdout: '', stderr: 'No space left on device' })
       appended[file] = (appended[file] ?? '') + (e.init?.stdin ?? '')
       return answer(ok(''))
     }
-    // The rotation at session start: the events file moved whole once over argv[6] bytes. The real
-    // script is proved against a real shell by tests/test-bigger-is-better-records.sh.
     if (argv[0] === '/bin/sh' && argv[2] === ROTATE_SCRIPT) {
       if (ctl.rotateFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.rotateFails })
       const file = `${argv[4]}/events.jsonl`
@@ -525,7 +460,6 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
         .filter(endedPassLine)
       return answer(ok(found.map(l => `${String(l.key)}\n`).join('')))
     }
-    // A page that explains an offer, kept whole under its path: a second write replaces the first.
     if (argv[0] === '/bin/sh' && argv[2] === PAGE_SCRIPT) {
       const file = argv[5] as string
       if (!file.startsWith('/') || file !== `${argv[4]}/${file.slice(file.lastIndexOf('/') + 1)}`) throw new Error(`a page written outside the folder the script makes: ${file}`)
@@ -533,9 +467,6 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       pages[file] = e.init?.stdin ?? ''
       return answer(ok(''))
     }
-    // A search of one file for the guard's mark, answered as the script answers: with the exit the
-    // call names where no file is at that path, and otherwise with each stretch of the file that
-    // holds the mark, one a line, or nothing where it holds none.
     if (argv[0] === '/bin/sh' && argv[2] === MARKS_SCRIPT) {
       if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a search for the mark that names no exit for a file not there: ${argv.join(' ')}`)
       marksSought.push(argv[4] as string)
@@ -545,18 +476,12 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       if (!/^[a-z-]+$/.test(argv[6] ?? '')) throw new Error(`a search for the mark that names no mark: ${argv.join(' ')}`)
       return answer(ok(marksPrinted(file, argv[6] as string)))
     }
-    // A read of where paths really are, answered as the script answers: one line a path, each
-    // followed through the links a test put on the disk.
     if (argv[0] === '/bin/sh' && argv[2] === REAL_SCRIPT) {
       const paths = argv.slice(4)
       if (paths.length === 0 || paths.some(p => !p.startsWith('/') || (p !== '/' && p.slice(1).split('/').some(part => part === '' || part === '.')))) throw new Error(`a read of where paths are that names none, or one that is no tidy full path: ${argv.join(' ')}`)
       if (ctl.realFails) return answer({ exitCode: 2, stdout: '', stderr: 'Permission denied' })
       return answer(ok(paths.map(p => `${reallyAt(p, ctl.links ?? {})}\n`).join('')))
     }
-    // A read of one page, answered as the script answers: with the exit the call names where no
-    // page is at that path, with the exit it names for a file of as many bytes as the most it
-    // reads, and otherwise with the page as it stands. The read must name a most under what the
-    // engine keeps of a print, so no page it answers with can come back cut.
     if (argv[0] === '/bin/sh' && argv[2] === PAGE_READ_SCRIPT) {
       if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a page read that names no exit for a page not there: ${argv.join(' ')}`)
       const reads = Number(argv[6])
@@ -569,7 +494,6 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       if (bytes >= reads) return answer({ exitCode: PAGE_OVER, stdout: '', stderr: '' })
       return answer(ok(page))
     }
-    // A read of one record file, answered with what the world has appended to it.
     if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) {
       const file = argv[4] as string
       return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[file] ?? ''))
@@ -582,9 +506,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const events = () => lines('events.jsonl')
   const errors = () => lines('errors.jsonl')
   const archive = () => lines('archive.jsonl')
-  /** Every file the mod appended to, by its path. */
   const written = () => Object.keys(appended).filter(f => appended[f])
-  /** Fills the events file past a size, as weeks of sessions would. */
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
@@ -754,192 +676,95 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const trees: Record<string, Tree> = {}
   const versions: Record<string, number> = {}
   const tctl: {
-    // The session the calls come from, where it is not the world's own.
     session?: string
-    // mod-kit's readers failing, by name.
     kitFails: string[]
-    // A branch git cannot read, by checkout.
     unreadable: string[]
-    // A checkout whose worktrees git cannot list, so mod-kit names no main working tree for it.
     unplaced?: string[]
-    // What mod-kit reads a command as writing, and as running, by the command's text.
     writes: Record<string, unknown>
-    // What mod-kit reads a command as running, by the command's text. A command that only sets a
-    // value is given only to a caller asking for them, as mod-kit gives it.
     pipeline: Record<string, unknown>
-    // A copy of mod-kit loaded before a caller could ask for the commands that only set a value: it gives none, and says nothing.
     setsLeftOut?: boolean
-    // What the merge helper reads a command as merging, by the command's words joined. A word that
-    // is the helper's file, asked about alone, is read as a run of it where a test sets nothing.
     helper: Record<string, unknown>
-    // A pull request as gh answers for it, by what it was asked for ('' for the current branch); a string is gh's failure.
     prs: Record<string, Record<string, unknown> | string>
-    // git itself failing every call, and the HEAD files that cannot be read.
     gitFails?: boolean
     headFails: string[]
-    // A writer that got to a key first, once: its value lands before the next conditional write there.
     race?: { key: string; value: unknown }
-    // A call refused beneath the mod, as another guard refuses it.
     denied?: string
-    // How many more conditional writes the store keeps before it refuses each one.
     writesLeft?: number
-    // The one conditional write the store refuses, counted from the next: 1 is the next one.
     writeFailsAt?: number
-    // The store refusing every conditional delete.
     deleteFails?: boolean
-    // A writer that got to a key first: its value lands before the next conditional delete there,
-    // once, or before every one where `always` is set.
     raceAtDelete?: { key: string; value: unknown; always?: true }
     raceAtRead?: { key: string; value: unknown; skip?: number; landsAt?: string }
-    // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
-    // The one versioned read the store refuses, counted from the next: 1 is the next one.
     readFailsAt?: number
-    // How many more versioned reads the store answers before it refuses each one.
     readsLeft?: number
-    // The keys whose reads made at no version the store refuses, each one, until the key is taken off.
     plainUnread?: string[]
-    // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
-    // The keys the store's faults above are counted over and land on (writesLeft, writeFailsAt,
-    // deleteFails, readFailsAt, readsLeft, over): those that start with this, or every key where it
-    // is not set. A test that fails the nth write of one kind of record names that kind here, so a
-    // write of another kind made between them does not move which write fails.
     faultsOn?: string
-    // What the design rounds skill's reader answers for a settled design, by the file's path; a path
-    // not listed holds no file. And every run of that reader, whole. The real reader is proved
-    // against real settled designs by tests/test-bigger-is-better-design-rounds.sh.
     designs?: Record<string, Run>
     designRan?: string[][]
-    // Where scope modes says Dan is and whether the Mac is asleep, the notes it took for the
-    // morning report, and its members failing. Asked only in a test run with the scope stand in.
     place?: 'away'
     asleep?: boolean
     scopeFails?: boolean
-    // Only its away member fails, so a test can tell the reading of asleep from the reading of away.
     awayFails?: boolean
     notes: Record<string, unknown>[]
-    // The verdict of is it live's newest card for a pull request, by `owner/name#number`.
     verdicts: Record<string, string>
-    // Keys beginning with this take a conditional write and do not keep it.
     lost?: string
-    // What gh lists as the pull requests of a branch, by the branch, and under '*' what it lists
-    // where no branch is named: the open pull requests of the repository.
     lists: Record<string, Record<string, unknown>[] | string>
-    // The exit code gh fails a list of pull requests with, where it is not 1: 4 is gh not signed in.
     listExit?: number
-    // What GitHub lists as the pull requests that close an issue, by the issue's number, as its
-    // GraphQL API answers for them; a string is the error gh fails that question with.
     closers?: Record<string, Record<string, unknown>[] | string>
-    // The branches GitHub holds a merged pull request for, as its GraphQL API answers a question
-    // that names branches, each with when its newest one merged (the test's start where none is
-    // given); a string is the error gh fails that question with.
     mergedHeads?: (string | { branch: string; at: number })[] | string
-    // The branches that question counts an open pull request for, beside the ones gh lists as open.
     openHeads?: string[]
-    // The very text gh answers that question with, where it is not the answer it would read.
     mergedAnswer?: string
-    // How many of those questions gh answers before it fails each later one.
     mergedFailsAfter?: number
-    // git failing to list a checkout's remotes.
     remotesFail?: boolean
-    // git listing a checkout's remotes and failing to give the address of one.
     remoteUrlFails?: boolean
-    // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
     notKnown?: string[]
-    // A write reader that marks no program at all, as a copy of mod-kit without that rule would.
     readerMarksNone?: boolean
-    // git status failing with these words, and git status answered with its output cut short.
     statusFails?: string
     statusCut?: boolean
-    // git status still running at its time limit, which the engine ends by rejecting the run.
     statusOutOfTime?: boolean
-    // The programs that never return, by their words: each runs until the time limit it was started
-    // with passes on the test clock, and the engine then stops it and rejects the run.
     hangs?: (argv: readonly string[]) => boolean
-    // The text of the mod's exempt pairings file, where it is not the empty list, and the file failing to be read with these words.
     pairings?: string
     pairingsFails?: string
-    // Folders on disk that are in no checkout, with everything under each: the engine answers that
-    // each is there, and mod-kit finds no working tree around it. A path outside every checkout
-    // that is not listed here is not on disk.
     outside?: string[]
-    // Folders removed from disk: a program started in one fails to start, as the engine's spawn
-    // does, and the engine answers that each is not there.
     gone?: string[]
-    // Paths the disk cannot answer for: asked whether one is there, the engine refuses the look.
     existsFails?: string[]
-    // Paths the disk cannot look up: asked what one is, the engine refuses the look.
     statFails?: string[]
-    // Programs the engine cannot start by name, as a session whose PATH lacks them, and where the
-    // Bash tool's shell finds each program, by its name. A program started by that path is answered
-    // as the one named.
     notOnPath?: string[]
     bashFinds?: Record<string, string>
-    // The checkouts whose git status fails, by their root.
     statusFailsIn?: string[]
-    // git failing to list a repository's checkouts, and its reading of a branch's commits still running at its time limit.
     worktreesFail?: boolean
     revListOutOfTime?: boolean
-    // A merge command that runs merges the pull request it names; without this one leaves it as it was, as a merge that failed does.
     mergesLand?: boolean
-    // Folders a merge command removes as it runs, as a merge helper that cleans up its worktree does.
     goneOnMerge?: string[]
-    // The pull request gh takes a command naming none to be for, by the folder it runs in: the
-    // number of the one whose branch that folder has checked out. A folder not listed has none.
     prsHere?: Record<string, string>
-    // What gh answers once a merge command has run, where that differs, by what names the pull request.
     prsOnMerge?: Record<string, Record<string, unknown> | string>
-    // The local branches git lists as holding commits a repository's default branch lacks, by the
-    // repository's main working tree; a string is git's failure. A repository not listed has none.
-    // A branch given by name alone has a tip committed at T0; `tip` is when another's was, in
-    // milliseconds, or the very text git prints for it.
     aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
-    // Every head of a repository, by its main working tree, where that is more than `aheadOf` lists for it.
     heads?: Record<string, string[]>
-    // When the oldest entry a branch's reflog keeps was written, by the branch, in milliseconds;
-    // null is a branch whose reflog holds nothing, and a string git's failure. A branch not listed
-    // has a reflog that begins when its tip was committed.
     reflogFirst?: Record<string, number | null | string>
-    // The host name ssh's settings give a host it is asked about, by that host, where it is not
-    // the host itself; null is ssh failing to answer, and '' ssh answering with no host name.
     sshHosts?: Record<string, string | null>
-    // The text of the Mac's project list, where it has one.
     projects?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
   const isGone = (path: string) => (tctl.gone ?? []).some(g => path === g || path.startsWith(`${g}/`))
-  // The pull request a merge command is for: the one it names, or, naming none, the one of the
-  // branch checked out where the test says the command runs.
   const merged = (command: string): string | undefined => {
     const named = /\bgh pr merge ([0-9]+)\b/.exec(command)?.[1]
     if (named !== undefined || !/\bgh pr merge\b/.test(command)) return named
     const ran = tctl.pipeline[command] as { words?: string[]; folder?: string }[] | undefined
     return tctl.prsHere?.[ran?.find(c => c.words?.[0] === 'gh')?.folder ?? '/w/app']
   }
-  // Each path the exempt pairings file was read at, in order.
   const pairingReads: string[] = []
-  // Each blocked card the mod asked mod-kit to draw, as it was asked.
   const drawn: Record<string, unknown>[] = []
-  // The tool of each call that got past every hook of the mod, in order.
   const reached: string[] = []
-  // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, revList: 0, gh: [] as string[][], storeGets: 0, atVersion: 0, found: [] as string[], byPath: [] as string[] }
-  // The time limit each git and gh run was started with, in order, and each program that never
-  // returns: when it started and, once the engine stopped it, when that was, on the test clock.
   const limits: { argv: string[]; timeoutMs: number | undefined }[] = []
   const hung: Hung[] = []
-  // What the write reader was asked about a command's program, by that program, each git status as
-  // it was run, and each path mod-kit was asked the branch of.
   const reads = { asked: [] as string[], status: [] as string[][], branch: [] as string[] }
-  // What the reader answers when asked about one command handed a path: the program no reader
-  // knows always as a run, and the command's own program as one where the test says so.
   const askedAnswer = (command: string) => {
     const program = (/^'((?:[^']|'\\'')*)'/.exec(command.split('\n')[1] ?? '')?.[1] ?? '').replace(/'\\''/g, "'")
     reads.asked.push(program)
     const run = (script: string) => ({ what: 'a program the write reader does not know', script, tool: true, unknown: true, args: [{ word: PATH_HANDED, path: PATH_HANDED }] })
     return { files: [], changes: [], unnamed: [], runs: [...(tctl.readerMarksNone ? [] : [run(ASKS)]), ...((tctl.notKnown ?? []).includes(program) ? [run(program)] : [])] }
   }
-  // A status written a line an entry, as these tests keep one, given as `git status -z` prints it.
   const asZ = (status: string) =>
     status.includes('\0')
       ? status
@@ -952,7 +777,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
             return to === undefined ? `${l.slice(0, 3)}${bare(from as string)}\0` : `${l.slice(0, 3)}${bare(to)}\0${bare(from as string)}\0`
           })
           .join('')
-  // The world beneath, whose store and failures these answers read. Set once it is built, below.
   let store: Record<string, unknown> = {}
   let ctl: W['ctl'] | undefined
   const rootOf = (path: string) =>
@@ -964,15 +788,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const ok = (stdout: string): Run => ({ exitCode: 0, stdout, stderr: '' })
   const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
-  // A checkout is there until a test removes it, and so are the root folder, the home folder itself
-  // and each folder a test put outside every checkout; nothing else is.
   const isOutside = (path: string) => (tctl.outside ?? []).some(o => path === o || path.startsWith(`${o}/`))
   on('fs.exists', ($, e) =>
     (tctl.existsFails?.includes(e.path)
       ? { deny: `EIO: i/o error, stat '${e.path}'` }
       : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined || isOutside(e.path) || (e.path === PROJECTS && tctl.projects !== undefined)) }) as never,
   )
-  // The one file looked up is the `commondir` git writes once into a linked worktree's own folder.
   on('fs.stat', ($, e) => {
     if (tctl.statFails?.includes(e.path)) return { deny: `EACCES: permission denied, stat '${e.path}'` } as never
     for (const t of Object.values(trees)) if (t.gitdir !== undefined && e.path === `${t.gitdir}/commondir`) return { value: { kind: 'file', size: 6, mtimeMs: t.made ?? MADE, isLink: false } } as never
@@ -1020,7 +841,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     return tctl.noVersions ? { value: copy(store[e.key]) } : { value: copy(store[e.key]), version: ver(e.key) }
   }
   const storeSet = (e: { key: string; value?: unknown; ifVersion?: number }) => {
-    // A write with no condition is the world's beneath, which moves the key's version itself.
     if (e.ifVersion === undefined) return undefined
     counts.atVersion += 1
     if (tctl.writeFailsAt !== undefined && faulted(e.key)) {
@@ -1071,11 +891,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     return { value: { isDeleted: true, version: 0 } }
   }
   const run = (named: string[], cwd?: string, timeoutMs?: number) => {
-    // A hook that throws is skipped, so the run is refused here, which rejects it as a start that failed does.
     if (cwd !== undefined && isGone(cwd)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
     if (named[0] === 'git' || named[0] === 'gh' || named[0] === 'ssh') limits.push({ argv: named, timeoutMs })
     if (tctl.hangs?.(named) === true) {
-      // The engine's own limit when a run names none.
       const limit = timeoutMs ?? 30_000
       const one: Hung = { argv: named, from: w.clock.now(), limit }
       hung.push(one)
@@ -1107,7 +925,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         if (root === undefined || t === undefined) return answer(ok('null'))
         if ((tctl.unplaced ?? []).includes(root)) return answer(ok(JSON.stringify({ root, main: null, unreadable: 'git could not list its worktrees: fatal: unable to read the worktree list' })))
         if (tctl.unreadable.includes(root)) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'git could not read the branch' })))
-        // A HEAD that holds a commit is a rebase of the branch git's notes name, or a detached head, as mod-kit answers each.
         const branch = /^ref: refs\/heads\/(.+)\n$/.exec(t.head)?.[1] ?? t.rebasing
         if (branch === undefined) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'a detached head names no branch', isDetached: true })))
         return answer(ok(JSON.stringify({ root, main: t.main, branch, defaultBranch: t.defaultBranch, isDefault: branch === (t.defaultBranch ?? 'main'), issues: t.issues })))
@@ -1127,13 +944,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       }
       if (what === 'gh') {
         if (words[0] !== 'gh') return answer(ok('null'))
-        // A call to GitHub's API is read as mod-kit reads it, from the table mod-kit's own tests hold
-        // its reader to, and one the table lacks is no reading this world may invent.
         if (words[1] === 'api') {
           const row = API_MERGE_FIXTURES.find(f => f.words.join('\n') === words.join('\n'))
           return row === undefined ? answer({ exitCode: 1, stdout: '', stderr: `no reading of ${words.join(' ')} is in mod-kit's api-merge-fixtures.ts` }) : answer(ok(JSON.stringify(row.gh)))
         }
-        // The repository flag is read wherever it stands after gh, as mod-kit reads it.
         const repoAt = words.findIndex(w => w === '--repo' || w === '-R' || w.startsWith('--repo='))
         const joined = repoAt !== -1 && (words[repoAt] as string).includes('=')
         const named = repoAt === -1 ? undefined : joined ? (words[repoAt] as string).slice('--repo='.length) : words[repoAt + 1]
@@ -1182,13 +996,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       if (argv.includes('get-url') && tctl.remoteUrlFails) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' })
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
       if (argv[argv.length - 1] === 'remote') return tctl.remotesFail ? answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' }) : answer(ok(t.remote === null ? '' : 'origin\n'))
-      // Every checkout of the repository, as `git worktree list --porcelain` prints them.
       const beside = Object.entries(trees).filter(([, o]) => o.main === t.main)
       if (argv.includes('worktree') && argv.includes('list')) {
         if (tctl.worktreesFail) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the worktree list' })
         return answer(ok(beside.map(([root, o]) => `worktree ${root}\nHEAD 0000000000000000000000000000000000000000\n${o.head.startsWith('ref: ') ? `branch ${o.head.slice(5).trim()}` : 'detached'}\n`).join('\n')))
       }
-      // The newest commit of a branch made since a time, as `git rev-list -n 1 --since=<time> <ref> --` prints it.
       if (argv.includes('rev-list')) {
         counts.revList += 1
         if (tctl.revListOutOfTime === true) throw new Error('$.process.run(git) aborted: still running after 10000ms')
@@ -1198,11 +1010,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         if (on === undefined || Number.isNaN(since)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: bad revision '${ref}'` })
         return answer(ok((on[1].commits ?? []).some(at => Date.parse(at) >= since) ? '1111111111111111111111111111111111111111\n' : ''))
       }
-      // The local branches with commits a ref lacks, as `git for-each-ref --no-merged=<ref>` prints them.
       if (argv.includes('for-each-ref')) {
         const listed = tctl.aheadOf?.[t.main] ?? []
         if (typeof listed === 'string') return answer({ exitCode: 128, stdout: '', stderr: listed })
-        // Each field the format asks for, as git prints it: the tip's commit time in seconds, then the name.
         const format = (argv.find(a => a.startsWith('--format=')) ?? '').slice('--format='.length)
         const line = (b: string | { branch: string; tip: number | string }) => {
           const { branch, tip } = typeof b === 'string' ? { branch: b, tip: T0 } : b
@@ -1211,13 +1021,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         }
         return answer(ok(listed.map(line).join('')))
       }
-      // Whether a branch is one of the repository's heads, as `git show-ref --verify --quiet` says by its exit code.
       if (argv.includes('show-ref')) {
         const ahead = tctl.aheadOf?.[t.main]
         const heads = tctl.heads?.[t.main] ?? (Array.isArray(ahead) ? ahead.map(b => (typeof b === 'string' ? b : b.branch)) : [])
         return answer({ exitCode: heads.includes((argv[argv.length - 1] as string).replace('refs/heads/', '')) ? 0 : 1, stdout: '', stderr: '' })
       }
-      // A branch's reflog, newest entry first, as `git reflog show --date=unix --format=%gd` prints it.
       if (argv.includes('reflog')) {
         const branch = (argv[argv.length - 1] as string).replace('refs/heads/', '')
         const ahead = tctl.aheadOf?.[t.main]
@@ -1231,7 +1039,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       }
       throw new Error(`unexpected git: ${argv.join(' ')}`)
     }
-    // The settings ssh would connect to a host with, as `ssh -G <host>` prints them.
     if (argv[0] === 'ssh' && argv[1] === '-G') {
       const host = argv[argv.length - 1] as string
       const told = tctl.sshHosts?.[host]
@@ -1265,8 +1072,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const before = counts.gh.filter(a => a[2] === 'graphql' && a.some(x => x.includes('headRefName'))).length - 1
       if (typeof merged === 'string' || (tctl.mergedFailsAfter !== undefined && before >= tctl.mergedFailsAfter)) return answer({ exitCode: 1, stdout: '', stderr: typeof merged === 'string' ? merged : 'gh: HTTP 502' })
       if (tctl.mergedAnswer !== undefined) return answer(ok(tctl.mergedAnswer))
-      // Each branch is handed over as a variable of the question, and answered under that variable's
-      // name: its merged pull requests with when the newest merged, and its open ones under `o`.
       const openList = tctl.lists['*']
       const open = [...(tctl.openHeads ?? []), ...(Array.isArray(openList) ? openList.map(row => row.headRefName) : [])]
       const named = argv.flatMap((a, i) => {
@@ -1295,10 +1100,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const json = argv.indexOf('--json')
       const named = argv.slice(3, json).filter((w, i, all) => !w.startsWith('-') && all[i - 1] !== '--repo')[0] ?? ''
       const key = named === '' && tctl.prsHere !== undefined ? tctl.prsHere[cwd ?? ''] : named
-      // A pull request a test keeps for one repository (as owner/name#number, in lower case) is
-      // that repository's alone: gh answers with it when asked of the repository by name, or from
-      // a folder in a checkout of it. A number kept bare is the pull request of whichever
-      // repository gh is asked of.
       const origin = /github\.com[:/](.+?)(\.git)?$/.exec(trees[rootOf(cwd ?? '') ?? '']?.remote ?? '')?.[1]
       const repo = argv.includes('--repo') ? argv[argv.indexOf('--repo') + 1] : origin
       const inRepo = repo === undefined ? undefined : `${repo.toLowerCase()}#${key}`
@@ -1317,8 +1118,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     call: e => {
       reached.push(e.tool)
       if (tctl.denied !== undefined && e.tool !== 'AskUserQuestion') return { deny: tctl.denied }
-      // Where the test says merges land, a merge command that runs merges its pull request, as GitHub
-      // then answers for it, unless it only queues the merge (--auto).
       const command = e.tool === 'Bash' ? String((e as unknown as { command?: unknown }).command ?? '') : ''
       const merging = merged(command)
       const pr = merging === undefined ? undefined : tctl.prs[merging]
@@ -1335,13 +1134,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   })
   store = w.store
   ctl = w.ctl
-  /** A call a session makes, with whatever the watcher does once it has returned settled. */
   const call = async ($t: T$, tool: string, input: object, extra: object = {}) => {
     const r = (await $t.tool.call({ tool, tool_use_id: 'c1', ...input, ...extra } as never)) as R
     await w.clock.settle()
     return r
   }
-  /** What the store holds under the keys beginning `prefix`. */
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
   return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads, limits, hung }
 }

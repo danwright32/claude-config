@@ -902,7 +902,6 @@ test('a result reads with the parts it was judged from, one stored before parts 
     expect(readResult('o1', { ...two, ...change })).toEqual({ unread: why })
 })
 
-
 test('R5: a result an earlier guard could not judge asks first only whether it met what it promised, the question kept beside the result and never on it, and Yes settles it with nothing more asked', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w, WORDS_ONLY)
@@ -4557,7 +4556,6 @@ test('a settled result is moved out to the archive once it is KEEP_DAYS old and 
   expect(w.archive()).toEqual([])
   await w.clock.advance(DAY + HOUR)
   await again($, w, 's3')
-  // The met one of a job whose pass still stands is kept: the list of merges with no result reads it.
   expect(kept(w).map(r => r.offer).sort()).toEqual(['o1', 'o7', 'o8'])
   expect(w.archive().map(l => [l.kind, l.key, (l.value as { verdict: string }).verdict])).toEqual([['archived', 'result:o5', 'met'], ['archived', 'result:o6', 'short']])
   expect(of(w.events(), 'swept').at(-1)).toMatchObject({ mode: 'start', results: 2, keepDays: KEEP_DAYS })
@@ -4573,7 +4571,6 @@ test('a record beside a settled result that another write changes just as it is 
   const beside = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
   const theirs = { ...beside, typed: [...beside.typed, { at: iso(T0 + HOUR), day: '2026-12-02', words: 'and on which copy', step: 'decide' }] }
   w.store['resultAsked:o5'] = beside
-  // Dan has been shown what he typed there, so nothing of it keeps the result.
   w.store.typedShown = { v: 1, at: iso(T0), shown: [`o5:decide:${iso(T0)}`] }
   w.tctl.raceAtDelete = { key: 'resultAsked:o5', value: theirs }
   await w.clock.advance(KEEP_DAYS * DAY + HOUR)
@@ -4581,10 +4578,8 @@ test('a record beside a settled result that another write changes just as it is 
   expect(kept(w)).toEqual([])
   expect(w.store['resultAsked:o5']).toEqual(theirs)
   expect(of(w.events(), 'swept').at(-1)).toMatchObject({ results: 1, raced: 1, short: false })
-  // The words he typed are in no line of the archive, the line of the record that stayed included.
   expect(w.archive().map(l => l.key)).toEqual(['result:o5', 'resultAsked:o5'])
   expect(JSON.stringify(w.archive())).not.toContain('was the cache cold')
-  // What the other write added is shown to him at the next start, and only then does the record go.
   w.logs.length = 0
   await w.clock.advance(DAY + HOUR)
   await again($, w, 's3')
@@ -4601,12 +4596,10 @@ test('R7 reader: a settled result past its keep days stays, with the record besi
   }
   w.store['resultAsked:o5'] = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
   await w.clock.advance(KEEP_DAYS * DAY + HOUR)
-  // Nobody at the prompt: his words cannot be shown, so nothing is removed.
   await again($, w, 'h1', false)
   expect(kept(w).map(r => r.offer)).toEqual(['o5'])
   expect(w.store['resultAsked:o5']).toBeDefined()
   expect(w.archive()).toEqual([])
-  // With him there they are shown, and the next clearing out moves both out.
   w.logs.length = 0
   await again($, w, 's2')
   expect(readerLines(w)).toEqual([
@@ -4633,14 +4626,11 @@ test('whichever read of the store a start is refused, a settled result and the r
       label: 'measured', verdict: 'short', shipped: false, basis: 'timed over 20 loads', measured: { text: 'it loads in 2.6 seconds', number: 2.6 }, question: 'q5', answer: { at: iso(T0), chose: 'ship' },
     }
     w.store['resultAsked:o5'] = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
-    // Shown an hour ago, so the result is due to go and the reader itself reads no record at this start.
     w.store.typedShown = { v: 1, at: iso(T0 + KEEP_DAYS * DAY), shown: [`o5:decide:${iso(T0)}`] }
-    // No clearing out has run today, so each start runs one.
     delete w.store['sweep:last']
   }
   await w.clock.advance(KEEP_DAYS * DAY + HOUR)
   const SAID = `${FAILED}clear out its store (the store could not be read), so nothing more was moved out`
-  // The store refuses one read a start, each in turn, through the reads of the clearing out.
   let hit = 0
   let cleared = 0
   for (let n = 1; n <= 80 && cleared < 3; n++) {
@@ -4660,7 +4650,6 @@ test('whichever read of the store a start is refused, a settled result and the r
     expect(w.logs.filter(l => l.includes('read the results waiting at this start'))).toEqual([])
   }
   expect(hit).toBeGreaterThan(0)
-  // The control: with every read answered the same result is moved out.
   expect(cleared).toBe(3)
   expect(kept(w)).toEqual([])
   expect(w.store['resultAsked:o5']).toBeUndefined()

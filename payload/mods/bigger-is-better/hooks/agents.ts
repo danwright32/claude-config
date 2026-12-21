@@ -1,29 +1,3 @@
-// The agents feature: how a job the main session hands to an agent is built under Dan's pick.
-//
-// The main session records a dispatch for the issue an agent will work on, under one route: the
-// offer Dan picked a version of, an offer this session released while nobody could answer it (the
-// Mac asleep, or a session with nobody at the prompt), an urgent patch this session declared, a
-// pairing the committed list exempts, or an exemption. The agent, whose worktree is on a branch
-// that names no issue, makes one call first, a claim naming that issue, and the pass it gets is the
-// one the route allows. An agent whose issue has no dispatch from its own main session gets no
-// pass, is told to hand back both versions, and is told which route fits which job. Nothing else an
-// agent can call makes a pass. DISPATCH_ROUTES lists the routes with the kind of pass each writes,
-// and unrouted() names a kind of pass with no route and no reason to need none.
-//
-// A reviewer's worktree is on a throwaway branch and is not judged. The name the orchestrate
-// skill's brief gives that branch is REVIEWER_BRANCH_SHAPE, here and nowhere else in the mod, and
-// that skill's suite fails when the two differ. Any branch in the folder that shape opens with
-// counts as one, whatever follows the folder, and so does any branch that ends as the shape does,
-// whatever comes before the ending.
-//
-// It holds and refuses no edit. What it refuses is input to the mod's own tools.
-//
-// A caller can rely on: readDispatch giving a dispatch whole or the reason it is none, by the reader
-// of the format that wrote it; a dispatch under any route but Dan's pick never replacing one this
-// session recorded from his answer; an agent's claim reading again what its route stands on (the
-// offer, the release, the urgent patch, the pairings list), so the pass holds what the store and the
-// list hold at the claim; and sweptDispatches never throwing.
-
 import type { EngineInterface, On } from 'claude-code'
 import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { among, isCount, isTime } from './kept-values.ts'
@@ -247,7 +221,6 @@ export const readDispatch = (subject: string, kept: unknown): { dispatch: Dispat
 }
 
 const DISPATCH_PREFIX = 'dispatch:'
-/** The key an issue's dispatch is kept under, from the issue's subject (passes.ts, issueSubject). */
 export const dispatchKey = async (subject: string): Promise<string> => `${DISPATCH_PREFIX}${await sha256(subject)}`
 
 // ---- What the tools take ----

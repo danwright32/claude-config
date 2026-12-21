@@ -1,42 +1,3 @@
-// The owed feature: a job that goes ahead before Dan chose between two versions, and the question
-// the guard owes him for it afterwards. Two tools write such a job. `urgent` passes a patch for
-// something broken in production at once. `release` passes a job as it was asked for while nobody
-// can answer the offer: the Mac asleep, or a session with nobody at the prompt. Scope modes saying
-// Dan is away passes nothing for a session at the prompt (`releaseAbsence` says why).
-//
-// Each writes its question to the store first, reads it back, and only then writes the pass, so a
-// pass is never given with no question behind it. A question is kept under `owed:<id>`, outlives
-// its session, and is closed only by a label Dan chooses in the dialog, under the guard's own
-// wording. The claim tool reads none of it, and one answer alone is a pick: the version he chooses
-// at the question of a release nothing was built under, which the hook that read his answer writes
-// to the offer, still waiting, through the offer's own write.
-//
-// A caller can rely on: readOwed giving a question whole or the reason it is none, by the reader of
-// the format that wrote it; an urgent question coming due only from a merge the guard saw, a merged
-// pull request GitHub lists, or is it live's verdict, never from what a session says; a pick being
-// written to an offer only from a label Dan chose in the dialog, on the question as the guard words
-// it from that offer; a checkout
-// with no GitHub remote being said once for a question and kept on it, and every other failure to
-// ask GitHub being said each time; a turn end
-// held for a question once in a chain of turn ends and only with somebody at the prompt; and
-// listed never throwing.
-//
-// Scope modes and is it live are read where they are loaded. Neither loaded reads as Dan home and
-// awake and the patch not yet live, which is the reading that asks him.
-//
-// Another feature of the guard asks Dan a question of its own here, due from the start, and it is
-// kept, listed, held for, asked and answered as the two above are. Through `oweAsked` it hands over
-// the parts of a question, which hooks/asked.ts reads and draws, and `converted` rewrites one kept
-// as words and answers by an older version as one built from parts, in place.
-//
-// Every question is asked from parts. The record of an urgent patch or of a release holds no words
-// of a question: its question is put into words from the record, in place and under the same id,
-// when the patch comes due and before a question is held for, noted, asked or recommended on. A
-// release's question says whether anything was built under it, which is read from git each time
-// until Dan is first shown the question. A question built from parts is asked only once the session
-// has given its recommendation through the `recommend` tool, and after Dan typed at it only with a
-// reply to his words, which are kept with it.
-
 import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 import type { BiggerIsBetterOwed } from '../types/index.d.ts'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
@@ -1529,14 +1490,6 @@ async function mainAt($: EngineInterface, cwd: string): Promise<string | null> {
 /** What another feature has waiting on Dan in this repository at a session start: the lines to say, each count for the list's own line in the events file, and what that feature does once its lines have been said. */
 export type Waiting = { lines: string[]; counts: Record<string, number>; said?: () => Promise<void> }
 
-/**
- * The session start's list, the one place the guard says what waits on Dan: the questions still open
- * in this repository are listed to Dan where he is there to read them, or noted for the morning
- * report while the Mac is asleep.
- * What another feature has waiting (`more`) is said after them, to the same reader, and the urgent
- * patches whose checkout has no GitHub remote are named last: that line asks nothing of him now.
- * Never throws.
- */
 export async function listed($: EngineInterface, cwd: string, more: Waiting = { lines: [], counts: {} }): Promise<void> {
   await step($, 'list the questions it owes Dan at this start', 'they are not listed here, and a turn end is still held for one that is due', async () => {
     const all = await allOwed($)
@@ -1549,7 +1502,6 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
     if (!mine.length && !more.lines.length) return
     const fresh: Owed[] = []
     const asked: Record<string, number> = {}
-    // The questions this start has just said have no remote: each has had its line, so the list leaves it out.
     const told = new Set<string>()
     for (const o of mine) {
       let f = await passDue($, o)
@@ -1570,8 +1522,6 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
       for (const o of due) await noted($, o)
     } else if ((await headlessOf($)) === false && (await scopeSays($, 'isAway')) !== true) {
       const repo = base(here ?? '')
-      // A release is named by whether anything was built under it, so each one the list will name
-      // is measured and put into words first.
       const listed: Owed[] = []
       for (const [i, o] of due.entries()) listed.push(o.kind === 'released' && i < LISTED_MAX ? await wordedOr($, o) : o)
       if (listed.length) await $.ui.log(`${GUARD_SAID} has ${many(listed.length, 'question')} waiting on you in ${repo}: ${some(listed.map(o => named(o, now)))}. The session asks at the end of its first turn.`)

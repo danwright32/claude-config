@@ -654,7 +654,6 @@ test('the sweep moves out a pass that ended and a session pass left behind, once
   expect(passesKept(w)).toEqual([])
   expect(Object.keys(w.store).filter(k => k.startsWith('offer:'))).toEqual([])
   expect(sweepLine(w).at(-1)).toMatchObject({ offers: 1, passes: 2, kept: 0 })
-  // The offer is removed last, so a clearing out stopped part way leaves no pass naming an offer that is gone.
   expect(w.archive().map(l => String(l.key).split(':')[0])).toEqual(['pass', 'pass', 'claimed', 'offer'])
   expect(w.archive().find(l => l.key === 'offer:o1')).toMatchObject({ kind: 'archived', value: { id: 'o1', state: 'picked' } })
 })
@@ -709,7 +708,6 @@ test('a store past four fifths of what it can hold is said once to a session whe
   expect(sweepLine(w)).toHaveLength(1)
   expect(w.logs).toEqual([])
   expect(sweepLine(w)[0]).toMatchObject({ limit: STORE_LIMIT, chars: JSON.stringify({ 'offer:odd': { v: 9 } }).length })
-  // A kind the sweep never counted before: the whole store is what fills.
   w.store['dispatch:big'] = { v: 9, filler: 'x'.repeat(Math.ceil(STORE_LIMIT * STORE_WARN_SHARE)) }
   await w.clock.advance(SWEEP_EVERY_MS + 1)
   await start($, w)
@@ -1067,7 +1065,6 @@ test('the jobs kept under an offer go with the offer, and an offer stays while a
   await answered($, w, 'o2')
   expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toBeUndefined()
   await answered($, w, 'gone', TWO, 'As asked')
-  // A job whose branch holds no pass any more, under an offer nothing else names.
   w.store['claimed:gone'] = {
     v: 1,
     offer: 'gone',

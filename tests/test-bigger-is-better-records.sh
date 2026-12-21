@@ -1,24 +1,4 @@
 #!/bin/bash
-# The bigger is better guard's record files (claude-config#4178), written, read and rotated by a REAL
-# /bin/sh on throwaway folders, with the folder rule and every shell call imported from
-# payload/mods/bigger-is-better/hooks/records.ts itself, never a copy. The mod's own tests run with no
-# shell, so they answer for these calls with a fake (tests/world.ts); this suite holds the calls to
-# what that fake assumes, and measures where the writes LAND rather than trusting the variable that
-# is meant to move them (L322, L528).
-#   - With CLAUDE_BIGGER_IS_BETTER_DIR's value handed in, every line lands in that folder and nothing
-#     is made under HOME; with none, the lines land in HOME's .claude-bigger-is-better; a value that
-#     is no absolute path gives no folder at all.
-#   - An append adds a line and never replaces the file, and a decisions file that cannot be written
-#     does not stop the errors file being written by its own call (L561).
-#   - The read hands back every line as it was written and changes nothing, reads a file not there
-#     yet as nothing, and fails on one it cannot read.
-#   - The rotation moves an events file over the bound aside whole, leaves one at or under the bound,
-#     never touches the decisions or errors file however big, and a name already taken or a rename
-#     that fails leaves the events file where it was, byte for byte.
-#   - The pruning of the archive file drops a line past its keep and takes the words Dan typed out
-#     of the lines it keeps, leaves a file with nothing to prune untouched, and loses no line of a
-#     file a stopped run left aside; and the search of it prints the key of each pass that had
-#     ended when it was moved out, and fails on a file it cannot read.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -382,7 +362,6 @@ const seeded = () => {
     r.status === 0 && printed.length === F.REAL_CASES.cases.length && wrong.length === 0, `status=${r.status} lines=${printed.length} stderr=${(r.stderr ?? '').trim().slice(0, 120)} wrong=${wrong.join(' | ')}`)
 }
 {
-  // The pruning of the archive file, on this machine's own sh and awk.
   n++
   const d = home()
   const T = Date.UTC(2026, 11, 21, 15, 0, 0)
@@ -418,7 +397,6 @@ const seeded = () => {
   const ino = lstatSync(file).ino
   const second = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
   const untouched = text(file) === before && lstatSync(file).ino === ino
-  // A file a stopped run left aside: its lines come back, pruned, and the file aside is gone.
   writeFileSync(aside, [old, kept[0]].map(l => `${l}\n`).join(''))
   const third = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
   const carried = text(file).split('\n').filter(Boolean)
@@ -430,7 +408,6 @@ const seeded = () => {
     `none=${none.status}:${none.stdout.trim()}:${noneMade} first=${first.status}:${first.stdout.trim()}:${(first.stderr ?? '').trim().slice(0, 200)} lines=${after.length} values=${values}:${JSON.stringify(read.map(l => l.value)).slice(0, 400)} second=${second.status}:${second.stdout.trim()}:${untouched} third=${third.status}:${carried.length}:${existsSync(aside)}`)
 }
 {
-  // The search of the archive file for passes that had ended, on this machine's own grep and sed.
   n++
   const d = home()
   const T = Date.UTC(2026, 11, 21, 15, 0, 0)
@@ -446,8 +423,8 @@ const seeded = () => {
   ].map(l => `${l}\n`).join(''))
   const found = run(R.archiveEndedArgv(d))
   chmodSync(file, 0o000)
-  // Root reads a file whatever its mode, so there the unreadable file cannot be made and is not judged.
-  const shut = process.getuid?.() === 0 ? { status: 1, stdout: '' } : run(R.archiveEndedArgv(d))
+  const notJudgedAsRootWhoReadsAFileWhateverItsMode = { status: 1, stdout: '' }
+  const shut = isRoot ? notJudgedAsRootWhoReadsAFileWhateverItsMode : run(R.archiveEndedArgv(d))
   chmodSync(file, 0o600)
   say('the search of the archive file prints the key of each pass that had ended when it was moved out and of nothing else, prints nothing where there is no file yet, and fails on a file it cannot read',
     absent.status === 0 && absent.stdout === '' && found.status === 0 && found.stdout === 'pass:0a1b2c\npass:77aa77\n' && shut.status !== 0 && shut.stdout === '',

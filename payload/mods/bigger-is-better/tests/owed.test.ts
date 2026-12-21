@@ -1286,7 +1286,6 @@ test('an answered question is archived without the words Dan typed and removed f
   const held = structuredClone(kept)
   await w.clock.advance(DAY)
   await again($, w, 's4')
-  // The pass the release gave still stands, and a change under it reads the answered question for its offer.
   expect(owedKeys(w)).toEqual([key])
   expect(w.archive().filter(l => l.key === key)).toEqual([])
   await merged($, w, '12-faster-report', 34)

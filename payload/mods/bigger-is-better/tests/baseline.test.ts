@@ -521,8 +521,6 @@ test('a branch that already holds a live pass keeps it, and one whose pass ended
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 0, standing: 1, ended: 1 })
 })
 
-// Two passes moved out of the store to the archive file, as the clearing out writes them: one that
-// had ended on 8-old-job, and one for a single session, left unused, on 12-faster-report.
 const moved = async (w: TW) => {
   const ended = { v: 1, subject: `${APP}@8-old-job`, kind: 'released', from: 'tool', at: iso(T0 - 40 * DAY), session: 's0', headless: true, agent: null, lasting: true, used: iso(T0 - 40 * DAY), ended: { at: iso(T0 - 30 * DAY), why: 'released' } }
   const unused = { v: 1, subject: `${APP}@12-faster-report`, kind: 'exempt', from: 'tool', at: iso(T0 - 40 * DAY), session: 's0', headless: false, agent: null, lasting: false, used: iso(T0 - 40 * DAY), exempt: { reason: 'small mechanical edit', why: 'renaming one helper' } }

@@ -1,17 +1,4 @@
 #!/bin/bash
-# Every key the bigger is better guard writes to its store has a removal rule (claude-config#5555).
-# The store holds a fixed number of characters and refuses every write once it is full, so a kind of
-# record with no rule fills it for good. The keys are read out of the mod's own source, never from a
-# list kept here, and the rules from payload/mods/bigger-is-better/hooks/settled.ts itself.
-#   - Every text in the hooks that could be a store key (a constant holding "word:" or "word:word",
-#     a constant named as a key, the head of a template that begins "word:") falls under a rule of
-#     the table, or is one of the few named here as what a pass is for, which is hashed into a key
-#     and is never one itself.
-#   - Every rule of the table is for a key the hooks still spell, so the table holds no rule for a
-#     record nothing writes, but for one marked as retired.
-#   - No hook calls the store's own write or removal but store-calls.ts, and only versions.ts and
-#     settled.ts import its unchecked writers, so no write can go round the check of the table.
-#   - A write to a key with no rule throws before the store is asked.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -46,8 +33,7 @@ let n = 0
 const files = readdirSync(hooks).filter(f => f.endsWith('.ts')).sort()
 const source = Object.fromEntries(files.map(f => [f, readFileSync(`${hooks}/${f}`, 'utf8')]))
 
-// What a pass is for, spelled with a colon as a key is: each is hashed into the key of its pass.
-const SUBJECTS = { 'issue:': 'the subject of a pass for an issue', 'tree:': 'the subject of a result kept for a checkout', 'pairing:': 'the subject of a pass a pairing gave' }
+const WHAT_A_PASS_IS_FOR_WHICH_IS_HASHED_INTO_ITS_KEY = { 'issue:': 'the subject of a pass for an issue', 'tree:': 'the subject of a result kept for a checkout', 'pairing:': 'the subject of a pass a pairing gave' }
 const found = new Map()
 const note = (text, file) => found.set(text, [...(found.get(text) ?? []), file])
 for (const [file, text] of Object.entries(source)) {
@@ -57,12 +43,12 @@ for (const [file, text] of Object.entries(source)) {
 }
 {
   n++
-  const bare = [...found].filter(([text]) => S.ruleOf(text) === undefined && !(text in SUBJECTS)).map(([text, at]) => `${text} (${[...new Set(at)].join(', ')})`)
+  const bare = [...found].filter(([text]) => S.ruleOf(text) === undefined && !(text in WHAT_A_PASS_IS_FOR_WHICH_IS_HASHED_INTO_ITS_KEY)).map(([text, at]) => `${text} (${[...new Set(at)].join(', ')})`)
   say('every text in the hooks that could be a store key falls under a removal rule in settled.ts', found.size >= 15 && bare.length === 0, `found=${found.size} with no rule: ${bare.join(' | ')}`)
 }
 {
   n++
-  const idle = Object.keys(SUBJECTS).filter(s => !found.has(s) || S.ruleOf(s) !== undefined)
+  const idle = Object.keys(WHAT_A_PASS_IS_FOR_WHICH_IS_HASHED_INTO_ITS_KEY).filter(s => !found.has(s) || S.ruleOf(s) !== undefined)
   say('each text named here as what a pass is for is still spelled in the hooks and is under no rule', idle.length === 0, idle.join(' | '))
 }
 {
@@ -105,7 +91,6 @@ else
     esac
   done <<<"$out"
   done_line="$(printf '%s\n' "$out" | grep -c "^DONE	$EXPECTED\$")"
-  # Judged by the count run against the count expected, so a check that never ran is a failure.
   [ "$seen" -eq "$EXPECTED" ] && [ "$done_line" -eq 1 ] && check "all $EXPECTED checks ran" ok || check "all $EXPECTED checks ran" "$seen ran: $out"
 fi
 

@@ -1,11 +1,3 @@
-// What a dispatched agent's claim keeps beside its pass: the release or the urgent patch its branch
-// is built under, which a pass has no field for. The merge of that branch is read against it, so a
-// job an agent built is judged at its merge as the main session's own is: an urgent patch's
-// question comes due (owed.ts), and a released job is sized against the version asked for
-// (results.ts).
-//
-// A record names the format that wrote it (`v`) and is read by that format's reader and no other.
-
 import type { EngineInterface } from 'claude-code'
 import { isTime, isWords as words } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'

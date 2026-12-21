@@ -1,21 +1,3 @@
-// What leaves the bigger is better guard's store, and when: the removal rule of every key the guard
-// writes, in one table, and the one clearing out that applies them. A record that is settled (no
-// hold, pass or question of Dan's still reads it) is written to the archive file and then removed.
-//
-// The store holds a fixed number of characters and refuses every write once it is full, so nothing
-// may stay in it for want of a rule: a write to a key with no rule in the table throws.
-//
-// It imports no feature of the guard, since every feature writes through versions.ts, which calls
-// this module. A feature hands over the reader of its own records with `reads`, and the rules here
-// judge what those readers give back, so a record is judged by nothing but the code that reads it.
-//
-// A caller can rely on: a record that does not read, or whose reader is not loaded, never leaving,
-// and holding back every record it could be naming; a record leaving only once its archive line is
-// written, and only at the version it was judged at; records that read each other leaving as one
-// set, an offer after everything that names it, so a set another write cut short leaves nothing
-// naming a record that is gone; and `clearedOut` throwing where the store fails, with nothing
-// removed that was not archived first.
-
 import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { GUARD_SAID } from './feature.ts'
@@ -26,52 +8,28 @@ import { step } from './step.ts'
 import { TRIES, deleteAt, readAt, wrote, wroteAt } from './store-calls.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
-/** The characters the store can hold, as Claude Code counts them: the whole store as one JSON text. */
 export const STORE_LIMIT = 4_194_304
-/** The share of STORE_LIMIT past which a session is told the store is filling. */
 export const STORE_WARN_SHARE = 0.8
-/** The days an offer nobody picked up, a pass that ended and a dispatch are kept while their session is still open. */
 export const KEEP_DAYS = 14
 export const UNBUILT_BIGGER_PICK_KEEP_DAYS = 90
-/** The days an answered question is kept, so the session that asked can still read the answer back. */
 export const ANSWERED_KEEP_DAYS = 1
-/** How long a session has been seen closed before its records count as settled: a session quit and resumed within it finds them. */
 export const CLOSED_KEEP_MS = DAY_MS
-/** The store is cleared out once in this long, unless a write finds it full. */
 export const SWEEP_EVERY_MS = DAY_MS
-/** How many days a lasting pass may go unused before the log says so. It ends no pass until the measured number is set (#4186). */
 export const PASS_IDLE_DAYS_TEST_BAR = 14
-/** When the store was last cleared out whole, by the guard's clock. */
 export const SWEPT_KEY = 'sweep:last'
-/** What the clearing out keeps between runs: who is clearing out now, how full the store was, and when each session was first seen closed. */
 export const SETTLED_KEY = 'sweep:settled'
-// A clearing out that has not finished in this long is taken for stopped, and another may start.
-const LEASE_MS = 30 * 60 * 1000
-// How long a clearing out may take on the path of a write that found the store full: a hook has
-// GUARD_LIMIT_MS (review.ts) to answer, and the write is still to be tried again inside it.
+const LEASE_TAKEN_FOR_STOPPED_AFTER_MS = 30 * 60 * 1000
 const RELIEF_MS = 4_000
-// Records written to the archive by one call, so a first clearing out starts a few programs and not thousands.
-const CHUNK = 40
+const RECORDS_ARCHIVED_BY_ONE_CALL = 40
 
-// ---- What a feature's reader hands over ----
-
-/** A pass: `bigger` where it was claimed under a pick of the bigger version, `at` as the record words when it was kept. */
 export type PassView = { subject: string; lasting: boolean; session: string; at: string; kind: string; live: boolean; endedAt?: number; usedAt: number; offer?: string; bigger: boolean }
-/** An offer: `bigger` where Dan picked its bigger version, `sessions` the one that made it and the one he answered in. */
 export type OfferView = { state: 'pending' | 'picked' | 'declined'; bigger: boolean; touchedAt: number; pickedAt?: number; sessions: string[] }
-/** A result: `settled` where nothing of it waits on Dan, and each question of his it names, with whether his answer was copied into it. */
 export type ResultView = { settled: boolean; touchedAt: number; questions: { owed: string; answered: boolean }[] }
-/** The record beside a result: each entry of words Dan typed, as the record of what he was shown names one, and the question of its judge step. */
 export type AskedView = { typed: string[]; questions: { owed: string; answered: boolean }[] }
-/** The jobs claimed under an offer. */
 export type ClaimedView = { jobs: { subject: string; bigger: boolean; ended: boolean; session: string; at: number }[] }
-/** A pick offered again: the offer that replaced it. */
 export type ReplacedView = { by: string; at: number; session: string }
-/** A dispatch, with every offer it names. */
 export type DispatchView = { at: number; session: string; offers: string[] }
-/** What an agent's branch is built under: the offer it was released from, or the urgent patch's question. */
 export type HandedView = { subject: string; lasting: boolean; session: string; at: string; released?: string; urgent?: string }
-/** A question owed to Dan. */
 export type OwedView = { kind: string; subject: string; session: string; offer?: string; answeredAt?: number; due: boolean }
 export type Views = {
   pass: PassView
@@ -91,26 +49,14 @@ export type Views = {
 type Reader<K extends keyof Views> = (id: string, value: unknown) => Views[K] | undefined
 
 const READERS: { [K in keyof Views]?: Reader<K> } = {}
-/**
- * Hands over the reader of one kind of record: what the store holds under a key of that kind, as
- * the rules here judge it, or undefined where it does not read. `id` is the key past its prefix.
- */
 export const reads = <K extends keyof Views>(kind: K, reader: Reader<K>): void => {
   ;(READERS as Record<string, unknown>)[kind] = reader
 }
 
-// ---- The table ----
-
 type Kind = keyof Views | 'kept' | 'retired'
-/** How a record leaves the store: archived by a rule of its own, archived with the offer it belongs to, never, or removed as a key no longer written. */
 export type Removal = 'archived when settled' | 'archived with its offer' | 'never' | 'removed'
-/** The removal rule of one key, or of every key that begins with `key` where `whole` is not set. */
 export type Rule = { key: string; whole?: true; kind: Kind; removal: Removal; when: string }
 
-/**
- * Every key the guard writes to its store, with how a record under it leaves. A key is matched
- * whole first, then by what it begins with. A write to a key not listed here throws (versions.ts).
- */
 export const REMOVAL_RULES: readonly Rule[] = [
   {
     key: 'pass:',
@@ -149,35 +95,19 @@ export const REMOVAL_RULES: readonly Rule[] = [
   { key: 'sweep:dispatches', whole: true, kind: 'retired', removal: 'removed', when: 'At the next clearing out: nothing writes or reads it any more.' },
 ]
 
-/** The rule a store key falls under, or undefined for a key the table does not list. */
 export const ruleOf = (key: string): Rule | undefined => REMOVAL_RULES.find(r => r.whole && r.key === key) ?? REMOVAL_RULES.find(r => !r.whole && key.startsWith(r.key))
 
-/** Throws for a key with no removal rule: a record nothing ever removes fills the store for good. */
 export const declared = (key: string): void => {
   if (ruleOf(key) === undefined) throw new Error(`the store key ${JSON.stringify(key).slice(0, 80)} has no removal rule in settled.ts, so nothing would ever take what is kept under it out of the store`)
 }
-
-// ---- The rules ----
 
 type Rec = { key: string; value: unknown }
 type Group = { offerKey?: string; besides: string[]; unread: boolean; offer?: OfferView; result?: ResultView; asked?: AskedView; claimed?: ClaimedView; replaced?: ReplacedView; page?: Views['page'] }
 type Node = { keys: string[]; last: string[]; ok: boolean; needs: string[] }
 
-/** What a judging is made at: the time, this session, the sessions open now (null where they could not be read) and when each other session was first seen closed. */
 export type JudgedAt = { now: number; mine: string; open: ReadonlySet<string> | null; closed: Readonly<Record<string, string>> }
-/**
- * What a judging found: the keys that may leave, in sets that leave together and in the order to
- * remove them; how many records did not read; when each session a record names was first seen
- * closed; every pass that read; and each record of a worktree, which leaves if its folder is gone.
- */
 export type Judged = { bundles: string[][]; unread: number; closed: Record<string, string>; passes: PassView[]; onDisk: { key: string; root: string }[]; unbuiltPicksPastTheirKeep: string[] }
 
-/**
- * Which of `records` are settled at `at`. Pure. A record that does not read stays, and so does
- * everything it could be naming: a pass, a record of claimed jobs or of an agent's branch that
- * does not read holds every pass and offer; a dispatch or a replaced pick, every offer; a question,
- * every pass, offer and agent branch; a result, its own offer and every question.
- */
 export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
   const aged = (ms: number) => at.now - ms > KEEP_DAYS * DAY_MS
   const passes: { key: string; v: PassView }[] = []
@@ -283,22 +213,19 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
   const groupNode = (id: string) => `offer:${id}`
   const unbuiltPicks: { node: string; key: string }[] = []
 
-  // A subject an urgent patch still waits on: its own, and each branch an agent built it on.
-  const urgent = new Set<string>()
+  const subjectsAnUrgentPatchWaitsOn = new Set<string>()
   for (const [id, o] of owed) {
     if (o.v.kind !== 'urgent' || o.v.answeredAt !== undefined || o.v.due) continue
-    urgent.add(o.v.subject)
-    for (const h of handed) if (h.v.urgent === id) urgent.add(h.v.subject)
+    subjectsAnUrgentPatchWaitsOn.add(o.v.subject)
+    for (const h of handed) if (h.v.urgent === id) subjectsAnUrgentPatchWaitsOn.add(h.v.subject)
   }
-  // The offers with a job under a bigger pick, not yet ended, on each subject: the pass that ends
-  // such a job is the one written over the ended pass, so the two leave together.
-  const openJobs = new Map<string, Set<string>>()
+  const offersWithAnUnendedBiggerJobOn = new Map<string, Set<string>>()
   for (const [id, g] of groups)
     for (const j of g.claimed?.jobs ?? []) {
       if (!j.bigger || j.ended) continue
-      const on = openJobs.get(j.subject) ?? new Set<string>()
+      const on = offersWithAnUnendedBiggerJobOn.get(j.subject) ?? new Set<string>()
       on.add(id)
-      openJobs.set(j.subject, on)
+      offersWithAnUnendedBiggerJobOn.set(j.subject, on)
     }
   const settledResult = (offer: string | undefined): boolean => {
     const g = offer === undefined ? undefined : groups.get(offer)
@@ -307,13 +234,12 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
 
   for (const p of passes) {
     const v = p.v
-    // A pass that still passes leaves only as one its session left behind: for one session, and unused for KEEP_DAYS.
     const timed = v.live ? !v.lasting && aged(v.usedAt) : aged(v.endedAt ?? at.now) || shut([v.session])
     nodes.set(p.key, {
       keys: [p.key],
       last: [],
-      ok: !held.passes && timed && (!v.bigger || settledResult(v.offer)) && !urgent.has(v.subject),
-      needs: [...(openJobs.get(v.subject) ?? [])].map(groupNode),
+      ok: !held.passes && timed && (!v.bigger || settledResult(v.offer)) && !subjectsAnUrgentPatchWaitsOn.has(v.subject),
+      needs: [...(offersWithAnUnendedBiggerJobOn.get(v.subject) ?? [])].map(groupNode),
     })
   }
 
@@ -364,14 +290,11 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
     nodes.set(h.key, { keys: [h.key], last: [], ok: !held.handed && aged(Date.parse(h.v.at)) && !stands && (q === undefined || q.v.answeredAt !== undefined || q.v.due), needs: [] })
   }
 
-  // A result that names a question without his answer in it still reads the question for it.
   const unanswered = new Set([...groups.values()].flatMap(g => [...(g.result?.questions ?? []), ...(g.asked?.questions ?? [])].filter(q => !q.answered).map(q => q.owed)))
   for (const [id, o] of owed) {
     const v = o.v
     const releasedPasses = v.kind === 'released' && (held.passes || passes.some(p => p.v.live && p.v.kind === 'released' && p.v.subject === v.subject))
     const about = v.offer === undefined ? undefined : groups.get(v.offer)
-    // An offer still waiting does not hold the question: his answer wrote its pick when he gave it,
-    // and the offer waits for the question, so each holding the other would keep both for good.
     const offerUnread = about !== undefined && about.unread
     nodes.set(o.key, {
       keys: [o.key],
@@ -386,7 +309,6 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
     nodes.set(a.key, { keys: [a.key], last: [], ok: !held.asks && (q === undefined || q.v.answeredAt !== undefined), needs: [] })
   }
 
-  // A record leaves only with everything it needs gone, so one that needs a record that stays, stays.
   for (let changed = true; changed; ) {
     changed = false
     for (const n of nodes.values()) {
@@ -396,7 +318,6 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
     }
   }
 
-  // Records that need each other leave as one set.
   const root = new Map<string, string>()
   const find = (id: string): string => {
     let at = id
@@ -421,10 +342,6 @@ export const judged = (records: readonly Rec[], at: JudgedAt): Judged => {
   return { bundles, unread, closed, passes: passes.map(p => p.v), onDisk, unbuiltPicksPastTheirKeep: unbuiltPicks.filter(p => nodes.get(p.node)?.ok === true).map(p => p.key) }
 }
 
-// ---- The clearing out ----
-
-// What the archive line of a record holds: the record, without the words Dan typed, which are kept
-// in the store alone and in no record file.
 const forArchive = (key: string, value: unknown): unknown => {
   const kind = ruleOf(key)?.kind
   if (!isFields(value)) return value
@@ -517,7 +434,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   const isHeldByALiveClearingOut = async (stamp: Stamp): Promise<boolean> => {
     if (stamp.began === undefined || stamp.by === undefined) return false
     const age = began - Date.parse(stamp.began)
-    if (age < 0 || age >= LEASE_MS) return false
+    if (age < 0 || age >= LEASE_TAKEN_FOR_STOPPED_AFTER_MS) return false
     const open = await openSessionsOrNull()
     return open === null || open.has(stamp.by)
   }
@@ -624,7 +541,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
           continue
         }
         chunk.push(...unchangedSinceJudged)
-        if (chunk.length >= (hasLease ? CHUNK : 1) && !(await flushed())) {
+        if (chunk.length >= (hasLease ? RECORDS_ARCHIVED_BY_ONE_CALL : 1) && !(await flushed())) {
           short = true
           break
         }
@@ -632,7 +549,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       if (!(await flushed())) short = true
     }
   } finally {
-    await step($, 'give up its turn at clearing out the store', `no other session clears the store out until that turn is ${LEASE_MS / 60_000} minutes old`, async () => {
+    await step($, 'give up its turn at clearing out the store', `no other session clears the store out until that turn is ${LEASE_TAKEN_FOR_STOPPED_AFTER_MS / 60_000} minutes old`, async () => {
       let readRefused: unknown
       for (let tries = 0; tries < TRIES; tries++) {
         let kept: Awaited<ReturnType<typeof readAt>>
@@ -778,11 +695,8 @@ export async function relieved($: EngineInterface, refused: RefusedForSize): Pro
   return { state: moved > 0 ? 'moved-out-and-still-full' : 'nothing-finished' }
 }
 
-/**
- * What a write owes after it lands: a clearing out, off the write's own path, where this session
- * has been open SWEEP_EVERY_MS since it last looked. A session start clears out by itself, so the
- * first write of a session only notes the time. Never throws: a write never fails for it.
- */
+const leftForTheNextWriteToLook = (): void => undefined
+
 export async function looked($: EngineInterface): Promise<void> {
   try {
     const now = await $.clock.now()
@@ -796,17 +710,16 @@ export async function looked($: EngineInterface): Promise<void> {
       void clearedDaily($, 'write')
     })
   } catch {
-    // The look is tried again at the next write.
+    leftForTheNextWriteToLook()
   }
 }
 
-/** Notes that this session's start has cleared out, so its writes look again only SWEEP_EVERY_MS later. Never throws. */
 export async function lookedAtStart($: EngineInterface): Promise<void> {
   try {
     const session = await $.session.id()
     const held = (await $.state.get(settledRef)).value
     await $.state.set(settledRef, { session, looked: await $.clock.now(), fullTold: held?.session === session ? held.fullTold : false })
   } catch {
-    // A write looks for itself where the note could not be kept.
+    leftForTheNextWriteToLook()
   }
 }

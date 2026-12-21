@@ -1,22 +1,3 @@
-// The bigger is better guard's record files, and the one way any feature of the mod writes or reads
-// them: where they are kept, what every line carries, the shell calls that write, read and rotate
-// them, and the mod's own failure line. The first half is pure, so the mod's tests and the
-// repository's shell suite (tests/test-bigger-is-better-records.sh, which runs these scripts against a
-// real /bin/sh) read the same words the mod runs. The second half is what a feature calls.
-//
-// The files, in a folder beside ~/.claude and never inside it, so the sync never carries them and
-// no mod's store is touched by reading them:
-// - decisions.jsonl: every offer made and every choice Dan gave. Never rotated: it is what the
-//   reviews count from, and a few dozen lines a day stay small.
-// - events.jsonl: what the mod did that is no decision (loaded, an offer refused, a picker refused
-//   or left unanswered). Moved aside whole at a session start once it is over ROTATE_BYTES, into
-//   rotated/, and nothing is deleted.
-// - errors.jsonl: the mod's own failures, each written by a call of its own, so the failure of a
-//   write to one of the other two is still kept.
-// - archive.jsonl: a record moved out of the mod's store, under its store key, whole but for the
-//   words Dan typed, which no record file keeps. Appended to, and a line is dropped once it is
-//   ARCHIVE_KEEP_DAYS old.
-
 import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { GUARD_SAID, MOD } from './feature.ts'
@@ -195,7 +176,6 @@ export const ARCHIVE_ENDED_SCRIPT = [
 
 export const archiveEndedArgv = (dir: string): string[] => ['/bin/sh', '-c', ARCHIVE_ENDED_SCRIPT, MOD, `${dir}/${ARCHIVE}`]
 
-/** How a session is named where it is handed to a shell call: a word of letters, digits and dashes. */
 export const SESSION_WORD = /^[A-Za-z0-9-]{1,100}$/
 
 export type Lines = { lines: Record<string, unknown>[]; unread: number }
@@ -221,16 +201,6 @@ export const linesIn = (text: string): Lines => {
   }
   return { lines, unread }
 }
-
-// ---- What a feature calls ----
-//
-// A feature writes a line with `event` (the events file) or `logged` (the file it names), reads
-// one of the files with `readRecords`, and reports a failure of the mod's own with `failed`. A
-// feature never runs a shell call against the folder itself: the folder, the format of a line and
-// the failure line would then each have a second home.
-//
-// Everything here that takes `$` is a function declaration: past an import, the engine follows `$`
-// into a function declaration and into nothing else, so one written as a const fails the load.
 
 const APPEND_MS = 5_000
 const READ_MS = 10_000
@@ -674,11 +644,6 @@ export async function logged($: EngineInterface, file: string, kind: string, res
     return false
   }
 }
-/**
- * The records moved out of the store, each as one line of the archive file, all written by one
- * call so that none of them is there without the others. Throws where they could not be written,
- * and then no record may be removed from the store for them.
- */
 export async function archivedAway($: EngineInterface, records: readonly { key: string; value: unknown }[]): Promise<void> {
   if (records.length === 0) return
   const { dir } = await folderOf($)
@@ -688,10 +653,6 @@ export async function archivedAway($: EngineInterface, records: readonly { key: 
   if (r.exitCode !== 0) throw new Error(`the archive lines could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
 }
 
-/**
- * Prunes the archive file of every line older than ARCHIVE_KEEP_DAYS and of any words Dan typed,
- * and answers how many lines it dropped or changed. Throws where the file could not be pruned.
- */
 export async function archivePruned($: EngineInterface): Promise<number> {
   const { dir } = await folderOf($)
   const { r } = await started($, archivePruneArgv(dir, (await $.clock.now()) - ARCHIVE_KEEP_DAYS * 24 * 60 * 60 * 1000), { timeoutMs: ROTATE_MS })
@@ -699,10 +660,6 @@ export async function archivePruned($: EngineInterface): Promise<number> {
   return Number(r.stdout.trim()) || 0
 }
 
-/**
- * The store key of every pass the archive file holds that had ended when it was moved out. Throws
- * where the file cannot be read, or holds more keys than one call can hand back.
- */
 export async function archivedEnded($: EngineInterface): Promise<Set<string>> {
   const { dir } = await folderOf($)
   const { r } = await started($, archiveEndedArgv(dir), { timeoutMs: READ_MS })
@@ -711,7 +668,6 @@ export async function archivedEnded($: EngineInterface): Promise<Set<string>> {
   return new Set(r.stdout.split('\n').filter(Boolean))
 }
 
-/** One line appended to the events file: what the mod did that is no decision. Never throws. */
 export async function event($: EngineInterface, kind: string, rest: LineRest): Promise<void> {
   await logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
 }

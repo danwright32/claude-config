@@ -1,16 +1,3 @@
-// A bigger pick whose job was offered again, kept beside the offers. A stored offer says nothing of
-// another offer and its format is frozen, so the link from a pick to the offer made in its place is
-// a record of its own: kept under the offer Dan picked, naming the offer that took its place.
-//
-// The record says only that the second offer was made in place of the pick. Whether the pick still
-// counts as one nothing was built under is decided where it is read (unclaimed.ts), from whether
-// Dan has answered that second offer, so a second offer he never answers retires nothing.
-//
-// A record names the format that wrote it (`v`) and is read by that format's reader and no other.
-// A caller can rely on: readReplaced giving a record whole or the reason it is none; replacedAt
-// and keepReplaced throwing where the store fails; and keepReplaced writing over whatever the key
-// held, so the last offer made in place of a pick is the one its record names.
-
 import type { EngineInterface } from 'claude-code'
 import { isTime, isWords } from './kept-values.ts'
 import { OFFER_ID, isFields } from './offer-format-4.ts'
@@ -40,7 +27,6 @@ reads('replaced', (offer, kept) => {
   return 'unread' in read ? undefined : { by: read.replaced.by, at: Date.parse(read.replaced.at), session: read.replaced.session }
 })
 
-/** What the store holds of the pick under `offer` being offered again: its record, why what is kept does not read as one, or nothing. Throws when the store fails. */
 export async function replacedAt($: EngineInterface, offer: string): Promise<{ replaced: ReplacedPick } | { unread: string } | undefined> {
   const held = await readAt($, replacedKey(offer))
   return held.value === undefined || held.value === null ? undefined : readReplaced(offer, held.value)

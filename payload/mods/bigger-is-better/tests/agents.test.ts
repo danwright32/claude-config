@@ -718,7 +718,6 @@ test('a stored dispatch is read back whole, by the format that wrote it, and nev
   }
 })
 
-// The clearing out a start runs. A write of a session open past a day runs one too, with another mode.
 const sweepLine = (w: TW) => lines(w, 'swept').filter(l => l.mode === 'start')
 
 test('a session start removes a dispatch record once it is past the days kept, leaves a newer one, and counts what it cannot read', KIT, async ($, on) => {
@@ -1299,7 +1298,6 @@ test("R8: a record of what an agent branch is built under that does not read is 
 })
 
 test('what an agent branch is built under is kept while its pass stands, at any age, and cleared out once the pass has ended and the record is old', KIT, async ($, on) => {
-  // A branch that names its issue keeps its pass past its session, so the pass outlives KEEP_DAYS.
   const branch = '18-signin-patch'
   const w = await app($, on, branch, [18])
   await urgentBuilt($)
