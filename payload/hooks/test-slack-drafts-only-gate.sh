@@ -818,7 +818,7 @@ done
 # through), and each beside the one change that really makes the value uncertain, which stays refused.
 # Taken from the scripts, not copied: every suite ends `printf 'SUITE-RESULT passed=...'`, read as
 # printf binding SUITE (test-sleep-claim-notes-clock.sh, test-project-list-nudge-wiring.sh);
-# lib/ai-review-common.sh prints a quoted `make-settled.py` beside its `local py`; and a comment
+# lib/ar-review-diff.sh prints a quoted `make-settled.py` beside its `local py`; and a comment
 # saying what a test reads.
 ur_plain() { # ur_plain <name> <line>...: a script in both trees, its first lines UR_TOP
   local name="$1" tree; shift
