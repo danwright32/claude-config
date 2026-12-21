@@ -2727,6 +2727,34 @@ class ScreenshotsSectionTests(unittest.TestCase):
     def section(self):
         return v.load_record(self.ts.RID_H, self.home).get("screenshots_section")
 
+    def keep_copies(self, shared):
+        """Give the head run a copy of the scripts, and the base run either a share of it or a copy
+        of its own."""
+        import pinned
+        head = pinned.copy_folder(self.ts.RID_H, self.home)
+        os.makedirs(os.path.join(head, "scripts"))
+        base = pinned.copy_folder(self.ts.RID_B, self.home)
+        if shared:
+            pinned.share(base, head)
+        else:
+            os.makedirs(os.path.join(base, "scripts"))
+
+    def test_a_base_run_with_scripts_of_its_own_is_refused_and_nothing_is_written(self):
+        self.keep_copies(shared=False)
+        code, out, err = self.run_it()
+        self.assertEqual((code, out), (6, ""))
+        self.assertIn("verification: runs-not-one-version:", err)
+        self.assertIn(self.ts.RID_B, err)
+        self.assertIn("--scripts-of %s" % self.ts.RID_H, err)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (False, "runs-not-one-version"))
+        self.assertEqual(self.gh.pulls[7]["body"], "Fixes the list.\n")
+
+    def test_a_base_run_sharing_the_head_runs_copy_is_written(self):
+        self.keep_copies(shared=True)
+        code, out, err = self.run_it()
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(json.loads(out)["written"])
+
     def test_a_run_that_wrote_the_section_says_so_and_its_receipt_does(self):
         code, out, err = self.run_it()
         self.assertEqual((code, err), (0, ""))

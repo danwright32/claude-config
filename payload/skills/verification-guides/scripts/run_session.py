@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The RUN harness of the verification-guides skill (claude-config#1528).
 
-    run_session.py start --repo <checkout> --sha <40 hex head> --areas <a,b>
+    run_session.py start --repo <checkout> --sha <40 hex head> --areas <a,b> [--scripts-of <head receipt id>]
     run_session.py drive <receipt id> --area <name> -- <drive helper arguments>
     run_session.py stop <receipt id>
     run_session.py status <receipt id>
@@ -14,7 +14,10 @@ receipt id. `drive` runs the project's drive helper (never the Playwright tools,
 may not use) and logs every call against the area it was for. `stop` ends the run. A record of the
 run can only be rendered once the receipt shows serve stopped. `start` also copies this skill into the
 run's own folder and starts the supervisor from the copy, and every later command naming the run is
-run by that copy (pinned.py), so an install of new scripts mid run does not reach those steps.
+run by that copy (pinned.py), so an install of new scripts mid run does not reach those steps. The
+base run of a comparison is started with `--scripts-of <head receipt id>`: that start is run by the
+head run's copy and keeps no copy of its own, only a link to the head's, so the two runs of one
+comparison run one version, and `screenshots` refuses a base run that does not.
 
 `screenshots` publishes the pictures the head run and a run of the base took (screenshots.py shoot)
 and writes their `## Screenshots` block into the pull request's description on GitHub, adding it or
@@ -231,8 +234,9 @@ import pinned  # noqa: E402
 
 # Before anything else beside this file is imported: a command naming a run is run by the copy of
 # this file that run keeps, so a later install does not reach a run already going (pinned.py).
+SHARED = {"start": "--scripts-of"}  # the option naming the run whose copy a base run's start is run by
 if __name__ == "__main__":
-    pinned.hand_off(__file__, sys.argv[1:], (("drive",), ("stop",), ("status",), ("screenshots",)))
+    pinned.hand_off(__file__, sys.argv[1:], (("drive",), ("stop",), ("status",), ("screenshots",)), options=SHARED)
 import egress  # noqa: E402
 import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
@@ -2291,9 +2295,10 @@ def end_unready(rdir, t, attempts, last):
     raise v.VerificationError(ready_timeout())
 
 
-def start(repo, sha, areas_csv):
+def start(repo, sha, areas_csv, scripts_of=None):
     if not v.SHA_RE.match(sha or ""):
         v.fail("bad-sha", "%r is not a full 40 character commit SHA (use the PR's headRefOid)" % sha)
+    shared = None if scripts_of is None else running_copy_of(scripts_of)
     repo = os.path.realpath(repo)
     top = git(repo, "rev-parse", "--show-toplevel", check=False)
     if top.returncode != 0:
@@ -2353,7 +2358,8 @@ def start(repo, sha, areas_csv):
         # The run's own folder, before anything of the project exists to write in it.
         os.makedirs(egress.kept_folder(rdir), mode=0o700)
         # The run's own copy of these scripts, which its supervisor and every later step run.
-        scripts = pinned.keep(pinned.copy_folder(rid, home))
+        scripts = (pinned.keep(pinned.copy_folder(rid, home)) if shared is None
+                   else pinned.share(pinned.copy_folder(rid, home), shared))
         os.ftruncate(lock_fd, 0)
         os.lseek(lock_fd, 0, os.SEEK_SET)
         os.write(lock_fd, rid.encode("utf-8", "replace"))
@@ -2655,6 +2661,43 @@ def status(rid):
     return 0
 
 
+def running_copy_of(head):
+    """The copy of the scripts the run `head` keeps, when this start is run by it, which the hand
+    off sees to; refused by name otherwise, before anything of a run is made."""
+    if not pinned.RECEIPT_ID_RE.match(head):
+        v.fail("receipt-bad-id", "--scripts-of %r is not a receipt id (shape 20261022T230000Z-0123456-a1b2c3)" % head)
+    copy = pinned.copy_folder(head)
+    if not os.path.lexists(copy):
+        v.fail("run-copy-missing", "run %s keeps no copy of its scripts at %s, so a base run cannot run by them and"
+               " none was started. A harness older than kept copies started it: start the head run again, which"
+               " keeps a copy, then the base run with --scripts-of naming the new head run" % (head, copy))
+    try:
+        if os.path.samefile(pinned.skill_root(), copy):
+            return copy
+    except FileNotFoundError:
+        pass
+    v.fail("run-copy-not-used", "this start is run by the scripts at %s, not by the copy run %s keeps at %s, so no"
+           " base run was started. Start it through the installed run_session.py, which hands it to that copy"
+           % (pinned.skill_root(), head, copy))
+
+
+def one_version(rid, base_rid):
+    """Refuse a base run that does not run by the copy of the scripts the head run keeps: the two
+    pictures of a comparison are then of two versions of the harness. Runs that both keep no copy,
+    started before copies were kept, go on as before."""
+    head, base = pinned.copy_folder(rid), pinned.copy_folder(base_rid)
+    if not os.path.lexists(head) and not os.path.lexists(base):
+        return
+    try:
+        if os.path.samefile(head, base):
+            return
+    except FileNotFoundError:
+        pass
+    v.fail("runs-not-one-version", "the base run %s does not run by the scripts the head run %s keeps at %s, so"
+           " its pictures may be of another version of this harness and nothing was written. Start the base run"
+           " again with run_session.py start ... --scripts-of %s, and stop it once shot" % (base_rid, rid, head, rid))
+
+
 def write_screenshots(rid, areas_file, slug, pr, base_rid, link=None):
     """Write the pull request's Screenshots section from this run's pictures and a base run's, and
     keep what came of it in this run's receipt, whichever way it went."""
@@ -2670,6 +2713,7 @@ def write_screenshots(rid, areas_file, slug, pr, base_rid, link=None):
             v.fail(*refused(own[one]))
     about = {"at": v.utc_now(), "repo": slug, "pr": pr, "base_receipt": base_rid}
     try:
+        one_version(rid, base_rid)
         out = shots.write_section(v.load_areas(areas_file), slug, pr, base_rid, rid, link=link, receipts=own)
     except v.VerificationError as e:
         update_receipt(rdir, screenshots_section=dict(about, written=False, kind=e.problems[0][0],
@@ -2713,6 +2757,7 @@ def main(argv):
     s.add_argument("--repo", required=True)
     s.add_argument("--sha", required=True)
     s.add_argument("--areas", required=True)
+    s.add_argument("--scripts-of")
     for name in ("stop", "status"):
         sub.add_parser(name).add_argument("receipt_id")
     s = sub.add_parser("screenshots")
@@ -2726,7 +2771,7 @@ def main(argv):
         if argv_drive is not None:
             return drive(argv_drive[1], argv_drive[3], argv_drive[5:])
         if a.cmd == "start":
-            return start(a.repo, a.sha, a.areas)
+            return start(a.repo, a.sha, a.areas, a.scripts_of)
         if a.cmd == "stop":
             return stop(a.receipt_id)
         if a.cmd == "screenshots":
