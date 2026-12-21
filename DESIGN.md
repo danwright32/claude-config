@@ -5667,8 +5667,9 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   description, and `HOLD_WORDS` reads it there beside the sign off rule. "held" and "hold" count
   only said of the pull request ("this pull request is held", "held for Dan", "hold this until"):
   bare, they were in 57 of the last 100 merged descriptions, about locks, clocks and rules, and
-  would have made every draft a question again. Narrowed, they and the other words matched 27 of
-  the last 400 descriptions, all of them but one a pull request held for Dan. A switch that could
+  would have made every draft a question again. Narrowed, they, the other words and the held
+  headings matched 27 of the last 400 descriptions, and 9 of the 10 read by hand were pull requests
+  held for Dan. A switch that could
   not be read, or that says neither on nor off, is not read as on: the draft is a question, saying
   why. The other way was to stop reading drafts as held everywhere,
   which would have changed what a draft means in repositories that never opened drafts by design.
