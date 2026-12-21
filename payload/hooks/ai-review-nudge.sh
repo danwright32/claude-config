@@ -115,6 +115,8 @@ did_not_run() {   # $1 = the library
 }
 # shellcheck source=lib/ai-review-common.sh
 . "$HOOK_DIR/lib/ai-review-common.sh" 2>/dev/null || did_not_run ai-review-common.sh
+# shellcheck source=lib/ar-review-start.sh
+. "$HOOK_DIR/lib/ar-review-start.sh" 2>/dev/null || did_not_run ar-review-start.sh
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run push-scope.sh
 # Cleaned before anything parses it: a lone surrogate escape, which a prompt can carry, made jq read
