@@ -503,7 +503,9 @@ asked for is refused as `run-copy-incomplete` (exit 8). A run with no copy, star
 run by whatever is installed. The base run of a comparison is started with `--scripts-of <head
 receipt id>` (#5468): that start is run by the head run's copy, and the base keeps no copy of its
 own, only a link to the head's, so the two runs run one version and keep one copy between them. A
-head run that keeps no copy is refused as `run-copy-missing` (exit 3), and `run_session.py
+head run that keeps no copy is refused as `run-copy-missing` (exit 3): start the head run again, then
+the base run. A base start not run through the installed `run_session.py`, so not by the head run's
+copy, is refused as `run-copy-not-used` (exit 3), and `run_session.py
 screenshots` refuses a base run not run by the head run's copy as `runs-not-one-version` (exit 6).
 A config pull while a run is going can still reach these, and nothing else of it:
 

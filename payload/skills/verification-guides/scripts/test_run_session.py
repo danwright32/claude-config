@@ -550,6 +550,10 @@ class RunKeepsItsOwnScriptsTests(RunFixture):
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertIn("run-copy-missing", r.stderr)
         self.assertIn(HandOffTests.RID, r.stderr)
+        # A base run started without --scripts-of keeps a copy of its own, which the screenshots
+        # step refuses beside a head with none, so the way out is a new head run.
+        self.assertIn("start the head run again", r.stderr)
+        self.assertNotIn("without --scripts-of", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was started")
         r = self.start_base(sha, "../" + HandOffTests.RID)
         self.assertIn("receipt-bad-id", r.stderr)
@@ -756,7 +760,8 @@ class HandOffTests(unittest.TestCase):
                 self.assertRaises(v.VerificationError) as ctx:
             run_session.running_copy_of(self.RID)
         kind, message = ctx.exception.problems[0]
-        self.assertEqual(kind, "run-copy-missing")
+        self.assertEqual(kind, "run-copy-not-used")
+        self.assertEqual(ctx.exception.code, 3)
         self.assertIn("not by the copy run %s keeps" % self.RID, message)
 
     def test_a_start_naming_a_head_run_is_run_by_that_runs_copy(self):

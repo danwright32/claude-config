@@ -2549,14 +2549,14 @@ def running_copy_of(head):
     copy = pinned.copy_folder(head)
     if not os.path.lexists(copy):
         v.fail("run-copy-missing", "run %s keeps no copy of its scripts at %s, so a base run cannot run by them and"
-               " none was started. Start the base run without --scripts-of only when the head run was started by"
-               " a harness that kept no copy" % (head, copy))
+               " none was started. A harness older than kept copies started it: start the head run again, which"
+               " keeps a copy, then the base run with --scripts-of naming the new head run" % (head, copy))
     try:
         if os.path.samefile(pinned.skill_root(), copy):
             return copy
     except FileNotFoundError:
         pass
-    v.fail("run-copy-missing", "this start is run by the scripts at %s, not by the copy run %s keeps at %s, so no"
+    v.fail("run-copy-not-used", "this start is run by the scripts at %s, not by the copy run %s keeps at %s, so no"
            " base run was started. Start it through the installed run_session.py, which hands it to that copy"
            % (pinned.skill_root(), head, copy))
 
