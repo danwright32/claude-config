@@ -16,9 +16,18 @@
 #                      the stand in gh's answers, HOME_V, the receipts' home, and REPO, the checkout
 #   payload CMD CWD [EXTRA]   prints a hook payload for CMD run in CWD
 #   run_hook CMD       runs the gate on CMD in REPO against that case, printing what it prints
+#
+# Sourcing also exports VR_CLOCK as $WORK/clock-still, a clock that always reads 0, so every run of
+# the gate in a suite that sources this, through run_hook or by hand, times its read budget on a
+# clock no load can move. A case that spends the budget on purpose names its own clock; one run with
+# VR_CLOCK="" is the gate on its real clock.
 HEAD="1111111111111111111111111111111111111111"
 OLD="2222222222222222222222222222222222222222"
 BASE="3333333333333333333333333333333333333333"
+
+printf '#!/usr/bin/env bash\necho 0\n' > "$WORK/clock-still"
+chmod +x "$WORK/clock-still"
+export VR_CLOCK="$WORK/clock-still"
 
 # The fake gh. Each answer is a file in $FAKE; a <name>.fail file makes that read fail with its text
 # on stderr, and a <name>.flaky file fails it once with its text and then answers.
