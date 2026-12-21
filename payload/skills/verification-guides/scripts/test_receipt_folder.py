@@ -1177,7 +1177,7 @@ CALLERS = {
     # the harness while the run is live, and by whoever reads the run once it is over.
     "differs": ("update_receipt", "load_record"),
     "shown_end": ("shown_tail", "tail"),  # each quotes the end of a log in a message
-    "tail": ("wait_for_supervisor", "start"),  # each in the words of a refusal
+    "tail": ("wait_for_supervisor", "start", "ready_timeout"),  # each in the words of a refusal
     # A picture a drive call left is the served app's to draw. It is looked for and passed on to
     # the pull request, and nothing is decided by what it holds.
     "read_left": ("picture",),
