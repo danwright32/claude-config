@@ -1236,6 +1236,11 @@ sed -i '' 's/a/b/' @WT@; cp "@WT@" '@ELSE@/suite-good.sh'
 C
 runbash "$CMD"
 allowed "the same joined by a semicolon and a line break, each word of the copy in one pair of quotes"
+cmd3 <<'C'
+@STAR@ && cp @WT@ @ELSE@/plain.sh
+C
+runbash "$CMD"
+allowed "a sed -i of this kind, then a copy onto a file already there that has one name"
 
 echo "3d. its twins: every write of such a call is still judged"
 cmd3 <<'C'
@@ -1299,7 +1304,21 @@ runbash "$CMD"
 refused "twin: after a copy, a sed -i whose expression writes a payload file"
 
 echo "3e. its twins: a copy that is not two full paths written out, or that may give a program another meaning"
-for copy in "cp -p @WT@ @ELSE@/g.sh" "cp -R @WT@ @ELSE@/g.sh" "cp -f @WT@ @ELSE@/g.sh" "cp @WT@ @ELSE@/plain.sh @ELSE@/bin" \
+# A copy into a folder lands under the name of its source, a name the second place does not
+# spell. Here that name is, in one folder, a link to a file named sed, and in the worktree a
+# link to a payload file of the checkout and a second name of one. Made here and not with the
+# fixture above, so the controls of 3c read the worktree as it was.
+mkdir -p "$FIX/elsewhere/into"
+: > "$FIX/elsewhere/src/second.sh"
+: > "$FIX/dev/payload/hooks/landed.sh"
+ln -s "$FIX/elsewhere/bin/sed" "$FIX/elsewhere/into/plain.sh"
+ln -s "$FIX/dev/payload/hooks/landed.sh" "$WT/payload/hooks/plain.sh"
+ln "$FIX/dev/payload/hooks/landed.sh" "$WT/payload/hooks/second.sh"
+[ -L "$FIX/elsewhere/into/plain.sh" ] && [ -L "$WT/payload/hooks/plain.sh" ] \
+  && [ "$WT/payload/hooks/second.sh" -ef "$FIX/dev/payload/hooks/landed.sh" ] || not_run "the fixture links and the second name could not be made"
+for copy in "cp @ELSE@/plain.sh @ELSE@/into" "cp @ELSE@/plain.sh @ELSE@/into/" "cp @ELSE@/plain.sh @ELSE@/nofolder/" \
+            "cp @ELSE@/plain.sh @ELSE@/tools" "cp @ELSE@/plain.sh @WTDIR@/payload/hooks" "cp @ELSE@/src/second.sh @WTDIR@/payload/hooks" \
+            "cp -p @WT@ @ELSE@/g.sh" "cp -R @WT@ @ELSE@/g.sh" "cp -f @WT@ @ELSE@/g.sh" "cp @WT@ @ELSE@/plain.sh @ELSE@/bin" \
             "cp @WT@" "cp @WT@ g.sh" "cp .claude/worktrees/fix-x/payload/hooks/x.sh @ELSE@/g.sh" 'cp @WT@ $S/g.sh' \
             "cp @WT@ ~/g.sh" "cp @WT@ @ELSE@/g*.sh" "cp @WT@ @ELSE@/'g'.sh" 'cp @WT@ @ELSE@/g\ .sh' "cp @WT@ @ELSE@/{g,h}.sh" \
             "cp @WT@ =g" "/bin/cp @WT@ @ELSE@/g.sh" "command cp @WT@ @ELSE@/g.sh" "X=1 cp @WT@ @ELSE@/g.sh" \
@@ -1315,6 +1334,7 @@ sed -i '' 's/a/b/' @WT@ && $copy && @STAR@
 C
   runbash "$CMD"
   copy="${copy//@ELSE@/<folder>}"
+  copy="${copy//@WTDIR@/<worktree>}"
   by_the_star "twin: between two sed -i, ${copy//@WT@/<worktree file>}"
 done
 for joined in '||' '|' '|&' '&'; do
@@ -1503,6 +1523,30 @@ grep -n b @WT@ && @STAR@
 C
 runbash "$CMD"
 allowed "and a reader before the first sed -i"
+variant draft-copy-into-folder swap 'return not (w.endswith("/") or os.path.isdir(w))' 'return not w.endswith("/")'
+GATE="$G4/draft-copy-into-folder/payload-write-gate.sh"
+cmd3 <<'C'
+sed -i '' 's/a/b/' @WT@ && cp @ELSE@/plain.sh @ELSE@/into && @STAR@
+C
+runbash "$CMD"
+allowed "a draft that takes a copy into a folder lets through one that lands there on a link to a file named sed"
+cmd3 <<'C'
+sed -i '' 's/a/b/' @WT@ && cp @ELSE@/plain.sh @WTDIR@/payload/hooks && @STAR@
+C
+runbash "$CMD"
+allowed "and one that lands in the worktree on a link to a payload file of the checkout"
+cmd3 <<'C'
+sed -i '' 's/a/b/' @WT@ && cp @ELSE@/src/second.sh @WTDIR@/payload/hooks && @STAR@
+C
+runbash "$CMD"
+allowed "and one that lands in the worktree on a second name of a payload file of the checkout"
+variant draft-copy-spelled-folder swap 'return not (w.endswith("/") or os.path.isdir(w))' 'return not os.path.isdir(w)'
+GATE="$G4/draft-copy-spelled-folder/payload-write-gate.sh"
+cmd3 <<'C'
+sed -i '' 's/a/b/' @WT@ && cp @ELSE@/plain.sh @ELSE@/nofolder/ && @STAR@
+C
+runbash "$CMD"
+allowed "a draft that asks only whether a folder is there lets through a copy to a place spelled as a folder"
 unset GATE
 
 echo "4b. each condition another reading also refuses, asked alone (claude-config#5288)"

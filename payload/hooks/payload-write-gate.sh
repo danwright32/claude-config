@@ -2291,11 +2291,14 @@ def script_strings_as_text(cmd):
 #         stand, and so may a plain copy (copies_aside, claude-config#5390): cp by its bare
 #         name and two places, each a full path written out, with no option, no redirection
 #         and nothing piped to or from it. A reader defines nothing. A copy with no option
-#         makes a regular file and never a link, both its places are judged as they are when
-#         it stands alone, and neither is, by its spelling or by where it really is, the name
-#         of a program this row takes at its word (TAKEN_AT_THEIR_WORD), which is the one way
-#         a copy could give a later sed another meaning. Before the first such sed stands
-#         nothing but a cd, as before.
+#         makes a regular file and never a link, and both its places are judged as they are
+#         when it stands alone. Its second place is neither a folder nor spelled as one: a
+#         copy into a folder lands under the name of its source, which the place does not
+#         spell. The last name of neither place, as spelled or once every link in it is
+#         followed, is a program this row takes at its word (TAKEN_AT_THEIR_WORD), which is
+#         how a copy could give a later sed another meaning. A second name (a hard link) of
+#         such a program is not looked for. Before the first such sed stands nothing but a
+#         cd, as before.
 #    Every file word is judged as it was, and each is written out (written_out), as is the
 #    folder of a cd: a file is found by the word payload in it, which a folder spelled in
 #    pieces hides. And the expression is STILL JUDGED AS A FILE, by where
@@ -2767,12 +2770,16 @@ TAKEN_AT_THEIR_WORD = ("sed", "cd", "cp") + READERS
 
 def copies_aside(cmd, p):
     """Whether the command p is cp and two places, each a full path written out, joined to what
-    follows it by && or ; or a line break, where neither place is, by its spelling or by where
-    it really is, the name of a program this row takes at its word (claude-config#5390). A
-    full path lands in the same place whatever folder the shell is in. A copy with no option
-    makes a regular file and never a link, and both its places are still judged, as those of
-    a copy that stands alone are. What is piped into it is asked of the command before it,
-    which is then neither a reader in a pipeline of readers nor a sed -i of this kind."""
+    follows it by && or ; or a line break, where the second place is neither a folder nor
+    spelled as one, and the last name of neither place, as spelled or once every link in it is
+    followed, is a program this row takes at its word (claude-config#5390). A full path lands
+    in the same place whatever folder the shell is in. A copy into a folder lands under the
+    name of its source, which the second place does not spell, so no name asked about here
+    would be the file written. A copy with no option makes a regular file and never a link,
+    and both its places are still judged, as those of a copy that stands alone are. What is
+    piped into it is asked of the command before it, which is then neither a reader in a
+    pipeline of readers nor a sed -i of this kind. A second name (a hard link) of a program
+    is not looked for here."""
     if p["scope"] != (0,) or p["inner"] or p["openers"] or p["how"] not in ("&&", ";", "\n", "end"):
         return False
     words = raw_words(cmd[p["start"]:p["end"]])
@@ -2788,7 +2795,8 @@ def copies_aside(cmd, p):
         names = (os.path.basename(w.rstrip("/")), os.path.basename(os.path.realpath(w)))
         if any(not n or not n.isascii() or n.casefold() in TAKEN_AT_THEIR_WORD for n in names):
             return False
-    return True
+    # w is the second place here.
+    return not (w.endswith("/") or os.path.isdir(w))
 
 def sed_expressions_as_text(cmd):
     """cmd with each expression of a sed -i that is text blanked, or cmd unchanged wherever a
