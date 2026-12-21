@@ -11,7 +11,6 @@ addresses reserved for documentation (192.0.2.0/24, 2001:db8::/32).
 import json
 import os
 import select
-import signal
 import socket
 import subprocess
 import sys
@@ -27,8 +26,11 @@ sys.path.insert(0, HERE)
 
 import egress  # noqa: E402
 import verification as v  # noqa: E402
-from run_fixture import FAKE_SERVE, MEASURED, wait_group_empty  # noqa: E402
+from run_fixture import FAKE_SERVE, MEASURED  # noqa: E402
 from test_egress import FakeTable  # noqa: E402
+import children  # noqa: E402
+
+tearDownModule = children.end_of_suite
 
 RID = "20261219T230000Z-1234567-abcdef"
 BEAT = "egress-beat"  # the name the kernel gives the canary's program in a line of the log
@@ -828,8 +830,8 @@ class RealSandbox(unittest.TestCase):
         env.pop("FAKE_REFUSED_OK", None)
         if refused_ok:
             env["FAKE_REFUSED_OK"] = "1"
-        return subprocess.Popen([self.m.sandbox, "-f", self.m.profile, sys.executable, "-c", FAKE_SERVE],
-                                env=env, start_new_session=True, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        return children.start(self, [self.m.sandbox, "-f", self.m.profile, sys.executable, "-c", FAKE_SERVE],
+                              env=env, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
     def serve(self, connect):
         """Run the fixture serve under the monitor's profile and wait until it says it is ready."""
@@ -838,7 +840,6 @@ class RealSandbox(unittest.TestCase):
         ready = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
         self.addCleanup(os.close, ready)
         proc = self.start_serve(connect)
-        self.addCleanup(self.stop, proc)
         deadline = time.monotonic() + SERVE_LIMIT_S
         said_ready = b""
         while not said_ready and proc.poll() is None and time.monotonic() < deadline:
@@ -851,12 +852,7 @@ class RealSandbox(unittest.TestCase):
         return proc
 
     def stop(self, proc):
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGTERM)
-            if wait_group_empty(proc.pid):
-                os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
-        proc.stderr.close()
+        children.REGISTRY.stop(proc)
 
     def test_a_served_app_is_refused_what_leaves_this_mac_survives_it_and_the_run_reads_clean(self):
         self.assertIsNone(self.m.start())
@@ -878,7 +874,6 @@ class RealSandbox(unittest.TestCase):
         # The measuring tests run the same serve and rely on a wrongly refused connect failing them.
         self.assertIsNone(self.m.start())
         proc = self.start_serve("outside", refused_ok=False)
-        self.addCleanup(self.stop, proc)
         try:
             proc.wait(timeout=SERVE_LIMIT_S)
         except subprocess.TimeoutExpired:

@@ -26,6 +26,9 @@ sys.path.insert(0, HERE)
 import egress  # noqa: E402
 import kernel_log_measure as klm  # noqa: E402
 import kernel_readings as kr  # noqa: E402
+import children  # noqa: E402
+
+tearDownModule = children.end_of_suite
 
 ME = 2853  # the measuring process in these streams
 HEADER = (b'Filtering the log data using "process == "kernel" AND (composedMessage BEGINSWITH "udp connect:" OR'
@@ -900,10 +903,8 @@ class RecordingOnAWatchedMac(unittest.TestCase):
     def watcher(self, *argv):
         """A process the library reads as a live change watcher: its command line holds claude-sync and
         watch. It ends by itself."""
-        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"] + list(argv),
-                             stdin=subprocess.DEVNULL)
-        self.addCleanup(p.wait)
-        self.addCleanup(p.kill)
+        p = children.start(self, [sys.executable, "-c", "import time; time.sleep(60)"] + list(argv),
+                           stdin=subprocess.DEVNULL)
         with open(self.env["SYNC_WATCH_PID_FILE"], "w") as f:
             f.write("%d\n" % p.pid)
 

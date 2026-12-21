@@ -20,14 +20,19 @@ sys.dont_write_bytecode = True  # a module beside this one is carried by the syn
 sys.path.insert(0, HERE)
 
 import shoot_native as n  # noqa: E402
+import children  # noqa: E402
+
+tearDownModule = children.end_of_suite
 
 ARGS = ["screenshot-native", "AppHostedTests/VerificationScreens", "invoice-list", "1440", "dark",
         "invoices__list__head__1440__dark.png", "13"]
 
 # The stand in for the project's offscreen test. MODE picks what it does; it always records the
-# environment and working folder it was given, so the hand over itself is asserted.
+# environment and working folder it was given, so the hand over itself is asserted. Its first word
+# is the suite's mark, which it hands on to the child it starts, so one left running fails the suite.
 STUB = r'''
 import json, os, struct, sys, time, zlib
+mark = sys.argv.pop(1)
 mode = sys.argv[1]
 env = {k: v for k, v in os.environ.items() if "VERIFICATION_SHOT" in k}
 with open(os.path.join(os.environ["STUB_SPY"], "seen.json"), "w") as f:
@@ -52,7 +57,8 @@ if mode == "stubborn":
     # A child that ignores SIGTERM, as a test runner mid build can, left behind its parent.
     import subprocess
     child = subprocess.Popen([sys.executable, "-c",
-                              "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
+                              "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
+                              mark])
     open(os.path.join(os.environ["STUB_SPY"], "child.pid"), "w").write(str(child.pid))
     time.sleep(60); sys.exit(0)
 if mode == "notpng":
@@ -99,7 +105,7 @@ class Base(unittest.TestCase):
             json.dump(doc, f)
 
     def run_mode(self, *mode, args=ARGS, env=None):
-        self.areas("%s %s %s" % (sys.executable, self.stub, " ".join(mode)))
+        self.areas("%s %s %s %s" % (sys.executable, self.stub, children.mark(), " ".join(mode)))
         return n.main(args, dict(self.env, **(env or {})))
 
     def out(self):
@@ -262,7 +268,7 @@ class BothEnds(Base):
         rdir = v.receipt_dir(rid, home)
         os.makedirs(os.path.join(rdir, "worktree"))
         self.rdir, self.wt = rdir, os.path.join(rdir, "worktree")
-        self.areas("%s %s ok" % (sys.executable, self.stub))
+        self.areas("%s %s %s ok" % (sys.executable, self.stub, children.mark()))
         with open(os.path.join(rdir, "areas.json")) as f:
             areas = v.parse_areas(f.read())
         import egress

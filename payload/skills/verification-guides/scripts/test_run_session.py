@@ -23,6 +23,10 @@ from run_fixture import (  # noqa: E402
     live_members, make_pipe, running_from, stop_limit, wait_for_file, wait_gone, wait_group_empty,
     wait_not_running,
 )
+import children  # noqa: E402
+
+# Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
+tearDownModule = children.end_of_suite
 
 
 class RunSessionTests(RunFixture):
@@ -181,10 +185,9 @@ class RunSessionTests(RunFixture):
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 120}}
         sha = self.commit()
-        starting = subprocess.Popen(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
-                                    pass_fds=self.tie[:1])
-        self.addCleanup(starting.communicate)
+        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
+                       pass_fds=self.tie[:1])
         self.assertTrue(wait_for_file(os.path.join(self.fake, "log-held", "pid"), 120),
                         "the supervisor never started its report stream")
         rid = self.only_receipt_id()
