@@ -8,7 +8,7 @@ lessons review before any merge; read any one in full with
 - Building with AI (building-with-ai): 27 lessons, 8 in the core
 - Codebase hygiene (codebase-hygiene): 56 lessons, 30 in the core
 - Cross-system reliability (cross-system-reliability): 140 lessons, 35 in the core
-- Data safety (data-safety): 47 lessons, 26 in the core
+- Data safety (data-safety): 48 lessons, 26 in the core
 - External systems (external-systems): 63 lessons, 17 in the core
 - Honest failure (honest-failure): 133 lessons, 33 in the core
 - Pipeline speed (pipeline-speed): 30 lessons, 24 in the core

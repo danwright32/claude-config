@@ -2957,6 +2957,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   imports, so the observation window the product decision waits on had been flushed out, and
   the summary in Settings counted the test imports as observed ones)
   SHORT: A write into a CAPPED or rolling store EVICTS the oldest real records, so a cheap writer destroys the expensive observations the store exists to hold.
+- **L943. A store with a hard size limit needs, from its first write, a removal rule for every
+  kind of record it holds, keyed to when the record is settled rather than its age and sized
+  against how fast the store fills, plus a warning well before the limit, and a full store must
+  never refuse the write that frees it.**
+  (claude-config#5555, 2026-12-21)
+  NO CHECK: a mod kit store wrapper making each record kind declare its removal rule would hold it, and it is not built yet, filed as an issue
+  SHORT: A capped store needs a removal rule per record kind from day one, keyed to settled state and sized to its fill rate; full must not block the fix.
 - **L202. Evidence attached to a record that is itself swept on a retention schedule
   inherits that schedule's lifetime, so it is gone before the investigation that needs
   it, which by definition arrives days later.** Choose where a durable record lives from
