@@ -5158,10 +5158,11 @@ Not read, and passing as before: an unplaced subcommand among the words handed t
 or to a program no gate reads (`op run -- git p
 origin HEAD:main`), where only the word push is looked for, a program named by a variable in
 front of one (`G=git; $G p origin HEAD:main`), zsh's `=git`, and, with no python3, an alias,
-git's name in capitals and the words xargs hands in. Measured on 2026-12-21 over the 745 shell scripts under `payload/`, asked as a
-plain run by path: 7 are refused before this change and 9 after, none that was refused passes,
-and the two more are `hooks/test-disk-clean-git.sh` (`git -C "$C" -c http.proxy=... $q`) and
-`hooks/lib/disk-clean-predicates.sh` (`git -C "$dir" "${DC_GIT_FIXED[@]}" config ...`).
+git's name in capitals and the words xargs hands in. Measured on 2026-12-21 over the 746 shell scripts under `payload/`, asked as a
+plain run by path: 7 are refused before this change and 8 after, none that was refused passes,
+and the one more is `hooks/lib/disk-clean-predicates.sh` (`git -C "$dir" "${DC_GIT_FIXED[@]}"
+config ...`), a library that is sourced and that nothing runs by its path. A suite a session
+runs by its path spells each git subcommand out, as `hooks/test-disk-clean-git.sh` does.
 `test-merge-unplaced-git.sh` holds the cases and a row for every merge gate. Since a range is a
 pair to `bp_holds_pair`, it also hands every hook the block registers on a Bash command an
 everyday command with a range and the same command with the words written out, and holds the
