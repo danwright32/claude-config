@@ -974,8 +974,8 @@ def may_still_run(pgid):
 # number came round about every 90 seconds. A signal sent to it then lands on whatever has it now.
 # So every signal this file sends to a child's group goes through signal_own, which sends while the
 # child is uncollected and not otherwise, and serve is collected in one place, collect, which a stop
-# calls LAST, after it has signalled serve's group and waited for it. A number read from the run's record
-# pins nothing, and no supervisor signals one. Three signals a supervisor sends do NOT go through
+# calls LAST, after it has signalled serve's group and waited for it. No supervisor signals a number
+# read from the run's record: only `stop` does, below, and only through why_unpinned. Three signals a supervisor sends do NOT go through
 # signal_own: the egress monitor's own, in egress.py (stop_stream, twice, to the report stream's
 # group, and _end_beat_program, to the beat program's). Each follows a poll or a timed out wait on
 # the same child; the stream's are sound because only the main thread collects the stream, and the
