@@ -3517,6 +3517,33 @@ file named for the session, so one that starts after another was told still hear
 refused reads without stopping any write the gate had ever stopped. Where the library is in
 place and its reading fails on one call, that call is still refused as untold.
 
+**A search told to run a program is read as a write (#5556).** `rg --pre rm -n pattern <config
+folder>` was let through: the gate took `rg` for a reader, and `--pre` runs its program on every
+file searched. Measured on stand in files on 2026-12-21, the search removed both files it was
+pointed at. So did `git grep -Orm`, which opens every file that matches in the program. Four
+choices:
+
+- The program decides, and only a proven reader is let off. The shared table is asked about the
+  program run with one file, with no caller to ask, so `cat` adds nothing and anything the table
+  does not know (a script file, `gzip`, a value) is taken to write. A `find` asks the gate about
+  a program the table does not know and lets it through; a search is stricter, since a wrong
+  refusal costs one search typed again without the option and a wrong pass costs every file
+  under the folder.
+- The `payload` folder directly inside each place searched is judged too. A `find` above a
+  config folder is judged by the folder it names, as `rm -r` of that folder is, and so let
+  through (#5331). A search names no folder at all in its commonest form and runs at the top of
+  a checkout, so judged the same way the fix would have closed only the form the issue was
+  written with. A search from two levels above is still let through.
+- The option is read as ripgrep reads it, only as far as that is sure. Refusing any word
+  `--pre` would refuse a search of the gate's own source for that text. So two dashes and the
+  value of an option are honored, from a short list of options each measured against ripgrep
+  14.1.1 (the property measured is the one a mistake would break: the program does not run).
+  Past an option not on the list, or a word only the shell can work out, every word is read for
+  the option and the folder the search runs in is judged, which refuses some searches of other
+  folders run from the top of a checkout. `--no-pre` and `--no-config` are never honored.
+- With no library the search is refused, not answered as before. For a `find` the old answer
+  is kept so no read is refused for want of the library; here the old answer is the hole.
+
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
 script too large for the shared reader); a shell script that reader takes is not counted. What

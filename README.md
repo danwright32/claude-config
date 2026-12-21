@@ -1531,7 +1531,8 @@ let through by the reading.
 
 The gate asks that file for the writes a call's words do not show (#5331). Each is handed to the
 gate as a word to judge beside what it reads itself, so this only adds refusals. The file is
-read only by a call that holds a `find`, a name set (`NAME=`), or a diff typed beside `patch` or
+read only by a call that holds a `find`, a name set (`NAME=`), a ripgrep search that may hold
+`--pre` (#5556), or a diff typed beside `patch` or
 `git apply`, or that runs a script file: python reads its source afresh each time (about 20 ms,
 measured 2026-12-18), and most calls hold none of those. A library that is missing, or that holds another reading of
 these writes than the gate asks for (`WRITES_READING`, the same number in both files), is not
@@ -1552,6 +1553,25 @@ asked: the gate answers as it did before #5331 and says so once to each session 
   it, and as typed (as `rm` of it is) where the call does not set it. A `find` that searches a
   folder above a config folder is judged by the folder it names, as `rm -r` of that folder is,
   so it is let through.
+- A search told to run a program on each file it opens (#5556): `rg --pre <program>` runs the
+  program on every file it searches, and `git grep -O<program>` (`--open-files-in-pager`) on
+  every file that matches. It is judged as a remove of each place it searches, and of the
+  `payload` folder directly inside each place, so the commonest form, a search with no folder
+  named, run at the top of a checkout, is refused too (a `find` is not judged that way). A
+  program the shared table proves only reads (`rg --pre cat`) adds nothing; any other program
+  (a writer, a script file, one the table does not know, one only the shell can name) is taken
+  to write what it is handed. The option is read as ripgrep reads it: after two dashes, or as
+  the value of `-e`, the text `--pre` is a pattern, so a search for that text is let through.
+  An option the reading does not know, or a word only the shell can work out, ends that
+  certainty: from there any word that is the option counts, and the folder the search runs in
+  is judged as well. The option under a variable the call sets is read with the value written
+  out. Options ripgrep reads from the file `RIPGREP_CONFIG_PATH` names count too: the file is
+  read where the hook runs with that name set, and a file the call names itself, or one named
+  by a path not written in full, is taken to name a program. `--no-pre` and `--no-config` are
+  not read. With the library missing or older, a search holding the option is refused where it
+  may reach a config folder, the one case where the gate does not answer as it did before. Not
+  read: such a search inside a script file (as an `rm` in one is not), the decompressors
+  `--search-zip` runs, and `--hostname-bin`.
 - A write through a variable the call sets once, at the top, to a plain value
   (`N=<checkout>/payload/hooks; echo x > "$N/a.sh"`) is judged with the value written out. So is
   one set by `export`, `declare`, `typeset`, `readonly` or `local`, and one made of names set

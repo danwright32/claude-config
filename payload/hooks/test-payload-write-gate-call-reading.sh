@@ -14,7 +14,10 @@
 #      for are;
 #   5. the writes a call's words do not show (claude-config#5331): what added_writes, find_words
 #      and diff_paths say of a call, and through the gate itself, that each such write into a
-#      payload folder is refused and the same form anywhere else is let through.
+#      payload folder is refused and the same form anywhere else is let through;
+#   6. a search told to run a program on each file it opens (claude-config#5556): what rg_words
+#      says of a ripgrep search, and through the gate itself, that such a search of payload
+#      files is refused, by rg --pre or by git grep -O, and a search that runs none is let through.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -485,6 +488,104 @@ for name, answer, want in (("f22", False, []), ("f23", True, ["/w/pl"])):
     say(got == want, "%s: a find running a command the table does not know, its caller answering %s" % (name, answer), repr(got))
 
 
+# A ripgrep search told to run a program on each file it opens (claude-config#5556): the folders
+# it searches are what it writes, unless the program is one the table proves only reads.
+def searched(text, config=None):
+    try:
+        kept = cr.RG_CONFIG[0]
+        cr.RG_CONFIG[0] = config
+        try:
+            return cr.rg_words(text)
+        finally:
+            cr.RG_CONFIG[0] = kept
+    except Exception as e:
+        return "%s: %s" % (type(e).__name__, e)
+
+
+SEARCHED = [
+    ("s01", "rg --pre rm -n a /w/pl", None, ["/w/pl"]),
+    ("s02", "rg --pre=rm -n a /w/pl", None, ["/w/pl"]),
+    ("s03", "rg -n a /w/pl --pre rm", None, ["/w/pl"]),
+    ("s04", "rg --pre rm a /w/pl /w/q", None, ["/w/pl", "/w/q"]),
+    # With no folder named it searches the one it runs in.
+    ("s05", "rg --pre rm a", None, ["."]),
+    ("s06", "rg --pre", None, ["."]),
+    # A program the table proves only reads writes nothing, and any other is taken to write.
+    ("s07", "rg --pre cat -n a /w/pl", None, []),
+    ("s08", "rg --pre frobnicate a /w/pl", None, ["/w/pl"]),
+    ("s09", "rg --pre ./fix.sh a /w/pl", None, ["/w/pl"]),
+    ("s10", "rg --pre sh a /w/pl", None, ["/w/pl"]),
+    ("s11", "rg --pre '' a /w/pl", None, ["/w/pl"]),
+    ("s12", "rg --pre cat --pre rm a /w/pl", None, ["/w/pl"]),
+    # A search that names no program writes nothing, whatever else it holds.
+    ("s13", "rg -n a /w/pl", None, []),
+    ("s14", "rg --pre-glob '*.sh' a /w/pl", None, []),
+    ("s15", "rg --pre rm --pre-glob '*.sh' a /w/pl", None, ["/w/pl"]),
+    ("s16", "rg --pre rm --files /w/pl", None, ["/w/pl"]),
+    ("s17", "rg --pre rm -e a /w/pl", None, ["/w/pl"]),
+    # After two dashes, or as the value of an option, the words are a pattern to search for.
+    ("s18", "rg -- --pre rm /w/pl", None, []),
+    ("s19", "rg -n -- --pre /w/pl", None, []),
+    ("s20", "rg -e --pre /w/pl", None, []),
+    ("s21", "rg -nF --regexp --pre=rm /w/pl", None, []),
+    ("s22", "rg --pre rm -n a -- /w/pl", None, ["/w/pl"]),
+    # Two dashes an option takes for its value end nothing.
+    ("s23", "rg -e -- --pre rm /w/pl", None, ["/w/pl"]),
+    ("s24", "rg -ne -- --pre rm /w/pl", None, ["/w/pl"]),
+    ("s25", "rg --regexp -- --pre rm /w/pl", None, ["/w/pl"]),
+    ("s26", "rg -e 'x; --' --pre rm /w/pl", None, ["/w/pl"]),
+    # An option this reading does not know, or a word only the shell can work out, may take the
+    # two dashes for its value or be an option itself: every word after it is read for the option,
+    # and every word that is no option is taken for a place searched, with the folder it runs in.
+    ("s27", "rg -j1 -- --pre rm /w/pl", None, ["rm", "/w/pl", "."]),
+    ("s28", "rg $X -- --pre rm /w/pl", None, ["$X", "rm", "/w/pl", "."]),
+    ("s29", "rg -e $X -- --pre rm /w/pl", None, ["$X", "rm", "/w/pl", "."]),
+    ("s30", "rg --pre rm --no-pre a /w/pl", None, ["a", "/w/pl", "."]),
+    # The option is read as the shell hands it over, whatever quotes it is typed in.
+    ("s31", "rg \"--pre\" rm a /w/pl", None, ["/w/pl"]),
+    ("s32", "rg --p''re=rm a /w/pl", None, ["/w/pl"]),
+    ("s33", "rg \\--pre rm a /w/pl", None, ["/w/pl"]),
+    ("s34", "rg $'--pre' rm a /w/pl", None, ["/w/pl"]),
+    ("s35", "rg '--pre rm' a /w/pl", None, ["/w/pl"]),
+    # A program only the shell can work out, and an option the shell puts together, are a
+    # program this reading cannot name.
+    ("s36", "rg --pre=$P a /w/pl", None, ["a", "/w/pl", "."]),
+    ("s37", "rg --pre \"$P\" a /w/pl", None, ["\"$P\"", "a", "/w/pl", "."]),
+    ("s38", "rg {--pre,rm} a /w/pl", None, ["{--pre,rm}", "a", "/w/pl", "."]),
+    ("s39", "rg --pr{e,x}=rm a /w/pl", None, ["a", "/w/pl", "."]),
+    ("s40", "rg -$X rm a /w/pl", None, ["rm", "a", "/w/pl", "."]),
+    # A value in the place of a pattern, a folder or the value of another option is none of that.
+    ("s41", "rg --glob=$G a /w/pl", None, []),
+    ("s42", "rg -A$N a /w/pl", None, []),
+    ("s43", "rg -n \"$PAT\" /w/pl", None, []),
+    ("s44", "rg a /w/pl/{a-b,c}.sh", None, []),
+    # Text this reading cannot read is read word by word at its spaces.
+    ("s45", "rg --pre rm 'a", None, ["rm", "'a", "."]),
+    ("s46", "rg -n 'a", None, []),
+    # The options ripgrep reads from the file RIPGREP_CONFIG_PATH names come before the command's.
+    ("s47", "rg -n a /w/pl", ["--pre=rm"], ["/w/pl"]),
+    ("s48", "rg -n a /w/pl", ["--pre", "rm"], ["/w/pl"]),
+    ("s49", "rg -n a /w/pl", ["--pre"], ["/w/pl"]),
+    ("s50", "rg -n a /w/pl", ["--pre=cat"], []),
+    ("s51", "rg -n a /w/pl", ["--smart-case"], []),
+    ("s52", "rg -n a /w/pl", True, ["/w/pl"]),
+    ("s53", "rg -n -- --pre /w/pl", ["--smart-case"], []),
+]
+for name, text, config, want in SEARCHED:
+    say(searched(text, config) == want, "%s: %s%s" % (name, text, "" if config is None else ", its options file holding %r" % (config,)),
+        repr(searched(text, config)))
+# An option or a folder under a name the call sets once is read with the value written out.
+for name, text, want in [
+    ("s54", "P=--pre; rg $P rm -n a /w/pl", [["/w/pl", []]]),
+    ("s55", "P=--pre=rm; rg \"$P\" -n a /w/pl", [["/w/pl", []]]),
+    ("s56", "N=/w/pl; rg --pre rm a \"$N\"", [["/w/pl", []]]),
+    ("s57", "N=/w/pl; cd \"$N\" && rg --pre rm a", [[".", ["/w/pl"]]]),
+    ("s58", "P=cat; rg --pre $P a /w/pl", []),
+    ("s59", "N=/w/pl; rg -n a \"$N\"", []),
+]:
+    say(added(text, "set") == want, "%s: %s" % (name, text), repr(added(text, "set")))
+
+
 def named(text, strip):
     try:
         return cr.diff_paths(text, strip)
@@ -711,6 +812,83 @@ say(ask("N=payload/hooks; git mv \"$N/x.sh\" \"$N/y.sh\"") == typed == 2,
 typed = ask("rm -r $NOPE/payload/hooks")
 say(ask("find $NOPE/payload/hooks -name x.sh -delete") == typed,
     "g31: a find that deletes under a value the call does not set is judged as rm of that folder is", str(typed))
+# A SEARCH TOLD TO RUN A PROGRAM ON EACH FILE IT OPENS (claude-config#5556). ripgrep hands every
+# file it searches to the program --pre names, and git grep hands every file that matches to the
+# program -O names, so such a search of payload files is refused as rm of the folders it
+# searches is, unless the program is one the table proves only reads.
+env.pop("RIPGREP_CONFIG_PATH", None)
+with open(ELSE + "/rc-pre", "w") as f:
+    f.write("# a program for every search\n--pre=rm\n")
+with open(ELSE + "/rc-plain", "w") as f:
+    f.write("--smart-case\n")
+RAN_PROGRAM = [
+    ("h01", "a search that hands payload files to rm", "rg --pre rm -n new payload/hooks"),
+    ("h02", "the same with the program joined to the option", "rg --pre=rm -n new %s/payload/hooks" % DEV),
+    ("h03", "the same with the option written last", "rg -n new payload/hooks --pre rm"),
+    ("h04", "the same with the option in quotes", "rg \"--pre\" rm -n new payload/hooks"),
+    ("h05", "the same with the option under a name the call sets", "P=--pre; rg $P rm -n new payload/hooks"),
+    ("h06", "the same with the option and its program under one name", "P=--pre=rm; rg \"$P\" -n new payload/hooks"),
+    ("h07", "the same with the folder under a name the call sets", "D=%s/payload/hooks; rg --pre rm -n new \"$D\"" % DEV),
+    ("h08", "a search that hands payload files to a script file", "rg --pre %s/m.sh -n new payload/hooks" % ELSE),
+    ("h09", "a search that hands payload files to a program this gate does not know", "rg --pre gzip -n new payload/hooks"),
+    ("h10", "a search that hands payload files to a program only the shell can name", "rg --pre=$(command -v rm) -n new payload/hooks"),
+    ("h11", "a search that names no folder, run in a payload folder", "cd %s/payload/hooks && rg --pre rm -n new" % DEV),
+    ("h12", "a search that names no folder, run at the top of the checkout", "rg --pre rm -n new"),
+    ("h13", "a search of the top of the checkout by a dot", "rg --pre rm -n new ."),
+    ("h14", "a search of the checkout by its path", "rg --pre rm -n new %s" % DEV),
+    ("h15", "a search that takes two dashes for its pattern", "rg -e -- --pre rm payload/hooks"),
+    ("h16", "a search that keeps the program to some files", "rg --pre rm --pre-glob '*.sh' -n new payload/hooks"),
+    ("h17", "a search whose pattern holds a bar", "rg --pre rm -n 'a|b' payload/hooks"),
+    ("h18", "a search piped on", "rg --pre rm -n new payload/hooks | head -3"),
+    ("h19", "a search behind env", "env rg --pre rm -n new payload/hooks"),
+    ("h20", "a search by the path of the program", "/opt/homebrew/bin/rg --pre rm -n new payload/hooks"),
+    ("h21", "a search a shell string runs", "sh -c 'rg --pre rm -n new payload/hooks'"),
+    ("h22", "a search xargs hands the payload folder", "echo payload/hooks | xargs rg --pre rm -n new"),
+    ("h23", "a search a find runs on what it finds", "find payload/hooks -name x.sh -exec rg --pre rm -n new {} \\;"),
+    ("h24", "a search an inline script runs from a list of words",
+     "python3 -c 'import subprocess; subprocess.run([\"rg\", \"--pre\", \"rm\", \"-n\", \"new\", \"payload/hooks\"])'"),
+    ("h25", "a search whose options file the call names", "RIPGREP_CONFIG_PATH=%s/rc-plain rg -n new payload/hooks" % ELSE),
+    ("h26", "a git search that opens what matches in rm", "git grep -Orm new -- payload/hooks"),
+    ("h27", "the same with the option written out", "git grep --open-files-in-pager=rm new -- payload/hooks"),
+    ("h28", "the same with the option cut short", "git grep --open-files=rm new -- payload/hooks"),
+    ("h29", "the same with the option behind another", "git grep -nOrm new -- payload/hooks"),
+    ("h30", "a git search of the whole checkout that opens what matches in a program", "git grep -O new"),
+    ("h31", "the same from outside, by -C", "cd %s && git -C %s grep -Orm new" % (ELSE, DEV)),
+    # A word only the shell can work out may be an option, and the search then names no folder:
+    # the folder it runs in is judged too, here the top of the checkout.
+    ("h34", "a search of a folder under a name the call does not set, run at the top of the checkout", "rg --pre rm -n new \"$NOPE\""),
+]
+for name, what, cmd in RAN_PROGRAM:
+    say(ask(cmd) == 2, "%s: the gate refuses %s" % (name, what), cmd.split("\n")[0][:200])
+ONLY_READS = [
+    ("j01", "a search that hands the files of a folder outside any checkout to cat", "rg --pre cat -n a %s" % ELSE),
+    ("j02", "a search that hands the files of a folder outside any checkout to rm", "rg --pre rm -n a %s" % ELSE),
+    ("j03", "a search that hands payload files to cat", "rg --pre cat -n new payload/hooks"),
+    ("j04", "a plain search of payload files", "rg -n new payload/hooks"),
+    ("j05", "a search of payload files for the text of the option", "rg -n -- --pre payload/hooks"),
+    ("j06", "a search of payload files for the text of the option, as a pattern", "rg -e --pre payload/hooks"),
+    ("j07", "a search that only says which files a program would be for", "rg --pre-glob '*.sh' -n new payload/hooks"),
+    ("j08", "a search that hands rm the files of the checkout outside its payload folder", "rg --pre rm -n a %s/tests" % DEV),
+    ("j09", "a search that hands rm a folder under a name the call sets, run outside any checkout",
+     "cd %s && D=%s && rg --pre rm -n a \"$D\"" % (ELSE, ELSE)),
+    ("j10", "a search that names no folder, run outside any checkout", "cd %s && rg --pre rm -n a" % ELSE),
+    ("j11", "a search of payload files for the name of the options file", "rg -n RIPGREP_CONFIG_PATH payload/hooks"),
+    ("j12", "a search of payload files under a pattern only the shell can work out", "rg -n \"$PAT\" payload/hooks"),
+    ("j13", "a git search of payload files", "git grep -n new -- payload/hooks"),
+    ("j14", "a git search that opens what matches outside the payload folder in a program", "git grep -Orm a -- tests"),
+]
+for name, what, cmd in ONLY_READS:
+    let = ask(cmd) == 0
+    say(let, "%s: the gate lets through %s" % (name, what), cmd.split("\n")[0][:200] + " | the gate said: " + GATE_SAID[0])
+# An options file ripgrep is pointed at from outside the call is read for the option.
+env["RIPGREP_CONFIG_PATH"] = ELSE + "/rc-pre"
+say(ask("rg -n new payload/hooks") == 2, "h32: the gate refuses a plain search of payload files while the session's options file names rm", "")
+say(ask("rg -n a %s" % ELSE) == 0, "j15: and lets the same search of a folder outside any checkout through", GATE_SAID[0])
+env["RIPGREP_CONFIG_PATH"] = ELSE + "/rc-plain"
+say(ask("rg -n new payload/hooks") == 0, "j16: the gate lets through a plain search of payload files while the session's options file names no program", GATE_SAID[0])
+env["RIPGREP_CONFIG_PATH"] = "rc-somewhere"
+say(ask("rg -n new payload/hooks") == 2, "h33: the gate refuses a plain search of payload files while the session's options file is one it cannot place", "")
+del env["RIPGREP_CONFIG_PATH"]
 # With the library missing or older than the gate (a sync can leave a newer gate beside an older
 # lib folder) the gate answers as it did before it read these writes, and says so once.
 import re
@@ -749,6 +927,10 @@ for tag, hook, state in (("m", BARE_HOOK, "missing"), ("o", OLD_HOOK, "older tha
         ("05", "a read of a payload file with a name set before it is let through", "LC_ALL=C sort %s/payload/hooks/x.sh | head -3" % DEV, 0),
         ("06", "a search of payload files by a find is let through", "find %s/payload/hooks -name '*.sh' -exec grep -l new {} +" % DEV, 0),
         ("07", "a check of a diff beside a read of payload is let through", "git diff --stat -- payload/hooks; git apply --check %s/out.diff" % ELSE, 0),
+        # A search told to run a program is the one write read without the library: a word that
+        # may be the option is taken for it, since answering as before lets the program run.
+        ("13", "a search that hands payload files to rm is refused all the same", "rg --pre rm -n new payload/hooks", 2),
+        ("14", "a plain search of payload files is still let through", "rg -n new payload/hooks", 0),
     ]:
         got = ask(cmd, hook)
         say(got == want, "%s%s: with lib/call-reading.py %s, %s" % (tag, n, state, what),
@@ -781,6 +963,24 @@ say(got == 0 and NOTICE not in GATE_OUT[0] and not said_files(),
     "m10: a call with no find, no name set and no typed diff never asks for the library", "exit %s | %s" % (got, GATE_OUT[0][:300]))
 ask("find %s/tests -name a.sh -print" % DEV, BARE_HOOK)
 say(NOTICE in GATE_OUT[0], "m11: a call with a find asks for the library", GATE_OUT[0][:300])
+# A library from before the reading of a search that runs a program (claude-config#5556) holds
+# the same reading of writes and no rg_words. The gate reads such a search without it, and asks
+# it for everything else as before.
+PRIOR = os.path.join(os.environ["FIX"], "prior-hooks")
+os.makedirs(PRIOR)
+shutil.copy(HOOK, PRIOR)
+shutil.copytree(os.path.join(os.path.dirname(HOOK), "lib"), os.path.join(PRIOR, "lib"))
+lib_text = open(os.path.join(PRIOR, "lib", "call-reading.py")).read()
+say("\ndef rg_words(" in lib_text, "p00: the library holds the reading of a search that runs a program", "")
+open(os.path.join(PRIOR, "lib", "call-reading.py"), "w").write(lib_text.replace("\ndef rg_words(", "\ndef rg_words_gone("))
+PRIOR_HOOK = os.path.join(PRIOR, os.path.basename(HOOK))
+for n, what, cmd, want in [
+    ("01", "a search that hands payload files to rm is refused", "rg --pre rm -n new payload/hooks", 2),
+    ("02", "a plain search of payload files is let through", "rg -n new payload/hooks", 0),
+    ("03", "a find that deletes payload files is refused, as the library it holds reads it", "find payload/hooks -name x.sh -delete", 2),
+]:
+    got = ask(cmd, PRIOR_HOOK)
+    say(got == want, "p%s: with a library that holds no rg_words, %s" % (n, what), "exit %s | the gate said: %s" % (got, GATE_SAID[0]))
 # The library used with no gate around it loads lib/shell-words.py from beside itself the first
 # time a git command is asked about. Each row gets its own copy, since a copy loads that file once.
 LIB_FILES = os.path.dirname(os.environ["LIB"])
@@ -843,7 +1043,7 @@ done < "$OUT"
 # A traceback partway leaves the checks before it counted, so the run is judged by how it ended
 # and how many checks it made, not by whether any passed. The rows that do not hang on the gate's
 # answer to a corpus row always run; the corpus adds two for each real write both let through.
-FIXED_CHECKS=362
+FIXED_CHECKS=479
 [ "$RAN" = "$((pass + fail))" ] || { fail=$((fail + 1)); echo "FAIL the checks did not all report (said ${RAN:-nothing})"; }
 [ "$PYRC" -eq 0 ] || { fail=$((fail + 1)); echo "FAIL the checks ended with exit $PYRC"; }
 [ "$pass" -gt 0 ] && [ "${RAN:-0}" -ge "$FIXED_CHECKS" ] || { fail=$((fail + 1)); echo "FAIL only ${RAN:-0} checks ran, fewer than the $FIXED_CHECKS every run makes"; }

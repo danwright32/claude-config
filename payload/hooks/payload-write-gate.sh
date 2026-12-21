@@ -109,6 +109,13 @@
 # reads writes to an argument, that argument as the command hands it is judged as a write, so
 # this too only ever adds a refusal (script_arguments, arguments_judged).
 #
+# A search told to run a program on each file it opens writes where that program does
+# (claude-config#5556): rg --pre, also where the option comes from the file RIPGREP_CONFIG_PATH
+# names, and git grep -O. The places it searches are judged as the folders of a find that
+# deletes are, and the payload folder directly inside each of them as well, unless the program
+# ripgrep is handed is one the shared table proves only reads. This too only ever adds a
+# refusal (rg_writes, git_grep_hands).
+#
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
 #
@@ -729,6 +736,9 @@ class _Library(object):
                     # And splits a word by the reading that takes a long word in linear time.
                     if shlex_split is not None:
                         module.SHLEX_SPLIT = [shlex_split]
+                    # And is told what ripgrep reads from its options file (rg_config, below),
+                    # for a search it reads typed out or through a name the call sets.
+                    module.RG_CONFIG = [rg_config()]
                 elif getattr(module, "WRITES_READING", 0) > WRITES_READING:
                     kind.loaded, LIBRARY[0] = False, "newer than the gate"
                 else:
@@ -851,6 +861,10 @@ def add(tok, base, written=True):
     if isinstance(tok, Held):
         HELD.append((str(tok), base))
         return
+    if isinstance(tok, Below):
+        there, known = place(tok, base)
+        if not (there and known and os.path.isdir(there)):
+            return
     p = resolve(tok, base)
     if p:
         targets.append(marked(p, written))
@@ -1246,7 +1260,11 @@ def git_writes(found, base, before=()):
         if front[i] == "-C" and i + 1 < len(front):
             gbase = move(front[i + 1], gbase)
         i += 2 if front[i] in GIT_VALUED else 1
-    if sub not in GIT_WRITERS:
+    if sub == "grep":
+        # A search that opens the files that match in a program writes where it searches
+        # (git_grep_hands, claude-config#5556).
+        rest = git_grep_hands(rest)
+    elif sub not in GIT_WRITERS:
         return []
     # checkout and restore name a branch or commit before the -- separator, and only the paths
     # after it are rewritten; a bare git checkout main switches branches and names no path.
@@ -1400,6 +1418,8 @@ def plain_writes(head, args, reads=False):
         return [w for w in args if not w.startswith("-")]
     if head == "find":
         return find_writes(args)
+    if head == "rg":
+        return rg_writes(args)
     return []
 
 # WHAT A FIND WRITES (claude-config#5331). A find that deletes, or runs a command that writes what
@@ -1503,6 +1523,89 @@ def find_writes(args):
                 break
             roots.append(w)
         return roots or ["."]
+
+# WHAT A SEARCH TOLD TO RUN A PROGRAM WRITES (claude-config#5556). ripgrep runs the program --pre
+# names on every file it searches, and git grep opens every file that matches in the program -O
+# names, so such a search writes wherever that program does and no word of it is a program this
+# gate takes for a writer. The places it searches are given as the words it writes, as the
+# folders of a find are, and so is the payload folder directly inside each of them (Below): a
+# search most often names no place at all and is run at the top of a checkout, so judging it by
+# the folder it names alone, as a find is judged, would let through the commonest form of it.
+#
+# Which words of a ripgrep search are the option, and whether the program is one the shared table
+# proves only reads (cat), is read by lib/call-reading.py (rg_words). It is asked only by a search
+# that may hold the option (RG_MAY_RUN), or one whose options file may (rg_config). Where it is
+# missing, older or fails, such a search is taken to run a program on every word it holds that is
+# no option and on the folder it runs in: answering as before would let the program run.
+#
+# A git search is read here, by its own words alone: any word that is the option counts, whatever
+# program it names, and the places are the words after two dashes, or every word that is no
+# option and the folder it runs in where there are none.
+RG_MAY_RUN = re.compile(r"--pre|\A-.*[$`{*?\[]|\A\{")
+RG_SETS_CONFIG = re.compile(r"RIPGREP_CONFIG_PATH[\"\x27\]\s]*[=:,]")
+RG_CONFIG_MAX = 65536
+RG_CONFIG = []
+GIT_GREP_OPENS = re.compile(r"-[A-Za-z0-9]*O")
+class Below(str):
+    """The payload folder directly inside a place a search hands to a program. It is judged only
+    where it is a folder that is there when the call is read."""
+def below(tok):
+    quote = tok[-1:] if len(tok) > 1 and tok[-1:] in ("\"", "\x27") else ""
+    return Below((tok[:-1] if quote else tok).rstrip("/") + "/payload" + quote)
+def with_below(places):
+    out = []
+    for w in places:
+        out += [Held(w)] if ("$" in w or "`" in w) else [w, below(w)]
+    return out
+def rg_config():
+    """What ripgrep reads options from besides the command, as lib/call-reading.py takes it
+    (RG_CONFIG there): None for nothing that may name a program, the lines of the file
+    RIPGREP_CONFIG_PATH names where this hook is run with that name set, or True for a file not
+    read here. That is one the call names itself, one whose path is not written in full, since
+    ripgrep reads it from the folder the search runs in, and one longer than is read. A file
+    that cannot be opened holds no option for ripgrep either."""
+    if not RG_CONFIG:
+        found, path = None, os.environ.get("RIPGREP_CONFIG_PATH", "")
+        if RG_SETS_CONFIG.search(cmd) or (path and not path.startswith("/")):
+            found = True
+        elif path:
+            try:
+                with open(path, "rb") as f:
+                    text = f.read(RG_CONFIG_MAX + 1)
+            except OSError:
+                text = b""
+            lines = [l.strip() for l in text.decode("utf-8", "replace").split("\n")]
+            lines = [l for l in lines if l and not l.startswith("#")]
+            if len(text) > RG_CONFIG_MAX:
+                found = True
+            elif any("--pre" in l for l in lines):
+                found = lines
+        RG_CONFIG.append(found)
+    return RG_CONFIG[0]
+def rg_writes(args):
+    if rg_config() is None and not any(RG_MAY_RUN.search(re.sub(r"[\"\x27\\]", "", w)) for w in args):
+        return []
+    try:
+        places = _cr.rg_words("rg " + " ".join(args))
+    except Exception:
+        places = [w for w in args if not w.startswith("-")] + ["."]
+    return with_below(places)
+def git_grep_hands(rest):
+    """The places a git grep hands to a program, or [] where no word of it is the option that
+    opens the files that match in one. git takes the long option cut short as well."""
+    bare = [re.sub(r"[\"\x27\\]", "", w) for w in rest]
+    def opens(w):
+        if w.startswith("--"):
+            name = w.split("=", 1)[0]
+            return len(name) > 3 and "--open-files-in-pager".startswith(name)
+        return bool(GIT_GREP_OPENS.match(w))
+    if not any(opens(w) for w in bare):
+        return []
+    after = bare.index("--") + 1 if "--" in bare else 0
+    places = [w for w, b in list(zip(rest, bare))[after:] if not b.startswith("-")]
+    if not after or not places or any(b.startswith(":") for b in bare[after:]):
+        places.append(".")
+    return with_below(places)
 
 # A SYMBOLIC LINK READS ITS TARGET FROM ITS OWN FOLDER (claude-config#3855). The system resolves a
 # relative target from the folder the link is in, never from where the command ran, and every word
@@ -6360,7 +6463,8 @@ if AGAIN_FROM[0] is not None:
 #   a write through a name the call sets once, at the top, to a plain value, judged with the
 #   value written out. Only a word this gate reads as written when it is typed (a redirection,
 #   a word of a program in WRITERS, of an in place sed, of dd, the folders of a find that
-#   writes), so a chmod or a read through such a name is judged as it is typed out;
+#   writes, the places of a search told to run a program), so a chmod or a read through such a
+#   name is judged as it is typed out;
 #   a file named by the diff a patch or a git apply is handed in the call (a heredoc, a here
 #   string, a file the same call copies from a heredoc). git applies a diff from the top of its
 #   work tree when it runs below it, so those are judged from both.
@@ -6372,7 +6476,7 @@ if AGAIN_FROM[0] is not None:
 # may hold one of these writes is refused as untold, on the terms a script file that cannot be
 # read is: only where the command names a payload/ path or runs inside a payload folder.
 READING_NOW[0] = "more writes"
-MORE_PROGRAMS = WRITERS + ("sed", "dd", "find")
+MORE_PROGRAMS = WRITERS + ("sed", "dd", "find", "rg")
 def moved_through(cds):
     b = cwd
     for c in cds:
@@ -6399,6 +6503,10 @@ try:
             # not read (a pattern or braces beside the name, an edit in place, a git mv).
             if w.get("redirect") or w.get("program") in MORE_PROGRAMS or w.get("loose"):
                 add(w["word"], b)
+                if w.get("program") == "rg" and not ("$" in w["word"] or "`" in w["word"]):
+                    # A place a search hands to a program is judged with the payload folder
+                    # directly inside it, as it is where the search is typed out (Below).
+                    add(below(w["word"]), b)
         elif w["form"] == "patch":
             for x in bases:
                 add(w["word"], x)
