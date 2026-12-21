@@ -4,6 +4,7 @@ section. Built on run_fixture.py, whose header says how a run a test starts is m
 ends.
 """
 
+import ast
 import contextlib
 import errno
 import fcntl
@@ -38,10 +39,23 @@ TIED_CHILD = ("import signal, sys\n"
               "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
               "print('up', flush=True)\n"
               "sys.stdin.read()\n")
+
+
+def start_times_unread():
+    """Why a process's start time cannot be read on this machine, found by reading this process's,
+    or None where it can."""
+    try:
+        run_session.process_started(os.getpid())
+    except (OSError, ValueError) as e:
+        return "UNMEASURED, not passed: a start time cannot be read on this machine (%s)" % e
+    return None
+
+
 # A test that ends real processes by their pinned start time can measure that only where a start
 # time is read (egress.process_started); elsewhere it reports unmeasured rather than failing.
-NEEDS_START_TIMES = unittest.skipIf(sys.platform != "darwin",
-                                    "UNMEASURED, not passed: a start time is read only on macOS")
+NEEDS_START_TIMES = unittest.skipIf(start_times_unread() is not None, start_times_unread())
+# A start time as a run's record keeps one, and another, for a process given the same number later.
+RECORDED_START, STRANGER_START = "1767225600.000001", "1767226200.000002"
 IN_PROCESS_LIMIT_S = 120  # how long a stop or a cut off run inside this process is waited for: a limit, never a wait
 LEAVES_WITHIN_S = 20  # how long a supervisor that must leave is waited for to leave: a limit, never a wait
 
@@ -754,34 +768,184 @@ class CutOffTests(RunFixture):
         # Refused as unconfirmed, and never as serve-survived: the stranger is not serve outliving the stop.
         self.assert_says_serve_unconfirmed(raised, serve.pid)
 
-    def test_a_stop_after_a_supervisor_killed_outright_signals_the_receipts_groups_as_before(self):
+    def test_a_stop_after_a_supervisor_killed_outright_signals_each_group_whose_leader_is_the_one_recorded(self):
         # The control. A supervisor killed outright never began to end its groups, so the file beside
-        # the receipt is still there and `stop` does what it always did: SIGTERM to each recorded
-        # group, and SIGKILL to one that has not gone. The signals are recorded here, not sent.
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        answers = {serve.pid: [[serve.pid], [], []], stream.pid: [[]]}  # serve's group outlives the SIGTERM
+        # the receipt is still there and `stop` ends each recorded group whose leader is the process
+        # that started when the record says: SIGKILL to setup's, which the record names only while
+        # setup runs, SIGTERM to serve's and the stream's, and SIGKILL to one that has not gone. The
+        # signals are recorded here, not sent.
+        setup, serve, stream = self.child(), self.child(), self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid, setup_started=RECORDED_START,
+                                  serve_pid=serve.pid, serve_pgid=serve.pid, serve_started=RECORDED_START,
+                                  egress_monitor_pgid=stream.pid, egress_monitor_started=RECORDED_START)
+        answers = {setup.pid: [[]], serve.pid: [[serve.pid], [], []], stream.pid: [[]]}  # serve outlives the SIGTERM
 
         def members(pgid):
             left = answers[pgid]
             return left.pop(0) if len(left) > 1 else left[0]
 
-        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
+        with self.no_signal_reaches(setup.pid, serve.pid, stream.pid) as asked:
             rec, raised = self.stop_from_another_process(rdir, wait_gone=lambda pgid, limit_s: not members(pgid),
-                                                         live_members=members)
-        self.assertEqual(asked, [("group", serve.pid, "SIGTERM"), ("group", serve.pid, "SIGKILL"),
-                                 ("group", stream.pid, "SIGTERM")])
+                                                         live_members=members,
+                                                         process_started=lambda pid: RECORDED_START)
+        self.assertEqual(asked, [("group", setup.pid, "SIGKILL"), ("group", serve.pid, "SIGTERM"),
+                                 ("group", serve.pid, "SIGKILL"), ("group", stream.pid, "SIGTERM")])
         self.assertIsNone(raised)
         self.assertEqual((rec["stopped_by"], rec["egress"]["verdict"]), ("recovered", "unmeasured"), rec)
         self.assertEqual(rec["stop_detail"], "the supervisor was gone without stopping serve")
         self.assertEqual(rec["serve_survivors"], [])
+
+    def test_a_recovering_stop_signals_no_group_whose_number_another_process_has_now(self):
+        # Each number in the record is held by a process that started at another time: a stranger
+        # the system gave the number to once the run's own process had gone (claude-config#5491).
+        setup, serve, stream = self.child(), self.child(), self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid, setup_started=RECORDED_START,
+                                  serve_pid=serve.pid, serve_pgid=serve.pid, serve_started=RECORDED_START,
+                                  egress_monitor_pgid=stream.pid, egress_monitor_started=RECORDED_START)
+        with self.no_signal_reaches(setup.pid, serve.pid, stream.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir, process_started=lambda pid: STRANGER_START)
+        self.assert_recovered_without_a_signal(rec, asked, serve, stream)
+        self.assertIn("setup's process group (%s)" % setup.pid, rec["stop_detail"])
+        self.assertIn("another program's", rec["stop_detail"])
+        self.assert_says_serve_unconfirmed(raised, serve.pid)
+        self.assertEqual([p.poll() for p in (setup, serve, stream)], [None, None, None])
+
+    def assert_says_group_unconfirmed(self, raised, rec, named):
+        """`stop` refused by name: a group it did not signal still has something in it."""
+        self.assertIsNotNone(raised, "stop returned 0 for a run whose group it did not signal and may still run")
+        problems = dict(raised.problems)
+        self.assertIn("group-unconfirmed", problems, raised)
+        self.assertEqual(raised.code, 8, raised)
+        self.assertIn(named, problems["group-unconfirmed"])
+        self.assertIn(named, rec["stop_detail"])
+
+    def test_a_recovering_stop_exits_8_naming_a_setup_group_it_did_not_signal_that_still_has_a_member(self):
+        # A supervisor killed in the middle of setup, before serve was recorded: setup's leader
+        # has gone and a member of its group has not, so nothing pins the number and nothing is
+        # signalled, and what is left may be setup's.
+        setup = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid, setup_started=RECORDED_START)
+        with self.no_signal_reaches(setup.pid) as asked:
+            rec, raised = self.stop_from_another_process(
+                rdir, process_started=lambda pid: None,
+                live_members=lambda pgid: [setup.pid] if pgid == setup.pid else [])
+        self.assertEqual(asked, [])
+        self.assert_says_group_unconfirmed(raised, rec, "setup's process group (%s)" % setup.pid)
+
+    def test_a_recovering_stop_exits_8_naming_an_older_harnesss_setup_group_that_is_still_there(self):
+        setup = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid)
+        with self.no_signal_reaches(setup.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(asked, [])
+        self.assert_says_group_unconfirmed(raised, rec, "setup's process group (%s)" % setup.pid)
+
+    def test_a_recovering_stop_exits_8_naming_an_older_harnesss_report_stream_that_is_still_there(self):
+        # A stream from a harness that recorded no start time outlives its supervisor, on a run
+        # with nothing served.
+        stream = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, egress_monitor_pgid=stream.pid)
+        with self.no_signal_reaches(stream.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(asked, [])
+        self.assert_says_group_unconfirmed(raised, rec, "the report stream's process group (%s)" % stream.pid)
+
+    def test_a_recovering_stop_returns_0_for_a_setup_group_it_did_not_signal_that_is_empty(self):
+        # The control: nothing is in a group under the number, so nothing of setup can be running.
+        nobody = 4194303
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=nobody)
+        with self.no_signal_reaches(nobody) as asked:
+            rec, raised = self.stop_from_another_process(rdir, live_members=lambda pgid: [])
+        self.assertEqual(asked, [])
+        self.assertIsNone(raised)
+        self.assertIn("setup's process group (%s)" % nobody, rec["stop_detail"])
+
+    def test_a_recovering_stop_exits_8_where_what_is_under_a_refused_number_cannot_be_read(self):
+        setup = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid)
+
+        def unreadable(pgid):
+            raise v.VerificationError(("ps-failed", "ps could not list processes: a stand in"))
+
+        with self.no_signal_reaches(setup.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir, live_members=unreadable)
+        self.assertEqual(asked, [])
+        self.assert_says_group_unconfirmed(raised, rec, "setup's process group (%s)" % setup.pid)
+
+    def test_a_recovering_stop_signals_no_group_of_a_record_that_holds_no_start_time(self):
+        # A run started by a harness that recorded no start times: nothing pins its numbers, so
+        # none is signaled, and each is named as left unsignaled.
+        setup, serve, stream = self.child(), self.child(), self.child()
+        rdir = self.a_run_on_disk(recoverable=True, setup_pgid=setup.pid, serve_pid=serve.pid, serve_pgid=serve.pid,
+                                  egress_monitor_pgid=stream.pid)
+        with self.no_signal_reaches(setup.pid, serve.pid, stream.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir)
+        self.assert_recovered_without_a_signal(rec, asked, serve, stream)
+        self.assertIn("setup's process group (%s)" % setup.pid, rec["stop_detail"])
+        self.assertIn("holds no start time", rec["stop_detail"])
+        self.assert_says_serve_unconfirmed(raised, serve.pid)
+
+    def test_a_recovering_stop_kills_what_is_left_of_serves_group_once_its_leader_has_gone(self):
+        # Serve's leader ends on the SIGTERM and a member of its group does not. While the group has
+        # a member its number cannot be handed to a new process, so the SIGKILL still goes to it.
+        serve = self.child()
+        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
+                                  serve_started=RECORDED_START)
+        leader = [RECORDED_START]  # there for the first signal, and gone after it
+        emptied = [False, True]
+        with self.no_signal_reaches(serve.pid) as asked:
+            rec, raised = self.stop_from_another_process(
+                rdir, process_started=lambda pid: leader.pop(0) if leader else None,
+                wait_gone=lambda pgid, limit_s: emptied.pop(0), live_members=lambda pgid: [])
+        self.assertEqual(asked, [("group", serve.pid, "SIGTERM"), ("group", serve.pid, "SIGKILL")])
+        self.assertIsNone(raised)
+        self.assertEqual(rec["serve_survivors"], [])
+
+    @contextlib.contextmanager
+    def supervisors_lock_held(self, rdir):
+        """The supervisor's lock held, as by a supervisor that is up or a `stop` recovering its run."""
+        with open(run_session.kept(rdir, run_session.SUPERVISOR_LOCK), "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def test_a_stop_signals_no_supervisor_whose_number_another_process_has_now(self):
+        # A recovering `stop` holds the supervisor's lock after the supervisor is gone, and its
+        # number can be a stranger's by the time a second `stop` asks.
+        other = self.child()
+        rdir = self.a_run_on_disk(supervisor_pid=other.pid, supervisor_started=RECORDED_START)
+        with self.supervisors_lock_held(rdir), self.no_signal_reaches(other.pid) as asked, \
+                mock.patch.object(run_session, "process_started", lambda pid: STRANGER_START):
+            run_session.request_stop(rdir, "stop")
+        self.assertEqual(asked, [])
+
+    def test_a_stop_refuses_by_name_to_signal_a_supervisor_its_record_holds_no_start_time_for(self):
+        other = self.child()
+        rdir = self.a_run_on_disk(supervisor_pid=other.pid)
+        with self.supervisors_lock_held(rdir), self.no_signal_reaches(other.pid) as asked, \
+                self.assertRaises(v.VerificationError) as raised:
+            run_session.request_stop(rdir, "stop")
+        self.assertEqual(asked, [])
+        self.assertEqual((raised.exception.problems[0][0], raised.exception.code), ("supervisor-unconfirmed", 8))
+        self.assertIn(str(other.pid), str(raised.exception))
+        self.assertIn("holds no start time", str(raised.exception))
+        # A current run records none too when the supervisor's own start could not be read.
+        self.assertIn("could not be read", str(raised.exception))
+
+    def test_a_stop_signals_the_supervisor_that_started_when_the_record_says(self):
+        # The control.
+        other = self.child()
+        rdir = self.a_run_on_disk(supervisor_pid=other.pid, supervisor_started=RECORDED_START)
+        with self.supervisors_lock_held(rdir), self.no_signal_reaches(other.pid) as asked, \
+                mock.patch.object(run_session, "process_started", lambda pid: RECORDED_START):
+            run_session.request_stop(rdir, "stop")
+        self.assertEqual(asked, [("process", other.pid, "SIGTERM")])
 
     def recover_stream(self, started):
         """A run whose supervisor was killed outright, recovered by a later `stop`, its stream's start
         recorded as `started`. Returns what was asked to be signalled and the receipt."""
         serve, stream = self.child(), self.child()
         rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
+                                  serve_started=run_session.process_started(serve.pid),
                                   egress_monitor_pgid=stream.pid, egress_monitor_started=started(stream))
         answers = {serve.pid: [[]], stream.pid: [[]]}
         with self.no_signal_reaches(serve.pid, stream.pid) as asked:
@@ -790,7 +954,7 @@ class CutOffTests(RunFixture):
         self.assertIsNone(raised)
         return [a for a in asked if a[1] == stream.pid], stream.pid, rec
 
-    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: a start time is read only on macOS")
+    @NEEDS_START_TIMES
     def test_a_recovering_stop_signals_no_report_stream_whose_number_another_process_has_now(self):
         # A receipt with egress_monitor_started is from a run whose stream ends with its supervisor
         # (egress.STREAM_WATCHER), so by
@@ -800,14 +964,14 @@ class CutOffTests(RunFixture):
         self.assertEqual(sent, [], "a recovering stop signalled a number the report stream no longer has")
         self.assertEqual((rec["stopped_by"], rec["egress"]["verdict"]), ("recovered", "unmeasured"), rec)
 
-    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: a start time is read only on macOS")
+    @NEEDS_START_TIMES
     def test_a_recovering_stop_still_ends_a_report_stream_that_started_when_its_receipt_says(self):
         # The control: the stream outlived its supervisor after all, so its number is still its own.
         sent, pid, rec = self.recover_stream(lambda stream: run_session.process_started(stream.pid))
         self.assertEqual(sent, [("group", pid, "SIGTERM")])
         self.assertEqual(rec["stopped_by"], "recovered", rec)
 
-    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: a start time is read only on macOS")
+    @NEEDS_START_TIMES
     def test_a_process_start_time_agrees_with_ps_and_is_none_for_a_pid_no_process_has(self):
         p = self.child()
         started = run_session.process_started(p.pid)
@@ -1069,7 +1233,8 @@ class CutOffTests(RunFixture):
     def test_a_file_that_can_be_neither_removed_nor_emptied_leaves_the_run_to_a_later_stop(self):
         serve, stream = self.child(), self.child()
         rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
+                                  serve_started=RECORDED_START, egress_monitor_pgid=stream.pid,
+                                  egress_monitor_started=RECORDED_START)
         monitor, left = MonitorHoldingAStream(rdir, stream), []
         with self.removal_refused(), self.no_signal_reaches(serve.pid, stream.pid) as asked:
             rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=monitor, leave=lambda: left.append(True))
@@ -1077,11 +1242,12 @@ class CutOffTests(RunFixture):
         self.assertEqual((left, monitor.asked), ([True], 0))
         self.assert_left_with_nothing_ended(rdir, asked, serve, stream)
         # The supervisor is gone as if it had been killed outright: its groups are alive under their
-        # own numbers, and a later `stop` ends them by the receipt as it always did. Recorded here,
-        # not sent, with a stand in saying each group went.
+        # own numbers, and a later `stop` ends them by the receipt, each while its leader started
+        # when the record says. Recorded here, not sent, with a stand in saying each group went.
         with self.no_signal_reaches(serve.pid, stream.pid) as asked:
             rec, raised = self.stop_from_another_process(rdir, wait_gone=lambda pgid, limit_s: True,
-                                                         live_members=lambda pgid: [])
+                                                         live_members=lambda pgid: [],
+                                                         process_started=lambda pid: RECORDED_START)
         self.assertEqual(asked, [("group", serve.pid, "SIGTERM"), ("group", stream.pid, "SIGTERM")])
         self.assertIsNone(raised)
         self.assertEqual((rec["stopped_by"], rec["serve_survivors"], self.stops_ran()), ("recovered", [], 1), rec)
@@ -2165,6 +2331,200 @@ class CutOffTests(RunFixture):
         self.assertEqual(order, ["a look", "its group ended"])
 
 
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+# Every function in this folder's scripts that may send a signal itself, how many signal sites it
+# holds, and why the number it signals is one nothing else can hold (claude-config#5491). A signal
+# to a number read from a run's record, or from the monitor's record of the process table, goes
+# through run_session.signal_pinned, signal_started or end_pinned_group, which send nothing unless
+# the process under the number started when the record says.
+MAY_SIGNAL = {
+    ("run_session.py", "signal_group"): (1, "the primitive, called only by the functions below"),
+    ("run_session.py", "signal_pinned"): (2, "the shared check: sends only after why_unpinned says nothing against it"),
+    ("run_session.py", "end_pinned_group"): (1, "the shared check's SIGKILL, right after the pinned group was seen"
+                                                " with a member, so its number cannot have been handed on"),
+    ("run_session.py", "signal_own"): (1, "a child this process holds uncollected, which pins its number"),
+    ("run_session.py", "leave_now"): (1, "this process's own group"),
+    ("run_session.py", "wake_main"): (1, "this process's own main thread"),
+    ("egress.py", "Monitor._end_beat_program"): (1, "the monitor's own child, after a timed out wait on it"),
+    ("egress.py", "Monitor.stop_stream"): (2, "the monitor's own child, after a poll or a timed out wait on it"),
+    ("pinned.py", "hand_off"): (1, "this process itself"),
+    ("kernel_log_measure.py", "Stream.stop"): (1, "the measuring tool's own child, after a timed out wait on it"),
+    ("shoot_native.py", "_group_alive"): (1, "signal 0, which sends nothing, to its own child's group"),
+    ("shoot_native.py", "_stop_group"): (1, "its own child's group, read from no record"),
+    ("children.py", "signal_group"): (1, "a test helper's primitive, for children a test holds"),
+    ("children.py", "_on_signal"): (1, "this process itself"),
+    ("children.py", "Registry.signal"): (2, "a child a test holds unreaped"),
+    ("children.py", "Registry.stop_pids.send"): (1, "a test run's own leftovers, found by its own mark"),
+}
+SIGNALS = ("kill", "killpg")
+
+
+def signal_sites(source, name):
+    """(file, function, line) of each place in `source` that sends a signal or can be made to:
+    a call of os.kill or os.killpg, any other use of them (an alias such as `k = os.killpg`, or
+    getattr(os, "kill")), kill or killpg imported from os under any name, a call of anything named
+    pthread_kill, and a call of any function named signal_group. `function` is dotted through the
+    classes and functions it is in, or <module>.
+
+    What this cannot see: a signal sent through a callable that reached the code by another way
+    (an argument, an attribute of some other object), a `kill` command run as a program, a
+    subprocess.Popen's own send_signal, kill or terminate, which act on a child object the code
+    holds and not on a recorded number, and a program kept as text and run as a process of its own."""
+    found = []
+
+    def walk(node, where):
+        for child in ast.iter_child_nodes(node):
+            inner = where
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inner = child.name if where == "<module>" else where + "." + child.name
+            if isinstance(child, ast.Call):
+                f = child.func
+                called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
+                bare = isinstance(f, ast.Name) and called in SIGNALS
+                if bare or called in ("signal_group", "pthread_kill"):
+                    found.append((name, where, child.lineno))
+                elif (isinstance(f, ast.Name) and f.id == "getattr" and len(child.args) >= 2
+                      and isinstance(child.args[0], ast.Name) and child.args[0].id == "os"
+                      and isinstance(child.args[1], ast.Constant) and child.args[1].value in SIGNALS):
+                    found.append((name, where, child.lineno))
+            elif (isinstance(child, ast.Attribute) and child.attr in SIGNALS and isinstance(child.value, ast.Name)
+                  and child.value.id == "os"):
+                found.append((name, where, child.lineno))  # a call of it, or an alias made of it
+            elif isinstance(child, ast.ImportFrom) and child.module == "os" and any(
+                    a.name in SIGNALS or a.name == "*" for a in child.names):
+                found.append((name, where, child.lineno))
+            walk(child, inner)
+
+    walk(ast.parse(source), "<module>")
+    return found
+
+
+def unlisted_signals(sources):
+    """Each place in `sources`, a text by file name, that signals from a function MAY_SIGNAL does
+    not name, or from one that holds more signal sites than MAY_SIGNAL allows it."""
+    said = []
+    for name, text in sorted(sources.items()):
+        by_function = {}
+        for _, where, line in signal_sites(text, name):
+            by_function.setdefault(where, []).append(line)
+        for where, lines in sorted(by_function.items(), key=lambda item: item[1][0]):
+            allowed = MAY_SIGNAL.get((name, where), (0, None))[0]
+            if len(lines) > allowed:
+                said.append("%s:%s, in %s" % (name, ",".join(map(str, lines)), where))
+    return said
+
+
+class SignalScanTests(unittest.TestCase):
+    """No new signal in these scripts skips the start time check (claude-config#5491)."""
+
+    def scripts(self):
+        sources = {}
+        for name in sorted(os.listdir(SCRIPTS)):
+            if name.endswith(".py") and not name.startswith("test_"):
+                with open(os.path.join(SCRIPTS, name)) as f:
+                    sources[name] = f.read()
+        return sources
+
+    def test_every_signal_in_the_scripts_is_sent_from_a_function_listed_with_its_reason(self):
+        self.assertEqual(unlisted_signals(self.scripts()), [],
+                         "a signal is sent from a function MAY_SIGNAL does not name, or a listed function sends"
+                         " more than it lists. A number read from a run's record must be signaled through"
+                         " run_session.signal_pinned, signal_started or end_pinned_group, which check the process"
+                         " under it is the one that started when the record says")
+
+    def test_every_function_listed_as_sending_a_signal_sends_as_many_as_it_lists(self):
+        sources = self.scripts()
+        counts = {}
+        for name, text in sources.items():
+            for _, where, _ in signal_sites(text, name):
+                counts[(name, where)] = counts.get((name, where), 0) + 1
+        stale = sorted((key, counts.get(key, 0)) for key in MAY_SIGNAL if counts.get(key, 0) != MAY_SIGNAL[key][0])
+        self.assertEqual(stale, [], "MAY_SIGNAL lists more signal sites for a function than it holds")
+
+    def test_a_signal_to_a_recorded_number_that_skips_the_check_is_found(self):
+        sources = self.scripts()
+        sources["run_session.py"] += ("\n\ndef stop_by_record(rec):\n"
+                                      "    os.killpg(rec['serve_pgid'], signal.SIGTERM)\n"
+                                      "    signal_group(rec['setup_pgid'], signal.SIGKILL)\n")
+        sources["egress.py"] += "\n\nfrom os import kill\nkill(RECORDED, 9)\n"
+        self.assertEqual([site.split(", in ")[1] for site in unlisted_signals(sources)],
+                         ["<module>", "stop_by_record"])
+
+    def test_an_alias_of_a_signal_call_is_found(self):
+        sources = self.scripts()
+        sources["run_session.py"] += ("\n\ndef by_alias(rec):\n"
+                                      "    k = os.killpg\n"
+                                      "    k(rec['serve_pgid'], signal.SIGTERM)\n")
+        sources["egress.py"] += "\n\nfrom os import killpg as kp\n"
+        self.assertEqual([site.split(", in ")[1] for site in unlisted_signals(sources)], ["<module>", "by_alias"])
+
+    def test_a_signal_to_a_thread_is_found(self):
+        sources = self.scripts()
+        sources["egress.py"] += "\n\ndef poke(rec):\n    signal.pthread_kill(rec['thread'], signal.SIGTERM)\n"
+        self.assertEqual([site.split(", in ")[1] for site in unlisted_signals(sources)], ["poke"])
+
+    def test_a_new_signal_inside_a_function_already_listed_is_found(self):
+        sources = self.scripts()
+        listed = "def signal_own(child, sig):\n"
+        self.assertEqual(sources["run_session.py"].count(listed), 1)
+        sources["run_session.py"] = sources["run_session.py"].replace(
+            listed, listed + "    os.killpg(child.pid, sig)\n")
+        self.assertEqual([site.split(", in ")[1] for site in unlisted_signals(sources)], ["signal_own"])
+
+
+class PinnedSignalTests(unittest.TestCase):
+    """The one check every signal to a recorded number goes through (run_session.why_unpinned)."""
+
+    def test_a_start_time_that_cannot_be_parsed_reads_as_unpinned_and_sends_nothing(self):
+        sent = []
+
+        def unparsable(pid):
+            raise ValueError("invalid literal for int() with base 10: b'?'")  # as a /proc line read short gives
+
+        with mock.patch.object(run_session, "process_started", unparsable), \
+                mock.patch.object(run_session.os, "kill", lambda pid, sig: sent.append((pid, sig))), \
+                mock.patch.object(run_session.os, "killpg", lambda pgid, sig: sent.append((pgid, sig))):
+            why = run_session.signal_pinned(4194303, RECORDED_START, signal.SIGTERM)
+            group_why = run_session.signal_pinned(4194303, RECORDED_START, signal.SIGTERM, group=True)
+            pinned = run_session.pinned_start(4194303)
+        self.assertEqual(sent, [])
+        self.assertIn("could not be read", why)
+        self.assertIn("could not be read", group_why)
+        self.assertIsNone(pinned)
+
+
+class UnreadyRunTests(unittest.TestCase):
+    """How `start` ends a run whose ready command never succeeded (run_session.end_unready)."""
+
+    T = {"ready_s": 5, "stop_s": 1}
+
+    def test_a_stop_that_cannot_signal_the_supervisor_still_reports_the_ready_timeout(self):
+        def refused(rdir, reason):
+            v.fail("supervisor-unconfirmed", "the supervisor was not signalled")
+
+        with mock.patch.object(run_session, "request_stop", refused), \
+                mock.patch.object(run_session, "wait_for_supervisor", lambda rdir, timeout_s: None), \
+                mock.patch.object(run_session, "tail", lambda rdir, name: "listening on 3000"), \
+                self.assertRaises(v.VerificationError) as raised:
+            run_session.end_unready("/nowhere", self.T, 3, "connection refused")
+        kinds = [k for k, _ in raised.exception.problems]
+        self.assertEqual(kinds, ["supervisor-unconfirmed", "ready-timeout"])
+        self.assertEqual(raised.exception.code, 8)
+        self.assertIn("listening on 3000", str(raised.exception))
+
+    def test_a_stop_that_ends_the_run_reports_the_ready_timeout_alone(self):
+        # The control.
+        asked = []
+        with mock.patch.object(run_session, "request_stop", lambda rdir, reason: asked.append(reason)), \
+                mock.patch.object(run_session, "wait_for_supervisor", lambda rdir, timeout_s: None), \
+                mock.patch.object(run_session, "tail", lambda rdir, name: "listening on 3000"), \
+                self.assertRaises(v.VerificationError) as raised:
+            run_session.end_unready("/nowhere", self.T, 3, "connection refused")
+        self.assertEqual(asked, ["ready_failed"])
+        self.assertEqual([k for k, _ in raised.exception.problems], ["ready-timeout"])
+        self.assertIn("connection refused", str(raised.exception))
+
+
 class DriveCallTests(unittest.TestCase):
     """A drive call has a test connection made right before the helper starts and right after it ends
     (claude-config#3576): the helper runs in a process the supervisor's heartbeat knows nothing of,
@@ -2366,6 +2726,34 @@ class ScreenshotsSectionTests(unittest.TestCase):
 
     def section(self):
         return v.load_record(self.ts.RID_H, self.home).get("screenshots_section")
+
+    def keep_copies(self, shared):
+        """Give the head run a copy of the scripts, and the base run either a share of it or a copy
+        of its own."""
+        import pinned
+        head = pinned.copy_folder(self.ts.RID_H, self.home)
+        os.makedirs(os.path.join(head, "scripts"))
+        base = pinned.copy_folder(self.ts.RID_B, self.home)
+        if shared:
+            pinned.share(base, head)
+        else:
+            os.makedirs(os.path.join(base, "scripts"))
+
+    def test_a_base_run_with_scripts_of_its_own_is_refused_and_nothing_is_written(self):
+        self.keep_copies(shared=False)
+        code, out, err = self.run_it()
+        self.assertEqual((code, out), (6, ""))
+        self.assertIn("verification: runs-not-one-version:", err)
+        self.assertIn(self.ts.RID_B, err)
+        self.assertIn("--scripts-of %s" % self.ts.RID_H, err)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (False, "runs-not-one-version"))
+        self.assertEqual(self.gh.pulls[7]["body"], "Fixes the list.\n")
+
+    def test_a_base_run_sharing_the_head_runs_copy_is_written(self):
+        self.keep_copies(shared=True)
+        code, out, err = self.run_it()
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(json.loads(out)["written"])
 
     def test_a_run_that_wrote_the_section_says_so_and_its_receipt_does(self):
         code, out, err = self.run_it()

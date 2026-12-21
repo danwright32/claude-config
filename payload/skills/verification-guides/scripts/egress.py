@@ -838,15 +838,32 @@ def in_shown(rdir, name, flags, mode=0o600):
     return alone(rdir, name, flags, mode)
 
 
+# The most of a picture read_left reads. The served app writes the receipt folder, so it decides
+# how large a picture there is. The largest screenshot this Mac's kept runs held, measured on
+# 2026-12-20, was 972665 bytes (a 1440 by 900 sign-in page), and the densest held 0.76 bytes a
+# pixel. The headroom, about seventeen times that, is chosen, not measured: at that density it
+# holds a full page shot 1440 wide and about three times as tall as the tallest kept (5051 px).
+PICTURE_MAX = 16 << 20
+
+
 def read_left(rdir, name):
     """All of a file a drive call left in the receipt folder under a name of its own, such as a
     picture. To be passed on and for nothing else: the served app wrote it. Opened as a file
     alone (alone): raises OSError when no file of that name is there, and ValueError for a name
-    that is a path, which would be followed through whatever folders it names."""
+    that is a path, which would be followed through whatever folders it names. Nothing past
+    PICTURE_MAX is read: a larger file, or one that grows past it while read, raises OSError
+    with errno EFBIG naming the file and its size."""
     if os.path.basename(name) != name or name in ("", ".", ".."):
         raise ValueError("%r is a path, not the name of a file in a receipt folder" % (name,))
     with os.fdopen(alone(rdir, name, os.O_RDONLY), "rb") as f:
-        return f.read()
+        size = os.fstat(f.fileno()).st_size
+        if size <= PICTURE_MAX:
+            data = f.read(PICTURE_MAX)
+            size = max(size, len(data), os.fstat(f.fileno()).st_size)
+            if size <= PICTURE_MAX:
+                return data
+    raise OSError(errno.EFBIG, "%s is %d bytes, more than the %d a picture may be, so it was not read"
+                  % (name, size, PICTURE_MAX), name)
 
 
 def in_kept(rdir, name, flags, mode=0o600):
@@ -1533,12 +1550,41 @@ def own_address(ip):
         return False
 
 
+def linux_process_started(pid, proc="/proc"):
+    """process_started on Linux: the boot time /proc/stat gives, plus the start in clock ticks after
+    boot that /proc/<pid>/stat gives as its 22nd field, or None when no process has that pid. A
+    /proc that is not mounted raises OSError, since every pid would otherwise read as no process."""
+    try:
+        with open(os.path.join(proc, "%d" % pid, "stat"), "rb") as f:
+            stat = f.read()
+    except (FileNotFoundError, ProcessLookupError):
+        if not os.path.isdir(os.path.join(proc, "self")):
+            raise OSError(errno.ENOENT, "%s is not mounted, so no process's start time can be read" % proc)
+        return None
+    # The 2nd field is the program's name in parentheses, which may itself hold spaces and ")".
+    # Whatever cannot be parsed is said as a ValueError, which a reader takes as an unpinned number.
+    try:
+        ticks = int(stat[stat.rindex(b")") + 2:].split()[19])
+        with open(os.path.join(proc, "stat"), "rb") as f:
+            boot = next(int(line.split()[1]) for line in f if line.startswith(b"btime "))
+    except (IndexError, StopIteration) as e:
+        raise ValueError("/proc for process %d could not be parsed: %r" % (pid, e))
+    hz = os.sysconf("SC_CLK_TCK")
+    return "%d.%06d" % (boot + ticks // hz, (ticks % hz) * 1000000 // hz)
+
+
 def process_started(pid):
     """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
     process has that pid. A pid with its start time names one process for good: the system hands
-    a freed number to a new process with a later start time. Raises OSError when it cannot be read."""
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read,
+    and on Linux ValueError for a /proc line it cannot parse.
+
+    On Linux it is read from /proc, to the clock tick, so that a run there pins its numbers too:
+    every signal to a number the run recorded waits on this reading (run_session.why_unpinned)."""
+    if sys.platform.startswith("linux"):
+        return linux_process_started(pid)
     if sys.platform != "darwin":
-        raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS")
+        raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS and Linux")
     libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
     mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
     info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
@@ -1776,9 +1822,10 @@ class Kernel:
         self.beat_pid = None
         self.beat_lines = collections.Counter()  # the lines of the beat program's connections, by port
         self.serve_pid = None
-        # Setup's own process, which leads its group, and when setup was over, on this reader's
-        # clock (claude-config#5343). None for a run with no setup, and until each is told.
-        self.setup_pid, self.setup_over = None, None
+        # Setup's own process, which leads its group, when it started (read when the reader was
+        # told of it, as serve's is), and when setup was over, on this reader's clock
+        # (claude-config#5343). None for a run with no setup, and until each is told.
+        self.setup_pid, self.setup_began, self.setup_over = None, None, None
         self.lock = threading.Lock()  # the ledger is read, and `said` written, by the reader and by the monitor
         self.harness = set()  # the pids of drive calls' harnesses, read from the ledger (see _roots)
         # What says which process a number named, for a tie something is ended by (_kind, `sure`):
@@ -1938,7 +1985,7 @@ class Kernel:
         apart here a line by it, or by anything it started, would read as the monitor's own."""
         self.setup_pid = pid
         if self.procs is not None:
-            self.procs.look(pid)
+            self.setup_began = self.procs.look(pid, pin=True)
 
     def setup_end(self):
         """Setup is over, now: a line one of its processes writes after this is judged as the app's."""
@@ -1965,7 +2012,7 @@ class Kernel:
         launchd started for the run, and one whose line of parents cannot be followed. None of
         those is known to be the run's, so none is listed, and none is ended by anything that
         goes by this. And here the rule is asked to be `sure`: a process is ended by this list,
-        so a number that named serve or a drive call's harness ties nothing once another process
+        so a number that named serve, setup or a drive call's harness ties nothing once another process
         has it."""
         if self.procs is None:
             raise Unavailable(self.failure or "the process table was not being read in this run")
@@ -2163,6 +2210,25 @@ class Kernel:
         a new process, so one first seen later is another process with the same number."""
         return self.setup_over is None or rec["seen"] <= self.setup_over
 
+    def _is_setup(self, rec, sure):
+        """Whether a record is setup's own, as _is_serve says of serve: by its number while setup
+        ran, and with `sure` only for the process that started when setup did. Setup's command is
+        collected before the monitor is told setup is over, and its number can be another
+        process's in between."""
+        if rec["pre"] or rec["pid"] != self.setup_pid or not self._in_setups_time(rec):
+            return False
+        return not sure or (self.setup_began is not None and rec.get("started") == self.setup_began)
+
+    def _in_setups_group(self, rec, sure):
+        """Whether a record's process group is setup's, as _in_serves_group says of serve's."""
+        if self.setup_pid is None or rec["group"] != self.setup_pid or not self._in_setups_time(rec):
+            return False
+        if not sure:
+            return True
+        setups = self.procs.of(self.setup_pid, self.setup_began) if self.setup_began is not None else []
+        return bool(setups) and (any(leader["gone"] is None for leader in setups)
+                                 or rec["seen"] <= max(leader["gone"] for leader in setups) + TIE_EARLY_S)
+
     def _is_serve(self, rec, sure):
         """Whether a record is serve's own. By its number, which is serve's for as long as the
         supervisor has not collected serve; `sure` takes only a record of the process that
@@ -2201,7 +2267,7 @@ class Kernel:
 
     def _kind(self, rec, hops, sure=False):
         """Whose the process of a record is, and why not where it cannot be told. A line of the
-        log is judged by this as it stands. With `sure`, a number that named serve or a harness
+        log is judged by this as it stands. With `sure`, a number that named serve, setup or a harness
         is taken only for the process it named then (still_running): a line wrongly tied to the
         run makes the run read worse, and a process wrongly tied to it would be ended."""
         if rec is None:
@@ -2209,7 +2275,7 @@ class Kernel:
         pid = rec["pid"]
         if self._is_serve(rec, sure):
             return "run", None
-        if not rec["pre"] and pid == self.setup_pid and self._in_setups_time(rec):
+        if self._is_setup(rec, sure):
             return "setup", None
         if pid == self.me or (not rec["pre"] and self._said(pid, rec["seen"], rec["gone"])):
             return "own", None
@@ -2217,7 +2283,7 @@ class Kernel:
             return "other", None
         if self._in_serves_group(rec, sure):
             return "run", None
-        if self.setup_pid is not None and rec["group"] == self.setup_pid and self._in_setups_time(rec):
+        if self._in_setups_group(rec, sure):
             return "setup", None
         if self._by_launchd(rec):
             return None, ("it started during the run with launchd as its parent, as a process serve left behind or"

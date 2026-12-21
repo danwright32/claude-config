@@ -2,7 +2,10 @@
 
 `run_session.py start` copies the skill, its tests left out, into the run's own folder
 (kept/<receipt id>/skill/ under VERIFICATION_HOME) before it starts anything of the project, and
-starts the run's supervisor from that copy. Every later command that names the run hands itself to
+starts the run's supervisor from that copy. A start with `--scripts-of <head receipt id>`, the base
+run of a comparison, is itself run by the head run's copy, and its own place is a link to that copy
+(share): the two runs of one comparison run one version and keep one copy (claude-config#5468).
+Every later command that names the run hands itself to
 the copy before it imports anything else beside it: `run_session.py` drive, stop, status and
 screenshots, `screenshots.py shoot`, and `verification.py` record render and receipt show. So a
 config pull that installs new scripts while a run is going does not reach those steps, whichever
@@ -97,6 +100,31 @@ def keep(dest, source=None):
     return os.path.join(dest, "scripts")
 
 
+def share(dest, copy):
+    """Make `dest`, which must not exist yet, the place of a run that runs by the copy at `copy`,
+    and return its scripts folder. It is one link, made in one step, so `dest` is whole or not
+    there, and it names `copy` from beside `dest`, so the two still meet if VERIFICATION_HOME moves.
+    A link whose copy is gone is refused by own_copy like any copy without its script."""
+    if os.path.lexists(dest):
+        raise FileExistsError(errno.EEXIST, "the run already keeps a copy of its scripts", dest)
+    os.symlink(os.path.relpath(copy, os.path.dirname(dest)), dest)
+    return os.path.join(dest, "scripts")
+
+
+def option_value(words, name):
+    """The value the words after a command give the option `name`, or None. A `--` ends the words
+    read."""
+    words = iter(words)
+    for word in words:
+        if word == "--":
+            return None
+        if word == name:
+            return next(words, None)
+        if word.startswith(name + "="):
+            return word[len(name) + 1:]
+    return None
+
+
 def run_named(words):
     """The receipt id the words after a command name as their first positional word, or None.
     Every option of the commands that hand off takes a value, and a `--` ends the words read: what
@@ -122,10 +150,11 @@ def draft_run(data):
     return draft.get("receipt_id") if isinstance(draft, dict) else None
 
 
-def hand_off(entry, argv, commands, render=False):
+def hand_off(entry, argv, commands, render=False, options=None):
     """Run the command `argv` of the script `entry` by the copy of that script the run it names
     keeps, when `argv` starts with one of `commands` (each a tuple of the words before the receipt
-    id) and that copy is not `entry` itself. Returns without doing anything otherwise: a command
+    id), or with a command `options` maps to the option whose value names the run, and that copy is
+    not `entry` itself. Returns without doing anything otherwise: a command
     that names no run, a run that keeps no copy, and the copy itself, which then goes on as it is.
 
     With `render`, `record render` is handed off too. Its run is named by the draft on standard
@@ -139,6 +168,8 @@ def hand_off(entry, argv, commands, render=False):
         receipt_id = draft_run(data)
     elif named:
         data, receipt_id = None, run_named(argv[len(named[0]):])
+    elif argv[:1] and argv[0] in (options or {}):
+        data, receipt_id = None, option_value(argv[1:], options[argv[0]])
     else:
         return
     copy = own_copy(entry, receipt_id)

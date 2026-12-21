@@ -1468,12 +1468,23 @@ be read the command is read as it always was. Its rows:
   expression the shell fills in (a value or a substitution in double quotes, an unquoted
   pattern), no expression of the command is text, since which word is a file can then no longer
   be told. The delimiter of each `s` command is one plain ASCII character. sed is named bare,
-  runs at the top of the command, is piped nowhere and has nothing piped into it, and before it
-  stands nothing but a `cd` to one folder written out and another `sed -i ''` of this kind: any
-  other command there may give sed another meaning. After it stands nothing but another such
-  sed and a pipeline of the readers above (`grep`, `head`, `cat`), whose words may hold a bar in
-  quotes: a write the gate does not read when it stands alone (`sort -o`, a sed `w` command)
-  was refused beside the expression, and is not let through because of this row. Every file word
+  runs at the top of the command, is piped nowhere and has nothing piped into it, and before the
+  first such sed stands nothing but a `cd` to one folder written out: any other command there
+  may give sed another meaning. After it stands nothing but another such sed, a pipeline of the
+  readers above (`grep`, `head`, `cat`), whose words may hold a bar in quotes, and the plain
+  copy described next: a write the gate does not read when it stands alone (`sort -o`, a sed `w`
+  command) was refused beside the expression, and is not let through because of this row. After the
+  first such sed, and so before a later one, a pipeline of those readers may stand, and so may
+  a plain copy (#5390): `cp` by its bare name and two places, each a full path written out, with
+  no option, no redirection and nothing piped to or from it. Both places of the copy are judged
+  as they are when it stands alone. The second place is neither a folder nor spelled as one,
+  since a copy into a folder lands under the name of its source, which the place does not
+  spell. Neither place may have as its last name, as spelled or once every link in it is
+  followed, a program the row takes at its word (`sed`, `cd`, `cp` and the readers), which is
+  how a copy could give a later sed another meaning. The row does not look for a second name (a
+  hard link) of such a program. A copy or a reader before the first such sed, a copy with an
+  option, a relative place or a folder to land in, and any other command keep the call read as
+  before. Every file word
   is judged as before and is written out, as is the folder of a `cd`, and the expression is still judged as the name of a file in every folder
   the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
   expression as a file to edit. What the row stops reading is only what the shell never fills
@@ -1925,6 +1936,35 @@ out="$2"; shift 2 ;;`) is one that moves them, so a write to any of them judges 
 as the same loop at the top of a file does. And a function called with `"$@"` beside other
 words, or with `$*`, is called with words whose places cannot be told.
 `hooks/test-payload-write-gate-script-arguments.sh` holds the cases, on stand in files.
+
+A perl or ruby command of a script file is taken to write the word it is handed only where one
+of its words can be the in place switch (#5458). The gate takes any word of a dash, letters and
+an `i` for that switch, which is also the value of a switch that has one (`-MFile::Find`,
+`-Ilib`, ruby's `-rfileutils`), so `bash tools/check-mods.sh payload/mods` was refused from the
+primary checkout for a script that only reads. A command of a script file on disk is now read
+as perl and ruby read it, and that test is left out where no word can be the switch: the
+command starts with `perl` or `ruby` itself, every word in front of the code is a plain switch
+word this reading knows (`-M`, `-m` and `-I` for perl, `-I` and `-r` for ruby, each with its
+value, and `-a`, `-l`, `-n`, `-p`, `-w` and `-0` with its digits), the code follows `-e` (or
+perl's `-E`) as one string in single quotes, and what stands behind the code is nothing, a
+plain file name, `--`, or one word in double quotes that starts with a value (`"$1"`,
+`"$dir/hooks"`), which is a switch or a file and never both. Everything else is read as before
+and stays refused: any spelling of `-i`, in front of the code or behind it; a switch in a value,
+in quotes or put together from pieces; a switch this reading does not know (`-s`, `-x`, `-d`);
+two or more words behind the code with no `--` in front of them, since the first may be a
+switch when the script runs; a word joined to the code by white space the shell cuts no word on
+(a form feed, a vertical tab, a carriage return, a no break space), since the words are cut on
+a space, a tab and a line break alone, as the shell cuts them; a launcher or a path in front of
+the program; a program file in place of code; code that names the in place variable or opens
+with a `#!` line, which perl reads switches from; `PERL5OPT` or `RUBYOPT`, or a function or
+alias named `perl` or `ruby`, anywhere in the call or a script file it runs; and a script file the reader could only cut
+crudely. A script that hands several words to such a command writes `--` in front of them, as
+`lay_deps` in `tools/check-mods.sh` does. The reading is asked only of a script file on disk:
+the same command typed in the call, or in a script the call writes and then runs, is read as
+before, because a text of the call may stand inside a string of it. Not read, as before: what
+the code itself does (`open`, `copy`, `unlink`) and what a module does when it loads, with or
+without a switch that names one, and a function named `perl` that a file sourced by a name
+only the run knows defines. `hooks/test-payload-write-gate-switch-words.sh` holds the cases.
 
 A git command is judged in the work tree it names, however it names it (#3947). The gate read the
 folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
@@ -7814,12 +7854,17 @@ the background, does this, in order:
    line under a word that copy does not know: it says each such line, and runs the suite it names
    with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
    the suites listed, by the gate's own comparison (above, "Six more guards"). With the suites
-   listed it runs what bringing main in adds, which neither the gate nor the branch's builder
-   ran (#5422): every suite main changed between the base the branch held before its newest
-   merge of main and the base it holds now that names a file the branch changes, by the rule the
-   merge helper reads (`lib/touched-suites.sh`), and every suite that runs a suite the branch
-   changes, by its path or through a pattern of suite names that says more than `test-*.sh`.
-   Neither rule sees a suite that reads a whole folder without naming the file changed, so such
+   listed it runs every suite that reads what the branch changes (#5515): every suite of the
+   head the branch changes, every suite that names a file the branch changes or deletes, by the
+   rule the merge helper reads (`lib/touched-suites.sh`), and every suite that reaches a suite
+   the branch changes through a pattern of suite names that says more than `test-*.sh`. Whether
+   main changed the suite makes no difference. Before #5515 that rule picked only the suites
+   main had changed since the branch was cut (#5422) and left the rest to the branch's builder,
+   and nothing checked that the builder had run them on the head that opened: on PR 5503, CI was
+   the first to run `test-merge-script-route.sh`, `test-agent-bypass-gates.sh` and
+   `test-merge-helper-sources.sh`, which all name `lib/merge-when-ready.sh`, on a head whose
+   opening check had passed.
+   Naming a file does not see a suite that reads a whole folder without naming the file, so such
    a suite says so on a line that begins with `OPENING_CHECK_WHEN_CHANGED=` and the folder, from
    the root of the repository, one line for each folder, and it runs whenever the branch changes
    or deletes a file under one of them (#5482). The 15 suites that check every mod under
@@ -7827,13 +7872,20 @@ the background, does this, in order:
    head whose opening check had passed 69 of 69 suites; `tests/test-own-call-wait.sh` carries it
    for `payload/hooks` and `payload/mods`. Together they were recorded at about 1,070 seconds on
    this Mac, one after another, so a branch that changes a mod waits a few minutes longer at the
-   opening, and every other branch waits no longer.
-   Measured on 2026-12-19, PR 5453's head (base 5dfd6ed5d before its merge of b166773) adds 9
-   suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
-   PR 5417's head adds the 2 drafts suites that run its changed suite through
-   `test-slack-drafts-*.sh`, `test-slack-drafts-comment-start.sh` among them, where CI failed. Every
-   suite reading what the branch changes, the rule first built, chose 174 suites for PR 5453 and,
-   measured the same day, took 56 minutes against 5 for the 69 listed. As a guard, the suites are costed first by the
+   opening.
+   What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
+   2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
+   5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
+   another, running none. The 69 listed suites were recorded at 1,189 seconds. The picks added
+   between 0 and 105 suites to them, 13 at the median where the picks before #5515 added 1, and
+   between 0 and 13,858 seconds, 1,434 at the median where those added 3. On 5 of the 14 heads
+   the suites chosen cost more than the ceiling below at the default deadline (5,495 to 15,047
+   seconds against 5,400), where the picks before #5515 were past it on 1, so on those the check
+   refuses at once and names a deadline of 39 to 105 minutes that fits. The costliest was PR
+   5453's head, 174 suites: run on 2026-12-19 they took 56 minutes against 5 for the 69 listed.
+   A branch that changes a file many suites name (`claude-sync`, `lib/merge-target.sh`,
+   `lib/merge-when-ready.sh`) waits that much longer at the opening, for suites CI would
+   otherwise be the first to run on its head. As a guard, the suites are costed first by the
    seconds the runner's deal records each took on this Mac, one after another, and a cost past
    three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once with the cost,
    the files that chose most of them, and the `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit,

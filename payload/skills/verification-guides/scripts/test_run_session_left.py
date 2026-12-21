@@ -66,6 +66,11 @@ class LeftRunningTests(RunFixture):
         rid = self.run_of(self.commit(setup=SETUP_COMMAND))
         rec = self.receipt(rid)
         self.assertTrue(rec["serve_pid"], rec)
+        # Every number a later `stop` may signal is pinned by when its process started (#5491).
+        for who in ("supervisor", "serve"):
+            self.assertEqual(rec[who + "_started"], run_session.process_started(rec[who + "_pid"]), (who, rec))
+        self.assertEqual(rec["egress_monitor_started"], run_session.process_started(rec["egress_monitor_pgid"]), rec)
+        self.assertRegex(rec["setup_started"] or "", r"^\d+\.\d{6}$", rec)
         pid = self.helper("setup-stayed", rec["setup_pid"], rec["serve_pgid"])
         self.assert_ended_by_the_stop(rid, pid, "setup")
 

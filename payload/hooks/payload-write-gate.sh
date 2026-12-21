@@ -1279,11 +1279,120 @@ def git_writes(found, base, before=()):
         out += [(w, tree) for w, _ in list(out)]
     return out
 
-def plain_writes(head, args):
-    """The words a command that is not git writes to. A flag is never a path, so none is given."""
+# THE SWITCH WORDS OF PERL AND RUBY, READ AS THOSE PROGRAMS READ THEM (claude-config#5458).
+# IN_PLACE_WORD takes any word of a dash, letters and an i for the in place switch, so it also
+# takes the value of a switch that has one (-MFile::Find, -Ilib, ruby -rfileutils), and a script
+# file that only reads what it is handed is refused. no_in_place_switch says yes only where no
+# word of a command can be that switch, read as perlrun and ruby(1) have it: the switches come
+# first, a switch with a value takes the rest of its word or the next word, the code follows -e,
+# and a word behind the code is still read as a switch until -- or a word that is none. Every
+# doubt is a no, and a no leaves the command to IN_PLACE_WORD, so this lets through only what
+# that test refuses and adds no refusal.
+#
+# It is asked only of a command a script file on disk holds outside any string (hands_argument),
+# where each quote is one the shell reads. A text of the call may stand inside a string of it,
+# and what a value in a string puts between two quotes cannot be told from the text.
+#
+# For each program: the switches with no value, which may stand together in one word; those whose
+# value is the rest of their word; those of them that take the next word where theirs ends; and
+# the switch the code follows.
+SWITCHES = {"perl": ("anpw", "MmI", "I", "eE"), "ruby": ("anpw", "Ir", "Ir", "e")}
+IN_PLACE_WORD = re.compile(r"-[A-Za-z]*i")
+# A switch word, a file name, and a word in double quotes that starts with one value, each of
+# plain letters: no quote inside, no backslash, no pattern and nothing else the shell works out.
+SWITCH_WORD = re.compile(r"-[A-Za-z0-9_:=,./+-]+\Z")
+FILE_WORD = re.compile(r"[A-Za-z0-9_./:=,+@%][A-Za-z0-9_./:=,+@%-]*\Z")
+ONE_VALUE = re.compile(r"\"\$(?:[0-9]|\{[A-Za-z0-9_]+\}|[A-Za-z_])[A-Za-z0-9_./:=,+@%-]*\"\Z")
+# Code that turns the edit on with no switch word: the variable each program keeps the switch
+# in, and a first line perl reads switches from.
+IN_PLACE_CODE = re.compile(r"\^I|INPLACE_EDIT|\$-i|inplace_mode|#!")
+# The shell cuts the words of a command on a space, a tab and a line break alone. Any other white
+# space (a form feed, a vertical tab, a carriage return, a no break space) is a letter of the word
+# it stands in, so a word cut on it would end where the word the shell cuts goes on.
+BLANKS = " \t\n"
+NOT_BLANKS = re.compile("[^" + BLANKS + "]+")
+
+def no_in_place_switch(text):
+    """Whether text, one command of a script file as the shared reader gives it (a word cut by
+    quoting written plain), is perl or ruby run on code that follows -e, in single quotes, with
+    no word that can be the in place switch."""
+    words = [(m.group(), m.end()) for m in NOT_BLANKS.finditer(text)]
+    if not words or words[0][0] not in SWITCHES:
+        return False
+    alone, valued, onward, coded = SWITCHES[words[0][0]]
+    k, code_at = 1, None
+    while code_at is None:
+        if k >= len(words) or not SWITCH_WORD.match(words[k][0]):
+            return False
+        w = words[k][0]
+        if w[1] in valued:
+            if len(w) == 2:
+                if w[1] not in onward or k + 2 > len(words) or not FILE_WORD.match(words[k + 1][0]):
+                    return False
+                k += 1
+        else:
+            j = 1
+            while j < len(w):
+                if w[j] in "0l":
+                    # A number in octal may follow, and no digit is a switch.
+                    j += 1
+                    while j < len(w) and w[j] in "01234567":
+                        j += 1
+                elif w[j] in alone:
+                    j += 1
+                elif w[j] in coded and j == len(w) - 1:
+                    code_at = words[k][1]
+                    j += 1
+                else:
+                    return False
+        k += 1
+    rest = text[code_at:].lstrip(BLANKS)
+    end = rest.find("\x27", 1)
+    if rest[:1] != "\x27" or end < 0 or not (end + 1 == len(rest) or rest[end + 1] in BLANKS):
+        return False
+    code, behind = rest[1:end], NOT_BLANKS.findall(rest[end + 1:])
+    # The code is no word of the shell. It is cut on any white space, which starts a word wherever
+    # a cut on blanks does, so it can only say no more often.
+    if IN_PLACE_CODE.search(code) or any(IN_PLACE_WORD.match(w) for w in code.split() + behind):
+        return False
+    if not behind or behind[0] == "--" or FILE_WORD.match(behind[0]):
+        return True
+    # One word in quotes is a switch or a file, never both, and a switch alone edits no file.
+    return len(behind) == 1 and bool(ONE_VALUE.match(behind[0]))
+
+# A switch reaches perl or ruby from outside the words of its command too: PERL5OPT and RUBYOPT
+# hold switches, and a function or an alias with the name of the program runs what it likes. An
+# alias is found by the name with = behind it, wherever it stands on its line.
+SWITCHES_ELSEWHERE = re.compile(r"PERL5OPT|RUBYOPT|(?:perl|ruby)\s*\(\s*\)|\bfunction\s+(?:perl|ruby)\b"
+                                r"|(?<![A-Za-z0-9_])(?:perl|ruby)=")
+AS_WRITTEN = {}
+def read_as_written(call, files, folder):
+    """Whether a command of a script file that call runs reaches no_in_place_switch as its
+    program will be given it. files is what the shared reader read for call, (path, text) each.
+    No where the call as typed, call or a file names a switch from outside the command
+    (SWITCHES_ELSEWHERE), or the gate runs with one set. No where any of them could only be cut
+    crudely, or is not the text its shell is handed (read_crudely): a piece of such a cut may be
+    the inside of a string. A reading that fails is a no."""
+    texts = tuple(x[1] for x in files if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], str))
+    key = (call, texts)
+    if key not in AS_WRITTEN:
+        try:
+            told = not (os.environ.get("PERL5OPT") or os.environ.get("RUBYOPT")
+                        or len(texts) != len(files)
+                        or any(SWITCHES_ELSEWHERE.search(t) for t in (AS_TYPED, call) + texts)
+                        or any(_sw.read_crudely(t, folder) for t in (call,) + texts))
+        except Exception:
+            told = False
+        AS_WRITTEN[key] = told
+    return AS_WRITTEN[key]
+
+def plain_writes(head, args, reads=False):
+    """The words a command that is not git writes to. A flag is never a path, so none is given.
+    reads: the command is perl or ruby with no in place switch among its words
+    (no_in_place_switch), so the test of each word for that switch is not asked."""
     if head == "sed" and any(w == "-i" or w.startswith("-i") for w in args):
         return [w for w in args if not w.startswith("-")]
-    if head in ("perl", "ruby") and any(re.match(r"^-[A-Za-z]*i", w) for w in args):
+    if head in ("perl", "ruby") and not reads and any(IN_PLACE_WORD.match(w) for w in args):
         return [w for w in args if not w.startswith("-")]
     if head == "dd":
         return [w[3:] for w in args if w.startswith("of=")]
@@ -1326,12 +1435,13 @@ def python_typed_writes(code):
         return any(re.search(p, code) for p in WRITE_CALLS) or opens_to_write(code)
     except NameError:
         return True
-def find_hands(text, one, handed=None):
+def find_hands(text, one, handed=None, reads=False):
     """Whether a command a find runs writes the file it is handed, read as this gate reads a
     command typed out. The file is FOUND in its text, or a value where a shell string names it.
     one: the text is one command, so a separator in it stands inside a quoted word.
     handed: asked of a command of a script file instead, with its redirections taken out, this
-    is asked of each word the command writes in place of the test for the file (hands_argument)."""
+    is asked of each word the command writes in place of the test for the file (hands_argument).
+    reads: that command is perl or ruby with no in place switch among its words."""
     # A word may be the file handed over where it holds FOUND, or starts with a value: one that
     # starts with a folder written out (/tmp/out/$(basename "$1").txt) lands under that folder,
     # and is judged there by the reading of the string it stands in.
@@ -1365,7 +1475,7 @@ def find_hands(text, one, handed=None):
         ran_git = git_command([head] + args)
         if ran_git and ran_git[0] in GIT_WRITERS and any(given(w) for w in args):
             return True
-        named = plain_writes(head, args)
+        named = plain_writes(head, args, reads)
         if head in ("cp", "install", "rsync") and named:
             # Only the last word is written, as the table of the shared reading has it for the
             # same copy with its words written out.
@@ -2280,13 +2390,25 @@ def script_strings_as_text(cmd):
 #         flag writes a file, the e command or flag of GNU sed runs one, and neither is text.
 #         The delimiter of each s command is one plain ASCII character.
 #      b. sed is named bare, runs at the top of the command, piped nowhere and with nothing
-#         piped into it. Before it stands nothing but a cd to one folder written out and
-#         another sed -i of this kind, so nothing in the command can make sed something else.
-#         After it stands nothing but another such sed and a pipeline of the readers of row
-#         2: a write this gate does not read when it stands alone (sort -o, a sed w command)
-#         was refused beside the expression, and is not let through because of this row. A
-#         word of such a reader may hold a bar, which inside a word is in quotes: no file was
-#         copied here that a reader could hand on.
+#         piped into it. Before the first such sed stands nothing but a cd to one folder
+#         written out, so nothing in the command can make sed something else. After it stands
+#         nothing but another such sed, a pipeline of the readers of row 2 and the plain copy
+#         of c: a write this gate does not read when it stands alone (sort -o, a sed w
+#         command) was refused beside the expression, and is not let through because of this
+#         row. A word of such a reader may hold a bar, which inside a word is in quotes: no
+#         body is copied to a file here, as one is in row 2, that a reader could hand on.
+#      c. After the first such sed, and so before a later one, a pipeline of those readers may
+#         stand, and so may a plain copy (copies_aside, claude-config#5390): cp by its bare
+#         name and two places, each a full path written out, with no option, no redirection
+#         and nothing piped to or from it. A reader defines nothing. A copy with no option
+#         makes a regular file and never a link, and both its places are judged as they are
+#         when it stands alone. Its second place is neither a folder nor spelled as one: a
+#         copy into a folder lands under the name of its source, which the place does not
+#         spell. The last name of neither place, as spelled or once every link in it is
+#         followed, is a program this row takes at its word (TAKEN_AT_THEIR_WORD), which is
+#         how a copy could give a later sed another meaning. A second name (a hard link) of
+#         such a program is not looked for. Before the first such sed stands nothing but a
+#         cd, as before.
 #    Every file word is judged as it was, and each is written out (written_out), as is the
 #    folder of a cd: a file is found by the word payload in it, which a folder spelled in
 #    pieces hides. And the expression is STILL JUDGED AS A FILE, by where
@@ -2752,6 +2874,40 @@ def sed_scripts(text):
         found.append((start + 1, end - 1, value))
     return found
 
+# The programs the sed expression row takes at their word. A file by one of these names, put
+# where the shell looks for programs, would give a later command of the call another meaning.
+TAKEN_AT_THEIR_WORD = ("sed", "cd", "cp") + READERS
+
+def copies_aside(cmd, p):
+    """Whether the command p is cp and two places, each a full path written out, joined to what
+    follows it by && or ; or a line break, where the second place is neither a folder nor
+    spelled as one, and the last name of neither place, as spelled or once every link in it is
+    followed, is a program this row takes at its word (claude-config#5390). A full path lands
+    in the same place whatever folder the shell is in. A copy into a folder lands under the
+    name of its source, which the second place does not spell, so no name asked about here
+    would be the file written. A copy with no option makes a regular file and never a link,
+    and both its places are still judged, as those of a copy that stands alone are. What is
+    piped into it is asked of the command before it, which is then neither a reader in a
+    pipeline of readers nor a sed -i of this kind. A second name (a hard link) of a program
+    is not looked for here."""
+    if p["scope"] != (0,) or p["inner"] or p["openers"] or p["how"] not in ("&&", ";", "\n", "end"):
+        return False
+    words = raw_words(cmd[p["start"]:p["end"]])
+    if not words or len(words) != 3 or any(op for _, op in words) or words[0][0] != "cp":
+        return False
+    for w, _ in words[1:]:
+        if not written_out(w):
+            return False
+        if w[0] in "\x27\"":
+            w = w[1:-1]
+        if not w.startswith("/"):
+            return False
+        names = (os.path.basename(w.rstrip("/")), os.path.basename(os.path.realpath(w)))
+        if any(not n or not n.isascii() or n.casefold() in TAKEN_AT_THEIR_WORD for n in names):
+            return False
+    # w is the second place here.
+    return not (w.endswith("/") or os.path.isdir(w))
+
 def sed_expressions_as_text(cmd):
     """cmd with each expression of a sed -i that is text blanked, or cmd unchanged wherever a
     term of the row does not hold or cannot be read (claude-config#5149). Each expression
@@ -2765,12 +2921,22 @@ def sed_expressions_as_text(cmd):
             return cmd
         found, of_this_kind = [], []
         top = sorted((p for p in parts if p["scope"] == (0,)), key=lambda p: p["start"])
+        order = sorted(parts, key=lambda p: p["start"])
+        place, asked = dict((id(q), k) for k, q in enumerate(order)), {}
+        def set_aside(q):
+            """Whether the command q is a reader in a pipeline of readers, or a plain copy."""
+            at = place[id(q)]
+            if at not in asked:
+                asked[at] = only_reads(cmd, order, at, [], [], True) == "reads" or copies_aside(cmd, q)
+            return asked[at]
         for k, p in enumerate(top):
             if p["inner"] or p["openers"] or p["how"] in ("|", "&"):
                 continue
-            # Before it, only a cd and another sed -i of this kind: any other command may give
-            # sed another meaning, in a spelling no list of them would hold.
-            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q) for q in parts):
+            # Before it, only a cd, another sed -i of this kind and, after the first such sed, a
+            # reader or a plain copy: any other command may give sed another meaning, in a
+            # spelling no list of them would hold.
+            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q)
+                       or (of_this_kind and q["start"] > of_this_kind[0]["start"] and set_aside(q)) for q in parts):
                 continue
             # Nor a sed that anything is piped into: only one that stands alone in its pipeline.
             before = cmd[:p["start"]].rstrip()
@@ -2784,14 +2950,14 @@ def sed_expressions_as_text(cmd):
                 of_this_kind.append(p)
         if not found:
             return cmd
-        # Every other command is a cd or, after the first such sed, a pipeline of readers: a
-        # write this gate does not read when it stands alone was refused beside the expression.
-        order = sorted(parts, key=lambda p: p["start"])
+        # Every other command is a cd or, after the first such sed, a pipeline of readers or a
+        # plain copy: a write this gate does not read when it stands alone was refused beside
+        # the expression.
         first = min(p["start"] for p in of_this_kind)
-        for k, q in enumerate(order):
+        for q in order:
             if q in of_this_kind or not cmd[q["start"]:q["end"]].strip() or sets_nothing_up(cmd, q):
                 continue
-            if q["start"] < first or only_reads(cmd, order, k, [], [], True) != "reads":
+            if q["start"] < first or not set_aside(q):
                 return cmd
         narrowed = blanked(cmd, [(a, b) for a, b, _ in found])
         if NOT_PLAIN_SED.search(narrowed) or not defines_nothing(cmd, parts):
@@ -4786,11 +4952,14 @@ def script_arguments(commands, args, counted, base, values, lost, up):
             ended |= late
             rounds = 0
 
-def hands_argument(text, st, own):
+def hands_argument(text, st, own, sure=None):
     """Which arguments of its script file a command of the file hands to a program that writes
     the word it is given: the words find_hands asks about for a command a find runs. Its answer
     for a command it cannot read (a shell, eval, a program file) is not taken: the same word
-    handed to the same thing in the call is let through, and so it is from a script file."""
+    handed to the same thing in the call is let through, and so it is from a script file.
+    sure is given for a command of a file on disk, and says whether text is what its program
+    will be given (read_as_written): only then are the switch words of perl and ruby read as
+    those programs read them (no_in_place_switch)."""
     bare = _sw.unredirected(_sw.command_rest(_sw.spaced(text))[0])[0]
     written = set()
     if not arguments_named(bare, st, own):
@@ -4799,7 +4968,8 @@ def hands_argument(text, st, own):
         # Never yes, so that every word the command writes is asked about.
         written.update(argument_placed(w, st, own))
         return False
-    find_hands(bare, True, given)
+    calm = sure is not None and no_in_place_switch(text) and sure()
+    find_hands(bare, True, given, calm)
     return written
 
 def arguments_judged(st, which):
@@ -6001,7 +6171,8 @@ try:
                                 and (_sw.script_text(_sw.script_file(why), d, wrapper) is not None
                                      or every[at + 1:at + 2] and every[at + 1][4] > depth))
             if takes and not read_in_turn:
-                judged(st, lambda: hands_argument(text, st, alone))
+                judged(st, lambda: hands_argument(
+                    text, st, alone, None if is_own else lambda: read_as_written(script_cmd, read_by_reader, cwd_abs)))
             if wrapper or is_own:
                 # A test left open by one file covers no command of another.
                 open_past_quotes[0] = inside_test[0] = 0

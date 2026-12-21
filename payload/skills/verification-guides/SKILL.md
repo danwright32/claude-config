@@ -133,7 +133,15 @@ says the run was cut off and why, and `egress` reads `unmeasured`, never a verdi
 means `stop` found the supervisor gone with no ending recorded. `stop` then ends the run's process
 groups by the numbers in the run's own record only if the supervisor was killed outright before it began to
 end them itself, which the file `recover-by-receipt` in the run's own folder says for as long as it is
-there. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
+there. Even then each group is signaled only while its leader is the process that started when the
+record says (`setup_started`, `serve_started`, `egress_monitor_started`), and a running supervisor is
+asked to stop only while its number is the one `supervisor_started` names. A number another program
+has now, or one the record holds no start time for (a run started by an older harness), is signaled
+by nothing and named in `stop_detail`. Where serve's group is one of them `stop` exits 8 with
+`serve-unconfirmed`; where setup's group or the report stream's is one, and `ps` still lists a
+member under that number or cannot list the group, the receipt names it in `groups_unconfirmed` and
+`stop` exits 8 with `group-unconfirmed`; a supervisor with no start time recorded makes `stop` exit
+8 with `supervisor-unconfirmed`. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
 by then be another program's: `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
 with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
@@ -500,16 +508,21 @@ stop, status and screenshots, `screenshots.py shoot`, and `verification.py` reco
 receipt show hand themselves to that copy before anything else of theirs loads, and the commands
 above are typed as they are. The copy is made whole or not at all, and a copy missing the script
 asked for is refused as `run-copy-incomplete` (exit 8). A run with no copy, started before this, is
-run by whatever is installed. A config pull while a run is going can still reach these, and
-nothing else of it:
+run by whatever is installed. The base run of a comparison is started with `--scripts-of <head
+receipt id>` (#5468): that start is run by the head run's copy, and the base keeps no copy of its
+own, only a link to the head's, so the two runs run one version and keep one copy between them. A
+head run that keeps no copy is refused as `run-copy-missing` (exit 3): start the head run again, then
+the base run. A base start not run through the installed `run_session.py`, so not by the head run's
+copy, is refused as `run-copy-not-used` (exit 3), and `run_session.py
+screenshots` refuses a base run not run by the head run's copy as `runs-not-one-version` (exit 6).
+A config pull while a run is going can still reach these, and nothing else of it:
 
 - `shoot_web.mjs` and `shoot_native.py`, which a project's drive helper calls by their installed
   path. The helper runs under the run's sandbox, which refuses every read under `kept/`, so it
   cannot be pointed at the copy.
 - `screenshots.py publish`, which is not handed off. No step of a run calls it.
-- The base run in `run_session.py screenshots`, which is read by the head run's copy, not its own.
-- `start` itself: it loads its code from the installed folder and copies the skill from disk a
-  moment later, so a pull landing in between gives the run a copy of the newer version.
+- `start` of a head run itself: it loads its code from the installed folder and copies the skill
+  from disk a moment later, so a pull landing in between gives the run a copy of the newer version.
 - The merge check, which is not a step of a run and always runs as installed.
 
 See [scripts/pinned.py](scripts/pinned.py).
@@ -803,7 +816,7 @@ The runner's brief:
 >    When `stop` exits non zero, report its refusal word for word in your hand back and start no
 >    further run: the app may still be running and holding its port.
 > 7. When step 5 listed pictures, take the base's and write the section. Start a run of the base
->    (`git -C <path> fetch origin <base sha>`, then `run_session.py start --repo <path> --sha <base sha> --areas <a,b>`),
+>    (`git -C <path> fetch origin <base sha>`, then `run_session.py start --repo <path> --sha <base sha> --areas <a,b> --scripts-of <head receipt id>`),
 >    shoot it (`screenshots.py shoot <base receipt id> --side base --areas-file <scratch>/areas.json`)
 >    and stop it, always. Then
 >    `python3 ~/.claude/skills/verification-guides/scripts/run_session.py screenshots <head receipt id> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <base receipt id>`
@@ -848,7 +861,7 @@ the runner's brief are these, in the same run:
    scale of 1, 2 or 3, and reported at least the minimum rows; a run of zero tests passes, so the
    picture is the proof. A SwiftPM command needs `--disable-sandbox`, since the run's own sandbox
    already wraps it.
-2. Shoot the base: `run_session.py start` at the PR's `baseRefOid` (fetch it first), `shoot ... --side base`,
+2. Shoot the base: `run_session.py start ... --scripts-of <head receipt id>` at the PR's `baseRefOid` (fetch it first), `shoot ... --side base`,
    then `run_session.py stop`. One run at a time per project, so the base run follows the head run's stop.
 3. Write the section: `run_session.py screenshots <head receipt id> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <id>`.
    It publishes the pictures, then writes the `## Screenshots` block into the description on
