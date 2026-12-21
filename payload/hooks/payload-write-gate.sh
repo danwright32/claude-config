@@ -2287,6 +2287,15 @@ def script_strings_as_text(cmd):
 #         was refused beside the expression, and is not let through because of this row. A
 #         word of such a reader may hold a bar, which inside a word is in quotes: no file was
 #         copied here that a reader could hand on.
+#      c. After the first such sed, and so before a later one, a pipeline of those readers may
+#         stand, and so may a plain copy (copies_aside, claude-config#5390): cp by its bare
+#         name and two places, each a full path written out, with no option, no redirection
+#         and nothing piped to or from it. A reader defines nothing. A copy with no option
+#         makes a regular file and never a link, both its places are judged as they are when
+#         it stands alone, and neither is, by its spelling or by where it really is, the name
+#         of a program this row takes at its word (TAKEN_AT_THEIR_WORD), which is the one way
+#         a copy could give a later sed another meaning. Before the first such sed stands
+#         nothing but a cd, as before.
 #    Every file word is judged as it was, and each is written out (written_out), as is the
 #    folder of a cd: a file is found by the word payload in it, which a folder spelled in
 #    pieces hides. And the expression is STILL JUDGED AS A FILE, by where
@@ -2752,6 +2761,35 @@ def sed_scripts(text):
         found.append((start + 1, end - 1, value))
     return found
 
+# The programs the sed expression row takes at their word. A file by one of these names, put
+# where the shell looks for programs, would give a later command of the call another meaning.
+TAKEN_AT_THEIR_WORD = ("sed", "cd", "cp") + READERS
+
+def copies_aside(cmd, p):
+    """Whether the command p is cp and two places, each a full path written out, joined to what
+    follows it by && or ; or a line break, where neither place is, by its spelling or by where
+    it really is, the name of a program this row takes at its word (claude-config#5390). A
+    full path lands in the same place whatever folder the shell is in. A copy with no option
+    makes a regular file and never a link, and both its places are still judged, as those of
+    a copy that stands alone are. What is piped into it is asked of the command before it,
+    which is then neither a reader in a pipeline of readers nor a sed -i of this kind."""
+    if p["scope"] != (0,) or p["inner"] or p["openers"] or p["how"] not in ("&&", ";", "\n", "end"):
+        return False
+    words = raw_words(cmd[p["start"]:p["end"]])
+    if not words or len(words) != 3 or any(op for _, op in words) or words[0][0] != "cp":
+        return False
+    for w, _ in words[1:]:
+        if not written_out(w):
+            return False
+        if w[0] in "\x27\"":
+            w = w[1:-1]
+        if not w.startswith("/"):
+            return False
+        names = (os.path.basename(w.rstrip("/")), os.path.basename(os.path.realpath(w)))
+        if any(not n or not n.isascii() or n.casefold() in TAKEN_AT_THEIR_WORD for n in names):
+            return False
+    return True
+
 def sed_expressions_as_text(cmd):
     """cmd with each expression of a sed -i that is text blanked, or cmd unchanged wherever a
     term of the row does not hold or cannot be read (claude-config#5149). Each expression
@@ -2765,12 +2803,22 @@ def sed_expressions_as_text(cmd):
             return cmd
         found, of_this_kind = [], []
         top = sorted((p for p in parts if p["scope"] == (0,)), key=lambda p: p["start"])
+        order = sorted(parts, key=lambda p: p["start"])
+        place, asked = dict((id(q), k) for k, q in enumerate(order)), {}
+        def set_aside(q):
+            """Whether the command q is a reader in a pipeline of readers, or a plain copy."""
+            at = place[id(q)]
+            if at not in asked:
+                asked[at] = only_reads(cmd, order, at, [], [], True) == "reads" or copies_aside(cmd, q)
+            return asked[at]
         for k, p in enumerate(top):
             if p["inner"] or p["openers"] or p["how"] in ("|", "&"):
                 continue
-            # Before it, only a cd and another sed -i of this kind: any other command may give
-            # sed another meaning, in a spelling no list of them would hold.
-            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q) for q in parts):
+            # Before it, only a cd, another sed -i of this kind and, after the first such sed, a
+            # reader or a plain copy: any other command may give sed another meaning, in a
+            # spelling no list of them would hold.
+            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q)
+                       or (of_this_kind and q["start"] > of_this_kind[0]["start"] and set_aside(q)) for q in parts):
                 continue
             # Nor a sed that anything is piped into: only one that stands alone in its pipeline.
             before = cmd[:p["start"]].rstrip()
@@ -2784,14 +2832,14 @@ def sed_expressions_as_text(cmd):
                 of_this_kind.append(p)
         if not found:
             return cmd
-        # Every other command is a cd or, after the first such sed, a pipeline of readers: a
-        # write this gate does not read when it stands alone was refused beside the expression.
-        order = sorted(parts, key=lambda p: p["start"])
+        # Every other command is a cd or, after the first such sed, a pipeline of readers or a
+        # plain copy: a write this gate does not read when it stands alone was refused beside
+        # the expression.
         first = min(p["start"] for p in of_this_kind)
-        for k, q in enumerate(order):
+        for q in order:
             if q in of_this_kind or not cmd[q["start"]:q["end"]].strip() or sets_nothing_up(cmd, q):
                 continue
-            if q["start"] < first or only_reads(cmd, order, k, [], [], True) != "reads":
+            if q["start"] < first or not set_aside(q):
                 return cmd
         narrowed = blanked(cmd, [(a, b) for a, b, _ in found])
         if NOT_PLAIN_SED.search(narrowed) or not defines_nothing(cmd, parts):

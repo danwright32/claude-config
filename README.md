@@ -1473,7 +1473,15 @@ be read the command is read as it always was. Its rows:
   other command there may give sed another meaning. After it stands nothing but another such
   sed and a pipeline of the readers above (`grep`, `head`, `cat`), whose words may hold a bar in
   quotes: a write the gate does not read when it stands alone (`sort -o`, a sed `w` command)
-  was refused beside the expression, and is not let through because of this row. Every file word
+  was refused beside the expression, and is not let through because of this row. After the
+  first such sed, and so before a later one, a pipeline of those readers may stand, and so may
+  a plain copy (#5390): `cp` by its bare name and two places, each a full path written out, with
+  no option, no redirection and nothing piped to or from it. Both places of the copy are judged
+  as they are when it stands alone, and neither may be, by its spelling or by where it really
+  is, the name of a program the row takes at its word (`sed`, `cd`, `cp` and the readers), which
+  is how a copy could give a later sed another meaning. A copy or a reader before the first such
+  sed, a copy with an option or a relative place, and any other command keep the call read as
+  before. Every file word
   is judged as before and is written out, as is the folder of a `cd`, and the expression is still judged as the name of a file in every folder
   the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
   expression as a file to edit. What the row stops reading is only what the shell never fills
