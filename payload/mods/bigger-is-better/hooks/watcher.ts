@@ -57,6 +57,7 @@ import { event, headlessOf } from './records.ts'
 import type { Until } from './programs.ts'
 import { fault, ran, step } from './step.ts'
 import { LISTED_MAX, keepListed, listedOf, readsAfter, statusFiles, statusRun } from './unseen.ts'
+import { reads } from './settled.ts'
 import { readAt, setAt } from './versions.ts'
 
 // ---- What a call names ----
@@ -170,6 +171,7 @@ export const inTemp = (path: string): boolean => TEMP.test(path)
 
 const BUILT_PREFIX = 'built-on-no-branch:'
 const builtKey = async (root: string): Promise<string> => `${BUILT_PREFIX}${await sha256(root)}`
+reads('built', (_key, kept) => (isFields(kept) && typeof kept.root === 'string' && kept.root.startsWith('/') ? { root: kept.root } : undefined))
 
 // When git made the linked worktree of `subject`, in whole milliseconds. git writes `commondir`
 // into a worktree's own folder once, as it makes the worktree, and removes that folder with it

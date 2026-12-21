@@ -22,6 +22,7 @@ import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing,
 import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placedThere, refusal, refused, replacedBy, replacedSaid, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { PAIRING_TOOL, tally } from './review.ts'
+import { reads } from './settled.ts'
 import { fault, step } from './step.ts'
 
 /** What Dan can be asked about a pairing. */
@@ -142,6 +143,11 @@ export const askedIn = (kept: unknown): string | undefined => {
   if (!isFields(kept)) return undefined
   return typeof kept.v === 'number' ? ASK_READERS.get(kept.v)?.(kept) : undefined
 }
+
+reads('ask', (_pairing, kept) => {
+  const question = askedIn(kept)
+  return question === undefined ? undefined : { question }
+})
 
 const SUBJECT_PREFIX = 'pairing:'
 

@@ -5,7 +5,7 @@
 
 import type { Register } from 'claude-code'
 import { again } from './again.ts'
-import { agents, sweptDispatches } from './agents.ts'
+import { agents } from './agents.ts'
 import { design } from './design.ts'
 import { UP_FRONT, type Tool } from './feature.ts'
 import { firstChange, offSaid } from './first-change.ts'
@@ -18,6 +18,7 @@ import { passes, swept } from './passes.ts'
 import { published } from './published.ts'
 import { keepHeadless, opened } from './records.ts'
 import { results, resultsWaiting, typedShown } from './results.ts'
+import { lookedAtStart } from './settled.ts'
 import { step } from './step.ts'
 import { unguardedSaid } from './unguarded.ts'
 import { watcher } from './watcher.ts'
@@ -65,17 +66,20 @@ export const register: Register = on => {
     // these cannot come from the list.
     $.clock.after(0, () => {
       void (async () => {
+        // First, so a record this start writes does not begin a second clearing out beside the one below.
+        await lookedAtStart($)
         await opened($, e.cwd)
         await offSaid($)
         // Ahead of everything slower, so a change made right after the first start on a Mac finds
         // the pass of a job already under way.
         await seeded($, e.cwd)
-        await swept($)
-        await sweptDispatches($)
         await listed($, e.cwd, await resultsWaiting($, e.cwd))
         await unguardedSaid($, e.isInteractive)
-        // Last: it asks nothing of Dan, so what waits on him is said first.
+        // After what waits on Dan is said: it asks nothing of him.
         await typedShown($)
+        // Last: it reads the whole store, which nothing Dan is told may wait on, and it judges a
+        // record by what the calls above have just written (a patch made due, typed words shown).
+        await swept($)
       })()
     })
     return r

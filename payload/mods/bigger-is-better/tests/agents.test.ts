@@ -718,7 +718,8 @@ test('a stored dispatch is read back whole, by the format that wrote it, and nev
   }
 })
 
-const sweepLine = (w: TW) => lines(w, 'dispatches-swept')
+// The clearing out a start runs. A write of a session open past a day runs one too, with another mode.
+const sweepLine = (w: TW) => lines(w, 'swept').filter(l => l.mode === 'start')
 
 test('a session start removes a dispatch record once it is past the days kept, leaves a newer one, and counts what it cannot read', KIT, async ($, on) => {
   const w = await app($, on)
@@ -730,7 +731,8 @@ test('a session start removes a dispatch record once it is past the days kept, l
   await start($, w)
   expect(dispatchesKept(w).map(d => d.issue)).toEqual([16, undefined])
   expect(sweepLine(w)).toHaveLength(1)
-  expect(sweepLine(w)[0]).toMatchObject({ removed: 1, kept: 1, unread: 1, keepDays: KEEP_DAYS })
+  expect(sweepLine(w)[0]).toMatchObject({ dispatches: 1, unread: 1, keepDays: KEEP_DAYS })
+  expect(w.archive().filter(l => String(l.key).startsWith('dispatch:')).map(l => (l.value as { issue: number }).issue)).toEqual([15])
   await start($, w)
   expect(sweepLine(w)).toHaveLength(1)
   await w.clock.advance(KEEP_DAYS * DAY)
@@ -746,14 +748,14 @@ test('a start with no dispatch in the store clears nothing out and writes no lin
   expect(w.logs).toEqual([])
 })
 
-test('R13: a clearing out of dispatch records that cannot read the store says so and removes nothing', KIT, async ($, on) => {
+test('R13: a clearing out that cannot read the store says so and removes no dispatch record', KIT, async ($, on) => {
   const w = await app($, on)
   await dispatched($, w)
   await w.clock.advance((KEEP_DAYS + 1) * DAY)
   w.logs.length = 0
   w.tctl.noVersions = true
   await start($, w)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}clear out its dispatch records`))).toBe(true)
+  expect(w.logs.some(l => l.startsWith(`${FAILED}clear out its store`))).toBe(true)
   expect(dispatchesKept(w)).toHaveLength(1)
   expect(sweepLine(w)).toEqual([])
 })
@@ -1312,7 +1314,7 @@ test('what an agent branch is built under is kept while its pass stands, at any 
   w.tctl.session = 's3'
   await start($, w)
   expect(w.kept('handed:')).toEqual([])
-  expect(lines(w, 'dispatches-swept').at(-1)).toMatchObject({ handed: { removed: 1, kept: 0, unread: 0 } })
+  expect(lines(w, 'swept').at(-1)).toMatchObject({ handed: 1 })
 })
 
 test('R9: a released job an agent built that grew past the version asked for is logged at its merge, as the main session own is', KIT_SCOPE_LIVE, async ($, on) => {

@@ -100,6 +100,7 @@ import { FolderGone } from './programs.ts'
 import { DECISIONS, TooOld, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
+import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
 import { behind, expands, mergeOf, originOf, readable, type MergeCommand } from './watcher.ts'
 
@@ -2994,13 +2995,6 @@ async function showingsAt($: EngineInterface): Promise<{ version: number; showin
 
 const entryId = (offer: string, t: { step: Step; at: string }) => `${offer}:${t.step}:${t.at}`
 
-// Whether the record beside the result of `offer` holds words Dan typed that he has not been
-// shown. One that does not read holds none that can be shown.
-async function typedUnshown($: EngineInterface, offer: string, shown: ReadonlySet<string>): Promise<boolean> {
-  const read = readResultAsked(offer, (await storeRead($, resultAskedKey(offer))).value)
-  return 'asked' in read && read.asked.typed.some(t => !shown.has(entryId(offer, t)))
-}
-
 const STEP_ASKS: Record<Step, string> = { judge: 'did it meet what it promised?', decide: 'what now?' }
 
 // What a record beside a result names its job by. Every one written here says what happened.
@@ -3094,6 +3088,29 @@ export async function typedShown($: EngineInterface): Promise<void> {
 const settled =(r: Result): boolean => (r.verdict === 'met' || ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer !== undefined)) && (r.removal === undefined || r.removal.answer !== undefined)
 const lastAt = (r: Result): number => Math.max(Date.parse(r.at), Date.parse(r.answer?.at ?? r.at), Date.parse(r.removal?.answer?.at ?? r.at))
 
+reads('result', (offer, kept) => {
+  const read = readResult(offer, kept)
+  if ('unread' in read) return undefined
+  const r = read.result
+  return {
+    settled: settled(r),
+    touchedAt: lastAt(r),
+    questions: [...(r.question !== undefined ? [{ owed: r.question, answered: r.answer !== undefined }] : []), ...(r.removal !== undefined ? [{ owed: r.removal.question, answered: r.removal.answer !== undefined }] : [])],
+  }
+})
+reads('asked', (offer, kept) => {
+  const read = readResultAsked(offer, kept)
+  if ('unread' in read) return undefined
+  const judge = read.asked.judge
+  return { typed: read.asked.typed.map(t => entryId(offer, t)), questions: judge !== undefined ? [{ owed: judge.question, answered: judge.answer !== undefined }] : [] }
+})
+// A record of the showings that does not read counts as nothing shown, so nothing Dan typed leaves the store unread.
+reads('shown', (_key, kept) => {
+  const x: Fields = isFields(kept) ? kept : {}
+  const read = typeof x.v === 'number' ? TYPED_SHOWN_READERS.get(x.v)?.(x) : undefined
+  return read !== undefined && 'showings' in read ? { shown: read.showings.shown } : undefined
+})
+
 /** One claim under a bigger pick, as a pass holds it or as its offer's record keeps it once the subject's pass named another offer. `ended` is there once it merged. */
 type Picked = { offer: string; subject: string; at: string; used: string; kindOfWork: Pass['kindOfWork']; whatItIsFor: Pass['whatItIsFor']; ended?: { at: string; pr?: number } }
 
@@ -3183,9 +3200,7 @@ async function mergedAfter($: EngineInterface): Promise<void> {
 
 /**
  * The results' part of a session start, for the start's one list (owed.ts `listed`): what Dan chose
- * on a result's questions is kept on the result; a settled result is removed once it is KEEP_DAYS
- * old, no pass names its offer and no subject claimed under its offer still has a pass, and none
- * is removed while a pass or a record of an offer's claimed jobs does not read; a bigger pick whose
+ * on a result's questions is kept on the result; a bigger pick whose
  * pull request merged with no result is written down, the one a pass names and each its subject was
  * claimed under before, from an ended pass or, for a branch or an issue still passing, from what
  * GitHub lists (merged.ts `picksMerged`, which a look after a command calls too); and the results
@@ -3203,21 +3218,10 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     const kept = await passesKept($, keys)
     const claimed = await claimedKept($, keys)
     if (claimed.unread)
-      await fault($, `read ${claimed.unread} of the records it keeps of the jobs claimed under an offer`, 'a pick claimed under one of them is not listed here, and no settled result is removed at this start', new Error(claimed.why))
+      await fault($, `read ${claimed.unread} of the records it keeps of the jobs claimed under an offer`, 'a pick claimed under one of them is not listed here', new Error(claimed.why))
     const earlier = earlierPicks(claimed.records, kept.passes)
-    // A merge is held for an earlier pick while its subject has a live pass, so its result stays as long as a pass does.
-    const named = new Set([...kept.passes.flatMap(p => (p.offer !== undefined ? [p.offer] : [])), ...earlier.flatMap(e => (e.passing ? [e.offer] : []))])
     const here = (await subjectAt($, cwd))?.main ?? null
     const results: Result[] = []
-    // Read once, and only where a result is otherwise due to be removed. A record of the showings
-    // that cannot be read counts as nothing shown, so nothing Dan typed is removed unread; the
-    // reader says that failure at a start with him at the prompt.
-    let shownOnce: ReadonlySet<string> | undefined
-    const shownIds = async (): Promise<ReadonlySet<string>> =>
-      (shownOnce ??= await showingsAt($).then(
-        s => new Set(s.showings?.shown ?? []),
-        () => new Set<string>(),
-      ))
     for (const held of all.results) {
       const read = await step($, `read what Dan chose on the result of offer ${held.offer}`, 'that result is listed as it was', async () => {
         const s = await synced($, held)
@@ -3226,24 +3230,6 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
         return (await openQuestion($, undefined, s, placeOf(s), () => offerFor($, s.offer))).result
       })
       const r = 'said' in read ? held : read.value
-      // A pass or a record of claimed jobs that cannot be read may name the offer, so nothing is removed while one cannot.
-      const due = kept.unread === 0 && claimed.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)
-      // Nor is a result whose record beside it holds words Dan typed and has not been shown: the
-      // record goes with the result, and the reader shows them no more than once a week. A record
-      // that cannot be asked about keeps its result too.
-      const waits = due ? await step($, `read what Dan typed at the questions of the result of offer ${r.offer}`, 'that result is kept at this start', async () => typedUnshown($, r.offer, await shownIds())) : undefined
-      if (due && waits !== undefined && 'value' in waits && !waits.value) {
-        const at = await resultAt($, r.offer)
-        if (at.result !== undefined && (await storeRemove($, keyOf(r.offer), at.version))) {
-          await event($, 'result-removed', { offer: r.offer, verdict: r.verdict, keepDays: KEEP_DAYS })
-          // The record beside it holds what Dan typed at its questions, and goes with it.
-          await step($, `remove the record kept beside the result of offer ${r.offer}`, 'it stays in the store, read by nothing', async () => {
-            const beside = await storeRead($, resultAskedKey(r.offer))
-            if (beside.value !== undefined && beside.value !== null && !(await storeRemove($, resultAskedKey(r.offer), beside.version))) throw new Error('another write got there first')
-          })
-          continue
-        }
-      }
       results.push(r)
     }
     if (here === null) return none

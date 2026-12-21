@@ -32,7 +32,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, questionAt, releaseAbsence, releasesOf, urgentTied, type Owed } from './owed.ts'
-import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
+import { HANDED_FORMAT, keepHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
 import { LIST_UNREAD, notExemptFact, notExemptSaid, pairingLine, underPickSaid } from './pairings.ts'
@@ -82,6 +82,7 @@ import {
 } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
 import { step } from './step.ts'
+import { reads } from './settled.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- A reviewer's branch ----
@@ -246,7 +247,6 @@ export const readDispatch = (subject: string, kept: unknown): { dispatch: Dispat
 }
 
 const DISPATCH_PREFIX = 'dispatch:'
-const DISPATCH_SWEPT_KEY = 'sweep:dispatches'
 /** The key an issue's dispatch is kept under, from the issue's subject (passes.ts, issueSubject). */
 export const dispatchKey = async (subject: string): Promise<string> => `${DISPATCH_PREFIX}${await sha256(subject)}`
 
@@ -375,38 +375,12 @@ async function keepDispatch($: EngineInterface, next: Dispatch): Promise<{ kept:
   throw new Error('the dispatch was changed by another write each time it was tried')
 }
 
-/**
- * The clearing out of dispatch records, at a session start where none has finished within
- * SWEEP_EVERY_MS: a record goes once it is KEEP_DAYS old. A record passes only agents of the
- * session that wrote it, and the decisions file keeps every dispatch, so nothing is lost with the
- * stored copy. What cannot be read is left where it is and counted. The records an agent's claim
- * keeps beside its pass (handed.ts) are cleared out at the same time. Never throws.
- */
-export async function sweptDispatches($: EngineInterface): Promise<void> {
-  await step($, 'clear out its dispatch records', 'no more of them were removed, and they stay until a later start clears them', async () => {
-    const all = await $.store.keys()
-    const keys = all.filter(k => k.startsWith(DISPATCH_PREFIX))
-    if (!keys.length && !all.some(k => k.startsWith(HANDED_PREFIX))) return
-    const now = await $.clock.now()
-    const last: unknown = await $.store.get(DISPATCH_SWEPT_KEY)
-    if (typeof last === 'number' && now >= last && now - last < SWEEP_EVERY_MS) return
-    const count = { removed: 0, kept: 0, unread: 0 }
-    for (const key of keys) {
-      const r = await readAt($, key)
-      const read = isFields(r.value) && typeof r.value.subject === 'string' ? readDispatch(r.value.subject, r.value) : { unread: 'it names no issue' }
-      if ('unread' in read) {
-        count.unread++
-        continue
-      }
-      if (now - Date.parse(read.dispatch.at) > KEEP_DAYS * DAY_MS && (await deleteAt($, key, r.version))) count.removed++
-      else count.kept++
-    }
-    const handed = await sweptHanded($, now, KEEP_DAYS * DAY_MS)
-    // Written once the records have been gone through, so a clearing out that failed runs again at the next start.
-    await $.store.set(DISPATCH_SWEPT_KEY, now)
-    await event($, 'dispatches-swept', { ...count, keepDays: KEEP_DAYS, handed })
-  })
-}
+reads('dispatch', (_key, kept) => {
+  const read = isFields(kept) && typeof kept.subject === 'string' ? readDispatch(kept.subject, kept) : undefined
+  if (read === undefined || 'unread' in read) return undefined
+  const d = read.dispatch
+  return { at: Date.parse(d.at), session: d.session, offers: [d.offer, d.released].filter((o): o is string => o !== undefined) }
+})
 
 /**
  * The issues the store holds a dispatch for under Dan's pick of `offer`, each by its subject. A

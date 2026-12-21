@@ -75,6 +75,12 @@ export type BiggerIsBetterHandedUnreadTold = { session: string; told: string[] }
  * reason and its tool, so each is written once a session. `lines` holds those keys.
  */
 export type BiggerIsBetterFirstChange = { session: string; lines: string[] }
+/**
+ * What the clearing out of the store keeps for the session named: when it last looked whether the
+ * store was due one (`looked`, by the guard's clock), so a session looks once a day however many
+ * records it writes, and whether it has been told the store is filling, which is said once.
+ */
+export type BiggerIsBetterSettled = { session: string; looked: number; fullTold: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -99,6 +105,7 @@ declare module 'claude-code' {
       foldersGone: BiggerIsBetterFoldersGone
       handedUnreadTold: BiggerIsBetterHandedUnreadTold
       firstChange: BiggerIsBetterFirstChange
+      settled: BiggerIsBetterSettled
     }
   }
 }

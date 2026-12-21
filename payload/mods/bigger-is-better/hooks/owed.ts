@@ -88,8 +88,9 @@ import {
   type Pass,
   type Subject,
 } from './passes.ts'
-import { ARCHIVE, DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
+import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
+import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -444,6 +445,12 @@ export const readOwed = (id: string, kept: unknown): { owed: Owed } | { unread: 
     return { unread: typeof format === 'number' && Number.isInteger(format) ? `it was written under format ${format}, and this version of the guard reads only format ${[...OWED_READERS.keys()].join(', ')}` : 'it names no format it was written under' }
   return reader(id, x)
 }
+reads('owed', (id, kept) => {
+  const read = readOwed(id, kept)
+  if ('unread' in read) return undefined
+  const o = read.owed
+  return { kind: o.kind, subject: o.subject, session: o.session, due: o.due !== undefined, ...(o.offer !== undefined ? { offer: o.offer } : {}), ...(o.answer !== undefined ? { answeredAt: Date.parse(o.answer.at) } : {}) }
+})
 
 // ---- What Dan reads ----
 
@@ -1522,13 +1529,8 @@ async function mainAt($: EngineInterface, cwd: string): Promise<string | null> {
 /** What another feature has waiting on Dan in this repository at a session start: the lines to say, each count for the list's own line in the events file, and what that feature does once its lines have been said. */
 export type Waiting = { lines: string[]; counts: Record<string, number>; said?: () => Promise<void> }
 
-// The store must stay under its size limit, and the weekly review reads the decisions file, not the store.
-export const ANSWERED_KEEP_DAYS = 1
-
 /**
- * The session start's list, the one place the guard says what waits on Dan: an answered question
- * is written whole to the archive file and then removed once its answer is ANSWERED_KEEP_DAYS (1 day)
- * old, and stays in the store where the archive line could not be written. The questions still open
+ * The session start's list, the one place the guard says what waits on Dan: the questions still open
  * in this repository are listed to Dan where he is there to read them, or noted for the morning
  * report while the Mac is asleep.
  * What another feature has waiting (`more`) is said after them, to the same reader, and the urgent
@@ -1540,14 +1542,6 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
     const all = await allOwed($)
     if (all.unread) await fault($, `read ${all.unread} of the questions it owes Dan`, 'what could not be read is not listed, held for or asked', new Error(all.why))
     const now = await $.clock.now()
-    for (const o of all.owed) {
-      if (o.answer === undefined || now - Date.parse(o.answer.at) <= ANSWERED_KEEP_DAYS * DAY_MS) continue
-      const held = await owedAt($, o.id)
-      if (held.owed?.answer === undefined) continue
-      const kept = await logged($, ARCHIVE, 'archived', { key: keyOf(o.id), value: held.value }, `write the archive line of answered question ${o.id}`, 'the question stays in the store, and the next session start tries again')
-      if (!kept || !(await storeRemove($, keyOf(o.id), held.version))) continue
-      await event($, 'owed-removed', { owed: o.id, owedKind: o.kind, chose: o.answer.chose, answered: o.answer.at, keepDays: ANSWERED_KEEP_DAYS })
-    }
     const open = all.owed.filter(o => o.answer === undefined)
     if (!open.length && !more.lines.length) return
     const here = await mainAt($, cwd)

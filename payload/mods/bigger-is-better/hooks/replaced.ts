@@ -14,6 +14,7 @@
 import type { EngineInterface } from 'claude-code'
 import { isTime, isWords } from './kept-values.ts'
 import { OFFER_ID, isFields } from './offer-format-4.ts'
+import { reads } from './settled.ts'
 import { TRIES, readAt, setAt } from './versions.ts'
 
 export const REPLACED_FORMAT = 1
@@ -33,6 +34,11 @@ export const readReplaced = (offer: string, kept: unknown): { replaced: Replaced
   if (!isWords(kept.session)) return { unread: 'it names no session' }
   return { replaced: { v: REPLACED_FORMAT, offer, by: kept.by, at: kept.at, session: kept.session } }
 }
+
+reads('replaced', (offer, kept) => {
+  const read = readReplaced(offer, kept)
+  return 'unread' in read ? undefined : { by: read.replaced.by, at: Date.parse(read.replaced.at), session: read.replaced.session }
+})
 
 /** What the store holds of the pick under `offer` being offered again: its record, why what is kept does not read as one, or nothing. Throws when the store fails. */
 export async function replacedAt($: EngineInterface, offer: string): Promise<{ replaced: ReplacedPick } | { unread: string } | undefined> {

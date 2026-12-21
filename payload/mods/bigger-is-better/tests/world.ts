@@ -4,7 +4,7 @@ import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { BASELINE_KEY, BASELINE_RULE, PROJECTS_FILE } from '../hooks/baseline.ts'
-import { APPEND_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, REAL_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, ARCHIVE_ENDED_SCRIPT, ARCHIVE_PRUNE_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, REAL_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
 import { SESSION_RECORDS_SCRIPT } from '../hooks/unguarded.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -272,8 +272,15 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     setFails?: boolean
     // A write the store takes and does not keep, as a store another process replaced would.
     setLost?: boolean
-    // The record files that cannot be appended to, by name (decisions.jsonl, events.jsonl, errors.jsonl).
+    // The most characters the store holds, counted as Claude Code counts them (the whole store as
+    // one JSON text): a write that would pass it is refused in the engine's own words. No limit
+    // where unset.
+    storeLimit?: number
+    // The record files that cannot be appended to, by name (decisions.jsonl, events.jsonl, errors.jsonl, archive.jsonl).
     appendFails: string[]
+    // The pruning of the archive file, or the search of it for ended passes, failing with these words on stderr.
+    archivePruneFails?: string
+    archiveSearchFails?: string
     // The rotation failing, with these words on stderr; and the files a rotation moved, by name.
     rotateFails?: string
     rotated: Record<string, string>
@@ -350,6 +357,10 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   })
   on('store.set', ($, e) => {
     if (ctl.setFails) return { deny: 'the store could not be written' } as never
+    if (ctl.storeLimit !== undefined) {
+      const chars = JSON.stringify({ ...store, [e.key]: e.value }).length
+      if (chars > ctl.storeLimit) return { deny: `$.store.set: the store would be ${chars} characters, over the ${ctl.storeLimit} limit` } as never
+    }
     const first = ahead.storeSet?.(e)
     if (first !== undefined) return first as never
     const before = ver(e.key)
@@ -365,8 +376,12 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   on('store.delete', ($, e) => {
     const first = ahead.storeDelete?.(e)
     if (first !== undefined) return first as never
+    // A removal sent on a version lands only over that version, and answers whether it did.
+    const at = (e as StoreAsk).ifVersion
+    if (at !== undefined && at !== ver(e.key)) return { value: { isDeleted: false, version: ver(e.key) } } as never
     delete store[e.key]
-    return { value: undefined } as never
+    delete versions[e.key]
+    return { value: at === undefined ? undefined : { isDeleted: true } } as never
   })
   on('ui.log', ($, e) => {
     const x = e as { text?: string; to?: string }
@@ -487,6 +502,30 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
         appended[file] = ''
       }
       return answer(ok(''))
+    }
+    // The pruning of the archive file: a line written before argv[5] is dropped, and every list
+    // named typed is taken out of the lines kept. The real script is proved against a real shell by
+    // tests/test-bigger-is-better-records.sh.
+    if (argv[0] === '/bin/sh' && argv[2] === ARCHIVE_PRUNE_SCRIPT) {
+      if (ctl.archivePruneFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.archivePruneFails })
+      const file = `${argv[4]}/archive.jsonl`
+      const untyped = (v: unknown): unknown =>
+        Array.isArray(v) ? v.map(untyped) : typeof v === 'object' && v !== null ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k === 'typed' && Array.isArray(x))).map(([k, x]) => [k, untyped(x)])) : v
+      const was = (appended[file] ?? '').split('\n').filter(Boolean)
+      const old = (l: string) => String((JSON.parse(l) as { at?: unknown }).at ?? '~') < (argv[5] as string)
+      const changed = was.filter(l => old(l) || l.includes('"typed":[')).length
+      if (changed > 0) appended[file] = was.filter(l => !old(l)).map(l => `${JSON.stringify(untyped(JSON.parse(l)))}\n`).join('')
+      return answer(ok(`${changed}\n`))
+    }
+    // The search of the archive file for the passes that had ended when they were moved out.
+    if (argv[0] === '/bin/sh' && argv[2] === ARCHIVE_ENDED_SCRIPT) {
+      if (ctl.archiveSearchFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.archiveSearchFails })
+      const found = (appended[argv[4] as string] ?? '')
+        .split('\n')
+        .filter(Boolean)
+        .map(l => JSON.parse(l) as { kind?: unknown; key?: unknown; value?: { ended?: unknown } })
+        .filter(l => l.kind === 'archived' && typeof l.key === 'string' && l.key.startsWith('pass:') && l.value?.ended !== undefined)
+      return answer(ok(found.map(l => `${String(l.key)}\n`).join('')))
     }
     // A page that explains an offer, kept whole under its path: a second write replaces the first.
     if (argv[0] === '/bin/sh' && argv[2] === PAGE_SCRIPT) {

@@ -71,6 +71,7 @@ import { ARTIFACT, PUBLISH_FILES, PUBLISH_VERSION, formFor, ofFamilies, routeOf,
 import { DECISIONS, TooOld, event, headlessOf, logged, readRecords, replacedSaid, writePage, type Replaced } from './records.ts'
 import { keepReplaced } from './replaced.ts'
 import { fault, step, unkept } from './step.ts'
+import { reads } from './settled.ts'
 import { TRIES, readAt, setAt, versioned } from './versions.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
@@ -645,6 +646,18 @@ function readAs(id: string, v: unknown): Stored | undefined {
   if ('unread' in read) throw new OfferUnread(`what the store holds under ${keyOf(id)} no longer reads as an offer: ${read.unread}`)
   return read.stored
 }
+
+reads('offer', (id, kept) => {
+  let s: Stored | undefined
+  try {
+    s = readAs(id, kept)
+  } catch {
+    return undefined
+  }
+  if (s === undefined) return undefined
+  const answers = [s.picked, s.declined].filter(a => a !== undefined)
+  return { state: s.state, bigger: s.picked?.picked === 'bigger', touchedAt: Math.max(Date.parse(s.at), ...answers.map(a => Date.parse(a.at))), sessions: [...new Set([s.session, ...answers.map(a => a.session)])] }
+})
 
 // The label Dan chose on an answered offer. An offer still waiting has none, and saying one for it
 // would be an answer he never gave, so that throws.

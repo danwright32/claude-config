@@ -10,7 +10,6 @@ import {
   MAX_COVERED,
   PASS_IDLE_DAYS_TEST_BAR,
   PASS_KINDS,
-  STORE_WARN_BYTES,
   SWEEP_EVERY_MS,
   changedLines,
   isDocs,
@@ -21,6 +20,7 @@ import {
   uncovered,
 } from '../hooks/passes.ts'
 import { readClaimed } from '../hooks/claimed.ts'
+import { STORE_LIMIT, STORE_WARN_SHARE } from '../hooks/settled.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { APP, T0, KIT, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
@@ -617,28 +617,30 @@ test('what the guard reads as docs, and how many lines a call changes', () => {
 
 const sweepLine = (w: TW) => w.events().filter(l => l.kind === 'swept')
 
-test('a session start removes an ended pass and an offer nothing builds under once each is past the days kept, and leaves the rest', KIT, async ($, on) => {
+test('a session start moves out an offer nothing builds under once it is past the days kept, and leaves a bigger pick with no result, an offer a pass names, one still waiting and a young one', KIT, async ($, on) => {
   const w = await app($, on)
-  await answered($, w, 'old')
+  await answered($, w, 'old', TWO, 'As asked')
+  await answered($, w, 'big')
   await answered($, w, 'held')
   await tool($, COVER, { offer: 'held', issues: [12], path: APP })
   await offer($, TWO, 'waiting')
   await w.clock.advance((KEEP_DAYS + 1) * DAY)
   await answered($, w, 'young')
   await start($, w)
-  expect(Object.keys(w.store).filter(k => k.startsWith('offer:')).sort()).toEqual(['offer:held', 'offer:young'])
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:')).sort()).toEqual(['offer:big', 'offer:held', 'offer:waiting', 'offer:young'])
+  expect(w.archive().map(l => l.key)).toEqual(['offer:old'])
   expect(passesKept(w).map(p => p.subject)).toEqual([`issue:${APP}#12`])
   expect(sweepLine(w)).toHaveLength(1)
-  expect(sweepLine(w)[0]).toMatchObject({ offers: 2, passes: 0, unread: 0, idle: 1 })
-  expect(typeof sweepLine(w)[0]?.bytes).toBe('number')
+  expect(sweepLine(w)[0]).toMatchObject({ offers: 1, passes: 0, unread: 0, idle: 1 })
+  expect(typeof sweepLine(w)[0]?.chars).toBe('number')
   expect(w.events().filter(l => l.kind === 'pass-idle')).toHaveLength(1)
   expect(w.events().find(l => l.kind === 'pass-idle')).toMatchObject({ count: 1, days: PASS_IDLE_DAYS_TEST_BAR, subjects: [`issue:${APP}#12`] })
   expect(passesKept(w)[0]?.ended).toBeUndefined()
 })
 
-test('the sweep removes a pass that ended and a session pass left behind, once past the days kept, and then the offer they named', KIT, async ($, on) => {
+test('the sweep moves out a pass that ended and a session pass left behind, once past the days kept, with the offer they named, each written to the archive first', KIT, async ($, on) => {
   const w = await app($, on, 'main', [])
-  await answered($, w, 'o1')
+  await answered($, w, 'o1', TWO, 'As asked')
   await tool($, CLAIM, { offer: 'o1', path: FILE })
   await tool($, COVER, { offer: 'o1', issues: [12], path: APP })
   const ended = Object.entries(w.store).find(([, v]) => (v as { subject?: string }).subject === `issue:${APP}#12`) as [string, Record<string, unknown>]
@@ -652,6 +654,24 @@ test('the sweep removes a pass that ended and a session pass left behind, once p
   expect(passesKept(w)).toEqual([])
   expect(Object.keys(w.store).filter(k => k.startsWith('offer:'))).toEqual([])
   expect(sweepLine(w).at(-1)).toMatchObject({ offers: 1, passes: 2, kept: 0 })
+  // The offer is removed last, so a clearing out stopped part way leaves no pass naming an offer that is gone.
+  expect(w.archive().map(l => String(l.key).split(':')[0])).toEqual(['pass', 'pass', 'claimed', 'offer'])
+  expect(w.archive().find(l => l.key === 'offer:o1')).toMatchObject({ kind: 'archived', value: { id: 'o1', state: 'picked' } })
+})
+
+test('#5555: a pass claimed under a pick of the bigger version, and its offer, stay at any age while no result is recorded, ended or left behind', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  await tool($, CLAIM, { offer: 'o1', path: FILE })
+  await tool($, COVER, { offer: 'o1', issues: [12], path: APP })
+  const ended = Object.entries(w.store).find(([, v]) => (v as { subject?: string }).subject === `issue:${APP}#12`) as [string, Record<string, unknown>]
+  w.store[ended[0]] = { ...ended[1], ended: { at: new Date(T0).toISOString(), why: 'merged', pr: 34 } }
+  await w.clock.advance((KEEP_DAYS + 30) * DAY)
+  await start($, w)
+  expect(passesKept(w)).toHaveLength(2)
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:'))).toEqual(['offer:o1'])
+  expect(w.archive()).toEqual([])
+  expect(sweepLine(w).at(-1)).toMatchObject({ offers: 0, passes: 0 })
 })
 
 test('a start with nothing in the store clears nothing out and writes no line for it', KIT, async ($, on) => {
@@ -682,17 +702,26 @@ test('the store is cleared out once a day, and what cannot be read is left where
   expect(sweepLine(w)).toHaveLength(2)
 })
 
-test('a store filling past its warning size is said to Dan when it is cleared out, and one under it is not', KIT, async ($, on) => {
+test('a store past four fifths of what it can hold is said once to a session when it is cleared out, whatever kind of record fills it, and one under it is not', KIT, async ($, on) => {
   const w = await app($, on)
   w.store['offer:odd'] = { v: 9 }
   await start($, w)
   expect(sweepLine(w)).toHaveLength(1)
   expect(w.logs).toEqual([])
-  w.store['offer:big'] = { v: 9, filler: 'x'.repeat(STORE_WARN_BYTES) }
+  expect(sweepLine(w)[0]).toMatchObject({ limit: STORE_LIMIT, chars: JSON.stringify({ 'offer:odd': { v: 9 } }).length })
+  // A kind the sweep never counted before: the whole store is what fills.
+  w.store['dispatch:big'] = { v: 9, filler: 'x'.repeat(Math.ceil(STORE_LIMIT * STORE_WARN_SHARE)) }
   await w.clock.advance(SWEEP_EVERY_MS + 1)
   await start($, w)
-  expect(w.logs).toHaveLength(1)
-  expect(w.logs[0]).toContain("The bigger is better guard's store is filling: it holds 3.0 MB of the 4 MB it can")
+  const filling = () => w.logs.filter(l => l.includes('store is filling'))
+  expect(filling()).toHaveLength(1)
+  expect(filling()[0]).toContain("The bigger is better guard's store is filling: it holds about 3,355,")
+  expect(filling()[0]).toContain('of the 4,194,304 characters it can (80%)')
+  expect(filling()[0]).toContain('2 records in it do not read')
+  await w.clock.advance(SWEEP_EVERY_MS + 1)
+  await start($, w)
+  expect(filling()).toHaveLength(1)
+  expect(sweepLine(w)).toHaveLength(3)
 })
 
 test('R13: a sweep that cannot read the store says so and removes nothing', KIT, async ($, on) => {
@@ -707,7 +736,7 @@ test('R13: a sweep that cannot read the store says so and removes nothing', KIT,
 
 test('R13: a sweep that fails part way runs again at the next start the same day', KIT, async ($, on) => {
   const w = await app($, on)
-  await answered($, w, 'o1')
+  await answered($, w, 'o1', TWO, 'As asked')
   await w.clock.advance((KEEP_DAYS + 2) * DAY)
   w.tctl.noVersions = true
   await start($, w)
@@ -1037,12 +1066,12 @@ test('the jobs kept under an offer go with the offer, and an offer stays while a
   expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
   await answered($, w, 'o2')
   expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toBeUndefined()
-  await answered($, w, 'gone')
+  await answered($, w, 'gone', TWO, 'As asked')
   // A job whose branch holds no pass any more, under an offer nothing else names.
   w.store['claimed:gone'] = {
     v: 1,
     offer: 'gone',
-    jobs: [{ subject: `${APP}@9-long-merged`, at: new Date(T0).toISOString(), session: 's1', agent: null, lasting: true, picked: 'bigger', kindOfWork: TWO.kindOfWork, whatItIsFor: TWO.whatItIsFor }],
+    jobs: [{ subject: `${APP}@9-long-merged`, at: new Date(T0).toISOString(), session: 's1', agent: null, lasting: true, picked: 'asked', kindOfWork: TWO.kindOfWork, whatItIsFor: TWO.whatItIsFor }],
   }
   w.store['claimed:orphan'] = { v: 1, offer: 'orphan', jobs: [] }
   await w.clock.advance((KEEP_DAYS + 1) * DAY)

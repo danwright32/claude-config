@@ -19,6 +19,8 @@
 
 import type { EngineInterface } from 'claude-code'
 import { isTime, isWords, among } from './kept-values.ts'
+import { reads } from './settled.ts'
+import { put } from './versions.ts'
 
 /** Why a page Dan asked for was not shown to him. */
 export const NOT_SHOWN_WHYS = ['no-publish', 'no-tool', 'unwritten', 'failed', 'refused'] as const
@@ -71,6 +73,15 @@ const readState = (offer: string, kept: unknown): PageState => {
   return bad('where it stands')
 }
 
+reads('page', (offer, kept) => {
+  try {
+    const page = readState(offer, kept)
+    return { at: Date.parse(page.at), session: page.session }
+  } catch {
+    return undefined
+  }
+})
+
 /** Where the page of offer `id` stands, or undefined where no page of it was ever asked for. Throws on a record that does not read as one. */
 export async function pageState($: EngineInterface, id: string): Promise<PageState | undefined> {
   const kept: unknown = await $.store.get(`${PAGE_PREFIX}${id}`)
@@ -82,7 +93,7 @@ type Stood = { state: 'asked' } | { state: 'shown'; tool: string; address: strin
 /** Writes where the page of offer `id` stands now, over wherever it stood, and reads it back. Throws where the store did not keep it. */
 export async function keepPageState($: EngineInterface, id: string, stood: Stood): Promise<PageState> {
   const next = { v: FORMAT, offer: id, at: new Date(await $.clock.now()).toISOString(), session: await $.session.id(), ...stood }
-  await $.store.set(`${PAGE_PREFIX}${id}`, next)
+  await put($, `${PAGE_PREFIX}${id}`, next)
   const back = await pageState($, id)
   if (back === undefined || back.state !== stood.state || back.at !== next.at) throw new Error('the store did not keep where the page stands')
   return back
@@ -108,7 +119,7 @@ export async function publishedAt($: EngineInterface, address: string): Promise<
 export async function keepPublished($: EngineInterface, page: { address: string; offer: string; version: string | null; tool: string }): Promise<Published> {
   if (!ADDRESS.test(page.address)) throw new Error('the address does not read as one')
   const next: Published = { v: FORMAT, ...page, at: new Date(await $.clock.now()).toISOString(), session: await $.session.id() }
-  await $.store.set(`${PUBLISHED_PREFIX}${page.address}`, next)
+  await put($, `${PUBLISHED_PREFIX}${page.address}`, next)
   const back = await publishedAt($, page.address)
   if (back === undefined || back.offer !== page.offer) throw new Error('the store did not keep the published page')
   return back
