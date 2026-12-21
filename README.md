@@ -5144,8 +5144,11 @@ not work out (`{{git,},} push origin HEAD:main`, `{g..g}it push origin HEAD:main
 the command's field, where a gh command's action stands (`git_unplaced`), and git's name in
 capitals in a field of its own (`capitals_field`), so no gate compares a word with git's name by
 hand. `mt__git_unplaced` in `lib/merge-target.sh` refuses, as the last route asked of a typed
-command and after the push reading of a script file, so a command another reading
-refuses keeps that reading's sentence. Each sentence says how to write the command.
+command and after the push reading of a script file, so a command an earlier route
+refuses keeps that route's sentence. A reading asked after these routes does not keep its own: a
+command that also names a merge (`eval "$(git for-each-ref --shell)"; gh pr merge 7 --squash`)
+is refused here, in this rule's sentence, and the merge is not judged. Each sentence says how to
+write the command.
 In a typed command a subcommand that is the shell's own arguments (`git "$@"`, `git $*`,
 `git "$1"`, `git -C "$1" "${@:2}"`) is refused at the top level (`set -- push; git "$@" origin
 HEAD:main`) and inside a function's body, whatever the call hands the function (`f() { git "$@";
@@ -5176,18 +5179,28 @@ no gate reads (`op run -- git p origin HEAD:main`, `arch -arm64 git p origin HEA
 only the word push is looked for; the arguments a script file is run or sourced with where the
 file holds `git "$@"` (`bash own.sh push origin HEAD:main`); a program named by a variable the
 command does not set to plain text, by a substitution or by an alias (`$G p origin HEAD:main`,
-`"$(command -v git)" "$@"`, `alias g=git; g "$@"`) and zsh's `=git`; a text handed to eval, a
-shell or a trap that names no git where it is written (`eval "$c"` with `c` set nowhere in the
-command); five places where a push written out was seen to pass too, a variable handed bare to
-a shell's `-c` (`c='git p origin HEAD:main'; zsh -c $c`), an array run as a command (`c=(git p
-origin HEAD:main); "${c[@]}"`), a shell alias (`alias x='git p origin HEAD:main'; x`), a text
-set as `PROMPT_COMMAND` and a command handed to ssh; and, with no python3, an alias, git's
-name in capitals and the words xargs hands in.
+`"$(command -v git)" "$@"`, `alias g=git; g "$@"`) and zsh's `=git`; a program's name, or a
+text handed to eval, a shell or a trap, built from two or more names so the word git never
+stands whole (`a=gi; b=t; $a$b p origin HEAD:main`), since the first filter drops a command that
+holds no such word and the filling is asked only of one that does; a text handed to eval, a
+shell or a trap that names no git where it is written and that the filling does not reach:
+`eval "$c"` with `c` set nowhere in the command, or set by `read`, `printf -v`, a `for` loop or
+`${c:=...}`, or used as `${c:-x}`, `${c%..}`, `${c/../..}` or `${!d}`, or copied through a
+chain of five names; five places where a push written out was seen to pass too, a variable
+handed bare to a shell's `-c` (`c='git p origin HEAD:main'; zsh -c $c`), an array run as a
+command (`c=(git p origin HEAD:main); "${c[@]}"`), a shell alias (`alias x='git p origin
+HEAD:main'; x`), a text set as `PROMPT_COMMAND` and a command handed to ssh; and, with no
+python3, an alias, git's name in capitals and the words xargs hands in.
 Measured on 2026-12-21 over the 746 shell scripts under `payload/`, asked as a
 plain run by path: 7 are refused before this change and 8 after, none that was refused passes,
 and the one more is `hooks/lib/disk-clean-predicates.sh` (`git -C "$dir" "${DC_GIT_FIXED[@]}"
-config ...`), a library that is sourced and that nothing runs by its path. A suite a session
-runs by its path spells each git subcommand out, as `hooks/test-disk-clean-git.sh` does.
+config ...`), a library that is sourced and that nothing runs by its path. It pushes nothing:
+the word in the subcommand's place is an array of fixed options, so this is a false refusal, and
+its sentence says only that the subcommand is not written as a plain word. A typed `. <path>` of
+that library is refused the same way, and so is a script that sources it by a path written out.
+Each script under `payload/` that sources it names the path through a variable, and a run by
+path of each passes. A suite a session runs by its path spells each git subcommand out, as
+`hooks/test-disk-clean-git.sh` does.
 `test-merge-unplaced-git.sh` holds the cases and a row for every merge gate. Since a range is a
 pair to `bp_holds_pair`, it also hands every hook the block registers on a Bash command an
 everyday command with a range and the same command with the words written out, and holds the

@@ -4952,10 +4952,21 @@ mt__push_set() {  # $1 = the push as written
 # later, or behind a subcommand of git written with a brace? What was found into MT__PUSH_FRONT,
 # and into MT__PUSH_HIDDEN_SAYS, where the brace is one a suite's pass covers and the file is a
 # suite without the pass, the sentence that says what it lacks (mt__push_suite_says).
+#
+# A subcommand whose only braces are those of a variable or an array (`"${OPTS[@]}"`, `${SUB}`)
+# is refused with the rest, and goes into MT__PUSH_HIDDEN_WORD: nothing says the command pushes
+# and the shell expands no brace in it, so its sentence is the one for a subcommand that is not
+# a plain word (mt__git_word_says).
 MT__PUSH_HIDDEN_SAYS=""
+MT__PUSH_HIDDEN_WORD=""
+mt__push_named_braces() {  # $1 = a word, its quotes removed
+  local w="$1" re='\$\{[^{}]*\}'
+  while [[ "$w" =~ $re ]]; do w="${w/"${BASH_REMATCH[0]}"/}"; done
+  case "$w" in *'{'*) return 1 ;; esac
+}
 mt__push_hidden() {  # $1 = command
   local rc i end seg re='(^|[[:space:];&|(])trap[[:space:]]'
-  MT__PUSH_FRONT=""; MT__PUSH_HIDDEN_SAYS=""
+  MT__PUSH_FRONT=""; MT__PUSH_HIDDEN_SAYS=""; MT__PUSH_HIDDEN_WORD=""
   case "$1" in *trap*push*|*git*'{'*) ;; *) return 1 ;; esac
   ps__read "$1"; rc=$?
   if [ "$rc" -ne 1 ]; then
@@ -4976,6 +4987,10 @@ mt__push_hidden() {  # $1 = command
                   ! mt__push_suite_says || MT__PUSH_HIDDEN_SAYS=" $MT__SUITE_SAYS"
                   MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"
                 fi
+              elif ! mt__push_own_words "${seg%%$'\x1d'*}" && mt__push_named_braces "${seg%%$'\x1d'*}"; then
+                # Refused as the brace is, in the sentence of a subcommand that is no plain word.
+                MT__PUSH_HIDDEN_WORD="${seg%%$'\x1d'*}"
+                MT__PUSH_FRONT="a subcommand of git that is not written as a plain word"
               else MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; fi ;;
           esac ;;
       esac
@@ -5220,8 +5235,9 @@ MTEOF
 # it and which the reader gives as the wrapper of the record.
 #
 # Asked last, as a route of its own for a typed command (mt__git_unplaced_route) and after the
-# push reading of a script file (mt__script_pushes), so a command another reading refuses keeps
-# that reading's sentence. A suite with its pass (mt__push_in_suite) keeps every push on this
+# push reading of a script file (mt__script_pushes), so a command an earlier route refuses keeps
+# that route's sentence. A reading asked after these routes does not keep its own: a command
+# that also names a merge is refused here and the merge is not judged. A suite with its pass (mt__push_in_suite) keeps every push on this
 # machine whatever its subcommands are made of, and is not refused here.
 #
 # The rule is asked of the texts the push reading looks in: a string eval or a shell's -c is
@@ -5232,6 +5248,15 @@ MTEOF
 mt__route_git_unplaced() {  # $1 = what the command runs, and why it cannot be placed, $2 = how to write it
   MT_ROUTE_KIND=push
   MT_ROUTE_WHY="this command runs $1, so whether it pushes another branch onto the default branch cannot be read before the command runs, and it is refused by name. $2 A push that lands another branch on the default branch is refused then as well: open a pull request for the branch and merge it with gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+}
+
+# The two halves of the sentence for a subcommand the shell makes as it runs, into
+# MT__GIT_WORD_WHAT and MT__GIT_WORD_HOW. One home, so every reading that refuses one says the
+# same.
+MT__GIT_WORD_WHAT=""; MT__GIT_WORD_HOW=""
+mt__git_word_says() {  # $1 = the subcommand as it is written
+  MT__GIT_WORD_WHAT="git with a subcommand that is not written as a plain word ($1), which the shell makes as it runs"
+  MT__GIT_WORD_HOW="Write the subcommand as the plain word it is, as git status or git push origin <branch>."
 }
 
 # Does a text name git as a word of its own, in any capitals? A longer name that holds the
@@ -5304,8 +5329,7 @@ mt__git_unplaced() {  # $1 = command
         esac
         case "$code" in
           word|arguments)
-            what="git with a subcommand that is not written as a plain word ($sub), which the shell makes as it runs"
-            how="Write the subcommand as the plain word it is, as git status or git push origin <branch>."
+            mt__git_word_says "$sub"; what="$MT__GIT_WORD_WHAT"; how="$MT__GIT_WORD_HOW"
             [ "$code" = word ] || how+=" A function that runs git with the words it is called with is refused the same way: write the git command out where the function is called." ;;
           front)
             what="git with a word in front of its subcommand that the shell fills in as it runs (a substitution written bare, whose output is cut into words), which leaves the subcommand unknown"
@@ -5471,7 +5495,12 @@ mt__push_route_read() {  # $1 = command
     if [ "$rc" -eq 1 ] && ps__unread "$MT__PUSH_WHOLE"; then mt__route_git_unread; return 0; fi
   fi
   if mt__push_hidden "$MT__PUSH_WHOLE"; then
-    mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>.$MT__PUSH_HIDDEN_SAYS"
+    if [ -n "$MT__PUSH_HIDDEN_WORD" ]; then
+      mt__git_word_says "$MT__PUSH_HIDDEN_WORD"
+      mt__route_git_unplaced "$MT__GIT_WORD_WHAT" "$MT__GIT_WORD_HOW"
+    else
+      mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>.$MT__PUSH_HIDDEN_SAYS"
+    fi
     return 0
   fi
   if mt__push_handed "$MT__PUSH_WHOLE"; then

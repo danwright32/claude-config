@@ -299,6 +299,12 @@ still "c='git status'; eval \"\$c\"" "git status in a variable eval runs"
 still "c='git status --short'; bash -c \"\$c\"" "git status in a variable a shell runs"
 still "G=git; \$G status" "git status behind a program the command names in a variable"
 still "eval \"\$c\"" "an eval of a variable the command never sets, which nothing reads"
+# NOT READ, and recorded so a change to it is seen: git's name built from two names the command
+# sets. The word never stands whole, so the first filter drops the command and nothing fills it.
+still "a=gi; b=t; \$a\$b p $TO" "not read: a program's name built from two names the command sets"
+still "a=gi; b=t; eval \"\$a\$b p $TO\"" "not read: a text handed to eval whose first word is built from two names"
+still "a=gi; b=t; bash -c \"\$a\$b p $TO\"" "not read: a text handed to a shell whose first word is built from two names"
+still "a=gi; b=t; trap \"\$a\$b p $TO\" EXIT" "not read: a trap's action whose first word is built from two names"
 still "trap \"\$c\" EXIT" "a trap whose action is a variable the command never sets, which nothing reads"
 still "d=/tmp/x; git -C \$d status" "a folder in a variable that holds plain text, used bare"
 still "b=feature; git checkout \"\$b\"" "a branch in a variable"
@@ -319,6 +325,12 @@ still_script "eval \"\$(ssh-agent -s)\""$'\n'"git fetch origin" "an eval of a su
 echo "merge-unplaced-git: in a script file (#5456)"
 
 refused_script "git pus{h..h} $TO" "a subcommand of git written with a brace" "a brace range"
+# A variable or an array written in braces is no brace the shell expands, and a script that holds
+# one in the subcommand's place may push nothing: the sentence says what was read and no more.
+unplaced_script "OPTS=(-c core.quotePath=false)"$'\n'"git -C \"\$dir\" \"\${OPTS[@]}\" config -l" "$WORD" "an array of options in the subcommand's place"
+if holds "$MT_API_WHY" "pushes with" || holds "$MT_API_WHY" "written with a brace"; then fail "the sentence for an array in the subcommand's place, in a script file, says the script pushes or names a brace: $MT_API_WHY"; else pass; fi
+unplaced_script "git \${SUB} origin x" "$WORD" "a variable in braces as the subcommand"
+refused_script "git \"\${OPTS[@]}\"{a,b} x" "a subcommand of git written with a brace" "an array beside a pair of braces the shell expands"
 unplaced_script "git -c alias.p=$P p $TO" "$ALIAS" "an alias set on the command line"
 printf '%s\n' "git --attr-source HEAD~0 $P $TO" > "$FEAT/attr-source.sh"
 in_script "$FEAT" "bash attr-source.sh" "main" "a valued option the reader did not know"
