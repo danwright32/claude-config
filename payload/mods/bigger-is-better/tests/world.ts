@@ -544,13 +544,14 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const decisions = () => lines('decisions.jsonl')
   const events = () => lines('events.jsonl')
   const errors = () => lines('errors.jsonl')
+  const archive = () => lines('archive.jsonl')
   /** Every file the mod appended to, by its path. */
   const written = () => Object.keys(appended).filter(f => appended[f])
   /** Fills the events file past a size, as weeks of sessions would. */
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, marksSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, marksSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, archive, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
