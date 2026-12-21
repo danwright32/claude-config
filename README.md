@@ -1322,13 +1322,62 @@ a second command written against the redirection (`2>/dev/null;true b`), a value
 itself (`.split()`) is run with no shell, so each of its words is judged as written (#3775). The
 text a symbolic link of a script file holds (the `A` of `ln -s A B`, the first path of
 `os.symlink`) is judged by where it is, so a link into a payload folder is still refused, and
-never under the rule for a file with more than one name: making the link writes only the link.
+never under the rule for a file with more than one name.
 A link counts as symbolic only where that is plain: the program is `ln`, never `link`, and `-s`
 or `--symbolic` stands among its options before its first name (in a list of words, as the plain
 quoted word after `"ln"`). A `-s` in a comment, in a quoted name, after the names or picked by a
-condition leaves the link judged as a hard link. The link's own name, a hard link (in a quoted
-string too, whatever the string is handed to), and the same command typed directly are judged as
-before. A script line whose redirections cannot be read is refused in its own words only when
+condition leaves the link judged as a hard link. A hard link (in a quoted string too, whatever
+the string is handed to) is judged as before. A call that is symbolic link commands typed
+directly and nothing else is judged by the link's own path too (#5433): `ln -sf /usr/bin/grep
+scratch/grep` writes `scratch/grep` alone, so the names of `/usr/bin/grep`, all of them in
+`/usr/bin`, refuse nothing. Two conditions hold it to that. The text of the link is let off the
+rule for a file with more than one name only where every name of that file is in the folder the
+file is in: a system tool has all of its names beside it, so every one of them is read, and a
+second name of a payload file does not, so the link to it is refused where it is made. And the
+call holds nothing but `ln -s` commands (`ln` by its bare name or from `/bin` or `/usr/bin`,
+joined by `&&` or `;`) with every word written out: no shell value, no substitution, no pattern,
+no redirection, no launcher, no other command. A call that holds anything more is refused for
+the names of the tool, since what else it does may write a payload file in a way the gate
+cannot read, and a link made by an inline script or in a command string is judged as written.
+`cp -s` and `install -l s` make symbolic links too, and every word they are given is judged as
+written, in a call of their own and beside `ln`: `install -l s` replaces a link standing to a
+folder where `ln -s` makes its link inside it. The options of `ln` are words of the letters the
+`ln` of a Mac takes with `-s` and still makes a symbolic link (`F`, `f`, `h`, `i`, `n`, `v`,
+`w`, and `L` and `P`, which change only a hard link); an option written in full, or any other
+letter, leaves the call refused. A third condition places the links: the folder each link of
+the call is made in is on disk when the call is read, and no link of the call is made at a
+place another link's folder is found through. A place is the real path of the folder plus the
+name, with letter case folded, so two dots, another letter case, a folder named by its disk and
+file number and a folder reached by a link standing already are all the place they come to. A
+link standing at the last name of a command is a place of that command too, whatever its
+options. Without this `ln -s <checkout> aa && ln -s <tool> aa/payload/hooks/x` put a link in
+the payload. The text of each link is placed the same way, read from the folder its link is in:
+no place on the way a text leads, its end included, is a place a link of the call is made at.
+Without this `ln -s <folder> aa && ln -s AA/<a second name of a payload file> bb` beside a link
+to a tool made a link to that second name, since `AA` is `aa` on a Mac. A text that is not a
+whole path is also judged from the folder its link is made in as that folder is on disk: a link
+made at `<a standing link>/../q` is in the folder above the one that link leads to, and its
+text is read there, so `ln -s hard.md tosub/../q` is refused where `hard.md` in that folder is
+a second name of a payload file, with a link to a tool beside it or alone. A call that holds
+more than link commands is read by how the folder is written, as before #5433, so there the
+same link is let through where no tool is linked: made at `tosub/../q`, made in a folder
+named `tosub/..`, or run from a session folder named through a standing link. The walk that
+places links and texts follows at most 40 links in all, where the system gives up at 32 on a
+Mac and at 40 on Linux. On a Mac a path of 33 to 40 links is walked and then refused as one
+that could not be read. A call whose links go past 40 has no link let off. A call that fails the
+third condition has no link let off, so it is judged as it was before #5433. A link made
+inside a folder is also judged at the name it takes there, so one that would replace a second
+name of a payload file, or a link standing there that points at a payload file or folder, is
+refused as the same link named whole is. The path such a link
+is made at is judged as any written path is, with one difference: where a link stands there
+already (the same command run a second time), that link is what is replaced, so the names of
+the file it points at are let off under the same two conditions. A file with several names
+standing there is still refused, and so is the same forced link in a script file, whose other
+lines are not read. A typed `ln`
+given one name is judged in the folder it runs in, and one given `--target-directory=` in that
+folder, as in a script file. A folder joined to `-t` is judged as written too, and a typed `ln`
+given either option is never let off the count of names.
+A script line whose redirections cannot be read is refused in its own words only when
 the call names a `payload/` path or runs inside a payload folder. Each loop is held to
 a count, a limit set in the gate and not a measurement (256 command strings, 4,000 characters of
 one string, 512 files of a pattern, 8 script files, 256 quoted paths of one script file that makes

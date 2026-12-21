@@ -129,7 +129,7 @@
 # through it with a stand-in reviewer: 3.7 s to plan, two groups of 30 and 21 files, inputs of 306
 # and 304 KB.
 # EMBEDDED BASE64 is left out of everything a review reads, its size included (claude-config#2307,
-# ar_elide_embedded in lib/ai-review-common.sh): a data URI's payload of 100 or more characters and
+# ar_elide_embedded in lib/ar-review-diff.sh): a data URI's payload of 100 or more characters and
 # any unbroken run of 1,000 or more is replaced by a note naming its file, line and size, and every
 # replacement is named in the start line, the reviewer's input and every verdict. A file whose own
 # diff is still over what a group holds is cut into consecutive parts, each a group of its own, so
@@ -180,6 +180,12 @@ PRR_LIB="$(cd "${PRR_LIB:-/}" && pwd)"
 # shellcheck source=ar-review-start.sh
 . "$PRR_LIB/ar-review-start.sh" 2>/dev/null || {
   echo "The lessons review could not run: $PRR_LIB/ar-review-start.sh is missing, so a review cannot be started or handed over. Nothing was reviewed. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the merge command>."
+  exit 1
+}
+# The building of a review's diff, kept out of ai-review-common.sh for the same reason (#5550).
+# shellcheck source=ar-review-diff.sh
+. "$PRR_LIB/ar-review-diff.sh" 2>/dev/null || {
+  echo "The lessons review could not run: $PRR_LIB/ar-review-diff.sh is missing, so the branch's diff cannot be read. Nothing was reviewed. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the merge command>."
   exit 1
 }
 
