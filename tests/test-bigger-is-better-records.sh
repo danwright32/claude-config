@@ -41,7 +41,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=24
+EXPECTED=26
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -452,6 +452,48 @@ const seeded = () => {
   say('the search of the archive file prints the key of each pass that had ended when it was moved out and of nothing else, prints nothing where there is no file yet, and fails on a file it cannot read',
     absent.status === 0 && absent.stdout === '' && found.status === 0 && found.stdout === 'pass:0a1b2c\npass:77aa77\n' && shut.status !== 0 && shut.stdout === '',
     `absent=${absent.status}:${JSON.stringify(absent.stdout)} found=${found.status}:${JSON.stringify(found.stdout)}:${(found.stderr ?? '').trim().slice(0, 120)} shut=${shut.status}:${JSON.stringify(shut.stdout)}`)
+}
+{
+  n++
+  const d = home()
+  const T = Date.UTC(2026, 11, 21, 15, 0, 0)
+  const line = (key, value) => JSON.stringify(lineOf('archived', T, 's1', false, { key, value }))
+  const file = `${d}/archive.jsonl`
+  const aside = `${file}.pruning`
+  const ended = (key) => `${line(key, { subject: `/w/app@${key}`, ended: { at: 'x', why: 'merged' } })}\n`
+  writeFileSync(aside, ended('pass:0a1b2c'))
+  const asideOnly = run(R.archiveEndedArgv(d))
+  writeFileSync(file, ended('pass:77aa77'))
+  const both = run(R.archiveEndedArgv(d))
+  rmSync(aside)
+  const shim = `${d}/shim`
+  mkdirSync(shim)
+  const grep = spawnSync('/bin/sh', ['-c', 'command -v grep'], { encoding: 'utf8' }).stdout.trim()
+  writeFileSync(`${shim}/grep`, `#!/bin/sh\nmv "${file}" "${aside}" 2>/dev/null\nexec ${grep} "$@"\n`, { mode: 0o755 })
+  const argv = R.archiveEndedArgv(d)
+  const moved = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', env: { ...process.env, PATH: `${shim}:${process.env.PATH}` } })
+  say('the search of the archive file finds an ended pass in the file a pruning moved aside where that is the only file, finds the passes of both files where there are both, and fails with nothing printed where the archive file is moved aside while it is searched',
+    asideOnly.status === 0 && asideOnly.stdout === 'pass:0a1b2c\n' && both.status === 0 && both.stdout.split('\n').filter(Boolean).sort().join() === 'pass:0a1b2c,pass:77aa77' && existsSync(aside) && moved.status !== 0 && moved.stdout === '',
+    `asideOnly=${asideOnly.status}:${JSON.stringify(asideOnly.stdout)} both=${both.status}:${JSON.stringify(both.stdout)} moved=${moved.status}:${JSON.stringify(moved.stdout)}:${existsSync(aside)}:${(moved.stderr ?? '').trim().slice(0, 160)}`)
+}
+{
+  n++
+  const d = home()
+  const T = Date.UTC(2026, 11, 21, 15, 0, 0)
+  const DAY = 24 * 60 * 60 * 1000
+  const line = (at, key, value) => JSON.stringify(lineOf('archived', at, 's1', false, { key, value }))
+  const file = `${d}/archive.jsonl`
+  const endedOld = line(T - 800 * DAY, 'pass:0a1b2c', { subject: '/w/app@12-faster-report', ended: { at: 'x', why: 'merged', pr: 34 } })
+  const liveOld = line(T - 800 * DAY, 'pass:ffee00', { subject: '/w/app@13-left-unused' })
+  const offerOld = line(T - 800 * DAY, 'offer:o1', { id: 'o1' })
+  const recent = line(T - 10 * DAY, 'offer:o2', { id: 'o2' })
+  writeFileSync(file, [endedOld, liveOld, offerOld, recent].map(l => `${l}\n`).join(''))
+  const pruned = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
+  const after = text(file).split('\n').filter(Boolean)
+  const found = run(R.archiveEndedArgv(d))
+  say('the pruning of the archive file never drops the line of a pass that had ended, however old, still drops a line as old of a pass that had not ended and of an offer, and the search finds that ended pass afterwards',
+    pruned.status === 0 && pruned.stdout.trim() === '2' && after.length === 2 && after[0] === endedOld && after[1] === recent && found.status === 0 && found.stdout === 'pass:0a1b2c\n',
+    `pruned=${pruned.status}:${pruned.stdout.trim()}:${(pruned.stderr ?? '').trim().slice(0, 160)} lines=${after.length}:${after.map(l => l.slice(0, 90)).join(' | ')} found=${found.status}:${JSON.stringify(found.stdout)}`)
 }
 console.log(`DONE\t${n}`)
 JS

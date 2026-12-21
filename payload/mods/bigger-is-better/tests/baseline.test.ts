@@ -541,6 +541,17 @@ test('#5555: a branch whose ended pass was moved out to the archive gets no fres
   expect(failures(w)).toEqual([])
 })
 
+test('#5555: a branch whose ended pass is in the archive file a pruning moved aside, with no archive file beside it, gets no fresh pass from the baseline', KIT, async ($, on) => {
+  const w = mac($, on)
+  await moved(w)
+  w.appended[`${w.dir}/archive.jsonl.pruning`] = w.appended[`${w.dir}/archive.jsonl`] as string
+  delete w.appended[`${w.dir}/archive.jsonl`]
+  await start($, w)
+  expect(passes(w).map(p => [p.subject, p.kind])).toEqual([[`${APP}@12-faster-report`, 'predates-guard']])
+  expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, standing: 0, ended: 1 })
+  expect(failures(w)).toEqual([])
+})
+
 test('#5555: where the archive cannot be searched for ended passes, no branch without a pass gets one from the baseline, it is said, and a first change there is refused', KIT, async ($, on) => {
   const shut = mac($, on, '8-old-job', [8])
   await moved(shut)

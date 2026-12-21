@@ -220,6 +220,17 @@ test('#5555: a record another write changes after it was judged settled stays as
   expect(swept(w).at(-1)).toMatchObject({ offers: 1, raced: 1, short: false })
 })
 
+test('#5555: the daily pruning of the archive keeps for good the line of a pass that had ended, so a seeding years on still finds it, and drops a line as old of a pass that had not ended and of an offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', TWO, 'As asked')
+  const line = (key: string, value: object) => `${JSON.stringify({ v: 1, kind: 'archived', at: iso(T0 - 800 * DAY), session: 's0', headless: false, key, value })}\n`
+  w.appended[`${w.dir}/archive.jsonl`] = line('pass:0a1b2c', { subject: `${APP}@7-old-report`, ended: { at: iso(T0 - 801 * DAY), why: 'merged', pr: 9 } }) + line('pass:ffee00', { subject: `${APP}@8-left-unused` }) + line('offer:old', { id: 'old' })
+  await w.clock.advance(HOUR)
+  await again($, w, 's2')
+  expect(archived(w)).toEqual(['pass:0a1b2c'])
+  expect(w.events().filter(l => l.kind === 'archive-pruned').at(-1)).toMatchObject({ lines: 2, keepDays: 365 })
+})
+
 // ---- A store that is full ----
 
 /** Offers Dan answered as asked in a session long closed, written as the first of them is kept. */

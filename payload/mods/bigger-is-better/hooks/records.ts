@@ -133,12 +133,10 @@ export const SEEN_SCRIPT = [
 /** The call that prints which of `sessions` the events files in `dir` hold a line of. */
 export const seenArgv = (dir: string, sessions: readonly string[]): string[] => ['/bin/sh', '-c', SEEN_SCRIPT, MOD, dir, ...sessions]
 
-/** A line of the archive file is dropped once it is this many days old. */
 export const ARCHIVE_KEEP_DAYS = 365
 
-// The awk both halves of the pruning run: `at` is when a line was written, read from the head
-// lineOf gives it, and `strip` takes every list named typed out of a line, with the comma beside
-// it. A line with no such head, or whose list has no end, is kept as it is.
+const ENDED_PASS_LINE_MARKS = ['"kind":"archived"', '"key":"pass:', '"ended":{'] as const
+
 const PRUNE_AWK = String.raw`
 function strip(s,   i, j, n, c, depth, instr, esc) {
   while ((i = index(s, "\"typed\":[")) > 0) {
@@ -158,27 +156,18 @@ function strip(s,   i, j, n, c, depth, instr, esc) {
   return s
 }
 function at(s) { return match(s, /^\{"v":[0-9]+,"kind":"[^"]*","at":"[^"]*"/) ? substr(s, RSTART + RLENGTH - 25, 24) : "" }
-function old(s,   a) { a = at(s); return a != "" && a < cut }
+function endedPassKeptForGood(s) { return ${ENDED_PASS_LINE_MARKS.map(mark => `index(s, ${JSON.stringify(mark)})`).join(' && ')} }
+function expired(s,   a) { a = at(s); return a != "" && a < cut && !endedPassKeptForGood(s) }
 `
 
-/**
- * The pruning of the archive file, one sh call. Arguments: the folder, and the time before which a
- * line is dropped, as lineOf writes one. A line older than that is dropped, and a list of words
- * Dan typed is taken out of any line that still holds one. Where no line needs either, the file is
- * not touched. Otherwise it is moved aside and its kept lines are appended to a new file, so a line
- * another session appends meanwhile lands in one file or the other, and one that lands in the file
- * moved aside after it was read is carried over before that file is removed. A file left aside by
- * a run that was stopped is carried over whole first: its lines may then be there twice, and none
- * is lost. Prints how many lines it dropped or changed.
- */
 export const ARCHIVE_PRUNE_SCRIPT = [
   'd=$1; cut=$2',
   'f=$d/archive.jsonl; t=$d/archive.jsonl.pruning',
   `prog='${PRUNE_AWK}'`,
-  'carry() { awk -v cut="$cut" "$prog"\'{ if (!old($0)) print strip($0) }\' >> "$f"; }',
+  'carry() { awk -v cut="$cut" "$prog"\'{ if (!expired($0)) print strip($0) }\' >> "$f"; }',
   'if [ -e "$t" ]; then carry < "$t" || exit 1; rm "$t" || exit 1; fi',
   '[ -f "$f" ] || { echo 0; exit 0; }',
-  'n=$(awk -v cut="$cut" "$prog"\'{ if (old($0) || index($0, "\\"typed\\":[")) n++ } END { print n + 0 }\' "$f") || exit 1',
+  'n=$(awk -v cut="$cut" "$prog"\'{ if (expired($0) || index($0, "\\"typed\\":[")) n++ } END { print n + 0 }\' "$f") || exit 1',
   '[ "$n" -gt 0 ] || { echo 0; exit 0; }',
   'mv "$f" "$t" || exit 1',
   'read=0',
@@ -190,22 +179,20 @@ export const ARCHIVE_PRUNE_SCRIPT = [
   'echo "$n"',
 ].join('\n')
 
-/** The call that prunes the archive file in `dir` of every line written before `cutMs`. */
 export const archivePruneArgv = (dir: string, cutMs: number): string[] => ['/bin/sh', '-c', ARCHIVE_PRUNE_SCRIPT, MOD, dir, new Date(cutMs).toISOString()]
 
-/**
- * Prints the store key of each pass the archive file $1 holds that had ended when it was moved
- * out, one to a line, and nothing where there is no file yet. A file that cannot be read fails the
- * call: a pass whose line was not read must never pass for one that was never there.
- */
 export const ARCHIVE_ENDED_SCRIPT = [
-  '[ -e "$1" ] || exit 0',
-  '[ -r "$1" ] || { echo "$1 could not be read" >&2; exit 1; }',
-  'grep -a -F -e \'"kind":"archived"\' "$1" | grep -a -F -e \'"key":"pass:\' | grep -a -F -e \'"ended":{\' | sed -n -e \'s/^.*"key":"\\(pass:[0-9a-f]*\\)".*$/\\1/p\'',
+  'f=$1; t=$1.pruning',
+  'whichFilesAreThere() { ls -i "$f" "$t" 2>/dev/null; }',
+  'before=$(whichFilesAreThere)',
+  '[ -n "$before" ] || exit 0',
+  'for p in "$t" "$f"; do [ ! -e "$p" ] || [ -r "$p" ] || { echo "$p could not be read" >&2; exit 1; }; done',
+  `found=$(for p in "$t" "$f"; do [ ! -e "$p" ] || cat "$p"; done | ${ENDED_PASS_LINE_MARKS.map(mark => `grep -a -F -e '${mark}'`).join(' | ')} | sed -n -e 's/^.*"key":"\\(pass:[0-9a-f]*\\)".*$/\\1/p')`,
+  '[ "$(whichFilesAreThere)" = "$before" ] || { echo "$f was moved by a pruning while it was searched" >&2; exit 1; }',
+  '[ -z "$found" ] || printf \'%s\\n\' "$found"',
   'exit 0',
 ].join('\n')
 
-/** The call that prints the keys of the ended passes the archive file in `dir` holds. */
 export const archiveEndedArgv = (dir: string): string[] => ['/bin/sh', '-c', ARCHIVE_ENDED_SCRIPT, MOD, `${dir}/${ARCHIVE}`]
 
 /** How a session is named where it is handed to a shell call: a word of letters, digits and dashes. */

@@ -206,6 +206,8 @@ export type Init = { dir?: string; home?: string; env?: Record<string, string>; 
 const SEEDED_BEFORE = { v: 1, at: '2026-12-01T12:00:00.000Z', session: 'before', done: true, jobs: 0, repositories: 0, rule: BASELINE_RULE, read: [], unread: [] }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
 type StoreAsk = { key: string; value?: unknown; isVersioned?: true; ifVersion?: number }
+type ArchiveLine = { kind?: unknown; key?: unknown; value?: { ended?: unknown } }
+const endedPassLine = (l: ArchiveLine): boolean => l.kind === 'archived' && typeof l.key === 'string' && l.key.startsWith('pass:') && l.value?.ended !== undefined
 /**
  * What a world built on this one answers first, for the events both hear: the engine takes one
  * hook an event from a test, so this world asks these before answering itself. Each answers
@@ -503,28 +505,24 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       }
       return answer(ok(''))
     }
-    // The pruning of the archive file: a line written before argv[5] is dropped, and every list
-    // named typed is taken out of the lines kept. The real script is proved against a real shell by
-    // tests/test-bigger-is-better-records.sh.
     if (argv[0] === '/bin/sh' && argv[2] === ARCHIVE_PRUNE_SCRIPT) {
       if (ctl.archivePruneFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.archivePruneFails })
       const file = `${argv[4]}/archive.jsonl`
       const untyped = (v: unknown): unknown =>
         Array.isArray(v) ? v.map(untyped) : typeof v === 'object' && v !== null ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k === 'typed' && Array.isArray(x))).map(([k, x]) => [k, untyped(x)])) : v
       const was = (appended[file] ?? '').split('\n').filter(Boolean)
-      const old = (l: string) => String((JSON.parse(l) as { at?: unknown }).at ?? '~') < (argv[5] as string)
-      const changed = was.filter(l => old(l) || l.includes('"typed":[')).length
-      if (changed > 0) appended[file] = was.filter(l => !old(l)).map(l => `${JSON.stringify(untyped(JSON.parse(l)))}\n`).join('')
+      const expired = (l: string) => String((JSON.parse(l) as { at?: unknown }).at ?? '~') < (argv[5] as string) && !endedPassLine(JSON.parse(l))
+      const changed = was.filter(l => expired(l) || l.includes('"typed":[')).length
+      if (changed > 0) appended[file] = was.filter(l => !expired(l)).map(l => `${JSON.stringify(untyped(JSON.parse(l)))}\n`).join('')
       return answer(ok(`${changed}\n`))
     }
-    // The search of the archive file for the passes that had ended when they were moved out.
     if (argv[0] === '/bin/sh' && argv[2] === ARCHIVE_ENDED_SCRIPT) {
       if (ctl.archiveSearchFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.archiveSearchFails })
-      const found = (appended[argv[4] as string] ?? '')
-        .split('\n')
+      const found = [`${argv[4]}.pruning`, argv[4] as string]
+        .flatMap(file => (appended[file] ?? '').split('\n'))
         .filter(Boolean)
-        .map(l => JSON.parse(l) as { kind?: unknown; key?: unknown; value?: { ended?: unknown } })
-        .filter(l => l.kind === 'archived' && typeof l.key === 'string' && l.key.startsWith('pass:') && l.value?.ended !== undefined)
+        .map(l => JSON.parse(l) as ArchiveLine)
+        .filter(endedPassLine)
       return answer(ok(found.map(l => `${String(l.key)}\n`).join('')))
     }
     // A page that explains an offer, kept whole under its path: a second write replaces the first.
