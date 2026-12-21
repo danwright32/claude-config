@@ -118,10 +118,13 @@ python3 "$LIB" judge < /dev/null >/dev/null 2>&1; rc=$?
 check_eq "#5018 judge with no exit code is a usage error" "64" "$rc"
 
 # ---- this repository's own switch, where the suite runs from the repository ----
-ROOT="$(cd "$DIR/../.." && pwd)"
-if [ -f "$ROOT/claude-sync" ]; then
-  out="$(python3 "$LIB" judge --rc 0 < "$ROOT/.claude/drafts-until-turn.json" 2>&1)"
+# The checkout, by the one shared test (lib/checkout-root.sh); an installed copy has none.
+REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+if [ -n "$REPO" ]; then
+  out="$(python3 "$LIB" judge --rc 0 < "$REPO/.claude/drafts-until-turn.json" 2>&1)"
   check_eq "#5018 claude-config's own switch is on" "on" "$out"
+else
+  echo "SUITE-PART-UNMEASURED $DIR/.. is not the payload of a claude-config checkout, so claude-config's own switch was not read"
 fi
 
 echo

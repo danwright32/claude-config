@@ -15,9 +15,9 @@ JSON true is on, and one whose enabled is the JSON false is off. A repository wi
 with no enabled set to true or false) is broken, and a read that failed any other way is unread:
 neither is off, because off reads every draft there as held, and the caller says which it was.
 
-    drafts_until_turn.py read --repo <owner/name>   asks GitHub with gh (DRAFTS_UNTIL_TURN_GH names
-                                                    another gh), as the account GH_TOKEN names or
-                                                    the active one
+    drafts_until_turn.py read --repo <owner/name>   asks GitHub with gh, or the program
+                                                    DRAFTS_UNTIL_TURN_GH names in its place, as
+                                                    the account GH_TOKEN names or the active one
     drafts_until_turn.py judge --rc <gh's exit>     judges a read another caller made, from gh's
                                                     output and error on standard input
 
@@ -64,12 +64,12 @@ def judge(rc, text):
     return "broken", "the file has no enabled set to true or false"
 
 
-def read(repo, gh=None, env=None):
+def read(repo, program=None, env=None):
     """Asks GitHub; the same (verdict, why) as judge."""
-    exe = gh or os.environ.get("DRAFTS_UNTIL_TURN_GH") or "gh"
+    exe = program or os.environ.get("DRAFTS_UNTIL_TURN_GH") or "gh"
     try:
         proc = subprocess.run([exe] + api_args(repo), stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, timeout=READ_SECONDS, env=env)
+                              text=True, encoding="utf-8", errors="replace", timeout=READ_SECONDS, env=env)
     except OSError as e:
         return "unread", f"could not run gh ({e})"
     except subprocess.TimeoutExpired:
@@ -85,6 +85,7 @@ def line(verdict, why):
 
 
 def main(argv):
+    sys.stdout.reconfigure(errors="replace")
     def usage(msg):
         print(f"drafts_until_turn.py: {msg}", file=sys.stderr)
         return 64
@@ -98,7 +99,7 @@ def main(argv):
             rc = int(argv[2])
         except ValueError:
             return usage(f"not an exit code: {argv[2]!r}")
-        verdict, why = judge(rc, sys.stdin.read())
+        verdict, why = judge(rc, sys.stdin.buffer.read().decode("utf-8", errors="replace"))
     else:
         return usage("usage: read --repo <owner/name> | judge --rc <gh's exit>")
     print(line(verdict, why))
