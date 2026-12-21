@@ -223,8 +223,10 @@ handed ruby-apart.sh
 allowed "a12: ruby -r fileutils -I lib, each value a word of its own"
 handed outer.sh
 allowed "a13: a script file that hands its argument on to one of these"
-CHECK_MODS="$DIR/../../tools/check-mods.sh"
-if [ -f "$CHECK_MODS" ]; then
+REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+CHECK_MODS=""
+[ -n "$REPO" ] && CHECK_MODS="$REPO/tools/check-mods.sh"
+if [ -n "$CHECK_MODS" ] && [ -f "$CHECK_MODS" ]; then
   runbash "bash $CHECK_MODS $D/payload/mods"
   allowed "a14: tools/check-mods.sh handed the payload mods folder, written out in full"
   runbash "bash $CHECK_MODS payload/mods"
