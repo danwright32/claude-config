@@ -180,42 +180,20 @@ def first_line(s):
     return next((l.strip() for l in (s or "").splitlines() if l.strip()), "")
 
 
-# What a refusal quotes of a file the served app can write is held to a size here, so that no such
-# file fills the refusal, the terminal it is read in, or a record that keeps it (claude-config#5383):
-# the receipt beside a run, the end of a log, the older lock, what a drive call leaves in the
-# receipt folder.
-#
-# One value. The longest a runner writes among those quoted is the path of the run's worktree, as
-# Python writes it: 97 characters in the 265 receipts one Mac held, and 125 under the temporary
-# folder a test's home is made in on macOS. The cap is about twice the longer, and that headroom
-# is chosen, not measured.
 QUOTED_VALUE_MOST = 256
-# The end of a log. The longest end quoted from the logs of those runs (the last 12 lines of the
-# last 4096 bytes) was 1457 characters, of a serve.log, and none held a character that does not print.
 QUOTED_LOG_MOST = 4096
-# How a rewritten receipt differs, as a record keeps it (egress.differs). The keys named there are
-# held to QUOTED_VALUE_MOST and the rest counted, so twice that holds what a runner writes. A
-# record written before the keys were held to a size can hold more, and is cut at this when read.
 QUOTED_HOW_MOST = 2 * QUOTED_VALUE_MOST
 
 
 def quoted(value, most=QUOTED_VALUE_MOST, end=False, written=False):
-    """`value`, which a served app may have written, as text for a message: as much of its start
-    as fits in `most` characters, or with `end` of its end, and how many characters were left out.
-    A text keeps its line breaks and tabs, and every other character a terminal would act on and
-    not show is written as its escape. Anything that is not a text is written as Python writes
-    it, and with `written` a text is too, in its quotes. Never longer than `most` and the note of
-    what was left out, and never raises, whatever was written."""
     if isinstance(value, str) and not written:
         text = value
     else:
         try:
             text = repr(value)
-        except RecursionError:  # lists inside lists, deeper than Python will write out
+        except RecursionError:
             text = "(a %s nested too deep to write out)" % type(value).__name__
     kept, size = [], 0
-    # An escape is never shorter than the character it stands for, so no more of the text than
-    # `most` characters is gone through, however long the text is.
     for c in reversed(text) if end else text:
         piece = c if c in "\n\t" or c.isprintable() else c.encode("unicode_escape").decode("ascii")
         if size + len(piece) > most:
@@ -1237,8 +1215,7 @@ def _noted_refusals(rec):
     """What a record's runner noted of a receipt it found rewritten while the run was live, each in
     words. The runner writes null at start and then a list of {"at", "how"}, and goes by any value
     that is not empty (run_session.refused), so any such value is a refusal here too, in whatever
-    form it is in. How a receipt differed is quoted (quoted): a runner from before the keys it
-    names were held to a size kept every key the served app chose."""
+    form it is in."""
     noted = rec.get("receipt_refused")
     if not noted:
         return []

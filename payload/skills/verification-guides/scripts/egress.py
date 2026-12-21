@@ -919,7 +919,7 @@ def differs(rdir, texts):
     """How the receipt beside the run differs from the run's own record, in words, or None when it
     is that record. `texts` is the record as it stands and as it stood one write before: a
     supervisor killed between writing the record and copying it leaves the older copy beside the
-    run, which nothing rewrote. Never longer than v.QUOTED_HOW_MOST, whatever the receipt holds."""
+    run, which nothing rewrote."""
     try:
         there = beside(rdir)
     except ValueError as e:
@@ -934,9 +934,6 @@ def differs(rdir, texts):
         return "it is not JSON"
     if not isinstance(said, dict):
         return "it is not a receipt"
-    # The served app chooses the receipt's keys, and what this returns is kept in the record and
-    # repeated in every refusal after. So only the record's own keys are named, as many as fit in
-    # the size of one quoted value, and whatever else the receipt holds is counted.
     fields = sorted(k for k in own if k not in said or said[k] != own[k])
     theirs = sum(1 for k in said if k not in own)
     named = []
@@ -1024,9 +1021,7 @@ QUOTED_MOST = v.QUOTED_LOG_MOST  # how much of the end of a log is read to be qu
 
 def shown_end(rdir, name, most=QUOTED_MOST):
     """The end of something left in the receipt folder, as text for a message and nothing else:
-    serve can rewrite it, so it is quoted as whatever the served app wrote is (v.quoted), and is
-    never more than `most` characters and the note of what was left out. Raises OSError when it
-    cannot be read (read_shown)."""
+    serve can rewrite it. Raises OSError when it cannot be read (read_shown)."""
     return v.quoted(read_shown(rdir, name, most, end=True).decode("utf-8", "replace"), most, end=True)
 
 

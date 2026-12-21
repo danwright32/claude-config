@@ -1811,22 +1811,11 @@ class PictureLimitTests(unittest.TestCase):
         self.assertEqual(data[:4], b"\x89PNG")
 
 
-# -- what a refusal quotes of what the served app wrote (claude-config#5383) ------------------------
-#
-# Each file the served app can write that a refusal quotes is left here at the largest size it is
-# read at, or far past what is read of it where nothing limits its size, holding what an app could
-# put there to fill a terminal or redraw one. Every refusal that then quotes it is measured.
 
-# The most characters one refusal may be, whatever the served app wrote. The longest is the one
-# that repeats every refusal a record keeps.
 REFUSAL_MOST = 16384
-# The most the quoted end of a log may be: verification.QUOTED_LOG_MOST and the note of what was left out.
 LOG_END_MOST = 4200
-# The readers of what the served app can write, each with the callers whose refusals are measured
-# below. A reader given another caller fails here until what that caller quotes is measured too.
 MEASURED_READERS = {"beside": ("differs", "not_kept", "load_record"), "shown_end": ("shown_tail", "tail"),
                     "read_left": ("picture",)}
-# A terminal cleared, the line begun again, a NUL, the text turned right to left, and a line break.
 HOSTILE = "\x1b[2J\r\x00" + chr(0x202E) + "\n"
 QUOTED_KEYS = ("stopped_at", "supervisor_pid", "serve_pgid", "egress_monitor_pgid", "worktree")
 
@@ -1845,9 +1834,6 @@ class QuotedTests(unittest.TestCase):
                 self.assertEqual(v.quoted(text), text)
         self.assertEqual(v.quoted(repr(None)), "None")
 
-    # The longest value a runner writes among those a refusal quotes is the path of the run's
-    # worktree, as Python writes it: 97 characters in the 265 receipts one Mac held, and 125
-    # under the temporary folder a test's home is made in on macOS.
     LONGEST_MEASURED = 125
 
     def test_the_longest_value_a_runner_writes_is_quoted_whole_with_as_much_again_to_spare(self):
@@ -1874,7 +1860,6 @@ class QuotedTests(unittest.TestCase):
         for escape in ("\\x1b[2J", "\\r", "\\x00", "\\u202e"):
             self.assertIn(escape, said)
         self.assertEqual(said.count("\n"), 3, "a line break was not kept as one")
-        # Cut after the escapes are written, so they cannot carry a text past its size.
         self.assertLessEqual(len(v.quoted("\x1b" * 5000, most=100)), 100 + 64)
 
     def test_what_is_not_a_text_is_quoted_as_python_writes_it(self):
@@ -1911,12 +1896,10 @@ class QuotedRefusalTests(unittest.TestCase):
         run_session.update_receipt(self.rdir, first=True, schema=v.RECEIPT_SCHEMA, receipt_id=self.RID,
                                    worktree=os.path.join(self.rdir, "worktree"), areas=["invoices"], stopped_at=None,
                                    supervisor_pid=None, serve_pgid=None, egress_monitor_pgid=None)
-        # A run with a receipt and no folder of its own, as a runner from before that folder left.
         self.old = os.path.join(self.home, "receipts", self.OLD)
         os.makedirs(self.old)
 
     def measure(self, what, text, most=REFUSAL_MOST):
-        # Compared as numbers: a failure that printed the text would be the flood this refuses.
         self.assertLessEqual(len(text), most, "%s is %d characters" % (what, len(text)))
         self.assertEqual(unprinted(text), [], "%s holds characters a terminal acts on" % what)
 
@@ -1969,7 +1952,6 @@ class QuotedRefusalTests(unittest.TestCase):
                     self.assertEqual(kind, "run-not-kept")
                     self.measure("run-not-kept", message, most=4096)
                     self.assertTrue(message.startswith("run %s keeps no record of its own" % self.OLD), message[:80])
-        # What an honest receipt says is still quoted whole.
         worktree = os.path.join(self.old, "worktree")
         self.leave(os.path.join(self.old, "receipt.json"),
                    json.dumps({"worktree": worktree, "serve_pgid": 4242, "stopped_at": "2026-01-01T00:00:00Z"}).encode())
@@ -1996,7 +1978,6 @@ class QuotedRefusalTests(unittest.TestCase):
                 how = rec["receipt_refused"][-1]["how"]
                 self.assertLessEqual(len(how), v.QUOTED_HOW_MOST, "how the receipt differs is %d characters" % len(how))
                 self.assertEqual(unprinted(how), [])
-        # Rewritten for as long as a record keeps refusals, and once more.
         for _ in range(3):
             for raw in made.values():
                 self.leave(self.copy, raw)
@@ -2033,7 +2014,6 @@ class QuotedRefusalTests(unittest.TestCase):
         self.assertTrue(how.startswith("it disagrees on areas, egress_monitor_pgid, field_of_the_record_000,"), how)
 
     def test_a_refusal_an_older_runner_kept_whole_is_cut_when_it_is_read(self):
-        # A runner from before the cap wrote every key the app chose into its record.
         how = "it disagrees on " + ", ".join("key%06d" % i for i in range(5000)) + HOSTILE * 50
         with open(run_session.kept(self.rdir, "receipt.json")) as f:
             rec = json.load(f)
@@ -2060,7 +2040,6 @@ class QuotedRefusalTests(unittest.TestCase):
                     self.leave(os.path.join(self.rdir, name), raw)
                     self.measure("tail", run_session.tail(self.rdir, name), most=LOG_END_MOST)
                     self.measure("shown_tail", egress.shown_tail(self.rdir, name), most=400)
-        # An honest log's end is quoted as it is.
         self.leave(os.path.join(self.rdir, "serve.log"), b"an early line\n" * 50 + b"listening on :4173\n\tready\n")
         self.assertTrue(run_session.tail(self.rdir, "serve.log").endswith("an early line\nlistening on :4173\n\tready"))
 
@@ -2140,7 +2119,6 @@ class QuotedRefusalTests(unittest.TestCase):
                 with self.assertRaises(native.Usage) as caught:
                     native.shot_command(self.rdir)
                 self.measure("an areas.json that is not valid", str(caught.exception), most=LOG_END_MOST + 400)
-        # A text in every place an areas.json has one, each far longer than any name.
         long = "A" * 100000
         self.leave(os.path.join(self.rdir, "areas.json"), json.dumps({
             "schema": "verification-areas/1", "mode": long, "commands": {"serve": 1, long: long},
@@ -2150,7 +2128,6 @@ class QuotedRefusalTests(unittest.TestCase):
         self.measure("an areas.json of long names", str(caught.exception), most=LOG_END_MOST + 400)
 
     def test_a_start_that_could_not_make_the_runs_own_folder_says_so_and_names_no_older_runner(self):
-        # The receipt folder is there, with a receipt in it, and the run's own folder is not.
         self.leave(os.path.join(self.old, "receipt.json"), json.dumps({"worktree": "/a/folder", "stopped_at": None}).encode())
         with self.assertRaises(v.VerificationError) as caught:
             run_session.update_receipt(self.old, first=True, stopped_at="now", stopped_by="start_error")
@@ -2161,7 +2138,6 @@ class QuotedRefusalTests(unittest.TestCase):
         for wrong in ("harness from before", "keeps no record of its own", "/a/folder"):
             self.assertNotIn(wrong, message)
         self.assertFalse(os.path.exists(egress.kept_folder(self.old)))
-        # Any other caller still refuses such a run as one that keeps no record.
         with self.assertRaises(v.VerificationError) as caught:
             run_session.update_receipt(self.old, stopped_at="now")
         self.assertEqual(caught.exception.problems[0][0], "run-not-kept")

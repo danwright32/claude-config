@@ -462,8 +462,7 @@ def not_kept(rdir):
 
     A run started by a harness from before the run's own folder has only the receipt beside it,
     which the app it served can rewrite. Nothing there is acted on: what it names is quoted, so a
-    person can look before ending anything by hand, and each value is quoted at no more than the
-    size a runner writes one (v.quoted)."""
+    person can look before ending anything by hand."""
     try:
         there = egress.beside(rdir)
         if there is None:
@@ -516,9 +515,7 @@ def append_line(fd, line):
 def update_receipt(rdir, first=False, **fields):
     """Merge fields into the run's own record under its lock, written whole and renamed into place,
     and leave a copy beside the run for a reader. Only `start` makes a record (`first`): for any
-    other caller a run that keeps none is refused by name (not_kept). `start` makes the run's own
-    folder just before its first record, so a first record with no folder to go in is a folder
-    that could not be made, said as that and never as a run that keeps none.
+    other caller a run that keeps none is refused by name (not_kept).
 
     Before the copy is written over, what is beside the run is compared with the record, and a
     receipt something else rewrote is refused by name in the record itself (receipt_refused): the
