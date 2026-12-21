@@ -416,8 +416,8 @@ sys.exit(0 if len(hits) == 1 else 1)
 }
 draft no-argument-is-judged '    if st is None or not which:' '    if True:'
 draft a-function-is-the-script '        inside_one = bool(bodies)' '        inside_one = False'
-draft a-read-is-a-write '    find_hands(bare, True, given)' '    written.update(arguments_named(bare, st, own))'
-draft takes-what-it-cannot-read '    find_hands(bare, True, given)' '    written.update(arguments_named(bare, st, own) if find_hands(bare, True, given) else ())'
+draft a-read-is-a-write '    find_hands(bare, True, given, calm)' '    written.update(arguments_named(bare, st, own))'
+draft takes-what-it-cannot-read '    find_hands(bare, True, given, calm)' '    written.update(arguments_named(bare, st, own) if find_hands(bare, True, given) else ())'
 draft no-name-copies-one '            if hit and not hit <= names.get(name, set()):' '            if False:'
 draft a-name-set-beside-one '    if m.group(2) is None or rest[:1] == "(":' '    if True:'
 draft never-handed-on '        if st["up"] is not None:' '        if False:'
