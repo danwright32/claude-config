@@ -7754,12 +7754,17 @@ the background, does this, in order:
    line under a word that copy does not know: it says each such line, and runs the suite it names
    with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
    the suites listed, by the gate's own comparison (above, "Six more guards"). With the suites
-   listed it runs what bringing main in adds, which neither the gate nor the branch's builder
-   ran (#5422): every suite main changed between the base the branch held before its newest
-   merge of main and the base it holds now that names a file the branch changes, by the rule the
-   merge helper reads (`lib/touched-suites.sh`), and every suite that runs a suite the branch
-   changes, by its path or through a pattern of suite names that says more than `test-*.sh`.
-   Neither rule sees a suite that reads a whole folder without naming the file changed, so such
+   listed it runs every suite that reads what the branch changes (#5515): every suite of the
+   head the branch changes, every suite that names a file the branch changes or deletes, by the
+   rule the merge helper reads (`lib/touched-suites.sh`), and every suite that reaches a suite
+   the branch changes through a pattern of suite names that says more than `test-*.sh`. Whether
+   main changed the suite makes no difference. Before #5515 that rule picked only the suites
+   main had changed since the branch was cut (#5422) and left the rest to the branch's builder,
+   and nothing checked that the builder had run them on the head that opened: on PR 5503, CI was
+   the first to run `test-merge-script-route.sh`, `test-agent-bypass-gates.sh` and
+   `test-merge-helper-sources.sh`, which all name `lib/merge-when-ready.sh`, on a head whose
+   opening check had passed.
+   Naming a file does not see a suite that reads a whole folder without naming the file, so such
    a suite says so on a line that begins with `OPENING_CHECK_WHEN_CHANGED=` and the folder, from
    the root of the repository, one line for each folder, and it runs whenever the branch changes
    or deletes a file under one of them (#5482). The 15 suites that check every mod under
@@ -7767,13 +7772,20 @@ the background, does this, in order:
    head whose opening check had passed 69 of 69 suites; `tests/test-own-call-wait.sh` carries it
    for `payload/hooks` and `payload/mods`. Together they were recorded at about 1,070 seconds on
    this Mac, one after another, so a branch that changes a mod waits a few minutes longer at the
-   opening, and every other branch waits no longer.
-   Measured on 2026-12-19, PR 5453's head (base 5dfd6ed5d before its merge of b166773) adds 9
-   suites recorded at 1778 seconds, `test-merge-target-commands.sh` among them, where CI failed;
-   PR 5417's head adds the 2 drafts suites that run its changed suite through
-   `test-slack-drafts-*.sh`, `test-slack-drafts-comment-start.sh` among them, where CI failed. Every
-   suite reading what the branch changes, the rule first built, chose 174 suites for PR 5453 and,
-   measured the same day, took 56 minutes against 5 for the 69 listed. As a guard, the suites are costed first by the
+   opening.
+   What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
+   2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
+   5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
+   another, running none. The 69 listed suites were recorded at 1,189 seconds. The picks added
+   between 0 and 105 suites to them, 13 at the median where the picks before #5515 added 1, and
+   between 0 and 13,858 seconds, 1,434 at the median where those added 3. On 5 of the 14 heads
+   the suites chosen cost more than the ceiling below at the default deadline (5,495 to 15,047
+   seconds against 5,400), where the picks before #5515 were past it on 1, so on those the check
+   refuses at once and names a deadline of 39 to 105 minutes that fits. The costliest was PR
+   5453's head, 174 suites: run on 2026-12-19 they took 56 minutes against 5 for the 69 listed.
+   A branch that changes a file many suites name (`claude-sync`, `lib/merge-target.sh`,
+   `lib/merge-when-ready.sh`) waits that much longer at the opening, for suites CI would
+   otherwise be the first to run on its head. As a guard, the suites are costed first by the
    seconds the runner's deal records each took on this Mac, one after another, and a cost past
    three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once with the cost,
    the files that chose most of them, and the `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit,
