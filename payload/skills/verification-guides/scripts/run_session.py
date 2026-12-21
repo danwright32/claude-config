@@ -195,9 +195,10 @@ method that measures. A project whose areas.json says `egress.method: refuse` is
 monitor that refuses every connection off this machine and measures nothing (egress_monitor is
 where the choice is made), and every receipt names its method in `egress.method` (#5393).
 
-Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read by `start` alone, the start of the base run `compare` makes included: the
-number of a descriptor that is the read end of a pipe (the lifeline above), or unset for a run with
-none; anything else is refused as `lifeline-bad` before a run starts.
+Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read only by a start,
+the one inside `compare` included: the number of a descriptor that is the read end of a pipe (the
+lifeline above), or unset for a run with none; anything else is refused as `lifeline-bad` before a
+run starts.
 
 Three injectable clocks (L524), each a number of at
 least 0 that multiplies seconds, default 1: VERIFICATION_TIME_SCALE scales every poll delay (the
