@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for ar_left_out_sizes in lib/ai-review-common.sh (claude-config#5410): the size a lessons
+# Tests for ar_left_out_sizes in lib/ar-review-diff.sh (claude-config#5410): the size a lessons
 # review over its cap gives each file it may leave out. That size decides which files are put back
 # and which are named as left out, so it must be exactly what one `git diff -- :(literal)<path>` per
 # file printed (at no context for a generated file, twenty lines otherwise), measured here by that
@@ -28,7 +28,7 @@ suite_deadline_arm || exit $?
 }
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COMMON="$DIR/lib/ai-review-common.sh"
+DIFFLIB="$DIR/lib/ar-review-diff.sh"
 LIB="$DIR/lib/pr-review.sh"
 WORKDIR="$(mktemp -d)" || WORKDIR=""
 if [ -z "$WORKDIR" ] || [ ! -d "$WORKDIR" ]; then
@@ -116,8 +116,8 @@ per_file(){   # <repo> <base> <head> <candidates>
     printf '%s\t%s\t%s\t%s\n' "${b:-0}" "$p" "$kind" "$why"
   done <<< "$4"
 }
-candidates(){ (cd "$1" && . "$COMMON" && ar_left_out_candidates "$2" "$3"); }
-one_pass(){ rm -f "$GIT_CALLS"; (cd "$1" && PATH="$BIN:$PATH" && . "$COMMON" && ar_left_out_sizes "$2" "$3" "$4"); }
+candidates(){ (cd "$1" && . "$DIFFLIB" && ar_left_out_candidates "$2" "$3"); }
+one_pass(){ rm -f "$GIT_CALLS"; (cd "$1" && PATH="$BIN:$PATH" && . "$DIFFLIB" && ar_left_out_sizes "$2" "$3" "$4"); }
 
 R="$WORKDIR/repo"
 make_repo "$R" 40 0
