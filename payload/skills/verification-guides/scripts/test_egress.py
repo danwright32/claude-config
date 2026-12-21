@@ -5,6 +5,7 @@ test_run_session_egress.py and run only on a Mac. These drive the monitor's read
 report stream written here, so the rules hold wherever the suite runs.
 """
 
+import contextlib
 import datetime
 import io
 import json
@@ -4343,6 +4344,75 @@ class KernelSetup(KernelFixture):
                          [([REGISTRY], "setup", "unchecked")])
         self.assertIn("lsof did not answer within 10s", out["why"])
 
+    def strangers_take_setups_and_serves_numbers(self):
+        """Setup leaves a daemon in a session of its own (182), its command exits and is collected,
+        and before the monitor is told setup is over its number goes to a stranger that leads a
+        group of its own with a child in it. Then serve starts, exits, and its number goes to a
+        second stranger. Returns the strangers' pids."""
+        self.spawn(182, 181, group=182, name="daemon")
+        self.exits(SETUP, 181)
+        self.now[0] += 1.0
+        self.spawn(SETUP, 160, group=SETUP, name="zsh")
+        self.spawn(191, SETUP, name="vim")
+        self.m.setup_ended()
+        self.now[0] += 1.0
+        self.spawn(SERVE, ME, name="sh")
+        self.m.serve_started(SERVE)
+        self.exits(SERVE)
+        self.now[0] += 600.0
+        self.spawn(SERVE, 160, group=SERVE, name="zsh")
+        self.spawn(215, SERVE, name="vim")
+        return (SETUP, 191, SERVE, 215)
+
+    def test_a_stranger_given_setups_number_before_setup_was_over_is_not_listed_as_setups(self):
+        strangers = self.strangers_take_setups_and_serves_numbers()
+        listed = sorted((rec["pid"], whose) for rec, whose in self.m.still_running())
+        self.assertEqual(listed, [(182, "setup")], "a process the run never started was tied to it: %s" % (strangers,))
+
+    @contextlib.contextmanager
+    def signals_by_table(self):
+        """A stop's signals as they would land on this table: a signal to a pid ends the process
+        there now and is recorded, and the start time a stop reads is the table's. Nothing is sent."""
+        sent = []
+
+        def kill(pid, sig):
+            sent.append((pid, signal.Signals(sig).name))
+            self.table.procs.pop(pid, None)
+
+        def there(pinned):
+            return [pid for pid, s in pinned.items() if pid in self.table.procs and self.table.started(pid) == s]
+
+        with mock.patch.object(run_session, "process_started", self.table.started), \
+                mock.patch.object(run_session, "still_there", there), \
+                mock.patch.object(run_session.os, "kill", kill), \
+                mock.patch.object(run_session.os, "killpg", lambda pgid, sig: sent.append(("group", pgid, sig))), \
+                mock.patch.object(run_session, "nap", lambda s: None):
+            yield sent
+
+    def test_a_stop_ends_what_setup_left_and_signals_no_stranger_given_setups_or_serves_number(self):
+        strangers = self.strangers_take_setups_and_serves_numbers()
+        with self.signals_by_table() as sent:
+            ended, left, unread = run_session.end_started(self.tmp.name + "/stop", self.m, 0.0)
+        self.assertEqual(sent, [(182, "SIGTERM")], "the stop signaled a process the run never started: %s"
+                         % (strangers,))
+        self.assertEqual(([e["pid"] for e in ended], left, unread), ([182], [], None))
+        self.assertEqual([p for p in strangers if p in self.table.procs], list(strangers))
+
+    def test_a_cut_off_kills_what_setup_left_and_signals_no_stranger_given_setups_or_serves_number(self):
+        strangers = self.strangers_take_setups_and_serves_numbers()
+        with self.signals_by_table() as sent:
+            run_session.end_started(self.tmp.name + "/cut", self.m, 0.0, kill_only=True)
+        self.assertEqual(sent, [(182, "SIGKILL")], "the cut off signaled a process the run never started: %s"
+                         % (strangers,))
+        self.assertEqual([p for p in strangers if p in self.table.procs], list(strangers))
+
+    def test_a_supervisor_leaving_kills_what_setup_left_and_signals_no_stranger_given_its_numbers(self):
+        strangers = self.strangers_take_setups_and_serves_numbers()
+        with self.signals_by_table() as sent:
+            run_session.kill_started(self.m)
+        self.assertEqual(sent, [(182, "SIGKILL")], "a supervisor on its way out signaled a stranger: %s"
+                         % (strangers,))
+
     def test_a_later_process_given_the_number_setup_had_is_not_setups(self):
         self.end_setup()
         self.now[0] += 100.0
@@ -4548,6 +4618,37 @@ class KernelStarting(unittest.TestCase):
             self.k.settle()
         self.assertLess(time.monotonic() - began, 5)
         self.assertEqual(self.k.field()["test_connections"], {"made": 3, "logged": 2})
+
+
+class LinuxStartTimeTests(unittest.TestCase):
+    """linux_process_started read from a /proc laid out in a folder, so it runs on any system."""
+
+    def setUp(self):
+        self.proc = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.proc)
+
+    def mounted(self):
+        os.mkdir(os.path.join(self.proc, "self"))
+        with open(os.path.join(self.proc, "stat"), "w") as f:
+            f.write("cpu  1 2 3\nbtime 1700000000\n")
+
+    def test_a_pid_with_no_entry_under_a_mounted_proc_is_no_process(self):
+        self.mounted()
+        self.assertIsNone(egress.linux_process_started(4242, proc=self.proc))
+
+    def test_a_proc_that_is_not_mounted_is_an_error_and_never_no_process(self):
+        # No process would let a stop treat every recorded number as gone and signal nothing.
+        with self.assertRaises(OSError):
+            egress.linux_process_started(4242, proc=self.proc)
+
+    def test_the_start_is_the_boot_time_plus_the_ticks_after_it(self):
+        # The control, with a program name holding a space and a closing parenthesis.
+        self.mounted()
+        os.mkdir(os.path.join(self.proc, "42"))
+        with open(os.path.join(self.proc, "42", "stat"), "w") as f:
+            f.write("42 (a) b) S" + " 1" * 18 + " 12345 0 0\n")
+        with mock.patch.object(egress.os, "sysconf", return_value=100):
+            self.assertEqual(egress.linux_process_started(42, proc=self.proc), "1700000123.450000")
 
 
 if __name__ == "__main__":

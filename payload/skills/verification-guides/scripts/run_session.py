@@ -91,17 +91,21 @@ are ended), what the project's ready, stamp and stop commands start, and what la
 any of them.
 
 `stop`, finding the supervisor gone with no ending recorded, is the exception: it has no child to
-hold, so a number it signals from the run's record is pinned by nothing. It signals one only for a
-supervisor that never began to end its children itself (the third #3807 review). The supervisor
-keeps a file in the run's own folder, `recover-by-receipt`, from before it starts its first child (and
+hold, so a number it signals from the run's record is pinned only by the start time the record
+keeps beside it: each group is signaled only while its leader is the process that started then
+(end_pinned_group, claude-config#5491), and a number with no start time recorded, as every number
+of a run started by an older harness is, is signaled by nothing and named in stop_detail. It
+signals one only for a supervisor that never began to end its children itself (the third #3807
+review). The supervisor keeps a file in the run's own folder, `recover-by-receipt`, from before it
+starts its first child (and
 before it starts the thread that watches a lifeline, the sixth #3807 review), and
 removes it as its first act when it begins to end its children, in a stop and in a cut off alike:
 before the project's stop command, which is often what ends the app, and before any signal.
 Removing a file works on a disk with no room left, where nothing new can be written. While the
 file is there, the supervisor was killed outright, or left having signalled nothing (the next
-paragraph), and `stop` goes by the numbers in the run's own record (the report stream's only where
-the process under it started when the record says, and the stream also ends by itself once its supervisor is
-gone). Once it is gone, the supervisor ended those groups itself or left, the numbers may be anybody's, and
+paragraph), and `stop` goes by the numbers in the run's own record, each one (setup's, serve's,
+the report stream's) only where the process under it started when the record says (why_unpinned);
+the stream also ends by itself once its supervisor is gone. Once it is gone, the supervisor ended those groups itself or left, the numbers may be anybody's, and
 `stop` signals nothing: it records the run as `recovered` and unmeasured, stop_detail names the
 groups it did not signal, and `stop` exits 8 as `serve-unconfirmed` where one of them was serve's,
 because the app may still be running. The price is a supervisor killed outright after it removed
@@ -653,15 +657,22 @@ def request_stop(rdir, reason):
     record_stop_reason(rdir, reason)
     rec = read_receipt(rdir)
     pid = rec.get("supervisor_pid")
-    # Signal only while the supervisor's lock is held (L1011). A held lock is not proof the
-    # supervisor is alive: a `stop` that is recovering a run holds the same lock for its whole
-    # recovery, so a second `stop` in that time signals the pid of a supervisor that is gone, which
-    # may by then be another program's. That is older than #3807 and is not closed by it.
+    # Signal only while the supervisor's lock is held (L1011), and only while the process under the
+    # number is the one that started when the record says (signal_pinned). A held lock is not proof
+    # the supervisor is alive: a `stop` that is recovering a run holds the same lock for its whole
+    # recovery, and by then the supervisor's number may be another program's. Where nothing was
+    # sent because the number is free or another's, the wait that follows sees the lock let go.
     if pid and supervisor_alive(rdir):
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return  # it exited between the lock check and the signal; the wait that follows sees it
+        started = rec.get("supervisor_started")
+        why = signal_pinned(pid, started, signal.SIGTERM)
+        if why is not None and started is None:
+            v.fail("supervisor-unconfirmed", "the supervisor of %s (process %s) was not signalled: %s. Its lock is"
+                   " still held, so it, or a `stop` recovering the run, may still be running. A run's record"
+                   " holds no start time for its supervisor when a version of the harness that recorded none"
+                   " started it, or when the supervisor's own start time could not be read as it began. Look with ps -o lstart=,command= -p %s before ending anything by hand, then run stop"
+                   " again" % (run_id(rdir), pid, why, pid))
+        if why is not None:
+            say("verification: the supervisor (process %s) was not signalled: %s" % (pid, why))
 
 
 def requested_reason(rdir, unrecorded="stop"):
@@ -677,12 +688,13 @@ def requested_reason(rdir, unrecorded="stop"):
 # ---------------------------------------------------------------------------------------------
 # whether a later `stop` may recover a run by the numbers in its record (the third #3807 review)
 #
-# `stop`, finding the supervisor gone with no ending recorded, can only go by the two process group
-# numbers the run's record holds, and nothing pins those. That is sound for one case alone: a supervisor
-# killed outright before it began to end its children, whose serve is as a rule still running and
-# still has its number. A supervisor that began to end its groups itself, in a stop or a cut off,
-# and then died or left before it could record an ending (a full disk is enough) leaves the same two
-# numbers in the receipt with nothing behind them, and a signal to one lands on whatever has it now.
+# `stop`, finding the supervisor gone with no ending recorded, can only go by the process group
+# numbers the run's record holds (setup's, serve's, the report stream's). Each is signaled only while
+# its leader started when the record says (why_unpinned), but a leader that has gone pins nothing.
+# That is sound for one case alone: a supervisor killed outright before it began to end its children,
+# whose serve is as a rule still running and still has its number. A supervisor that began to end its
+# groups itself, in a stop or a cut off, and then died or left before it could record an ending (a
+# full disk is enough) leaves the same numbers in the receipt with nothing behind them.
 #
 # So the supervisor says which case it is, in a file in the run's own folder. It makes the file before
 # it starts its first child, while a write can still be refused loudly, and REMOVES it as its first
@@ -795,10 +807,7 @@ def stream_started(monitor):
     """When the report stream's leader started (see process_started), read while this supervisor
     holds it uncollected, so the pid is still its own; None when it cannot be read, and a later
     `stop` then signals no number for the stream (see finish_egress)."""
-    try:
-        return process_started(monitor.proc.pid)
-    except OSError:
-        return None
+    return pinned_start(monitor.proc.pid)
 
 
 def leave_unended(rdir, leave=None):
@@ -875,9 +884,90 @@ def signal_group(pgid, sig):
 def process_started(pid):
     """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
     process has that pid. A pid with its start time names one process for good: the system hands
-    a freed number to a new process with a later start time. Raises OSError when it cannot be read.
-    The monitor's reader of the process table knows serve by the same reading (egress.py)."""
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read,
+    and on Linux ValueError for a /proc line it cannot parse. The monitor's reader of the process table knows serve by the same reading (egress.py)."""
     return egress.process_started(pid)
+
+
+def pinned_start(pid):
+    """When the process `pid` started, for the run's record, read while this process holds it as an
+    uncollected child (or is it), so the number is still its own; None when it cannot be read, and
+    nothing is then ever signaled by that number from the record (see why_unpinned)."""
+    try:
+        return process_started(pid)
+    except (OSError, ValueError):
+        return None
+
+
+# EVERY SIGNAL TO A NUMBER THE RUN RECORDED GOES THROUGH why_unpinned (claude-config#5491): a number
+# read from the run's record, or from the monitor's record of the process table, is signaled only
+# while the process under it is the one that started when the record says. A number with no start
+# time recorded, which is every number a run started by an older harness recorded, is signaled by
+# nothing, and the receipt names it as left. test_run_session_cutoff.SignalScanTests refuses a new
+# signal anywhere in these scripts that is not in a function it names, each with why it may send one.
+
+
+NO_PROCESS = "no process has that number now"
+
+
+def why_unpinned(number, started):
+    """None while the process under `number` is the one that started at `started` (see
+    process_started), and otherwise why not, in words that follow the number's name."""
+    if started is None:
+        return "the run's record holds no start time for it, so nothing pins the number"
+    try:
+        now = process_started(number)
+    except (OSError, ValueError) as e:
+        return "when the process under it started could not be read (%s), so nothing pins the number" % e
+    if now is None:
+        return NO_PROCESS
+    if now != started:
+        return ("the process under it now started at %s, not at %s as the record says, so the number is another"
+                " program's" % (now, started))
+    return None
+
+
+def signal_pinned(number, started, sig, group=False):
+    """Send `sig` to the process `number`, or with `group` to the process group it leads, only while
+    why_unpinned says nothing against it. Returns why nothing was sent, or None once it was. The
+    read and the signal are a few instructions apart, with nothing to hold the number between them."""
+    why = why_unpinned(number, started)
+    if why is not None:
+        return why
+    if group:
+        return None if signal_group(number, sig) else "its process group had no member this user may signal"
+    try:
+        os.kill(number, sig)
+    except OSError as e:
+        return "the system refused the signal (%s)" % e
+    return None
+
+
+def end_pinned_group(pgid, started, first, limit_s):
+    """End a process group the run's record names, for a `stop` that holds no child to pin it:
+    `first` (SIGTERM, or SIGKILL at once), and SIGKILL to what has not gone limit_s later, then
+    limit_s more. The first signal is sent only while the group's leader started at `started`.
+    The SIGKILL is sent without that check, since the leader is often what the SIGTERM ended, and
+    only right after the group was seen with a member: POSIX keeps a number from being handed to
+    a new process while a process group goes by it, so the group is still the one first signaled.
+    Returns (why nothing was sent, or None once the first signal was; whether the group was seen
+    empty at the end). Raises as live_members does."""
+    why = signal_pinned(pgid, started, first, group=True)
+    if why is not None:
+        return why, None
+    if first != signal.SIGKILL and not wait_gone(pgid, limit_s):
+        signal_group(pgid, signal.SIGKILL)
+    return None, wait_gone(pgid, limit_s)
+
+
+def may_still_run(pgid):
+    """Whether something may still be running in a process group under `pgid`, which was not
+    signaled: a member ps lists, or a list that cannot be made. A stop names such a group and
+    exits 8 (group-unconfirmed), since what is left of the run may be in it."""
+    try:
+        return bool(live_members(pgid))
+    except (v.VerificationError, OSError, subprocess.SubprocessError):
+        return True
 
 
 # A NUMBER IS SIGNALLED ONLY WHILE SOMETHING THIS PROCESS HOLDS PINS IT TO ITS OWN CHILD (the second
@@ -888,8 +978,8 @@ def process_started(pid):
 # number came round about every 90 seconds. A signal sent to it then lands on whatever has it now.
 # So every signal this file sends to a child's group goes through signal_own, which sends while the
 # child is uncollected and not otherwise, and serve is collected in one place, collect, which a stop
-# calls LAST, after it has signalled serve's group and waited for it. A number read from the run's record
-# pins nothing, and no supervisor signals one. Three signals a supervisor sends do NOT go through
+# calls LAST, after it has signalled serve's group and waited for it. No supervisor signals a number
+# read from the run's record: only `stop` does, below, and only through why_unpinned. Three signals a supervisor sends do NOT go through
 # signal_own: the egress monitor's own, in egress.py (stop_stream, twice, to the report stream's
 # group, and _end_beat_program, to the beat program's). Each follows a poll or a timed out wait on
 # the same child; the stream's are sound because only the main thread collects the stream, and the
@@ -898,7 +988,8 @@ def process_started(pid):
 # `stop`, finding the supervisor gone with no ending, is the one caller that signals a number read
 # from the receipt: it has no child to hold. It does so only while the supervisor's file says the
 # groups were never ended by the supervisor itself (see forbid_recovery), which is the case of a
-# supervisor killed outright. Nothing pins the numbers even then, a gap older than this rule.
+# supervisor killed outright. Even then each number is signaled only while the process under it
+# started when the record says (why_unpinned).
 
 
 def held(child):
@@ -1061,15 +1152,8 @@ def look_now(monitor):
 def signal_started(pid, started, sig):
     """Signal the one process `pid`, only while it is the process that started at `started` (see
     process_started). Returns whether the signal was sent: False when no process has the number,
-    another has it now, its start cannot be read, or the system refused the signal. The read and
-    the signal are a few instructions apart, with nothing to hold the number between them."""
-    try:
-        if process_started(pid) != started:
-            return False
-        os.kill(pid, sig)
-    except OSError:
-        return False
-    return True
+    another has it now, its start cannot be read, or the system refused the signal (signal_pinned)."""
+    return signal_pinned(pid, started, sig) is None
 
 
 def still_there(pinned):
@@ -1115,7 +1199,7 @@ def pin_started(monitor):
         entry = {"pid": pid, "process": rec.get("name") or "a process with no name", "whose": whose}
         try:
             started = process_started(pid)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             unread.append(dict(entry, why="when it started could not be read, so nothing pinned its number and it"
                                           " was not signalled: %s" % e))
             continue
@@ -1177,7 +1261,7 @@ def end_started(rdir, monitor, grace_s, kill_only=False):
                 there = wait_ended(new, there, grace_s)
             killed.update(pid for pid in there if signal_started(pid, new[pid], signal.SIGKILL))
             there = wait_ended(new, there, COLLECT_S)
-        except (v.VerificationError, OSError, subprocess.SubprocessError) as e:
+        except (v.VerificationError, OSError, ValueError, subprocess.SubprocessError) as e:
             for pid, started in new.items():
                 signal_started(pid, started, signal.SIGKILL)
             return not_whole("which of the processes the run started (%s) were still running could not be read, so"
@@ -1326,22 +1410,23 @@ def egress_unmeasured(rec, why):
     return egress.unmeasured(why, was["method"] if isinstance(was, dict) and "method" in was else egress.MEASURE)
 
 
-def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
+def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False, unsent=None, unconfirmed=None):
     """The receipt's egress field, and the report stream stopped, whatever state the monitor is in.
 
     With a monitor (the supervisor's own path) its end canary is fired now, after serve's whole
     group is gone. Without one, nothing measured the run: the reason is recorded as unmeasured.
     For `stop` doing the work of a supervisor killed outright (by_receipt, passed only while
     recovery_allowed), a stream that supervisor left running is stopped by the process group it
-    recorded (L1011), and no supervisor takes this path (see held). A receipt that has the field
-    egress_monitor_started is from a run whose stream ends by itself once its supervisor is gone
-    (egress.STREAM_WATCHER), so by now its number is most often free or another program's: the
-    field says when the stream's leader started, and the group is signalled only while the process
-    under that number is the one that started then. A receipt without egress_monitor_started is
-    from a run whose stream outlives its supervisor, and its number is signalled as it always was.
-    Without by_receipt and without a monitor nothing is signalled. The monitor's beat program ended by itself when the
-    supervisor's death closed its input; the copy of it left in the run's own folder is removed here
-    (claude-config#3576).
+    recorded (L1011), and no supervisor takes this path (see held). The stream ends by itself once
+    its supervisor is gone (egress.STREAM_WATCHER), so by now its number is most often free or
+    another program's: the group is signaled only while its leader is the process that started
+    when egress_monitor_started says (end_pinned_group). A number that no process has is a stream
+    that ended as it should; one held by another program, or one the record holds no start time
+    for (a run started by an older harness), is not signaled, and is said in the egress reason and
+    added to `unsent`, and to `unconfirmed` where something may still run under the number
+    (may_still_run). Without by_receipt and without a monitor nothing is signaled. The monitor's
+    beat program ended by itself when the supervisor's death closed its input; the copy of it left
+    in the run's own folder is removed here (claude-config#3576).
     """
     if monitor is not None:
         return monitor.finish()
@@ -1349,22 +1434,18 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
     if left:
         egress_why += "; " + left
     pgid = rec.get("egress_monitor_pgid") if by_receipt else None
-    if pgid and "egress_monitor_started" in rec:
-        try:
-            now = process_started(pgid)
-        except OSError as e:
-            now = None
-            egress_why += ("; whether the report stream (process %s) had ended with its supervisor could not be read,"
-                           " so it was not signalled: %s" % (pgid, e))
-        if now is None or now != rec["egress_monitor_started"]:
-            pgid = None  # ended, or the number is another program's now
     if pgid:
         try:
-            signal_group(pgid, signal.SIGTERM)
-            if not wait_gone(pgid, egress.STREAM_STOP_S):
-                signal_group(pgid, signal.SIGKILL)
-                if not wait_gone(pgid, egress.STREAM_STOP_S):
-                    egress_why += "; the report stream (process group %s) was killed and had not gone" % pgid
+            why, gone = end_pinned_group(pgid, rec.get("egress_monitor_started"), signal.SIGTERM,
+                                         egress.STREAM_STOP_S)
+            if why is None and not gone:
+                egress_why += "; the report stream (process group %s) was killed and had not gone" % pgid
+            elif why not in (None, NO_PROCESS):
+                egress_why += "; the report stream (process group %s) was not signalled: %s" % (pgid, why)
+                if unsent is not None:
+                    unsent.append("the report stream's process group (%s): %s" % (pgid, why))
+                if unconfirmed is not None and may_still_run(pgid):
+                    unconfirmed.append("the report stream's process group (%s)" % pgid)
         except v.VerificationError as e:  # ps failed: said beside the reason, and the stop still recorded
             egress_why += "; the report stream (process group %s) may still be running: %s" % (pgid, e)
     return egress_unmeasured(rec, egress_why)
@@ -1440,8 +1521,9 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     and the check is made on the value the receipt is about to hold (the sixth #3807 review).
 
     `stop`, finding the supervisor gone with no ending, has no child to hold. While recovery_allowed
-    it passes by_receipt, and it alone then signals the group numbers the run's record holds, which
-    nothing pins. Otherwise it passes neither, nothing is signalled, and serve_survivors is None
+    it passes by_receipt, and it alone then signals the group numbers the run's record holds, each
+    only while its leader started when the record says (end_pinned_group), and names in the detail
+    each it did not signal and why. Otherwise it passes neither, nothing is signaled, and serve_survivors is None
     where the receipt has a serve group: what ps shows under that number may be a stranger's. It
     holds no child, so it never leaves.
 
@@ -1458,7 +1540,7 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     look_now(monitor)
     stop_exit, detail, stop_s = project_stop(rdir, rec, detail)
     wt = rec["worktree"]
-    serve_exit, survivors = None, []
+    serve_exit, survivors, unsent, unconfirmed = None, [], [], []
     if proc is not None:
         signal_own(proc, signal.SIGTERM)
         if not exited(proc, stop_s):
@@ -1500,24 +1582,38 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
             detail = "serve exited by itself with %s" % serve_exit + ("; " + detail if detail else "")
     elif by_receipt:
         # Setup's group is in the record only while setup runs (run_setup), so a number here is
-        # of a setup the supervisor was killed in the middle of.
-        setup_pgid = rec.get("setup_pgid")
-        if setup_pgid:
-            signal_group(setup_pgid, signal.SIGKILL)
-            wait_gone(setup_pgid, stop_s)
-        pgid = rec.get("serve_pgid")
-        if pgid:
-            signal_group(pgid, signal.SIGTERM)
-            if not wait_gone(pgid, stop_s):
-                signal_group(pgid, signal.SIGKILL)
-                wait_gone(pgid, stop_s)
-        survivors = live_members(pgid)
+        # of a setup the supervisor was killed in the middle of. Each group is ended only while its
+        # leader is the process that started when the record says (end_pinned_group). A leader that
+        # has gone leaves nothing to tell what is still in a group under its number: serve's
+        # survivors are then not known, unless nothing at all is under it.
+        for what, key, first in (("setup's", "setup", signal.SIGKILL), ("serve's", "serve", signal.SIGTERM)):
+            pgid = rec.get(key + "_pgid")
+            if not pgid:
+                continue
+            why = end_pinned_group(pgid, rec.get(key + "_started"), first, stop_s)[0]
+            if why == NO_PROCESS:
+                if not may_still_run(pgid):
+                    why = None  # nothing of the run, or of anything else, is under that number
+                else:
+                    why = "its leader has gone, and what is still in a group under that number may be another program's"
+            if why is not None:
+                unsent.append("%s process group (%s): %s" % (what, pgid, why))
+                if key == "serve":
+                    survivors = None  # serve-unconfirmed says this one
+                elif may_still_run(pgid):
+                    unconfirmed.append("%s process group (%s)" % (what, pgid))
+            elif key == "serve":
+                survivors = live_members(pgid)
     elif rec.get("serve_pgid"):
         survivors = None  # not signalled and not read: nothing here holds that number
     # Before the monitor is settled: the list is the monitor's, and its end canary is fired only
     # once everything the run started has been ended.
     also_ended, left_running, unlisted = end_started(rdir, None if by_receipt else monitor, stop_s)
-    egress_field = finish_egress(rdir, rec, monitor, egress_why or EGRESS_RECOVERED, by_receipt=by_receipt)
+    egress_field = finish_egress(rdir, rec, monitor, egress_why or EGRESS_RECOVERED, by_receipt=by_receipt,
+                                 unsent=unsent, unconfirmed=unconfirmed)
+    if unsent:
+        detail = ((detail + "; " if detail else "") + "not signalled: %s. Anything left of the run under such a"
+                  " number may still be running" % "; and ".join(unsent))
     if survivors is None and egress_field.get("verdict") == "clean":
         # Tested on the very value the receipt is about to hold, so None never stands beside
         # "clean" whatever made it None (the sixth #3807 review): a ps that failed or could not be
@@ -1537,7 +1633,7 @@ def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None,
     return record_ending(rdir, stopped_by=reason, stop_detail=detail,
                          serve_exit=serve_exit, stop_command_exit=stop_exit, worktree_removed=removed,
                          serve_survivors=survivors, egress=egress_field, also_ended=also_ended,
-                         left_running=left_running, left_running_unread=unlisted)
+                         left_running=left_running, left_running_unread=unlisted, groups_unconfirmed=unconfirmed)
 
 
 def end_held(rdir, proc, monitor):
@@ -1830,7 +1926,7 @@ def run_setup(rdir, rec, doc, monitor, asked):
     try:
         if monitor is not None:
             monitor.setup_started(child.pid)
-        update_receipt(rdir, setup_pid=child.pid, setup_pgid=child.pid)
+        update_receipt(rdir, setup_pid=child.pid, setup_pgid=child.pid, setup_started=pinned_start(child.pid))
         if monitor is not None:
             monitor.beat_now()
         deadline = time.monotonic() + limit_s
@@ -1969,7 +2065,7 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 # connections are then all made after setup's own hosts have stopped applying.
                 # The supervisor's pid is recorded first: setup can take minutes, and a `stop`
                 # signals only a supervisor whose pid the record holds.
-                update_receipt(rdir, supervisor_pid=os.getpid())
+                update_receipt(rdir, supervisor_pid=os.getpid(), supervisor_started=pinned_start(os.getpid()))
                 unset = run_setup(rdir, rec, doc, None if unavailable else monitor, lambda: gate["asked"])
                 if gate["asked"]:
                     # A stop asked for while setup ran. Setup is collected and no child is held,
@@ -1992,13 +2088,14 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                     # Which process serve is, for the reader of the kernel's connection log, which ties
                     # a connection to the run by it: told before serve can have connected to anything.
                     monitor.serve_started(proc.pid)
-                update_receipt(rdir, supervisor_pid=os.getpid(), serve_pid=proc.pid, serve_pgid=proc.pid)
+                update_receipt(rdir, supervisor_pid=os.getpid(), supervisor_started=pinned_start(os.getpid()),
+                               serve_pid=proc.pid, serve_pgid=proc.pid, serve_started=pinned_start(proc.pid))
                 if not unavailable:
                     monitor.beat_now()
             else:
                 # Every area is native and nothing is served (claude-config#2951): the supervisor still
                 # holds the run, its lock and its egress monitor, until a stop or the deadline.
-                update_receipt(rdir, supervisor_pid=os.getpid())
+                update_receipt(rdir, supervisor_pid=os.getpid(), supervisor_started=pinned_start(os.getpid()))
             gate["recorded"] = True  # every child is recorded: a stop may be acted on from here
             if gate["asked"]:
                 on_signal(None, None)
@@ -2182,6 +2279,22 @@ def caller_lifeline():
     return fd
 
 
+def end_unready(rdir, t, attempts, last):
+    """End a run whose ready command never succeeded, and refuse as ready-timeout. A stop that could
+    not signal the supervisor keeps its own refusal first, for its exit code (the app may still be
+    running), with the ready-timeout and serve.log after it."""
+    def ready_timeout():
+        return ("ready-timeout", "the ready command never succeeded in %d attempts over %ss; last output: %s;"
+                " serve.log: %s" % (attempts, t["ready_s"], last[-200:] or "(none)", tail(rdir, "serve.log")))
+
+    try:
+        request_stop(rdir, "ready_failed")
+    except v.VerificationError as e:
+        raise v.VerificationError(e.problems + [ready_timeout()])
+    wait_for_supervisor(rdir, timeout_s=stop_wait_s(t))
+    raise v.VerificationError(ready_timeout())
+
+
 def start(repo, sha, areas_csv, scripts_of=None):
     if not v.SHA_RE.match(sha or ""):
         v.fail("bad-sha", "%r is not a full 40 character commit SHA (use the PR's headRefOid)" % sha)
@@ -2324,10 +2437,7 @@ def start(repo, sha, areas_csv, scripts_of=None):
         if i < attempts - 1:
             nap(t["ready_interval_s"])
     if not ready:
-        request_stop(rdir, "ready_failed")
-        wait_for_supervisor(rdir, timeout_s=stop_wait_s(t))
-        v.fail("ready-timeout", "the ready command never succeeded in %d attempts over %ss; last output: %s;"
-               " serve.log: %s" % (attempts, t["ready_s"], last[-200:] or "(none)", tail(rdir, "serve.log")))
+        end_unready(rdir, t, attempts, last)
 
     stamp, source = None, "none"
     if doc["commands"].get("stamp"):
@@ -2474,7 +2584,7 @@ def stop(rid):
                     # Killed outright before it began to end its children, or left because the
                     # system never told it the file was gone (see leave_unended), having signalled
                     # nothing. By the numbers the run's record holds: this process has no child to
-                    # hold, so nothing pins them (see held). The one path that signals such a number.
+                    # hold, so only their recorded start times pin them (see end_pinned_group).
                     rec = do_stop(rdir, "recovered", detail="the supervisor was gone without stopping serve",
                                   by_receipt=True)
                 else:
@@ -2511,6 +2621,16 @@ def stop(rid):
                                               for e in rec["left_running"][:LEFT_NAMED]),
                ", and there may be more, since its list of them was not a whole one (%s)"
                % rec["left_running_unread"] if rec.get("left_running_unread") else "")))
+    # A group the stop did not signal, because nothing pinned its number to this run, that still
+    # had something in it or could not be read.
+    if rec.get("groups_unconfirmed"):
+        left.insert(0, (
+            "group-unconfirmed", "the run is recorded as ended (%s), and the stop did not signal %s: nothing pinned"
+            " the number to this run, and something was still in a group under it or what was there could not be"
+            " read, so what is left of the run may still be running. stop_detail says why: %s. Look with"
+            " ps -o pid,pgid,lstart,command -g <number> before ending anything by hand: the number may by now be"
+            " another program's" % (rec.get("stopped_by"), " and ".join(rec["groups_unconfirmed"]),
+                                    rec.get("stop_detail"))))
     if rec.get("serve_survivors"):
         raise v.VerificationError([("serve-survived", "serve processes %s outlived the stop" % rec["serve_survivors"])]
                                   + left + rewritten)
