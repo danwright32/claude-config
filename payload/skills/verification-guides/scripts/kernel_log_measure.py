@@ -616,21 +616,15 @@ def written(char):
     return tuple(dict.fromkeys(ways))
 
 
-# Chosen, not measured: a secret of fewer characters than this is hidden only where it stands as a
-# word of its own, so that a short user name or password (`git`, `me`) is not taken out of every
-# longer word that holds its letters.
-WHOLE_WORD_UNDER = 8
-
-
 def any_spelling(reading):
     """A pattern for one reading of a secret with each of its characters written any way of
     `written`, or None for a reading that is nothing but white space, which would be found
     everywhere. A run of white space is matched by any shorter run as well, and one at either end
     by none at all, since a message can reach unsaid with each run of its white space made one
     space and none left at its ends. Of bytes that are no UTF-8 standing together, each after the
-    first may be missing, since a reader puts one replacement character for several. A reading
-    shorter than WHOLE_WORD_UNDER, counted as the shortest text it matches unescaped, is found only
-    with no letter, digit or underscore on either side."""
+    first may be missing, since a reader puts one replacement character for several. A reading of
+    any length is found wherever it stands, inside a longer word too: a short one costs a message
+    some of its words, and shows nothing."""
     runs = re.split(r"(\s+)", reading)  # the runs of white space are the odd ones
     if not "".join(runs[::2]):
         return None
@@ -644,8 +638,6 @@ def any_spelling(reading):
         for before, char in zip(" " + run, run):
             follows_one = "\udc80" <= before <= "\udcff" and "\udc80" <= char <= "\udcff"
             spelled.append("(?:%s)%s" % ("|".join(written(char)), "?" if follows_one else ""))
-    if len(" ".join(reading.split())) < WHOLE_WORD_UNDER:
-        return "(?<!\\w)(?:%s)(?!\\w)" % "".join(spelled)
     return "".join(spelled)
 
 
