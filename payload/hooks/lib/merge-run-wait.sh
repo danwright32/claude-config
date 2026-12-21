@@ -64,7 +64,9 @@ rw_bound_of(){   # sets rw_bound, in seconds, and rw_basis, what it rests on, as
 rw_read_log(){
   local out rc line mh
   rw_state=""; rw_base=""; rw_why=""
-  line="$(printf '%s' "$rw_logs" | awk -v h="$head" -v r="$1" '$1 == h && $2 == r { print $3, $4; exit }')"
+  # Every text below goes to a reader that may stop early as a here-string, never down a pipe: under
+  # pipefail a writer cut off by SIGPIPE fails the pipeline, and a found line reads as missing.
+  line="$(awk -v h="$head" -v r="$1" '$1 == h && $2 == r { print $3, $4; exit }' <<< "$rw_logs")"
   if [ -n "$line" ]; then
     rw_state="${line%% *}"; rw_base="${line#* }"; [ "$rw_base" != - ] || rw_base=""
     return 0
@@ -74,14 +76,14 @@ rw_read_log(){
     if ghp_rate_limited "$out"; then rate_pause "the log of job $2 of run $1" "$out"; return 5; fi
     rw_state=unread; rw_why="${out:0:200}"; return 0
   fi
-  line="$(printf '%s\n' "$out" | grep -m 1 -o -E 'HEAD is now at [0-9a-f]+ Merge [0-9a-f]{40} into [0-9a-f]{40}')"
+  line="$(grep -m 1 -o -E 'HEAD is now at [0-9a-f]+ Merge [0-9a-f]{40} into [0-9a-f]{40}' <<< "$out")"
   mh=""; [ -z "$line" ] || read -r _ _ _ _ _ _ mh _ rw_base <<< "$line"
   rw_state=none
   if [ -z "$line" ]; then
     rw_why="does not name the merge commit it tests"
   elif [ "$mh" != "$head" ]; then
     rw_why="names head ${mh:0:7}, not this one"; rw_base=""
-  elif ! printf '%s\n' "$out" | grep -q -E 'This run tests commit [0-9a-f]{40}, tree [0-9a-f]{40}\.'; then
+  elif ! grep -q -E 'This run tests commit [0-9a-f]{40}, tree [0-9a-f]{40}\.' <<< "$out"; then
     rw_why="does not say it records its tree for a later run to stand on"
   else
     rw_state=known
@@ -121,7 +123,8 @@ rw_tree_workflow(){
     rw_tw_read=1
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      n="$(git -C "$top" show "$f" 2>/dev/null | sed -n -E "s/^name:[[:space:]]*[\"']?([^\"']*)[\"']?[[:space:]]*\$/\\1/p" | head -n 1)"
+      n="$(git -C "$top" show "$f" 2>/dev/null)" || continue
+      n="$(sed -n -E "s/^name:[[:space:]]*[\"']?([^\"']*)[\"']?[[:space:]]*\$/\\1/p" <<< "$n")"; n="${n%%$'\n'*}"
       [ -z "$n" ] || rw_tw="$rw_tw$n"$'\n'
     done <<< "$(git -C "$top" grep -l -F 'This run tests commit' "origin/$base" -- .github/workflows 2>/dev/null)"
   fi

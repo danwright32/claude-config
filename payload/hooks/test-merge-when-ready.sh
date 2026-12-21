@@ -311,6 +311,16 @@ check "#5589 saying the new head's run can stand on the one that passed" "its ru
 check "#5589 merging the updated head" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
 check_eq "#5589 the log is read once for the run, not at every look" "1" "$(count gh-calls 'actions/jobs/90/logs')"
 
+# A real deal job's log is about 84 KB, with both lines near its start: lines found early in a log
+# far past a pipe's buffer are found, under the helper's own pipefail.
+run_world "$RUN_GOING" "$TIP"
+{ deal_log "$OLD" "$TIP"; for _ in $(seq 1 3000); do printf '2026-12-21T17:59:43.0000000Z %s\n' 'a later line of the job, of no interest to the helper at all'; done; } > "$ST/joblog-90"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(MWR_RUN_WAIT_SECONDS=60 run 7 --squash)"; rc=$?
+check_eq "#5589 a log over 64 KB is read whole: its run is waited on, not updated past" "0" "$(cat "$ST/updates-at-sleep" 2>/dev/null)"
+check_not "#5589 and its tree line is never read as missing" "does not say it records its tree" "$out"
+[ "$(wc -c < "$ST/joblog-90")" -gt 196608 ] && ok || bad "#5589 control: the large log is not over three pipe buffers ($(wc -c < "$ST/joblog-90") bytes)"
+
 # The run fails while waited on: stopped on the failure as before, with no update.
 run_world "$RUN_GOING" "$TIP"
 printf '%s\n%s\n' ":" "printf '%s' '$RUN_FAILED' > \"\$ST/rollup\"" > "$ST/on-sleep"
