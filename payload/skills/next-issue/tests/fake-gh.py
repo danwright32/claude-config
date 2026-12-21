@@ -26,6 +26,10 @@ $FAKE_GH_DIR/calls. The files it reads, all optional:
   areas-<owner>_<name>    present when that repository holds .claude/verification/areas.json, for
                           `gh api repos/<owner>/<name>/contents/.claude/verification/areas.json`;
                           without it the file is not found, and areas-<owner>_<name>.fail fails it
+  drafts-<owner>_<name>   the file .claude/drafts-until-turn.json of that repository, for
+                          `gh api repos/<owner>/<name>/contents/.claude/drafts-until-turn.json`
+                          ({owner}/{repo} is the repository repo.txt names); without it the file is
+                          not found, and drafts-<owner>_<name>.fail fails it
   slow                    seconds every call but `gh auth` waits before it answers
 """
 import json
@@ -50,6 +54,7 @@ with open(os.path.join(D, "calls"), "a") as f:
 
 ISSUE_ENDPOINT = re.compile(r"repos/(?:[\w.-]+/[\w.-]+|\{owner\}/\{repo\})/issues/(\d+)$")
 AREAS_ENDPOINT = re.compile(r"repos/([\w.-]+)/([\w.-]+)/contents/\.claude/verification/areas\.json\?ref=")
+DRAFTS_ENDPOINT = re.compile(r"repos/(?:([\w.-]+)/([\w.-]+)|\{owner\}/\{repo\})/contents/\.claude/drafts-until-turn\.json$")
 
 
 def path(name):
@@ -194,5 +199,16 @@ elif args[:1] == ["api"] and len(args) > 1 and AREAS_ENDPOINT.match(args[1]):
         print(json.dumps({"message": "Not Found", "status": "404"}))
         die("gh: Not Found (HTTP 404)")
     print("0" * 40)
+elif args[:1] == ["api"] and len(args) > 1 and DRAFTS_ENDPOINT.match(args[1]):
+    owner, name = DRAFTS_ENDPOINT.match(args[1]).groups()
+    if owner is None:
+        owner, name = (open(path("repo.txt")).read().strip() if os.path.exists(path("repo.txt")) else "o/r").split("/")
+    switch = "drafts-%s_%s" % (owner, name)
+    if os.path.exists(path(switch + ".fail")):
+        die("gh: Bad Gateway (HTTP 502)")
+    if not os.path.exists(path(switch)):
+        print(json.dumps({"message": "Not Found", "status": "404"}))
+        die("gh: Not Found (HTTP 404)")
+    print(open(path(switch)).read())
 else:
     die("fake gh: no answer for: " + " ".join(args), 9)

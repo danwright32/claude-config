@@ -228,6 +228,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib"))
 import gh_allowance  # noqa: E402
 import gh_poll  # noqa: E402
+import drafts_until_turn  # noqa: E402
 
 # The helper's sentence once a call is held by the allowance floor, so the run ends with its exit.
 HELD = None
@@ -739,6 +740,31 @@ def named(names, verb_one, verb_many):
     return f"{plural(len(names), 'check')} {verb_one if len(names) == 1 else verb_many} ({', '.join(names[:5])})"
 
 
+# Whether each repository's drafts wait for their merge turn (#5018, phase 3), read once a run.
+DRAFTS = {}
+
+
+def draft_turn(where):
+    """For a draft: (the words a merge bucket adds, why it is asked about). Where the repository's
+    switch is on (hooks/lib/drafts_until_turn.py, the reading the merge helper and the opening step
+    share), the merge helper marks the draft ready at its turn, so being a draft holds nothing and
+    the first is set; anywhere else it is a question, and so is a switch that could not be read."""
+    key = where.repo or ""
+    if key not in DRAFTS:
+        try:
+            verdict, why = drafts_until_turn.judge(0, gh(drafts_until_turn.api_args(where.repo or "{owner}/{repo}"), where))
+        except Unread as e:
+            verdict, why = drafts_until_turn.judge(1, str(e))
+            why = str(e) if verdict == "unread" else why
+        DRAFTS[key] = (verdict, why)
+    verdict, why = DRAFTS[key]
+    if verdict == "on":
+        return "; it is a draft, which the merge helper marks ready at its turn, starting the run that tests it", ""
+    if verdict == "unread":
+        return "", f"it is a draft, and whether this repository's drafts wait for their merge turn could not be read ({why})"
+    return "", "it is a draft"
+
+
 def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     """(bucket, why, sure) for one pull request of Dan's, which settle() has read. What it changes
     is not read. sure is False when it is put to Dan only for something a later reading may answer
@@ -766,8 +792,11 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     closed, unread = closed_issues(pr, where)
     if closed:
         return CLOSING, closed, True
+    turn = ""
     if pr.get("isDraft"):
-        return ASK, "it is a draft", True
+        turn, why = draft_turn(where)
+        if not turn:
+            return ASK, why, True
     if unread:
         return ASK, unread, False
     if waits_on_sign_off(pr.get("body") or ""):
@@ -784,13 +813,13 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     stacked = stack_why(pr, base, lone_why, base_unread, where, own, under, patience)
     if stacked:
         pr["stack"] = ""
-        return stacked
+        return (stacked[0], stacked[1] + turn, stacked[2]) if stacked[0] == MERGE else stacked
     ready = conflict == "none" and green and not pending
     if own and not ready:
         # The watcher waits on what has not finished, but the words claim nothing GitHub has not said.
         if conflict == "unsaid":
-            return MERGE, f"{pr['unsaid']}, and none of its checks has failed", True
-        return MERGE, "it has no conflict and none of its checks has failed", True
+            return MERGE, f"{pr['unsaid']}, and none of its checks has failed{turn}", True
+        return MERGE, f"it has no conflict and none of its checks has failed{turn}", True
     if conflict != "none":
         return ASK, pr["unsaid"], False
     if pending:
@@ -798,7 +827,7 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     if not green:
         # Nothing to judge is not a pass: a repository whose checks stopped reads the same.
         return ASK, "no check has reported on it, so none is known to be green", True
-    return MERGE, "it has no conflict and every check on it is green", True
+    return MERGE, f"it has no conflict and every check on it is green{turn}", True
 
 
 # ---------- the kept list ----------
