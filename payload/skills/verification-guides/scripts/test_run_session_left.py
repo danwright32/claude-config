@@ -17,6 +17,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import run_session  # noqa: E402
 from run_fixture import MEASURED, SETUP_COMMAND, RunFixture, alive, wait_for_file  # noqa: E402
+import children  # noqa: E402
+
+# Fails this suite when a stand in serve carrying its mark outlives it.
+tearDownModule = children.end_of_suite
 
 
 class LeftRunningTests(RunFixture):

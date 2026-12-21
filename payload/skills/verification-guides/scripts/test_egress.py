@@ -27,6 +27,9 @@ sys.path.insert(0, HERE)
 import egress  # noqa: E402
 import run_session  # noqa: E402
 import verification as v  # noqa: E402
+import children  # noqa: E402
+
+tearDownModule = children.end_of_suite
 
 RID = "20261023T230000Z-1234567-abcdef"
 # No monitor here makes a real connection, so none may write to this Mac's ledger of test connections,
@@ -2517,8 +2520,8 @@ class TheMacsLedger(unittest.TestCase):
     def test_a_test_connection_asked_for_and_not_made_is_the_runs_reason_and_never_raises(self):
         with open(self.m.beat_program, "w") as f:
             f.write("stand in\n")
-        self.m.beat_proc = egress.subprocess.Popen(["/bin/sh", "-c", "exit 3"], stdin=egress.subprocess.PIPE,
-                                                   stdout=egress.subprocess.PIPE, bufsize=0)
+        self.m.beat_proc = children.start(self, ["/bin/sh", "-c", "exit 3"], stdin=subprocess.PIPE,
+                                          stdout=subprocess.PIPE, bufsize=0)
         self.m.beat_proc.wait()
         self.m.beat_now()
         self.assertIn("the beat program", self.m.beat_failure or "")
@@ -2725,18 +2728,8 @@ class StreamWatcher(unittest.TestCase):
 
     def watch(self, stream_program=None, stop_s=30, argv=None, prelude=""):
         argv = argv or [sys.executable, "-c", stream_program]
-        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", prelude + egress.STREAM_WATCHER, str(stop_s)] + argv,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             start_new_session=True)
-        self.addCleanup(self.end, p)
-        return p
-
-    def end(self, p):
-        if p.poll() is None:  # still this test's uncollected child, so the number is its group's
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-        for f in (p.stdin, p.stdout):
-            f.close()
+        return children.start(self, [sys.executable, "-I", "-S", "-c", prelude + egress.STREAM_WATCHER, str(stop_s)]
+                              + argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def up(self, p):
         self.assertEqual(p.stdout.readline(), b"up\n", "the stand in stream did not start")
@@ -3514,8 +3507,8 @@ class KernelTies(KernelFixture):
         self.assertEqual(table.info(me)[1], os.getpgrp())
         self.assertEqual(table.info(1)[2], "launchd")
         self.assertTrue(table.unboxed(1))
-        gone = subprocess.Popen(["/usr/bin/true"])
-        gone.wait(timeout=30)
+        with children.started(["/usr/bin/true"]) as gone:
+            gone.wait(timeout=30)
         self.assertIsNone(table.info(gone.pid))
         self.assertFalse(table.unboxed(gone.pid), "a pid nobody holds must never read as under no sandbox")
 

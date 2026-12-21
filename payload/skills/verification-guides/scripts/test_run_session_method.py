@@ -19,6 +19,10 @@ import egress  # noqa: E402
 import test_run_session_egress as whole_runs  # noqa: E402
 import test_run_session_left as left_running  # noqa: E402
 from run_fixture import FAKE_SANDBOX, MEASURED, NO_SANDBOX, RunFixture  # noqa: E402
+import children  # noqa: E402
+
+# Fails this suite when a stand in serve carrying its mark outlives it.
+tearDownModule = children.end_of_suite
 
 
 class MethodInWholeRuns(RunFixture):

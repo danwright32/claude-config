@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
@@ -24,6 +25,9 @@ sys.path.insert(0, HERE)
 import verification as v  # noqa: E402
 import merge_check as mc  # noqa: E402
 import screenshots as shots  # noqa: E402
+import children  # noqa: E402
+
+tearDownModule = children.end_of_suite
 
 HEAD = "1111111111111111111111111111111111111111"
 OLD = "2222222222222222222222222222222222222222"
@@ -2698,26 +2702,20 @@ class UnseenOneAtATime(unittest.TestCase):
         self.assertEqual((mark["started"], mark["through"], mark["failed"]), (self.now, self.now, None))
 
     def test_a_count_another_process_holds_is_left_alone_and_one_that_died_holds_nothing(self):
-        holder = subprocess.Popen(
-            [sys.executable, "-B", "-c",
-             "import sys\nsys.path.insert(0, sys.argv[1])\nimport verification as v\n"
-             "lock = v.tally_unseen_lock(sys.argv[2], sys.argv[3])\n"
-             "print('held' if lock else 'refused', flush=True)\nsys.stdin.read()\n", HERE, SLUG, self.home],
+        holder = children.start(self, [
+            sys.executable, "-B", "-c",
+            "import sys\nsys.path.insert(0, sys.argv[1])\nimport verification as v\n"
+            "lock = v.tally_unseen_lock(sys.argv[2], sys.argv[3])\n"
+            "print('held' if lock else 'refused', flush=True)\nsys.stdin.read()\n", HERE, SLUG, self.home],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        try:
-            self.assertEqual(holder.stdout.readline().strip(), "held")
-            out = self.count()
-            self.assertEqual((out["running"], out["added"], self.calls), (True, [], []))
-            self.assertEqual(v.tally_unseen_read(SLUG, home=self.home)["started"], None)
-            holder.kill()
-            holder.wait()
-            out = self.count()
-            self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
-        finally:
-            holder.kill()
-            holder.wait()
-            holder.stdin.close()
-            holder.stdout.close()
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        out = self.count()
+        self.assertEqual((out["running"], out["added"], self.calls), (True, [], []))
+        self.assertEqual(v.tally_unseen_read(SLUG, home=self.home)["started"], None)
+        holder.kill()
+        holder.wait()
+        out = self.count()
+        self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
 
     def test_a_count_whose_read_failed_holds_nothing_afterwards(self):
         def broken(args):
@@ -2757,17 +2755,13 @@ class UnseenDetached(unittest.TestCase):
 
     def start(self, rc):
         started = []
-        real = mc.subprocess.Popen
 
         def popen(words, **kw):
             started.append(words)
             return self.Proc(rc)
 
-        mc.subprocess.Popen = popen
-        try:
+        with mock.patch.object(mc.subprocess, "Popen", popen):
             out = mc._unseen_command(["--detach", "--repo", SLUG])
-        finally:
-            mc.subprocess.Popen = real
         return out, started
 
     def test_a_count_that_ended_at_once_is_recorded_as_failed_with_its_exit_so_the_question_can_say_why(self):

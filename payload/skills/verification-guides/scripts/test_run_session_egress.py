@@ -22,8 +22,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import egress  # noqa: E402
 from run_fixture import (  # noqa: E402
-    HERE, MEASURED, NO_SANDBOX, SETUP_COMMAND, RunFixture, live_members, wait_for_file, wait_not_running,
+    HERE, MEASURED, NO_SANDBOX, SERVE, SETUP_COMMAND, RunFixture, live_members, wait_for_file, wait_not_running,
 )
+import children  # noqa: E402
+
+# Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
+tearDownModule = children.end_of_suite
 
 
 # The monitor's words for a Mac that did not write every sandbox report it asked for (claude-config#3576).
@@ -348,22 +352,17 @@ def real_browser():
         answer = (None, "%s, which starts every headless browser, is not there" % HEADLESS_DOM)
     else:
         profile = tempfile.mkdtemp(prefix="vg-browser-check-")
-        p = subprocess.Popen(BROWSER_COMMAND + ["--user-data-dir=" + profile, "--dump-dom", "about:blank"],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             start_new_session=True, env=browser_env(found[-1]))
         try:
-            out, err = p.communicate(timeout=60)
-            ok = p.returncode == 0 and "<html" in out
-            why = None if ok else "exit %s: %s" % (p.returncode, err.strip()[-200:])
-        except subprocess.TimeoutExpired:
-            why = "still running after 60s"
-        finally:
-            if p.poll() is None:  # only a browser still running: an exited one's group id may be reused
+            with children.started(BROWSER_COMMAND + ["--user-data-dir=" + profile, "--dump-dom", "about:blank"],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                  env=browser_env(found[-1])) as p:
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-                p.wait()
+                    out, err = p.communicate(timeout=60)
+                    ok = p.returncode == 0 and "<html" in out
+                    why = None if ok else "exit %s: %s" % (p.returncode, err.strip()[-200:])
+                except subprocess.TimeoutExpired:
+                    why = "still running after 60s"
+        finally:
             shutil.rmtree(profile, ignore_errors=True)
         answer = (found[-1], None) if why is None else (None, "%s could not be started here (%s)" % (found[-1], why))
     _REAL_BROWSER.append(answer)
@@ -590,8 +589,8 @@ class EgressTests(RunFixture):
             with open(os.path.join(self.fake, name), "w") as f:
                 f.write(text)
         sha = self.commit(
-            serve='python3 "$FAKE_DIR/swap.py" "%s" %s > "$FAKE_DIR/serve-out" 2>&1; exec python3 scripts/fake_serve.py'
-                  % (folder, " ".join(FORGE_A_RUNS_FILE)),
+            serve='python3 "$FAKE_DIR/swap.py" "%s" %s > "$FAKE_DIR/serve-out" 2>&1; '
+                  % (folder, " ".join(FORGE_A_RUNS_FILE)) + SERVE,
             drive='python3 "$FAKE_DIR/unwrap.py" "%s" %s; sh scripts/drive.sh' % (probe, " ".join(FORGE_ONE_FILE)))
         self.extra_env = dict(self.extra_env, FAKE_CONNECT="local")
         r = self.start(sha)
@@ -717,7 +716,7 @@ class EgressTests(RunFixture):
         forge = 'python3 "$FAKE_DIR/forge.py" "%s" "$FAKE_DIR/%%s-wrote" %s > "$FAKE_DIR/%%s-out"' % (
             probe, " ".join(FORGE_ONE_FILE))
         rid, sha, rec = self.run_to_receipt("local", commands={
-            "serve": forge % ("serve", "serve") + "; exec python3 scripts/fake_serve.py",
+            "serve": forge % ("serve", "serve") + "; " + SERVE,
             "drive": forge % ("drive", "drive") + "; sh scripts/drive.sh"})
         refused = ["%s EPERM" % way for way in FORGE_ONE_FILE]
         self.assertEqual((self.said("serve-out"), self.said("drive-out")), (refused, refused))
@@ -1031,7 +1030,7 @@ class EgressTests(RunFixture):
         # The rule is in the drive profile only. Serve's tree runs an executable with the browser's
         # name, makes the same connection, and it is allowed and reported as it always was.
         self.named_program(BROWSER)
-        serve = self.udp(BROWSER, "198.51.100.1,443", out="serve-out") + "; exec python3 scripts/fake_serve.py"
+        serve = self.udp(BROWSER, "198.51.100.1,443", out="serve-out") + "; " + SERVE
         rid, sha, rec = self.run_to_receipt("local", commands={"serve": serve})
         self.assertEqual(self.said("serve-out"), ["198.51.100.1,443 connected"])
         egress = rec["egress"]
@@ -1567,15 +1566,9 @@ class SetupTests(RunFixture):
         process, and the run's receipt id once setup has said it is running."""
         self.hold()
         sha = self.commit(**self.setting_up("held", **timeouts))
-        starting = subprocess.Popen(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
-                                    env=self.env(), pass_fds=self.tie[:1], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True, errors="replace")
-
-        def collected():
-            if starting.poll() is None:
-                starting.kill()
-            starting.communicate()
-        self.addCleanup(collected)
+        starting = children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+                                  env=self.env(), pass_fds=self.tie[:1], stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, errors="replace")
         self.assertIsNotNone(wait_for_file(os.path.join(self.fake, "setup.pid"), 120), "setup never started")
         return starting, self.only_receipt_id()
 

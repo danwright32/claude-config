@@ -19,6 +19,10 @@ only the test writes, so each ends when the test process does, however that went
 is on purpose: the run SuiteStoppedAsAGroupTests starts with NO lifeline can be tied to nothing, and
 its bound is a shortened deadline. Where a fault cannot be had without a race, a stand in blocks the
 thing waited on; no test sleeps to give a fault time to happen.
+
+A child a test built on this fixture starts goes through children.py, and the serve every run
+starts carries the suite's mark (SERVE), so the tearDownModule each such test file sets,
+children.end_of_suite, fails the file on either one left running.
 """
 
 import errno
@@ -35,6 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, HERE)
 
+import children  # noqa: E402
 import egress  # noqa: E402
 import run_session  # noqa: E402
 
@@ -281,6 +286,11 @@ sys.exit(3 if "fail" in how else 0)
 '''
 SETUP_COMMAND = "exec python3 scripts/fake_setup.py"
 
+# The serve command every run uses. The stand in serve is started by the code under test, never by
+# a test, so it carries the suite's mark, and the end of suite check of each test file built on this
+# fixture finds one left running.
+SERVE = "exec python3 scripts/fake_serve.py " + children.mark()
+
 DRIVE = r'''printf '%s\n' "$@" > "$FAKE_DIR/drive-args"
 printf '%s' "$VERIFICATION_URL" > "$FAKE_DIR/drive-url"
 : > "$VERIFICATION_RECEIPT_DIR/shot.png"
@@ -473,7 +483,7 @@ class RunFixture(unittest.TestCase):
 
     def commit(self, **commands):
         cmds = {
-            "serve": "exec python3 scripts/fake_serve.py",
+            "serve": SERVE,
             "ready": 'cat "$FAKE_DIR/ready.fifo" >/dev/null',
             "stop": ': > "$FAKE_DIR/stop-ran"',
             "drive": "sh scripts/drive.sh",

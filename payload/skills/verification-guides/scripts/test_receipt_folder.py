@@ -29,6 +29,10 @@ import screenshots as shots  # noqa: E402
 import run_fixture as runs  # noqa: E402
 import test_run_session_egress as forged  # noqa: E402
 import verification as v  # noqa: E402
+import children  # noqa: E402
+
+# Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
+tearDownModule = children.end_of_suite
 
 
 def left_as_a_pipe(older_lock):
@@ -50,14 +54,10 @@ class ReceiptFolderTests(runs.RunFixture):
     def bystander(self):
         """A process leading a group of its own that no run started. It ends on a SIGTERM, and with
         this test: it reads a pipe only the test writes."""
-        p = subprocess.Popen([sys.executable, "-c", "import sys\nprint('up', flush=True)\nsys.stdin.read()\n"],
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
-
-        def end():
-            p.stdin.close()
-            p.wait()
-            p.stdout.close()
-        self.addCleanup(end)
+        p = children.start(self, [sys.executable, "-c", "import sys\nprint('up', flush=True)\nsys.stdin.read()\n"],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        # Runs before the stop children.start registered, so a bystander still up ends by its input.
+        self.addCleanup(p.stdin.close)
         self.assertEqual(p.stdout.readline(), b"up\n")
         return p
 
