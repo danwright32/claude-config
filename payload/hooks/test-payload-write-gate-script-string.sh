@@ -52,7 +52,10 @@ git init -q "$FIX/src" 2>/dev/null
 [ -e "$FIX/dev/.git" ] && [ -e "$FIX/src/.git" ] || not_run "the fixture checkouts could not be made git checkouts"
 
 ln -s "$FIX/dev/payload/hooks/x.sh" "$FIX/links/sym.sh"
-ln "$FIX/elsewhere/twice.txt" "$FIX/links/twice-again.txt"
+# Both names of twice.txt are in one folder, as the names of a system program are: a symbolic link
+# a typed command makes to a file is let off the count of its names only where every one of them
+# is read there (claude-config#5433).
+ln "$FIX/elsewhere/twice.txt" "$FIX/elsewhere/twice-again.txt"
 
 HOLD="$FIX/hold"
 PIDF="$FIX/watch.pid"
@@ -1265,7 +1268,10 @@ printf 'require "fileutils"\nFileUtils.ln("%s", ENV["T"] + "/h")\n' "$TW" > "$FI
 runbash "ruby $FIX/scripts/u12.rb" "$FIX/dev"
 refused "#3775 kept as it was: a ruby script file that makes such a hard link"
 runbash "ln -s $TW $FIX/elsewhere/typed-link" "$FIX/dev"
-refused "#3775 kept as it was: the same symbolic link typed directly, which the reading of a typed command refuses"
+allowed "#5433 the same symbolic link typed directly is let through, as it is in a script file"
+runbash "ln $TW $FIX/elsewhere/typed-hard" "$FIX/dev"
+refused "#5433 the same hard link typed directly is refused"
+says "#5433 in the words of the rule for such a file" "a file with more than one name"
 
 # A hard link in a quoted string is judged whatever the string is handed to. The gate cannot tell
 # a function that only prints its words from one that runs them, nor name every program that runs
