@@ -3698,8 +3698,8 @@ had), so "symbolic" means the same in both routes. These came with it:
   folder holds as many entries that are the file as the file has names, none of its names is
   anywhere else, and the folder is judged by where it is. `/usr/bin/grep` (6 of 6) and
   `/usr/bin/python3` (78 of 78) pass, read in about 6 ms for the 924 entries of `/usr/bin` on
-  the personal MacBook. A file with a name the folder does not hold is refused as a file with
-  more than one name always was.
+  the personal MacBook (measured 2026-12-20). A file with a name the folder does not hold is
+  refused as a file with more than one name always was.
 - The path such a link is made at carries a mark of its own (`OWN`). It is judged as any written
   path is, by its words and by its real path, so a link made in a payload folder, through a
   folder link into one, or over a link that points at a payload file is refused. The one
@@ -3811,7 +3811,8 @@ had), so "symbolic" means the same in both routes. These came with it:
   It counted only links inside links before. Standing links that each hold the one before twice
   (`a1` a link to `a0/../a0`, `a2` to `a1/../a1`) then cost two to the power of their count:
   the gate at the sixth build took 10 seconds for sixteen of them, about 20 for seventeen, and
-  gave no answer in 20 seconds for twenty or for forty, where main answers at once. Past the
+  gave no answer in 20 seconds for twenty or for forty, where main answers at once (measured
+  2026-12-20 on the personal MacBook). Past the
   limit the walk stops, no link of the call is let off, and the call is judged as main judges
   it.
 - What stands at each place a link is made at is read from the disk in `placed_apart`, for a

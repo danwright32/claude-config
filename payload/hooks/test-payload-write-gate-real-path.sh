@@ -404,7 +404,7 @@ soft_refused "a write through that link is still a write to the file with two na
 says "#5433 for its names" "more than one name"
 soft_refused "a forced link over a file with two names is still refused" "ln -sf $FIX/elsewhere/once.txt $FIX/links/twice-again.txt"
 says "#5433 for the names of the file at the link's own path" "more than one name"
-if [ "$(stat -f %l /usr/bin/grep 2>/dev/null || stat -c %h /usr/bin/grep 2>/dev/null || echo 1)" -gt 1 ]; then
+if [ "$(stat -c %h /usr/bin/grep 2>/dev/null || stat -f %l /usr/bin/grep 2>/dev/null || echo 1)" -gt 1 ]; then
   soft_allowed "a link in a scratch folder to a system tool with several names" "ln -sf /usr/bin/grep $N/grep"
   soft_allowed "the same with the link's own path relative" "ln -sf /usr/bin/grep nopy/grep" "$FIX/scratch"
   soft_refused "the same after a cd and before other work, as it was logged" "cd $FIX/scratch && ln -sf /usr/bin/grep nopy/grep && echo made"
@@ -466,7 +466,7 @@ soft_refused "the same with the link made by install -l s" "install -l s $T $N/k
 soft_refused "the same with the second name put together when the call runs" "L=$FIX/links; ln -s $T $N/k1 && sort -o \$L/hard.md $FIX/elsewhere/a.txt"
 soft_refused "the same with the write made by a script file" "ln -s $T $N/k1 && python3 $FIX/scratch/through.py"
 soft_refused "a link to the file with two names, then work that names no such file" "ln -s $T $N/k5 && cat $T && sort -o $FIX/elsewhere/a.txt $FIX/elsewhere/once.txt && ls $N | wc -l"
-if [ "$(stat -f %l /usr/bin/grep 2>/dev/null || stat -c %h /usr/bin/grep 2>/dev/null || echo 1)" -gt 1 ]; then
+if [ "$(stat -c %h /usr/bin/grep 2>/dev/null || stat -f %l /usr/bin/grep 2>/dev/null || echo 1)" -gt 1 ]; then
   soft_refused "a link to a system tool, then sort writing a second name of a payload file" "ln -s /usr/bin/grep $N/k6 && sort -o $H $FIX/elsewhere/a.txt"
   soft_refused "a link to a system tool, then the tool folder put first on the path and used" "cd$FIX/scratch && ln -sf /usr/bin/grep nopy/grep && PATH=nopy:/usr/bin:/bin ls nopy && echo done"
 fi
@@ -807,7 +807,8 @@ soft_allowed "control: such a text that reaches nothing" "ln -s nothing.md $SC/t
 soft_allowed "control: such a text that reaches the file with two names, both in its own folder" "ln -s tool $SC/totoolsin/../k"
 # The walk that places links and texts follows no more links in all than the system does.
 # Each link of chain holds the one before it twice, so a walk that counted only links inside
-# links took two to the power of forty steps for a40. The gate has 60 seconds to answer.
+# links took two to the power of forty steps for a40. The gate is given 60 seconds to answer,
+# a limit set here and not measured.
 mkdir -p "$FIX/chain/a0"
 n=1
 while [ "$n" -le 40 ]; do ln -s "a$((n - 1))/../a$((n - 1))" "$FIX/chain/a$n"; n=$((n + 1)); done
