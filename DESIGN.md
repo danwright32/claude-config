@@ -3671,9 +3671,205 @@ and a file run two lines later each run a string, and each made a hard link to a
 names that such a list let through. So a hard link in a quoted string is judged for its names
 wherever the string goes, a made up one handed to a function included, and only a symbolic link
 in a string is let off the count of names, by the rule above.
-Not changed: the same commands typed directly (the reading of a typed command refuses a symbolic
-link to a file with more than one name, as it did before script files were read), and a link
-command whose options are a value.
+Not changed then: the same commands typed directly (the reading of a typed command refused a
+symbolic link to a file with more than one name, as it did before script files were read), and a
+link command whose options are a value. The typed command is judged by the same rule since #5433,
+below.
+
+A typed symbolic link is judged by its own path (#5433, #5461). `ln -sf /usr/bin/grep
+<scratch>/nopy/grep` was refused as "a write to /usr/bin/grep, a file with more than one name":
+the loop that judges a typed command placed every word of `ln` as a file written, and
+`/usr/bin/grep` has six names on a Mac. Two sessions making a folder of tools with no `python3`
+in it met it, on 2026-12-17 and 2026-12-18 (the gate's refusal log on the personal MacBook holds
+both commands). The link is written in the scratch folder and the tool is only read, so the
+refusal was false. Narrowing what a security gate refuses is Dan's call, and he made it for the
+six payload write gate issues of the milestone on 2026-12-20: "Sign off all six (Recommended)".
+The typed loop now asks one function which of the
+names are text (`typed_link`, which asks `held_as_text`, the test the script file route already
+had), so "symbolic" means the same in both routes. These came with it:
+
+- The text of a link a command typed directly makes carries a mark of its own
+  (`TYPED`), and is let off the count of names only where every name of the file it names is
+  read (`names_all_here`). A link to a file is one more way to write it, and `ln -s <second
+  name of a payload file> l && echo x > l` writes the payload file through a path that is not
+  there when the gate reads the disk: a review of the first build of this change ran it, and the
+  payload file read `x`. The gate cannot list the checkouts of a Mac, so it cannot ask whether a
+  file is a payload file by another name. It can read the folder the file is in. Where that
+  folder holds as many entries that are the file as the file has names, none of its names is
+  anywhere else, and the folder is judged by where it is. `/usr/bin/grep` (6 of 6) and
+  `/usr/bin/python3` (78 of 78) pass, read in about 6 ms for the 924 entries of `/usr/bin` on
+  the personal MacBook (measured 2026-12-20). A file with a name the folder does not hold is
+  refused as a file with more than one name always was.
+- The path such a link is made at carries a mark of its own (`OWN`). It is judged as any written
+  path is, by its words and by its real path, so a link made in a payload folder, through a
+  folder link into one, or over a link that points at a payload file is refused. The one
+  difference is the count of names: where a link stands at that path already, a forced link
+  replaces the link and writes nothing through it, so the file that link points at is let off
+  the count under the same rule as the text. Without this the same typed command run a second
+  time was refused for the tool's names. A file with several names standing at that path is
+  still refused.
+- Neither mark lets anything off unless the call is symbolic link commands alone
+  (`links_alone`; any other call carries `NOT_ALONE`). The gate before this change refused a
+  call holding a link to a tool whole, whatever else the call did, and what else it does may
+  write a payload file in a way the gate cannot read: `ln -s <tool> l && sort -o <second name of
+  a payload file> x`, a script file run after the link, a path put together when the call runs
+  (`H=<folder>; ... sort -o $H/hard.md`). The second build judged every other word of the call,
+  which closed the first of these and could not close the last. Dan was asked how far the fix
+  should go and answered on 2026-12-20: "Strict: links alone only (Recommended)". So the call
+  must be nothing but `ln` (see the bullet on `cp -s` and `install -l s` below), by bare name or
+  from `/bin` or `/usr/bin`, each command seen to make symbolic links, joined by `&&` or `;`,
+  every word written out: no shell value, no
+  substitution, no pattern, no redirection, no home folder sign, no backslash, no caret, no
+  equals sign in front of a word (zsh may read `=name` as the path of a program), no launcher,
+  no setting. The exact command of #5461 passes. The loop of #5433 and a link followed by other
+  work stay refused for the tool's names, as before this change.
+- Link commands alone can still reach a payload folder through a link the same call makes
+  (`ln -s <checkout> d && ln -s /tmp/x d/payload/hooks/new.sh`), by a path that is not on disk
+  when the call is read. An earlier build of this change followed such a path by comparing how
+  the two paths are written (`through`). A second review got past that five ways for the path a
+  link is made at: two dots after the new link (`aa/../payload/hooks/g`), a second
+  command that is `cp -s` or `install -l s`, a first link made by one of those, another letter
+  case (`AA` for `aa`), and a first link landing in a folder a standing link names. Each put a
+  link in `payload/hooks` when run on stand in files. A fourth review read the same weakness
+  for the text of a link (the bullet on texts below). Nothing is compared by how it is written
+  now, and `through` is gone. The links of the call are placed by what is on disk when the call
+  is read (`placed_apart`, fed by the `LINKS` lines the first step writes, one for each command),
+  and nothing is let off unless all of this holds. The folder each link is made in is on disk:
+  every row of the review named a folder that is not there until the first link is made. Each
+  link's place is the real path of that folder (each folder on the way given by the path the
+  kernel gives for it, so `/.vol/<disk>/<file>` and a second path to the volume are the same
+  place) plus the link's name: the last name of the command, or the name of each file linked to
+  where the last name is a folder, and the folder itself where `ln` is given an option that
+  replaces one (`-h`, `-n`, `-F`; seen on this Mac to replace a link to a folder, and `-F` an
+  empty folder). A link standing at the last name is a place of the command too, whatever its
+  options: which options make a program replace such a link is not left to the reading. No
+  place of one command is a place of another, or a place looked at on the way to the folder
+  another command makes its link in, and no link a command makes inside a folder is at a place
+  on the way to that folder, since a command given several texts makes its links one after
+  another. Where a link stands at a command's last name
+  and points at nothing, the way it leads is looked at too: it is no folder when the call is
+  read, and is one once another link of the call makes what it points at. Letter case and the form of accented letters
+  are folded before places are compared, which on a volume that tells case apart only refuses
+  more. Two links of one call made at one place are refused by this though they harm nothing.
+  Each place under a payload folder is also given on as a file written: a forced link replaces a
+  link standing at its place, which is written in the folder the place is in, and asking where
+  the path really is follows that standing link to wherever it points. So `ln -sf <tool>
+  <folder link into payload>/<a link there that points outside>` is refused as the payload
+  write it is.
+- A link made inside a folder takes the name of its file there. Where a file with several names
+  stands under that name, the call is not let off unless the same link named whole would be:
+  `ln -sf <tool> <folder holding a second name of a payload file by that name>` replaces that
+  second name with a link. Run on stand in files, the payload file kept its content and went
+  from two names to one, and no later call can write it through the new link, which points at
+  the tool. It is refused all the same, as `ln -sf <tool> <that second name>` is. The same
+  command with a file of one name in place of the tool is let through, as it is on main.
+  Where a link stands under that name and leads to a payload file or folder, the real path it
+  leads to is given on as a file written, as it is for the same link named whole: `ln -sf
+  <tool> <folder>` over `<folder>/<tool's name>`, a link to a payload file, replaces only the
+  link, and main refuses it for the tool's names. A fourth review read that the build before
+  this one let it through, and the gate at that build did, for a payload file with one name.
+- The text of a link is placed as the link is. A text that leads through a link the same call
+  makes is not on disk when the call is read, so asking where it really is finds nothing: `ln -s
+  <folder holding a second name of a payload file> aa && ln -s aa/hard.md bb && ln -sf <tool>
+  k`. `through` caught that text only where it was written as the link is. The gate at the
+  fifth build let it through with `AA` for `aa`, with the scratch folder written without
+  `/private`, through `/System/Volumes/Data`, by its disk and file number, through a standing
+  link to it, with two dots after a standing link, with a text read from the folder of its
+  link, and with an accented letter written the two ways (15 of the 25 commands asked, each
+  refused on main for the tool's names). On this Mac each of those is the same path, so `bb`
+  would have pointed at the second name of the payload file. Dan decided on 2026-12-20 that
+  such a link stays refused as main refuses it ("Refuse it as main does (Recommended)"). So
+  every place looked at on the way each text leads is kept, read from the folder its link is in
+  (for a last name that is a standing link to a folder, the folder that link leads to, which is
+  where `ln` on this Mac puts the link and so where its text is read from), and none of them
+  may be a place a link of the call is made at. Then each text leads after the call where it
+  leads when the call is read, and the first step's judging of it stands. The end of the way
+  counts too, so `ln -s <tool> g1 && ln -s g1 g2` is judged as it is on main: following a text
+  that is itself a link of the call was weighed and left out, since the end of a way with two
+  dots in it is not always the last place looked at. A call that fails this has no link let off
+  and is refused in main's words, for the names of the tool, which do not say which text was the
+  reason.
+- A text that is not a whole path is judged from the folder its link is made in as that folder
+  is on disk. The first step places such a text by how the folder is written, so for a link made
+  at `tosub/../q` it read the text in the folder `tosub` is written in. Where `tosub` is a
+  standing link, the system climbs out of the folder it leads to. A fifth review ran `ln -s
+  hard.md <scratch>/tosub/../q && ln -sf /usr/bin/grep <scratch>/nopy/grep`, with `tosub` a
+  standing link into the folder that holds a second name of a payload file. Main refuses it for
+  the tool's names. The sixth build let it through, and the `ln` of this Mac made `q` beside
+  that second name, pointing at it. Eight forms passed, one with a text that reaches a payload
+  file and one a payload folder. So each text of a call of link commands alone is judged once
+  more (`texts_where_read`), joined to the folder its link is made in as the system gives it,
+  and to the folder of a last name the command may replace. It is judged as any text of a typed
+  link is: a real path under a payload folder is a file written, and a file with several names
+  is let off only where all of them are in its folder. The same link with nothing beside it
+  (`ln -s hard.md <scratch>/tosub/../q`) was let through by main as well, which read `hard.md`
+  in the scratch folder and found nothing there. It is refused now, which closes that gap for a
+  call of link commands alone. A call that holds anything more is not read this way, so the
+  same link followed by other work is let through as it is on main.
+- The walk that places links and texts (`trail`) follows at most 40 links in one walk
+  (`LINKS_MAX`), counted over the whole path as the system counts them (a Mac gives up at 32).
+  It counted only links inside links before. Standing links that each hold the one before twice
+  (`a1` a link to `a0/../a0`, `a2` to `a1/../a1`) then cost two to the power of their count:
+  the gate at the sixth build took 10 seconds for sixteen of them, about 20 for seventeen, and
+  gave no answer in 20 seconds for twenty or for forty, where main answers at once (measured
+  2026-12-20 on the personal MacBook). Past the
+  limit the walk stops, no link of the call is let off, and the call is judged as main judges
+  it.
+- What stands at each place a link is made at is read from the disk in `placed_apart`, for a
+  link named whole as for one made inside a folder, so that reading does not rest on how the
+  first step placed the path.
+- The reading that says a call is link commands alone cuts words at every blank, and the shell
+  cuts at a space or a tab. So any other blank or control character in the call (a form feed is
+  part of a name to the shell) says the call holds more. So does a word with a dash in front
+  after the first name, which is a name to the `ln` of a Mac and an option to others, an option
+  of `ln` that names a folder (`-t`, `--target-directory`) or that the reading does not know,
+  and a text that ends in a slash.
+- A link read from a script file is judged as it was (#3775): its text by where it is and never
+  by the count of names, and the path it is made at as a file written. The rest of a script
+  file is not read for what else it writes, so nothing there is let off on the strength of the
+  link, and a script file that forces a link over one that points at a tool is still refused
+  for the tool's names. A script file that links to a second name of a payload file and writes
+  through the link is let through, as it was before this change; that gap has its own issue.
+- A link an inline script makes, and one in a command string, is judged as it was: every quoted
+  path of the script as written. The first build read the two words of such a call as the words
+  of a link, and a review showed the script writing a second name of a payload file by a call
+  the gate does not know (`os.truncate`, a database opened, a log file).
+- Only `ln` is read as a link command. `cp -s` and `install -l s` make symbolic links too, and
+  two builds read them as link commands. The hole the third review found came through
+  `install`, and several rows of the second review's came through one of the two: `cp -sc`
+  makes a copy, and `install -l s <one text> <a link standing to a
+  folder>` replaces that link on this Mac where `ln -s` makes its link inside the folder, so a
+  second command through the standing link landed in `payload/hooks` (run on stand in files,
+  the payload file became a link to the tool). #5461 needs `ln` alone. So each word `cp` or
+  `install` is given is judged as a file written, in a call of their own and beside `ln`, which
+  is how the gate judged them before this change.
+- The options of `ln` in such a call are words of the letters the `ln` of this Mac was run with
+  beside `-s` and seen to leave a symbolic link: `F`, `f`, `h`, `i`, `n`, `v`, `w`, `L` and `P`.
+  `-P` and `-L` change only what a hard link to a symbolic link is made to, and `ln -sP` made a
+  symbolic link. `-T`, `-d`, `-r`, `-b` and every option written in full (`--symbolic`,
+  `--force`) are refused by this `ln`, which makes nothing; another `ln` reads them, `-b`
+  keeping what stood at the last name under a second name. None is taken.
+- Three typed forms whose link lands in a payload folder were let through and are now refused:
+  `ln` given one name (hard or symbolic), which makes its link in the folder it runs in, a
+  folder joined to `--target-directory=`, and a folder joined to `-t` (`-t<folder>`,
+  `-st<folder>`), whose leading dash kept each out of the words. The first two were already
+  refused in a script file. The `ln` of a Mac takes no `-t` and makes nothing; another `ln`
+  makes its links in that folder.
+
+What this lets through that was refused: a call that is `ln -s` commands alone, every
+word written out, each link made in a folder on disk that no other link of the call changes
+the way to, making a link to a file with several names, all of them in the folder the
+file is in, or forcing a link over one that points at such a file. Nothing else. A link whose
+target names a payload path, resolves into one, or is a second name of a payload file is
+refused where it is made. Still refused though it writes no payload file, so #5433 is fixed
+only in part: a link to a tool in a call that holds anything else (the loop over `$(command
+-v ...)`, a `cd` before the link, work after it, `2>/dev/null`, `sudo`), a link an inline script
+makes, and a link to a file whose names are in two folders neither of which is a payload
+folder, since what the name not found is cannot be read. Not changed:
+a hard link, which is still
+judged for the names of its source; `-t` naming the folder first, where the last name is still
+taken for the link's own path; and a plain `cp` of a file with several names, which is refused
+for its source although a copy only reads it.
 
 Measured 2026-11-26 on the personal MacBook at a load of about 8 to 10, two rounds of 15 samples
 an arm: a command with no interpreter went from a median of 127 to 128 ms to 133 to 134 ms; a

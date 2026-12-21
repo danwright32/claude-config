@@ -103,6 +103,11 @@ check_eq "#2204 #2561 #3772 #4599 #5178 #5536 installing merge-target.sh brings 
 said="$(python3 "$INSTALL" "$DIR/lib" "$TMPROOT/rs" ar-review-start.sh 2>&1)"; rc=$?
 check_eq "#5410 #5536 installing ar-review-start.sh brings merge-turn.sh, which it sources" \
   "0 yes" "$rc $([ -f "$TMPROOT/rs/merge-turn.sh" ] && echo yes || echo no)${said:+ said: $said}"
+# The pull request review loads the common library, the start library and, since #5550, the library
+# that builds a review's diff, so all three arrive with it.
+said="$(python3 "$INSTALL" "$DIR/lib" "$TMPROOT/prr" pr-review.sh 2>&1)"; rc=$?
+check_eq "#5536 #5550 installing pr-review.sh brings ai-review-common.sh, ar-review-start.sh and ar-review-diff.sh" \
+  "0 yes yes yes" "$rc $(for f in ai-review-common.sh ar-review-start.sh ar-review-diff.sh; do [ -f "$TMPROOT/prr/$f" ] && printf 'yes ' || printf 'no '; done | sed 's/ $//')${said:+ said: $said}"
 # Every shell helper in lib/ installs on its own: each source line in every one resolves.
 every_sh="$(cd "$DIR/lib" && ls -- *.sh)"
 said="$(cd "$DIR/lib" && python3 "$INSTALL" "$DIR/lib" "$TMPROOT/allsh" $every_sh 2>&1)"; rc=$?

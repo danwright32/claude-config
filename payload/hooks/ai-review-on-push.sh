@@ -134,6 +134,10 @@ did_not_run() {   # $1 = what went wrong, as a clause
 # shellcheck source=lib/ai-review-common.sh
 . "$HOOK_DIR/lib/ai-review-common.sh" 2>/dev/null \
   || did_not_run "could not load lib/ai-review-common.sh (reinstall the hooks with claude-sync pull)"
+# The building of a review's diff, kept out of ai-review-common.sh, which many hooks load (#5550).
+# shellcheck source=lib/ar-review-diff.sh
+. "$HOOK_DIR/lib/ar-review-diff.sh" 2>/dev/null \
+  || did_not_run "could not load lib/ar-review-diff.sh (reinstall the hooks with claude-sync pull)"
 
 # Cleaned before anything parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"

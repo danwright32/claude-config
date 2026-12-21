@@ -847,16 +847,16 @@ def unfolded(tok, base):
     raw = re.sub(r"\$(?:PWD|\{PWD\})(?![A-Za-z0-9_])", lambda m: base, raw)
     return raw if raw.startswith("/") else os.path.join(base, raw)
 
-def add(tok, base):
+def add(tok, base, written=True):
     if isinstance(tok, Held):
         HELD.append((str(tok), base))
         return
     p = resolve(tok, base)
     if p:
-        targets.append(p)
+        targets.append(marked(p, written))
         raw = unfolded(tok, base)
         if raw and raw != p:
-            targets.append(raw)
+            targets.append(marked(raw, written))
 
 # A quoted word in a script that writes, which may be a path and does not name payload: judged
 # only by where it REALLY is, never by its words, so a link into payload or a file named by disk
@@ -871,11 +871,49 @@ MAYBE = "\x03"
 # path, since a link into a payload folder is a second name for it; it is never judged for how
 # many names the file there has, because making the link writes nothing through any of them.
 TEXT = "\x05"
+# THE PATH A SYMBOLIC LINK IS MADE AT (claude-config#5433). ln -sf A B writes B itself: where a
+# link stands at B already, that link is what is replaced, and nothing is written through it.
+# Behind this mark a path is judged as any written path is, by its words and by where it really
+# is. The one difference is the count of names: of a file a link standing there points at it is
+# let off where every name of that file is read, as it is of the text of the link (TYPED, below).
+# Placed so only by a link command typed directly, and let off only where the call holds nothing
+# else (NOT_ALONE, below).
+OWN = "\x07"
+# THE TEXT OF A LINK A COMMAND TYPED DIRECTLY MAKES (claude-config#5433). Judged as the text a
+# symbolic link holds is, but for the count of names: a link to a file is one more way to write
+# it. So behind this mark the count is let off only where every name of the file is read
+# (names_all_here, in the step that asks where a path really is). A system tool has all of its
+# names beside it. A second name of a payload file does not, and is refused as a file with more
+# than one name is.
+TYPED = "\x08"
+# A CALL THAT HOLDS MORE THAN LINK COMMANDS (claude-config#5433). The count of names refuses a
+# call holding a link to a file with several names whole, whatever else the call does, and what
+# else it does may write a payload file in a way this gate does not read: a program it does not
+# know, a script, a path put together when the call runs. No reading of the call can rule that
+# out. So this mark, alone on a line, says no link of the call is let off the count: it is given
+# for every call that is not symbolic link commands alone (links_alone).
+NOT_ALONE = "\x0b"
+# THE LINK COMMANDS OF A CALL THAT IS LINK COMMANDS ALONE (claude-config#5433). A link one command
+# makes can turn the folder another command makes its link in into another folder. So behind
+# this mark each command of such a call is given whole, on a line of its own: its number in the
+# call, whether it may replace a folder or a link to one standing at its last name, the name its
+# links are made at or in, and the texts they hold, with a tab between. The step that asks where
+# a path really is lets no link of the call off the count unless every one of them is made
+# where it reads (placed_apart, there).
+LINKS = "\x0c"
+def marked(p, written):
+    """p behind the mark of its kind of write: none for a file written (True), TEXT for the text
+    a symbolic link holds (False), and the mark itself for any other kind (OWN, TYPED)."""
+    return p if written is True else (TEXT if written is False else written) + p
+def as_typed(kind):
+    """The kind of a name of a link a command typed directly makes: TYPED where it is the text
+    the link holds, and the kind it was given anywhere else."""
+    return TYPED if kind is False else kind
 def add_maybe(tok, base, written=True):
     p, known = place(tok, base)
     if p and known:
         raw = unfolded(tok, base)
-        targets.append(MAYBE + ("" if written else TEXT) + (raw or p))
+        targets.append(MAYBE + marked(raw or p, written))
 
 # Every line is read as shell, a heredoc body line included (Dan, 2026-11-02, "Also read heredoc
 # text", claude-config#2080). A body is data the shell never runs, so the text a > b in one can be refused
@@ -1418,6 +1456,97 @@ def script_link_reads(text, base):
     for target, link in pairs:
         out += from_link(target, [os.path.dirname(link.rstrip("/")), link], base)
     return out
+
+# A LINK IS SYMBOLIC ONLY WHERE THAT IS SEEN (claude-config#3775). The text a link holds is let off
+# the count of names only where the words say the link is symbolic and leave no doubt: the program
+# is ln, and -s or --symbolic is an option word of its own. In a list of words that is the word
+# after "ln", written as one plain quoted word with a comma after it, never one picked by a
+# condition. Anywhere else the link is judged as the hard link it may be.
+# The letters of an option word of ln that take no word after them, in either ln (BSD and GNU):
+# -t and -S take the rest of their word, so an s behind one of them is part of a name.
+SYMBOLIC_OPTION = r"-[FLPTbdfhinrvw]*s[A-Za-z]*"
+PLAIN_OPTION = re.compile(r"(?:-[FLPTbdfhinrvw]+|--(?:backup|directory|force|interactive|logical|no-dereference|"
+                          r"no-target-directory|physical|relative|verbose)|--[a-z-]+=\S*)\Z")
+SYMBOLIC_WORD = re.compile(r"(?:--symbolic|" + SYMBOLIC_OPTION + r")\Z")
+SYMBOLIC_CALL = re.compile(r"symlink|(?<=FileUtils\.)ln_sf?\b|(?<=[\"\x27])ln(?=[\"\x27]\s*,\s*[\"\x27]" + SYMBOLIC_OPTION + r"[\"\x27]\s*,)")
+
+def held_as_text(words, named):
+    """How many of the names of one whole link command are text the link holds: every name but
+    the last, and the one name where there is only one, where the link is seen to be symbolic
+    (SYMBOLIC_OPTION): the program is ln, and -s or --symbolic stands among its options with
+    nothing before it but options that take no word after them. 0 for the link program, which
+    makes hard links only, and wherever a name, a value, a -- or an option that takes a word
+    comes first: words cut at blanks may be a comment or part of a quoted name, and this ln
+    reads no option after its first name. The last name is never placed as text, which is
+    the stricter reading where an option names the folder first (-t)."""
+    if not words or words[0].rsplit("/", 1)[-1] != "ln":
+        return 0
+    for w in words[1:]:
+        if SYMBOLIC_WORD.match(w):
+            return max(len(named) - 1, 1)
+        if not PLAIN_OPTION.match(w):
+            break
+    return 0
+
+def name_kind(k, texts, count):
+    """How name k of the count names of one link command is placed, where the first texts of
+    them are the text a symbolic link holds: as that text (False), as the path the link is made
+    at (OWN) where it is the last name of such a command, and as a file written (True) anywhere
+    else."""
+    if k < texts:
+        return False
+    return OWN if texts and k == count - 1 else True
+
+def link_alone(name):
+    """The link a link command makes in the folder it runs in when it is given one name: it is
+    called by the last part of that name. Where that part is a value the folder is still known,
+    and the folder is what is given."""
+    last = name.strip("\"\x27").rstrip("/").rsplit("/", 1)[-1]
+    return "./" + last if last and not SHELL_VALUE.search(last) else "."
+
+def joined_folders(args):
+    """The folders written against --target-directory= among the words of a link command."""
+    return [w.split("=", 1)[1] for w in args if w.startswith("--target-directory=")]
+
+JOINED_T = re.compile(r"-[FLPTbdfhinrsvw]*t(.+)\Z")
+def joined_to_t(args):
+    """The folders joined to -t among the words of a link command, alone or behind other option
+    letters. The ln of a Mac takes no -t and makes nothing; another ln makes its links there."""
+    return [m.group(1) for m in map(JOINED_T.match, args) if m]
+
+# WHICH WORDS OF A TYPED LINK COMMAND ARE TEXT (claude-config#5433). Making a symbolic link writes
+# the link and nothing else, so the names before the last are text the link holds, told by the
+# test a link in a script file is told by (held_as_text). A system tool has several names, and a
+# link to one in a scratch folder writes nothing of it. A link also lands where no word of the command
+# names it: in the folder the command runs in when it is given one name, and in a folder joined
+# to --target-directory= or to -t, whose leading dash keeps it out of the words. A redirection
+# among the words is still placed with them by the loop that judges a typed command, and is
+# never counted among the names.
+NOT_A_NAME = re.compile(r"[0-9&]*[<>]|#")
+def typed_link(head, args):
+    """What the loop that judges a typed command asks of one that may make links: (texts, count,
+    more). The first texts of its names are text a symbolic link holds, of the count names it is
+    given before any redirection or comment. more is what it writes besides the words it is
+    given, each with its kind (name_kind): the folder joined to --target-directory= or to -t,
+    and the link it makes in the folder it runs in when it is given one name (placed there too
+    where the folder is joined to -t, which only some ln programs take). (0, 0, []) for any
+    other command, cp -s and install -l s among them: each word those are given is judged as a
+    file written, since what they do with a link standing at their last name differs from ln
+    (install replaces a link to a folder where ln makes its link inside) and is not read here."""
+    names = []
+    for w in args:
+        if NOT_A_NAME.match(w):
+            break
+        if not w.startswith("-"):
+            names.append(w)
+    if head == "ln":
+        texts = held_as_text([head] + args, names)
+        into = joined_folders(args)
+        more = [(f, True) for f in into + joined_to_t(args)]
+        if len(names) == 1 and not into:
+            more.append((link_alone(names[0]), OWN if texts else True))
+        return texts, len(names), more
+    return 0, 0, []
 
 SEP = r"&&|\|\||;|\||\n"
 
@@ -3767,11 +3896,16 @@ for at, seg in in_turn():
         dest = next((w for w in args if w == "-" or not w.startswith("-")), "~")
         base = move(dest, base)
         continue
-    for w in plain_writes(head, args):
-        add(w, base)
+    # A name that is the text a symbolic link holds is placed as that text, and the path the link
+    # is made at as that path (typed_link, claude-config#5433).
+    texts, count, more = typed_link(head, args)
+    for n, w in enumerate(plain_writes(head, args)):
+        add(w, base, as_typed(name_kind(n, texts, count)))
+    for w, kind in more:
+        add(w, base, kind)
     # A symbolic link reads its target from its own folder (claude-config#3855, link_reads).
     for w, folder in link_reads(head, args, base):
-        add(w, folder)
+        add(w, folder, TYPED if texts else True)
 
 # Read over the whole command too, for a script path the cut into segments split (a quoted path
 # holding a ; or |): one no segment of the command itself placed is judged where the session is,
@@ -3852,10 +3986,10 @@ BARE_LINK = r"(?<![A-Za-z0-9_.])(?:sym)?link\s+[\"\x27$@]"
 def add_placed(tok, base, written=True):
     p, known = place(tok, base)
     if p and known:
-        targets.append(p if written else TEXT + p)
+        targets.append(marked(p, written))
         raw = unfolded(tok, base)
         if raw and raw != p:
-            targets.append(raw if written else TEXT + raw)
+            targets.append(marked(raw, written))
 
 def interpreter_file(text):
     """(the interpreter, the script file it is given) for one command, or None: an inline script,
@@ -3932,19 +4066,6 @@ def file_text(p):
             return f.read(FILE_MAX).decode("utf-8", "replace"), ""
     except OSError as e:
         return None, e.strerror or "it could not be opened"
-
-# A LINK IS SYMBOLIC ONLY WHERE THAT IS SEEN (claude-config#3775). The text a link holds is let off
-# the count of names only where the words say the link is symbolic and leave no doubt: the program
-# is ln, and -s or --symbolic is an option word of its own. In a list of words that is the word
-# after "ln", written as one plain quoted word with a comma after it, never one picked by a
-# condition. Anywhere else the link is judged as the hard link it may be.
-# The letters of an option word of ln that take no word after them, in either ln (BSD and GNU):
-# -t and -S take the rest of their word, so an s behind one of them is part of a name.
-SYMBOLIC_OPTION = r"-[FLPTbdfhinrvw]*s[A-Za-z]*"
-PLAIN_OPTION = re.compile(r"(?:-[FLPTbdfhinrvw]+|--(?:backup|directory|force|interactive|logical|no-dereference|"
-                          r"no-target-directory|physical|relative|verbose)|--[a-z-]+=\S*)\Z")
-SYMBOLIC_WORD = re.compile(r"(?:--symbolic|" + SYMBOLIC_OPTION + r")\Z")
-SYMBOLIC_CALL = re.compile(r"symlink|(?<=FileUtils\.)ln_sf?\b|(?<=[\"\x27])ln(?=[\"\x27]\s*,\s*[\"\x27]" + SYMBOLIC_OPTION + r"[\"\x27]\s*,)")
 
 def script_links(text, base, bare):
     """The links a python, perl, ruby, node, php, deno or bun script makes, from its text: each quoted payload
@@ -4765,24 +4886,6 @@ def redirection_writes(r, crude):
             pass
     return r.split()
 
-def held_as_text(words, named):
-    """How many of the names of one whole link command are text the link holds: every name but
-    the last, and the one name where there is only one, where the link is seen to be symbolic
-    (SYMBOLIC_OPTION): the program is ln, and -s or --symbolic stands among its options with
-    nothing before it but options that take no word after them. 0 for the link program, which
-    makes hard links only, and wherever a name, a value, a -- or an option that takes a word
-    comes first: words cut at blanks may be a comment or part of a quoted name, and this ln
-    reads no option after its first name. The last name is always placed as written, which is
-    the stricter reading where an option names the folder first (-t)."""
-    if not words or words[0].rsplit("/", 1)[-1] != "ln":
-        return 0
-    for w in words[1:]:
-        if SYMBOLIC_WORD.match(w):
-            return max(len(named) - 1, 1)
-        if not PLAIN_OPTION.match(w):
-            break
-    return 0
-
 def place_link(text, base, crude, shell=True, whole=True):
     """Place what one link command writes: each word it is given that is no option, the link it
     makes in the folder it runs in when it is given one name, and what its redirections write.
@@ -4790,7 +4893,9 @@ def place_link(text, base, crude, shell=True, whole=True):
     or of a large script was always cut, and reads its link from the folder the link is in as ln
     whatever the program. With no shell to read it nothing is a redirection. A text that is not
     the whole command cannot say how many names the command is given. A name that is the text a
-    symbolic link holds is placed as text: judged by where it is, never as a file written (TEXT)."""
+    symbolic link holds is placed as text: judged by where it is, never as a file written (TEXT).
+    The path the link is made at is placed as a file written: the rest of a script file is not
+    read for what else it writes, so nothing here is let off on the strength of it."""
     bare, taken = text, []
     if shell:
         try:
@@ -4811,12 +4916,9 @@ def place_link(text, base, crude, shell=True, whole=True):
         add_placed(w, base, k >= texts)
     # A folder written against --target-directory= is where the links are made: a write there,
     # which the leading dash of the option kept out of the names, and no link is made here.
-    into = [w.split("=", 1)[1] for w in words[1:] if w.startswith("--target-directory=")]
+    into = joined_folders(words[1:])
     if whole and len(named) == 1 and not into:
-        # The link is called by the last part of the one name it is given. Where that part is a
-        # value the folder is still known, and the folder is placed.
-        last = named[0].strip("\"\x27").rstrip("/").rsplit("/", 1)[-1]
-        add_placed("./" + last if last and not SHELL_VALUE.search(last) else ".", base)
+        add_placed(link_alone(named[0]), base)
     # A symbolic link reads its target from its own folder (claude-config#3855, link_reads): the
     # text it holds, read there as well, with the redirections already taken out of the words.
     for w, folder in link_reads("ln" if crude else words[0].rsplit("/", 1)[-1] if words else "", words[1:], base):
@@ -6202,6 +6304,78 @@ if STAY_UNREAD[0]:
                      "when it fails, and it could not read the script file again from every folder that leaves." + "\t"
                    + STAY_WAY + "\t")
 
+# A CALL THAT IS NOTHING BUT SYMBOLIC LINK COMMANDS (NOT_ALONE, above). Each command of it, cut at &&
+# and at ;, is ln by its bare name or from /bin or /usr/bin, and is seen to make symbolic links
+# (typed_link). cp -s and install -l s make symbolic links too and say the call holds more:
+# install replaces a link standing to a folder where ln makes its link inside, and neither is
+# needed to put a tool in a scratch folder. Each word of the call is written out: no value, no
+# substitution, no pattern, no redirection, no home folder sign, no backslash, no caret, no equals
+# sign in front of a word (zsh may read one as the path of a program), and no quote mark but a
+# pair round a whole word. Each option of ln is a word of the letters the ln of a Mac takes with
+# -s and still makes a symbolic link: F, f, h, i, n, v, w, and L and P, which change only a hard
+# link. Any other option says the call holds more: one written in full or a letter that ln does
+# not take (it makes nothing there, and another ln may read it another way), one that names a
+# folder (-t) and one that keeps what stood at the last name under a second name (-b). Any other
+# command, launcher or setting, and a reading that fails, say so too.
+NOT_WRITTEN_OUT = re.compile(r"[$\x60(){}<>*?\[\]\\#|!~&^\n\r]")
+LINK_PROGRAM = re.compile(r"(?:/usr/bin/|/bin/)?ln\Z")
+LN_ALONE = re.compile(r"-[FLPfhinsvw]+\Z")
+# The options of ln that make it replace what stands at its last name, where that is a folder
+# or a link to one, in place of making its link inside.
+LN_REPLACES = re.compile(r"-[A-Za-z]*[Fhn]")
+def links_alone(text):
+    """The link commands of a command as typed that is nothing but commands seen to make
+    symbolic links, every word of them written out: for each, whether it may replace a folder
+    standing at its last name, the name its links are made at or in ("." where it is given one
+    name), and the texts they hold. None for any other command."""
+    flat = text.strip(" \t\n").replace("&&", ";")
+    if NOT_WRITTEN_OUT.search(flat):
+        return None
+    # The words are cut here at every blank, and the shell cuts at a space or a tab alone: any
+    # other blank or control character would be part of a name there and a cut here.
+    if any((c.isspace() or ord(c) < 32 or ord(c) == 127) and c not in " \t" for c in flat):
+        return None
+    found = []
+    for part in flat.split(";"):
+        words = []
+        for w in part.split():
+            if len(w) > 1 and w[0] in "\"\x27" and w[-1] == w[0]:
+                w = w[1:-1]
+            if not w or w.startswith("=") or "\"" in w or "\x27" in w:
+                return None
+            words.append(w)
+        if not words:
+            continue
+        args = words[1:]
+        if not LINK_PROGRAM.match(words[0]) or not typed_link("ln", args)[0]:
+            return None
+        names = [w for w in args if not w.startswith("-")]
+        # A word with a dash in front after the first name is a name to one ln and an option to
+        # another, and a text that ends in a slash has no name to be linked by.
+        first = min([k for k, w in enumerate(args) if not w.startswith("-")] or [len(args)])
+        if any(w.startswith("-") for w in args[first:]) or any(w.endswith("/") for w in names[:-1]):
+            return None
+        if not all(LN_ALONE.match(w) for w in args if w.startswith("-")):
+            return None
+        if len(names) == 1:
+            if names[0].endswith("/"):
+                return None
+            names = names + ["."]
+        if len(names) < 2:
+            return None
+        found.append((any(LN_REPLACES.match(w) for w in args), names[-1], names[:-1]))
+    return found or None
+if any(t.lstrip(MAYBE)[:1] in (TYPED, OWN) for t in targets):
+    try:
+        alone = links_alone(AS_TYPED)
+    except Exception:
+        alone = None
+    READING_NOW[0] = "commands"
+    if not alone:
+        targets.append(NOT_ALONE)
+    else:
+        for k, (replaces, last, texts) in enumerate(alone):
+            targets.append(LINKS + "\t".join([str(k), "1" if replaces else "0", last] + texts))
 seen = []
 for t in targets:
     if t not in seen:
@@ -6307,14 +6481,14 @@ MSG
 }
 if real_path_wanted && sc_watcher_possible; then
   targets="$(printf '%s\n' "$targets" | GATE_CWD="$cwd" python3 -B -S -c '
-import errno, fcntl, glob, os, re, stat, sys
+import errno, fcntl, glob, os, re, stat, sys, unicodedata
 
 sys.stdout.reconfigure(errors="replace")
 cwd = os.environ.get("GATE_CWD") or os.getcwd()
 ASK =sys.platform == "darwin"
 F_GETPATH = getattr(fcntl, "F_GETPATH", 50)
 O_EVTONLY = getattr(os, "O_EVTONLY", 0x8000)
-UNREAD, NAMES, MAYBE, UNTOLD, TEXT = "\x01", "\x02", "\x03", "\x04", "\x05"
+UNREAD, NAMES, MAYBE, UNTOLD, TEXT, OWN, TYPED, NOT_ALONE, LINKS = "\x01", "\x02", "\x03", "\x04", "\x05", "\x07", "\x08", "\x0b", "\x0c"
 # A DESTINATION WRITTEN AS A PATTERN (claude-config#3689). rm pay*/hooks/x.sh names no payload
 # folder and removes a payload file: the shell writes the pattern out as the files it matches, and
 # the text judged here was the pattern. So a destination holding a pattern is written out the same
@@ -6428,10 +6602,53 @@ def real(p, depth=0):
 
 out = []
 
+def replaced_link(a):
+    """Whether a link stands at a itself: what a forced symbolic link made at a replaces."""
+    try:
+        return stat.S_ISLNK(os.lstat(a).st_mode)
+    except OSError:
+        return False
+
+# THE NAMES OF A FILE A SYMBOLIC LINK POINTS AT (claude-config#5433). A link to a file is one more
+# way to write it. So the text of a link a command typed directly makes (TYPED) is let off the
+# count of names only where every name of the file is read: the
+# folder the file is in holds as many entries that are that file as the file has names. Then none
+# of its names is anywhere else, and that folder is judged by where it is. A system tool has all
+# of its names beside it. A second name of a payload file does not, and neither does any file one
+# of whose names this step did not find, which is refused as a file with more than one name is.
+# At most FOLDER_MAX entries are read.
+FOLDER_MAX = 4096
+
+def names_all_here(r, st):
+    """Whether every name of the file at the real path r is an entry of the folder r is in."""
+    found = 0
+    try:
+        with os.scandir(os.path.dirname(r) or "/") as entries:
+            for n, e in enumerate(entries):
+                if n >= FOLDER_MAX:
+                    return False
+                try:
+                    s = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if s.st_ino == st.st_ino and s.st_dev == st.st_dev and stat.S_ISREG(s.st_mode):
+                    found += 1
+    except OSError:
+        return False
+    return found == st.st_nlink
+
+# Whether a link of this call may be let off the count at all: never where the call holds more
+# than link commands (NOT_ALONE), or where its links and their texts are not placed apart.
+SPARED = [True]
+
 def judge(a, line, written=True):
     """Add what the destination a really is to out: its real path when that is under a payload
     folder, or that it could not be read, or that it is a file with more than one name. The last
-    is asked only of a file that is written: the text a symbolic link holds is not."""
+    is asked of a file that is written. It is not asked of the text a symbolic link of a script
+    file holds (False). Of the text of a link a command typed directly makes (TYPED), and of the
+    file a link points at when that link stands where such a link is made (OWN), it is asked
+    unless every name of the file is read (names_all_here). Neither is let off where the call
+    holds more than link commands."""
     try:
         r, st = real(a)
     except Unread as e:
@@ -6448,29 +6665,23 @@ def judge(a, line, written=True):
         return
     if "/payload/" in r + "/" and r != line:
         out.append(r)
-    if written and st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
-        out.append(NAMES + a + "\t" + str(st.st_nlink))
+    if st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+        if written is False:
+            unasked = True
+        elif written == OWN:
+            unasked = SPARED[0] and replaced_link(a) and names_all_here(r, st)
+        elif written == TYPED:
+            unasked = SPARED[0] and names_all_here(r, st)
+        else:
+            unasked = False
+        if not unasked:
+            out.append(NAMES + a + "\t" + str(st.st_nlink))
 
-for line in sys.stdin.buffer.read().decode("utf-8", "replace").split("\n"):
-    if not line:
-        continue
-    maybe = line.startswith(MAYBE)
-    t = line[1:] if maybe else line
-    # Text a symbolic link holds is passed on as the path it names, to be judged by its words as
-    # any path is, and its real path is asked for all but the count of its names.
-    written = not t.startswith(TEXT)
-    if not written:
-        t = t[1:]
-        line = MAYBE + t if maybe else t
-    if not maybe:
-        out.append(line)
-    if line.startswith("?") or line.startswith("/dev/") or line.startswith(UNTOLD):
-        continue
-    a = t if t.startswith("/") else os.path.join(cwd, t)
-    judge(a, line, written)
-    if maybe or not any(c in a for c in "*?[{"):
-        continue
-    # Written as a pattern: each file it matches at this moment is judged as that file typed directly is.
+def spread(a, line, written):
+    """Judge a destination written as a pattern: each file it matches at this moment is judged as
+    that file typed directly is."""
+    if not any(c in a for c in "*?[{"):
+        return
     found, more = expanded(a)
     if more or "**" in a:
         d = re.split(r"[*?\[{]", a, 1)[0].rsplit("/", 1)[0] or "/"
@@ -6483,6 +6694,197 @@ for line in sys.stdin.buffer.read().decode("utf-8", "replace").split("\n"):
     if not more:
         for g in found:
             judge(g, line, written)
+
+# WHERE THE LINKS OF A CALL OF LINK COMMANDS ALONE ARE MADE (LINKS). A link one command makes can
+# turn the folder another command makes its link in into another folder: ln -s <checkout> aa,
+# then a link at aa/payload/hooks/x. Comparing how the two paths are spelled misses two dots,
+# another letter case and a folder reached by a link standing already. So each link is placed
+# by what is on disk when the call is read. The folder it is made in is there (a link made in
+# a folder that is not there yet is never let off), and its place is the real path of that
+# folder plus its name: the last name of its command, or the name of each file linked to where
+# the last name is a folder. That last name is itself a place of the command where a link stands
+# there, whatever the options (which options make a program replace such a link is not left to
+# this reading), and where ln is given an option that replaces a folder. No place of one command
+# is a place of another, or a place looked at on the way to the folder another makes its link
+# in, and no link made inside a folder is at a place on the way to that folder. Then no link of
+# the call changes where another is made, and each is judged where it is read to be.
+# The text of a link is read the same way. A text that leads through a link the call itself
+# makes is not on disk when it is read here, so asking where it really is says nothing: aa made
+# as a link to a folder, then a link whose text is aa/<a second name of a payload file>. So
+# every place looked at on the way a text leads, read from the folder its link is in, is kept
+# as a place is, and none of them is a place a link of the call is made at. Then each text
+# leads after the call where it leads when it is read. A call that fails any of this has no
+# link let off. Letter case is folded before places are compared, which on a volume that tells
+# case apart only refuses more.
+def folded(p):
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", p).casefold())
+
+# The most links one walk follows, counted over the whole path and every link inside a link.
+# Links can each hold the one before twice (a1 a link to a0/../a0, a2 to a1/../a1), and the
+# links to follow then double with each one, so a bound on how deep links nest does not end
+# the walk. The count is a limit set here, not measured: past it the path is one the walk
+# does not place.
+LINKS_MAX = 40
+
+def trail(p, looked, left=None):
+    """The real path of the folder p. Every place looked at on the way is added to looked, as
+    the real path of the folder it is in plus its name, folded. Each folder on the way is given
+    by the path the kernel gives for it, so a folder named by its numbers (/.vol) or by another
+    path to the same volume is the place it is under any other spelling. Raises Unread once
+    one walk has followed more than LINKS_MAX links in all."""
+    left = [LINKS_MAX] if left is None else left
+    cur = "/"
+    for part in p.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            cur = os.path.dirname(cur)
+            continue
+        here = os.path.join(cur, part)
+        looked.add(folded(here))
+        try:
+            to = os.readlink(here)
+        except OSError:
+            try:
+                cur = asked(here) if os.path.isdir(here) else here
+            except OSError:
+                cur = here
+            if not cur.startswith("/"):
+                cur = here
+            continue
+        left[0] -= 1
+        if left[0] < 0:
+            raise Unread("its links never end")
+        cur = trail(os.path.join(cur, to), looked, left)
+    return cur
+
+def link_row(row):
+    """One LINKS line as: the texts, the path of the last name, whether a folder stands there,
+    the folder the links are made in, and whether the last name may itself be replaced by a
+    link (a link stands there, or ln is given an option that replaces a folder)."""
+    f = row.split("\t")
+    last = f[2]
+    d = (last if last.startswith("/") else os.path.join(cwd, last)).rstrip("/") or "/"
+    inside = os.path.isdir(d)
+    replaced = inside and last != "." and (f[1] == "1" or os.path.islink(d))
+    return f[3:], d, inside, d if inside else os.path.dirname(d), replaced
+
+def placed_apart(rows):
+    """Whether every link of a call of link commands alone is made where this step reads it to
+    be, and every text leads where it is read to lead, whatever the links of the call do. Also
+    False where a link lands on a file with several names that is not let off as a link
+    standing there is. Each place under a payload folder, and the real path of what stands at
+    a place when that is under one, is added to out as it is read."""
+    made, looked, led = [], [], []
+    for row in rows:
+        texts, d, inside, folder, replaced = link_row(row)
+        if not texts or not os.path.isdir(folder):
+            return False
+        seen = set()
+        at = trail(folder, seen)
+        if not inside:
+            # A link standing at the last name that points at nothing is no folder now, and is
+            # one once another link of the call makes what it points at: the way it leads is
+            # looked at too.
+            trail(d, seen)
+        names = [os.path.basename(t.rstrip("/")) for t in texts] if inside else [os.path.basename(d)]
+        if any(n in ("", ".", "..") for n in names):
+            return False
+        spots = [os.path.join(at, n) for n in names]
+        # One command given several texts makes its links one after another, so a link of it
+        # made on the way to its own folder moves where the next is made.
+        if inside and set(folded(p) for p in spots) & seen:
+            return False
+        # A text that is not a whole path is read from the folder its link is in.
+        folders = [at]
+        if replaced:
+            if os.path.basename(d) in ("", ".", ".."):
+                return False
+            up = trail(os.path.dirname(d), set())
+            spots.append(os.path.join(up, os.path.basename(d)))
+            folders.append(up)
+        # A link replaces what stands at its place, a link standing there included, and that is
+        # written in the folder the place is in wherever the link standing there points. So a
+        # place under a payload folder is given on as a file written.
+        for p in spots:
+            if "/payload/" in folded(p) + "/":
+                out.append(p)
+        # What stands at each place is judged as the first step judges the path a link is made
+        # at, which that step reads only where the link is named whole and may place by how
+        # its folder is written: a real path under a payload folder is given on, and a file
+        # with several names is let off only where a link to it stands there.
+        for p in spots:
+            r, st = real(p)
+            if r is not None and "/payload/" in r + "/":
+                out.append(r)
+            if (st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink > 1
+                    and not (replaced_link(p) and names_all_here(r, st))):
+                return False
+        way = set()
+        for t in texts:
+            for start in folders:
+                trail(os.path.join(start, t), way)
+        made.append(set(folded(p) for p in spots))
+        looked.append(seen)
+        led.append(way)
+    for i, places in enumerate(made):
+        for j in range(len(made)):
+            if i != j and places & (made[j] | looked[j]):
+                return False
+        if any(places & way for way in led):
+            return False
+    return bool(made)
+
+# WHERE THE TEXT OF A LINK IS READ FROM. A text that is not a whole path is read from the folder
+# its link is in. The first step places it by how that folder is written, which is another
+# folder where two dots follow a standing link: ln -s hard.md tosub/../q makes q in the folder
+# above the one tosub leads to, and hard.md is read there. So each text of a call of link
+# commands alone is judged once more, from the folder its link is made in as the system gives
+# it, and from the folder of a last name the command may replace. Where the system gives no
+# path for the folder the text is joined to it as written, two dots kept, and the system
+# resolves those the same way when the joined path is asked about.
+def texts_where_read(rows):
+    """Each text of the link commands of rows as the path it is read at."""
+    found = []
+    for row in rows:
+        texts, d, inside, folder, replaced = link_row(row)
+        for start in [folder] + ([os.path.dirname(d)] if replaced else []):
+            try:
+                start = real(start)[0] or start
+            except Exception:
+                pass
+            found += [os.path.join(start, t) for t in texts]
+    return found
+
+lines = [x for x in sys.stdin.buffer.read().decode("utf-8", "replace").split("\n") if x]
+link_rows = [x[1:] for x in lines if x.startswith(LINKS)]
+try:
+    SPARED[0] = NOT_ALONE not in lines and placed_apart(link_rows)
+except Exception:
+    SPARED[0] = False
+for line in lines:
+    if line == NOT_ALONE or line.startswith(LINKS):
+        continue
+    maybe = line.startswith(MAYBE)
+    t = line[1:] if maybe else line
+    # Text a symbolic link holds is passed on as the path it names, to be judged by its words as
+    # any path is, and its real path is asked for all but the count of its names. So is the path
+    # a symbolic link is made at, whose count of names is asked of what stands at the path itself.
+    written = True
+    if t[:1] in (TEXT, OWN, TYPED):
+        written = False if t[:1] == TEXT else t[:1]
+        t = t[1:]
+        line = MAYBE + t if maybe else t
+    if not maybe:
+        out.append(line)
+    if line.startswith("?") or line.startswith("/dev/") or line.startswith(UNTOLD):
+        continue
+    a = t if t.startswith("/") else os.path.join(cwd, t)
+    judge(a, line, written)
+    if not maybe:
+        spread(a, line, written)
+for a in texts_where_read(link_rows):
+    judge(a, MAYBE + a, TYPED)
 seen = []
 for t in out:
     if t not in seen:
@@ -6537,9 +6939,12 @@ while IFS= read -r t; do
       refuse_real="$t"; break ;;
     # A word that only may be a path, left unresolved because the watcher went between two
     # readings of it: with no watcher nothing below would refuse it either.
-    $'\x03'*) continue ;;
-    # The text a symbolic link holds, left marked for the same reason: judged by its words.
-    $'\x05'*) t="${t#?}" ;;
+    # So is a word kept from the rest of a call that makes a link, which is only ever asked where
+    # it really is.
+    $'\x03'*|$'\x0b'*|$'\x0c'*) continue ;;
+    # The text a symbolic link holds, and the path one is made at, left marked for the same
+    # reason: judged by their words.
+    $'\x05'*|$'\x07'*|$'\x08'*) t="${t#?}" ;;
     /*) ;;
     *)  t="$cwd/$t" ;;
   esac
