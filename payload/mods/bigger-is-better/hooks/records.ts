@@ -13,6 +13,8 @@
 //   rotated/, and nothing is deleted.
 // - errors.jsonl: the mod's own failures, each written by a call of its own, so the failure of a
 //   write to one of the other two is still kept.
+// - archive.jsonl: a record moved out of the mod's store, whole, under its store key. Appended to
+//   and never rotated here; pruning it to one year comes with claude-config#5555.
 
 import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
@@ -27,6 +29,7 @@ export const DIR_SHOWN = `~/${HOME_DIR}`
 export const DECISIONS = 'decisions.jsonl'
 export const EVENTS = 'events.jsonl'
 export const ERRORS = 'errors.jsonl'
+export const ARCHIVE = 'archive.jsonl'
 
 /** The format every line is written in. A reader that meets a larger number reads what it knows and never refuses the file. */
 export const FORMAT = 1

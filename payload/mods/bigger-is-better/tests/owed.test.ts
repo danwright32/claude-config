@@ -1256,7 +1256,11 @@ test('a released offer of no bigger version asks whether to keep it or look for 
 
 // ---- What the store keeps of a question ----
 
-test('an answered question is removed from the store once it is as old as the store keeps things, and an unanswered one never is', KIT_SCOPE_LIVE, async ($, on) => {
+/** Every question the store holds, by its store key. */
+const owedKeys = (w: TW) => Object.keys(w.store).filter(k => k.startsWith('owed:'))
+
+/** A question kept unanswered past KEEP_DAYS, then answered: what the store held under its key just after the answer. */
+const answeredOne = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
   const w = await asleepWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
   await w.clock.advance((KEEP_DAYS + 30) * DAY)
@@ -1267,14 +1271,36 @@ test('an answered question is removed from the store once it is as old as the st
   await end($, w)
   w.ctl.answer = 'Stop at what was built (Recommended)'
   await ask($, await recommended($, 't1', 'keep', KEEP_WHY))
-  await w.clock.advance((KEEP_DAYS - 1) * DAY)
+  const [key] = owedKeys(w)
+  return { w, key: key as string }
+}
+
+test('an answered question is archived whole and removed from the store a day after its answer, and an unanswered one never is', KIT_SCOPE_LIVE, async ($, on) => {
+  const { w, key } = await answeredOne($, on)
+  await w.clock.advance(DAY / 2)
   await again($, w, 's3')
-  expect(owedKept(w)).toHaveLength(1)
-  await w.clock.advance(2 * DAY)
+  expect(owedKeys(w)).toEqual([key])
+  expect(w.archive()).toEqual([])
+  const held = structuredClone(w.store[key])
+  await w.clock.advance(DAY)
   await again($, w, 's4')
   expect(owedKept(w)).toEqual([])
-  expect(w.events().filter(e => e.kind === 'owed-removed')).toHaveLength(1)
+  const archived = w.archive()
+  expect(archived).toHaveLength(1)
+  expect(archived[0]).toMatchObject({ kind: 'archived', key })
+  expect(archived[0]?.value).toEqual(held)
+  expect(w.events().filter(e => e.kind === 'owed-removed')).toEqual([expect.objectContaining({ keepDays: 1 })])
   expect(w.decisions().some(l => l.kind === 'owed-answered')).toBe(true)
+})
+
+test('an answered question whose archive line cannot be written stays in the store past the day', KIT_SCOPE_LIVE, async ($, on) => {
+  const { w, key } = await answeredOne($, on)
+  w.ctl.appendFails = ['archive.jsonl']
+  await w.clock.advance(2 * DAY)
+  await again($, w, 's3')
+  expect(owedKeys(w)).toEqual([key])
+  expect(w.archive()).toEqual([])
+  expect(w.events().filter(e => e.kind === 'owed-removed')).toEqual([])
 })
 
 test('a stored question is read by the format that wrote it, field by field, and one that does not read is the guard’s own failure, said, with the others still listed'.replace('’', "'"), KIT, async ($, on) => {
