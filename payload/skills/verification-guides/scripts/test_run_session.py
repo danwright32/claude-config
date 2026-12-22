@@ -24,6 +24,7 @@ from run_fixture import (  # noqa: E402
     wait_not_running,
 )
 import children  # noqa: E402
+import permissions  # noqa: E402
 
 # Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
 tearDownModule = children.end_of_suite
@@ -752,21 +753,9 @@ class HandOffTests(unittest.TestCase):
         for name in ("a.py", "b.py", "c.py"):
             with open(os.path.join(source, "scripts", name), "w") as f:
                 f.write("# %s\n" % name)
-        unreadable = os.path.join(source, "scripts", "b.py")
-        os.chmod(unreadable, 0)
-        self.addCleanup(os.chmod, unreadable, 0o600)
-        # Root, and any user allowed past file modes, reads the file anyway, so the copy cannot be
-        # made to fail here and a red would not tell a fault from that.
-        try:
-            open(unreadable).close()
-        except PermissionError:
-            pass
-        else:
-            self.skipTest("UNMEASURED, not passed: this user (uid %d) reads a file with no read permission,"
-                          " so no copy can be made to fail partway" % os.geteuid())
         dest = pinned.copy_folder(self.RID, self.home)
         os.makedirs(os.path.dirname(dest))
-        with self.assertRaises(PermissionError):
+        with permissions.taken_away(os.path.join(source, "scripts", "b.py"), 0), self.assertRaises(PermissionError):
             pinned.keep(dest, source=source)
         self.assertEqual(os.listdir(os.path.dirname(dest)), [], "a partial copy was left in the run's folder")
 
