@@ -1,12 +1,3 @@
-// The exempt pairings feature: the pairing tool. A pairing is a kind of work with what it is for.
-// With a path, the tool writes the pass a job of an exempt pairing is built under, and only for a
-// pairing the committed list (pairings.json) holds. With `asking`, it keeps a question for Dan about
-// exempting a pairing or switching one back, through the questions feature, so the turn end asks
-// it and his answer is recorded as his.
-//
-// The guard never writes the list. His answer tells the session to open a pull request, and the
-// pairing is exempt on a Mac only once that file is installed there.
-
 import type { EngineInterface, On } from 'claude-code'
 import type { Parts } from './asked.ts'
 import { GUARD, MOD, type OffersTool } from './feature.ts'
@@ -22,6 +13,7 @@ import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing,
 import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placedThere, refusal, refused, replacedBy, replacedSaid, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { PAIRING_TOOL, tally } from './review.ts'
+import { reads } from './settled.ts'
 import { fault, step } from './step.ts'
 
 /** What Dan can be asked about a pairing. */
@@ -142,6 +134,11 @@ export const askedIn = (kept: unknown): string | undefined => {
   if (!isFields(kept)) return undefined
   return typeof kept.v === 'number' ? ASK_READERS.get(kept.v)?.(kept) : undefined
 }
+
+reads('pairingAsk', (_pairing, kept) => {
+  const question = askedIn(kept)
+  return question === undefined ? undefined : { question }
+})
 
 const SUBJECT_PREFIX = 'pairing:'
 

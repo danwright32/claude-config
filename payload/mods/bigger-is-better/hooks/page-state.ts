@@ -1,24 +1,7 @@
-// What became of the page that explains an offer, and each page the guard let through.
-//
-// Two records, both in the guard's store, both written here and nowhere else:
-//
-//   page:<offer id>        where the page of that offer stands: asked for and no publish of it
-//                          seen yet, shown (a publish of it came back with no error), or not shown,
-//                          with why. The offer's picker is worded from it (offer.ts), so a page
-//                          that was not shown is said in the picker Dan answers.
-//   published:<address>    one page the guard let through, under an address claude.ai gave it,
-//                          with the offer it explains. A page has more than one address (its
-//                          slug, and the id in its link, which is another word), and it is kept
-//                          once under each, so a later call is known by whichever it names. The
-//                          page check (published.ts) refuses any later change to an artifact at
-//                          one of them.
-//
-// A caller can rely on: a record that does not read as one throwing, never read as no record; and
-// nothing here removing a record. Each is a few words, and how long they are kept is not decided
-// here.
-
 import type { EngineInterface } from 'claude-code'
 import { isTime, isWords, among } from './kept-values.ts'
+import { reads } from './settled.ts'
+import { put } from './versions.ts'
 
 /** Why a page Dan asked for was not shown to him. */
 export const NOT_SHOWN_WHYS = ['no-publish', 'no-tool', 'unwritten', 'failed', 'refused'] as const
@@ -71,7 +54,15 @@ const readState = (offer: string, kept: unknown): PageState => {
   return bad('where it stands')
 }
 
-/** Where the page of offer `id` stands, or undefined where no page of it was ever asked for. Throws on a record that does not read as one. */
+reads('page', (offer, kept) => {
+  try {
+    const page = readState(offer, kept)
+    return { at: Date.parse(page.at), session: page.session }
+  } catch {
+    return undefined
+  }
+})
+
 export async function pageState($: EngineInterface, id: string): Promise<PageState | undefined> {
   const kept: unknown = await $.store.get(`${PAGE_PREFIX}${id}`)
   return kept === undefined || kept === null ? undefined : readState(id, kept)
@@ -79,10 +70,9 @@ export async function pageState($: EngineInterface, id: string): Promise<PageSta
 
 type Stood = { state: 'asked' } | { state: 'shown'; tool: string; address: string | null; version: string | null } | { state: 'unshown'; why: NotShownWhy }
 
-/** Writes where the page of offer `id` stands now, over wherever it stood, and reads it back. Throws where the store did not keep it. */
 export async function keepPageState($: EngineInterface, id: string, stood: Stood): Promise<PageState> {
   const next = { v: FORMAT, offer: id, at: new Date(await $.clock.now()).toISOString(), session: await $.session.id(), ...stood }
-  await $.store.set(`${PAGE_PREFIX}${id}`, next)
+  await put($, `${PAGE_PREFIX}${id}`, next)
   const back = await pageState($, id)
   if (back === undefined || back.state !== stood.state || back.at !== next.at) throw new Error('the store did not keep where the page stands')
   return back
@@ -104,11 +94,10 @@ export async function publishedAt($: EngineInterface, address: string): Promise<
   return { v: 1, address, offer: kept.offer, version: kept.version, tool: kept.tool, at: kept.at, session: kept.session }
 }
 
-/** Records one page the guard let through, and reads it back. Throws where the store did not keep it. */
 export async function keepPublished($: EngineInterface, page: { address: string; offer: string; version: string | null; tool: string }): Promise<Published> {
   if (!ADDRESS.test(page.address)) throw new Error('the address does not read as one')
   const next: Published = { v: FORMAT, ...page, at: new Date(await $.clock.now()).toISOString(), session: await $.session.id() }
-  await $.store.set(`${PUBLISHED_PREFIX}${page.address}`, next)
+  await put($, `${PUBLISHED_PREFIX}${page.address}`, next)
   const back = await publishedAt($, page.address)
   if (back === undefined || back.offer !== page.offer) throw new Error('the store did not keep the published page')
   return back

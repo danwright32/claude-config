@@ -30,6 +30,7 @@ import run_fixture as runs  # noqa: E402
 import test_run_session_egress as forged  # noqa: E402
 import verification as v  # noqa: E402
 import children  # noqa: E402
+import permissions  # noqa: E402
 
 # Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
 tearDownModule = children.end_of_suite
@@ -2399,11 +2400,8 @@ class QuotedRefusalRunTests(runs.RunFixture):
         sha = self.commit()
         kept = egress.kept_root(self.home)
         os.makedirs(os.path.join(kept, "locks"))
-        os.chmod(kept, 0o500)
-        try:
+        with permissions.taken_away(kept, 0o500):
             r = self.start(sha)
-        finally:
-            os.chmod(kept, 0o700)
         self.assertEqual(r.returncode, 8, r.stderr)
         rid = self.only_receipt_id()
         self.assertIn("verification: start-error:", r.stderr)
