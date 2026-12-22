@@ -76,6 +76,10 @@ for (const [what, input] of [
   ['touches a safety control', withPath(PLAIN, 'bigger.safetyControls', 'the sign in check')],
   ['is a visual design', withPath(PLAIN, 'kindOfWork', 'visual design')],
   ['says it deletes rows for good', withPath(PLAIN, 'bigger.risk', 'It deletes production rows for good.')],
+  ['says it could destroy data', withPath(PLAIN, 'bigger.risk', 'A wrong filter could destroy data.')],
+  ['says it is not reversible', withPath(PLAIN, 'bigger.risk', 'The change is not reversible.')],
+  ['says it empties a table', withPath(PLAIN, 'bigger.what', 'Truncates the runs table each night.')],
+  ['says it cannot be undone, with a curly apostrophe', withPath(PLAIN, 'bigger.breaks', 'a sent report can\u2019t be undone')],
   ['says it cannot be undone', withPath(PLAIN, 'bigger.breaks', "a sent report can't be undone")],
 ] as const)
   test(`Dan is still asked where the recommended version ${what}`, KIT, async ($, on) => {

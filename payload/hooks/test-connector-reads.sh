@@ -58,6 +58,7 @@ mcp__plugin_cloudflare_cloudflare-api__execute mcp__acme__query mcp__acme__fetch
 mcp__acme__get_or_create_user mcp__acme__fetch_and_delete mcp__acme__get_api_key mcp__acme__list_secrets
 mcp__acme__getting_started mcp__monitor__run mcp__acme__monitors mcp__acme
 mcp__acme__find_replace mcp__acme__list_archive mcp__acme__list_unsubscribe mcp__acme__search_subscribe
+mcp__acme__list_drop mcp__acme__find_modify
 """.split()
 
 
@@ -89,13 +90,28 @@ for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "delete from t"
                    ("mcp__acme__query_graph",{"query": "mutation { issueDelete(id: 1) { success } }"}),
                    ("mcp__acme__search_graphql", {"query": "mutation { issueDelete(id: 1) { success } }"}),
                    ("mcp__http__fetch_url", {"url": "https://example.com", "method": "POST"}),
+                   ("mcp__acme__search_rows", {"query": "delete from t"}),
+                   ("mcp__acme__read_query", {"query": "DELETE FROM t"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select '--'; delete from t"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select '/*'; drop table t; select '*/'"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "insert t values (1)"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select * into new_t from t"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "explain analyze update t set a = 1"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select 1 " * 20000}),
+                   ("mcp__http__fetch_page", {"httpMethod": "POST"}),
+                   ("mcp__acme__query_graph", {"query": "mutation X @d { a }"}),
+                   ("mcp__acme__query_graph", {"query": "mutation" + " " * 15000 + "{ a }"}),
                    ("mcp__http__fetch_page", {"request": [{"body": "x"}]}),
                    ("mcp__http__fetch_page", {"url": "https://example.com/?q=1"})]:
     got = decide(tool, sent)
-    check("a read by name whose input can change something is left to the usual check: " + tool + " " + json.dumps(sent), got == "none", got)
+    check("a read by name whose input can change something is left to the usual check: " + tool + " " + json.dumps(sent)[:90], got == "none", got)
 for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "select 1"}),
                    ("mcp__acme__fetch_thing", {"method": "GET", "id": "1"}),
                    ("mcp__acme__search_docs", {"query": "how to delete a user"}),
+                   ("mcp__RegalMCP__query-regal-kb", {"query": "do not call list"}),
+                   ("mcp__RegalMCP__query-regal-kb", {"query": "create a trigger"}),
+                   ("mcp__RegalMCP__read_resource", {"uri": "regal://docs/journeys"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select 'delete from t' as note, updated_at from t"}),
                    ("mcp__acme__search_docs", {"query": "genetic mutation rates"})]:
     got = decide(tool, sent)
     check("a read whose input changes nothing is approved: " + tool + " " + json.dumps(sent), got == "allow", got)

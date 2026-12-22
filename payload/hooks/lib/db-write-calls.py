@@ -591,7 +591,9 @@ APPROVED_SUPABASE_RUNS = {("db", "query"), ("migration", "up"), ("migration", "d
                           ("migration", "squash")}
 APPROVED_SUPABASE_FLAGS = {"--linked", "--remote", "--local", "--yes", "-f", "--file", "-o", "--output",
                            "--output-format", "--workdir", "--debug", "--status", "--include-all", "--version", "--last"}
-OTHER_ADDRESS = re.compile(r"--db-url|postgres(?:ql)?://")
+OTHER_ADDRESS = re.compile(r"--db(?:-url|[^\s=]*\{)")
+QUOTED_SPAN = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.", re.S)
+SHELL_FILLS_IN = re.compile(r"[*?()\[\]{}^~#$!]")
 CLIENT_DATABASES = {"supabase": "supabase", "snowsql": "snowflake"}
 
 
@@ -610,7 +612,7 @@ def standing_run_database(finding, command):
     None: never a function deploy, a run that adds to the bill, a run sent to a database by its
     address, or a command that could hide one."""
     why = finding[0]
-    if OTHER_ADDRESS.search(command) or is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
+    if OTHER_ADDRESS.search(re.sub(r"\\\n|[\"'\\]", "", command)) or is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
         return None
     if why.startswith("a database client is named in a command"):
         if re.search(r"functions|deploy|create", command):
@@ -623,7 +625,7 @@ def standing_run_database(finding, command):
 def whole_supabase_write(command, found, sw, cwd):
     """Whether the whole command is one Supabase CLI run that writes statements or migration
     records, by both readings of it, so approving it approves nothing else."""
-    if not found or read_crudely(command, sw, cwd):
+    if not found or SHELL_FILLS_IN.search(QUOTED_SPAN.sub("", command)) or read_crudely(command, sw, cwd):
         return False
     plain = plain_supabase(command, sw, cwd)
     if plain is None:

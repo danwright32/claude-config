@@ -12,16 +12,27 @@ CHANGE_WORDS = {
     "assign", "unassign", "post", "put", "patch", "restore", "trash", "purge", "clear", "close", "start", "stop",
     "approve", "reject", "import", "register", "revoke", "grant", "enable", "disable", "submit", "trigger", "mark",
 }
-REQUEST_KEYS = {"url", "uri", "body", "headers", "mutation"}
+CHANGE_WORDS |= {
+    "drop", "modify", "change", "alter", "truncate", "destroy", "erase", "wipe", "append", "duplicate", "clone", "copy",
+    "transfer", "refund", "charge", "pay", "buy", "purchase", "invite", "block", "unblock", "ban", "mute", "lock", "unlock",
+    "reopen", "resolve", "dismiss", "acknowledge", "snooze", "flush", "kill", "terminate", "restart", "reboot",
+}
+REQUEST_KEYS = {"url", "body", "headers", "mutation"}
 READING_METHODS = {"get", "head"}
-SQL_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
-SQL_OBJECT = r"(?:table|view|index|schema|database|function|procedure|role|user|policy|trigger|type|sequence|warehouse|stage|task)\b"
-WRITES_DATA = re.compile(r"\binsert\s+(?:overwrite\s+)?into\b|\bupdate\s+[^;]*?\sset\s|\bdelete\s+from\b|\bmerge\s+into\b"
-                         r"|\bselect\b[^;]*\binto\s"
-                         r"|\bcreate\s+(?:or\s+replace\s+)?(?:\w+\s+){0,2}" + SQL_OBJECT +
-                         r"|\b(?:drop|alter)\s+(?:\w+\s+)?" + SQL_OBJECT +
-                         r"|(?:^|;)\s*(?:truncate|grant|revoke|call|copy|exec|execute|do|vacuum|refresh|put|remove)\s+\S", re.I)
-GRAPHQL_CHANGE = re.compile(r"\b(?:mutation|subscription)\b\s*\w*\s*(?:\([^)]*\)\s*)?\{", re.I)
+LONGEST_READ_VALUE = 20000
+SQL_WORD = re.compile(r"\w+(?:-\w+)*")
+SQL_QUOTED_OR_COMMENT = re.compile(r"'[^']*'|\"[^\"]*\"|--[^\n]*")
+SQL_QUOTING_UNSURE = ("\\", "/*", "#", "$$", "`")
+SQL_WRITES = {
+    "insert", "update", "delete", "merge", "upsert", "replace", "create", "drop", "alter", "truncate", "grant", "revoke",
+    "call", "copy", "exec", "execute", "do", "vacuum", "refresh", "put", "remove", "undrop", "reindex", "comment", "unload",
+}
+SQL_WRITE_PAIRS = {("insert", "into"), ("insert", "overwrite"), ("delete", "from"), ("merge", "into")}
+SQL_OPENINGS = {"select", "with", "explain"}
+PROSE_AFTER = {
+    "a", "an", "the", "my", "our", "your", "this", "that", "these", "those", "not", "i", "we", "you", "they", "it", "new",
+    "how", "to", "on", "in", "of", "for", "and", "or", "is", "are",
+}
 NOUNS = re.compile(r"\b(?:public and private|rule set|simulation run)\b")
 SECRET_WORDS = {
     "key", "keys", "secret", "secrets", "credential", "credentials", "password", "passwords", "token", "tokens",
@@ -69,13 +80,39 @@ def keys(value):
             yield from keys(v)
 
 
-def may_change(verb, tool_input):
+def statement_words(text):
+    return [w.lower() for w in SQL_WORD.findall(text)]
+
+
+def statement_writes(said):
+    if not said:
+        return False
+    if said[0] in SQL_WRITES and len(said) > 1 and said[1] not in PROSE_AFTER:
+        return True
+    if any(pair in SQL_WRITE_PAIRS for pair in zip(said, said[1:])):
+        return True
+    return said[0] in SQL_OPENINGS and ("into" in said or "update" in said and "set" in said)
+
+
+def text_may_change(text):
+    if len(text) > LONGEST_READ_VALUE:
+        return True
+    said = statement_words(text)
+    if "{" in text and ("mutation" in said or "subscription" in said):
+        return True
+    if said and said[0] in SQL_OPENINGS | SQL_WRITES and any(mark in text for mark in SQL_QUOTING_UNSURE):
+        return bool(SQL_WRITES & set(said))
+    return any(statement_writes(statement_words(s)) for s in SQL_QUOTED_OR_COMMENT.sub(" ", text).split(";"))
+
+
+def may_change(tool_input):
     if any(REQUEST_KEYS & set(words(k)) for k in keys(tool_input)):
         return True
     for key, value in fields(tool_input):
-        if key.lower() == "method" and str(value).lower() not in READING_METHODS:
+        named = set(words(key))
+        if named & {"method", "verb"} and str(value).lower() not in READING_METHODS:
             return True
-        if isinstance(value, str) and (GRAPHQL_CHANGE.search(value) or verb == "query" and WRITES_DATA.search(SQL_COMMENT.sub(" ", value))):
+        if isinstance(value, str) and ("uri" in named and value.strip().lower().startswith("http") or text_may_change(value)):
             return True
     return False
 
@@ -97,4 +134,4 @@ def is_read(tool, tool_input):
     judged = NOUNS.sub("noun", " ".join(said)).split()
     if not said or said[0] not in READ_VERBS or set(judged) & (CHANGE_WORDS | SECRET_WORDS):
         return False
-    return (len(said) > 1 or said[0] in READ_ALONE) and not may_change(said[0], tool_input)
+    return (len(said) > 1 or said[0] in READ_ALONE) and not may_change(tool_input)

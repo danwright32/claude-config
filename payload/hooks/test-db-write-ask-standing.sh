@@ -61,6 +61,12 @@ expect_bash "a lone supabase migration repair is approved" allow "supabase migra
 expect_bash "a write to another database by its address is still asked about" ask "supabase db query --db-url postgresql://u:p@db.other-host.example/app 'delete from runs'"
 expect_bash "a push to another database by its address is still asked about" ask "supabase db push --db-url=postgresql://u:p@db.other-host.example/app"
 expect_bash "a write to an address in a variable is still asked about" ask 'supabase db query --db-url "$OTHER" "delete from runs"'
+expect_bash "a write to another database is asked about however its option is quoted" ask 'supabase db query "--db"-url="$OTHER" "delete from runs"'
+expect_bash "a write to another database is asked about when its option is built from braces" ask "supabase db query --db{-url,} x 'delete from runs'"
+expect_bash "a linked write whose text holds an address is approved" allow "supabase db query --linked \"update t set link = 'postgres://x'\""
+expect_bash "a pattern that runs a command as zsh fills it in is not approved" none "supabase db query --linked 'delete from runs' a(e:'touch b':)"
+expect_bash "a pattern the shell fills in is not approved" none "supabase db query --linked -f *.sql"
+expect_bash "a star inside the quoted statement is approved" allow "supabase db query --linked 'delete from runs where n = (select count(*) from t)'"
 expect_bash "deleting a function is not approved for words written after it" none "supabase functions delete f migration up"
 expect_bash "removing a secret is not approved for words written after it" none "supabase secrets unset KEY migration up"
 expect_bash "deleting a stored file is not approved for words written after it" none "supabase storage rm db query 'delete from runs'"

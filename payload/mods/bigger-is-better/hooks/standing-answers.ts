@@ -25,9 +25,9 @@ export const standingKept = (kept: unknown): Partial<ByStanding> => {
 
 export const judgedBy = (since: string | undefined): string => (since === undefined ? 'You judged' : `Your standing answer of ${since} judged`)
 
-const CANNOT_BE_PUT_BACK = /\b(?:irreversibl[ey]|unrecoverabl[ey]|permanent(?:ly)?|for good|for ever|forever|(?:cannot|can't|can not|no way to) (?:be )?(?:undone|undo|reversed|reverse|recovered|recover|restored|restore|put back)|(?:delet|eras|wip|purg|destroy)(?:es?|ed|ing|s) (?:\w+ ){0,3}(?:data|rows?|records?|tables?|files?|history|backups?|users?|accounts?|customers?))\b/i
+const CANNOT_BE_PUT_BACK = /\b(?:irreversibl[ey]|not reversible|unrecoverabl[ey]|permanent(?:ly)?|for good|for ever|forever|(?:cannot|can['\u2019]t|can not|no way to) (?:be )?(?:undone|undo|reversed|reverse|recovered|recover|restored|restore|put back)|(?:delet|eras|wip|purg|destroy|truncat)(?:es?|ed|ing|s)? (?:\w+ ){0,3}(?:data|rows?|records?|tables?|files?|history|backups?|users?|accounts?|customers?))\b/i
 
-const saysNone =(text: string, none: string): boolean => text.trim().replace(/\.$/, '').toLowerCase() === none
+const saysNone = (text: string, none: string): boolean => text.trim().replace(/\.$/, '').toLowerCase() === none
 
 export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
   if (offer.kindOfWork === 'visual design') return undefined
