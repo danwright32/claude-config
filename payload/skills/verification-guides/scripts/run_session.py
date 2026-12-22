@@ -96,7 +96,8 @@ their environment (marked_env), which every process they start inherits, through
 too. Only a process that nothing else ties is tied by it, so a process with a living parent from
 outside the run is never ended, whatever mark it carries. What launchd starts carries none of its
 asker's environment, so it is not ended: it is left running, as claude-config#5492 decided on
-2026-12-20 ("Report it in the receipt and leave it running").
+2026-12-20. It is not named in the receipt either, which that decision asked for, because nothing
+tells what launchd starts for the run from what it starts for anything else meanwhile.
 
 `stop`, finding the supervisor gone with no ending recorded, is the exception: it has no child to
 hold, so a number it signals from the run's record is pinned only by the start time the record
