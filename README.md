@@ -7153,7 +7153,9 @@ run of that workflow that runs them for as long as it waits on a head with no ch
 (`MWR_NO_CHECKS_GRACE_SECONDS`, 600 seconds, counted from the first look that found the workflow so),
 then stops and names the workflow: nothing shows a run coming, and its turn on the merge line is not
 held for the rest of its deadline. A run GitHub has created is waited on as any unfinished run is. It
-stops at once on a draft, naming `gh pr ready`, since GitHub merges no draft. A skipped job that
+stops at once on a draft, naming `gh pr ready`, since GitHub merges no draft, except in a repository
+whose drafts wait for their turn, where it has already marked the draft ready (below, "Pull requests
+open as drafts and are marked ready at their turn"). A skipped job that
 GitHub's answer names no workflow for cannot be placed, so the rule cannot tell whether its workflow
 ran anything: the gate refuses and the helper stops, each naming the checks, unless the check's
 details link shows it is another app's. `ALLOW_RED_MERGE=1`
@@ -14750,6 +14752,50 @@ draft, and marking it ready starts the run that tests it (`ready_for_review` is 
 workflow's pull request types). All three jobs are skipped and never only the parts, because the
 merge gates read a workflow that skipped some of its jobs as one that ran ("A workflow that
 skipped every job tested nothing", above).
+
+#### Pull requests open as drafts and are marked ready at their turn (#5018, phase 3)
+
+A pull request here is tested on GitHub once, at its turn to merge. Every pull request opens as a
+draft, so its suites skip on the opening push and on every push after it; the opening check's local
+run (`lib/pr-opening-check.sh`, "A pull request opens only on a head its opening check passed") and
+the session's review are what the head is read by before its turn. At its turn, holding the merge
+turn and up to date with main, `lib/merge-when-ready.sh` marks it ready for review, which starts the
+one run that tests it, and waits for that run as for any other. It is marked ready only after the
+helper's own update, so that update never cancels the run. A base that moves after the ready (a merge
+outside this Mac's turn, such as the sync's or one from the work MacBook) is still updated to, which
+cancels that run; the helper then waits for the new head's run, so the tree that merges is still the
+tree tested. A run that could not take a turn (its turn folder could not be made, say) never reaches the
+draft's turn, so it stops rather than mark the draft ready.
+
+The switch is `.claude/drafts-until-turn.json` on a repository's default branch, holding
+`{"enabled": true}`; this repository's is on. Three things read it, all through
+`lib/drafts_until_turn.py` so they never disagree about what a draft means in a repository:
+
+- The orchestrate skill's opening step runs `python3 ~/.claude/hooks/lib/drafts_until_turn.py read
+  --repo <owner>/<name>` and opens with `--draft` where it prints `on`.
+- The merge helper reads it once a run, and only for a draft: on, it marks the draft ready at its
+  turn, and a draft base of a stacked pull request held only by being a draft is waited for rather
+  than read as held. A draft base that conflicts or has a check that did not pass still stops it at
+  once, naming that (#5106). Off, a draft is held and the helper stops on it as before.
+- The old pull request sorter (`skills/next-issue/old-pull-requests.py`) reads it once a run, and
+  only when it sorts a draft: on, being a draft puts nothing to Dan, and the other rules decide,
+  except that a draft whose title or description holds it is still asked about, naming the words
+  (`HOLD_WORDS`: do not merge, don't merge, not ready to merge, draft until, work in progress, WIP,
+  on hold, and held or hold said of the pull request, plus a heading saying it is held). Off, a draft
+  is a question for him as before.
+
+Only a JSON object whose `enabled` is the JSON `true` is on, and one whose `enabled` is `false` is
+off. No file (GitHub's 404) is off. A file that is there but says neither (empty, not JSON, not an
+object, no `enabled` set to true or false) is broken, and a read that failed any other way is
+unread: neither is ever read as off. The helper stops, naming which; the sorter asks Dan, saying
+which.
+
+What it does not do. Nothing refuses a pull request opened ready where the switch is on yet: the
+opening gate is unchanged, so such a pull request is tested on every push as before, and #5605
+adds that refusal. The sync's own pull requests (`claude-sync`) open ready and merge themselves,
+outside the turn. The merge line's ahead test (`lib/merge-ahead.sh`, ELIGIBLE) still refuses a
+draft, so with every pull request a draft until its turn the line starts no ahead test here (Dan,
+2026-12-21: it stays so).
 
 What main's rule requires is a commit status named `tested`, and not the `suite` check. GitHub
 reports a skipped job as passing under the job's own name, a required check included, so a draft's

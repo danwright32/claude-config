@@ -34,6 +34,12 @@ BUCKETS. Each old pull request is sorted into one of three, by the first rule th
          or that would not be in the merge bucket itself, or of no open pull request (the
          watcher stops on both), or its base could not be read.
   merge  none of those: it has no conflict and every check on it is green.
+A draft is a question only where a draft means held. In a repository whose drafts wait for their
+merge turn (.claude/drafts-until-turn.json, read by hooks/lib/drafts_until_turn.py as the merge
+helper and the opening step read it, #5018), every pull request opens as a draft and the helper
+marks it ready at its turn, so there being a draft holds nothing: the rules above decide it, and
+so do HOLD_WORDS, a draft whose title or description holds it ("Do not merge", "Held for Dan",
+"Draft until ...", WIP) being a question.
 A section of its description saying why it is held (Held as a draft, Before merging) is quoted in
 the question and moves no pull request out of merge (Dan, 2026-12-15).
 What a pull request changes is not judged here. Dan's rule: "if it's ready to merge and all checks
@@ -228,6 +234,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib"))
 import gh_allowance  # noqa: E402
 import gh_poll  # noqa: E402
+import drafts_until_turn  # noqa: E402
 
 # The helper's sentence once a call is held by the allowance floor, so the run ends with its exit.
 HELD = None
@@ -739,6 +746,67 @@ def named(names, verb_one, verb_many):
     return f"{plural(len(names), 'check')} {verb_one if len(names) == 1 else verb_many} ({', '.join(names[:5])})"
 
 
+# Whether each repository's drafts wait for their merge turn (#5018, phase 3), read once a run.
+DRAFTS = {}
+
+# The words that hold a draft where being a draft holds nothing (#5018, phase 3): each a name and the
+# pattern for it, read in the title and the description. "held" and "hold" count only said of the
+# pull request, never bare: bare, they are in 57 of the last 100 merged descriptions here, about
+# locks, clocks and rules, which would make every draft a question.
+HOLD_WORDS = (
+    ("do not merge", r"\bdo not merge\b"),
+    ("don't merge", r"\bdon[\u2019']?t merge\b"),
+    ("not ready to merge", r"\bnot (?:yet )?ready to merge\b"),
+    ("draft until", r"\bdraft until\b"),
+    ("work in progress", r"\bwork in progress\b"),
+    ("WIP", r"(?-i:\bWIP\b)"),
+    ("on hold", r"(?-i:\b[Oo]n hold\b)"),
+    ("held", r"\b(?:this|the) (?:pull request|PR|draft|change|branch|merge) (?:is|stays) held\b|"
+             r"\bheld (?:as a draft|for (?:Dan|review|(?:a |his )?sign[ -]?off))\b|\bheld back from merging\b"),
+    ("hold", r"\bhold (?:this|it) (?:as a draft|back|until|for)\b|\bhold off (?:on )?merging\b"),
+)
+HOLD_PATTERNS = tuple((name, re.compile(p, re.I)) for name, p in HOLD_WORDS)
+
+
+def draft_held_by(pr):
+    """(where, word) for the first hold word in the pull request's title, then its description, or
+    a heading of its description that says it is held (HELD_TOPIC); None when nothing holds it."""
+    for place, text in (("title", pr.get("title")), ("description", pr.get("body"))):
+        text = str(text or "")
+        for name, pattern in HOLD_PATTERNS:
+            if pattern.search(text):
+                return place, name
+    for line in str(pr.get("body") or "").splitlines():
+        topic = heading_text(line)
+        if topic is not None and HELD_TOPIC.match(topic.strip()):
+            return "description", "held"
+    return None
+
+
+def draft_turn(where):
+    """For a draft: (the words a merge bucket adds, why it is asked about, sure as bucket() means
+    it). Where the repository's switch is on (hooks/lib/drafts_until_turn.py, the reading the merge
+    helper and the opening step share), the merge helper marks the draft ready at its turn, so being
+    a draft holds nothing and the first is set; anywhere else it is a question, and so is a switch
+    that says neither on nor off, or could not be read, which a later reading may answer."""
+    key = where.repo or ""
+    if key not in DRAFTS:
+        try:
+            verdict, why = drafts_until_turn.judge(0, gh(drafts_until_turn.api_args(where.repo or "{owner}/{repo}"), where))
+        except Unread as e:
+            verdict, why = drafts_until_turn.judge(1, str(e))
+            why = str(e) if verdict == "unread" else why
+        DRAFTS[key] = (verdict, why)
+    verdict, why = DRAFTS[key]
+    if verdict == "on":
+        return "; it is a draft, which the merge helper marks ready at its turn, starting the run that tests it", "", True
+    if verdict == "broken":
+        return "", f"it is a draft, and this repository's drafts switch ({drafts_until_turn.SWITCH}) says neither on nor off: {why}", True
+    if verdict == "unread":
+        return "", f"it is a draft, and whether this repository's drafts wait for their merge turn could not be read ({why})", False
+    return "", "it is a draft", True
+
+
 def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     """(bucket, why, sure) for one pull request of Dan's, which settle() has read. What it changes
     is not read. sure is False when it is put to Dan only for something a later reading may answer
@@ -766,12 +834,18 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     closed, unread = closed_issues(pr, where)
     if closed:
         return CLOSING, closed, True
+    turn, held = "", None
     if pr.get("isDraft"):
-        return ASK, "it is a draft", True
+        turn, why, sure = draft_turn(where)
+        if not turn:
+            return ASK, why, sure
+        held = draft_held_by(pr)
     if unread:
         return ASK, unread, False
     if waits_on_sign_off(pr.get("body") or ""):
         return ASK, "its description mentions Dan's sign off and has no line recording it as given", True
+    if held:
+        return ASK, f'it is a draft whose {held[0]} holds it ("{held[1]}")', True
     if pr.get("reviewDecision") == "CHANGES_REQUESTED":
         return ASK, "a reviewer asked for changes", True
     if pr.get("reviewDecision") == "REVIEW_REQUIRED":
@@ -789,8 +863,8 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     if own and not ready:
         # The watcher waits on what has not finished, but the words claim nothing GitHub has not said.
         if conflict == "unsaid":
-            return MERGE, f"{pr['unsaid']}, and none of its checks has failed", True
-        return MERGE, "it has no conflict and none of its checks has failed", True
+            return MERGE, f"{pr['unsaid']}, and none of its checks has failed{turn}", True
+        return MERGE, f"it has no conflict and none of its checks has failed{turn}", True
     if conflict != "none":
         return ASK, pr["unsaid"], False
     if pending:
@@ -798,7 +872,7 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     if not green:
         # Nothing to judge is not a pass: a repository whose checks stopped reads the same.
         return ASK, "no check has reported on it, so none is known to be green", True
-    return MERGE, "it has no conflict and every check on it is green", True
+    return MERGE, f"it has no conflict and every check on it is green{turn}", True
 
 
 # ---------- the kept list ----------
