@@ -847,23 +847,10 @@ PICTURE_MAX = 16 << 20
 
 
 def read_left(rdir, name):
-    """All of a file a drive call left in the receipt folder under a name of its own, such as a
-    picture. To be passed on and for nothing else: the served app wrote it. Opened as a file
-    alone (alone): raises OSError when no file of that name is there, and ValueError for a name
-    that is a path, which would be followed through whatever folders it names. Nothing past
-    PICTURE_MAX is read: a larger file, or one that grows past it while read, raises OSError
-    with errno EFBIG naming the file and its size."""
     if os.path.basename(name) != name or name in ("", ".", ".."):
         raise ValueError("%r is a path, not the name of a file in a receipt folder" % (name,))
     with os.fdopen(alone(rdir, name, os.O_RDONLY), "rb") as f:
-        size = os.fstat(f.fileno()).st_size
-        if size <= PICTURE_MAX:
-            data = f.read(PICTURE_MAX)
-            size = max(size, len(data), os.fstat(f.fileno()).st_size)
-            if size <= PICTURE_MAX:
-                return data
-    raise OSError(errno.EFBIG, "%s is %d bytes, more than the %d a picture may be, so it was not read"
-                  % (name, size, PICTURE_MAX), name)
+        return v.read_capped(f, name, PICTURE_MAX)
 
 
 def in_kept(rdir, name, flags, mode=0o600):
@@ -889,29 +876,20 @@ def open_shown(rdir, name):
     return fd
 
 
-def read_shown(rdir, name, most, end=False):
-    """At most `most` bytes of something left in the receipt folder, from its start or, with `end`,
-    its last. For a comparison or a quote and nothing else: serve can rewrite it. Raises OSError
-    when there is no file of that name (in_shown)."""
+def read_shown(rdir, name, most, part=None):
     with os.fdopen(in_shown(rdir, name, os.O_RDONLY), "rb") as f:
-        if end:
-            f.seek(max(0, os.fstat(f.fileno()).st_size - most))
-        return f.read(most)
+        return v.read_capped(f, name, most, part)
 
 
 def beside(rdir):
-    """What is in the receipt beside the run, as text, or None when nothing is there. Read to be
-    compared or quoted and for nothing else. Raises ValueError for anything but a file of a
-    receipt's size, and never waits on one: serve can leave a pipe under the name."""
     try:
-        raw = read_shown(rdir, RECEIPT, BESIDE_MAX + 1)
+        raw = read_shown(rdir, RECEIPT, BESIDE_MAX)
     except FileNotFoundError:
         return None
     except OSError as e:
         raise ValueError("it is not a file" if e.errno == errno.EINVAL else
+                         "it is larger than any receipt the harness writes" if e.errno == errno.EFBIG else
                          "it could not be opened as a file (%s)" % e.strerror)
-    if len(raw) > BESIDE_MAX:
-        raise ValueError("it is larger than any receipt the harness writes")
     return raw.decode("utf-8", "replace")
 
 
@@ -1020,9 +998,7 @@ QUOTED_MOST = v.QUOTED_LOG_MOST
 
 
 def shown_end(rdir, name, most=QUOTED_MOST):
-    """The end of something left in the receipt folder, as text for a message and nothing else:
-    serve can rewrite it. Raises OSError when it cannot be read (read_shown)."""
-    return v.quoted(read_shown(rdir, name, most, end=True).decode("utf-8", "replace"), most, end=True)
+    return v.quoted(read_shown(rdir, name, most, "end").decode("utf-8", "replace"), most, end=True)
 
 
 def shown_tail(rdir, name, limit=300):
