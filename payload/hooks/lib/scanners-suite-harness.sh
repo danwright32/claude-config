@@ -94,7 +94,11 @@ printf 'console.log(JSON.stringify({state: "missing", file: "/nowhere/repos.loca
 wn_fire(){
   ( export HOOK_TESTS_RUNNING=1 WORK_NAMES_EXTRA_HASHES="$WN_HASH" WORK_NAMES_REGISTRY_READER="${3:-$WN_READER}"; fire "$1" "$2" )
 }
-. "$_SCANNERS_HARNESS_LIB/hook-notice.sh"
+. "$_SCANNERS_HARNESS_LIB/hook-notice.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hook-notice.sh is missing, so the gate's notices cannot be judged."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 fire_stdout(){
   local payload
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"

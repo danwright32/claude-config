@@ -217,8 +217,8 @@ run in one world, `hooks/lib/scanners-suite-harness.sh` (the throwaway folder, t
 the fixture helpers, the gate call and its deadline, and the closing checks that no fixture wrote a
 record of passes into the real state folder and that no gate call ran into its deadline), each
 check moved unchanged but two (the guard that the gate's suites are not its own subjects now finds
-every suite that drives the gate, the seven on the harness and the two that set it as their gate,
-and the #1881 check now asserts the full path of the scanner it
+the seven suites on the harness and the two that set the gate as their `H`, where it found only
+the one file before, and the #1881 check now asserts the full path of the scanner it
 names): `test-scanners-before-push.sh` (the selection, the floor and the parts that
 read the checkout), `test-scanners-push-basics.sh`, `-push-budget.sh`, `-push-stops.sh`,
 `-push-records.sh`, `-push-changes.sh` and `-push-turns.sh`. Run one after another on 2026-12-22 at

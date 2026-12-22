@@ -84,11 +84,11 @@ checkout_parts(){
     || check "#2033 and the scan for undated numbers in comments and documents is selected as a suite of its own" "got=$_sel"
   _drivers="$(grep -l -E '^[^#]*([.] "[$]DIR/lib/scanners-suite-harness[.]sh"|H="[$]DIR/scanners-before-push[.]sh")' "$DIR"/test-*.sh 2>/dev/null | sed -e 's#.*/##' -e 's/[.]/[.]/g' | paste -s -d '|' -)"
   if [ "$(tr '|' '\n' <<< "$_drivers" | grep -c .)" -lt 9 ]; then
-    check "and the suites that drive this gate are found, the 7 sourcing lib/scanners-suite-harness.sh and the 2 that set H to the gate" "found: ${_drivers:-none}"
+    check "and the suites that source lib/scanners-suite-harness.sh (7) or set H to this gate (2) are found" "found: ${_drivers:-none}"
   elif grep -q -E "^[A-Z-]+ ([^ ]*/)?($_drivers)( |$)" <<< "$_sel"; then
-    check "and no suite that drives this gate is one of its own subjects" "it selected one: $_sel"
+    check "and no suite that sources the harness or sets H to this gate is one of its own subjects" "it selected one: $_sel"
   else
-    check "and no suite that drives this gate is one of its own subjects" ok
+    check "and no suite that sources the harness or sets H to this gate is one of its own subjects" ok
   fi
   grep -q '^SUITE tests/test-claude-sync.sh$' <<< "$_sel" \
     && check "and the four minute suite is never selected whole" "it would run whole: $_sel" \
