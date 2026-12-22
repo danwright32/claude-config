@@ -125,11 +125,11 @@ echo "merge-helper-sources: every shell script stays a margin under the size the
 CAP_MARGIN=2056
 
 cap_sizes() {
-  local root="$1"
-  if [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$root" && pwd -P)" ]; then
-    git -C "$root" ls-files -z
+  local root="$1" listing="$2"
+  if [ "$listing" = repo ]; then
+    bash "$HOOK_DIR/lib/repo-files.sh" "$root"
   else
-    (cd "$root" && find . -type f -not -path '*/.git/*' -not -path '*/node_modules/*' -print0)
+    (cd "$root" && find . -type f -not -path '*/.git/*' -not -path '*/node_modules/*' -print)
   fi | python3 -B -c '
 import importlib.util, os, sys
 sys.dont_write_bytecode = True
@@ -137,7 +137,7 @@ spec = importlib.util.spec_from_file_location("shell_words_cap", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sw)
 print("limit\t%d" % sw.SCRIPT_MAX_BYTES)
-for raw in sys.stdin.buffer.read().split(b"\0"):
+for raw in sys.stdin.buffer.read().split(b"\n"):
     rel = raw.decode("utf-8", "replace")
     rel = rel[2:] if rel.startswith("./") else rel
     path = os.path.join(sys.argv[2], rel)
@@ -166,9 +166,10 @@ cap_judge() {
     }' "$1"
 }
 
-if [ -f "$HOOK_DIR/../../claude-sync" ]; then cap_root="$(cd "$HOOK_DIR/../.." && pwd -P)"; helper_rel=payload/hooks/lib/merge-when-ready.sh
-else cap_root="$HOOK_DIR"; helper_rel=lib/merge-when-ready.sh; fi
-cap_sizes "$cap_root" > "$WORK/cap.sizes" 2> "$WORK/cap.err"
+cap_root="$(bash "$HOOK_DIR/lib/checkout-root.sh" "$HOOK_DIR/.." 2>/dev/null)"
+if [ -n "$cap_root" ]; then cap_listing=repo; helper_rel=payload/hooks/lib/merge-when-ready.sh
+else cap_root="$HOOK_DIR"; cap_listing=dir; helper_rel=lib/merge-when-ready.sh; fi
+cap_sizes "$cap_root" "$cap_listing" > "$WORK/cap.sizes" 2> "$WORK/cap.err"
 limit="$(awk -F'\t' '$1 == "limit" { print $2 }' "$WORK/cap.sizes")"
 if [ "${limit:-0}" -gt "$CAP_MARGIN" ] 2>/dev/null; then pass
 else fail "control: SCRIPT_MAX_BYTES could not be read from lib/shell-words.py as the gates compute it, so the size rows below compare against nothing: $(head -c 400 "$WORK/cap.err")"; limit=0; fi
@@ -200,7 +201,7 @@ mkdir -p "$WORK/cap-control/lib"
 cap_fill "$HOOK_DIR/lib/merge-when-ready.sh" "$WORK/cap-control/lib/merge-when-ready.sh" $(( limit - CAP_MARGIN / 2 ))
 printf '#!/usr/bin/env bash\n' > "$WORK/cap-control.head"
 cap_fill "$WORK/cap-control.head" "$WORK/cap-control/lib/at-margin" $(( limit - CAP_MARGIN ))
-cap_sizes "$WORK/cap-control" > "$WORK/cap-control.sizes" 2>/dev/null
+cap_sizes "$WORK/cap-control" dir > "$WORK/cap-control.sizes" 2>/dev/null
 cap_judge "$WORK/cap-control.sizes" > "$WORK/cap-control.found"
 if grep -q -F "lib/merge-when-ready.sh is $(( limit - CAP_MARGIN / 2 )) bytes, $(( CAP_MARGIN / 2 )) under the $limit the merge gates" "$WORK/cap-control.found" \
    && grep -q '^inside' "$WORK/cap-control.found"; then pass
