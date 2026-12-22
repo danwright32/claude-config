@@ -1,4 +1,4 @@
-import { pipeline, type Command } from './commands.ts'
+import { pipeline, redirectAt, type Command } from './commands.ts'
 import { SHELLS } from './program.ts'
 import { ghRepo, linkRepo } from './repo.ts'
 
@@ -81,6 +81,11 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   let lead = 0
   for (; lead < rest.length; lead++) {
     const w = rest[lead] as string
+    const taken = redirectAt(rest, lead)
+    if (taken) {
+      lead += taken - 1
+      continue
+    }
     if (!w.startsWith('-')) break
     // Each read here, once, as the global flag it is, never again by the subcommand's own table.
     if (w === '-R' || w === '--repo') flags.push({ name: w, value: (rest[++lead] as string | undefined) ?? true })
@@ -98,7 +103,9 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   let past = subAt + 1
   for (; subAt >= 0 && past < rest.length; past++) {
     const w = rest[past] as string
-    if (w === '-R' || w === '--repo') past++
+    const taken = redirectAt(rest, past)
+    if (taken) past += taken - 1
+    else if (w === '-R' || w === '--repo') past++
     else if (!w.startsWith('--repo=') && !/^-R./.test(w)) break
   }
   const actAt = sub === 'api' || subAt < 0 ? -1 : rest.findIndex((w, n) => n >= past && !w.startsWith('-'))
@@ -112,12 +119,22 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   // A flag that takes a value takes the next word whatever it starts with, as gh does
   // (`--body "- fixed X"`, `--body-file -`).
   const takeNext = (): string => rest[++k] as string
+  let ended = false
   for (; k < rest.length; k++) {
     if (k === subAt || k === actAt) continue
     const w = rest[k] as string
+    const taken = redirectAt(rest, k)
+    if (taken) {
+      k += taken - 1
+      continue
+    }
+    if (ended) {
+      plain.push(w)
+      continue
+    }
     if (w === '--') {
-      plain.push(...rest.slice(k + 1))
-      break
+      ended = true
+      continue
     }
     if (w.startsWith('--')) {
       const eq = w.indexOf('=')

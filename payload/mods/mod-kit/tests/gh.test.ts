@@ -37,6 +37,38 @@ describe('ghArgs reads gh as pflag does', () => {
     expect([a.sub, a.act, a.positionals]).toEqual(['issue', 'comment', ['834']])
     expect(gh('gh api -X POST repos/o/r/issues -f title=x').positionals).toEqual(['repos/o/r/issues'])
   })
+  test("a redirect is the shell's, taken off wherever it stands before gh is handed its words (#5567)", () => {
+    const read = (line: string) => ghArgs(pipeline(line)[0]!.words)
+    const merge = ghArgs(['gh', 'pr', 'merge', '5', '-R', 'o/r', '--squash'])
+    for (const line of [
+      'gh pr merge 5 -R o/r --squash 2>&1',
+      'gh pr merge 5 -R o/r --squash > /tmp/out 2>&1',
+      'gh pr merge 5 -R o/r --squash >/tmp/out',
+      'gh pr merge 5 -R o/r --squash >> /tmp/out',
+      'gh pr merge 5 -R o/r --squash &> /tmp/out',
+      'gh pr merge 5 -R o/r --squash 2>/dev/null',
+      'gh pr merge 5 -R o/r --squash 2> /dev/null',
+      'gh pr merge 5 -R o/r --squash < /dev/null',
+      'gh pr merge 2>&1 5 -R o/r --squash',
+      'gh pr 2>&1 merge 5 -R o/r --squash',
+      'gh pr > /tmp/out merge 5 -R o/r --squash',
+      'gh 2>&1 pr merge 5 -R o/r --squash',
+      'gh > /tmp/out pr merge 5 -R o/r --squash',
+    ])
+      expect({ line, read: read(line) }).toEqual({ line, read: merge })
+    expect(read('gh 2>&1 -R o/r pr merge 5')).toMatchObject({ sub: 'pr', act: 'merge', positionals: ['5'], named: 'o/r', unreadable: false })
+    expect(read('gh pr merge -- 5 2>&1')?.positionals).toEqual(['5'])
+    expect(read('gh pr merge --squash 2>&1')?.positionals).toEqual([])
+    expect(read("gh issue comment 5 --body-file - <<'EOF'\nhi\nEOF")).toMatchObject({ positionals: ['5'], flags: [{ name: '--body-file', value: '-' }] })
+    expect(read('gh api repos/o/r/pulls/5 2>&1')?.api).toMatchObject({ method: 'GET', endpoint: 'repos/o/r/pulls/5' })
+    expect(read('gh 2>&1 api -X DELETE repos/o/r/git/refs/heads/x')?.api).toMatchObject({ method: 'DELETE', endpoint: 'repos/o/r/git/refs/heads/x' })
+  })
+  test("a flag's own value that looks like a redirect stays its value (#5567)", () => {
+    const read = (line: string) => ghArgs(pipeline(line)[0]!.words) as GhArgs
+    expect(flagOf(read('gh pr comment 5 --body ">" 2>&1'), '--body')).toBe('>')
+    expect(flagOf(read('gh pr comment 5 -b "> quoted line"'), '-b')).toBe('> quoted line')
+    expect(read('gh pr comment 5 --body ">" 2>&1').positionals).toEqual(['5'])
+  })
   test('only gh api carries an api reading', () => {
     expect(gh('gh pr view 5').api).toBeUndefined()
     expect(api('gh api repos/o/r/pulls/5').method).toBe('GET')
@@ -62,6 +94,10 @@ describe('the merge helper, read as the gh pr merge it runs', () => {
     expect(helperIn(`${H} https://github.com/O/Z/pull/3`).named).toBe('o/z')
     expect(helperIn('rtk bash merge-when-ready.sh 7 --repo=o/w').named).toBe('o/w')
     expect(helperIn('bash merge-when-ready.sh')).toMatchObject({ sub: 'pr', act: 'merge', positionals: [], unreadable: false })
+  })
+  test('a redirect on its line is never one of the words it is handed (#5567)', () => {
+    for (const line of [`bash ${H} 12 --repo o/r 2>&1`, `bash ${H} 2>&1 12 --repo o/r`, `bash ${H} 12 --repo o/r > /tmp/out 2>&1`, `${H} 12 --repo o/r 2>/dev/null`])
+      expect({ line, read: helperIn(line) }).toMatchObject({ line, read: { positionals: ['12'], named: 'o/r', unreadable: false } })
   })
   test('every way of running it is a run of it, its repository read from what it is handed', () => {
     const runs = [
