@@ -1,49 +1,3 @@
-// The results feature: what a job built under Dan's pick of a bigger version came to, beside what
-// that version promised, and the hold of a merge the session runs for such a job.
-//
-// The result tool records one result an offer. The guard reads the promise from the stored offer,
-// never from the call, and judges the result by promise-parts.ts: a promise with a number by the
-// number the result carries, and a promise in words from the parts the session quotes from it,
-// each marked met or short with its evidence. A call that leaves the number out, or whose parts
-// leave words of the promise out, is refused. A result short of its promise is a question the
-// guard owes Dan, kept and asked through owed.ts, and so is one not judged: a result an earlier
-// guard stored that way, or one whose promise holds no word to quote. A result that can only be
-// measured after shipping is kept with its day, and listed at each session start in its
-// repository from the day after, until a result is recorded.
-//
-// A merge is held before it runs, by a hook on Bash: only a command mod-kit reads as merging a
-// pull request, and only where the guard's own store holds a live pass for a job under a bigger
-// pick in the repository the command runs in, or a bigger pick Dan gave in this session that no
-// claim, cover or dispatch names (unclaimed.ts). Any other merge is passed on with no lookup ahead
-// of it. For such a pick the merge of an open pull request is held where neither its branch nor an
-// issue it closes holds a live pass, since a result for the pick would be refused and nothing on
-// record says the pull request is another job. For a held job GitHub is asked once, with its own
-// time limit: no result, a short or
-// unjudged result Dan has not answered, his choice of Keep building until it meets it, and a file
-// the pull request deletes whose exact path the picked version did not list each hold the merge. A
-// result that waits on Dan holds it too where its question cannot be read or worded, and so does
-// such a deleted file where the question about it cannot be kept, read or worded. A named pull
-// request that GitHub does not give holds the merge, unless GitHub says the repository has no such
-// pull request, which passes it with a line to Dan. A merge naming none holds where no pull request
-// is found for its branch and the branch may be a job's, and passes otherwise. A command that
-// cannot be read and names a merge is looked up another way and held where the guard cannot place
-// it; one that names no merge is not judged. A failure of the guard's own passes the merge and
-// says so to Dan.
-//
-// Once a merge has returned unrefused, the size of its pull request is written to the events file
-// beside the size the picked version stated, for every job with an offer on record, a released one
-// included; one past GREW_TEST_BAR is written to the decisions file as grown. Nothing is held for
-// size.
-//
-// What Dan typed at a result's questions is kept beside the result, in the store alone, and shown
-// back to him at a session start, no more than once a week. The guard writes his words to none of
-// its logs; Claude Code keeps what a session start shows in that session's transcript.
-//
-// A caller can rely on: readResult giving a stored result whole or the reason it is none, by the
-// reader of the format that wrote it; resultsWaiting never throwing, and costing one read of the
-// store's keys where the store holds no pass and no result; typedShown never throwing, and
-// costing one read of the store's keys where no record is kept beside a result.
-
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
 import { READER_ROWS, asked, readAbout, readTyped, rowsFact, typedSaid, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
@@ -65,7 +19,6 @@ import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, conver
 import {
   CLAIM_TOOL,
   COVER_TOOL,
-  KEEP_DAYS,
   NEWER_GUARD,
   PASS_LATEST,
   PASS_PREFIX,
@@ -100,6 +53,7 @@ import { FolderGone } from './programs.ts'
 import { DECISIONS, TooOld, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
+import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
 import { behind, expands, mergeOf, originOf, readable, type MergeCommand } from './watcher.ts'
 
@@ -2994,13 +2948,6 @@ async function showingsAt($: EngineInterface): Promise<{ version: number; showin
 
 const entryId = (offer: string, t: { step: Step; at: string }) => `${offer}:${t.step}:${t.at}`
 
-// Whether the record beside the result of `offer` holds words Dan typed that he has not been
-// shown. One that does not read holds none that can be shown.
-async function typedUnshown($: EngineInterface, offer: string, shown: ReadonlySet<string>): Promise<boolean> {
-  const read = readResultAsked(offer, (await storeRead($, resultAskedKey(offer))).value)
-  return 'asked' in read && read.asked.typed.some(t => !shown.has(entryId(offer, t)))
-}
-
 const STEP_ASKS: Record<Step, string> = { judge: 'did it meet what it promised?', decide: 'what now?' }
 
 // What a record beside a result names its job by. Every one written here says what happened.
@@ -3094,7 +3041,28 @@ export async function typedShown($: EngineInterface): Promise<void> {
 const settled =(r: Result): boolean => (r.verdict === 'met' || ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer !== undefined)) && (r.removal === undefined || r.removal.answer !== undefined)
 const lastAt = (r: Result): number => Math.max(Date.parse(r.at), Date.parse(r.answer?.at ?? r.at), Date.parse(r.removal?.answer?.at ?? r.at))
 
-/** One claim under a bigger pick, as a pass holds it or as its offer's record keeps it once the subject's pass named another offer. `ended` is there once it merged. */
+reads('result', (offer, kept) => {
+  const read = readResult(offer, kept)
+  if ('unread' in read) return undefined
+  const r = read.result
+  return {
+    settled: settled(r),
+    touchedAt: lastAt(r),
+    questions: [...(r.question !== undefined ? [{ owed: r.question, answered: r.answer !== undefined }] : []), ...(r.removal !== undefined ? [{ owed: r.removal.question, answered: r.removal.answer !== undefined }] : [])],
+  }
+})
+reads('asked', (offer, kept) => {
+  const read = readResultAsked(offer, kept)
+  if ('unread' in read) return undefined
+  const judge = read.asked.judge
+  return { typed: read.asked.typed.map(t => entryId(offer, t)), questions: judge !== undefined ? [{ owed: judge.question, answered: judge.answer !== undefined }] : [] }
+})
+reads('shown', (_key, kept) => {
+  const x: Fields = isFields(kept) ? kept : {}
+  const read = typeof x.v === 'number' ? TYPED_SHOWN_READERS.get(x.v)?.(x) : undefined
+  return read !== undefined && 'showings' in read ? { shown: read.showings.shown } : undefined
+})
+
 type Picked = { offer: string; subject: string; at: string; used: string; kindOfWork: Pass['kindOfWork']; whatItIsFor: Pass['whatItIsFor']; ended?: { at: string; pr?: number } }
 
 // The record that a bigger pick merged with no result, written where the store holds none for its
@@ -3181,17 +3149,6 @@ async function mergedAfter($: EngineInterface): Promise<void> {
   await mergedLooked($, { picks: () => picksWaiting($), write: (p, main, pr, by) => unrecorded($, p, main, pr, by), lines: offers => missingLines($, offers) })
 }
 
-/**
- * The results' part of a session start, for the start's one list (owed.ts `listed`): what Dan chose
- * on a result's questions is kept on the result; a settled result is removed once it is KEEP_DAYS
- * old, no pass names its offer and no subject claimed under its offer still has a pass, and none
- * is removed while a pass or a record of an offer's claimed jobs does not read; a bigger pick whose
- * pull request merged with no result is written down, the one a pass names and each its subject was
- * claimed under before, from an ended pass or, for a branch or an issue still passing, from what
- * GitHub lists (merged.ts `picksMerged`, which a look after a command calls too); and the results
- * due after shipping and the picks merged with no result in this repository are handed back as
- * lines for Dan. Never throws.
- */
 export async function resultsWaiting($: EngineInterface, cwd: string): Promise<Waiting> {
   const none: Waiting = { lines: [], counts: {} }
   const s = await step($, 'read the results waiting at this start', 'they are not listed here', async (): Promise<Waiting> => {
@@ -3203,52 +3160,21 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     const kept = await passesKept($, keys)
     const claimed = await claimedKept($, keys)
     if (claimed.unread)
-      await fault($, `read ${claimed.unread} of the records it keeps of the jobs claimed under an offer`, 'a pick claimed under one of them is not listed here, and no settled result is removed at this start', new Error(claimed.why))
+      await fault($, `read ${claimed.unread} of the records it keeps of the jobs claimed under an offer`, 'a pick claimed under one of them is not listed here', new Error(claimed.why))
     const earlier = earlierPicks(claimed.records, kept.passes)
-    // A merge is held for an earlier pick while its subject has a live pass, so its result stays as long as a pass does.
-    const named = new Set([...kept.passes.flatMap(p => (p.offer !== undefined ? [p.offer] : [])), ...earlier.flatMap(e => (e.passing ? [e.offer] : []))])
     const here = (await subjectAt($, cwd))?.main ?? null
     const results: Result[] = []
-    // Read once, and only where a result is otherwise due to be removed. A record of the showings
-    // that cannot be read counts as nothing shown, so nothing Dan typed is removed unread; the
-    // reader says that failure at a start with him at the prompt.
-    let shownOnce: ReadonlySet<string> | undefined
-    const shownIds = async (): Promise<ReadonlySet<string>> =>
-      (shownOnce ??= await showingsAt($).then(
-        s => new Set(s.showings?.shown ?? []),
-        () => new Set<string>(),
-      ))
     for (const held of all.results) {
       const read = await step($, `read what Dan chose on the result of offer ${held.offer}`, 'that result is listed as it was', async () => {
         const s = await synced($, held)
-        // A result of this repository that waits on Dan with no question kept is asked about again.
         if (s.main !== here || (s.verdict !== 'short' && s.verdict !== 'unjudged') || s.answer !== undefined) return s
         return (await openQuestion($, undefined, s, placeOf(s), () => offerFor($, s.offer))).result
       })
       const r = 'said' in read ? held : read.value
-      // A pass or a record of claimed jobs that cannot be read may name the offer, so nothing is removed while one cannot.
-      const due = kept.unread === 0 && claimed.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)
-      // Nor is a result whose record beside it holds words Dan typed and has not been shown: the
-      // record goes with the result, and the reader shows them no more than once a week. A record
-      // that cannot be asked about keeps its result too.
-      const waits = due ? await step($, `read what Dan typed at the questions of the result of offer ${r.offer}`, 'that result is kept at this start', async () => typedUnshown($, r.offer, await shownIds())) : undefined
-      if (due && waits !== undefined && 'value' in waits && !waits.value) {
-        const at = await resultAt($, r.offer)
-        if (at.result !== undefined && (await storeRemove($, keyOf(r.offer), at.version))) {
-          await event($, 'result-removed', { offer: r.offer, verdict: r.verdict, keepDays: KEEP_DAYS })
-          // The record beside it holds what Dan typed at its questions, and goes with it.
-          await step($, `remove the record kept beside the result of offer ${r.offer}`, 'it stays in the store, read by nothing', async () => {
-            const beside = await storeRead($, resultAskedKey(r.offer))
-            if (beside.value !== undefined && beside.value !== null && !(await storeRemove($, resultAskedKey(r.offer), beside.version))) throw new Error('another write got there first')
-          })
-          continue
-        }
-      }
       results.push(r)
     }
     if (here === null) return none
     const have = new Set([...results.map(r => r.offer), ...all.unread])
-    // Every bigger pick claimed in this repository with no result on record.
     const open = picksOf(kept.passes, earlier).filter(p => !have.has(p.offer) && placedIn(p.subject, here) !== undefined)
     const seek = await picksMerged($, open, [here], (p, main, pr, by) => unrecorded($, p, main, pr, by), { asks: SEEK_AT_START, mid: false })
     results.push(...seek.written.map(w => w.result))
@@ -3259,7 +3185,6 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     const lines: string[] = []
     if (due.length) lines.push(`${GUARD_SAID} has ${many(due.length, 'result')} due after shipping in ${repo}: ${some(due.map(r => `${r.shown} (offer ${r.offer}, due after ${r.date ?? ''}, promised ${quoted(r.promised.text, QUOTED_TIGHT)})`))}. ${TELL}`)
     if (missing.length) lines.push(missingSaid(missing, repo))
-    // Once the start's list has said them, a look after a command says none of them again.
     return { lines, counts: { resultsDue: due.length, resultsUnrecorded: missing.length }, ...(missing.length ? { said: () => mergedSaid($, missing.map(r => r.offer), seek.outage) } : {}) }
   })
   return 'said' in s ? none : s.value

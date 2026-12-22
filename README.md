@@ -28,8 +28,10 @@ back.
   `settings.shared.json` instead
 - `payload/settings.shared.json`: the few other `settings.json` settings both Macs share, today
   `ultracode` (off since 2026-10-06), the effort level per model, as
-  `modelSettings.<full model name>.effortLevel` (`high` for `claude-opus-5-5`, and for
-  `claude-fable-5-2` since 2026-11-09, when Fable became Dan's default model, #2547), and
+  `modelSettings.<full model name>.effortLevel` (`high` for `claude-opus-5-6` and
+  `claude-sonnet-5-6` since 2026-12-21, for the `5-5` version of each before them, which stays for
+  a session that picks the older model, and for `claude-fable-5-2` since 2026-11-09, when Fable
+  became Dan's default model, #2547), and
   `skillListingMaxDescChars` (300 since 2026-10-15, the characters of each skill description listed
   to Claude on every request), and `outputStyle` (`Explanatory` since 2026-10-30, Dan's choice for
   every session; only a built in style, `default`, `Explanatory` or `Learning`, is accepted, since a
@@ -20959,16 +20961,61 @@ can hold a `claude -p` exit past the line, up to those limits (a git read 10 sec
 of a merge 20, mod-kit's git 3); bounding them is #5009. A session with no call
 waiting ends as it did. What
 was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)" and "The programs
-an end waits on stop with its wait (#5005)". At a session
-start, where no sweep has finished in the last day, the mod removes ended passes, passes their
-session left behind and offers no pass
-names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code
-allows; `decisions.jsonl` keeps every offer whole. The records are kept in
-`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value that
+an end waits on stop with its wait (#5005)". The store
+holds 4,194,304 characters and Claude Code refuses every write past that, so the mod clears it out
+(#5555): every kind of record it keeps has one removal rule, in the table `REMOVAL_RULES` of
+`hooks/settled.ts`, and a write to a key with no rule there throws before the store is asked
+(`tests/test-bigger-is-better-store-keys.sh` reads the keys out of the hooks and fails for one the
+table does not cover). A record that is settled by its rule is written whole to `archive.jsonl`
+and only then removed, at the version it was read at; the words Dan typed at a question are left
+out of the archive line. What is never settled: a question Dan has not answered, a pass that
+still passes for more than one session, an offer waiting on him in a session still open, a pick
+of the bigger version a job was claimed under whose result is not settled, a result waiting on
+him, and anything a record that stays still names. A pick of the bigger version that nothing was
+ever claimed under and that has no result is moved to the archive 90 days after Dan picked it
+(`UNBUILT_BIGGER_PICK_KEEP_DAYS`; Dan, 2026-12-21), and the `swept` line counts those as
+`unbuiltPicks`. An offer, a claim that has ended or a dispatch of a session that has closed is
+settled a day after the session is first seen closed (the sessions open are read from
+`~/.claude/sessions`), and otherwise `KEEP_DAYS` days after it was last touched. A claim that
+has not ended is not settled by its session closing: one kept for a single session leaves
+`KEEP_DAYS` days after its last use. The list of open
+sessions is believed only when it reads whole and names the session doing the clearing out;
+otherwise no session is taken for closed. A session that starts takes itself out of the sessions
+seen closed, and one that has touched a record since it was seen closed is counted closed only
+from the clearing out that next finds it closed, so a session resumed and quit again keeps what
+it made for a day more. The record of a worktree built on no branch leaves `KEEP_DAYS` after its
+folder is first seen gone. One session clears out at a time: its turn is free to take once it is
+30 minutes old or the session holding it is no longer open. The clearing out
+runs at a session start, or after a write of a session open longer, at most once a day, and at
+once when the store refuses a write for size (that one does not count as the day's, so the
+daily one, which also prunes the archive file while it holds its turn, still runs):
+that write is then tried once more, and only a
+second refusal reaches the session, saying how full the store is and which of six things
+happened (records are still moving out, another session holds the turn and since when, the
+archive file could not be written so the finished records stay, records moved out and it is
+still full, nothing in it is finished, or the clearing out failed). A clearing out that stopped
+early says why in its `swept` line (`cutShortBy`), and only one that ran out of the time a tool
+call has carries on after the call. The
+`swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the
+platform's own figures from the refusal (`platformWould`, `platformLimit`) and the size of the
+write (`writeChars`). Every `swept` line says whether the list of open sessions was believed
+(`openSessions`), and where it was not, why, with the error of a listing that failed
+(`openSessionsError`): no session is taken for closed then. Its counts of records that did not
+read and of lasting passes left idle (`unread`, `idle`) are left off a line whose clearing out
+stopped before it judged the store, so a zero there was counted. A session is told once when
+the store is past 80% of its limit after a clearing out. A session resumed after its offer was
+archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
+The records are kept in
+`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves every file, and a value that
 is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
-moved aside whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`,
-written by a call of its own. Beside them is `pages/`, one page an offer Dan asked to have
+moved aside whole into `rotated/` at a session start once it is over 4 MiB; `errors.jsonl`,
+written by a call of its own; and `archive.jsonl`, one line a record moved out of the store,
+whose lines are dropped once they are a year old, but for the line of a pass that ended, which is
+kept for good because it is what stops a branch getting a fresh pass if the guard seeds its store
+again (Dan, 2026-12-21). The search for those lines reads the archive file and the copy a pruning
+moves aside (`archive.jsonl.pruning`), and gives no answer where either moved while it read.
+Beside them is `pages/`, one page an offer Dan asked to have
 explained, written whole each time and never removed by the guard. Every line of the three files
 carries a format version and whether the session was headless. Every step of a hook that can fail
 (the reading of one checkout, one merge, the turn end's reading of what is owed) runs through
@@ -21016,9 +21063,12 @@ branch merges, and a released job is sized against the version asked for. A revi
 branch is not judged, and is logged `not-judged` once a session: its shape is one constant in
 `hooks/agents.ts`, which the orchestrate skill's suite reads its brief against, and every branch
 under the `review/` that shape opens with counts as one, as does every branch that ends as it does
-(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). Dispatch records
-`KEEP_DAYS` days old go at a session start, and so do the records beside an agent's pass that old,
-once the pass is gone or has ended. Its passes need Claude Code 2.1.333 or newer: on an older one
+(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). A dispatch record is moved
+to the archive by the daily clearing out (`hooks/settled.ts`, #5555) `KEEP_DAYS` days after it
+was recorded, or a day after its session is first seen closed. The record beside an agent's
+pass is moved `KEEP_DAYS` days after it was kept, once that pass no longer passes, and for an
+urgent patch once its question is answered, due or gone. Its passes need Claude Code 2.1.333
+or newer: on an older one
 none is kept, and it says once a session that this Claude Code is too old for it to judge changes
 and which release it needs. After that line a call of any of its tools that meets the same failure
 is refused in a few words that point back to it, never with advice to send the call again, and
@@ -21309,12 +21359,13 @@ The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file: what
 followed each would have held line, picks by pairing, exemptions, every exempt pairing with the jobs
-it let through, questions unanswered, merges with no result, judgement time and how long each
+it let through, questions unanswered, merges with no result, judgement time, how long each
 merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
-merge command, with its milliseconds, the offers it read and the picks it looked up, #4811). A
-count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than the
-test bar as not yet measured. The end of turn issue review carries one line about the guard, at most
-once a week
+merge command, with its milliseconds, the offers it read and the picks it looked up, #4811), and
+how full the store was at its newest clearing out (the `swept` line's characters and limit, #5555).
+A count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than
+the test bar as not yet measured. The end of turn issue review carries one line about the guard,
+at most once a week
 and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
 day, merges with no result, exemptions past their bar, a record file that could not be read, a read
 of the stored offers before a merge that took more than half the 10 seconds a guard has. A line that

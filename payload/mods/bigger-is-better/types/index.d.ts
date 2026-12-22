@@ -1,7 +1,3 @@
-/**
- * Whether this session has nobody at the prompt, from its start's `isInteractive`; null until a
- * start has said. In $.state so a reload of the mod keeps it, and written on every record line.
- */
 export type BiggerIsBetterHeadless = boolean | null
 /**
  * The subject of each checkout this session read, by the checkout's root, with where its HEAD is,
@@ -75,10 +71,10 @@ export type BiggerIsBetterHandedUnreadTold = { session: string; told: string[] }
  * reason and its tool, so each is written once a session. `lines` holds those keys.
  */
 export type BiggerIsBetterFirstChange = { session: string; lines: string[] }
+export type BiggerIsBetterSettled = { session: string; looked: number; fullTold: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    // One key to a line, so a feature that keeps state adds its own line and edits no other.
     'bigger-is-better': {
       headless: BiggerIsBetterHeadless
       subjects: BiggerIsBetterSubjects
@@ -86,11 +82,8 @@ declare module 'claude-code' {
       owed: BiggerIsBetterOwed
       results: BiggerIsBetterResults
       merged: BiggerIsBetterMerged
-      // When this session's start asked GitHub about a question, by the question's id.
       owedStart: Record<string, number>
-      // The keep or build bigger questions worded as one, while that question is asked; null once it is answered.
       owedBatch: unknown
-      // The batch last ended, whole, which a hook cut once its batch is ended reads each row from.
       owedBatchEnded: unknown
       listed: BiggerIsBetterListed
       tooOldTold: BiggerIsBetterTooOldTold
@@ -99,6 +92,7 @@ declare module 'claude-code' {
       foldersGone: BiggerIsBetterFoldersGone
       handedUnreadTold: BiggerIsBetterHandedUnreadTold
       firstChange: BiggerIsBetterFirstChange
+      settled: BiggerIsBetterSettled
     }
   }
 }
