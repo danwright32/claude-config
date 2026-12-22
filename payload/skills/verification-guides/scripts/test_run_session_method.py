@@ -98,7 +98,8 @@ class MethodInWholeRuns(RunFixture):
         rid, _, rec = self.a_run_whose_app_tries_to_leave_this_mac()
         with open(os.path.join(self.ledgers(), rid + ".jsonl")) as f:
             lines = [json.loads(line) for line in f]
-        self.assertEqual([line["e"] for line in lines], ["harness"], lines)
+        self.assertEqual([line["e"] for line in lines if line["e"] != egress.COMMAND_SAID], ["harness"], lines)
+        self.assertGreaterEqual(len([line for line in lines if line["e"] == egress.COMMAND_SAID]), 3, lines)
         self.assertEqual(egress.ledger_read(os.path.join(self.ledgers(), rid + ".jsonl")), {})
         self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"]["why"])
 
