@@ -56,10 +56,19 @@ case "$*" in
     fi
     [ -n "${FAKE_GH_LIST_FAIL:-}" ] && { echo "HTTP 401: Bad credentials (https://api.github.com/graphql)" >&2; exit 1; }
     printf '%s\n' "${FAKE_GH_LIST:-[]}"; exit 0 ;;
+  "api repos/"*"/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw")
+    [ -n "${FAKE_GH_SWITCH_HANG:-}" ] && exec /bin/sleep "$FAKE_GH_SWITCH_HANG"
+    [ -n "${FAKE_GH_SWITCH_FAIL:-}" ] && { printf '%s\n' "$FAKE_GH_SWITCH_FAIL" >&2; exit 1; }
+    if [ -z "${FAKE_GH_REPO_HIDDEN:-}" ] && [ -n "${FAKE_GH_SWITCH+set}" ]; then printf '%s\n' "$FAKE_GH_SWITCH"; exit 0; fi
+    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  "api repos/"*" --silent")
+    [ -n "${FAKE_GH_REPO_HIDDEN:-}" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    exit 0 ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
 esac
 EOS
 chmod +x "$FAKEBIN/gh"
+unset FAKE_GH_SWITCH FAKE_GH_SWITCH_FAIL FAKE_GH_SWITCH_HANG FAKE_GH_REPO_HIDDEN GH_TOKEN GITHUB_TOKEN DRAFTS_UNTIL_TURN_GH 2>/dev/null || true
 cat > "$FAKEBIN/fake-clock" <<'EOS'
 #!/usr/bin/env bash
 cat "$FAKE_CLOCK_FILE" 2>/dev/null || echo 1000
