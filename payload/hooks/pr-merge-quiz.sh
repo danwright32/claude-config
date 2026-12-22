@@ -396,6 +396,7 @@ HOLDS
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
+. "$HOOK_DIR/lib/own-group.sh" 2>/dev/null
 # Every systemMessage this prints is built by lib/hook-notice.sh, so it is valid JSON whatever the
 # text holds and with or without jq (#1906). release_held needs the object without the exit.
 # shellcheck source=lib/hook-notice.sh
@@ -764,13 +765,13 @@ label_deadline="${QUIZ_LABEL_DEADLINE_SECONDS:-8}"
 case "$label_deadline" in ''|*[!0-9]*) label_deadline=8 ;; esac
 label_timed_out=0
 gate_out="$(mktemp "${TMPDIR:-/tmp}/pr-merge-quiz.XXXXXX" 2>/dev/null)" || gate_out=""
-if [ -n "$gate_out" ]; then
-  set -m
-  # Reaped on both paths below before this hook writes anything, and nothing is written while it runs
-  # (#1989): a gate exiting while the decision is printed would cut it short under bash 3.2 (L1035).
-  ( quiz_is_owed; printf '%s %s\n' "$?" "$QUIZ_VERDICT" > "$gate_out" ) </dev/null >/dev/null 2>&1 &
-  gate_pid=$!
-  set +m
+quiz_gate() { quiz_is_owed; printf '%s %s\n' "$?" "$QUIZ_VERDICT" > "$gate_out"; }
+gate_pid=""
+# Reaped on both paths below before this hook writes anything, and nothing is written while it runs
+# (#1989): a gate exiting while the decision is printed would cut it short under bash 3.2 (L1035).
+[ -n "$gate_out" ] && declare -F og_start og_said >/dev/null \
+  && og_start "$gate_out.said" /dev/null /dev/null /dev/null quiz_gate && gate_pid="$OG_PID"
+if [ -n "$gate_pid" ]; then
   # The deadline's clock is bash's own SECONDS. Only under a test run (HOOK_TESTS_RUNNING=1) a whole
   # second in QUIZ_LABEL_NOW stands in for it and never moves, so a suite row that is not about this
   # deadline waits for the gate however busy the Mac is (claude-config#5293). A real merge always
@@ -792,8 +793,10 @@ if [ -n "$gate_out" ]; then
     wait "$gate_pid" 2>/dev/null
     read -r gate_rc QUIZ_VERDICT < "$gate_out" 2>/dev/null || { gate_rc=0; QUIZ_VERDICT="unreadable"; }
   fi
-  rm -f "$gate_out"
+  og_said "$gate_out.said" "$gate_pid"
+  rm -f "$gate_out" "$gate_out.said" "$gate_out.said.led"
 else
+  [ -z "$gate_out" ] || rm -f "$gate_out" "$gate_out.said" "$gate_out.said.led"
   if quiz_is_owed; then gate_rc=0; else gate_rc=1; fi
 fi
 qv_record "$QUIZ_VERDICT"

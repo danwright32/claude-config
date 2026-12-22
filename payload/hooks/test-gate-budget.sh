@@ -41,6 +41,7 @@ if [ ! -f "$LIB" ]; then
   exit 1
 fi
 cp "$LIB" "$WORK/gate-budget.sh"
+cp "${LIB%/*}/own-group.sh" "$WORK/own-group.sh" 2>/dev/null
 
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
@@ -90,6 +91,15 @@ run() {
       hold
       exit 2 ;;
     numbers) gb_left; echo "budget=$GB_BUDGET left=$GB_LEFT when=$GB_STOP_WHEN"; exit 0 ;;
+    bash-said-moved|bash-said-unmoved)
+      perl -e 'print getppid(), "\n"' > "$W/me"; read -r me < "$W/me"
+      printf '%s: child setpgid (%s to %s): Operation not permitted\n' "$0" "$me" "$me" >> "$GB_DIR/start"
+      [ "$D_MODE" = bash-said-moved ] && : > "$GB_DIR/start.led"
+      exit 0 ;;
+    run-said-alike)
+      perl -e 'print getppid(), "\n"' > "$W/me"; read -r me < "$W/me"
+      printf '%s: child setpgid (%s to %s): Operation not permitted\n' "$0" "$me" "$me" >&2
+      exit 0 ;;
     first-step) : > "$W/ran"; echo "the run's first step was taken" >&2; exit 0 ;;
   esac
   exit 7
@@ -305,6 +315,39 @@ for p in $left; do
   kill -KILL "$p" 2>/dev/null
 done
 # A gate killed outright cannot remove the folder its run's output went through.
+rm -rf "$TMPDIR"/gate-budget.* 2>/dev/null
+
+cat > "$WORK/one.sh" <<'ONE'
+#!/usr/bin/env bash
+GB_NAME=stand-in-gate.sh; GB_LIMIT=60; GB_STOP=45; GB_BUDGET=40
+. "${BASH_SOURCE[0]%/*}/gate-budget.sh" || exit 9
+quick() { :; }
+never() { echo "AT STOP" >&2; }
+gb_supervise quick never
+ONE
+starts="${GATE_BUDGET_STARTS:-300}"
+case "$starts" in ''|*[!0-9]*) starts=300 ;; esac
+i=0; : > "$WORK/many-said"
+while [ "$i" -lt "$starts" ]; do bash "$WORK/one.sh" >/dev/null 2>> "$WORK/many-said"; i=$((i + 1)); done
+said="$(cat "$WORK/many-said")"
+check_eq "#5163 $starts starts of a run that answers at once put nothing on the gate's standard error" "" "$said"
+fresh 10
+out="$(D_MODE=bash-said-moved bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check_eq "#5163 a run whose start drew bash's line, once seen leading its group, answers as it answered" "0" "$rc"
+check_eq "#5163 with nothing of that line on the gate's standard error" "" "$out"
+fresh 11
+out="$(D_MODE=bash-said-unmoved bash "$WORK/drive.sh" 2>&1)"
+check "#5163 the same line, with the run never seen leading its group, is passed on" "child setpgid (" "$out"
+fresh 12
+out="$(D_MODE=run-said-alike bash "$WORK/drive.sh" 2>&1)"
+check "#5163 a line the run itself prints that reads like bash's is passed on word for word" "child setpgid (" "$out"
+fresh 13
+mkdir -p "$W/bin"
+printf '#!/bin/sh\nd="$(/usr/bin/mktemp "$@")" || exit 1\nmkdir "$d/out" && printf "%%s\\n" "$d"\n' > "$W/bin/mktemp"
+chmod +x "$W/bin/mktemp"
+out="$(PATH="$W/bin:$PATH" D_MODE=pass bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check "#5163 what bash says when it cannot open the run's own output still reaches the gate" "/out: Is a directory" "$out"
+check_not "#5163 and the run, which never started, said nothing" "said on out" "$out"
 rm -rf "$TMPDIR"/gate-budget.* 2>/dev/null
 
 echo "passed: $pass, failed: $fail"
