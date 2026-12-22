@@ -105,7 +105,7 @@ def parse_shot(argv, env):
 def shot_command(rdir):
     try:
         with open(os.path.join(rdir, "areas.json"), "rb") as f:
-            doc = v.parse_areas(v.read_capped(f, "areas.json", AREAS_MOST).decode("utf-8"))
+            doc = v.parse_areas(v.read_capped(f, "areas.json", AREAS_MOST).decode("utf-8", errors="strict"))
     except (OSError, UnicodeDecodeError) as e:
         if getattr(e, "errno", None) == errno.EFBIG:
             raise Usage("the run's areas.json in %s was not read: %s. A project's areas.json is a few kilobytes, so"
@@ -241,7 +241,7 @@ def _judge(o, rc, rows_file, log):
     if o["min_rows"]:
         try:
             with open(rows_file, "rb") as f:
-                text = v.read_capped(f, rows_file, ROWS_MOST).decode("utf-8").strip()
+                text = v.read_capped(f, rows_file, ROWS_MOST).decode("utf-8", errors="strict").strip()
         except (OSError, UnicodeDecodeError) as e:
             if getattr(e, "errno", None) == errno.EFBIG:
                 return ("frame %s wrote more to VERIFICATION_SHOT_ROWS_FILE than a row count needs (%s): the test must"
