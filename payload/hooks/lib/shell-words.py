@@ -1890,11 +1890,13 @@ class _ReadAgain:
         self.another_way, self.keeping, self.kept = 0, False, {}
 
     def affords(self, text, a_way):
+        if not a_way:
+            return True
         characters = READINGS_OF_A_LINE_ONE_WAY_TAKES * len(text)
-        if self.characters < characters or (a_way and not self.ways):
+        if self.characters < characters or not self.ways:
             return False
         self.characters -= characters
-        self.ways -= a_way
+        self.ways -= 1
         return True
 
 

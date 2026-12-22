@@ -228,14 +228,19 @@ nomerge "$FEAT" "$FIVE; eval 'cat \${y:-=(echo building)}'" "five words and a st
 nomerge "$FEAT" "$FIVE; eval 'git status'" "five words and a string that merges nothing"
 nomerge "$FEAT" "$MANY; ( : \${x:-<(echo a } ); git status # } )" "more ways than are read, and nothing that merges"
 
-echo "merge-file-word: a command too long to read another way is still read by the crude cut (#5403)"
+echo "merge-file-word: a command too long for the other ways still gets the two readings a shell may make (#5403)"
 
 LONG="echo $(printf 'a%.0s' {1..1100})"
 LONG="${LONG//a/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
 lands "$FEAT" "$LONG; ( : \${x:-<(echo a } ); git push origin HEAD:main # } )" 'the default branch' "a push behind a word that holds <(, in a command of ${#LONG} characters"
 lands "$FEAT" "$LONG; cat \${y:-=(git push origin HEAD:main)}" 'the default branch' "a push inside the word, in a command as long"
 unread "$LONG; eval '( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # } )'" "$INPUT" "a shell fed a push behind the word in a string, in a command as long"
+unread "$LONG; ( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # } )" "$INPUT" "a shell fed a push behind the word, in a command as long"
+unread "$LONG; ( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # }" "$INPUT" "the same where the reading that runs the <( finds no end"
+FED="$LONG; ( : \${x:-<(echo a } ); echo gh pr merge 7 --squash | bash # } )"
+if mt_is_pr_merge "$FED" "$FEAT" && mt_runs_merge "$FED" "$FEAT"; then pass; else fail "a shell fed a merge behind the word, in a command of ${#LONG} characters, is not read as one"; fi
 nomerge "$FEAT" "$LONG; ( : \${x:-<(echo a } ); git status # } )" "a command as long that merges nothing"
+nomerge "$FEAT" "$LONG; ( : \${x:-<(echo a } ); echo building | cat # } )" "a command as long that feeds no shell"
 
 cat > "$WORK/both-readings.py" <<'PY'
 import importlib.util, sys
@@ -300,7 +305,7 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sw)
-READ_AGAIN_AT_MOST = int(sys.argv[2])
+READINGS_MORE_AT_MOST, READ_AGAIN_AT_MOST = int(sys.argv[2]), int(sys.argv[3])
 FIVE = "${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)}"
 
 
@@ -365,20 +370,21 @@ for name, text in CASES:
             sw._read_the_other_ways = other_ways
         else:
             del sw._read_the_other_ways
-        read[0], stop_at[0] = 0, one_way + len(text) + READ_AGAIN_AT_MOST
+        allowed = one_way + len(text) + READINGS_MORE_AT_MOST * one_way + READ_AGAIN_AT_MOST
+        read[0], stop_at[0] = 0, allowed
         try:
             answer = asks(text)
         except TooMuch:
             over.append("%s by %s" % (name, asks.__name__))
             continue
         crude += asks is sw.read_crudely and bool(answer)
-        worst = max(worst, (read[0] - one_way - len(text), name))
+        worst = max(worst, (round(100 * read[0] / allowed), name))
 held = not over and crude >= 10 and not sw.read_crudely(CASES[0][1])
-print("%s: %d lines built to be read many ways, each asked 3 ways and read with at most %d characters more than its one reading and one crude cut take; %d read more (%s); the most was %d more characters (%s); %d of the lines are said to be read crudely"
-      % ("the cost is bounded" if held else "NOT HELD", len(CASES), READ_AGAIN_AT_MOST, len(over), ", ".join(over) or "none", worst[0], worst[1], crude))
+print("%s: %d lines built to be read many ways, each asked 3 ways and read with at most %d times its one reading (the two readings a shell may make, four readings of a text each, and the first once more) and %d characters (the other ways) more than its one reading and one crude cut take; %d read more (%s); the most was %d%% of what is allowed (%s); %d of the lines are said to be read crudely"
+      % ("the cost is bounded" if held else "NOT HELD", len(CASES), READINGS_MORE_AT_MOST, READ_AGAIN_AT_MOST, len(over), ", ".join(over) or "none", worst[0], worst[1], crude))
 PY
-out="$(python3 -B "$WORK/read-again-cost.py" "$HOOK_DIR/lib/shell-words.py" 600000 2>&1)"
-if holds "$out" "the cost is bounded"; then pass; else fail "a line can be built that a gate reads for seconds: $out"; fi
+out="$(python3 -B "$WORK/read-again-cost.py" "$HOOK_DIR/lib/shell-words.py" 9 400000 2>&1)"
+if holds "$out" "the cost is bounded"; then pass; else fail "a line can be built that a gate reads many times over: $out"; fi
 echo "  $out"
 
 echo "merge-file-word: the parameter word behind an escaped dollar, with what zsh allows before its word (#5403)"
