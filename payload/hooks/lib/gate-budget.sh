@@ -77,7 +77,8 @@
 
 GB_DIR=""; GB_STOP_WHEN=""; GB_LEFT=0
 GB_SAID=""; GB_PHASE=""; GB_WAITED=""; GB_NO_CODE=""
-GB_ON_SIGNAL=""; GB__BODY=""
+GB_ON_SIGNAL=""
+GB__BODY=""
 . "${BASH_SOURCE[0]%/*}/own-group.sh" 2>/dev/null
 
 gb_test_settings() {   # $1 = the gate's prefix for its settings

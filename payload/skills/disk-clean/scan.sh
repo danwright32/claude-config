@@ -72,8 +72,6 @@ WALK_LIMIT="${DISK_CLEAN_WALK_SECONDS:-900}"
 # installed beside the skills. Missing, the shell names the missing function and both are refused.
 # shellcheck source=../../hooks/lib/whole-number.sh
 . "$HERE/../../hooks/lib/whole-number.sh" 2>/dev/null
-. "$HERE/../../hooks/lib/own-group.sh" 2>/dev/null && declare -F og_start og_said >/dev/null \
-  || { echo "disk-clean scan: hooks/lib/own-group.sh is missing beside the skills, so it scanned nothing: it starts each category in a process group of its own, which its time bound ends."; exit 2; }
 _whole="$(whole_above_zero "$LIMIT")" && LIMIT="$_whole" || { echo "disk-clean scan: DISK_CLEAN_CATEGORY_SECONDS is '$LIMIT', which is not a whole number of seconds, so it scanned nothing."; exit 2; }
 _whole="$(whole_above_zero "$WALK_LIMIT")" && WALK_LIMIT="$_whole" || { echo "disk-clean scan: DISK_CLEAN_WALK_SECONDS is '$WALK_LIMIT', which is not a whole number of seconds, so it scanned nothing."; exit 2; }
 
@@ -186,26 +184,16 @@ run_module() { # <name>
 run_bounded() { # <name> <seconds>
   local name="$1" secs="$2" pid wpid
   rm -f "$W/$name.timedout"
-  BOUND_TIMED_OUT=""
-  if ! og_start "$W/$name.said" /dev/null "$W/$name.out" "$W/$name.err" run_module "$name"; then
-    BOUND_RC=125
-    return 0
-  fi
-  pid="$OG_PID"
-  if ! og_start "$W/$name.watch-said" /dev/null /dev/null /dev/null watchdog "$W/$name.timedout" "$secs" "$pid"; then
-    kill -KILL -- "-$pid" 2>/dev/null
-    { wait "$pid"; } 2>/dev/null
-    og_said "$W/$name.said" "$pid"
-    BOUND_RC=125
-    return 0
-  fi
-  wpid="$OG_PID"
+  set -m
+  run_module "$name" > "$W/$name.out" 2> "$W/$name.err" < /dev/null &
+  pid=$!
+  watchdog "$W/$name.timedout" "$secs" "$pid" > /dev/null 2>&1 < /dev/null &
+  wpid=$!
   { wait "$pid"; } 2>/dev/null; BOUND_RC=$?
   kill -TERM -- "-$wpid" 2>/dev/null
   { wait "$wpid"; } 2>/dev/null
-  og_said "$W/$name.said" "$pid"
-  og_said "$W/$name.watch-said" "$wpid"
-  [ -e "$W/$name.timedout" ] && BOUND_TIMED_OUT=1
+  set +m
+  BOUND_TIMED_OUT=""; [ -e "$W/$name.timedout" ] && BOUND_TIMED_OUT=1
   return 0
 }
 
