@@ -466,7 +466,8 @@ class RecordAndCopyTests(unittest.TestCase):
             self.leave("x" * (egress.BESIDE_MAX + 1))
         for left, how in ((gone, "it is gone"), (lambda: self.leave("{"), "it is not JSON"),
                           (lambda: self.leave("[]"), "it is not a receipt"), (a_pipe, "it is not a file"),
-                          (a_symlink, "it could not be opened as a file"), (too_much, "it is larger than any receipt")):
+                          (a_symlink, "it could not be opened as a file"), (too_much, "it is larger than any receipt the harness writes (receipt.json is %d bytes"
+                                     % (egress.BESIDE_MAX + 1))):
             with self.subTest(how=how):
                 left()
                 rec = run_session.update_receipt(self.rdir)

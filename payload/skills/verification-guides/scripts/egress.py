@@ -888,7 +888,7 @@ def beside(rdir):
         return None
     except OSError as e:
         raise ValueError("it is not a file" if e.errno == errno.EINVAL else
-                         "it is larger than any receipt the harness writes" if e.errno == errno.EFBIG else
+                         "it is larger than any receipt the harness writes (%s)" % e.strerror if e.errno == errno.EFBIG else
                          "it could not be opened as a file (%s)" % e.strerror)
     return raw.decode("utf-8", "replace")
 
