@@ -301,8 +301,9 @@ lands "$FEAT" 'git push origin feature^{commit}:main' 'feature' "the source writ
 # A program or subcommand that is a variable the command never sets is read as git and as push.
 lands "$FEAT" '$G push origin HEAD:main' 'feature' "the program in a variable the command never sets"
 lands "$FEAT" 'git $P origin HEAD:main # push' 'feature' "the subcommand in a variable the command never sets, beside the word push"
-# The limit README states: a command that spells push nowhere is read by no part of the push route.
-nomerge "$FEAT" 'git $P origin HEAD:main' "the subcommand in a variable the command never sets, in a command that spells push nowhere"
+# A command that spells push nowhere is read by no part of the push route, and is refused by name
+# as a git command whose subcommand nothing places (claude-config#5456, test-merge-unplaced-git.sh).
+lands "$FEAT" 'git $P origin HEAD:main' 'not written as a plain word' "the subcommand in a variable the command never sets, in a command that spells push nowhere"
 # What still cannot be read is refused where it may name the default branch.
 lands "$FEAT" 'git push origin HEAD:$B' 'written out' "the destination in a variable the command never sets"
 lands "$FEAT" 'git push origin "$R"' 'written out' "the whole refspec in a variable the command never sets"
