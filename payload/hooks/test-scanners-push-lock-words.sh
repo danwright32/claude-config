@@ -87,7 +87,11 @@ runs(){ grep -c . "$RAN" 2>/dev/null || true; }
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-. "$DIR/lib/hook-notice.sh"
+. "$DIR/lib/hook-notice.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hook-notice.sh is missing, so the gate's notices cannot be judged."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 CALL_DEADLINE="${SCANNERS_TEST_FIRE_DEADLINE:-60}"
 PAYLOAD="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$REPO")"
 # How long the gate waits for a lock in the calls below. Empty leaves the gate's own five seconds,

@@ -70,7 +70,11 @@ commit_all(){ git -C "$1" add -A >/dev/null 2>&1; git -C "$1" commit -q -m "fixt
 }
 FIRE_DEADLINE="${SCANNERS_TEST_FIRE_DEADLINE:-60}"
 # shellcheck source=lib/whole-number.sh
-. "$_SCANNERS_HARNESS_LIB/whole-number.sh"
+. "$_SCANNERS_HARNESS_LIB/whole-number.sh" || {
+  echo "FAIL: $(basename "$0"): lib/whole-number.sh is missing, so the gate's deadline cannot be read."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 if _wn_got="$(whole_above_zero "$FIRE_DEADLINE")"; then FIRE_DEADLINE="$_wn_got"; else
   echo "$(basename "$0"): SCANNERS_TEST_FIRE_DEADLINE='$FIRE_DEADLINE' is not a whole number of seconds above zero. Refusing to run the gate calls unbounded." >&2
   exit 2
