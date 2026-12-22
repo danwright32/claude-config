@@ -448,6 +448,54 @@ test('#5555: a clearing out begun with no room for its lease stops where another
   expect(swept(w).at(-1)).toMatchObject({ mode: 'full', offers: 1, short: true })
 })
 
+const fullOfOldOffers = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
+  const w = await app($, on)
+  await answered($, w, 'seed', TWO, 'As asked')
+  oldOffers(w, 'seed', 12)
+  await w.clock.advance(KEEP_DAYS * DAY - HOUR)
+  await again($, w, 's2')
+  await w.clock.advance(2 * HOUR)
+  return w
+}
+
+test('#5555: a write that finds the store full where the archive file cannot be written is told the finished records could not be written there and stay in the store, never that they are moving out, and no clearing out carries on after the call', KIT, async ($, on) => {
+  const w = await fullOfOldOffers($, on)
+  w.ctl.storeLimit = JSON.stringify(w.store).length + 500
+  w.ctl.appendFails.push('archive.jsonl')
+  const refused = await offer($, TWO, 'new')
+  expect(said(refused)).toContain('its store is full: this write would bring it to ')
+  expect(said(refused)).toContain('It could not write finished records to its archive file, and they stay in its store until it can, so tell Dan')
+  expect(said(refused)).not.toContain('moving finished records out')
+  await w.clock.settle()
+  expect(swept(w).filter(l => l.mode !== 'start').map(l => [l.mode, l.short, l.cutShortBy])).toEqual([['full', true, 'archive-not-written']])
+  expect(keys(w, 'offer:')).toHaveLength(13)
+  expect(w.archive()).toEqual([])
+})
+
+test('#5555: a write that finds the store full, clears it out with no room for a lease and then finds another session has taken the turn is told that session began moving records out, never that this one is moving them, and no clearing out carries on after the call', KIT, async ($, on) => {
+  const w = await fullOfOldOffers($, on)
+  const oneOffer = JSON.stringify({ 'offer:old0': w.store['offer:old0'] }).length
+  w.ctl.storeLimit = JSON.stringify(w.store).length - oneOffer + 10
+  w.tctl.raceAtRead = { key: 'sweep:settled', value: { v: 1, closed: {}, began: iso(w.clock.now()), by: 'other' }, skip: 1 }
+  const refused = await offer($, TWO, 'new')
+  expect(w.tctl.raceAtRead).toBeUndefined()
+  expect(said(refused)).toContain('Another session began moving finished records out to its archive file just now: send this again in a few minutes')
+  expect(said(refused)).not.toContain('It is moving')
+  await w.clock.settle()
+  expect(swept(w).filter(l => l.mode !== 'start').map(l => [l.mode, l.short, l.cutShortBy])).toEqual([['full', true, 'turn-taken']])
+})
+
+test('#5555: a write that finds the store full and loses the write of its lease to a change that is no lease (a session taking itself out of the sessions seen closed) reads the record again and takes the turn, and is never told another session began moving records out', KIT, async ($, on) => {
+  const w = await fullOfOldOffers($, on)
+  w.ctl.storeLimit = JSON.stringify(w.store).length + 500
+  w.tctl.race = { key: 'sweep:settled', value: { v: 1, closed: {}, gone: {} } }
+  const made = await offer($, TWO, 'new')
+  expect(w.tctl.race).toBeUndefined()
+  expect(made.deny).toBeUndefined()
+  expect(archived(w).filter(k => k.startsWith('offer:'))).toHaveLength(13)
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'full', offers: 13, short: false })
+})
+
 test('#5555: a store filled past its limit with finished and unfinished work of many sessions comes back under the limit at the next write, and every hold, pass and open question is still in it, unchanged', KIT, async ($, on) => {
   const w = treeWorld($, on)
   w.trees[APP] = onBranch('12-faster-report', [12])

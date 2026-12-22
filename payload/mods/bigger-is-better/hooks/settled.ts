@@ -375,10 +375,11 @@ export const charsOf = (key: string, value: unknown): number => JSON.stringify(k
 const wholeStoreChars = (sumOfRecords: number): number => Math.max(2, sumOfRecords + 1)
 
 export type Mode = 'start' | 'write' | 'full' | 'late'
+export type CutShort = { by: 'out-of-time' } | { by: 'archive-not-written' } | { by: 'turn-taken'; leaseBegan: number; isThisSessions: boolean }
 export type Cleared =
   | { ran: false; why: 'nothing-kept' | 'not-due' }
   | { ran: false; why: 'busy'; leaseBegan: number; isThisSessions: boolean }
-  | { ran: true; short: boolean; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
+  | { ran: true; cutShort: CutShort | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
 
 const settledRef = { plugin: 'bigger-is-better', key: 'settled' } as const
 
@@ -443,29 +444,30 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   }
   type Leased = { stamp: Stamp; held: 'mine' | 'no-room' } | { stamp: Stamp; held: 'theirs'; leaseBegan: number; isThisSessions: boolean }
   const leased = async (): Promise<Leased> => {
-    const kept = await readAt($, SETTLED_KEY)
-    const stamp = stampIn(kept.value)
-    if (await isHeldByALiveClearingOut(stamp)) return { stamp, held: 'theirs', leaseBegan: Date.parse(stamp.began as string), isThisSessions: stamp.by === mine }
-    try {
-      if (await wroteAt($, SETTLED_KEY, { ...stamp, ...myLease }, kept.version)) return { stamp, held: 'mine' }
-      return { stamp, held: 'theirs', leaseBegan: began, isThisSessions: false }
-    } catch (err) {
-      if (overLimit(err) === undefined) throw err
-      return { stamp, held: 'no-room' }
+    for (let tries = 0; tries < TRIES; tries++) {
+      const kept = await readAt($, SETTLED_KEY)
+      const stamp = stampIn(kept.value)
+      if (await isHeldByALiveClearingOut(stamp)) return { stamp, held: 'theirs', leaseBegan: Date.parse(stamp.began as string), isThisSessions: stamp.by === mine }
+      try {
+        if (await wroteAt($, SETTLED_KEY, { ...stamp, ...myLease }, kept.version)) return { stamp, held: 'mine' }
+      } catch (err) {
+        if (overLimit(err) === undefined) throw err
+        return { stamp, held: 'no-room' }
+      }
     }
+    throw new Error(`the record of whose turn it is changed under ${TRIES} tries to take the turn`)
   }
   const first = await leased()
   if (first.held === 'theirs') return { ran: false, why: 'busy', leaseBegan: first.leaseBegan, isThisSessions: first.isThisSessions }
   const stamp = first.stamp
   let hasLease = first.held === 'mine'
-  let isTheirs = false
 
   const deadline = mode === 'full' ? began + RELIEF_MS : undefined
   const late = async () => deadline !== undefined && (await $.clock.now()) > deadline
   const archived: Record<string, number> = {}
   let raced = 0
   let unbuiltPicks = 0
-  let short = false
+  let cutShort = null as CutShort | null
   let sum = 0
   let charsBefore: number | null = null
   let judging: Judged | undefined
@@ -474,7 +476,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   try {
     for (const [i, key] of keys.entries()) {
       if (i % 25 === 24 && (await late())) {
-        short = true
+        cutShort = { by: 'out-of-time' }
         break
       }
       const value: unknown = await $.store.get(key)
@@ -482,7 +484,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       values.set(key, value)
       sum += charsOf(key, value)
     }
-    if (!short) {
+    if (cutShort === null) {
       charsBefore = wholeStoreChars(sum)
       const found = (judging = judged([...values].map(([key, value]) => ({ key, value })), { now: began, mine, open: await openSessionsOrNull(), closed: stamp.closed }))
       const bundles = [...found.bundles]
@@ -502,7 +504,10 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
         const kept = await step($, 'write the archive lines of records it is moving out of its store', 'those records stay in the store, and the next clearing out moves them', () =>
           archivedAway($, moving.map(m => ({ key: m.key, value: forArchive(m.key, m.value) }))),
         )
-        if ('said' in kept) return false
+        if ('said' in kept) {
+          cutShort = { by: 'archive-not-written' }
+          return false
+        }
         const setsCutShortByAnotherWrite = new Set<number>()
         for (const m of moving) {
           if (setsCutShortByAnotherWrite.has(m.set)) continue
@@ -521,7 +526,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
         if (!hasLease) {
           const next = await leased()
           if (next.held === 'theirs') {
-            isTheirs = true
+            cutShort = { by: 'turn-taken', leaseBegan: next.leaseBegan, isThisSessions: next.isThisSessions }
             return false
           }
           hasLease = next.held === 'mine'
@@ -530,7 +535,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       }
       for (const [set, bundle] of bundles.entries()) {
         if (await late()) {
-          short = true
+          cutShort = { by: 'out-of-time' }
           break
         }
         const unchangedSinceJudged: { key: string; value: unknown; version: number; set: number }[] = []
@@ -544,12 +549,9 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
           continue
         }
         chunk.push(...unchangedSinceJudged)
-        if (chunk.length >= (hasLease ? RECORDS_ARCHIVED_BY_ONE_CALL : 1) && !(await flushed())) {
-          short = true
-          break
-        }
+        if (chunk.length >= (hasLease ? RECORDS_ARCHIVED_BY_ONE_CALL : 1) && !(await flushed())) break
       }
-      if (!(await flushed())) short = true
+      await flushed()
     }
   } finally {
     await step($, 'give up its turn at clearing out the store', `no other session clears the store out until that turn is ${LEASE_TAKEN_FOR_STOPPED_AFTER_MS / 60_000} minutes old`, async () => {
@@ -563,7 +565,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
           continue
         }
         const current = stampIn(kept.value)
-        const isStillThisRunsToWrite = hasLease ? current.began === myLease.began && current.by === mine : !isTheirs && current.began === stamp.began && current.by === stamp.by
+        const isStillThisRunsToWrite = hasLease ? current.began === myLease.began && current.by === mine : cutShort?.by !== 'turn-taken' && current.began === stamp.began && current.by === stamp.by
         if (!isStillThisRunsToWrite) return
         const tookItselfOutSince = (session: string) => stamp.closed[session] !== undefined && current.closed[session] === undefined
         const closed = Object.fromEntries(Object.entries(judging?.closed ?? stamp.closed).filter(([session]) => !tookItselfOutSince(session)))
@@ -578,13 +580,13 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       throw new Error(`the record of whose turn it is changed under ${TRIES} tries to write it`)
     })
   }
-  if (!short) await wrote($, SWEPT_KEY, began)
+  if (cutShort === null) await wrote($, SWEPT_KEY, began)
   const passes = judging?.passes ?? []
   const count = (prefix: string) => [...values.keys()].filter(k => k.startsWith(prefix)).length
   const chars = wholeStoreChars(sum)
   const done: Cleared = {
     ran: true,
-    short,
+    cutShort,
     archived,
     unbuiltPicks,
     raced,
@@ -597,7 +599,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     keys: values.size,
     ms: (await $.clock.now()) - began,
   }
-  if (!short) await fullSaid($, chars, done.unread)
+  if (cutShort === null) await fullSaid($, chars, done.unread)
   return done
 }
 
@@ -622,7 +624,8 @@ export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & {
     idle,
     kept: c.keptPasses + c.keptOffers,
     raced: c.raced,
-    short: c.short,
+    short: c.cutShort !== null,
+    ...(c.cutShort !== null ? { cutShortBy: c.cutShort.by } : {}),
     charsBefore: c.charsBefore,
     chars: c.chars,
     limit: STORE_LIMIT,
@@ -662,6 +665,7 @@ export type Relief =
   | { state: 'another-clearing-out-holds-the-turn'; minutesAgo: number; isThisSessions: boolean }
   | { state: 'moved-out-and-still-full' }
   | { state: 'nothing-finished' }
+  | { state: 'archive-not-written' }
   | { state: 'failed' }
 
 const reliefSaid = (relief: Relief): string => {
@@ -669,6 +673,7 @@ const reliefSaid = (relief: Relief): string => {
   if (relief.state === 'another-clearing-out-holds-the-turn')
     return `${relief.isThisSessions ? 'It' : 'Another session'} began moving finished records out to its archive file ${relief.minutesAgo < 1 ? 'just now' : `${relief.minutesAgo} ${relief.minutesAgo === 1 ? 'minute' : 'minutes'} ago`}: send this again in a few minutes`
   if (relief.state === 'moved-out-and-still-full') return 'What was finished has been moved out to its archive file and it is still full, so tell Dan'
+  if (relief.state === 'archive-not-written') return 'It could not write finished records to its archive file, and they stay in its store until it can, so tell Dan'
   if (relief.state === 'failed') return 'It could not move finished records out to make room, so tell Dan'
   return 'Nothing in it is finished and could be moved out to make room, so tell Dan'
 }
@@ -683,17 +688,22 @@ export async function relieved($: EngineInterface, refused: RefusedForSize): Pro
   const s = await step($, 'move finished records out of its full store', 'the write that found it full is tried once more with the store as it stands', () => clearedOut($, 'full'))
   if ('said' in s) return { state: 'failed' }
   const cleared = s.value
-  if (!cleared.ran) {
-    if (cleared.why !== 'busy') return { state: 'nothing-finished' }
-    return { state: 'another-clearing-out-holds-the-turn', minutesAgo: Math.floor(((await $.clock.now()) - cleared.leaseBegan) / 60_000), isThisSessions: cleared.isThisSessions }
-  }
+  const heldBy = async (turn: { leaseBegan: number; isThisSessions: boolean }): Promise<Relief> => ({
+    state: 'another-clearing-out-holds-the-turn',
+    minutesAgo: Math.floor(((await $.clock.now()) - turn.leaseBegan) / 60_000),
+    isThisSessions: turn.isThisSessions,
+  })
+  if (!cleared.ran) return cleared.why === 'busy' ? heldBy(cleared) : { state: 'nothing-finished' }
   await clearedSaid($, 'full', cleared, 0, refused)
-  if (cleared.short) {
+  const cut = cleared.cutShort
+  if (cut?.by === 'out-of-time') {
     $.clock.after(0, () => {
       void clearedLater($, refused)
     })
     return { state: 'still-moving-records-out' }
   }
+  if (cut?.by === 'turn-taken') return heldBy(cut)
+  if (cut?.by === 'archive-not-written') return { state: 'archive-not-written' }
   const moved = Object.values(cleared.archived).reduce((n, count) => n + count, 0)
   return { state: moved > 0 ? 'moved-out-and-still-full' : 'nothing-finished' }
 }

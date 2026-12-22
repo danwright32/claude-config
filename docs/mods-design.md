@@ -13908,10 +13908,19 @@ bigger version of the fix, and that archived records stay readable for one year.
   finish (`RELIEF_MS`), and is then sent once more. Where the clearing out needs longer it
   carries on after the call, and the session is told to send the call again in a few minutes.
   Only where nothing settled could be moved does the session read that the store is full, with
-  the characters the write needed and the limit. The refusal names which of five things
+  the characters the write needed and the limit. The refusal names which of six things
   happened: records are still moving out; another clearing out holds the turn, with whose it is
-  and since when; records moved out and the store is still full; nothing in it is finished; or
-  the clearing out failed. It never says records are moving when none are. The `swept` line of
+  and since when; the archive file could not be written, so the finished records stay in the
+  store; records moved out and the store is still full; nothing in it is finished; or the
+  clearing out failed. It never says records are moving when none are: the lessons review of
+  this change found that a clearing out stopped by a failed archive write, or by another session
+  taking the turn, told the session its records were moving out and left a second clearing out
+  running after the call (L11). A clearing out now keeps why it stopped early (`cutShortBy` in
+  its `swept` line: `out-of-time`, `archive-not-written` or `turn-taken`), and only one that ran
+  out of time carries on after the call. A lease write that loses to another write of
+  `sweep:settled` reads the record again, up to `TRIES` times, so "another session began" is
+  said only of a lease that was read, never of a session taking itself out of the sessions seen
+  closed. The `swept` line of
   such a clearing out records the platform's own figures from the refusal (`platformWould`,
   `platformLimit`) and the size of the write (`writeChars`) beside the guard's count before it
   moved anything (`charsBefore`). A store with no room for the clearing out's

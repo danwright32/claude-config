@@ -20938,9 +20938,12 @@ folder is first seen gone. One session clears out at a time: its turn is free to
 30 minutes old or the session holding it is no longer open. The clearing out
 runs at a session start, or after a write of a session open longer, at most once a day, and at
 once when the store refuses a write for size: that write is then tried once more, and only a
-second refusal reaches the session, saying how full the store is and which of five things
-happened (records are still moving out, another session holds the turn and since when, records
-moved out and it is still full, nothing in it is finished, or the clearing out failed). The
+second refusal reaches the session, saying how full the store is and which of six things
+happened (records are still moving out, another session holds the turn and since when, the
+archive file could not be written so the finished records stay, records moved out and it is
+still full, nothing in it is finished, or the clearing out failed). A clearing out that stopped
+early says why in its `swept` line (`cutShortBy`), and only one that ran out of the time a tool
+call has carries on after the call. The
 `swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the
 platform's own figures from the refusal (`platformWould`, `platformLimit`) and the size of the
 write (`writeChars`). A session is told once when
