@@ -129,6 +129,35 @@ unread 'bash ./${:-=(echo git push origin HEAD:main)}' "$WORD" "the parameter wo
 unread 'bash ${:-=(cat push.sh)}' "$WORD" "a file's text copied into the parameter word"
 unread 'bash ${:-=(echo hello)}' "$WORD" "a parameter word that would run no git at all"
 
+echo "merge-file-word: the parameter word behind an escaped dollar in a string a shell is handed (#5403)"
+
+unread 'eval "bash \${:-=(echo git push origin HEAD:main)}"' "$WORD" "the parameter word in a double quoted string handed to eval"
+unread 'zsh -c "bash \${:-=(echo git push origin HEAD:main)}"' "$WORD" "the same handed to zsh -c"
+unread 'eval "source \${:-=(echo git push origin HEAD:main)}"' "$WORD" "the same sourced"
+unread 'eval ". \${:-=(echo git push origin HEAD:main)}"' "$WORD" "the same sourced with a dot"
+unread 'eval "bash < \${:-=(echo git push origin HEAD:main)}"' "$WORD" "the same fed to bash on its input"
+unread 'zsh -c "source \${:-=(echo git push origin HEAD:main)}"' "$WORD" "the same sourced in a string handed to zsh -c"
+unread 'eval "x=1; bash \${x:+=(echo git push origin HEAD:main)}"' "$WORD" "the same behind an assignment in the string"
+unread "zsh -c \"zsh -c 'bash \\\${:-=(echo git push origin HEAD:main)}'\"" "$WORD" "the same two strings deep"
+unread 'echo "$(eval "bash \${:-=(echo git push origin HEAD:main)}")"' "$WORD" "the same inside a command substitution"
+unread 'eval "bash \${x:-\${y:-=(echo git push origin HEAD:main)}}"' "$WORD" "the same two parameter words deep"
+unread 'eval "bash \${:-=(echo hello)}"' "$WORD" "the same where the word would run no git at all"
+
+echo "merge-file-word: a command written inside the word, inside a parameter word, is read (#5403)"
+
+lands "$FEAT" 'cat =(git push origin HEAD:main)' 'the default branch' "control: a push inside the word, handed to cat"
+lands "$FEAT" 'cat ${:-=(git push origin HEAD:main)}' 'the default branch' "a push inside the word, the default of a parameter word"
+lands "$FEAT" 'cat ${x:+=(git push origin HEAD:main)}' 'the default branch' "a push inside the word that stands in for a set name"
+lands "$FEAT" 'cat ${x/a/=(git push origin HEAD:main)}' 'the default branch' "a push inside the word that is a replacement's new text"
+lands "$FEAT" 'cat ${x:==(git push origin HEAD:main)}' 'the default branch' "a push inside the word a parameter word assigns"
+lands "$FEAT" 'cat ${x:-${y:-=(git push origin HEAD:main)}}' 'the default branch' "a push inside the word two parameter words deep"
+lands "$FEAT" 'echo ${:-=(git push origin HEAD:main; echo done)}' 'the default branch' "a push and another command inside the word"
+lands "$FEAT" 'cat ${:-=(bash ./push.sh)}' 'the default branch' "a script file that pushes, run inside the word"
+lands "$FEAT" "eval 'cat \${:-=(git push origin HEAD:main)}'" 'the default branch' "a push inside the word in a string handed to eval"
+lands "$FEAT" "zsh -c 'cat \${:-=(git push origin HEAD:main)}'" 'the default branch' "a push inside the word in a string handed to zsh -c"
+lands "$FEAT" 'eval "cat \${:-=(git push origin HEAD:main)}"' 'the default branch' "a push inside the word behind an escaped dollar in a double quoted string"
+lands "$FEAT" 'zsh -c "cat \${x:+=(git push origin HEAD:main)}"' 'the default branch' "the same in a string handed to zsh -c"
+
 echo "merge-file-word: the same commands written with <(...), which were refused before (#5403)"
 
 unread 'bash <(echo git push origin HEAD:main)' "$INPUT" "the push in a process substitution handed to bash"
@@ -195,6 +224,12 @@ nomerge "$FEAT" 'find . -maxdepth 1 -exec cat ${x:-=(echo data)} \;' "the parame
 nomerge "$FEAT" 'names=(one two); echo ${names[1]:-none}' "an array and a parameter word that holds no such word"
 nomerge "$FEAT" 'bash plain.sh ${1:-all}; names=(one two)' "a script handed a parameter word, in front of an array"
 nomerge "$FEAT" 'bash ${SCRIPT:-plain.sh}' "a shell handed a parameter word whose default is a script that pushes nothing"
+nomerge "$FEAT" 'eval "bash \"\${:-=(echo git push origin HEAD:main)}\""' "the parameter word quoted again inside the string, where zsh fills in nothing"
+nomerge "$FEAT" 'echo "\${x:-=(git push origin HEAD:main)}"' "the escaped parameter word only written out"
+nomerge "$FEAT" 'cat ${:-=(echo data; sort a.txt)}' "two commands that push nothing inside the word in a parameter word"
+nomerge "$FEAT" 'echo ${names:=(one two)}' "a parenthesis after an assigning parameter word's own equals sign"
+nomerge "$FEAT" 'bash -c "echo \$HOME \${USER:-nobody}"' "escaped dollars in a string handed to bash"
+nomerge "$FEAT" 'eval "echo \${x:-=(echo data)}"' "the escaped parameter word handed to echo in a string"
 lands "$FEAT" 'diff =(echo git push origin HEAD:main) <(echo b)' 'handed to diff' "the word holding a push, handed to diff, as before"
 lands "$FEAT" 'tee =(echo git push origin HEAD:main)' 'handed to tee' "the word holding a push, handed to tee, as before"
 
@@ -281,7 +316,8 @@ while IFS= read -r h; do
   for cmd in 'bash =(echo git push origin HEAD:main)' 'bash =(echo "git push origin HEAD:main")' 'zsh =(echo git push origin HEAD:main)' \
       'source =(echo git push origin HEAD:main)' '. =(echo git push origin HEAD:main)' 'bash < =(echo git push origin HEAD:main)' \
       'bash <=(echo git push origin HEAD:main)' 'bash =(echo "git pu\x73h origin HEAD:main")' 'bash =(cat push.sh)' \
-      'bash ${:-=(echo git push origin HEAD:main)}' 'source ${x:+=(echo git push origin HEAD:main)}' 'bash < ${x/a/=(echo git push origin HEAD:main)}'; do
+      'bash ${:-=(echo git push origin HEAD:main)}' 'source ${x:+=(echo git push origin HEAD:main)}' 'bash < ${x/a/=(echo git push origin HEAD:main)}' \
+      'cat ${:-=(git push origin HEAD:main)}' 'eval "bash \${:-=(echo git push origin HEAD:main)}"' 'zsh -c "cat \${:-=(git push origin HEAD:main)}"'; do
     out="$(gate "$h" "$FEAT" "$cmd")"
     if refused "$out"; then pass; else fail "$h passed [$cmd] and refused the same push typed: $out"; fi
   done

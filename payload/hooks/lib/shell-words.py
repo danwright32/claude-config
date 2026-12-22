@@ -318,8 +318,9 @@ def split(s, limit=None):
 # that reads commands through here judged it. Measured 2026-11-18 (bash 3.2.57, zsh 5.9): <( and >(
 # run anywhere outside quotes in a command's words, mid word and after an escaped backslash too, in
 # an array's words, and in bash in the word of an unquoted ${NAME:-word}; =( runs only at the start
-# of a word; inside quotes each is text. One read where the shell runs none (an escaped <, a test's
-# comparison) only gives a command more than are there, the direction a gate needs.
+# of a word, or in zsh at the start of the word of an unquoted ${NAME:-word}; inside quotes each is
+# text. One read where the shell runs none (an escaped <, a test's comparison) only gives a command
+# more than are there, the direction a gate needs.
 RESERVED = {"!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"}
 # coproc starts the command after it beside the shell, in a shell of its own. Every caller has it
 # passed over to reach that command's name, as the words above are, with `repeat` and its count
@@ -396,6 +397,8 @@ def past_coproc_name(words, opener_next=False):
 COMMAND_FRAMES = {"top", "sub", "subst", "tick", "proc"}
 # What may stand before the = of zsh's =( ), which is one only at the start of a word.
 PROC_WORD_START = " \t\n;&|("
+PARAMETER_WORD_OPERATORS = "-+=?/:"
+ESCAPED_PARAMETER_WORD_PROC = re.compile(r"\\\$\{[^\s;&|()<>{}]*[-+=?/:]=\(")
 # For each frame commands() reads as quoted text: (whether a character changes the reading there, a
 # search for the next one that does). Single quotes end only at a quote. Double quotes end at a quote
 # and hold a backslash, a $ (a substitution, an arithmetic or a parameter) and a backquote. An
@@ -1368,11 +1371,23 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                  "dq": any(f["k"] == '"' for f in frames[at + 1:])}
         frames.append(frame)
 
+    escaped_parameter_word_procs = []
+
+    def in_escaped_parameter_word(at):
+        if not escaped_parameter_word_procs:
+            escaped_parameter_word_procs.append({m.end() - 1 for m in ESCAPED_PARAMETER_WORD_PROC.finditer(s)})
+        return at in escaped_parameter_word_procs[0]
+
     def proc_opens(at):
         """Whether the ( at `at` opens a process substitution where the reading is outside quotes:
-        after a < or a >, or after an = that starts a word (zsh's =( ), claude-config#3213)."""
+        after a < or a >, or after an = that starts a word (zsh's =( ), claude-config#3213) or the
+        word of a ${ } written behind an escaped dollar, which a string read again holds as ${ }."""
         before = s[at - 1:at]
-        return before in ("<", ">") or (before == "=" and (at == 1 or s[at - 2] in PROC_WORD_START))
+        if before in ("<", ">"):
+            return True
+        if before != "=":
+            return False
+        return at == 1 or s[at - 2] in PROC_WORD_START or in_escaped_parameter_word(at)
 
     def close_commands(end):
         f = frames.pop()
@@ -1501,7 +1516,8 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                 # bash runs a <( ) or >( ) in the word of ${NAME:-word} unless the expansion is
                 # inside double quotes or a heredoc body, where it is text (claude-config#3213).
                 held = next(j for j in range(len(frames) - 1, -1, -1) if frames[j]["k"] in COMMAND_FRAMES)
-                if s[i - 1] in "<>" and not any(g["k"] in ('"', "hd") for g in frames[held + 1:]):
+                starts_the_word = s[i - 1] == "=" and s[i - 2] in PARAMETER_WORD_OPERATORS
+                if (s[i - 1] in "<>" or starts_the_word) and not any(g["k"] in ('"', "hd") for g in frames[held + 1:]):
                     open_commands("proc", i + 1)
                 i += 1
                 continue
