@@ -461,13 +461,20 @@ $DUT_WHY"
 dut_not_read() {
   local what_was_not_read="$1" next_step="$2"
   dut_refuse "SWITCH NOT READ" "whether its repository opens its pull requests as drafts could not be read." \
-    "$what_was_not_read This gh pr create opens no draft the gate can read, so it would open the pull request ready for review, and where that switch is on none is opened ready." "$next_step"
+    "$what_was_not_read $dut_opens Where that switch is on no pull request is opened ready." "$next_step"
 }
 if [ "${PO_DRAFT:-0}" != 1 ] || [ -n "${PO_DRAFT_UNREAD:-}" ]; then
   slug="$PO_SLUG"
   dut_as_draft="with --draft added"
+  dut_opens="This gh pr create opens no draft as gh reads its words, so it would open the pull request ready for review."
+  dut_word_why=""
+  if [ -n "${PO_DRAFT_UNREAD:-}" ]; then
+    dut_as_draft="with --draft and every other flag written out as words of their own"
+    dut_word_why="the word ${PO_DRAFT_UNREAD:0:80} is expanded by the shell before gh sees it, and it stands where gh reads a flag, so it can take --draft as its value or switch it off again"
+    dut_opens="Whether this gh pr create opens a draft cannot be read as gh will get it: $dut_word_why."
+  fi
   [ "${PO_WEB:-0}" != 1 ] \
-    || dut_as_draft="without --web and with --draft added (gh refuses --draft together with --web), then show its page with gh pr view --web"
+    || dut_as_draft="without --web and $dut_as_draft (gh refuses --draft together with --web), then show its page with gh pr view --web"
   if [ -z "$slug" ] && [ -n "$repo_flag" ]; then
     dut_not_read "the repository this pull request opens in could not be read as <owner>/<name> from the command's --repo (${repo_flag:0:120}), so its drafts switch ($DUT_FILE on its default branch) could not be asked for." "Write --repo as <owner>/<name> and run this gh pr create again, or run it again $dut_as_draft."
   fi
@@ -484,7 +491,7 @@ if [ "${PO_DRAFT:-0}" != 1 ] || [ -n "${PO_DRAFT_UNREAD:-}" ]; then
     0:on)
       [ -z "$PO_DRAFT_UNREAD" ] \
         || dut_refuse "OPENS READY" "whether it opens as a draft cannot be read, and $slug opens its pull requests as drafts." \
-          "whether this gh pr create opens a draft cannot be read as gh will get it: the word ${PO_DRAFT_UNREAD:0:80} is expanded by the shell before gh sees it, and it stands where gh reads a flag, so it can take --draft as its value or switch it off again. $slug's drafts switch ($DUT_FILE on its default branch) is on." \
+          "whether this gh pr create opens a draft cannot be read as gh will get it: $dut_word_why. $slug's drafts switch ($DUT_FILE on its default branch) is on." \
           "Write --draft and every other flag of this gh pr create out as words of their own, then run it again. A word the shell expands is read where it is a flag's own value, as the title is in --title \"\$TITLE\". lib/merge-when-ready.sh marks the pull request ready for review at its turn to merge."
       dut_refuse "OPENS READY" "it would open ready for review, and $slug opens its pull requests as drafts." \
         "this gh pr create opens no draft as gh reads its words (it has no --draft, or one that is switched off again or taken as another flag's value), and $slug's drafts switch ($DUT_FILE on its default branch) is on." \

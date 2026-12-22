@@ -14773,7 +14773,8 @@ The switch is `.claude/drafts-until-turn.json` on a repository's default branch,
 `lib/drafts_until_turn.py` so they never disagree about what a draft means in a repository:
 
 - The orchestrate skill's opening step runs `python3 ~/.claude/hooks/lib/drafts_until_turn.py read
-  --repo <owner>/<name>` and opens with `--draft` where it prints `on`.
+  --repo <owner>/<name> --any-account`, the read the gate makes, and opens with `--draft` where it
+  prints `on`.
 - The opening gate (`hooks/review-before-pr-gate.sh`) reads it for a `gh pr create` that opens no
   draft, and refuses the opening where it is on or cannot be read ("The opening gate refuses a pull
   request opened ready where the switch is on", below).
@@ -14793,6 +14794,14 @@ off. No file (GitHub's 404) is off. A file that is there but says neither (empty
 object, no `enabled` set to true or false) is broken, and a read that failed any other way is
 unread: neither is ever read as off. The helper stops, naming which; the sorter asks Dan, saying
 which; the opening gate refuses an opening that is no draft, saying which.
+
+The reader's commands. `read --repo <owner>/<name>` asks GitHub with gh (or the program
+`DRAFTS_UNTIL_TURN_GH` names in its place), as the account `GH_TOKEN` names or the active one, in
+one call that names no ref. `--any-account` and `--within <seconds>` are for a caller that has not
+read the repository itself and for one with a time limit of its own (the opening gate is both,
+below). `judge --rc <gh's exit>` judges a read another caller made, from gh's output and error on
+standard input. Each prints one line, `on`, `off <no-switch|switched-off>`, `broken <why>` or
+`unread <why>`, and exits `0` for on and off, `2` for broken and unread, `64` for a usage error.
 
 **The opening gate refuses a pull request opened ready where the switch is on (#5605).** Only the
 skill's text asked a session to open with `--draft`, so a session on an older copy of the skill, or
@@ -14825,7 +14834,9 @@ behind a bare `--` is no draft. A word the shell expands before gh sees it (one 
 backquote) is read where it is a flag's own value, as in `--title "$TITLE"` or `--body "$(cat
 body.md)"`. Standing where gh reads a flag (`--draft $EXTRA`), it could take `--draft` as its value
 or switch it off again, so the command is read as one that may open ready, and where the switch is
-on the refusal names the word. A value written with no quotes, which the shell may cut into
+on the refusal names the word. Where the switch is broken or unread such a command is refused as
+`SWITCH NOT READ` too, and its next step is to write `--draft` and the other flags out as words of
+their own, never to add the `--draft` it already has. A value written with no quotes, which the shell may cut into
 several words or into none, is read as it is written, as the branch and the base are.
 
 The gate has not read the repository itself, as the helper and the sorter have by the time they
@@ -14841,9 +14852,10 @@ missing, no answer in time) is unread at once, with no other account asked. This
 call the gate makes to GitHub, and it runs inside the gate's own time ("Its own time" above): the
 gate hands the reader what is left of the time it gives its waits (`--within <seconds>`, from
 `gb_left`), and every gh call of the read shares it. A gh that hangs is therefore the reader's own
-`unread`, and the gate's `SWITCH NOT READ`, before the gate's stop, where the reader's own 60
-seconds would have ended as the stop's `RECORD NOT READ`. With no time left nothing is asked. The
-helper's and the sorter's plain read keeps its 60 seconds a call.
+`unread`, and the gate's `SWITCH NOT READ`, before the gate's stop (`GB_STOP`), where the reader's
+own wait for a gh call (`READ_SECONDS`), the longer of the two, would have ended as the stop's
+`RECORD NOT READ`. With no time left nothing is asked. The helper's and the sorter's plain read
+keeps `READ_SECONDS` a call.
 
 The sync's own pull requests are not refused, and the gate holds no exemption for them (the open
 question of #5605, answered with its recommended choice, "Let them through until phase 4 moves

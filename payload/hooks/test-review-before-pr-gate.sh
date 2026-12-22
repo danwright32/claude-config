@@ -3432,5 +3432,26 @@ check "#5605 D18 as a switch that could not be read" "SWITCH NOT READ: whether a
 check_not "#5605 D18 and not as the gate's own stop" "RECORD NOT READ" "$err"
 check_eq "#5605 D18 under its own case in the ledger" "SWITCH NOT READ	acme/widget	feat/sync	$HEAD_SHA" "$(cut -f2- "$LEDGER" 2>/dev/null | tail -n 1)"
 
+# shellcheck disable=SC2016
+UNREAD_DRAFT='gh pr create --draft $EXTRA --fill'
+FAKE_GH_SWITCH='{}' fire "$REPO" "$UNREAD_DRAFT"
+check_eq "#5605 D19 a --draft beside a word that can undo it is refused where the switch is broken" "2" "$rc"
+check "#5605 D19 as a switch that could not be read" "SWITCH NOT READ: acme/widget's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off" "$err"
+# shellcheck disable=SC2016
+check "#5605 D19 it says why the --draft it holds is not read" 'Whether this gh pr create opens a draft cannot be read as gh will get it: the word $EXTRA is expanded by the shell before gh sees it' "$err"
+check "#5605 D19 its next step fits a command that already has --draft" "Run this gh pr create again with --draft and every other flag written out as words of their own, and tell Dan" "$err"
+check_not "#5605 D19 it is not told to add the --draft it has" "with --draft added" "$err"
+check_not "#5605 D19 nor that it opens no draft" "opens no draft" "$err"
+FAKE_GH_SWITCH="$ON" FAKE_GH_SWITCH_FAIL='error connecting to api.github.com' fire "$REPO" "$UNREAD_DRAFT"
+check_eq "#5605 D19 and where the switch could not be read" "2" "$rc"
+check "#5605 D19 the step for a refusal that comes back fits it too" "If this refusal comes back, run it with --draft and every other flag written out as words of their own, and tell Dan" "$err"
+check_not "#5605 D19 again not told to add the --draft it has" "with --draft added" "$err"
+# shellcheck disable=SC2016
+FAKE_GH_SWITCH='{}' fire "$REPO" 'gh pr create --web --draft $EXTRA --fill'
+check "#5605 D19 with --web beside it the step drops --web as well" "Run this gh pr create again without --web and with --draft and every other flag written out as words of their own (gh refuses --draft together with --web), then show its page with gh pr view --web" "$err"
+FAKE_GH_SWITCH='{}' fire "$REPO" "$CREATE"
+check "#5605 D19 an opening with no --draft keeps its own sentence" "This gh pr create opens no draft as gh reads its words, so it would open the pull request ready for review" "$err"
+check "#5605 D19 and its own step" "Run this gh pr create again with --draft added, and tell Dan" "$err"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
