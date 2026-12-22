@@ -7697,7 +7697,7 @@ every Bash call pays and which stays bounded only by Claude Code's limit (the si
 refusal and its ledger line, and for the process to start on a busy Mac. Measured on 2026-12-08
 at a load average of 12 to 14, nine runs each way, taken in turn, twice: an opening that passes
 took a median of 0.34 s before the change and 0.35 s after. A stop under real load was not
-reproduced: rows B1 and B5 of `test-review-before-pr-gate.sh` bring it on with a step held open
+reproduced: rows B1 and B5 of `test-review-before-pr-gate-waits.sh` bring it on with a step held open
 and a file whose presence is the stop (B2 to B4 hold the budget setting, the registered limit and
 the missing library), so no row there waits on the clock, and where the 100
 seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
@@ -7710,7 +7710,8 @@ four times a second while it waits for the stop and then ends itself (#4359).
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
-(`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, two joined by a comma), the repository as
+(`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, `CHECK NOT PASSED`, `OPENS READY`,
+`SWITCH NOT READ`, two joined by a comma), the repository as
 GitHub names it, the branch, the head. Only what resolved is written: the repository once a
 checkout of it was found, the branch and its head once the branch was found there, and a dash
 before that, so a word of the command that named nothing is never written, and no path. The line
@@ -7824,7 +7825,12 @@ Two more an eighth independent review named on 2026-12-04 from made up records:
   a call's id). It is the class of the first entry above, tags that do not pair, in another
   spelling, and it was not met for the same reason.
 
-Tests: `payload/hooks/test-review-before-pr-gate.sh`.
+Tests: `payload/hooks/test-review-before-pr-gate.sh` (the lessons review) and the suites
+beside it named `test-review-before-pr-gate-*.sh` (declared review agents, their stops and reports,
+unreadable records, waits and the gate's own time, the order, and an opening that would open
+ready where the drafts switch is on, #5605), which share their fixtures
+through `payload/hooks/lib/review-before-pr-gate-harness.sh`. The checks are split across them so
+that none nears the suite cost ceiling `run-all-tests.sh` sets (claude-config#5630).
 
 `review-after-pr-nudge.sh` (PreToolUse on Agent, advisory, 15 seconds) meets the same rule from the
 other side. When a session starts a review agent, an `Agent` call whose brief carries
@@ -7840,7 +7846,7 @@ It says nothing wherever it cannot tell: no such line, a folder that is no check
 repository, gh failing, slow or answering in another shape, a merged or closed pull request, or an
 open one from a fork's branch of the same name. Silence never claims the branch has no pull
 request. It is registered without `onFailure` block, so a crash or a timeout lets the Agent call
-go ahead. Tests: section 7 of `payload/hooks/test-review-before-pr-gate.sh`.
+go ahead. Tests: the R24 rows of `payload/hooks/test-review-before-pr-gate-order.sh`.
 
 Whether the change worked is judged by two figures the issue names, printed by
 `python3 -I tools/review-before-pr-count.py --pr-figures --from YYYY-MM-DD --to YYYY-MM-DD`: of
@@ -8085,7 +8091,7 @@ the pull request's base, or base and head, as its arguments is not read. A repos
 the two marker files is asked for nothing.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate.sh`
+origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate-order.sh`
 (the gate's reading of each record, and of what origin holds), and the last section of
 `payload/hooks/test-pr-review-gate-records.sh` (the commands that could write a pass by hand).
 
@@ -8201,8 +8207,8 @@ message, the largest gap before a call (266) and the gate's own 60 seconds, 926 
 a call's line takes to land once its hook has started was not
 read again; it is above, at 1.12 seconds at most. Not in the sample, and so not covered: a Mac
 that slept in the middle of a turn, and a picker that waited on Dan ahead of the opening in the
-same message. Tests: `hooks/test-session-record.sh` for the two functions, and section 4a of
-`hooks/test-review-before-pr-gate.sh` (rows T6) for what the gate says.
+same message. Tests: `hooks/test-session-record.sh` for the two functions, and the T6 rows of
+`hooks/test-review-before-pr-gate-waits.sh` for what the gate says.
 
 #### Scoring the review itself
 
@@ -14829,13 +14835,18 @@ tree tested. A run that could not take a turn (its turn folder could not be made
 draft's turn, so it stops rather than mark the draft ready.
 
 The switch is `.claude/drafts-until-turn.json` on a repository's default branch, holding
-`{"enabled": true}`; this repository's is on. Three things read it, all through
+`{"enabled": true}`; this repository's is on. Five things read it, all through
 `lib/drafts_until_turn.py` so they never disagree about what a draft means in a repository:
 
 - The orchestrate skill's opening step runs `python3 ~/.claude/hooks/lib/drafts_until_turn.py read
-  --repo <owner>/<name>` and opens with `--draft` where it prints `on`.
-- The merge helper reads it once a run, and only for a draft: on, it marks the draft ready at its
-  turn, and a draft base of a stacked pull request held only by being a draft is waited for rather
+  --repo <owner>/<name> --any-account`, the read the gate makes, and opens with `--draft` where it
+  prints `on`.
+- The opening gate (`hooks/review-before-pr-gate.sh`) reads it for a `gh pr create` that opens no
+  draft, and refuses the opening where it is on or cannot be read ("The opening gate refuses a pull
+  request opened ready where the switch is on", below).
+- The merge helper reads it once a run, at the run's turn, for every pull request, since it also
+  says whether the turn is shared by both Macs ("One turn to merge that both Macs share", above):
+  on, it marks a draft ready at its turn, and a draft base of a stacked pull request held only by being a draft is waited for rather
   than read as held. A draft base that conflicts or has a check that did not pass still stops it at
   once, naming that (#5106). Off, a draft is held and the helper stops on it as before.
 - The old pull request sorter (`skills/next-issue/old-pull-requests.py`) reads it once a run, and
@@ -14844,17 +14855,104 @@ The switch is `.claude/drafts-until-turn.json` on a repository's default branch,
   (`HOLD_WORDS`: do not merge, don't merge, not ready to merge, draft until, work in progress, WIP,
   on hold, and held or hold said of the pull request, plus a heading saying it is held). Off, a draft
   is a question for him as before.
+- The sync (`claude-sync`) reads it for its own pull request: on, the pull request opens as a draft
+  and merges at the turn both Macs share; off, it opens ready as before.
 
 Only a JSON object whose `enabled` is the JSON `true` is on, and one whose `enabled` is `false` is
 off. No file (GitHub's 404) is off. A file that is there but says neither (empty, not JSON, not an
 object, no `enabled` set to true or false) is broken, and a read that failed any other way is
 unread: neither is ever read as off. The helper stops, naming which; the sorter asks Dan, saying
-which.
+which; the opening gate refuses an opening that is no draft, saying which; the sync merges nothing
+on that run.
 
-What it does not do. Nothing refuses a pull request opened ready where the switch is on yet: the
-opening gate is unchanged, so such a pull request is tested on every push as before, and #5605
-adds that refusal. The sync's own pull requests (`claude-sync`) open as drafts too where the switch
-is on, and merge themselves at the turn both Macs share ("One turn to merge that both Macs share"). The merge line's ahead test (`lib/merge-ahead.sh`, ELIGIBLE) still refuses a
+The reader's commands. `read --repo <owner>/<name>` asks GitHub with gh (or the program
+`DRAFTS_UNTIL_TURN_GH` names in its place), as the account `GH_TOKEN` names or the active one, in
+one call that names no ref. `--any-account` and `--within <seconds>` are for a caller that has not
+read the repository itself and for one with a time limit of its own (the opening gate is both,
+below). `judge --rc <gh's exit>` judges a read another caller made, from gh's output and error on
+standard input. Each prints one line, `on`, `off <no-switch|switched-off>`, `broken <why>` or
+`unread <why>`, and exits `0` for on and off, `2` for broken and unread, `64` for a usage error.
+
+**The opening gate refuses a pull request opened ready where the switch is on (#5605).** Only the
+skill's text asked a session to open with `--draft`, so a session on an older copy of the skill, or
+one opening a pull request by hand, opened it ready and it was tested on every push before its
+turn. Dan chose on 2026-12-21 to enforce it. `hooks/review-before-pr-gate.sh` now asks, before the
+opening check and before either review, whether the `gh pr create` it is judging opens a draft:
+
+- A `gh pr create` that opens a draft passes this step with GitHub asked nothing, whatever the
+  switch says.
+- One that opens no draft has the switch of its repository read (the repository `--repo` names, or
+  else origin's). On, it is refused as `OPENS READY`, saying to run it again with `--draft` and
+  that the merge helper marks the pull request ready at its turn. Off, or no switch file, it goes on
+  to the opening check and the reviews exactly as before.
+- A switch that is broken or could not be read is refused as `SWITCH NOT READ`, naming which and
+  why, since the gate cannot say the switch is off. So is an opening whose repository neither
+  `--repo` nor origin's address names as `<owner>/<name>` (GitHub is asked nothing for it), and one
+  judged with `lib/drafts_until_turn.py` or `python3` missing. Adding
+  `--draft` passes the step in each case, which is what the skill's opening step asks for where the
+  switch stays unread or is broken.
+
+Neither refusal has an override, and each leaves its line in `pr-opening-refusals.tsv` under its
+own case. Nothing is started for a refused head: the review of it is asked for when the opening
+is run again.
+
+Whether the command opens a draft is read as gh reads its words (`lib/pr-opening.sh`, `PO_DRAFT`).
+The last spelling wins, so `--draft --draft=false` opens no draft and `--draft=false -d` opens one.
+`--draft=<value>` and `-d=<value>` are a draft only for the values gh takes as true (`1`, `t`, `T`,
+`TRUE`, `true`, `True`). A `--draft` that is another flag's value (`--title --draft`) or stands
+behind a bare `--` is no draft. A word the shell expands before gh sees it (one holding `$` or a
+backquote) is read where it is a flag's own value, as in `--title "$TITLE"` or `--body "$(cat
+body.md)"`. Standing where gh reads a flag (`--draft $EXTRA`), it could take `--draft` as its value
+or switch it off again, so the command is read as one that may open ready, and where the switch is
+on the refusal names the word. Where the switch is broken or unread such a command is refused as
+`SWITCH NOT READ` too, and its next step is to write `--draft` and the other flags out as words of
+their own, never to add the `--draft` it already has. A value written with no quotes, which the shell may cut into
+several words or into none, is read as it is written, as the branch and the base are.
+
+The gate has not read the repository itself, as the helper and the sorter have by the time they
+ask, so it asks with `read --repo <owner>/<name> --any-account`. GitHub answers 404 both for a
+repository with no switch file and for a repository the asking account cannot see, so no file
+counts as off only once the repository itself has answered that account (`gh api
+repos/<owner>/<name>`). An account GitHub refuses or hides the repository from (401, 403, 404)
+gives way to each other account gh is logged in as on the Mac, asked by its own token, and where
+none can read the repository the answer is unread, never off. The account `gh auth status` marks
+active was asked first, so it is not asked a second time by its token. The switch belongs to the
+repository, so whichever account reads it gives the same answer. Any other failure (no network, gh
+missing, no answer in time) is unread at once, with no other account asked. This read is the one
+call the gate makes to GitHub, and it runs inside the gate's own time ("Its own time" above): the
+gate hands the reader what is left of the time it gives its waits (`--within <seconds>`, from
+`gb_left`), and every gh call of the read shares it. A gh that hangs is therefore the reader's own
+`unread`, and the gate's `SWITCH NOT READ`, before the gate's stop (`GB_STOP`), where the reader's
+own wait for a gh call (`READ_SECONDS`), the longer of the two, would have ended as the stop's
+`RECORD NOT READ`. With no time left nothing is asked. The helper's and the sorter's plain read
+keeps `READ_SECONDS` a call.
+
+The sync's own pull requests are not refused, and the gate holds no exemption for them (the open
+question of #5605, answered with its recommended choice, "Let them through until phase 4 moves
+them into the turn", under Dan's standing rule for this repository and not put to him). The gate
+is a `PreToolUse` hook on Bash, and it judges the command a session hands to Bash. The sync opens
+its pull request with a `gh pr create` that `claude-sync` runs itself (`sync_pr_open`), so no Bash
+command ever spells it, whether the scheduled job runs the sync or a session runs `claude-sync
+push`. What tells the two apart is therefore only where the `gh pr create` is written: in a
+session's own command it is judged, and nothing in the command (a `sync/` branch after `--head`,
+the sync's title or body) passes it as the sync's. Since phase 4 the sync opens its pull request
+as a draft itself where the switch is on ("One turn to merge that both Macs share").
+
+What this does not cover. The gate reads `gh pr create` and its alias `gh pr new`, and no other way
+to open a pull request: a `gh api` call to a `pulls` endpoint, a GraphQL `createPullRequest`
+mutation, `curl`, and a gh alias of the user's own are read by no opening gate, for a draft or for
+the reviews. `gh pr ready` is not read either, so a session can still mark its own draft ready
+before its turn; the skill tells it not to. The repository is the one `--repo` or origin names, so
+a `GH_REPO` set in front of the command is not followed.
+
+`gh pr create --web` with no `--draft` is refused where the switch is on like any other opening
+that is no draft. gh refuses the two together: review 1 of #5605 found the words "the `--draft`
+flag is not supported with `--web`" in the gh on this Mac (2.89.0, 2026-12-21). So for an opening
+gh reads as one in the browser (`--web`, `-w`, `--web=true`; `PO_WEB` in `lib/pr-opening.sh`) each
+refusal's next step is to run it without `--web` and with `--draft` added, then show its page with
+`gh pr view --web`, and never to add `--draft` beside `--web`.
+
+What it does not do. The merge line's ahead test (`lib/merge-ahead.sh`, ELIGIBLE) still refuses a
 draft, so with every pull request a draft until its turn the line starts no ahead test here (Dan,
 2026-12-21: it stays so).
 
