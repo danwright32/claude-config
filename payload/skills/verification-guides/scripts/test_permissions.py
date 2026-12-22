@@ -98,6 +98,14 @@ class TakenAway(unittest.TestCase):
             self.assertFalse(os.access(self.file, os.X_OK, effective_ids=True))
         self.assertEqual(mode_of(self.file), 0o740)
 
+    def test_every_real_probe_finds_the_user_allowed_where_the_mode_allows_it(self):
+        for path, table in ((self.file, permissions.FILE_PROBES), (self.folder, permissions.FOLDER_PROBES)):
+            for _, what, probe in table:
+                self.assertTrue(permissions.allowed(what, path, probe), "%s on %s" % (what, path))
+        self.assertEqual(os.listdir(self.folder), ["file"], "a probe left an entry behind")
+        with open(self.file) as f:
+            self.assertEqual(f.read(), "x\n", "a probe changed the file")
+
 
 PLANTED = '''import os
 import os as o
