@@ -40,8 +40,9 @@ tests/test-claude-sync.sh: 6
 
 # Four, each a phrase scanners-before-push.sh prints in the state being ruled out, from the split
 # of test-scanners-before-push.sh into suites on lib/scanners-suite-harness.sh (claude-config#3926).
-# In the one suite each had a positive twin in another section; the split put the twin in a sibling
-# suite, so no literal is shared inside the file any more. Read on 2026-12-22, all sound:
+# In the one suite three of them had a positive twin in another section, which the split put in a
+# sibling suite, so no literal is shared inside the file any more; the fourth, budget, is ruled out
+# by the same check that asserts its twin present. Read on 2026-12-22, all sound:
 #   basics   "out of time"  the words of the refusal for a budget that ran out, which a failing
 #            scanner's refusal must not use; asserted present in -push-budget.sh and -push-turns.sh.
 #   budget   "payload/hooks/test-alpha.sh"  the path the gate prints for a scanner, here of the one

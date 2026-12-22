@@ -216,7 +216,9 @@ cost ceiling, and stopped merges with every check passing (#3926). They are now 
 run in one world, `hooks/lib/scanners-suite-harness.sh` (the throwaway folder, the stand in for gh,
 the fixture helpers, the gate call and its deadline, and the closing checks that no fixture wrote a
 record of passes into the real state folder and that no gate call ran into its deadline), each
-check moved as it was: `test-scanners-before-push.sh` (the selection, the floor and the parts that
+check moved unchanged but two (the guard that the gate's suites are not its own subjects now finds
+every suite that loads the harness, and the #1881 check now asserts the full path of the scanner it
+names): `test-scanners-before-push.sh` (the selection, the floor and the parts that
 read the checkout), `test-scanners-push-basics.sh`, `-push-budget.sh`, `-push-stops.sh`,
 `-push-records.sh`, `-push-changes.sh` and `-push-turns.sh`. Run one after another on 2026-12-22 at
 load averages of 50 to 145 on 18 cores, the slowest took 161 seconds and all seven 642.

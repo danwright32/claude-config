@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Every script of this repository that sources lib/hang-wait.sh, judged through the Slack drafts gate
+# Every script of this repository that sources lib/hang-wait.sh, directly or through a library it
+# sources at any depth, judged through the Slack drafts gate
 # as a session runs it, `bash <path>` from the checkout (claude-config#2679).
 #
 # hang_wait and window_wait evaluate their condition in the suite's own shell, on purpose (#2465). To
@@ -288,7 +289,6 @@ _lst="$(sort "$LS/out" | tr '\n' ' ')"
   && check "the listing takes in scripts that get lib/hang-wait.sh through a library they source, at any depth, and no script that only names one (#3926)" ok \
   || check "the listing takes in scripts that get lib/hang-wait.sh through a library they source, at any depth, and no script that only names one (#3926)" "listed: $_lst"
 
-# The real scripts: every shell file the repository ships whose code sources lib/hang-wait.sh.
 bash "$HOOKS/lib/repo-files.sh" "$ROOT" > "$W/files" 2>"$W/files.err" || { check "the repository's files were listed" "$(cat "$W/files.err")"; }
 list_sourcing "$ROOT" "$W/files" "$W/suites"
 n="$(grep -c . "$W/suites")"
