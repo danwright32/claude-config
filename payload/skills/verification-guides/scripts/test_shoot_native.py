@@ -71,6 +71,10 @@ if mode == "rows":
     open(os.environ["VERIFICATION_SHOT_ROWS_FILE"], "w").write(sys.argv[2])
 if mode == "ok":
     open(os.environ["VERIFICATION_SHOT_ROWS_FILE"], "w").write("13\n")
+if mode == "hugerows":
+    with open(os.environ["VERIFICATION_SHOT_ROWS_FILE"], "w") as f:
+        f.write("13")
+        f.truncate(int(sys.argv[2]))
 '''
 
 
@@ -163,8 +167,43 @@ class Contract(Base):
         self.assertIsNone(n.png_size(path))
         self.assertIsNone(n.png_size(os.path.join(self.tmp.name, "absent.png")))
 
+    def test_an_areas_json_past_the_most_one_may_be_is_refused_by_its_size_unread(self):
+        size = 64 << 20
+        with open(os.path.join(self.rdir, "areas.json"), "wb") as f:
+            f.write(b"{")
+            f.truncate(size)
+        said, peak = unread(lambda: n.main(ARGS, self.env), 2)
+        self.assertIn("areas.json", said)
+        self.assertIn(str(size), said)
+        self.assertLess(peak, size // 8, "the areas.json was read into memory: peak %d bytes" % peak)
+
+
+def unread(call, code):
+    import contextlib
+    import io
+    import tracemalloc
+    err = io.StringIO()
+    tracemalloc.start()
+    try:
+        with contextlib.redirect_stderr(err):
+            got = call()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    if got != code:
+        raise AssertionError("exited %r, not %r: %s" % (got, code, err.getvalue()))
+    return err.getvalue(), peak
+
 
 class Shooting(Base):
+    def test_a_row_count_past_the_most_one_may_be_is_refused_by_its_size_unread(self):
+        size = 64 << 20
+        said, peak = unread(lambda: self.run_mode("hugerows", str(size)), 1)
+        self.assertIn("VERIFICATION_SHOT_ROWS_FILE", said)
+        self.assertIn(str(size), said)
+        self.assertLess(peak, size // 8, "the row count was read into memory: peak %d bytes" % peak)
+        self.assertFalse(os.path.exists(self.out()))
+
     def test_a_test_that_draws_the_frame_at_its_count_is_saved(self):
         self.assertEqual(self.run_mode("ok"), 0)
         self.assertEqual(n.png_size(self.out())[0], 2880)
