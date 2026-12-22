@@ -14832,10 +14832,16 @@ repository with no switch file and for a repository the asking account cannot se
 counts as off only once the repository itself has answered that account (`gh api
 repos/<owner>/<name>`). An account GitHub refuses or hides the repository from (401, 403, 404)
 gives way to each other account gh is logged in as on the Mac, asked by its own token, and where
-none can read the repository the answer is unread, never off. The switch belongs to the
+none can read the repository the answer is unread, never off. The account `gh auth status` marks
+active was asked first, so it is not asked a second time by its token. The switch belongs to the
 repository, so whichever account reads it gives the same answer. Any other failure (no network, gh
-missing, no answer in 60 seconds) is unread at once, with no other account asked. This read is the
-one call the gate makes to GitHub, and it runs inside the gate's own time ("Its own time" above).
+missing, no answer in time) is unread at once, with no other account asked. This read is the one
+call the gate makes to GitHub, and it runs inside the gate's own time ("Its own time" above): the
+gate hands the reader what is left of the time it gives its waits (`--within <seconds>`, from
+`gb_left`), and every gh call of the read shares it. A gh that hangs is therefore the reader's own
+`unread`, and the gate's `SWITCH NOT READ`, before the gate's stop, where the reader's own 60
+seconds would have ended as the stop's `RECORD NOT READ`. With no time left nothing is asked. The
+helper's and the sorter's plain read keeps its 60 seconds a call.
 
 The sync's own pull requests are not refused, and the gate holds no exemption for them (the open
 question of #5605, answered with its recommended choice, "Let them through until phase 4 moves
@@ -14852,9 +14858,14 @@ to open a pull request: a `gh api` call to a `pulls` endpoint, a GraphQL `create
 mutation, `curl`, and a gh alias of the user's own are read by no opening gate, for a draft or for
 the reviews. `gh pr ready` is not read either, so a session can still mark its own draft ready
 before its turn; the skill tells it not to. The repository is the one `--repo` or origin names, so
-a `GH_REPO` set in front of the command is not followed. `gh pr create --web` with no `--draft` is
-refused where the switch is on like any other opening that is no draft; what gh does with `--web`
-and `--draft` together was not measured.
+a `GH_REPO` set in front of the command is not followed.
+
+`gh pr create --web` with no `--draft` is refused where the switch is on like any other opening
+that is no draft. gh refuses the two together: review 1 of #5605 found the words "the `--draft`
+flag is not supported with `--web`" in the gh on this Mac (2.89.0, 2026-12-21). So for an opening
+gh reads as one in the browser (`--web`, `-w`, `--web=true`; `PO_WEB` in `lib/pr-opening.sh`) each
+refusal's next step is to run it without `--web` and with `--draft` added, then show its page with
+`gh pr view --web`, and never to add `--draft` beside `--web`.
 
 What it does not do. The sync's own pull requests (`claude-sync`) open ready and merge themselves,
 outside the turn. The merge line's ahead test (`lib/merge-ahead.sh`, ELIGIBLE) still refuses a

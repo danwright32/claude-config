@@ -85,6 +85,7 @@ case "$*" in
     [ -n "${FAKE_GH_LIST_FAIL:-}" ] && { echo "HTTP 401: Bad credentials (https://api.github.com/graphql)" >&2; exit 1; }
     printf '%s\n' "${FAKE_GH_LIST:-[]}"; exit 0 ;;
   "api repos/"*"/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw")
+    [ -n "${FAKE_GH_SWITCH_HANG:-}" ] && exec /bin/sleep "$FAKE_GH_SWITCH_HANG"
     [ -n "${FAKE_GH_SWITCH_FAIL:-}" ] && { printf '%s\n' "$FAKE_GH_SWITCH_FAIL" >&2; exit 1; }
     if [ -z "${FAKE_GH_REPO_HIDDEN:-}" ] && [ -n "${FAKE_GH_SWITCH+set}" ]; then printf '%s\n' "$FAKE_GH_SWITCH"; exit 0; fi
     printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
@@ -95,7 +96,7 @@ case "$*" in
 esac
 EOS
 chmod +x "$FAKEBIN/gh"
-unset FAKE_GH_SWITCH FAKE_GH_SWITCH_FAIL FAKE_GH_REPO_HIDDEN GH_TOKEN GITHUB_TOKEN DRAFTS_UNTIL_TURN_GH 2>/dev/null || true
+unset FAKE_GH_SWITCH FAKE_GH_SWITCH_FAIL FAKE_GH_SWITCH_HANG FAKE_GH_REPO_HIDDEN GH_TOKEN GITHUB_TOKEN DRAFTS_UNTIL_TURN_GH 2>/dev/null || true
 cat > "$FAKEBIN/fake-clock" <<'EOS'
 #!/usr/bin/env bash
 cat "$FAKE_CLOCK_FILE" 2>/dev/null || echo 1000
@@ -2771,14 +2772,14 @@ check_eq "B1 and the head" "$HEAD_SHA" "$l_head"
 # hooks' test marker, so the case does not wait a real budget out.
 reset_state; clean_review; new_tx
 : > "$WORKDIR/waits-counted"
-NO_CALL_LINE=1 HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=0 REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$REPO" "$CREATE"
+NO_CALL_LINE=1 HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=0 REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$REPO" "$CREATE --draft"
 check_eq "B2 with its time for waits gone, an opening whose call the record does not hold is refused" "2" "$rc"
 check "B2 naming what it could not read" "RECORD NOT READ: Claude Code had not written this call to the session's record" "$err"
 check "B2 and how long it waited for it" "after 0.0s of the 1.5s" "$err"
 check "B2 with the next step" "Run this gh pr create again as it is" "$err"
 check_eq "B2 after no wait" "" "$(cat "$WORKDIR/waits-counted")"
 : > "$WORKDIR/waits-counted"
-HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=0 REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$REPO" "$CREATE"
+HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=0 REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$REPO" "$CREATE --draft"
 check_eq "B2 an opening whose call the record holds passes all the same: only a wait is cut" "0" "$rc"
 check_eq "B2 in silence" "" "$out$err"
 # Outside the hooks' tests the setting is not read, so nothing in a session's environment ends the
@@ -3400,10 +3401,36 @@ check_eq "#5605 D16 an opening with no --draft in a repository origin's address 
 check "#5605 D16 as a switch that could not be read, saying what could not" "SWITCH NOT READ: the repository this pull request opens in could not be read as <owner>/<name> from origin's address in " "$err"
 check "#5605 D16 and how to name it" "with --repo <owner>/<name>" "$err"
 check_eq "#5605 D16 with nothing asked of GitHub" "" "$(gh_calls)"
-fire "$NOSLUG" "gh pr create --repo github.com/acme/widget --title t --body b"
+fire "$NOSLUG" "gh pr create --repo ghe.example.com/acme/widget --title t --body b"
 check_eq "#5605 D16 and one whose --repo is no <owner>/<name> is refused there too" "2" "$rc"
-check "#5605 D16 naming the --repo it could not read" "SWITCH NOT READ: the repository this pull request opens in could not be read as <owner>/<name> from the command's --repo (github.com/acme/widget)" "$err"
+check "#5605 D16 naming the --repo it could not read" "SWITCH NOT READ: the repository this pull request opens in could not be read as <owner>/<name> from the command's --repo (ghe.example.com/acme/widget)" "$err"
 check_eq "#5605 D16 again with nothing asked of GitHub" "" "$(gh_calls)"
+
+for c in 'gh pr create --web --title T --body B' 'gh pr create -w --fill' 'gh pr create -fw' 'gh pr create --web=true --fill'; do
+  FAKE_GH_SWITCH="$ON" fire "$REPO" "$c"
+  check_eq "#5605 D17 an opening in the browser with no --draft is refused where the switch is on: $c" "2" "$rc"
+  check "#5605 D17 as one that opens ready: $c" "OPENS READY: " "$err"
+  check "#5605 D17 its next step is one gh accepts: $c" "Run this gh pr create again without --web and with --draft added (gh refuses --draft together with --web), then show its page with gh pr view --web." "$err"
+  check_not "#5605 D17 and never --draft beside --web, which gh refuses: $c" "Run this gh pr create again with --draft added" "$err"
+done
+FAKE_GH_SWITCH='{}' fire "$REPO" 'gh pr create --web --fill'
+check "#5605 D17 a broken switch gives an opening in the browser the same way on" "SWITCH NOT READ: " "$err"
+check "#5605 D17 without --web" "Run this gh pr create again without --web and with --draft added (gh refuses --draft together with --web), then show its page with gh pr view --web" "$err"
+for c in 'gh pr create --web=false --fill' 'gh pr create --title --web --body B' 'gh pr create --fill -- --web'; do
+  FAKE_GH_SWITCH="$ON" fire "$REPO" "$c"
+  check "#5605 D17 an opening gh does not read as one in the browser keeps the plain step: $c" "Run this gh pr create again with --draft added." "$err"
+done
+
+rm -f "$FAKE_LOG/gh-calls"
+HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=0 FAKE_GH_SWITCH_HANG=50 fire "$REPO" "$CREATE"
+check_eq "#5605 D18 with none of the gate's time left the opening is refused" "2" "$rc"
+check "#5605 D18 as a switch that could not be read, in the reader's words" "SWITCH NOT READ: whether acme/widget opens its pull requests as drafts (.claude/drafts-until-turn.json on its default branch) could not be read: no time was left of the 0 seconds it was given to ask gh" "$err"
+check_eq "#5605 D18 with GitHub asked nothing" "" "$(gh_calls)"
+HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=4 FAKE_GH_SWITCH_HANG=50 fire "$REPO" "$CREATE"
+check_eq "#5605 D18 a gh that hangs on the switch is refused inside the gate's time" "2" "$rc"
+check "#5605 D18 as a switch that could not be read" "SWITCH NOT READ: whether acme/widget opens its pull requests as drafts (.claude/drafts-until-turn.json on its default branch) could not be read: " "$err"
+check_not "#5605 D18 and not as the gate's own stop" "RECORD NOT READ" "$err"
+check_eq "#5605 D18 under its own case in the ledger" "SWITCH NOT READ	acme/widget	feat/sync	$HEAD_SHA" "$(cut -f2- "$LEDGER" 2>/dev/null | tail -n 1)"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

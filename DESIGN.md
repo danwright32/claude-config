@@ -6279,6 +6279,15 @@ merge one untested.
   `SWITCH NOT READ`) and not `RECORD NOT READ`, whose sentence is about a review that could not be
   judged (L11). A draft is passed with nothing read, so `--draft` is always a way on, and the
   switch costs a call to GitHub only for an opening that is no draft.
+- **The gate's read of the switch runs on the gate's time.** The reader gives a gh call 60 seconds,
+  and the gate is stopped at 45, so a gh that hung ended as the stop's `RECORD NOT READ`, whose
+  sentence is about a review. The gate now hands the reader what `gb_left` says is left of the time
+  it gives its waits (`--within`), shared by every gh call of the read, so a hang is the reader's
+  own `unread` and the gate's `SWITCH NOT READ`. The number is read from the gate's budget and not
+  written into the reader, so the two cannot drift apart. The stop stays as the backstop.
+- **An opening in the browser is told to drop `--web`.** gh refuses `--draft` with `--web` (the
+  words are in gh 2.89.0), so "add `--draft`" would name a command gh refuses (L111). The refusal's
+  next step for such an opening is the draft without `--web`, then `gh pr view --web`.
 - **A 404 is no switch only for an account that can see the repository.** The helper and the
   sorter have read the repository as their account before they ask, so for them GitHub's 404 on the
   file means no file. The gate has read nothing, and GitHub gives the same 404 for a repository the

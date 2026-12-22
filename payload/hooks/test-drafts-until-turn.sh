@@ -37,6 +37,7 @@ gone(){ printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Fo
 case "$*" in
   "api repos/o/r/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw")
     printf '%s\n' "$as" >> "$W/asked-as"
+    [ -e "$W/hang" ] && exec /bin/sleep 50
     [ -s "$W/down" ] && { cat "$W/down" >&2; exit 1; }
     sees || gone
     [ -s "$W/noise" ] && cat "$W/noise" >&2
@@ -46,7 +47,13 @@ case "$*" in
     sees || gone
     exit 0 ;;
   "auth status")
-    [ -e "$W/accounts" ] && sed 's/^/  Logged in to github.com account /; s/$/ (keyring)/' "$W/accounts"
+    [ -e "$W/accounts" ] || exit 0
+    while IFS= read -r name; do
+      printf '  Logged in to github.com account %s (keyring)\n' "$name"
+      [ -e "$W/active" ] || continue
+      if grep -qx "$name" "$W/active"; then echo "  - Active account: true"; else echo "  - Active account: false"; fi
+      echo "  - Git operations protocol: https"
+    done < "$W/accounts"
     exit 0 ;;
   "auth token -u "*)
     name="$4"
@@ -60,7 +67,8 @@ export W="$WORKDIR"
 unset GH_TOKEN GITHUB_TOKEN 2>/dev/null || true
 read_it(){ DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r 2>&1; }
 read_any(){ DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r --any-account 2>&1; }
-reset(){ rm -f "$WORKDIR/switch" "$WORKDIR/down" "$WORKDIR/calls" "$WORKDIR/sees" "$WORKDIR/accounts" "$WORKDIR/asked-as" "$WORKDIR"/no-token-*; }
+reset(){ rm -f "$WORKDIR/switch" "$WORKDIR/down" "$WORKDIR/calls" "$WORKDIR/sees" "$WORKDIR/accounts" "$WORKDIR/asked-as" "$WORKDIR/active" "$WORKDIR/hang" "$WORKDIR"/no-token-*; }
+read_within(){ DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r --any-account --within "$1" 2>&1; }
 calls(){ cat "$WORKDIR/calls" 2>/dev/null; }
 asked_as(){ tr '\n' ' ' < "$WORKDIR/asked-as" 2>/dev/null; }
 CONTENTS="api repos/o/r/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw"
@@ -177,6 +185,27 @@ out="$(read_any)"; rc=$?
 check_eq "#5605 any account: a broken file is broken at once" "2 broken the file has no enabled set to true or false" "$rc $out"
 check_eq "#5605 any account: and no other account is asked" "$CONTENTS" "$(calls)"
 
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; printf 'alpha\nbeta\ngamma\n' > "$WORKDIR/accounts"; printf 'alpha\n' > "$WORKDIR/active"; printf 'tok-gamma\n' > "$WORKDIR/sees"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: the account gh marks active is asked once, as the active one" "0 on|active tok-beta tok-gamma " "$rc $out|$(asked_as)"
+check_not_in(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must not contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
+check_not_in "#5605 any account: and its token is not asked for" "auth token -u alpha" "$(calls)"
+
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; : > "$WORKDIR/hang"
+started=$SECONDS
+out="$(read_within 1)"; rc=$?
+check_eq "#5605 within: a gh that does not answer in the time given is unread, exit 2" "2 unread gh did not answer in the 1 second it was given" "$rc $out"
+check_eq "#5605 within: and the read ended long before the stand in's 50 second hang" "yes" "$([ $((SECONDS - started)) -lt 30 ] && echo yes || echo no)"
+check_eq "#5605 within: after the one call" "$CONTENTS" "$(calls)"
+
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"
+out="$(read_within 0)"; rc=$?
+check_eq "#5605 within: with no time given nothing is asked and the switch is unread" "2 unread no time was left of the 0 seconds it was given to ask gh|no" "$rc $out|$([ -e "$WORKDIR/calls" ] && echo yes || echo no)"
+
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"
+out="$(read_within 30)"; rc=$?
+check_eq "#5605 within: a gh that answers in time is read as before" "0 on|$CONTENTS" "$rc $out|$(calls)"
+
 reset
 out="$(read_it)"; rc=$?
 check_eq "#5605 the plain read still takes a 404 as no switch in its one call" "0 off no-switch|$CONTENTS" "$rc $out|$(calls)"
@@ -191,6 +220,8 @@ check_eq "#5018 and nothing is asked" "no" "$([ -e "$WORKDIR/calls" ] && echo ye
 reset
 DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r --some-account >/dev/null 2>&1; rc=$?
 check_eq "#5605 read with a flag it does not know is a usage error" "64|no" "$rc|$([ -e "$WORKDIR/calls" ] && echo yes || echo no)"
+DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r --within soon >/dev/null 2>&1; rc=$?
+check_eq "#5605 a time that is not whole seconds is a usage error" "64|no" "$rc|$([ -e "$WORKDIR/calls" ] && echo yes || echo no)"
 python3 "$LIB" judge < /dev/null >/dev/null 2>&1; rc=$?
 check_eq "#5018 judge with no exit code is a usage error" "64" "$rc"
 

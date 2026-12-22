@@ -105,10 +105,14 @@ PO__VALUED_LONG=" --assignee --base --body --body-file --head --label --mileston
 PO__VALUED_SHORT="aBbFHlmprRTt"
 PO__SWITCH_SHORT="defhw"
 po__expands() { case "$1" in *'$'*|*'`'*) return 0 ;; esac; return 1; }
-po__draft_written() {
-  local value_gh_reads="$1"
+po__switch_written() {
+  local switch="$1" value_gh_reads="$2" on=0
   [ "$PO__ARGUMENTS" = 0 ] || return 0
-  case "$value_gh_reads" in 1|t|T|TRUE|true|True) PO_DRAFT=1 ;; *) PO_DRAFT=0 ;; esac
+  case "$value_gh_reads" in 1|t|T|TRUE|true|True) on=1 ;; esac
+  case "$switch" in
+    draft|d) PO_DRAFT="$on" ;;
+    web|w) PO_WEB="$on" ;;
+  esac
 }
 po__flag_word() {
   local word_in_flag_place="$1"
@@ -120,7 +124,7 @@ po__word() {   # $1 = the word, $2 = the word after it, or empty
   PO__TAKE=1
   case "$w" in
     --) PO__ARGUMENTS=1; return 0 ;;
-    --draft=*) po__draft_written "${w#*=}"; return 0 ;;
+    --draft=*|--web=*) name="${w%%=*}"; po__switch_written "${name#--}" "${w#*=}"; return 0 ;;
     --*=*)
       name="${w%%=*}"; value="${w#*=}"
       po__flag_word "$name" ;;
@@ -128,7 +132,12 @@ po__word() {   # $1 = the word, $2 = the word after it, or empty
       name="$w"
       case "$PO__VALUED_LONG" in
         *" $name "*) value="$2"; PO__TAKE=2 ;;
-        *) if [ "$w" = --draft ]; then po__draft_written true; else po__flag_word "$w"; fi; return 0 ;;
+        *)
+          case "$w" in
+            --draft|--web) po__switch_written "${w#--}" true ;;
+            *) po__flag_word "$w" ;;
+          esac
+          return 0 ;;
       esac ;;
     -?*)
       # Short flags in one word: switches, then at most one flag that takes the rest of the word
@@ -139,9 +148,9 @@ po__word() {   # $1 = the word, $2 = the word after it, or empty
         case "$PO__SWITCH_SHORT" in
           *"$c"*)
             case "$rest" in
-              =?*) [ "$c" != d ] || po__draft_written "${rest#=}"; return 0 ;;
+              =?*) po__switch_written "$c" "${rest#=}"; return 0 ;;
             esac
-            [ "$c" != d ] || po__draft_written true
+            po__switch_written "$c" true
             continue ;;
         esac
         case "$PO__VALUED_SHORT" in *"$c"*) ;; *) po__flag_word "$w"; return 0 ;; esac
@@ -161,7 +170,7 @@ po__word() {   # $1 = the word, $2 = the word after it, or empty
 
 po_opening_words() {
   local seg n i segs
-  PO_CREATES=0; PO_PRINTS=0; PO_REPO=""; PO_HEAD=""; PO_BASE=""; PO_DRAFT=0; PO_DRAFT_UNREAD=""; PO__ARGUMENTS=0
+  PO_CREATES=0; PO_PRINTS=0; PO_REPO=""; PO_HEAD=""; PO_BASE=""; PO_DRAFT=0; PO_WEB=0; PO_DRAFT_UNREAD=""; PO__ARGUMENTS=0
   [ -z "$(po_missing)" ] || return 2
   segs="$(mt_command_segments "$1")" || return 2
   while IFS= read -r seg; do

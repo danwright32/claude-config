@@ -254,7 +254,7 @@ if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null \
   not_told "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
 if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null \
-  || ! declare -F po_opening_words po_gh_lowered po_checkout_slug po_missing po__draft_written >/dev/null; then
+  || ! declare -F po_opening_words po_gh_lowered po_checkout_slug po_missing po__switch_written >/dev/null; then
   could_open || exit 0
   not_told "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request, or on which branch. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
@@ -465,17 +465,21 @@ dut_not_read() {
 }
 if [ "${PO_DRAFT:-0}" != 1 ] || [ -n "${PO_DRAFT_UNREAD:-}" ]; then
   slug="$PO_SLUG"
+  dut_as_draft="with --draft added"
+  [ "${PO_WEB:-0}" != 1 ] \
+    || dut_as_draft="without --web and with --draft added (gh refuses --draft together with --web), then show its page with gh pr view --web"
   if [ -z "$slug" ] && [ -n "$repo_flag" ]; then
-    dut_not_read "the repository this pull request opens in could not be read as <owner>/<name> from the command's --repo (${repo_flag:0:120}), so its drafts switch ($DUT_FILE on its default branch) could not be asked for." "Write --repo as <owner>/<name>, or add --draft, then run this gh pr create again."
+    dut_not_read "the repository this pull request opens in could not be read as <owner>/<name> from the command's --repo (${repo_flag:0:120}), so its drafts switch ($DUT_FILE on its default branch) could not be asked for." "Write --repo as <owner>/<name> and run this gh pr create again, or run it again $dut_as_draft."
   fi
   [ -n "$slug" ] \
-    || dut_not_read "the repository this pull request opens in could not be read as <owner>/<name> from origin's address in $top, so its drafts switch ($DUT_FILE on its default branch) could not be asked for." "Name the repository in the command with --repo <owner>/<name>, or add --draft, then run this gh pr create again."
+    || dut_not_read "the repository this pull request opens in could not be read as <owner>/<name> from origin's address in $top, so its drafts switch ($DUT_FILE on its default branch) could not be asked for." "Name the repository in the command with --repo <owner>/<name> and run this gh pr create again, or run it again $dut_as_draft."
   [ -f "$HOOK_DIR/lib/drafts_until_turn.py" ] \
     || dut_not_read "$HOOK_DIR/lib/drafts_until_turn.py is missing, and it is the one reader of $slug's drafts switch ($DUT_FILE on its default branch)." "Reinstall the hooks with claude-sync pull, then run this gh pr create again."
   command -v python3 >/dev/null 2>&1 \
     || dut_not_read "python3 is not on PATH, and lib/drafts_until_turn.py reads $slug's drafts switch ($DUT_FILE on its default branch) with it." "Install python3, then run this gh pr create again."
   gb_phase "reading whether $slug opens its pull requests as drafts ($DUT_FILE on its default branch, lib/drafts_until_turn.py)"
-  dut_said="$(DRAFTS_UNTIL_TURN_GH="" python3 "$HOOK_DIR/lib/drafts_until_turn.py" read --repo "$slug" --any-account 2>&1 </dev/null)"; dut_rc=$?
+  gb_left
+  dut_said="$(DRAFTS_UNTIL_TURN_GH="" python3 "$HOOK_DIR/lib/drafts_until_turn.py" read --repo "$slug" --any-account --within "$GB_LEFT" 2>&1 </dev/null)"; dut_rc=$?
   case "$dut_rc:$dut_said" in
     0:on)
       [ -z "$PO_DRAFT_UNREAD" ] \
@@ -484,12 +488,12 @@ if [ "${PO_DRAFT:-0}" != 1 ] || [ -n "${PO_DRAFT_UNREAD:-}" ]; then
           "Write --draft and every other flag of this gh pr create out as words of their own, then run it again. A word the shell expands is read where it is a flag's own value, as the title is in --title \"\$TITLE\". lib/merge-when-ready.sh marks the pull request ready for review at its turn to merge."
       dut_refuse "OPENS READY" "it would open ready for review, and $slug opens its pull requests as drafts." \
         "this gh pr create opens no draft as gh reads its words (it has no --draft, or one that is switched off again or taken as another flag's value), and $slug's drafts switch ($DUT_FILE on its default branch) is on." \
-        "Run this gh pr create again with --draft added. lib/merge-when-ready.sh marks the pull request ready for review at its turn to merge, so leave it a draft until then." ;;
+        "Run this gh pr create again $dut_as_draft. lib/merge-when-ready.sh marks the pull request ready for review at its turn to merge, so leave it a draft until then." ;;
     0:off|"0:off "*) ;;
     "2:broken "*)
-      dut_not_read "$slug's drafts switch ($DUT_FILE on its default branch) says neither on nor off: ${dut_said#broken }." "Run this gh pr create again with --draft added, and $DUT_TELL." ;;
+      dut_not_read "$slug's drafts switch ($DUT_FILE on its default branch) says neither on nor off: ${dut_said#broken }." "Run this gh pr create again $dut_as_draft, and $DUT_TELL." ;;
     "2:unread "*)
-      dut_not_read "whether $slug opens its pull requests as drafts ($DUT_FILE on its default branch) could not be read: ${dut_said#unread }." "Run this gh pr create again as it is. If this refusal comes back, run it with --draft added, and $DUT_TELL." ;;
+      dut_not_read "whether $slug opens its pull requests as drafts ($DUT_FILE on its default branch) could not be read: ${dut_said#unread }." "Run this gh pr create again as it is. If this refusal comes back, run it $dut_as_draft, and $DUT_TELL." ;;
     *)
       dut_not_read "lib/drafts_until_turn.py answered about $slug's drafts switch ($DUT_FILE on its default branch) with exit $dut_rc and the words '${dut_said:0:300}', which is none of its answers." "Reinstall the hooks with claude-sync pull, so the gate and its reader are of one version, then run this gh pr create again." ;;
   esac
@@ -530,9 +534,6 @@ gb_phase "reading the opening check's record of $branch at $short (lib/pr-openin
 oc_said="$(bash "$HOOK_DIR/lib/pr-opening-check.sh" "${oc_args[@]}" 2>&1 </dev/null)"; oc_rc=$?
 case "$oc_rc" in
   0)
-    # The pull request opens on the commit origin holds for the branch, never on this Mac's copy,
-    # so a pass counts only when the two are one commit. The remote tracking ref is read as last
-    # fetched: a push moves it.
     oc_pushed="$(git -C "$top" rev-parse --verify --quiet "refs/remotes/origin/$branch^{commit}" 2>/dev/null)"
     if [ "$oc_pushed" != "$head" ]; then
       if [ -z "$oc_pushed" ]; then
