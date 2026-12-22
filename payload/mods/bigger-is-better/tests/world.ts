@@ -254,6 +254,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     sessionsFail?: string
     seenFails?: string
     getFails?: boolean
+    readOfAnyKindFailsAt?: number
     setFails?: boolean
     setLost?: boolean
     storeLimit?: number
@@ -296,10 +297,17 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     store[key] = copy(value)
     versions[key] = before + 1
   }
+  const isTheReadToRefuse = (): boolean => {
+    if (ctl.readOfAnyKindFailsAt === undefined) return false
+    ctl.readOfAnyKindFailsAt -= 1
+    if (ctl.readOfAnyKindFailsAt > 0) return false
+    ctl.readOfAnyKindFailsAt = undefined
+    return true
+  }
   on('store.get', ($, e) => {
     if (e.key === BASELINE_KEY && init.unseeded !== true && store[e.key] === undefined) return { value: copy(SEEDED_BEFORE), ...((e as StoreAsk).isVersioned ? { version: 1 } : {}) } as never
     storeAsks.gets[e.key] = (storeAsks.gets[e.key] ?? 0) + 1
-    if (ctl.getFails) return { deny: 'the store could not be read' } as never
+    if (ctl.getFails || isTheReadToRefuse()) return { deny: 'the store could not be read' } as never
     const asked = e as StoreAsk
     const answer = ahead.storeGet?.(asked) ?? (asked.isVersioned ? { value: copy(store[e.key]), version: ver(e.key) } : { value: copy(store[e.key]) })
     if (ctl.offerReadMs !== undefined && e.key.startsWith('offer:')) return clock.advance(ctl.offerReadMs).then(() => answer) as never
@@ -320,7 +328,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     if (at !== undefined || before !== 0) versions[e.key] = before + 1
     return { value: at === undefined ? undefined : { isSet: true, version: before + 1 } } as never
   })
-  on('store.keys', () => ((storeAsks.keys += 1), { value: Object.keys(store) }) as never)
+  on('store.keys', () => ((storeAsks.keys += 1), isTheReadToRefuse() ? { deny: 'the store could not be read' } : { value: Object.keys(store) }) as never)
   on('store.delete', ($, e) => {
     const first = ahead.storeDelete?.(e)
     if (first !== undefined) return first as never

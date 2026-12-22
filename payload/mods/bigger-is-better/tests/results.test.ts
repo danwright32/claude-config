@@ -603,7 +603,7 @@ test('a settled result of a bigger pick a branch was claimed under before is kep
   for (const id of ['o1', 'o2']) expect((await result($, { ...ONE_TEN, offer: id }, `t-${id}`)).deny).toBeUndefined()
   await w.clock.advance((KEEP_DAYS + 1) * DAY)
   await again($, w, 's2')
-  expect(of(w.events(), 'result-removed')).toEqual([])
+  expect(w.archive().filter(l => String(l.key).startsWith('result:'))).toEqual([])
   expect(kept(w).map(r => r.offer).sort()).toEqual(['o1', 'o2'])
   w.tctl.prs['34'] = pr()
   expect(await merge($, w)).toEqual(RAN)
@@ -4617,7 +4617,7 @@ test('R7 reader: a settled result past its keep days stays, with the record besi
   expect(JSON.stringify(w.appended)).not.toContain('was the cache cold')
 })
 
-test('whichever read of the store a start is refused, a settled result and the record beside it both stay or both go, the failure of the clearing out is said, and the start still reads the results that wait', KIT, async ($, on) => {
+test('whichever read of the store a start is refused, a versioned one, a plain one or the listing of its keys, a settled result and the record beside it both stay or both go, the failure of the clearing out is said, and the start still reads the results that wait', KIT, async ($, on) => {
   const w = await app($, on)
   const seed = () => {
     w.store['result:o5'] = {
@@ -4630,29 +4630,36 @@ test('whichever read of the store a start is refused, a settled result and the r
     delete w.store['sweep:last']
   }
   await w.clock.advance(KEEP_DAYS * DAY + HOUR)
-  const SAID = `${FAILED}clear out its store (the store could not be read), so nothing more was moved out`
-  let hit = 0
-  let cleared = 0
-  for (let n = 1; n <= 80 && cleared < 3; n++) {
-    seed()
-    w.logs.length = 0
-    w.tctl.readFailsAt = n
-    await again($, w, `s${n}`)
-    const refused = w.tctl.readFailsAt === undefined
-    w.tctl.readFailsAt = undefined
-    const left = [w.store['result:o5'], w.store['resultAsked:o5']].filter(v => v !== undefined).length
-    expect([0, 2]).toContain(left)
-    expect(w.logs.join('\n')).not.toContain('was the cache cold')
-    if (!refused) cleared += 1
-    if (!w.logs.some(l => l.startsWith(SAID))) continue
-    hit += 1
-    expect(left).toBe(2)
-    expect(w.logs.filter(l => l.includes('read the results waiting at this start'))).toEqual([])
+  const SAID = `${FAILED}clear out its store (`
+  let started = 0
+  const startsRefusedARead = async (refuseTheReadNumbered: (n: number) => void, wasRefused: () => boolean, stop: () => void) => {
+    let saidByTheClearingOut = 0
+    let cleared = 0
+    for (let n = 1; n <= 400 && cleared < 3; n++) {
+      seed()
+      w.logs.length = 0
+      refuseTheReadNumbered(n)
+      await again($, w, `s${(started += 1)}`)
+      const refused = wasRefused()
+      stop()
+      const left = [w.store['result:o5'], w.store['resultAsked:o5']].filter(v => v !== undefined).length
+      expect([0, 2]).toContain(left)
+      expect(w.logs.join('\n')).not.toContain('was the cache cold')
+      if (!refused) cleared += 1
+      if (!w.logs.some(l => l.startsWith(SAID) && l.includes('the store could not be read'))) continue
+      saidByTheClearingOut += 1
+      expect(left).toBe(2)
+      expect(w.logs.filter(l => l.includes('read the results waiting at this start'))).toEqual([])
+    }
+    expect(cleared).toBe(3)
+    expect(kept(w)).toEqual([])
+    expect(w.store['resultAsked:o5']).toBeUndefined()
+    return saidByTheClearingOut
   }
-  expect(hit).toBeGreaterThan(0)
-  expect(cleared).toBe(3)
-  expect(kept(w)).toEqual([])
-  expect(w.store['resultAsked:o5']).toBeUndefined()
+  const versionedOnly = await startsRefusedARead(n => (w.tctl.readFailsAt = n), () => w.tctl.readFailsAt === undefined, () => (w.tctl.readFailsAt = undefined))
+  const ofAnyKind = await startsRefusedARead(n => (w.ctl.readOfAnyKindFailsAt = n), () => w.ctl.readOfAnyKindFailsAt === undefined, () => (w.ctl.readOfAnyKindFailsAt = undefined))
+  expect(versionedOnly).toBeGreaterThan(0)
+  expect(ofAnyKind).toBeGreaterThan(versionedOnly)
 })
 
 // ---- Results beside an urgent patch whose checkout has no GitHub remote ----

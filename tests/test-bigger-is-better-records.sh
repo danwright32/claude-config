@@ -21,7 +21,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=26
+EXPECTED=27
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -400,7 +400,7 @@ const seeded = () => {
   writeFileSync(aside, [old, kept[0]].map(l => `${l}\n`).join(''))
   const third = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
   const carried = text(file).split('\n').filter(Boolean)
-  say('the pruning of the archive file drops a line older than its keep, takes every list of typed words out of the lines it keeps and leaves them JSON, keeps a line it cannot date, prints how many lines it dropped or changed, leaves a file with nothing to prune untouched, makes no file where there is none, and carries a file left aside back in',
+  say('the pruning of the archive file drops a line older than its keep that is not the line of an ended pass (which the last check here shows is kept), takes every list of typed words out of the lines it keeps and leaves them JSON, keeps a line it cannot date, prints how many lines it dropped or changed, leaves a file with nothing to prune untouched, makes no file where there is none, and carries a file left aside back in',
     R.ARCHIVE_KEEP_DAYS === 365 && none.status === 0 && none.stdout === '0\n' && !noneMade
       && first.status === 0 && first.stdout.trim() === '5' && after.length === 6 && values && after[4] === kept[4] && after[5] === junk && !after.includes(old) && !text(file).includes('bracket') && !existsSync(aside)
       && second.status === 0 && second.stdout === '0\n' && untouched
@@ -422,13 +422,26 @@ const seeded = () => {
     line('archived', 'pass:77aa77', { subject: '/w/app@14-done', ended: { at: 'y', why: 'merged' } }),
   ].map(l => `${l}\n`).join(''))
   const found = run(R.archiveEndedArgv(d))
-  chmodSync(file, 0o000)
-  const notJudgedAsRootWhoReadsAFileWhateverItsMode = { status: 1, stdout: '' }
-  const shut = isRoot ? notJudgedAsRootWhoReadsAFileWhateverItsMode : run(R.archiveEndedArgv(d))
-  chmodSync(file, 0o600)
-  say('the search of the archive file prints the key of each pass that had ended when it was moved out and of nothing else, prints nothing where there is no file yet, and fails on a file it cannot read',
-    absent.status === 0 && absent.stdout === '' && found.status === 0 && found.stdout === 'pass:0a1b2c\npass:77aa77\n' && shut.status !== 0 && shut.stdout === '',
-    `absent=${absent.status}:${JSON.stringify(absent.stdout)} found=${found.status}:${JSON.stringify(found.stdout)}:${(found.stderr ?? '').trim().slice(0, 120)} shut=${shut.status}:${JSON.stringify(shut.stdout)}`)
+  say('the search of the archive file prints the key of each pass that had ended when it was moved out and of nothing else, and prints nothing where there is no file yet',
+    absent.status === 0 && absent.stdout === '' && found.status === 0 && found.stdout === 'pass:0a1b2c\npass:77aa77\n',
+    `absent=${absent.status}:${JSON.stringify(absent.stdout)} found=${found.status}:${JSON.stringify(found.stdout)}:${(found.stderr ?? '').trim().slice(0, 120)}`)
+}
+{
+  n++
+  const d = home()
+  const T = Date.UTC(2026, 11, 21, 15, 0, 0)
+  const file = `${d}/archive.jsonl`
+  if (isRoot) unmeasured('the search of the archive file fails on a file it cannot read', 'running as root, which no file mode refuses')
+  else {
+    writeFileSync(file, `${JSON.stringify(lineOf('archived', T, 's1', false, { key: 'pass:0a1b2c', value: { subject: '/w/app@12-faster-report', ended: { at: 'x', why: 'merged', pr: 34 } } }))}\n`)
+    const readable = run(R.archiveEndedArgv(d))
+    chmodSync(file, 0o000)
+    const shut = run(R.archiveEndedArgv(d))
+    chmodSync(file, 0o600)
+    say('the search of the archive file fails, with nothing printed, on a file it cannot read, though the same file read while it could be finds its ended pass',
+      readable.status === 0 && readable.stdout === 'pass:0a1b2c\n' && shut.status !== 0 && shut.stdout === '',
+      `readable=${readable.status}:${JSON.stringify(readable.stdout)} shut=${shut.status}:${JSON.stringify(shut.stdout)}`)
+  }
 }
 {
   n++

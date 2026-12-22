@@ -9,7 +9,7 @@ ROOT="$(cd "$DIR/.." && pwd)"
 }
 suite_deadline_arm || exit $?
 pass=0; fail=0
-check(){   # $1 = name  $2 = "ok" or the evidence of failure
+check(){
   if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
 }
 
