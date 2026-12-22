@@ -318,9 +318,8 @@ def split(s, limit=None):
 # that reads commands through here judged it. Measured 2026-11-18 (bash 3.2.57, zsh 5.9): <( and >(
 # run anywhere outside quotes in a command's words, mid word and after an escaped backslash too, in
 # an array's words, and in bash in the word of an unquoted ${NAME:-word}; =( runs only at the start
-# of a word, or in zsh at the start of the word of an unquoted ${NAME:-word}; inside quotes each is
-# text. One read where the shell runs none (an escaped <, a test's comparison) only gives a command
-# more than are there, the direction a gate needs.
+# of a word; inside quotes each is text. One read where the shell runs none (an escaped <, a test's
+# comparison) only gives a command more than are there, the direction a gate needs.
 RESERVED = {"!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"}
 # coproc starts the command after it beside the shell, in a shell of its own. Every caller has it
 # passed over to reach that command's name, as the words above are, with `repeat` and its count
@@ -397,8 +396,10 @@ def past_coproc_name(words, opener_next=False):
 COMMAND_FRAMES = {"top", "sub", "subst", "tick", "proc"}
 # What may stand before the = of zsh's =( ), which is one only at the start of a word.
 PROC_WORD_START = " \t\n;&|("
-PARAMETER_WORD_OPERATORS = "-+=?/:"
-ESCAPED_PARAMETER_WORD_PROC = re.compile(r"\\\$\{[^\s;&|()<>{}]*[-+=?/:]=\(")
+SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD = frozenset("<>")
+ZSH_FILE_WORD_IN_AN_ASSIGNMENT = "=="
+WAYS_READ_AT_MOST = 32
+MORE_WAYS_THAN_ARE_READ = "more"
 # For each frame commands() reads as quoted text: (whether a character changes the reading there, a
 # search for the next one that does). Single quotes end only at a quote. Double quotes end at a quote
 # and hold a backslash, a $ (a substitution, an arithmetic or a parameter) and a backquote. An
@@ -1071,7 +1072,7 @@ def heredoc_close(s, j, word, strip_tabs, quoted, line_break="\n"):
         pos = m.end()
 
 
-def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, unsure=None, joined=None, lines=None, typed=False, reread=None, wholes=None):
+def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, unsure=None, joined=None, lines=None, typed=False, reread=None, wholes=None, substitutions_read=None):
     """Every simple command in s, in the order the shell finishes reading them, as (dir, text).
 
     reread, when a list, is given the text another shell may read differently from this one
@@ -1371,23 +1372,18 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                  "dq": any(f["k"] == '"' for f in frames[at + 1:])}
         frames.append(frame)
 
-    escaped_parameter_word_procs = []
+    read_as_commands, substitutions_met = (
+        (SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD, set()) if substitutions_read is None else substitutions_read)
 
-    def in_escaped_parameter_word(at):
-        if not escaped_parameter_word_procs:
-            escaped_parameter_word_procs.append({m.end() - 1 for m in ESCAPED_PARAMETER_WORD_PROC.finditer(s)})
-        return at in escaped_parameter_word_procs[0]
+    def substitution_opens(kind, at):
+        substitutions_met.add(at)
+        return kind in read_as_commands or at in read_as_commands
 
     def proc_opens(at):
         """Whether the ( at `at` opens a process substitution where the reading is outside quotes:
-        after a < or a >, or after an = that starts a word (zsh's =( ), claude-config#3213) or the
-        word of a ${ } written behind an escaped dollar, which a string read again holds as ${ }."""
+        after a < or a >, or after an = that starts a word (zsh's =( ), claude-config#3213)."""
         before = s[at - 1:at]
-        if before in ("<", ">"):
-            return True
-        if before != "=":
-            return False
-        return at == 1 or s[at - 2] in PROC_WORD_START or in_escaped_parameter_word(at)
+        return before in ("<", ">") or (before == "=" and (at == 1 or s[at - 2] in PROC_WORD_START))
 
     def close_commands(end):
         f = frames.pop()
@@ -1513,11 +1509,9 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                 i += 1
                 continue
             if c == "(":
-                # bash runs a <( ) or >( ) in the word of ${NAME:-word} unless the expansion is
-                # inside double quotes or a heredoc body, where it is text (claude-config#3213).
                 held = next(j for j in range(len(frames) - 1, -1, -1) if frames[j]["k"] in COMMAND_FRAMES)
-                starts_the_word = s[i - 1] == "=" and s[i - 2] in PARAMETER_WORD_OPERATORS
-                if (s[i - 1] in "<>" or starts_the_word) and not any(g["k"] in ('"', "hd") for g in frames[held + 1:]):
+                if (s[i - 1] in "<>=" and not any(g["k"] in ('"', "hd") for g in frames[held + 1:])
+                        and substitution_opens(s[i - 1], i)):
                     open_commands("proc", i + 1)
                 i += 1
                 continue
@@ -1796,8 +1790,10 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                     open_commands("sub", i + 1)
                     i += 1
             else:
-                # NAME=( or NAME+=( opens an array, whose words may carry comments.
-                frames.append({"k": "paren", "array": s[i - 1:i] == "="})
+                if s[i - 2:i] == "==" and substitution_opens(ZSH_FILE_WORD_IN_AN_ASSIGNMENT, i):
+                    open_commands("proc", i + 1)
+                else:
+                    frames.append({"k": "paren", "array": s[i - 1:i] == "="})
                 i += 1
             continue
         if c == ")":
@@ -1813,6 +1809,8 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     cut(frames[0], n, "end")
     if kept is not wholes:
         _LAST_WHOLES[0] = ((s, cwd, typed), tuple(kept))
+    if substitutions_read is None:
+        _LAST_SUBSTITUTIONS_MET[0] = ((s, cwd, typed), frozenset(substitutions_met))
     return out
 
 
@@ -1826,7 +1824,81 @@ _LAST_WHOLES = [(None, ())]
 # read() was listening, or None while it is not. The header is on no record, and only the reading
 # knows it from the same words in a quoted string, a heredoc's body or a comment.
 _SUB_BODIED = [None]
+_LAST_SUBSTITUTIONS_MET = [(None, frozenset())]
 _commands_read = commands
+SUBSTITUTION_OPENS = re.compile(r"[<>=]\(")
+LINE_JOIN_BEFORE_AN_OPENER = re.compile(r"\\\n[{(=]")
+OPERATOR_SPLIT_BY_A_LINE_JOIN = re.compile(r"\$(?:\\\n)+\{|[<>=](?:\\\n)+\(|=(?:\\\n)+=\(")
+LINE_JOIN = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
+ESCAPED_DOLLAR_BEFORE_A_BRACE = "\\${"
+
+
+def _read_one_way(s, cwd, read_as_commands):
+    parts, met = [], set()
+    try:
+        cut = _commands_read(s, cwd, parts=parts, wholes=[], substitutions_read=(read_as_commands, met))
+    except Unreadable:
+        return None, met
+    return list(zip(cut, parts)), met
+
+
+def _substitutions_met(s, cwd):
+    read, met = _LAST_SUBSTITUTIONS_MET[0]
+    if read == (s, cwd, False):
+        return met
+    in_a_parameter_word = s.find("${")
+    if (in_a_parameter_word < 0 or SUBSTITUTION_OPENS.search(s, in_a_parameter_word) is None) and "==(" not in s:
+        return frozenset()
+    return _read_one_way(s, cwd, SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD)[1]
+
+
+def _as_a_string_read_again(s, cwd):
+    if "\\" not in s:
+        return None
+    split = LINE_JOIN_BEFORE_AN_OPENER.search(s) is not None and OPERATOR_SPLIT_BY_A_LINE_JOIN.search(s) is not None
+    joined = LINE_JOIN.sub(r"\1", s) if split else s
+    escaping, at = [], joined.find(ESCAPED_DOLLAR_BEFORE_A_BRACE)
+    while at >= 0:
+        first = at
+        while first and joined[first - 1] == "\\":
+            first -= 1
+        if (at - first) % 2 == 0:
+            escaping.append(at)
+        at = joined.find(ESCAPED_DOLLAR_BEFORE_A_BRACE, at + 1)
+    plain = "".join(joined[a + 1:b] for a, b in zip([-1] + escaping, escaping + [len(joined)]))
+    if len(plain) == len(s):
+        return None
+    words = (at - nth for nth, at in enumerate(escaping))
+    if not split and not any(SUBSTITUTION_OPENS.search(plain, at, _past(plain, at)) for at in words):
+        return None
+    if not _read_one_way(plain, cwd, SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD)[1]:
+        return None
+    return plain
+
+
+def _read_the_other_ways(s, cwd, met):
+    lines = []
+    plain = _as_a_string_read_again(s, cwd)
+    if plain is not None:
+        lines.append((plain, None))
+    if not met:
+        return lines
+    as_read = _read_one_way(s, cwd, SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD)[0]
+    if as_read is None:
+        return lines
+    waiting, tried = [frozenset()], 0
+    while waiting:
+        if tried == WAYS_READ_AT_MOST:
+            lines.append((s, MORE_WAYS_THAN_ARE_READ))
+            break
+        opened = waiting.pop()
+        tried += 1
+        this_way, substitutions = _read_one_way(s, cwd, opened)
+        last = max(opened, default=-1)
+        waiting.extend(opened | {at} for at in sorted(substitutions, reverse=True) if at > last)
+        if this_way != as_read:
+            lines.append((s, opened))
+    return lines
 
 
 def _wholes_of(s, cwd):
@@ -2156,7 +2228,7 @@ def alone(text):
     a substitution reads as more than one command, so it is never alone.
     """
     try:
-        return commands(text) == [("", text)]
+        return commands(text) == [("", text)] and not _read_the_other_ways(text, "", _substitutions_met(text, ""))
     except Unreadable:
         return False
 
@@ -5621,7 +5693,7 @@ def _quoting_off_all(s):
     return "".join(out)
 
 
-def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, braces=True):
+def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, braces=True, read_as_commands=None, on_record=None):
     """(records, crude) for a command line: each record (dir, text, wrap, rest, assigns, field, depth), a
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
     wrapper, the wrapper's name (`bash -c`, `eval`, ...) for one whose string was read, and that name
@@ -5652,12 +5724,27 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     the reading of the text such a command makes, whose substitutions the line's own reading
     has expanded already. A word cut by quoting is read plain (quoting_off), so every record's
     text holds the word the shells run."""
-    s = quoting_off(s, cwd)
+    if read_as_commands is None:
+        s = quoting_off(s, cwd)
+
+    def read_one_way(*asked, **given):
+        if read_as_commands is MORE_WAYS_THAN_ARE_READ:
+            raise Unreadable()
+        return _commands_read(*asked, substitutions_read=(read_as_commands, set()), **given)
+
+    reading = commands if read_as_commands is None else read_one_way
     try:
-        cut, crude = commands(s, cwd), False
-        wholes = _wholes_of(s, cwd)
+        if read_as_commands is None:
+            cut, crude = commands(s, cwd), False
+            wholes = _wholes_of(s, cwd)
+            other_readings = _read_the_other_ways(s, cwd, _substitutions_met(s, cwd))
+        else:
+            wholes, other_readings = [], []
+            cut, crude = read_one_way(s, cwd, wholes=wholes), False
+            if not ZSH_PAST:
+                wholes = []
     except Unreadable:
-        cut, crude, wholes = crude_commands(s, cwd), True, []
+        cut, crude, wholes, other_readings = crude_commands(s, cwd), True, [], []
     # What each command is handed, asked only of a line that hands a shell or a script file
     # something, and never of a line only the crude cut can read, which says so already. The
     # line is read plainly first and where each command is (with any heredoc bodies) only once
@@ -5677,7 +5764,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
             found = []
             if cut_whole:
                 try:
-                    commands(s, cwd, parts=found)
+                    reading(s, cwd, parts=found)
                 except Unreadable:
                     found = []
             placed.append(found if cut_whole and len(found) == len(cut) else None)
@@ -5702,7 +5789,10 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     # after the others (commands()'s wholes), so the words behind the brace are judged as that
     # command's as well as the start of one of their own. nth is below zero for it: -1 for the
     # first of them.
+    blocks = [] if on_record is not None or any(way is not None for _, way in other_readings) else None
     for nth, (d, t) in list(enumerate(cut)) + [(-1 - j, whole[:2]) for j, whole in enumerate(wholes)]:
+        if blocks is not None:
+            blocks.append((len(out), len(scripts or ())))
         if fields:
             rest, assigns, field = program_field(t)
         else:
@@ -5775,7 +5865,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
             # and of commands the line hands over that cannot be told (claude-config#4507).
             if fed is None:
                 parts, spans, bodies = [], [], []
-                commands(s, cwd, heredocs=bodies, parts=parts, spans=spans)
+                reading(s, cwd, heredocs=bodies, parts=parts, spans=spans)
                 fed = _Fed(s, cut, parts, spans, bodies)
                 # A command as typed is read among the commands the line would hold had no
                 # brace cut it. Where its first cut is no shell's reading the command that cut
@@ -5827,6 +5917,31 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
         out.append((d, t, wrapper + ("\x1d" + why if why else ""), rest, assigns, field, depth))
         out.extend(inner)
         out.extend(braced)
+    if blocks is not None:
+        blocks.append((len(out), len(scripts or ())))
+        scripts_met = list(scripts or ())
+        cut_up = [(tuple(record[:3] + record[6:] for record in out[a:b]), out[a:b], scripts_met[sa:sb])
+                  for (a, sa), (b, sb) in zip(blocks, blocks[1:])]
+        if on_record is None:
+            on_record = {block for block, _, _ in cut_up}
+        else:
+            out = []
+            if scripts is not None:
+                del scripts[blocks[0][1]:]
+            for block, records, scripts_read in cut_up:
+                if block not in on_record:
+                    on_record.add(block)
+                    out.extend(records)
+                    if scripts is not None:
+                        scripts.extend(scripts_read)
+    for line, way in other_readings:
+        unheld_this_way = unheld if unheld is None or way is None else []
+        handed, handed_crude = _records(line, cwd, depth, scripts, fields, unheld_this_way, feed, braces, way,
+                                        None if way is None else on_record)
+        out.extend(handed)
+        crude = crude or handed_crude
+        if unheld_this_way is not unheld:
+            unheld.extend(entry for entry in unheld_this_way if entry not in unheld)
     for rest, made in held_back.values():
         crude = True
         if unheld is not None:

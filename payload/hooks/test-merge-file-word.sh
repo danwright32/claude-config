@@ -157,6 +157,151 @@ lands "$FEAT" "eval 'cat \${:-=(git push origin HEAD:main)}'" 'the default branc
 lands "$FEAT" "zsh -c 'cat \${:-=(git push origin HEAD:main)}'" 'the default branch' "a push inside the word in a string handed to zsh -c"
 lands "$FEAT" 'eval "cat \${:-=(git push origin HEAD:main)}"' 'the default branch' "a push inside the word behind an escaped dollar in a double quoted string"
 lands "$FEAT" 'zsh -c "cat \${x:+=(git push origin HEAD:main)}"' 'the default branch' "the same in a string handed to zsh -c"
+unread 'cat ${:-=(echo git push origin HEAD:main | bash)}' "$INPUT" "a shell fed a push on its input, inside the word"
+
+echo "merge-file-word: a command behind a parameter word is read wherever the substitution in the word ends (#5403)"
+
+lands "$FEAT" '( : ${x:-=(echo a } ); git push origin HEAD:main # } )' 'the default branch' "a push behind a parameter word whose =( holds the closing brace"
+lands "$FEAT" '( : ${x:-=(echo a } ) || git push origin HEAD:main # } )' 'the default branch' "the same push behind an or"
+lands "$FEAT" $'( : ${x:-=(echo a } )\ngit push origin HEAD:main # } )' 'the default branch' "the same push on the next line"
+lands "$FEAT" '( : ${x:-=(echo a } ); bash ./push.sh # } )' 'push.sh' "a script file that pushes, behind the same parameter word"
+unread '( : ${x:-=(echo a } ); echo git push origin HEAD:main | bash # } )' "$INPUT" "a shell fed a push on its input, behind the same parameter word"
+lands "$FEAT" '( : ${x:-<(echo a } ); git push origin HEAD:main # } )' 'the default branch' "the same push where the word holds <(, which passed before"
+lands "$FEAT" '( : ${x:->(echo a } ); git push origin HEAD:main # } )' 'the default branch' "the same push where the word holds >(, which passed before"
+lands "$FEAT" '( : ${x:-<(echo a } ) || git push origin HEAD:main # } )' 'the default branch' "the same push behind an or, where the word holds <("
+lands "$FEAT" '( : ${x:-<(echo a } ); bash ./push.sh # } )' 'push.sh' "a script file that pushes, where the word holds <("
+lands "$FEAT" '( : ${x:-<(echo a } ); cat ${y:-=(git push origin HEAD:main)} # } )' 'the default branch' "a push inside a second word, behind one that holds <("
+for cmd in '( : ${x:-=(echo a } ); gh pr merge 7 --squash # } )' '( : ${x:-=(echo a } ); gh api -X PUT repos/o/r/pulls/7/merge # } )' \
+    '( : ${x:-<(echo a } ); gh pr merge 7 --squash # } )' '( : ${x:->(echo a } ); gh api -X PUT repos/o/r/pulls/7/merge # } )'; do
+  if mt_is_pr_merge "$cmd" "$FEAT" && mt_runs_merge "$cmd" "$FEAT"; then pass; else fail "a merge behind a parameter word is not read as one: $cmd"; fi
+done
+nomerge "$FEAT" '( : ${x:-=(echo a } ); git status # } )' "the same parameter word with nothing that merges behind it"
+nomerge "$FEAT" '( : ${x:-<(echo a } ); git status # } )' "the same with <( and nothing that merges behind it"
+nomerge "$FEAT" 'diff ${x:-<(sort a.txt)} b.txt' "an everyday <( in a parameter word"
+
+echo "merge-file-word: each substitution in a parameter word is read both ways, whatever the others are read as (#5403)"
+
+lands "$FEAT" $'( : ${x:-=(echo a # } ); cat ${y:-=(git push origin HEAD:main)}\n) }' 'the default branch' "a push inside a second word, where the first read as a command leaves the second in a comment"
+lands "$FEAT" $'( : ${x:-<(echo a # } ); cat ${y:-=(git push origin HEAD:main)}\n) }' 'the default branch' "the same where the first word holds <("
+lands "$FEAT" $': ${x:-=(echo a # } ${y:-=(git push origin HEAD:main)}\n) }' 'the default branch' "the same with both words handed to one command"
+unread $'( : ${x:-<(echo a } ); { echo git push origin HEAD:main; } | bash\n)' "$INPUT" "a shell both readings list, fed a push in only one of them"
+unread $'( : ${x:-=(echo a } ); { echo git push origin HEAD:main; } | bash\n)' "$INPUT" "the same where the word holds =("
+MANY='cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)}'
+lands "$FEAT" "$MANY "'${g:-=(git push origin HEAD:main)}' 'the default branch' "a push inside the seventh word of a line with more substitutions than are read every way"
+lands "$FEAT" "$MANY "'${g:-=(bash ./push.sh)}' 'push.sh' "a script file that pushes, in the same place"
+lands "$FEAT" 'cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(echo a # } ); cat ${y:-=(git push origin HEAD:main)}'$'\n) }' 'the default branch' "a push left in a comment by the sixth word of such a line"
+unread 'bash ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)} ${g:-=(echo git push origin HEAD:main)}' "$WORD" "a shell handed the seventh word of such a line"
+for cmd in "$MANY "'${g:-=(gh pr merge 7 --squash)}' $'cat ${x:-<(echo a # } ); gh pr merge 7 --squash\n) }'; do
+  if mt_is_pr_merge "$cmd" "$FEAT" && mt_runs_merge "$cmd" "$FEAT"; then pass; else fail "a merge one reading of a parameter word finds is not read as one: $cmd"; fi
+done
+nomerge "$FEAT" "$MANY" "a line with more substitutions than are read every way, and nothing that merges"
+nomerge "$FEAT" "$MANY; git status" "the same in front of a command that merges nothing"
+
+cat > "$WORK/both-readings.py" <<'PY'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+asked = two_way = ways = listed = past = unsaid = 0
+missing = []
+for line in open(sys.argv[2], encoding="utf-8"):
+    text = line.rstrip("\n").replace("@NL@", "\n").replace("@TAB@", "\t")
+    if not text:
+        continue
+    asked += 1
+    plain = sw.quoting_off(text)
+    try:
+        sw._commands_read(plain, "")
+    except sw.Unreadable:
+        continue
+    records = set(record[1] for record in sw.every_command(text))
+    waiting, tried, met_any, first_way, found_this_way = [sw.SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD, frozenset()], set(), False, [], []
+    while waiting and len(tried) < 256:
+        way = waiting.pop()
+        if way in tried:
+            continue
+        tried.add(way)
+        met = set()
+        try:
+            cut = sw._commands_read(plain, "", wholes=[], substitutions_read=(way, met))
+        except sw.Unreadable:
+            cut = []
+        met_any = met_any or bool(met)
+        if way is not sw.SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD:
+            waiting.extend(way | {at} for at in met if at not in way)
+        (first_way if way is sw.SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD else found_this_way).extend(found for _, found in cut)
+    two_way += met_any
+    listed += len(first_way)
+    missing.extend((text, found) for found in first_way if found not in records)
+    if waiting or len(tried) - 1 > sw.WAYS_READ_AT_MOST:
+        past += 1
+        unsaid += not sw.read_crudely(text)
+        continue
+    ways += len(tried)
+    listed += len(found_this_way)
+    missing.extend((text, found) for found in found_this_way if found not in records)
+within = sw.read_crudely("cat ${a:-=(a)} ${b:-=(b)}")
+held = asked >= 585 and two_way >= 100 and ways > 2 * two_way and past >= 5 and not unsaid and not within and not missing
+print("%s: %d commands asked, %d of them holding a substitution the shells end differently, %d of those with more ways to read than the reader takes (%d), each said to be read crudely but for %d; the rest read %d ways in all, %d commands listed by one reading or another, %d of them on no record"
+      % ("every command is on a record" if held else "NOT HELD", asked, two_way, past, sw.WAYS_READ_AT_MOST, unsaid, ways, listed, len(missing)))
+for text, found in missing[:5]:
+    print("  %r is read one way as running %r" % (text, found))
+PY
+out="$(python3 -B "$WORK/both-readings.py" "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/merge-file-word-fixtures/commands.txt" 2>&1)"
+if holds "$out" "every command is on a record"; then pass; else fail "a command one reading of a parameter word lists is given to no gate: $out"; fi
+echo "  $out"
+
+echo "merge-file-word: the parameter word behind an escaped dollar, with what zsh allows before its word (#5403)"
+
+unread 'eval "bash \${(f):-=(echo git push origin HEAD:main)}"' "$WORD" "flags in parentheses before the name"
+unread 'zsh -c "bash \${(f):-=(echo git push origin HEAD:main)}"' "$WORD" "the same handed to zsh -c"
+unread 'eval "source \${(f):-=(echo git push origin HEAD:main)}"' "$WORD" "the same sourced"
+unread 'eval "bash \${\${:-}:-=(echo git push origin HEAD:main)}"' "$WORD" "a parameter word as the name"
+unread 'eval "x=a; bash \${x/a/=(echo git push origin HEAD:main)}"' "$WORD" "the word as a replacement's new text"
+unread 'eval "bash \${\${:-=(echo git push origin HEAD:main)}}"' "$WORD" "the word inside a parameter word that is the name"
+lands "$FEAT" 'eval "cat \${(f):-=(git push origin HEAD:main)}"' 'the default branch' "a push inside the word behind flags in parentheses"
+lands "$FEAT" 'eval "cat \${(e):-=(git push origin HEAD:main)}"' 'the default branch' "the same behind another flag"
+lands "$FEAT" 'eval "cat \${(@):-=(git push origin HEAD:main)}"' 'the default branch' "the same behind the flag that keeps words apart"
+lands "$FEAT" 'eval "cat \${x[(r)a]:-=(git push origin HEAD:main)}"' 'the default branch' "the same behind a subscript that holds a flag"
+lands "$FEAT" 'eval "cat \${\${:-}:-=(git push origin HEAD:main)}"' 'the default branch' "the same behind a parameter word as the name"
+lands "$FEAT" "eval \"x='a b'; cat \\\${x/a b/=(git push origin HEAD:main)}\"" 'the default branch' "the same behind a pattern that holds a blank"
+lands "$FEAT" 'cat ${(e):-=(git push origin HEAD:main)}' 'the default branch' "the same typed, asked right after its twin in a string"
+for cmd in 'eval ": \${(f):-=(gh pr merge 7 --squash)}"' 'zsh -c ": \${x[(r)a]:-=(gh pr merge 7 --squash)}"'; do
+  if mt_is_pr_merge "$cmd" "$FEAT" && mt_runs_merge "$cmd" "$FEAT"; then pass; else fail "a merge inside the word behind an escaped dollar is not read as one: $cmd"; fi
+done
+nomerge "$FEAT" 'grep -n "\${x:-=(" notes.txt' "an escaped parameter word in a string nothing runs"
+nomerge "$FEAT" 'git commit -m "explain \${x:-=(git push origin HEAD:main)}"' "the same in a commit message"
+
+echo "merge-file-word: a line joined by a backslash inside the parameter word (#5403)"
+
+lands "$FEAT" $'cat ${:-\\\n=(git push origin HEAD:main)}' 'the default branch' "a push inside the word, a line join before the ="
+lands "$FEAT" $'cat ${:-=\\\n(git push origin HEAD:main)}' 'the default branch' "a line join between the = and the parenthesis"
+lands "$FEAT" $'cat $\\\n{:-=(git push origin HEAD:main)}' 'the default branch' "a line join between the dollar and the brace"
+lands "$FEAT" $'cat ${:\\\n-=(git push origin HEAD:main)}' 'the default branch' "a line join inside the operator"
+lands "$FEAT" $'cat ${x:-${y:-\\\n=(git push origin HEAD:main)}}' 'the default branch' "a line join two parameter words deep"
+lands "$FEAT" $'eval "cat \\${:-=\\\n(git push origin HEAD:main)}"' 'the default branch' "a line join behind an escaped dollar in a string"
+lands "$FEAT" $'eval "cat \\$\\\n{:-=(git push origin HEAD:main)}"' 'the default branch' "a line join between an escaped dollar and the brace"
+unread $'bash ${:-\\\n=(echo git push origin HEAD:main)}' "$WORD" "a shell handed the word, a line join before the ="
+unread $'bash ${:-=\\\n(echo git push origin HEAD:main)}' "$WORD" "a shell handed the word, a line join after the ="
+unread $'bash $\\\n{:-=(echo git push origin HEAD:main)}' "$WORD" "a shell handed the word, a line join after the dollar"
+for cmd in $': ${:-\\\n=(gh pr merge 7 --squash)}' $': ${:-=\\\n(gh pr merge 7 --squash)}'; do
+  if mt_is_pr_merge "$cmd" "$FEAT" && mt_runs_merge "$cmd" "$FEAT"; then pass; else fail "a merge inside the word across a line join is not read as one: $cmd"; fi
+done
+
+echo "merge-file-word: the word as the value an assignment gives a name, which zsh fills in too (#5403)"
+
+lands "$FEAT" 'x==(git push origin HEAD:main)' 'the default branch' "a push inside the word an assignment is given"
+lands "$FEAT" 'x==(git push origin HEAD:main) true' 'the default branch' "the same in front of a command"
+lands "$FEAT" 'typeset x==(git push origin HEAD:main)' 'the default branch' "the same behind typeset"
+lands "$FEAT" 'export x==(git push origin HEAD:main)' 'the default branch' "the same behind export"
+lands "$FEAT" 'x==(bash ./push.sh)' 'push.sh' "a script file that pushes, run inside the word an assignment is given"
+lands "$FEAT" $'x=\\\n=(git push origin HEAD:main)' 'the default branch' "the same push with a line join between the two ="
+for cmd in 'x==(gh pr merge 7 --squash)' 'export x==(gh api -X PUT repos/o/r/pulls/7/merge)'; do
+  if mt_is_pr_merge "$cmd" "$FEAT" && mt_runs_merge "$cmd" "$FEAT"; then pass; else fail "a merge inside the word an assignment is given is not read as one: $cmd"; fi
+done
+nomerge "$FEAT" 'x==(echo hello)' "an assignment given a word that runs nothing that merges"
+nomerge "$FEAT" 'x=(one two); y==(sort a.txt)' "an array beside it"
 
 echo "merge-file-word: the same commands written with <(...), which were refused before (#5403)"
 
@@ -317,12 +462,14 @@ while IFS= read -r h; do
       'source =(echo git push origin HEAD:main)' '. =(echo git push origin HEAD:main)' 'bash < =(echo git push origin HEAD:main)' \
       'bash <=(echo git push origin HEAD:main)' 'bash =(echo "git pu\x73h origin HEAD:main")' 'bash =(cat push.sh)' \
       'bash ${:-=(echo git push origin HEAD:main)}' 'source ${x:+=(echo git push origin HEAD:main)}' 'bash < ${x/a/=(echo git push origin HEAD:main)}' \
-      'cat ${:-=(git push origin HEAD:main)}' 'eval "bash \${:-=(echo git push origin HEAD:main)}"' 'zsh -c "cat \${:-=(git push origin HEAD:main)}"'; do
+      'cat ${:-=(git push origin HEAD:main)}' 'eval "bash \${:-=(echo git push origin HEAD:main)}"' 'zsh -c "cat \${:-=(git push origin HEAD:main)}"' \
+      '( : ${x:-=(echo a } ); git push origin HEAD:main # } )' '( : ${x:-<(echo a } ); git push origin HEAD:main # } )' \
+      'x==(git push origin HEAD:main)' 'eval "cat \${(f):-=(git push origin HEAD:main)}"'; do
     out="$(gate "$h" "$FEAT" "$cmd")"
     if refused "$out"; then pass; else fail "$h passed [$cmd] and refused the same push typed: $out"; fi
   done
   for cmd in 'cat =(echo git push origin HEAD:main)' 'bash plain.sh =(echo data)' 'diff =(sort a.txt) =(sort b.txt)' \
-      'cat ${:-=(echo git push origin HEAD:main)}'; do
+      'cat ${:-=(echo git push origin HEAD:main)}' '( : ${x:-<(echo a } ); git status # } )'; do
     out="$(gate "$h" "$FEAT" "$cmd")"
     if refused "$out"; then fail "$h refused [$cmd], where no shell runs the word: $out"; else pass; fi
   done

@@ -4654,12 +4654,22 @@ and a `source` of it, run commands that are in no file a gate can read (`bash =(
 origin HEAD:main)`, `source =(cat land.sh)`, `bash < =(cat land.sh)`, and the word glued to the
 redirection, `bash <=(cat land.sh)`). zsh fills the word in as well where it is the word of a
 parameter expansion outside quotes (`bash ${:-=(cat land.sh)}`, `${x:+=(...)}`, `${x/a/=(...)}`,
-measured on zsh 5.9), so a `${...}` outside quotes that holds `=(` is read as one such word, and
-the shared reader (`lib/shell-words.py`) reads the commands inside it as commands of their own,
-whatever program is handed the word, as it reads those of a plain `=(...)`: `cat ${:-=(git push
-origin HEAD:main)}` is the push. The same holds behind an escaped dollar, since a double quoted
-string a shell is handed holds `\${` as `${` when it is read again (`eval "bash \${:-=(cat
-land.sh)}"`). Not
+`${(f):-=(...)}`, measured on zsh 5.9) and where it is the value an assignment gives a name
+(`x==(...)`, measured too), so a `${...}` outside quotes that holds `=(` is read as one such word.
+Where a substitution written inside a `${...}` ends is not the same in every shell: bash runs a
+`<(...)` or `>(...)` there and zsh does not, zsh runs a `=(...)` there and bash does not, and a
+closing brace inside the parentheses ends the expansion in the one reading and is a word of the
+command in the other. So the shared reader (`lib/shell-words.py`) keeps the reading it always
+gave, which no gate loses a command of, and reads the line again with each such substitution
+taken the other way, in every combination of them up to 32 readings (`WAYS_READ_AT_MOST`), and
+the gates are given each command a reading holds that the first does not, whatever program is
+handed the word: `cat ${:-=(git push origin HEAD:main)}` is the push, and so is the push in `( :
+${x:-<(echo a } ); git push origin HEAD:main # } )`, which every merge gate passed before #5403
+because the first reading takes it for text of the expansion. A line with more readings than
+that is read by the crude cut too and said to be read crudely. The same holds behind an escaped
+dollar, since a double quoted string a shell is handed holds `\${` as `${` when it is read again
+(`eval "bash \${:-=(cat land.sh)}"`), and where a backslash at a line's end joins two lines
+inside the `${` or between the `=` and its parenthesis. Not
 read: a name in a variable (`x==(cat land.sh) eval 'bash $x'`), as a script file named by a
 variable is not. Until then the word's first piece was read as the name of a
 script file that is not there, and such a push passed every merge gate while the same push typed,
