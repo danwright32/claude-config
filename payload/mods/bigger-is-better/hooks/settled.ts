@@ -95,6 +95,9 @@ export const REMOVAL_RULES: readonly Rule[] = [
   { key: 'sweep:dispatches', whole: true, kind: 'retired', removal: 'removed', when: 'At the next clearing out: nothing writes or reads it any more.' },
 ]
 
+export const kindsWithNoReader = (): string[] =>
+  [...new Set(REMOVAL_RULES.map(r => r.kind))].filter(k => k !== 'kept' && k !== 'retired' && READERS[k] === undefined)
+
 export const ruleOf = (key: string): Rule | undefined => REMOVAL_RULES.find(r => r.whole && r.key === key) ?? REMOVAL_RULES.find(r => !r.whole && key.startsWith(r.key))
 
 export const declared = (key: string): void => {
