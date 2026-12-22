@@ -182,7 +182,7 @@ grep -q -E 'did not finish in ([2-9]|1[0-9]) seconds' <<< "$o1881" \
 grep -q '^PUSH BLOCKED: out of time, and not a finding\.' <<< "$o1881" \
   && check "#4359 and opens in the words for time that ran out, apart from a finding's" ok \
   || check "#4359 and opens in the words for time that ran out, apart from a finding's" "out=$o1881"
-grep -q 'test-omega.sh' <<< "$o1881" && ! grep -q 'payload/hooks/test-alpha.sh' <<< "$o1881" \
+grep -q 'payload/hooks/test-omega.sh' <<< "$o1881" && ! grep -q 'payload/hooks/test-alpha.sh' <<< "$o1881" \
   && check "#1881 and names the scanner that did not finish, not the one that passed" ok \
   || check "#1881 and names the scanner that did not finish, not the one that passed" "out=$o1881"
 grep -q 'a scanner that reads the WHOLE repository fails' <<< "$o1881" \

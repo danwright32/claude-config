@@ -45,8 +45,8 @@ tests/test-claude-sync.sh: 6
 #   basics   "out of time"  the words of the refusal for a budget that ran out, which a failing
 #            scanner's refusal must not use; asserted present in -push-budget.sh and -push-turns.sh.
 #   budget   "payload/hooks/test-alpha.sh"  the path the gate prints for a scanner, here of the one
-#            that passed, which the refusal must not name; the twin names test-omega.sh by its file
-#            name, and the full path is asserted in the floor fixture of test-scanners-before-push.sh.
+#            that passed, which the refusal must not name; the same check asserts the twin's full
+#            path, payload/hooks/test-omega.sh, present, so the gate is seen printing paths in this form.
 #   records  "goes on in the background"  the promise the gate makes for a run left going with a key,
 #            ruled out for a run without one; asserted present in -push-stops.sh (#3357).
 #   turns    "did not finish in"  the gate's words for scanners that ran out of budget, ruled out for
