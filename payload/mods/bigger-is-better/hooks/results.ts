@@ -19,7 +19,6 @@ import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, conver
 import {
   CLAIM_TOOL,
   COVER_TOOL,
-  KEEP_DAYS,
   NEWER_GUARD,
   PASS_LATEST,
   PASS_PREFIX,

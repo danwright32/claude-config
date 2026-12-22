@@ -18,8 +18,6 @@ import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- The bars ----
 
-const DAY_MS = 24 * 60 * 60 * 1000
-
 /**
  * How far a small mechanical edit goes before it is no longer one. A bar for the tests and the
  * log: a crossing is written to the events file and the change still passes, until the measured

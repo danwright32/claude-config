@@ -54,7 +54,6 @@ import { fault, ran, step } from './step.ts'
 import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
 
-const DAY_MS = 24 * 60 * 60 * 1000
 const BROKEN_MAX = 160
 const BROKEN_MIN_WORDS = 4
 const LISTED_MAX = 5

@@ -14,12 +14,10 @@ import {
   CLAIM_SCHEMA,
   CLAIM_TOOL,
   EXEMPT_REASONS,
-  KEEP_DAYS,
   PASS_FORMAT,
   URGENT_REASON,
   SMALL_EDIT_TEST_BAR,
   SUBAGENT,
-  SWEEP_EVERY_MS,
   ago,
   bare,
   base,
@@ -317,8 +315,6 @@ export const agentClaimProblem = (input: Record<string, unknown>): string | unde
 //
 // Everything from here that takes `$` is a function declaration: past an import, the engine follows
 // `$` into a function declaration and into nothing else.
-
-const DAY_MS = 24 * 60 * 60 * 1000
 
 // The dispatch the store holds for an issue, or none. One that does not read throws, which is the
 // guard's own failure and never a verdict on the agent.

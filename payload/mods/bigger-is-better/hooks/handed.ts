@@ -1,9 +1,9 @@
 import type { EngineInterface } from 'claude-code'
 import { isTime, isWords as words } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'
-import { passOf, sha256 } from './passes.ts'
+import { sha256 } from './passes.ts'
 import { reads } from './settled.ts'
-import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
+import { TRIES, readAt, setAt } from './versions.ts'
 
 export const HANDED_FORMAT = 1
 export const HANDED_PREFIX = 'handed:'
