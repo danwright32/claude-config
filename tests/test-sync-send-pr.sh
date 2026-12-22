@@ -49,9 +49,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"
 HOOK="$HERE/../payload/hooks/sync-stuck-notice.sh"
-# The other Mac's merge helper holding the turn both Macs share for #9 (section 23), through the
-# library both use. Defined here, where the gates that read what a command runs can follow its path.
-other(){   # $1 = take, leave  [$2 = now]
+other(){
   ( . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/shared-turn.sh" || exit 2
     SHARED_TURN_HOST=other-mac
     st_open acme/widgets "$WB" "$WORK/other-mac" || exit 2
@@ -669,9 +667,6 @@ git -C "$RB" remote set-url origin "$WB"
 check "a sync branch whose state cannot be read is said as the pull request route unreadable, not as a refused push" \
   "line_has \"\$o22\" 'NOT published' 'sync pull request' 'could not be read'" "$o22"
 
-# ---- 23. where drafts wait for their turn, the sync merges only holding the turn both Macs share ----
-# (claude-config#5018, phase 4). The turn is the lease refs/merge-turn/lease on the shared repo, which
-# here is the fixture's bare repo, and the other Mac's merge helper is played through the same library.
 if [ -f "$RB/.sync-pr" ]; then ci "$(branch_tip "$BB")" success; run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null; fi
 check "(fixture) B has no sync pull request open" "[ ! -f '$RB/.sync-pr' ]" "$(cat "$GPRS")"
 lease_holder(){ git -C "$WB" log -1 --format=%B refs/merge-turn/lease 2>/dev/null | sed -n 's/^holder //p'; }
@@ -695,21 +690,16 @@ awk -F '\t' -v OFS='\t' -v t="$(( $(date +%s) - 3 * 3600 ))" 'NR == 1 { $4 = t }
 s23l="$(stuck B SYNC_SEND_ROUTE=pr)"
 check "R9: one waiting past two hours is reported as waiting for that turn, naming who holds it" \
   "line_has \"\$s23l\" 'sync-pr-waiting' 'turn both Macs share' '#9 from the other Mac'" "$s23l"
-# The other Mac's helper stops without giving the turn back: its lease lapses on this Mac's clock.
 o23x="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 SYNC_TURN_NOW=$(( $(date +%s) + 700 )))"
 check "R2: a lease the other Mac stopped renewing is taken over once it lapses, and the draft marked ready" \
   "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ] && grep -q -- '^pr ready $n23' '$GCALLS' && ! grep -qx '$n23' '$WORK/drafts'" "$o23x
 $(cat "$GCALLS" | tail -5)"
 check "R9: and the run says it took the turn" "line_has \"\$o23x\" 'Took the turn both Macs share'" "$o23x"
-# Marking it ready starts the run that tests it; the draft's skipped suite reads as canceled meanwhile.
 ci "$(branch_tip "$BB")" cancelled
 o23c="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: the draft's canceled suite just after it is marked ready is waited past, not reported as failed" \
   "[ \"\$(spr_state_b2)\" = turn ] && [ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ]" "$o23c
 $(cat "$RB/.sync-pr")"
-# A renewal GitHub could not take (played by the shared repo refusing every push) left the lease as
-# it was, the sync's own: the record of holding it stays, so the next run renews it, never waiting on
-# itself while helpers on both Macs wait on a lease nobody renews.
 ci "$(branch_tip "$BB")" in_progress
 : > "$WORK/refuse-other"
 o23f="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
@@ -739,8 +729,6 @@ other leave
 o23s="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 CLAUDECODE=1)"
 check "R9: a run inside a Claude session never takes the turn or marks the draft ready" \
   "[ -z \"\$(lease_holder)\" ] && grep -qx '$n23' '$WORK/drafts' && [ \"\$(gh_count 'pr merge')\" = '$merges23' ]" "$o23s"
-# A take an earlier run tried and never saw land is kept as a try; with the turn free, the run says
-# only that its lease is not the one on GitHub, never that another Mac took it over.
 printf '%s\n%s\n' "- - 1800 1000 1000 1111111111111111111111111111111111111111" "sync from mac-B #$n23" > "$RB/.sync-pr-turn"
 o23t="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: the next run takes the turn and marks it ready, merging nothing yet" \
@@ -750,7 +738,6 @@ check "n2: a try that never landed is said to be no longer the lease on GitHub, 
 o23m="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: once its tests pass holding the turn it merges, and gives the turn back" \
   "line_has \"\$o23m\" \"#$n23\" 'merged into main' && [ -z \"\$(lease_holder)\" ] && [ ! -f '$RB/.sync-pr-turn' ]" "$o23m"
-# A switch GitHub could not read is never read as off: nothing merges on that tick.
 edit B b23c 'sent while the switch cannot be read'
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
 ci "$(branch_tip "$BB")" success
@@ -764,8 +751,6 @@ run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
 run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
 rm -f "$WORK/dut"
 check "(fixture) the last one merged once the switch read again" "[ ! -f '$RB/.sync-pr' ] && [ -z \"\$(lease_holder)\" ]" "$(cat "$GPRS")"
-# Turning the switch off is how this phase is undone: a draft sync pull request open then is marked
-# ready on the next run outside a session, and its skipped suite just after is never read as failed.
 printf '{"enabled": true}' > "$WORK/dut"
 edit B b23d 'sent as a draft, then the switch is turned off'
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
@@ -784,8 +769,6 @@ $(cat "$RB/.sync-pr")"
 ci "$(branch_tip "$BB")" success
 o23o2="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "M2: and it merges once its tests pass" "line_has \"\$o23o2\" \"#$n23d\" 'merged into main'" "$o23o2"
-# A failure at its turn read by a run inside a Claude session makes it a draft again too, as the
-# watcher's run does, so a fix sent to it waits for its next turn untested.
 printf '{"enabled": true}' > "$WORK/dut"
 edit B b23e 'fails at its turn, seen from a session'
 run B sync SYNC_SEND_ROUTE=pr >/dev/null

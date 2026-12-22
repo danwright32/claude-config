@@ -150,10 +150,6 @@ if [ -f "$HOLD_RECORD_LIB" ]; then
   # shellcheck source=payload/hooks/lib/hold-record.sh
   . "$HOLD_RECORD_LIB"
 fi
-# The turn to merge both Macs share, and the switch that says where it is shared (claude-config#5018,
-# phase 4): the sync's own pull requests take it as the merge helper does. Resolved the same way as
-# the libraries above. Missing, a sync pull request where drafts wait for their turn is not merged,
-# and the run says which file is missing (sync_turn_open).
 SHARED_TURN_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/shared-turn.sh"
 [ -f "$SHARED_TURN_LIB" ] || SHARED_TURN_LIB="$CLAUDE_HOME/hooks/lib/shared-turn.sh"
 if [ -f "$SHARED_TURN_LIB" ]; then
@@ -284,9 +280,6 @@ SEND_REFUSED_FILE="$SYNC_REPO/.send-refused"   # the secret scan's last refusal,
 # The sync pull request this clone's commits are waiting in, until it merges (#4675): one line, tab
 # separated, "<number> <sync branch> <head sent> <opened> <state> <state since> <asked> <told> <why>".
 SYNC_PR_FILE="$SYNC_REPO/.sync-pr"
-# The lease this clone holds on the turn both Macs share while its sync pull request is at its turn
-# (#5018, phase 4), kept between runs as lib/shared-turn.sh's st_save writes it, and that library's
-# record of the leases this Mac has seen.
 SYNC_TURN_FILE="$SYNC_REPO/.sync-pr-turn"
 SYNC_TURN_DIR="$SYNC_REPO/.sync-pr-turn.d"
 # Why the last push of this clone's commits was refused, until one gets through (#4675): one line,
@@ -7065,7 +7058,6 @@ sync_pr_open(){   # $1 = the commit sent  $2 = the shared branch  $3 = 0 when th
   case "$n" in *[!0-9]*) n="" ;; esac
   if [ -z "$n" ]; then
     sync_pr_say_gone "$gh" "$slug" "$sb"
-    # Where drafts wait for their turn it opens as one, so its suites run once, at its turn (#5018).
     local draft=()
     sync_turn_switch "$gh" "$slug"
     case "$SYNC_TURN_SWITCH" in
@@ -7127,23 +7119,12 @@ sync_pr_say_gone(){   # $1 = gh  $2 = owner/name  $3 = the branch
   return 0
 }
 
-# THE TURN BOTH MACS SHARE (claude-config#5018, phase 4). Where a repository's pull requests open as
-# drafts that wait for their turn, the sync's own pull request waits for the same turn as the merge
-# helper's: it opens as a draft, and a run outside any Claude session (the watcher's tick) takes the
-# lease (lib/shared-turn.sh), marks it ready, and merges it holding the lease, so neither Mac moves
-# main under a test the other is waiting on. The watcher looks every ten minutes, so the sync's lease
-# lasts three of its looks (SYNC_TURN_TTL_SECONDS) and is renewed at each.
 SYNC_TURN_TTL="${SYNC_TURN_TTL_SECONDS:-1800}"
 SYNC_TURN_HOLD="${SYNC_TURN_HOLD_SECONDS:-3600}"
-# A draft's suite is skipped, and a skipped suite reads as canceled until the run marking it ready
-# started is seen, so a canceled verdict this soon after the ready is waited past.
 SYNC_TURN_READY_GRACE="${SYNC_TURN_READY_GRACE_SECONDS:-900}"
 sync_turn_now(){ printf '%s' "${SYNC_TURN_NOW:-$(date +%s)}"; }
 
-# Whether the turn is shared in the repository, as SYNC_TURN_SWITCH: on, off <why>, broken <why> or
-# unread <why>, judged by lib/drafts_until_turn.py, the one reading the helper and the opening step
-# use (L261). A notice gh prints on its error output after a clean read is not part of the file.
-sync_turn_switch(){   # $1 = gh  $2 = owner/name
+sync_turn_switch(){
   local out rc=0 errf="$SYNC_TURN_FILE.err" ans
   if [ ! -f "$DRAFTS_SWITCH_LIB" ]; then
     SYNC_TURN_SWITCH="unread its reader drafts_until_turn.py is in neither $SYNC_SELF_PAYLOAD/hooks/lib nor $CLAUDE_HOME/hooks/lib"
@@ -7161,13 +7142,13 @@ sync_turn_switch(){   # $1 = gh  $2 = owner/name
     *) SYNC_TURN_SWITCH="unread its reader said: $(printf '%s' "$ans" | tr '\n' ' ')" ;;
   esac
 }
-sync_turn_switch_words(){   # $1 = owner/name: a switch neither on nor off, in words
+sync_turn_switch_words(){
   case "$SYNC_TURN_SWITCH" in
     "broken "*) printf "%s's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off: %s" "$1" "${SYNC_TURN_SWITCH#broken }" ;;
     *) printf "%s's drafts switch (.claude/drafts-until-turn.json on its default branch) could not be read: %s" "$1" "${SYNC_TURN_SWITCH#unread }" ;;
   esac
 }
-sync_turn_open(){   # $1 = owner/name -> 0, or 1 with SYNC_TURN_WHY
+sync_turn_open(){
   local url
   if ! declare -F st_open >/dev/null 2>&1; then
     SYNC_TURN_WHY="its library shared-turn.sh is in neither $SYNC_SELF_PAYLOAD/hooks/lib nor $CLAUDE_HOME/hooks/lib"
@@ -7178,9 +7159,7 @@ sync_turn_open(){   # $1 = owner/name -> 0, or 1 with SYNC_TURN_WHY
   SHARED_TURN_HOST="$(sync_hostname)"
   st_open "$1" "$url" "$SYNC_TURN_DIR" || { SYNC_TURN_WHY="$ST_ERR"; return 1; }
 }
-# Holds the turn for the sync pull request, renewing the lease this clone holds or taking a free or
-# lapsed one. 0 holding it; 1 not, with the record moved to waiting-turn or unreadable and that said.
-sync_turn_hold(){   # $1 = owner/name
+sync_turn_hold(){
   local now rc=0 why
   now="$(sync_turn_now)"
   if ! sync_turn_open "$1"; then
@@ -7191,8 +7170,6 @@ sync_turn_hold(){   # $1 = owner/name
   if st_load "$SYNC_TURN_FILE"; then
     st_renew "$now"; rc=$?
     if [ "$rc" -eq 0 ]; then st_save "$SYNC_TURN_FILE"; st_close; return 0; fi
-    # Only a lease really lost is forgotten. One GitHub could not take (rc 2) still names this
-    # clone's own commit, and forgetting it would make the next run wait on itself.
     if [ "$rc" -eq 1 ]; then rm -f "$SYNC_TURN_FILE"; echo "claude-sync: the lease sync pull request #$SPR_N kept on the turn both Macs share to merge in $1 is no longer the one on GitHub, so it asks for the turn again." >&2; fi
   fi
   [ "$rc" -eq 2 ] || { st_take "$now" "sync from $(sync_hostname) #$SPR_N" "$SYNC_TURN_TTL" "$SYNC_TURN_HOLD"; rc=$?; }
@@ -7217,15 +7194,11 @@ sync_turn_hold(){   # $1 = owner/name
     *)
       echo "claude-sync: sync pull request #$SPR_N was not merged on this run, because the turn both Macs share to merge in $1 could not be read or written: $ST_ERR." >&2
       sync_pr_set_state unreadable "the turn both Macs share could not be read or written: $ST_ERR"
-      # A take whose push may have landed is kept as this clone's try (st_save), so the next run's
-      # renewal holds the turn if it did.
       [ -z "$ST_MY_SHA$ST_MY_TRY" ] || st_save "$SYNC_TURN_FILE"
       st_close; return 1 ;;
   esac
 }
-# Gives back the lease this clone holds, if it holds one: conditioned on it still being its own, so a
-# lease another took over is left where it stands. One that cannot be given back lapses by itself.
-sync_turn_leave(){   # $1 = owner/name
+sync_turn_leave(){
   local rc=0
   [ -f "$SYNC_TURN_FILE" ] || return 0
   if ! sync_turn_open "$1"; then
@@ -7240,9 +7213,7 @@ sync_turn_leave(){   # $1 = owner/name
   esac
   rm -f "$SYNC_TURN_FILE"; st_close
 }
-# Marks the draft sync pull request ready for review, which starts the run that tests it, and moves
-# the record to the state given; 1 when gh did not, with that said and recorded.
-sync_pr_mark_ready(){   # $1 = owner/name  $2 = gh  $3 = the state it is then in
+sync_pr_mark_ready(){
   local out rc=0
   out="$(pr_bounded "$2" pr ready "$SPR_N" --repo "$1" 2>&1)" || rc=$?
   [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "marking #$SPR_N ready for review")"
@@ -7254,10 +7225,7 @@ sync_pr_mark_ready(){   # $1 = owner/name  $2 = gh  $3 = the state it is then in
   fi
   sync_pr_set_state "$3" ""
 }
-# A verdict that ends the turn: the turn goes back, and the pull request is a draft again, so a fix
-# sent to it is not tested on its push but at its next turn. A run inside a Claude session does both
-# too: making a pull request a draft is no merge, so no merge gate of the session's is in the way.
-sync_turn_drop(){   # $1 = owner/name  $2 = gh
+sync_turn_drop(){
   local out rc=0
   sync_turn_leave "$1"
   out="$(pr_bounded "$2" pr ready "$SPR_N" --repo "$1" --undo 2>&1)" || rc=$?
@@ -7325,15 +7293,10 @@ sync_pr_advance(){
     sync_pr_tell
     return 0
   fi
-  # Where drafts wait for their turn, it merges only holding the turn both Macs share, and is marked
-  # ready for review once it holds it (#5018, phase 4). A switch that could not be read is not off.
   sync_turn_switch "$gh" "$slug"
   case "$SYNC_TURN_SWITCH" in
     on) turn=1 ;;
     "off "*)
-      # Switched off, as this phase is undone: a lease left from when it was on is given back, and a
-      # draft is marked ready outside a session, since its suites skip while it is one and nothing
-      # else would ever mark it ready.
       sync_turn_leave "$slug"
       if [ "$dr" = true ]; then
         if [ "$SPR_STATE" = failed ]; then sync_pr_set_state failed "$SPR_WHY"; sync_pr_tell; return 0; fi
@@ -7353,7 +7316,6 @@ sync_pr_advance(){
       return 0 ;;
   esac
   if [ -n "$turn" ] && [ "$dr" = true ]; then
-    # A draft again after failing at its turn waits for a new head, never for the same tests again.
     if [ "$SPR_STATE" = failed ]; then sync_pr_set_state failed "$SPR_WHY"; sync_pr_tell; return 0; fi
     if [ -n "${CLAUDECODE:-}" ]; then
       sync_pr_set_state open ""

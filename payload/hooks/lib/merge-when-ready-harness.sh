@@ -656,9 +656,6 @@ export MWR_UNTOUCHED_DIR="$WORKDIR/untouched"
 # helper notes in the issue spool goes to a spool of this world's own, emptied the same way.
 export MWR_LINE_DIR="$WORKDIR/line"
 export CLAUDE_ISSUE_SPOOL_DIR="$WORKDIR/spool"
-# And this Mac's record of the turn both Macs share (claude-config#5018 phase 4, lib/shared-turn.sh),
-# emptied by fresh() with the lease itself, which lives in the bare repository git's settings below
-# send acme/widget to, as the ref would on GitHub.
 export MWR_SHARED_TURN_DIR="$WORKDIR/shared-turns"
 export SHARED_TURN_HOST=test-mac
 # The bound on one run of the line's script is on the real clock, which the injected one does not
@@ -706,8 +703,6 @@ printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n
 REPO="$(cd "$WORKDIR" && pwd -P)/widget"
 git init -q "$REPO"
 git -C "$REPO" remote add origin https://github.com/acme/widget.git
-# Where the turn both Macs share is kept for acme/widget: the bare repository its GitHub address
-# reaches through the setting above, holding only refs/merge-turn/lease.
 git init -q --bare "$WORKDIR/offline/acme/widget.git"
 
 fresh(){ # fresh <head> <behind> <rollup>

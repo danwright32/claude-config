@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Tests for lib/shared-turn.sh, the turn to merge both Macs share (claude-config#5018, phase 4).
-#
-# GitHub is stood in for by a bare repository on disk: a push to it is checked against the expected
-# value under its ref lock exactly as a push to GitHub is, so two takers racing are two real pushes.
-# Every time is the injected one passed in, so a lease time of ten minutes is crossed in no time
-# (L290, L524). Two "Macs" are two state folders, each with its own record of what it has seen.
-#
-# Run: bash ~/.claude/hooks/test-shared-turn.sh
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
@@ -38,8 +30,6 @@ REMOTE="$WORK/github/acme/widget.git"
 fresh_remote(){ rm -rf "$REMOTE"; git init -q --bare "$REMOTE"; rm -rf "$WORK/mac-a" "$WORK/mac-b" "$WORK/mac-c"; }
 tip(){ git -C "$REMOTE" rev-parse -q --verify refs/merge-turn/lease 2>/dev/null || true; }
 holder_of_tip(){ git -C "$REMOTE" cat-file commit "$(tip)" 2>/dev/null | sed -n 's/^holder //p'; }
-# mac <a|b|c> <commands>: runs the commands in a shell of its own with the library loaded, as one
-# process on that Mac, its lease kept in <mac>/held between calls (st_save, st_load).
 mac(){
   local m="$1"; shift
   ( . "$LIB"
@@ -59,15 +49,12 @@ mac b 'st_take 1000 "#2 from mac b" 600 3600'; check_eq "R1: a turn another hold
 check_eq "R1: and the lease still names the first" "#1 from mac a" "$(holder_of_tip)"
 out="$(mac b 'st_read 1000 3600; echo "$ST_HOLDER|$ST_HOST|$ST_TTL|$ST_EXPIRED|$ST_MINE"')"
 check_eq "R1: a reader sees who holds it, on which Mac, its lease time, not lapsed, not its own" "#1 from mac a|test-mac|600||" "$out"
-# The push itself is conditioned: a taker that read the turn free and pushes after another took it
-# is refused by the remote, never written over the first.
 fresh_remote
 mac b 'st_read 1000 0; echo "$ST_SHA" > "'"$WORK"'/b-read"'
 mac a 'st_take 1000 "#1 from mac a" 600 3600' >/dev/null
 out="$(mac b 'ST_MY_HOLDER="#2 from mac b"; ST_MY_TTL=600; ST_MY_SINCE=1000; ST_MY_KEY=k2; n="$(st__commit 1000)"; st__move "$(cat "'"$WORK"'/b-read")" "$n"; echo "rc=$?"')"
 check_eq "R1: a push expecting the turn free after another took it is refused as lost" "rc=1" "$out"
 check_eq "R1: and the first holder's lease stands" "#1 from mac a" "$(holder_of_tip)"
-# Real races: two takers started together, twenty times; each time exactly one holds it.
 both=0; none=0; rounds=20
 for i in $(seq 1 "$rounds"); do
   fresh_remote
@@ -94,7 +81,6 @@ mac b 'st_take 1600 "#2 from mac b" 600 3600'; check_eq "R2: 600 s unchanged has
 check_eq "R2: the lease now names the taker" "#2 from mac b" "$(holder_of_tip)"
 mac a 'st_renew 1601'; check_eq "R4: the old holder's renewal finds it is no longer its own" "1" "$?"
 check_eq "R4: and leaves the new holder's lease alone" "#2 from mac b" "$(holder_of_tip)"
-# A reader that starts late on the same Mac keeps that Mac's first sight.
 fresh_remote
 mac a 'st_take 1000 "#1 from mac a" 600 3600' >/dev/null
 mac b 'st_read 1000 0' >/dev/null
@@ -102,8 +88,6 @@ out="$(mac b 'st_read 1500 0; echo "$ST_SEEN_AT $ST_EXPIRED"')"
 check_eq "R2: a later reader on the same Mac keeps the first sight" "1000 " "$out"
 out="$(mac c 'st_read 1500 0; echo "$ST_SEEN_AT"')"
 check_eq "R2: a reader on another Mac counts from its own first sight" "1500" "$out"
-# The holder's declared lease time: the sync declares a longer one, a missing one is the default,
-# and one past the most a lease may be is held to it.
 fresh_remote
 mac a 'st_take 1000 "sync from mac a" 1800 3600' >/dev/null
 mac b 'st_read 1000 0' >/dev/null
@@ -146,16 +130,12 @@ mac a 'st_leave'; check_eq "R7: a holder taken over gives back nothing" "1" "$?"
 check_eq "R7: and the new holder's lease stands" "#2" "$(holder_of_tip)"
 mac a 'st_leave'; check_eq "R7: a run that holds nothing has nothing to give back" "0" "$?"
 
-# A take whose push landed, though its answer and the read after it both failed, is a failure to
-# write; the lease it made is still recognized as its own at the next look, never waited on.
 fresh_remote
 mac a 'eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ real_move "$@"; return 2; }; st_take 1000 "#1" 600 3600' >/dev/null; m1rc=$?
 check_eq "m1: (fixture) the take was told it failed to write, though its push landed" "2 #1" "$m1rc $(holder_of_tip)"
 mac a 'st_take 1001 "#1" 600 3600'; check_eq "m1: the next look recognizes the lease it made as its own" "0" "$?"
 mac a 'st_renew 1002'; check_eq "m1: and renews it" "0" "$?"
 
-# The same for a renewal: one whose push landed, though its answer and the read after it failed, is
-# found by the next renewal as this holder's own, never read as lost and then waited on.
 fresh_remote
 mac a 'st_take 1000 "#1" 600 3600' >/dev/null
 mac a 'eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ real_move "$@"; return 2; }; st_renew 1060' >/dev/null; s1rc=$?
@@ -164,7 +144,6 @@ mac a 'st_renew 1120'; check_eq "S1: the next renewal finds the commit it made a
 mac b 'st_read 1130 0' >/dev/null
 mac b 'st_take 1700 "#9" 600 3600'; check_eq "S1: and the other Mac still waits on the lease kept renewed" "1" "$?"
 mac a 'st_leave'; check_eq "S1: which its holder gives back" "0" "$?"
-# The helper's words when it finds its own earlier take landed name that, never a takeover of itself.
 fresh_remote
 mac a 'eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ real_move "$@"; return 2; }; st_take 1000 "#7" 600 3600' >/dev/null
 n1out="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-$2}"; }; say(){ printf "%s\n" "$*"; }; mins(){ echo "$1 s"; }; dur(){ echo "$1 s"; }
@@ -173,14 +152,11 @@ n1out="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-
   st_take 1010 "#7" 600 3600 && sh_took 1010')"
 check_has "n1: the helper says its earlier take had reached GitHub" "could not confirm then, had reached GitHub" "$n1out"
 case "$n1out" in *"Took the turn"*|*"past the"*) fail "n1: and never that it took the turn from itself (got '$n1out')" ;; *) pass ;; esac
-# A renewal that did not land leaves the lease as it was: the next one renews from it.
 fresh_remote
 mac a 'st_take 1000 "#1" 600 3600' >/dev/null
 mac a 'st__move(){ return 2; }; st_renew 1060' >/dev/null
 mac a 'st_renew 1120'; check_eq "S1: after a renewal that never landed, the next renews the lease it holds" "0" "$?"
 
-# A renewal in the same second as the take still writes a new lease commit, so the renewal just
-# before a merge is a real write GitHub must take, never a push of the commit already there.
 fresh_remote
 mac a 'st_take 1000 "#1" 600 3600 && a="$ST_MY_SHA" && st_renew 1000 && [ "$ST_MY_SHA" != "$a" ] && [ "$(git ls-remote "$REMOTE" refs/merge-turn/lease | cut -f1)" = "$ST_MY_SHA" ]'
 check_eq "R4: a renewal in the same second as the take writes a new lease commit" "0" "$?"
@@ -199,8 +175,6 @@ out="$(mac a 'st_renew 1100; echo "rc=$? $ST_MY_SHA"')"
 check_has "R5: a renewal that cannot be written is a failure to write, not a loss" "rc=2 " "$out"
 case "$out" in *"rc=2 "????????????????????????????????????????) pass ;; *) fail "R5: and the holder still believes the turn is its own ($out)" ;; esac
 mv "$REMOTE.away" "$REMOTE"
-# A remote that never answers is stopped at the bound rather than waited on for ever. The program is
-# a small script that calls no git and ends by itself.
 printf '#!/bin/sh\nsleep 20\n' > "$WORK/hang.sh"; chmod +x "$WORK/hang.sh"
 start=$(date +%s)
 out="$( . "$LIB"; SHARED_TURN_GIT_SECONDS=1; ST_GIT_SECONDS=1

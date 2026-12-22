@@ -6334,6 +6334,19 @@ every merge helper and by both Macs' syncs.
   session's merge gates is in its way. With the switch turned off, which is how this phase is undone,
   a draft would otherwise stay one for good, its skipped suite read as a failure on every head, so
   the next run outside a session marks it ready and gives back any lease it held.
+- **Smaller reasons in the code's shape.** The helper's part is a file of its own,
+  `lib/merge-shared-turn.sh`, because the command reader leaves a script over `SCRIPT_MAX_BYTES`
+  unread. No function of `lib/shared-turn.sh` reads a clock; each caller passes its injected time
+  in (L524). Every git call is bounded (`SHARED_TURN_GIT_SECONDS`, 30) and never prompts, and at
+  the bound its whole process group is stopped, so a transport helper cannot hold the caller's
+  output open (L235, L321). Each lease commit carries a count, so two renewals in one second still
+  differ and the renewal before a merge is a real write; its callers move the count, because the
+  commit is made in a command substitution where a change would be lost. The sync waits past a
+  canceled verdict for fifteen minutes after marking its draft ready, since a draft's skipped suite
+  reads as canceled until the new run is seen. In the sync's tests the other Mac's helper is
+  defined in the test file itself, where the gates that read what a command runs can follow its
+  path. Reading the switch at every run's turn added 11 process starts to every path the starts
+  suite measures (208 before, 219 after on bash 3.2), so its ceiling went from 217 to 228.
 - **What it does not do.** There is no queue across the Macs: when the lease is given back, whichever
   Mac's holder looks first takes it, each looking every half minute to a minute. The sync looks only
   every ten minutes, so on a busy day it can lose the turn to helpers again and again; its record

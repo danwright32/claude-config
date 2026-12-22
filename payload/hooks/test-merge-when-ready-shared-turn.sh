@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# Tests for the merge helper's part of the turn to merge that both Macs share (claude-config#5018,
-# phase 4): lib/merge-shared-turn.sh, over lib/shared-turn.sh.
-#
-# The helper runs in lib/merge-when-ready-harness.sh's world. Its git sends every GitHub address to a
-# folder of bare repositories, so the lease the helper pushes lands in a bare repository standing in
-# for acme/widget on GitHub, which checks each conditioned push under its ref lock as GitHub does.
-# The other Mac is played by other.sh below, the same library with a state folder of its own, run
-# from the injected sleep's queued steps, so it takes, renews, takes over and gives back the turn at
-# chosen moments of the injected clock. Nothing reaches the network (L2), and no wait is real (L290).
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -29,7 +20,6 @@ LEASE_REPO="$WORKDIR/offline/acme/widget.git"
 DUT_ON='{"enabled": true}'
 lease_tip(){ git -C "$LEASE_REPO" rev-parse -q --verify refs/merge-turn/lease 2>/dev/null || true; }
 lease_holder(){ local t; t="$(lease_tip)"; [ -n "$t" ] && git -C "$LEASE_REPO" cat-file commit "$t" | sed -n 's/^holder //p'; }
-# other.sh <take|renew|steal|leave> [holder]: the other Mac, at the injected clock's time.
 cat > "$WORKDIR/other.sh" <<EOS
 #!/usr/bin/env bash
 . "$DIR/lib/shared-turn.sh"
@@ -54,9 +44,6 @@ other_fresh(){ rm -rf "$WORKDIR/other-mac"; }
 on_sleep(){ printf '%s\n' "$@" >> "$ST/on-sleep"; }
 first_merge_at(){ head -1 "$ST/merge-times" 2>/dev/null; }
 
-# =================================================================================================
-# S1. Where drafts do not wait for their turn, nothing changes (R8): no lease is read or written.
-# =================================================================================================
 fresh "$OLD" 0 "$GREEN"; other_fresh
 out="$(run 7 --squash)"; rc=$?
 check_eq "R8: with no drafts switch the helper merges as before" "0 1" "$rc $(count gh-calls 'pr merge')"
@@ -66,9 +53,6 @@ fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' '{"enabled": false}' > "$ST/du
 out="$(run 7 --squash)"; rc=$?
 check_eq "R8: switched off, the same" "0 1 no" "$rc $(count gh-calls 'pr merge') $([ -e "$MWR_SHARED_TURN_DIR/acme/widget/seen" ] && echo yes || echo no)"
 
-# =================================================================================================
-# S2. Switched on, with the turn free: taken before the merge, given back after it (R1, R7).
-# =================================================================================================
 fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
 check_eq "R1: switched on, a free turn is taken and the pull request merges" "0 1" "$rc $(count gh-calls 'pr merge')"
@@ -79,10 +63,6 @@ check_eq "R1: taken before the merge" "yes" "$([ -n "$took_line" ] && [ -n "$mer
 check_eq "R7: and given back once merged" "" "$(lease_tip)"
 check "R7: saying so" "Gave back the turn both Macs share to merge in acme/widget" "$out"
 
-# =================================================================================================
-# S3. Held by the other Mac, which stopped renewing (a Mac asleep): the helper waits, says who holds
-#     it and when its lease lapses, says it has stopped renewing, and takes it over once it has (R2, R6).
-# =================================================================================================
 fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 $OTHER take >/dev/null
 out="$(run 7 --squash)"; rc=$?
@@ -96,10 +76,6 @@ check "R6: the heartbeat says it is still waiting" "Still waiting" "$out"
 check "R2: the take says whose lapsed lease it took over" "its lease had lapsed" "$out"
 check_eq "R7: given back after the merge" "" "$(lease_tip)"
 
-# =================================================================================================
-# S4. Held by the other Mac, which keeps renewing: never taken over within its lease, however long it
-#     works, and taken at once when it gives the turn back (R3, R6).
-# =================================================================================================
 fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 $OTHER take >/dev/null
 for i in $(seq 1 40); do on_sleep "$OTHER renew >/dev/null"; done
@@ -113,9 +89,6 @@ check_eq "R3: and the other Mac held it past one lease time without being taken 
 check "R6: the working state is said while it renews" "its lease was renewed" "$out"
 check_not "R6: a renewing holder is never called stalled" "has stopped renewing its lease" "$out"
 
-# =================================================================================================
-# S5. A lease that cannot be read stops the helper before it updates, marks ready or merges (R5).
-# =================================================================================================
 fresh "$OLD" 2 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 mv "$LEASE_REPO" "$LEASE_REPO.away"
 out="$(run 7 --squash)"; rc=$?
@@ -124,10 +97,6 @@ check_eq "R5: an unreadable lease stops the run, updating, marking ready and mer
 check "R5: the stop says the turn both Macs share could not be read, and why" "Stopped: the turn both Macs share to merge in acme/widget could not be read" "$out"
 check "R5: after a bounded number of tries" "3 tries" "$out"
 
-# =================================================================================================
-# S6. Taken over while it waited for its checks (its Mac slept): it learns so at its next renewal,
-#     merges nothing while the other holds it, and merges once it holds it again (R4).
-# =================================================================================================
 fresh "$OLD" 0 "$PENDING"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 on_sleep "$OTHER steal >/dev/null" ":" ":" "printf '%s' '$GREEN' > \"\$ST/rollup\""
 for i in $(seq 1 6); do on_sleep "$OTHER renew >/dev/null"; done
@@ -139,9 +108,6 @@ m="$(first_merge_at)"
 check_eq "R4: never while the other Mac held it" "yes" "$([ -n "$m" ] && [ -n "$left_at" ] && [ "$m" -ge "$left_at" ] && echo yes || echo no)"
 check "R4: it says the turn is no longer its own" "The turn both Macs share to merge in acme/widget is no longer #7's" "$out"
 
-# =================================================================================================
-# S7. A run that stops gives the turn back, and a run taken over leaves the new holder's lease (R7).
-# =================================================================================================
 fresh "$OLD" 0 "$RED"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 printf 'tests=FAILURE' > "$ST/red-gate-deny"
 out="$(run 7 --squash)"; rc=$?
@@ -155,10 +121,6 @@ check_eq "R7: a run taken over that runs out of time waiting merges nothing" "3 
 check "R7: it ran out of time waiting for the turn the other Mac holds" "Out of time" "$out"
 check_eq "R7: and leaves the other Mac's lease where it stands" "#9 from the other Mac" "$(lease_holder)"
 
-# =================================================================================================
-# S8. The renewal just before the merge (R4, R5): the last guard against a merge without the lease.
-# The other Mac takes the lease over, or GitHub stops taking pushes, while the last gate is asked.
-# =================================================================================================
 fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 printf '%s' "$OTHER steal" > "$ST/on-verify-gate"
 for i in $(seq 1 40); do on_sleep "$OTHER renew >/dev/null"; done

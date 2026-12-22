@@ -451,10 +451,6 @@ ahead_missed(){
 DUT_LIB="$MWR_LIB/drafts_until_turn.py"
 DUT_FILE=".claude/drafts-until-turn.json"
 dut_verdict=""; dut_fails=0; dut_why=""; ready_for=""; ready_at=0
-# dut_read <what the stop says first, as "#7 is a draft">: sets dut_verdict to on or off, once a run. Returns 1
-# to look again (dut_why says why): paused for the rate limit, or a read that failed, tried again as the
-# shared turn's own reads are (MWR_SHARED_TURN_TRIES), since phase 4 reads it at every run's turn. A
-# switch still unread after those tries, or one that says neither on nor off, stops the run.
 dut_read(){
   local out err ef rc ans
   [ -z "$dut_verdict" ] || return 0

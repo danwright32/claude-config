@@ -3031,7 +3031,6 @@ turn_check(){
   # Whether the line moved since the last look, for the budget in line (claude-config#1697).
   [ "$TURN_MINE" = 1 ] || line_note "$t" || true
   if [ "$TURN_MINE" = 1 ]; then
-    # And the turn both Macs share, where it is shared (#5018, lib/merge-shared-turn.sh).
     sh_check "$t" || return 1
     if [ "$turn_state" != held ]; then
       # Never a turn it cannot finish (claude-config#1604): stops here rather than take it.
@@ -3584,7 +3583,6 @@ EOF_VIEW
   # Sleep mode's stop after a failed overnight deploy, asked last: every gate above can take long
   # enough for an earlier deploy there to fail meanwhile (claude-config#4920, see deploy_stop).
   deploy_stop
-  # The lease both Macs share renewed at the last moment: one taken over meanwhile merges nothing.
   sh_confirm || continue
   say "Head ${head:0:7} is green, up to date with $base and reviewed, and every merge gate allows it. Merging, pinned to that head."
   by_as=""

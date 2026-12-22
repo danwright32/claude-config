@@ -418,9 +418,6 @@ check_eq "#3571 gh's active account switched before the send: the switch happene
 check_eq "#3571 gh's active account switched before the send: the bypass merge is made as the account whose login was compared" "alice" "$(tail -n 1 "$ST/merge-as")"
 check_eq "#3571 gh's active account switched before the send: which is the one GitHub was asked about" "alice" "$(cat "$ST/user-asked")"
 
-# Where the turn to merge is shared by both Macs (claude-config#5018, phase 4), its lease is renewed
-# again just before the bypass merge: one the other Mac took over while the checks gate was asked
-# about the bypass command sends no merge.
 by_state; printf '%s' '{"enabled": true}' > "$ST/dut"
 cat > "$ST/steal.sh" <<EOS
 . "$DIR/lib/shared-turn.sh"; SHARED_TURN_HOST=other-mac
