@@ -1,37 +1,3 @@
-// The offer feature: an offer of two versions of a job, the one Dan asked for and a bigger one,
-// and the picker he chooses between them in. The first half is pure: what the offer tool takes, why
-// it refuses one, and the picker worded from it. The second half is the tool and the dialog: it
-// stores what readOffer gives back and asks Dan with what pickerOf words, so the text he reads and
-// the fields on record are the same thing by construction.
-//
-// It holds and refuses no edit. What it refuses is its own tool's input and a picker under its own
-// source. On a Claude Code whose store keeps no versions it also refuses a valid offer at the
-// tool and that picker, since neither the offer nor his answer could be kept there. When the mod
-// itself fails any other way, the call goes ahead and a line says so to Dan, every time.
-//
-// What an offer's fields may hold, and how one lies in the store, is a format, and each format is
-// a module of its own (offer-format-<n>.ts). A new offer is checked by the current format's module,
-// and a stored one is read by the module of the format that wrote it, so what a new offer must
-// satisfy can change without changing how an offer Dan already answered is read.
-//
-// A caller can rely on: offerProblem naming the faults of an input at once; readOffer giving the
-// offer with its texts trimmed, or throwing where offerProblem would speak; pickerOf wording the
-// picker from the offer and, where a page Dan asked for was not shown, a last line saying why, two versions as facts each said for both versions through mod-kit's
-// shared layout and one version a fact to a line; samePicker being true only for that wording, to
-// the character; an answer being read by its label, never by where it stands; storedOffer
-// giving an offer as the store holds it, with Dan's pick once he chose; pickedAt writing a
-// pick he gave at another question of the guard's only to an offer that still waits, is the one
-// that question was worded from, and has no version that takes anything away or deletes a file;
-// his answer, at either question, being written only over the offer as it was read, so of two
-// answers written at one moment one lands and the other is refused, never written over the first;
-// and takeOffer storing an offer only over what it read under its id, so an answer of his that
-// landed there first is never written over and the offer is refused naming it, as is one whose
-// read back finds his answer on it, while a read back that finds no offer, or another offer
-// waiting under the id, is never an offer stored. The hook on the offer tool is again.ts's, which
-// reads what an offer says it replaces and hands takeOffer the rest; takeOffer keeps the record of
-// a pick an offer is made in place of only once that offer is stored, and lists the pick on the
-// offer's decisions line only once the record is kept.
-
 import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, type Dialog, type Process } from './asking.ts'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
@@ -71,6 +37,7 @@ import { ARTIFACT, PUBLISH_FILES, PUBLISH_VERSION, formFor, ofFamilies, routeOf,
 import { DECISIONS, TooOld, event, headlessOf, logged, readRecords, replacedSaid, writePage, type Replaced } from './records.ts'
 import { keepReplaced } from './replaced.ts'
 import { fault, step, unkept } from './step.ts'
+import { reads } from './settled.ts'
 import { TRIES, readAt, setAt, versioned } from './versions.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
@@ -646,8 +613,24 @@ function readAs(id: string, v: unknown): Stored | undefined {
   return read.stored
 }
 
-// The label Dan chose on an answered offer. An offer still waiting has none, and saying one for it
-// would be an answer he never gave, so that throws.
+reads('offer', (id, kept) => {
+  let s: Stored | undefined
+  try {
+    s = readAs(id, kept)
+  } catch {
+    return undefined
+  }
+  if (s === undefined) return undefined
+  const answers = [s.picked, s.declined].filter(a => a !== undefined)
+  return {
+    state: s.state,
+    bigger: s.picked?.picked === 'bigger',
+    touchedAt: Math.max(Date.parse(s.at), ...answers.map(a => Date.parse(a.at))),
+    ...(s.picked !== undefined ? { pickedAt: Date.parse(s.picked.at) } : {}),
+    sessions: [...new Set([s.session, ...answers.map(a => a.session)])],
+  }
+})
+
 const chose = (s: Stored): string => {
   const meant: Picked | undefined = s.state === 'declined' ? 'look-again' : s.state === 'picked' ? s.picked?.picked : undefined
   const label = labelOf(s.offer, meant)
