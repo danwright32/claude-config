@@ -8,5 +8,23 @@
       "said": "I actually don't need to be asked on any supabase or snowflake commands either",
       "on": "2026-12-22"
     }
+  },
+  "choices": {
+    "versions": {
+      "said": "I actually would love to get rid of some approval asks. I almost always just choose whatever's recommended",
+      "on": "2026-12-22"
+    },
+    "results": {
+      "said": "I actually would love to get rid of some approval asks. I almost always just choose whatever's recommended",
+      "on": "2026-12-22"
+    },
+    "lessons": {
+      "said": "I actually would love to get rid of some approval asks. I almost always just choose whatever's recommended",
+      "on": "2026-12-22"
+    },
+    "reminders": {
+      "said": "I actually would love to get rid of some approval asks. I almost always just choose whatever's recommended",
+      "on": "2026-12-22"
+    }
   }
 }

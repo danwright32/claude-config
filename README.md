@@ -13242,7 +13242,41 @@ the name of a built in one, can still write. Suite: `test-read-only-query-allow.
 The rules for "read only" live in one file, `hooks/lib/sql-read-only.py`, which this hook and the
 write question below both load (#2521).
 
+## Standing answers: what Dan is no longer asked
+
+On 2026-12-22 Dan said "I actually would love to get rid of some approval asks. I almost always just
+choose whatever's recommended", and picked "All choices that can be undone". What he answered once and
+for all is kept in `hooks/lib/standing-answers.json`, with his words and the date, and each guard reads
+it when it would have asked:
+
+| Key | What happens in place of the question | Read by |
+|---|---|---|
+| `databases` | Supabase and Snowflake statements and migrations are approved | `hooks/db-write-ask.sh` |
+| `versions` | An offer takes the version the session recommends, where that version removes nothing, deletes no file, adds no recurring cost and touches no safety control, and the job is not a visual design | bigger-is-better |
+| `results` | A question on a job's result takes the answer the session recommends | bigger-is-better |
+| `lessons` | A lesson its picker would have shown is approved for its one Edit | ask-before-saving |
+| `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
+
+A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
+the weekly review counts it apart from his own picks. The session lists each under "Decided for you" in
+its reply. Remove a key, or the file, and that question comes back: a missing or unreadable file always
+means he is asked. The mods share `mod-kit/hooks/standing.ts`.
+
+Every other question has to say why it needs him: picker manners refuses one whose metadata carries no
+`needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
+kinds, and the sources of the guards and skills that word their own pickers).
+
 ## Database writes ask Dan first
+
+Supabase and Snowflake are the exception since 2026-12-22 (Dan: "I actually don't need to be asked on
+any supabase or snowflake commands either"). With his standing answer in place, `hooks/db-write-ask.sh`
+approves a statement or migration sent through either connector, and a `supabase db query` or migration
+command alone in its call. It stays silent, so auto mode's check still decides, on `supabase db push`,
+`supabase db reset`, a branch or project deleted or paused, `run_notebook`, and a command it cannot
+read. It still asks about creating a Supabase project or branch, about deploying a function with its
+sign in check off or from a shell, about a connector statement it cannot read, and about every other
+database. `DB_STANDING_OFF=1` turns the exception off for one run. The rest of this section is what
+happens without it.
 
 On 2026-11-09 #2356's live checks sent `update <table> set <column> = <column> where false` to a
 production database through the claude.ai Supabase `execute_sql`, on both Macs, and auto mode, every

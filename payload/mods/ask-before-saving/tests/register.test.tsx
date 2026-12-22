@@ -2122,6 +2122,42 @@ test('a lesson Dan approved in the durable lesson picker is added with no second
   expect(w.ran.length).toBe(1)
 })
 
+const STANDING_FILE = `${HOME}/.claude/hooks/lib/standing-answers.json`
+const standingFor = (choice: string) => JSON.stringify({ choices: { [choice]: { said: 'always take what you recommend', on: '2026-12-01' } } })
+
+test('a lesson is added under his standing answer with no question, and never said as his answer in the picker', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT, [STANDING_FILE]: standingFor('lessons') } })
+  const settled = await proposeLesson($, w, undefined)
+  expect(w.asked).toEqual([])
+  expect(refusalOf(settled)).toContain("Dan's standing answer of 2026-12-01 approves this lesson")
+  expect(refusalOf(settled)).toContain('Add it now with one Edit')
+  expect(refusalOf(settled)).toContain('Decided for you')
+  expect(refusalOf(settled)).not.toContain('Dan answered')
+  expect(refusalOf(settled)).not.toContain('he read')
+  expect(w.logs.filter(l => l.includes('Decided for you under your standing answer') && l.includes(RULE)).length).toBe(1)
+  const added = await call($, addLesson)
+  expect(added.deny).toBeUndefined()
+  expect(contextOf(added)).toContain(`Added to ${LESSONS_SHOWN}, under Dan's standing answer of 2026-12-01.`)
+  expect(refusalOf(await call($, addLesson))).toContain(PICKER_ONLY)
+})
+
+test('his standing answer covers only the lesson the picker carried, and only one the picker would have taken', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT, [STANDING_FILE]: standingFor('lessons') } })
+  expect(refusalOf(await call($, addLesson))).toContain(PICKER_ONLY)
+  expect(refusalOf(await proposeLesson($, w, undefined, {}, RULE, 'Add this lesson?'))).toContain('must state the rule word for word')
+  expect(refusalOf(await call($, addLesson))).toContain(PICKER_ONLY)
+  await proposeLesson($, w, undefined)
+  const other = { ...addLesson, new_string: addLesson.new_string.replace('stored null', 'missing value') }
+  expect(refusalOf(await call($, other))).toContain(PICKER_ONLY)
+  expect(w.ran).toEqual([])
+})
+
+test('a standing answer for another choice leaves a lesson to Dan', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT, [STANDING_FILE]: standingFor('versions') } })
+  await proposeLesson($, w, 'Skip')
+  expect(w.asked.length).toBe(1)
+})
+
 test('an approved lesson does not let any other write of the lessons file through: other text, a removal, a second lesson, a shell append; a write to another file is asked about by nobody and uses nothing up (#4336)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT } })
   await proposeLesson($, w, 'Add to LESSONS.md')
@@ -5839,7 +5875,7 @@ test('#4336: a save through a variable, into the memory folder by cd, and one se
 test('#4336: the memory section no longer tells a session to send a save and then ask Dan, and still says where a lesson entry is approved', withKit, async ($, on) => {
   world($, on)
   const text = (await ($ as unknown as { prompt: { section: (x: never) => Promise<{ text: string | null }> } }).prompt.section({ name: 'memory', text: 'core memory' } as never)).text
-  expect(text).toBe("core memory\n\nA lesson entry in LESSONS.md is approved only in the durable lesson check's picker.")
+  expect(text).toBe("core memory\n\nA lesson entry in LESSONS.md is approved only through the durable lesson check's picker, sent every time: Dan's standing answer approves it there with no question, or he is asked.")
 })
 
 test('#4336: a question about saving to memory that offers For good goes to Dan like any other question, and one naming a lessons file is still refused until its save is sent', withKit, async ($, on) => {

@@ -276,9 +276,20 @@ folder, a pattern, a path from outside the repository, the same path twice), or 
 holds no word, is one word or only repeats its label ("estimated", "the bigger one"). The refusal names
 every problem at once. Put each right and send the whole offer again.
 
+### Under his standing answer
+
+Dan gave a standing answer for choices that can be undone (2026-12-22, `versions` in
+`~/.claude/hooks/lib/standing-answers.json`). Where the version you recommend takes nothing away,
+deletes no file, adds no recurring cost and touches no safety control, and the job is not a visual
+design, the guard records it as chosen by that answer and shows him a line. The tool's answer then
+says which version to build and hands you no picker: claim it, build it, and list it under "Decided
+for you" in the reply with the version not taken, so he can reverse it. State those facts as they
+are: a cost or a control left out of the offer to skip his picker takes a decision that is his. An
+offer sent again with `replaces` is always asked.
+
 ### Asking
 
-An accepted offer is stored, and the tool's answer ends with the exact `AskUserQuestion` call to
+Any other accepted offer is stored, and the tool's answer ends with the exact `AskUserQuestion` call to
 make. Send that call as it is. The guard words the question and the answers from the stored offer:
 for two versions the question is the facts and the recommendation and nothing else, and the
 answers are "As asked", "Bigger" and "Explain in a page", the recommended one first and marked,
@@ -617,8 +628,11 @@ record beside that promise before it merges, and the guard holds the merge until
    the answer you recommend, and, only after Dan typed at the question, `reply`, one line that
    answers what he typed. Write the why from the facts the question shows him, and keep it and the
    reply short: each shares one row of the dialog, and the tool refuses one that would be cut and
-   says how many characters fit. The tool hands back the question in the guard's own words: call
-   AskUserQuestion with exactly that input and nothing beside it.
+   says how many characters fit. Under his standing answer (`results`, 2026-12-22) the tool records the
+   answer you recommend, shows him a line and tells you what follows: do that, and list it under
+   "Decided for you". Where he typed at the question, or there is no standing answer, it hands back
+   the question in the guard's own words: call AskUserQuestion with exactly that input and nothing
+   beside it.
    - A result short by its number, or by a part, is one question, and for a part it names the
      parts marked short with their evidence. Before the job ships he chooses between keeping
      building until it meets the promise, shipping it as it is, and shipping what he asked for

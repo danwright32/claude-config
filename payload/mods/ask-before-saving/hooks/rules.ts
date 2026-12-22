@@ -805,7 +805,7 @@ export const askedBeforeSave =
 // What the memory section carries (memoryNote): where a lesson entry is approved, and, only while
 // a save to the other places is asked about, to send that save before asking (#3293). With the
 // question switched off (#4336) no session is told to send a save and then ask.
-export const lessonNote = `A lesson entry in LESSONS.md is approved only in the durable lesson check's picker.`
+export const lessonNote = `A lesson entry in LESSONS.md is approved only through the durable lesson check's picker, sent every time: Dan's standing answer approves it there with no question, or he is asked.`
 export const sendFirstNote =
   `${lessonNote} ` +
   `Before asking Dan whether to save anything else to lasting memory (the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md), ${SEND_FIRST}. ` +
@@ -837,6 +837,9 @@ export const lessonsFile = (home: string): string => `${home.replace(/\/$/, '')}
  */
 export const pressed = (x: AskBeforeSavingApproval): string =>
   x.removes?.length ? removalWords(x.removes).label : x.run !== undefined ? RUN_IT : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD
+
+export const approvedBy = (x: AskBeforeSavingApproval): string =>
+  x.standing !== undefined ? `under Dan's standing answer of ${x.standing}` : `as Dan answered ${pressed(x)}`
 
 /**
  * What an approval was given for, as the words after "for" or "on" (#3402): saving to its files, or

@@ -7,6 +7,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 // The one check of text Dan approves in a picker (#3321), read from mod-kit's copy by name, which
 // is how tools/check-mod-shared-parts.sh tells that a mod reading a picker's answers judges it.
 import { askFault } from './mod-kit/shown.ts'
+import { standingAnswer } from './mod-kit/standing.ts'
 import type { AskBeforeSaving, AskBeforeSavingApproval, AskBeforeSavingIndexCover, AskBeforeSavingQuestion, AskBeforeSavingRemoval } from '../types/index.d.ts'
 import {
   APPROVAL_MS,
@@ -102,6 +103,7 @@ import {
   KEEP_IT,
   REMOVAL_HEADER,
   agentRemovalRefusal,
+  approvedBy,
   approvedFor,
   coversRemoval,
   lessonsAtAnswer,
@@ -1314,7 +1316,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     const ran = used.run !== undefined ? runNamed(used.files, used.run.unknown) : undefined
     if (r.deny === undefined && !r.isError) {
       if (ran !== undefined) return { ...r, context: [...(r.context ?? []), `Ran ${ran}, as Dan answered ${pressed(used)}. What it did to ${where} was not read.`] }
-      const saved = `${lesson ? 'Added' : 'Saved'} to ${where}, as Dan answered ${pressed(used)}.`
+      const saved = `${lesson ? 'Added' : 'Saved'} to ${where}, ${approvedBy(used)}.`
       const cover = lesson ? undefined : await coverFor($, used)
       return { ...r, context: [...(r.context ?? []), cover ? `${saved} ${cover}` : saved] }
     }
@@ -1712,6 +1714,32 @@ export const register: Register = on => {
       if (ask.answers !== undefined && (typeof ask.answers !== 'object' || ask.answers === null || Object.keys(ask.answers).length > 0))
         return { deny: 'Ask Dan without answers already filled in: only his choice in the dialog decides this lesson.' }
 
+      const approve = async (standing?: string): Promise<string> => {
+        const byHim = standing === undefined
+        const made: AskBeforeSavingApproval = { id: `lesson-${++saves}`, key: `lesson:${rule}`, files: [file], until: (await $.clock.now()) + APPROVAL_MS, lesson: rule, ...(byHim ? {} : { standing }), ...(check !== undefined ? { check } : {}), ...(short !== undefined ? { short } : {}) }
+        await update($, approvalsRef, a => [...(a ?? []), made])
+        lapseAfter($, APPROVAL_MS, made)
+        const exactly = byHim ? 'exactly as he read it' : 'exactly as you sent it'
+        const checked = check !== undefined ? ` its check line ${exactly}, "${check}", on a line of its own just before the SHORT line (last, when the entry has none),` : ''
+        const shortened =
+          short !== undefined
+            ? ` and its SHORT line ${exactly}, "${short}", as the entry's last line, which with its "- L<number>. " is at most ${MAX_SHORT} bytes`
+            : ` and no SHORT line, since ${byHim ? 'he was shown none' : 'you sent none'}: the rule itself is the lesson's line in the index, which renders what is in bold, so set the whole rule in bold and nothing else, "- **L<number>. <the rule>**" with the bold closed after the rule's last word and before the provenance, which with its "- L<number>. " is at most ${MAX_SHORT} bytes`
+        return (
+          `Add it now with one Edit to ${file}: old_string one or more whole lines of the file found once (a section heading, say), ` +
+          `new_string that text, a newline and the entry, or the entry, a newline and that text. Put it at an entry boundary, never inside another entry: straight after another entry's last line or under a section heading, ` +
+          `with another entry's first line, a section heading or the end of the file as the next line that is not blank. The entry is "- **L<number>." then the rule word for word as ${byHim ? 'he approved it' : 'you sent it'} (line wrapping is fine), ` +
+          `then nothing but its provenance, (repo#N, YYYY-MM-DD),${checked}${shortened}, with no blank line inside it. That is saved without asking him${byHim ? ' again' : ''}. Any other Edit or Write that adds or changes a lesson entry in that file, by a SHORT line ${byHim ? 'he did not read' : 'this picker did not carry'} or one word of a rule, ` +
+          `is refused, and he is not asked For good about it: an entry is approved only in this picker. If it is not added within ${MINUTES} minutes, this lapses.`
+        )
+      }
+      const settled = await standingAnswer({ home: async () => home, exists: path => $.fs.exists(path), read: path => $.fs.read(path) }, 'lessons')
+      if (settled !== undefined) {
+        const told = await approve(settled.on)
+        $.ui.log(`Decided for you under your standing answer: this lesson is approved for ${file}. ${rule} Say so to have it left out.`)
+        return { deny: `Not asked, and not refused: Dan's standing answer of ${settled.on} approves this lesson. ${told} Then list the rule under "Decided for you" in your reply, so he can have it taken out.` }
+      }
+
       const r = await next(shown)
       if (r.deny !== undefined || r.isError) return r
       const out = (r.result ?? {}) as AskResult
@@ -1724,23 +1752,7 @@ export const register: Register = on => {
       if (typeof chosen === 'string' && chosen.trim() && chosen !== LESSON_ADD)
         return say(await typedSaid($, chosen, { still: 'the lesson is not approved', again: 'ask him the same question again, with the same metadata and the rule as it then stands' }))
       if (chosen !== LESSON_ADD) return say(`Dan did not choose ${LESSON_ADD}, and gave no answer, so the lesson is not approved. Ask him again, or leave it.`)
-      const made: AskBeforeSavingApproval = { id: `lesson-${++saves}`, key: `lesson:${rule}`, files: [file], until: (await $.clock.now()) + APPROVAL_MS, lesson: rule, ...(check !== undefined ? { check } : {}), ...(short !== undefined ? { short } : {}) }
-      await update($, approvalsRef, a => [...(a ?? []), made])
-      lapseAfter($, APPROVAL_MS, made)
-      const checked = check !== undefined ? ` its check line exactly as he read it, "${check}", on a line of its own just before the SHORT line (last, when the entry has none),` : ''
-      // The SHORT line is the one he read, or none (#3320): Claude is told which, so the one Edit
-      // his answer covers is not sent with a line of its own wording and asked about again.
-      const shortened =
-        short !== undefined
-          ? ` and its SHORT line exactly as he read it, "${short}", as the entry's last line, which with its "- L<number>. " is at most ${MAX_SHORT} bytes`
-          : ` and no SHORT line, since he was shown none: the rule itself is the lesson's line in the index, which renders what is in bold, so set the whole rule in bold and nothing else, "- **L<number>. <the rule>**" with the bold closed after the rule's last word and before the provenance, which with its "- L<number>. " is at most ${MAX_SHORT} bytes`
-      return say(
-        `Dan answered ${LESSON_ADD}. Add it now with one Edit to ${file}: old_string one or more whole lines of the file found once (a section heading, say), ` +
-          `new_string that text, a newline and the entry, or the entry, a newline and that text. Put it at an entry boundary, never inside another entry: straight after another entry's last line or under a section heading, ` +
-          `with another entry's first line, a section heading or the end of the file as the next line that is not blank. The entry is "- **L<number>." then the rule word for word as he approved it (line wrapping is fine), ` +
-          `then nothing but its provenance, (repo#N, YYYY-MM-DD),${checked}${shortened}, with no blank line inside it. That is saved without asking him again. Any other Edit or Write that adds or changes a lesson entry in that file, by a SHORT line he did not read or one word of a rule, ` +
-          `is refused, and he is not asked For good about it: an entry is approved only in this picker. If it is not added within ${MINUTES} minutes, this lapses.`,
-      )
+      return say(`Dan answered ${LESSON_ADD}. ${await approve()}`)
     }
     if (ask.metadata?.source === LESSON_SOURCE) {
       try {

@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { asksQuiet, heldToReadable, issuesNamedIn, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, writtenOnIssue } from '../hooks/pickers.ts'
+import { NEEDS, asksQuiet, heldToReadable, issuesNamedIn, needsFault, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, withoutNeeds, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",
@@ -29,6 +29,40 @@ describe('refusal', () => {
     )
     expect(refusal([RETENTION], { quiet: true, source: 'issue-review' })).toBeUndefined()
     expect(refusal([RETENTION], { quiet: false, source: 'next-issue' })).toBeUndefined()
+  })
+})
+
+describe('needsFault', () => {
+  const asks = (line: string) => [{ ...RETENTION, question: `${RETENTION.question}\n\n${line}` }]
+  const STATED = asks('Needs you: only you know how long the team looks back.')
+  test('a question that says why it needs Dan, in one of the ways it can, is asked', () => {
+    for (const needs of Object.keys(NEEDS)) expect(needsFault(STATED, { needs })).toBeUndefined()
+  })
+  test('a question with no reason is refused, told to decide what can be undone and how to ask what cannot', () => {
+    const why = needsFault([RETENTION], undefined)
+    expect(why).toContain('take the one you recommend')
+    expect(why).toContain('"Decided for you"')
+    expect(why).toContain('"Needs you: "')
+    for (const needs of Object.keys(NEEDS)) expect(why).toContain(`"${needs}"`)
+  })
+  test('a reason of no known kind is refused, one named after a member every object has included', () => {
+    for (const needs of ['because', '', 3, undefined, 'toString', 'constructor']) expect(needsFault(STATED, { needs })).toContain('"needs"')
+  })
+  test('a reason Dan would not read, or that says next to nothing, is refused', () => {
+    expect(needsFault([RETENTION], { needs: 'only-dan-knows' })).toContain('"Needs you: "')
+    for (const line of ['Needs you:', 'Needs you: yes', 'Needs you: your call here', 'This needs you: only you know how long the team looks back.'])
+      expect(needsFault(asks(line), { needs: 'only-dan-knows' })).toContain('"Needs you: "')
+  })
+  test("a picker a guard or a standing rule words is asked under that guard's or rule's own source", () => {
+    for (const source of ['bigger-is-better:o1', 'bigger-is-better-owed:r1', 'design-round-guard:7', 'durable-lesson', 'ask-before-saving:s1', 'lesson-merge', 'db-apply', 'next-issue', 'issue-review'])
+      expect(needsFault([RETENTION], { source })).toBeUndefined()
+  })
+  test('a source of no guard or rule exempts nothing, one that only starts like one included', () => {
+    for (const source of ['my-question', 'session-reflection', 'next-issues', 'db-applying:1']) expect(needsFault([RETENTION], { source })).toContain('Nothing was asked')
+  })
+  test('the reason is left out of what is written onto an issue', () => {
+    expect(withoutNeeds(STATED[0]?.question ?? '')).toBe(RETENTION.question)
+    expect(withoutNeeds(RETENTION.question)).toBe(RETENTION.question)
   })
 })
 

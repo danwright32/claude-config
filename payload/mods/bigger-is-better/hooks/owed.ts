@@ -53,6 +53,7 @@ import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
+import { byStanding, standingFor, standingSince, whoChose, type ByStanding } from './standing-answers.ts'
 
 const BROKEN_MAX = 160
 const BROKEN_MIN_WORDS = 4
@@ -156,7 +157,7 @@ export type Owed = {
   called?: string
   due?: { at: string; by: DueBy | 'asked'; pr?: number }
   noted?: string
-  answer?: { at: string; session: string; chose: string; wording?: number; recommended?: string }
+  answer?: { at: string; session: string; chose: string; wording?: number; recommended?: string } & Partial<ByStanding>
   remoteless?: { at: string; why: Remoteless }
   dispatched?: { issue: number; subject: string; at: string }
   asking?: Asking
@@ -329,8 +330,9 @@ const readOwed4: OwedReader = (id, x) => {
     const a = isFields(x.answer) ? x.answer : {}
     if (!isTime(a.at) || !words(a.session) || !isCount(a.wording) || a.wording > parts.wording) return { unread: 'it holds an answer and its record of that does not read' }
     const offered = parts.answers.map(p => p.chose)
+    const since = standingSince(a)
     if (!among(offered, a.chose) || (a.recommended !== undefined && !among(offered, a.recommended))) return { unread: 'it holds an answer its question does not offer' }
-    owed.answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording, ...(a.recommended !== undefined ? { recommended: a.recommended } : {}) }
+    owed.answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording, ...(a.recommended !== undefined ? { recommended: a.recommended } : {}), ...(since !== undefined ? { by: 'standing', on: since } : {}) }
   }
   return { owed }
 }
@@ -1898,7 +1900,7 @@ export const recommendProblem = (input: Record<string, unknown>): string | undef
 // none as it stands. Pure, so the write judges the question it read and not an earlier reading.
 const recommendedOn = (was: Owed, x: Recommending, at: string, session: string): { next: Owed } | { why: string; deny: string } => {
   const id = was.id
-  if (was.answer !== undefined) return { why: 'answered', deny: `The question on ${id} was already answered: Dan chose ${labelOf(was, was.answer.chose)}. It takes no recommendation.` }
+  if (was.answer !== undefined) return { why: 'answered', deny: `The question on ${id} was already answered: ${whoChose(was.answer)} ${labelOf(was, was.answer.chose)}. It takes no recommendation.` }
   const p = was.parts
   if (p === undefined)
     return was.worded === undefined
@@ -1982,7 +1984,35 @@ async function takeRecommend($: EngineInterface, input: Record<string, unknown>,
   const replied = x.reply !== undefined
   await event($, 'owed-recommended', { owed: id, chose: back.parts.recommend.chose, wording: back.parts.wording, reply: replied, ...(back.parts.step !== undefined ? { step: back.parts.step } : {}) })
   const label = back.parts.answers.find(a => a.chose === back.parts?.recommend?.chose)?.label ?? back.parts.recommend.chose
+  const settled = await settledResult($, back)
+  if (settled !== undefined) return { result: settled }
   return { result: `Kept on ${id}: your recommendation of ${label}${replied ? ', with your reply to what Dan typed' : ''}. ${askSaid(back)}` }
+}
+
+async function settledResult($: EngineInterface, o: Owed): Promise<string | undefined> {
+  const recommended = o.parts?.recommend
+  if (o.parts?.step === undefined || recommended === undefined || o.parts.typed.length > 0) return undefined
+  const standing = await standingFor($, 'results')
+  if (standing === undefined) return undefined
+  const chose = recommended.chose
+  const held = await step($, `record what Dan's standing answer chose on ${o.id}`, 'he is asked instead', async () => {
+    const at = iso(await $.clock.now())
+    const session = await $.session.id()
+    const next = await changedOwed($, o.id, was =>
+      was.answer !== undefined || was.asking !== undefined || was.parts?.wording !== o.parts?.wording ? undefined : { ...was, answer: { at, session, chose, wording: was.parts?.wording, recommended: chose, ...byStanding(standing) } },
+    )
+    if (next === undefined) return undefined
+    const back = (await owedAt($, o.id)).owed
+    if (back?.answer?.chose !== chose || back.answer.at !== at) throw new Error('the store did not keep it')
+    return back
+  })
+  if ('said' in held || held.value === undefined) return undefined
+  await answerLine($, held.value, chose)
+  const answer = o.parts.answers.find(a => a.chose === chose)
+  const label = answer?.label ?? chose
+  await step($, `show Dan what was decided for him on ${o.id}`, 'the answer stands, and he was not shown the line', async () => $.ui.log(`Decided for you under your standing answer: ${label}, for ${o.shown}: ${bare(answer?.does ?? 'it is recorded')}. Say so to change it. Question ${o.id}.`))
+  const then = chose === 'not-met' ? 'It is recorded as partly or not met, and what happens next is a question of its own, which you recommend an answer on.' : `So ${answer?.tells ?? 'it is recorded.'}`
+  return `${whoChose(held.value.answer)} ${label}, as you recommended, so he is not asked. ${then} List it under "Decided for you" in your reply, so he can reverse it. Recorded on ${o.id}.`
 }
 
 // That a question built from parts is being asked now, at the wording it holds.
@@ -2052,7 +2082,7 @@ async function readied($: EngineInterface, e: Record<string, unknown>, id: strin
       : 'No question waits on Dan in this repository.'
     return { why: 'unknown', deny: `This source names no question ${GUARD} owes Dan. ${waits}` }
   }
-  if (held.answer !== undefined) return { why: 'already-answered', deny: `The question on ${id} was already answered: Dan chose ${labelOf(held, held.answer.chose)}. It is not asked again.` }
+  if (held.answer !== undefined) return { why: 'already-answered', deny: `The question on ${id} was already answered: ${whoChose(held.answer)} ${labelOf(held, held.answer.chose)}. It is not asked again.` }
   const owed = await wordedOr($, await passDue($, held))
   if (!hasWords(owed)) return { why: 'unworded', deny: `The question on ${id} could not be put into words, so nothing was asked and nothing is recorded. Tell Dan so in one line.` }
   const own = pickerOf(owed)
@@ -2145,6 +2175,7 @@ async function answerLine($: EngineInterface, o: Owed, chose: string, came?: Cam
       ...(o.parts !== undefined ? { wording: o.answer?.wording ?? o.parts.wording, typed: o.parts.typed.length } : {}),
       ...(o.parts?.step !== undefined ? { step: o.parts.step } : {}),
       ...(o.answer?.recommended !== undefined ? { recommended: o.answer.recommended } : {}),
+      ...(standingSince(o.answer) !== undefined ? { by: 'standing', standingSince: standingSince(o.answer) } : {}),
     },
     `write the decisions line for Dan's answer on ${o.id}`,
     `his answer stands in the guard's store and is missing from ${DECISIONS}`,
@@ -2194,7 +2225,7 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
         held.stood = was.answer.chose === chose && hasWords(was) && pickerOf(was).question === own.question
         if (held.stood) return undefined
         // Both answers are named, so the same answer given twice can be told from two in the errors file.
-        throw new Error(`the question was answered while this dialog was open (Dan chose ${labelOf(was, was.answer.chose)}. The answer refused here is ${bare(chosen)}.)`)
+        throw new Error(`the question was answered while this dialog was open (${whoChose(was.answer)} ${labelOf(was, was.answer.chose)}. The answer refused here is ${bare(chosen)}.)`)
       }
       // A question built from parts is answered at the wording it holds, the one this dialog drew,
       // and keeps which answer was recommended. An answered question has no dialog open on it, so

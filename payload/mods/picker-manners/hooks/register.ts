@@ -2,7 +2,7 @@ import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
 import { cutCall } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { asksQuiet, heldToReadable, issuesNamedIn, leftOffIssues, owedLeftOff, ownRepoIssues, refusal, unreadRefusal } from './pickers.ts'
+import { asksQuiet, heldToReadable, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, withoutNeeds } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -86,7 +86,7 @@ const recordOnIssues = async ($: EngineInterface, question: string, answer: stri
 }
 // The same for issues already chosen: each one's Open questions read and written whole through gh.
 const recordOnRefs = async ($: EngineInterface, refs: readonly { repo: string; issue: number }[], question: string, answer: string | null, choices: readonly string[]) => {
-  const words = questionWords(question)
+  const words = questionWords(withoutNeeds(question))
   if (!refs.length) return
   // As each account gh is logged in to, as /sleep asks: Dan's work repositories are visible only to
   // his work account (lessons review), through mod-kit's one helper. Each issue is read through the
@@ -268,6 +268,8 @@ export const register: Register = on => {
         }
       }
     }
+    const unstated = needsFault(e.questions ?? [], e.metadata)
+    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unstated }
     const r = await next(sent)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers

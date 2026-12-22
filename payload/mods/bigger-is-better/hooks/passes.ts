@@ -14,6 +14,7 @@ import type { Until } from './programs.ts'
 import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
 import { ran, step, unkept } from './step.ts'
 import { clearedDaily, reads } from './settled.ts'
+import { standingSince } from './standing-answers.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- The bars ----
@@ -258,10 +259,11 @@ export const uncovered = (offer: string, left: Left): string => {
   return stands.length ? `${stands.join(', ')}, and no other issue was covered${kept}` : `no issue was covered${kept}`
 }
 
-/** The line Dan is shown for a claim: which version, how old his pick is, and what it is now bound to. */
+export const pickName = (s: Stored): string => (standingSince(s.picked) === undefined ? 'pick' : 'standing answer')
+
 export const claimLine = (s: Stored, where: string, lasting: boolean, nowMs: number): string => {
   const v = versionOf(s)
-  return `Building under your pick, ${v.name} (chosen ${ago(Date.parse(s.picked?.at ?? s.at), nowMs)}): ${bare(v.what)}. For ${where}, offer ${s.id}.${lasting ? '' : ONE_SESSION}`
+  return `Building under your ${pickName(s)}, ${v.name} (chosen ${ago(Date.parse(s.picked?.at ?? s.at), nowMs)}): ${bare(v.what)}. For ${where}, offer ${s.id}.${lasting ? '' : ONE_SESSION}`
 }
 /** The line Dan is shown for an exemption: its reason, in the words given for it, and what it covers. */
 export const exemptLine = (reason: ExemptReason, why: string, where: string, lasting: boolean): string => `No bigger version offered: ${reason} (${bare(why)}). For ${where}.${lasting ? '' : ONE_SESSION}`

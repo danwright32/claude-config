@@ -17,5 +17,5 @@
 [ -n "${CLAUDE_DETACHED_RUN:-}" ] && exit 0
 
 cat <<'EOF'
-[Bigger is better policy] Before a job that changes files (a number goal, a new feature or screen, a bug fix, a visual design, upkeep): follow the `bigger-is-better` skill, find the ceiling, and offer two versions, the one asked for and a bigger one, as their own picker before the first change or the plan. Exempt: a lookup, an answer, a draft message, a small mechanical edit.
+[Bigger is better policy] Before a job that changes files (a number goal, a new feature or screen, a bug fix, a visual design, upkeep): follow the `bigger-is-better` skill, find the ceiling, and offer two versions, the one asked for and a bigger one, with the offer tool before the first change or the plan. It takes your recommendation under Dan's standing answer where that can be undone, and hands you his picker where it cannot. Exempt: a lookup, an answer, a draft message, a small mechanical edit.
 EOF

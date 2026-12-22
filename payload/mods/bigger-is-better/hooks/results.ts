@@ -55,6 +55,7 @@ import { fault, ran, step } from './step.ts'
 import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
 import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
+import { standingSince } from './standing-answers.ts'
 import { behind, expands, mergeOf, originOf, readable, type MergeCommand } from './watcher.ts'
 
 // ---- The bars and the limits ----
@@ -714,7 +715,8 @@ const openingOf =(r: Result, stored: StoredTwo | undefined): Opening => {
   const name = subject !== undefined ? `The bigger version of ${subject}` : `The bigger version for ${r.shown}`
   if (isTime(picked)) {
     const day = dayOf(Date.parse(picked))
-    return { name, fact: `You picked its bigger version on ${day}.`, day }
+    const took = standingSince((stored as { picked?: unknown } | undefined)?.picked) === undefined ? 'You picked' : 'Your standing answer took'
+    return { name, fact: `${took} its bigger version on ${day}.`, day }
   }
   const day = dayOf(Date.parse(r.at))
   return { name, fact: `Its result was recorded on ${day}.`, day }
