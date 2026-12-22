@@ -568,6 +568,63 @@ class RunKeepsItsOwnScriptsTests(RunFixture):
         self.assertIn("run_session.py", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was started")
 
+    def test_compare_after_a_pull_runs_the_base_by_the_head_runs_copy_shoots_and_stops_it(self):
+        import pinned
+        self.doc_over = {"seeds": {"demo": {"synthetic": True, "why": "made up rows"}},
+                         "areas": [{"name": "invoices", "guide": ".claude/verification/guides/invoices.md",
+                                    "owns": ["src/**"],
+                                    "screens": [{"name": "list", "path": "/invoices", "seed": "demo"}]}]}
+        shoots = "sh -c 'test \"$1\" != screenshot || printf shot > \"$VERIFICATION_RECEIPT_DIR/$5\"' drive"
+        base = self.commit(drive=shoots)
+        os.makedirs(os.path.join(self.repo, "src"))
+        with open(os.path.join(self.repo, "src", "list.txt"), "w") as f:
+            f.write("the change\n")
+        sha = self.commit(drive=shoots)
+        areas = os.path.join(self.repo, v.AREAS_PATH)
+        self.stand_in("gh", "#!/bin/sh\necho 'gh: a stand in, with no GitHub behind it' >&2\nexit 1\n")
+        self.extra_env = dict(self.extra_env, PATH=self.path_first())
+
+        r = self.start(sha)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        head = json.loads(r.stdout)["receipt_id"]
+        for step in (("screenshots.py", "shoot", head, "--side", "head", "--areas-file", areas),
+                     ("run_session.py", "stop", head)):
+            done = self.installed_cli(*step)
+            self.assertEqual(done.returncode, 0, "%s: %s" % (step[1], done.stderr))
+        install_a_later_version(self.skill)
+
+        how = ("--areas-file", areas, "--repo", "o/r", "--pr", "7")
+        r = self.installed_cli("run_session.py", "compare", head, "--base", base, *how)
+        runs = sorted(os.listdir(os.path.join(self.home, "receipts")))
+        self.started.extend(rid for rid in runs if rid != head)
+        self.assertEqual(len(runs), 2, runs)
+        rid = [one for one in runs if one != head][0]
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("verification: screenshots-body-unreadable:", r.stderr)
+        self.assertIn("verification: base-run-kept:", r.stderr)
+        self.assertIn("run_session.py compare %s --base-receipt %s --areas-file %s --repo o/r --pr 7"
+                      % (head, rid, areas), r.stderr)
+
+        ran = self.receipt(rid)
+        self.assertEqual(ran["head_sha"], base)
+        self.assert_fully_stopped(ran, "stop")
+        self.assertTrue(os.path.islink(pinned.copy_folder(rid, self.home)), "the base run made a copy of its own")
+        self.assertTrue(os.path.samefile(pinned.copy_folder(rid, self.home), pinned.copy_folder(head, self.home)))
+        shots = [s["name"] for s in run_session.shots.required_shots(v.load_areas(areas), ["invoices"])
+                 if s["side"] == "base"]
+        self.assertTrue(shots)
+        for name in shots:
+            self.assertTrue(os.path.isfile(os.path.join(self.home, "receipts", rid, name)), name)
+
+        again = self.installed_cli("run_session.py", "compare", head, "--base-receipt", rid, *how)
+        self.assertEqual(again.returncode, 4, again.stderr)
+        self.assertIn("verification: screenshots-body-unreadable:", again.stderr)
+        self.assertNotIn("base-run-kept", again.stderr)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.home, "receipts"))), runs, "the rerun started a run")
+        ran = os.path.join(self.fake, "installed-ran")
+        self.assertFalse(os.path.exists(ran), "the later install ran for the comparison: %s"
+                         % (open(ran).read() if os.path.exists(ran) else ""))
+
 
 class HandOffTests(unittest.TestCase):
     """pinned.py's copy of the skill and its hand off, without a run (claude-config#5419)."""
@@ -804,6 +861,8 @@ class EveryStepHandsOffTests(unittest.TestCase):
                 ("run_session.py", ["status", rid], None),
                 ("run_session.py", ["screenshots", rid, "--areas-file", "f", "--repo", "o/r", "--pr", "1",
                                     "--base-receipt", rid], None),
+                ("run_session.py", ["compare", rid, "--areas-file", "f", "--repo", "o/r", "--pr", "1",
+                                    "--base", "0" * 40], None),
                 ("run_session.py", ["start", "--repo", "r", "--sha", "s", "--areas", "a", "--scripts-of", rid], None),
                 ("screenshots.py",["shoot", rid, "--side", "head", "--areas-file", "f"], None),
                 ("verification.py", ["receipt", "show", rid], None),

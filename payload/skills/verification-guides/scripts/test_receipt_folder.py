@@ -1274,12 +1274,15 @@ ELSEWHERE = {
     "v.tally_unseen_write": "the same, written",
     "shots.write_section": "the pictures a run's drive calls left, for the pull request's Screenshots section, with"
                            " each run's own record handed over in place of the receipt beside it",
+    "shots.shoot": "the run's own record, read by load_record, for its areas, and whether each picture a drive call"
+                   " was asked for is there, looked for through picture; compare shoots the base run with it",
     "kernel_readings.kernel_reading": "this Mac's own measurements of its kernel's connection log",
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
            "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
            "v.parse_guide", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
-           "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "shots.parse_block", "shots.ui_areas")
+           "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "shots.parse_block", "shots.ui_areas",
+           "shots.required_shots", "shots.label")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
 # one of these reaches a receipt folder by none of the names the scan follows.
 ONLY_IN = {
