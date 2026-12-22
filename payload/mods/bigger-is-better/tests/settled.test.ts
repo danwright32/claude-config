@@ -108,6 +108,46 @@ test('#5555: where the sessions open on the Mac cannot be read, one of their rec
   expect(archived(w)).toContain('offer:o1')
 })
 
+test('#5555: the swept line says whether the list of open sessions was believed and, where it was not, why: it could not be read (with the error kept), one of its records did not read, or it did not name the session clearing out', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', TWO, 'As asked')
+  const cases: { list: () => void; said: Record<string, unknown> }[] = [
+    {
+      list: () => {
+        w.ctl.sessionsFail = 'ls: sessions: Permission denied'
+      },
+      said: { openSessions: 'not-read', openSessionsError: 'the records of the sessions open here could not be read: ls: sessions: Permission denied' },
+    },
+    {
+      list: () => {
+        w.ctl.sessionsFail = undefined
+        w.ctl.sessions = ['{"pid":'] as unknown[]
+      },
+      said: { openSessions: 'a-record-unread' },
+    },
+    {
+      list: () => {
+        w.ctl.sessions = open('another')
+      },
+      said: { openSessions: 'this-session-not-listed' },
+    },
+    {
+      list: () => {
+        w.ctl.sessions = open('a3')
+      },
+      said: { openSessions: 'believed' },
+    },
+  ]
+  for (const [i, c] of cases.entries()) {
+    c.list()
+    await w.clock.advance(2 * DAY)
+    await again($, w, `a${i}`)
+    const line = swept(w).at(-1) as Record<string, unknown>
+    expect([i, line.openSessions, line.openSessionsError]).toEqual([i, c.said.openSessions, c.said.openSessionsError])
+  }
+  expect(swept(w)).toHaveLength(cases.length)
+})
+
 test('#5555: a session seen closed that has touched a record since is closed only from the clearing out that next finds it closed, so what it made after it was resumed is not moved out a day after it was first seen closed', KIT, async ($, on) => {
   const w = await app($, on)
   w.ctl.sessions = open('s1', 's2')

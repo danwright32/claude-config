@@ -1,6 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
-import { GUARD_SAID } from './feature.ts'
+import { GUARD_SAID, MOD } from './feature.ts'
+import { errorText } from './mod-kit/skew.ts'
 import { isFields } from './offer-format-4.ts'
 import { ARCHIVE_KEEP_DAYS, ARCHIVE_PRUNE_MS, archivePruned, archivedAway, event } from './records.ts'
 import { openSessions } from './sessions.ts'
@@ -380,7 +381,7 @@ export type CutShort ={ by: 'out-of-time' } | { by: 'archive-not-written' } | { 
 export type Cleared =
   | { ran: false; why: 'nothing-kept' | 'not-due' }
   | { ran: false; why: 'busy'; leaseBegan: number; isThisSessions: boolean }
-  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
+  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; openSessions: 'believed' | OpenListNotBelieved | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
 
 const settledRef = { plugin: 'bigger-is-better', key: 'settled' } as const
 
@@ -400,14 +401,19 @@ async function fullSaid($: EngineInterface, chars: number, unread: number): Prom
   await $.ui.log(fullLine(chars, unread))
 }
 
-async function openSessionsIfTheListCanBeTrusted($: EngineInterface, mine: string): Promise<Set<string> | null> {
+export type OpenListNotBelieved = { why: 'not-read'; error: string } | { why: 'a-record-unread' | 'this-session-not-listed' }
+type OpenList = { believed: Set<string> } | ({ believed: null } & OpenListNotBelieved)
+
+async function openSessionsRead($: EngineInterface, mine: string): Promise<OpenList> {
+  let read: Awaited<ReturnType<typeof openSessions>>
   try {
-    const read = await openSessions($)
-    const isWhole = read.unread === 0 && read.sessions.some(s => s.id === mine)
-    return isWhole ? new Set(read.sessions.map(s => s.id)) : null
-  } catch {
-    return null
+    read = await openSessions($)
+  } catch (err) {
+    return { believed: null, why: 'not-read', error: errorText(err, MOD) }
   }
+  if (read.unread > 0) return { believed: null, why: 'a-record-unread' }
+  if (!read.sessions.some(s => s.id === mine)) return { believed: null, why: 'this-session-not-listed' }
+  return { believed: new Set(read.sessions.map(s => s.id)) }
 }
 
 async function seenOpenAgain($: EngineInterface): Promise<void> {
@@ -433,8 +439,14 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     if (typeof last === 'number' && began >= last && began - last < SWEEP_EVERY_MS) return { ran: false, why: 'not-due' }
   }
   const mine = await $.session.id()
-  let openList: Promise<Set<string> | null> | undefined
-  const openSessionsOrNull = () => (openList ??= openSessionsIfTheListCanBeTrusted($, mine))
+  let openList: Promise<OpenList> | undefined
+  const openSessionsOrNull = async () => (await (openList ??= openSessionsRead($, mine))).believed
+  const openListSaid = async (): Promise<'believed' | OpenListNotBelieved | null> => {
+    if (openList === undefined) return null
+    const list = await openList
+    if (list.believed !== null) return 'believed'
+    return list.why === 'not-read' ? { why: list.why, error: list.error } : { why: list.why }
+  }
   const myLease = { began: new Date(began).toISOString(), by: mine }
   const isHeldByALiveClearingOut = async (stamp: Stamp): Promise<boolean> => {
     if (stamp.began === undefined || stamp.by === undefined) return false
@@ -603,6 +615,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     ran: true,
     cutShort,
     pruned,
+    openSessions: await openListSaid(),
     archived,
     unbuiltPicks,
     raced,
@@ -643,6 +656,7 @@ export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & {
     short: c.cutShort !== null,
     ...(c.cutShort !== null ? { cutShortBy: c.cutShort.by } : {}),
     ...(c.pruned !== null ? { archivePruned: 'lines' in c.pruned ? c.pruned.lines : c.pruned.not } : {}),
+    ...(c.openSessions === null ? {} : c.openSessions === 'believed' ? { openSessions: 'believed' } : { openSessions: c.openSessions.why, ...('error' in c.openSessions ? { openSessionsError: c.openSessions.error } : {}) }),
     charsBefore: c.charsBefore,
     chars: c.chars,
     limit: STORE_LIMIT,
