@@ -2457,7 +2457,7 @@ def start(repo, sha, areas_csv, scripts_of=None):
     if rec.get("stopped_at"):
         v.fail("serve-stopped", "serve stopped as it became ready (%s)" % rec.get("stopped_by"))
     print(json.dumps({"receipt_id": rid, "receipt_dir": rdir, "url": doc.get("url"), "worktree": wt,
-                      "build_stamp": stamp, "build_stamp_source": source}))
+                      "build_stamp": stamp, "build_stamp_source": source}), flush=True)
     return rid
 
 
@@ -2751,10 +2751,13 @@ def stopped_record(rid, which):
     try:
         refuse_unclean(rec)
     except v.VerificationError as e:
+        again = ("start a new head run of the pull request and compare that one" if which == "head" else
+                 "run compare with --base <the base sha> in place of --base-receipt, which takes a new base run")
         raise v.VerificationError([(
             "%s-stop-unclean" % which, "the %s run %s is recorded as stopped, and its stop did not end clean, as the"
             " lines below say, so what it served may still be running and holding its port, and nothing was run or"
-            " written. Deal with each line below before running this again" % (which, rid))] + e.problems) from None
+            " written. The record keeps how that stop ended, so this run is refused however often it is asked: deal"
+            " with each line below, then %s" % (which, rid, again))] + e.problems) from None
     return rec
 
 

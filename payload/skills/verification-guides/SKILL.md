@@ -895,7 +895,8 @@ the runner's brief are these, in the same run:
    Where only the write is refused, a last line, `base-run-kept`, names the rerun:
    `run_session.py compare <head receipt id> --base-receipt <base receipt id> ...` with the rest
    as before, which writes from that kept base run without running it again. It refuses a base
-   run that has not stopped (`base-running`) or is at the head's commit. `run_session.py
+   run that has not stopped (`base-running`), whose stop did not end clean (`base-stop-unclean`,
+   where only `--base` and a new base run go on), or that is at the head's commit. `run_session.py
    screenshots`, which `compare` runs for the write, takes the same words with `--base-receipt`.
 3. The write publishes the pictures, then writes the `## Screenshots` block into the description on
    GitHub. It refuses a missing picture by area, screen, side, width and theme before uploading anything.
