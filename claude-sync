@@ -4876,7 +4876,7 @@ lesson_entry_text(){   # $1 = lessons file  $2 = number  $3 = which entry (defau
 lesson_number_for_id(){   # $1 = lessons file  $2 = id -> "Lnnn k", or nothing
   local all
   all="$(lesson_ids_in "$1")" || return 2
-  awk -v id="$2" '$3 == id { printf "%s %s", $1, $2; found = 1; exit } END { exit !found }' <<< "$all"
+  awk -v id="$2" '($3 "") == (id "") { printf "%s %s", $1, $2; found = 1; exit } END { exit !found }' <<< "$all"
 }
 
 # Every entry's id, as "Lnnn k id", numbers ascending and entries under one number in file order.
@@ -5834,7 +5834,7 @@ commit_holding_version(){   # $1 = path relative to the repo  $2 = blob -> a ful
   # as this lookup failing (L183, second review of #1022).
   found="$(awk -v h="$2" '
     $1 == "commit" { c = $2; next }
-    /^:/ { if (!found && $4 == h) { hit = c; found = 1 } if ($3 == h && old == "") old = c }
+    /^:/ { if (!found && ($4 "") == (h "")) { hit = c; found = 1 } if (($3 "") == (h "") && old == "") old = c }
     END { if (found) print hit; else if (old != "") print old "^" }' <<< "$hist")"
   [ -n "$found" ] || return 0
   git -C "$SYNC_REPO" rev-parse -q --verify "$found^{commit}" 2>/dev/null || true
@@ -9535,7 +9535,7 @@ local_copy_is_past_release(){   # $1 = path relative to the payload
   # a consumer that stops early cannot turn the producer's SIGPIPE into a false answer (L183).
   local seen
   seen="$(git -C "$SYNC_REPO" log --format= --raw --no-abbrev -- "payload/$1" 2>/dev/null || true)"
-  printf '%s\n' "$seen" | awk -v h="$h" '$3 == h || $4 == h { found = 1 } END { exit found ? 0 : 1 }' || return 1
+  printf '%s\n' "$seen" | awk -v h="$h" '($3 "") == (h "") || ($4 "") == (h "") { found = 1 } END { exit found ? 0 : 1 }' || return 1
   # AND UNTOUCHED SINCE THE CHANGE THAT REPLACED IT. Content alone cannot tell a stale copy from a
   # deliberate edit back to an older version (a flag flipped back, a revert made here), and the
   # suite's own fixtures do exactly that. A stale copy is one nobody has written since the newer
