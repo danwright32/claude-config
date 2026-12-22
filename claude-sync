@@ -7193,13 +7193,17 @@ sync_turn_hold(){   # $1 = owner/name
     if [ "$rc" -eq 0 ]; then st_save "$SYNC_TURN_FILE"; st_close; return 0; fi
     # Only a lease really lost is forgotten. One GitHub could not take (rc 2) still names this
     # clone's own commit, and forgetting it would make the next run wait on itself.
-    if [ "$rc" -eq 1 ]; then rm -f "$SYNC_TURN_FILE"; echo "claude-sync: the turn both Macs share to merge in $1 is no longer sync pull request #$SPR_N's: another took it over after its lease lapsed." >&2; fi
+    if [ "$rc" -eq 1 ]; then rm -f "$SYNC_TURN_FILE"; echo "claude-sync: the lease sync pull request #$SPR_N kept on the turn both Macs share to merge in $1 is no longer the one on GitHub, so it asks for the turn again." >&2; fi
   fi
   [ "$rc" -eq 2 ] || { st_take "$now" "sync from $(sync_hostname) #$SPR_N" "$SYNC_TURN_TTL" "$SYNC_TURN_HOLD"; rc=$?; }
   case "$rc" in
     0)
       st_save "$SYNC_TURN_FILE"
-      if [ -n "$ST_HOLDER" ]; then
+      if [ -n "$ST_MINE" ]; then
+        echo "Sync pull request #$SPR_N holds the turn both Macs share to merge in $1: the lease it asked for earlier, which it could not confirm then, had reached GitHub."
+      elif [ -n "$ST_HOLDER" ] && [ -z "$ST_EXPIRED" ]; then
+        echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N, from $ST_HOLDER, which had held it past the $((SYNC_TURN_HOLD / 60)) minutes one pull request may hold it while another waits."
+      elif [ -n "$ST_HOLDER" ]; then
         echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N, from $ST_HOLDER, whose lease had lapsed."
       else
         echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N."

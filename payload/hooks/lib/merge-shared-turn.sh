@@ -81,7 +81,9 @@ sh_waiting(){   # $1 = now
 }
 sh_took(){   # $1 = now
   local from="${ST_HOLDER:-a holder that left no name}${ST_HOST:+ on $ST_HOST}"
-  if [ -z "$ST_SHA" ]; then
+  if [ -n "$ST_MINE" ]; then
+    say "Holds the turn both Macs share to merge in $slug: the lease #$pr asked for earlier, which it could not confirm then, had reached GitHub. Helpers and syncs on both Macs wait until #$pr has merged or stopped."
+  elif [ -z "$ST_SHA" ]; then
     say "Took the turn both Macs share to merge in $slug: helpers and syncs on both Macs wait until #$pr has merged or stopped. Its lease is renewed every $(mins "$SH_RENEW") and lapses $(mins "$SH_TTL") after the last renewal this Mac makes, so a Mac that sleeps holding it does not hold the other Mac up for longer."
   elif [ -n "$ST_EXPIRED" ]; then
     say "Took the turn both Macs share to merge in $slug from $from: its lease had lapsed, not renewed for $(dur $(( $1 - ST_SEEN_AT ))) as this Mac saw it. Helpers and syncs on both Macs now wait until #$pr has merged or stopped."

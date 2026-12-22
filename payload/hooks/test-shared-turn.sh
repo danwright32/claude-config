@@ -154,6 +154,31 @@ check_eq "m1: (fixture) the take was told it failed to write, though its push la
 mac a 'st_take 1001 "#1" 600 3600'; check_eq "m1: the next look recognizes the lease it made as its own" "0" "$?"
 mac a 'st_renew 1002'; check_eq "m1: and renews it" "0" "$?"
 
+# The same for a renewal: one whose push landed, though its answer and the read after it failed, is
+# found by the next renewal as this holder's own, never read as lost and then waited on.
+fresh_remote
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac a 'eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ real_move "$@"; return 2; }; st_renew 1060' >/dev/null; s1rc=$?
+check_eq "S1: (fixture) a renewal whose push landed was told it failed to write" "2" "$s1rc"
+mac a 'st_renew 1120'; check_eq "S1: the next renewal finds the commit it made and renews it" "0" "$?"
+mac b 'st_read 1130 0' >/dev/null
+mac b 'st_take 1700 "#9" 600 3600'; check_eq "S1: and the other Mac still waits on the lease kept renewed" "1" "$?"
+mac a 'st_leave'; check_eq "S1: which its holder gives back" "0" "$?"
+# The helper's words when it finds its own earlier take landed name that, never a takeover of itself.
+fresh_remote
+mac a 'eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ real_move "$@"; return 2; }; st_take 1000 "#7" 600 3600' >/dev/null
+n1out="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-$2}"; }; say(){ printf "%s\n" "$*"; }; mins(){ echo "$1 s"; }; dur(){ echo "$1 s"; }
+  slug=acme/widget; pr=7; TURN_HOLD=3600; st_close; . "$HOOK_DIR/lib/merge-shared-turn.sh"
+  st_open acme/widget "$REMOTE" "$WORK/mac-a" && st_load "$WORK/mac-a/held"
+  st_take 1010 "#7" 600 3600 && sh_took 1010')"
+check_has "n1: the helper says its earlier take had reached GitHub" "could not confirm then, had reached GitHub" "$n1out"
+case "$n1out" in *"Took the turn"*|*"past the"*) fail "n1: and never that it took the turn from itself (got '$n1out')" ;; *) pass ;; esac
+# A renewal that did not land leaves the lease as it was: the next one renews from it.
+fresh_remote
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac a 'st__move(){ return 2; }; st_renew 1060' >/dev/null
+mac a 'st_renew 1120'; check_eq "S1: after a renewal that never landed, the next renews the lease it holds" "0" "$?"
+
 # A renewal in the same second as the take still writes a new lease commit, so the renewal just
 # before a merge is a real write GitHub must take, never a push of the commit already there.
 fresh_remote

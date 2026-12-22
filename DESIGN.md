@@ -6319,7 +6319,11 @@ every merge helper and by both Macs' syncs.
   it failed, is a failure to write and holds nothing, so the run does not go on to update or merge;
   but the next read that finds that commit takes it as its own (`ST_MY_TRY`), and the sync keeps it
   for its next tick, so neither waits a lease time on itself. Likewise a renewal that could not be
-  written keeps the record of the lease, and only one found taken over forgets it.
+  written keeps both the lease it had and the commit it tried; the next renewal or give back first
+  settles the try against the ref (`st__settle`), renewing from the try if it landed and from the
+  lease if not, and only a lease found to be neither forgets it. A holder that finds its own try
+  says so, never that it took the turn over from itself, and the sync, finding its record is not
+  the lease on GitHub, claims only that, not who holds it.
 - **The sync holds it on the watcher's clock.** The sync's pull request is advanced by the change
   watcher every ten minutes, not by a process that waits, so its lease lasts three of those looks
   and is renewed at each, and is kept in a file between them (`st_save`, `st_load`). A failed run

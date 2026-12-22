@@ -739,9 +739,14 @@ other leave
 o23s="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 CLAUDECODE=1)"
 check "R9: a run inside a Claude session never takes the turn or marks the draft ready" \
   "[ -z \"\$(lease_holder)\" ] && grep -qx '$n23' '$WORK/drafts' && [ \"\$(gh_count 'pr merge')\" = '$merges23' ]" "$o23s"
+# A take an earlier run tried and never saw land is kept as a try; with the turn free, the run says
+# only that its lease is not the one on GitHub, never that another Mac took it over.
+printf '%s\n%s\n' "- - 1800 1000 1000 1111111111111111111111111111111111111111" "sync from mac-B #$n23" > "$RB/.sync-pr-turn"
 o23t="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: the next run takes the turn and marks it ready, merging nothing yet" \
   "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ] && ! grep -qx '$n23' '$WORK/drafts' && [ \"\$(gh_count 'pr merge')\" = '$merges23' ]" "$o23t"
+check "n2: a try that never landed is said to be no longer the lease on GitHub, never taken over by another" \
+  "line_has \"\$o23t\" 'is no longer the one on GitHub' && ! line_has \"\$o23t\" 'another took it over'" "$o23t"
 o23m="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: once its tests pass holding the turn it merges, and gives the turn back" \
   "line_has \"\$o23m\" \"#$n23\" 'merged into main' && [ -z \"\$(lease_holder)\" ] && [ ! -f '$RB/.sync-pr-turn' ]" "$o23m"

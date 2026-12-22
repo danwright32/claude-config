@@ -194,30 +194,40 @@ st_take(){   # $1 = now, $2 = holder, $3 = ttl, $4 = hold bound
     *) ST_MY_TRY="$new"; return 2 ;;
   esac
 }
+# A try (a take or renewal not known to have landed) settled against the ref: the holder's own
+# lease if it landed, dropped if not. 2 with ST_ERR when the ref cannot be read.
+st__settle(){
+  [ -n "$ST_MY_TRY" ] || return 0
+  st__tip || return 2
+  [ "$ST_TIP" != "$ST_MY_TRY" ] || ST_MY_SHA="$ST_MY_TRY"
+  ST_MY_TRY=""
+}
 st_renew(){   # $1 = now
   local new
+  st__settle || return 2
   [ -n "$ST_MY_SHA" ] || return 1
   st__next; new="$(st__commit "$1")" || { ST_ERR="git could not make a lease commit"; return 2; }
   st__move "$ST_MY_SHA" "$new"
   case $? in
     0) ST_MY_SHA="$new"; ST_RENEWED="$1"; return 0 ;;
     1) ST_MY_SHA=""; ST_MY_KEY=""; return 1 ;;
-    *) return 2 ;;
+    *) ST_MY_TRY="$new"; return 2 ;;
   esac
 }
 st_leave(){
   local rc
+  st__settle || return 2
   [ -n "$ST_MY_SHA" ] || return 0
   st__move "$ST_MY_SHA" ""; rc=$?
   ST_MY_SHA=""; ST_MY_KEY=""
   return "$rc"
 }
-# A try not known to have landed is kept in place of the lease: the next run's renewal, conditioned
-# on it, holds the turn if it landed and finds it lost if not.
-st_save(){ printf '%s %s %s %s %s\n%s\n' "${ST_MY_SHA:-${ST_MY_TRY:--}}" "${ST_MY_KEY:--}" "$ST_MY_TTL" "$ST_MY_SINCE" "$ST_RENEWED" "$ST_MY_HOLDER" > "$1.$$" 2>/dev/null && mv -f "$1.$$" "$1"; }
+# The lease and any try are both kept, so the next run settles the try before it renews (st__settle).
+st_save(){ printf '%s %s %s %s %s %s\n%s\n' "${ST_MY_SHA:--}" "${ST_MY_KEY:--}" "$ST_MY_TTL" "$ST_MY_SINCE" "$ST_RENEWED" "${ST_MY_TRY:--}" "$ST_MY_HOLDER" > "$1.$$" 2>/dev/null && mv -f "$1.$$" "$1"; }
 st_load(){
-  local s k t si r h
-  { read -r s k t si r; IFS= read -r h; } 2>/dev/null < "$1" || return 1
-  [ "${#s}" -ge 40 ] && st__num "$t" && st__num "$si" && st__num "$r" || return 1
-  ST_MY_SHA="$s"; ST_MY_KEY="$k"; ST_MY_TTL="$t"; ST_MY_SINCE="$si"; ST_RENEWED="$r"; ST_MY_HOLDER="$h"
+  local s k t si r tr h
+  { read -r s k t si r tr; IFS= read -r h; } 2>/dev/null < "$1" || return 1
+  [ "$s" != - ] || s=""; [ "${tr:--}" != - ] || tr=""
+  { [ "${#s}" -ge 40 ] || [ "${#tr}" -ge 40 ]; } && st__num "$t" && st__num "$si" && st__num "$r" || return 1
+  ST_MY_SHA="$s"; ST_MY_TRY="$tr"; ST_MY_KEY="$k"; ST_MY_TTL="$t"; ST_MY_SINCE="$si"; ST_RENEWED="$r"; ST_MY_HOLDER="$h"
 }
