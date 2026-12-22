@@ -6272,6 +6272,38 @@ merge one untested.
   merge line's ahead test still refuses a draft. Both change what a gate or the line allows, so they
   were put to Dan: on 2026-12-21 he chose to enforce drafts in a follow up (#5605) and to keep the
   ahead test's draft clause as it is.
+- **The opening gate enforces it (#5605).** `review-before-pr-gate.sh` refuses a `gh pr create`
+  that opens no draft where the switch is on, and where the switch cannot be read. It asks before
+  the opening check and the reviews, the first step that can answer (L667), and starts nothing for
+  a head whose opening will be run again. The two refusals are cases of their own (`OPENS READY`,
+  `SWITCH NOT READ`) and not `RECORD NOT READ`, whose sentence is about a review that could not be
+  judged (L11). A draft is passed with nothing read, so `--draft` is always a way on, and the
+  switch costs a call to GitHub only for an opening that is no draft.
+- **The gate's read of the switch runs on the gate's time.** The reader's wait for a gh call
+  (`READ_SECONDS`) is longer than the time to the gate's stop (`GB_STOP`), so a gh that hung ended
+  as the stop's `RECORD NOT READ`, whose sentence is about a review. The gate now hands the reader what `gb_left` says is left of the time
+  it gives its waits (`--within`), shared by every gh call of the read, so a hang is the reader's
+  own `unread` and the gate's `SWITCH NOT READ`. The number is read from the gate's budget and not
+  written into the reader, so the two cannot drift apart. The stop stays as the backstop.
+- **An opening in the browser is told to drop `--web`.** gh refuses `--draft` with `--web` (the
+  words are in gh 2.89.0), so "add `--draft`" would name a command gh refuses (L111). The refusal's
+  next step for such an opening is the draft without `--web`, then `gh pr view --web`.
+- **A 404 is no switch only for an account that can see the repository.** The helper and the
+  sorter have read the repository as their account before they ask, so for them GitHub's 404 on the
+  file means no file. The gate has read nothing, and GitHub gives the same 404 for a repository the
+  account cannot see, which would read every repository of another account as off. So its
+  read (`--any-account`) confirms the repository answers before it believes a 404, and tries each
+  other account gh is logged in as when the active one is refused. The account a command names
+  (`GH_TOKEN=$(gh auth token -u <login>)`) is not parsed out of it: the switch belongs to the
+  repository, so any account that can read it gives the true answer, and a reading of the command's
+  own account would have to follow every way a shell can set one.
+- **No exemption for the sync, because none is needed.** The gate judges commands a session hands
+  to Bash, and the sync's `gh pr create` is run by `claude-sync` itself. An exemption keyed on what
+  a sync pull request looks like (its `sync/` branch, its title) would be one any session could
+  write, so the gate holds none and a session's own command in the sync's words is refused.
+- **A word the shell expands is trusted only as a value.** Sessions pass a title and a body by
+  substitution, so refusing every `$` would refuse the ordinary opening. A word that expands where
+  gh reads a flag can undo `--draft`, so there the command is read as one that may open ready.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
