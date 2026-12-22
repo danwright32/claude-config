@@ -18,9 +18,7 @@ import sys
 
 HOME = os.path.expanduser("~")
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# Words a project's path shares with ordinary code: scrubbing them would change what a guard reads.
-# A repository's name is replaced whole wherever it stands, so none of these is left from one.
-GENERIC = set("app apps web new pro the try project projects claude plugins agent config sync documents and for".split())
+GENERIC = set("app apps web new pro the try project projects claude plugins agent config sync documents and for non repo".split())
 # The repository these files are in, which is public, keeps its name.
 PUBLIC = {"claude-config"}
 
@@ -134,7 +132,7 @@ def read():
     except OSError as err:
         sys.exit(f"cannot read the project list ({err}): with no names to scrub, nothing is built")
     checkouts = re.findall(r"^- `~/([^`]+)`", text, flags=re.M)
-    listed = re.findall(r"\brepo ([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)", text)
+    listed = re.findall(r"\brepo ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", text)
     listed += [o for o in (origin(c) for c in checkouts) if o]
     learned = [l for l in kept_lines("private-slugs.txt") if "/" in l]
     orgs = sorted({s.split("/")[0] for s in listed if "/" in s}, key=lambda o: (-len(o), o))
