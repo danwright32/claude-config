@@ -1254,6 +1254,9 @@ USES = {
     ("cut_off_and_leave", "within"): "hands the folder on to the function of the harness named beside it, under a time"
                                      " limit",
     ("drive", "dict"): "tells the drive helper where to leave its pictures",
+    ("out", "within"): "hands the folder on to kill_started under a time limit, which reads only the run's own folder",
+    ("run_project_command", "threading.Thread"): "hands the folder to keep_lineage, which reads and writes only the"
+                                                 " record of parents in the run's own folder",
 }
 # The same for the run's worktree. `start` reads the project's files there before anything of the
 # project has run; after that it is where commands are run, and a path that is looked at and
