@@ -334,7 +334,7 @@ else
   # Written before he is asked: the short form's sentence stands before the one that appends the entry.
   _w="${reason%%WRITE THE SHORT FORM BEFORE YOU ASK*}"; _a="${reason%%Only on Dan?s approval append it*}"
   { [ "${#_w}" -lt "${#reason}" ] && [ "${#_a}" -lt "${#reason}" ] && [ "${#_w}" -lt "${#_a}" ]; } || sh_missing="$sh_missing written-before-asking"
-  grep -Fq 'its SHORT line exactly as he read it' "$register" 2>/dev/null || sh_missing="$sh_missing line-as-the-mod-tells-it"
+  { grep -Fq 'its SHORT line ${exactly}, ' "$register" && grep -Fq "'exactly as he read it'" "$register"; } 2>/dev/null || sh_missing="$sh_missing line-as-the-mod-tells-it"
   if [ -z "$sh_missing" ]; then
     PASS=$((PASS+1)); echo "PASS: the picker instruction carries the SHORT line as ask before saving reads it (key $shortkey, $shorttext characters, written before asking)"
   else
