@@ -214,7 +214,7 @@ running_review; tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
 check_eq "late notice: a stop notice never queued in the record, shown with no message sent, ends the first run" "0" "$rc"
 check "late notice: said as stopped before it reported" "was stopped before it reported" "$out"
-unsent_report(){ # <what the case is, in words>, the record already written
+unsent_report(){
   tx requeued "$TX" toolu_R1 -
   fire "$REPO" "$CREATE"
   check_eq "unsent report: a report queued with no message behind it holds the opening, $1" "2" "$rc"

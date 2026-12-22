@@ -7842,7 +7842,7 @@ It says nothing wherever it cannot tell: no such line, a folder that is no check
 repository, gh failing, slow or answering in another shape, a merged or closed pull request, or an
 open one from a fork's branch of the same name. Silence never claims the branch has no pull
 request. It is registered without `onFailure` block, so a crash or a timeout lets the Agent call
-go ahead. Tests: section 7 of `payload/hooks/test-review-before-pr-gate-order.sh`.
+go ahead. Tests: the R24 rows of `payload/hooks/test-review-before-pr-gate-order.sh`.
 
 Whether the change worked is judged by two figures the issue names, printed by
 `python3 -I tools/review-before-pr-count.py --pr-figures --from YYYY-MM-DD --to YYYY-MM-DD`: of
@@ -8203,8 +8203,8 @@ message, the largest gap before a call (266) and the gate's own 60 seconds, 926 
 a call's line takes to land once its hook has started was not
 read again; it is above, at 1.12 seconds at most. Not in the sample, and so not covered: a Mac
 that slept in the middle of a turn, and a picker that waited on Dan ahead of the opening in the
-same message. Tests: `hooks/test-session-record.sh` for the two functions, and section 4a of
-`hooks/test-review-before-pr-gate-waits.sh` (rows T6) for what the gate says.
+same message. Tests: `hooks/test-session-record.sh` for the two functions, and the T6 rows of
+`hooks/test-review-before-pr-gate-waits.sh` for what the gate says.
 
 #### Scoring the review itself
 

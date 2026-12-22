@@ -50,9 +50,6 @@ case "$*" in
   "auth status"*) exit 0 ;;
   "pr view"*) echo "no pull requests found for branch" >&2; exit 1 ;;
   "pr list"*)
-    # The open pull requests the nudge asks for: FAKE_GH_LIST is the answer, FAKE_GH_LIST_FAIL
-    # makes gh fail as a lapsed login does, FAKE_GH_LIST_HOLD makes it hang while that file is
-    # there, up to the hang ceiling.
     if [ -n "${FAKE_GH_LIST_HOLD:-}" ]; then
       t0=$SECONDS
       while [ -e "$FAKE_GH_LIST_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
@@ -135,7 +132,7 @@ def result(tur, err=False):
     return {"type": "user", "timestamp": "2026-12-03T19:01:00.000Z", "toolUseResult": tur,
             "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": rid,
                                                     "is_error": err, "content": "x"}]}}
-if kind == "agent":       # an Agent call: rest = description, then the brief's lines
+if kind == "agent":
     line = {"type": "assistant", "timestamp": "2026-12-03T19:00:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Agent",
                         "input": {"description": rest[0], "subagent_type": "general-purpose",
@@ -150,7 +147,7 @@ elif kind == "error":
     line = result("Error: refused", err=True)
 elif kind == "odd":
     line = result(None)
-elif kind == "oddid":     # a launch in a shape the reader does not know, which names its agent
+elif kind == "oddid":
     line = result({"status": "launched_some_new_way", "agentId": "ag-" + rid})
 elif kind == "queued":
     line = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-03T19:12:00.000Z",
@@ -158,26 +155,26 @@ elif kind == "queued":
 elif kind == "shown":
     line = {"type": "attachment", "timestamp": "2026-12-03T19:12:05.000Z",
             "attachment": {"type": "queued_command", "prompt": notice(*rest)}}
-elif kind in ("stop", "stopped"):  # a TaskStop call naming rest[0], or the call's agent
+elif kind in ("stop", "stopped"):
     line = {"type": "assistant", "timestamp": "2026-12-03T19:05:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_stop" + rid,
                         "name": "TaskStop", "input": {"task_id": rest[0] if rest else "ag-" + rid}}]}}
-    if kind == "stopped":  # and TaskStop's answer that it stopped the agent
+    if kind == "stopped":
         put(line)
         kind, rest = "stopsaid", ["ok", "Successfully stopped task: ag-%s (Review of the sync fix)" % rid]
-if kind == "stopsaid":    # TaskStop's answer to that call: rest = ok or error, then its text
+if kind == "stopsaid":
     block = {"type": "tool_result", "tool_use_id": "toolu_stop" + rid, "content": rest[1]}
     if rest[0] == "error":
         block["is_error"] = True
     line = {"type": "user", "timestamp": "2026-12-03T19:05:01.000Z",
             "toolUseResult": "Error: " + rest[1] if rest[0] == "error" else {"message": rest[1], "task_id": "ag-" + rid},
             "message": {"role": "user", "content": [block]}}
-elif kind == "send":      # a SendMessage call, the rest[0]th of this record: to rest[1], or the call's agent
+elif kind == "send":
     line = {"type": "assistant", "timestamp": "2026-12-03T19:30:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_send%s%s" % (rest[0], rid),
                         "name": "SendMessage", "input": {"to": rest[1] if len(rest) > 1 else "ag-" + rid,
                                                          "message": "Check the new head again and report."}}]}}
-elif kind == "sent":      # its answer: rest[1] is resumed, queued, plain or error; rest[2] the agent it names
+elif kind == "sent":
     block = {"type": "tool_result", "tool_use_id": "toolu_send%s%s" % (rest[0], rid), "content": "x"}
     line = {"type": "user", "timestamp": "2026-12-03T19:30:01.000Z", "message": {"role": "user", "content": [block]}}
     woke = rest[2] if len(rest) > 2 else "ag-" + rid
@@ -188,7 +185,7 @@ elif kind == "sent":      # its answer: rest[1] is resumed, queued, plain or err
     elif rest[1] == "error":
         block["is_error"] = True
         line["toolUseResult"] = "Error: x"
-elif kind in ("requeued", "reshown"):  # a notice naming the agent and not the call: rest[0] is the send it carries, or -; rest[1] its status
+elif kind in ("requeued", "reshown"):
     use = "" if rest[0] == "-" else "<tool-use-id>toolu_send%s%s</tool-use-id>\n" % (rest[0], rid)
     text = ("<task-notification>\n<task-id>ag-%s</task-id>\n%s<output-file>/tmp/out</output-file>\n"
             "<status>%s</status>\n<summary>Agent done</summary>\n</task-notification>"
@@ -199,9 +196,7 @@ elif kind in ("requeued", "reshown"):  # a notice naming the agent and not the c
     else:
         line = {"type": "attachment", "timestamp": "2026-12-03T19:40:05.000Z",
                 "attachment": {"type": "queued_command", "prompt": text}}
-elif kind == "line":      # a notice line put together from pieces, in the call's own name or not: rest[0] is queued,
-                          # shown (an attachment line) or said (a user line of plain text), and each piece after it is
-                          # either loose text or block=<task id>,<tool use id or ->,<status>,<its summary>
+elif kind == "line":
     def piece(p):
         if not p.startswith("block="):
             return p
@@ -218,22 +213,22 @@ elif kind == "line":      # a notice line put together from pieces, in the call'
                 "attachment": {"type": "queued_command", "prompt": text}}
     else:
         line = {"type": "user", "timestamp": "2026-12-03T19:50:05.000Z", "message": {"role": "user", "content": text}}
-elif kind == "bash":      # a Bash call: rest[0] is its command
+elif kind == "bash":
     line = {"type": "assistant", "timestamp": "2026-12-03T19:20:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Bash",
                         "input": {"command": rest[0]}}]}}
-elif kind == "tail":      # what Claude Code writes that is no line of the conversation, two of them stamped rest[0]
+elif kind == "tail":
     for line in ({"type": "last-prompt", "lastPrompt": "open it"}, {"type": "custom-title", "customTitle": "Sync fix"},
                  {"type": "attachment", "timestamp": rest[0], "attachment": {"type": "hook_success"}},
                  {"type": "api-request", "timestamp": rest[0]}, {"type": "cost-state"}):
         put(line)
     sys.exit(0)
-elif kind == "raw":       # rest[0] is written as it is
+elif kind == "raw":
     open(path, "a", errors="surrogateescape").write(rest[0] + "\n"); sys.exit(0)
 put(line)
 PY
 tx(){ python3 "$WORKDIR/tx.py" "$@"; }
-HOME_PARENT="Users"   # joined below, so this file holds no home folder's path as text
+HOME_PARENT="Users"
 HOME_SHAPE="$WORKDIR/$HOME_PARENT/robin-knightley"
 SID="0f9d2c1e-5a4b-4c3d-9e8f-7a6b5c4d3e2f"
 export TX_SID="$SID"
@@ -244,7 +239,7 @@ review_line(){ tx agent "$TX" "$1" "Review of the sync fix" "Read the rules firs
 review_of(){ review_line "$1" "REVIEWS BRANCH: ${2:-feat/sync}"; }
 
 CALL="toolu_call0"; calln=0
-payload_of(){ # <cwd> <command> [transcript, or - for none] [tool use id, or - for none]
+payload_of(){
   python3 -c 'import json,os,sys
 d={"session_id":os.environ.get("PAYLOAD_SESSION") or os.environ["TX_SID"],"cwd":sys.argv[1],"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[2]}}
 if d["session_id"] == "-": del d["session_id"]
@@ -262,7 +257,7 @@ epoch_of(){ python3 -c 'import calendar, sys, time; print(calendar.timegm(time.s
 export REVIEW_BEFORE_PR_NOW="$(epoch_of 2026-12-03T19:00:00Z)"
 export REVIEW_BEFORE_PR_LEDGER_SECONDS="$HANG_S"
 WHY_LINE="A fix pushed after a pull request opens starts every check again, so every review of a branch finishes before its pull request opens (claude-config#4358)."
-fire(){ # <cwd> <command> [transcript] -> sets rc, out (stdout), err (stderr)
+fire(){
   calln=$((calln + 1)); CALL="toolu_call$calln"
   local t="${3:-$TX}"
   if [ -f "$t" ] && [ -z "${NO_CALL_LINE:-}" ]; then tx bash "$t" "$CALL" "$2"; fi
@@ -272,7 +267,7 @@ fire(){ # <cwd> <command> [transcript] -> sets rc, out (stdout), err (stderr)
 LEDGER="$AI_REVIEW_STATE_DIR/pr-opening-refusals.tsv"
 ledger_lines(){ if [ -f "$LEDGER" ]; then grep -c . "$LEDGER"; else echo 0; fi; }
 CREATE='gh pr create --title "Sync fix" --body-file body.md'
-clean_review(){ # a finished lessons review of the head with nothing found
+clean_review(){
   FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" start --gate push --dir "$REPO" --sha "$HEAD_SHA" --branch feat/sync >/dev/null 2>&1
   wait_final "$HEAD_SHA" || bad "the fixture's clean review never finished"
 }

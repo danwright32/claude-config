@@ -57,7 +57,7 @@ check "T2 with the turn's end as what shows the report" "is shown when this turn
 
 MARGIN="$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import session_record; print(session_record.STALLED_AFTER)' "$DIR/lib" 2>/dev/null)"
 case "$MARGIN" in ''|*[!0-9]*) bad "T6 lib/session_record.py names no margin past which a record has stopped"; MARGIN=1800 ;; esac
-LAST_CALL="$(epoch_of 2026-12-03T19:20:00Z)"   # the moment tx bash stamps a call
+LAST_CALL="$(epoch_of 2026-12-03T19:20:00Z)"
 LONG_AFTER=$((LAST_CALL + 7500))
 [ "$MARGIN" -lt 7500 ] || bad "T6 the margin is past the two hours and five minutes these rows stand a record still for"
 stopped_tx(){ new_tx; tx bash "$TX" toolu_old "ls"; tx tail "$TX" - "2026-12-03T23:00:00.000Z"; }
@@ -271,9 +271,6 @@ export PR_REVIEW_DEADLINE_SECONDS="$suite_deadline"
 reset_state; clean_review; new_tx
 cat > "$FAKEBIN/held-wait" <<EOS
 #!/usr/bin/env bash
-# Holds once, while the suite's file is there, up to twice the hang ceiling, so one that outlived
-# the gate's stop is still there when the suite stops looking; says so if it gave up. Its process
-# id is in the file that says it is holding, whole from the moment the file is there.
 [ -e "$WORKDIR/wait-holding" ] && exit 0
 echo \$\$ > "$WORKDIR/wait-holding.new"; mv "$WORKDIR/wait-holding.new" "$WORKDIR/wait-holding"
 t0=\$SECONDS

@@ -65,19 +65,19 @@ else
 fi
 
 NUDGE="$DIR/review-after-pr-nudge.sh"
-agent_payload(){ # <cwd> <brief> [tool name]
+agent_payload(){
   python3 -c 'import json,sys
 print(json.dumps({"session_id":"s1","cwd":sys.argv[1],"hook_event_name":"PreToolUse","tool_name":sys.argv[3],
   "transcript_path":sys.argv[4],"tool_use_id":"toolu_nudge",
   "tool_input":{"description":"Review of the sync fix","prompt":sys.argv[2],"run_in_background":True}}))' "$1" "$2" "${3:-Agent}" "$TX"
 }
-nudge(){ # <cwd> <brief> [tool name] -> rc, out, err, gh_asked (the pr list calls made)
+nudge(){
   : > "$FAKE_LOG/gh-calls"
   agent_payload "$@" | bash "$NUDGE" > "$OUT" 2> "$ERR"; rc=$?
   out="$(cat "$OUT")"; err="$(cat "$ERR")"
   gh_asked="$(grep '^pr list' "$FAKE_LOG/gh-calls" 2>/dev/null)"
 }
-pr_json(){ # <number> <head> <state> [cross repository: true|false]
+pr_json(){
   printf '{"number":%s,"headRefName":"%s","state":"%s","isCrossRepository":%s,"url":"https://github.com/acme/widget/pull/%s"}' "$1" "$2" "$3" "${4:-false}" "$1"
 }
 BRIEF=$'Read the rules first.\nREVIEWS BRANCH: feat/sync\nRead the diff and report.'
@@ -148,7 +148,7 @@ for g in d["hooks"].get("PreToolUse",[]):
             print("%s\t%s" % (g.get("matcher",""), h.get("onFailure","-")))' "$SETTINGS_FILE" 2>/dev/null)"
 check_eq "R24 the nudge is registered on Agent calls, without onFailure block, so it can never refuse one" $'Agent\t-' "$nudge_reg"
 
-lib_calls_unchecked(){ # <file> [the variable naming what the file needs]: each unchecked call, one a line
+lib_calls_unchecked(){
   python3 - "$1" "${2:-}" <<'PY'
 import re, sys
 path, needs_var = sys.argv[1], sys.argv[2]

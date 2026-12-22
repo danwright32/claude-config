@@ -221,9 +221,6 @@ for names in (["feat/a", "fix/b"], ["feat/a", "fix/b", "rel/c"]):
     spots = [{i} for i in range(len(names))] + [set(range(len(names)))]
     for tail, quote, front, spot in itertools.product(tails, ("", "`", '"'), ("REVIEWS BRANCH: ", "This agent REVIEWS BRANCH: "), spots):
         brief = front + ",".join(quote + n + quote + (tail if i in spot else "") for i, n in enumerate(names))
-        # On the label's line, a colon after any name but the last stands inside the value, where
-        # git refuses it, so that list names no one branch and is unclear for every branch. Inside
-        # a sentence the label never makes a brief unclear, and each name is held as it is.
         inside = front == "REVIEWS BRANCH: " and ":" in tail and bool(spot - {len(names) - 1})
         unclear += inside
         for branch in names + ["other/x"]:
