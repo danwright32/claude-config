@@ -437,8 +437,8 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   const myLease = { began: new Date(began).toISOString(), by: mine }
   const isHeldByALiveClearingOut = async (stamp: Stamp): Promise<boolean> => {
     if (stamp.began === undefined || stamp.by === undefined) return false
-    const age = began - Date.parse(stamp.began)
-    if (age < 0 || age >= LEASE_TAKEN_FOR_STOPPED_AFTER_MS) return false
+    const ageWhenRead = (await $.clock.now()) - Date.parse(stamp.began)
+    if (Math.abs(ageWhenRead) >= LEASE_TAKEN_FOR_STOPPED_AFTER_MS) return false
     const open = await openSessionsOrNull()
     return open === null || open.has(stamp.by)
   }

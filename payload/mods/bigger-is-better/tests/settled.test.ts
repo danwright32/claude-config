@@ -269,6 +269,22 @@ test('#5555: a lease on the clearing out left by a session that is no longer ope
   expect(Object.keys(w.store['sweep:settled'] as object).sort()).toEqual(['closed', 'gone', 'v'])
 })
 
+test('#5555: a lease whose holder began a moment after this run, having written its lease first, is left to that session and never taken as free, while one dated further ahead than a lease lasts is taken', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', TWO, 'As asked')
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.store['sweep:settled'] = { v: 1, closed: {}, gone: {}, began: iso(w.clock.now() + 2_000), by: 'other' }
+  w.ctl.sessions = open('s2', 'other')
+  await again($, w, 's2')
+  expect(swept(w)).toEqual([])
+  expect(keys(w, 'offer:')).toEqual(['offer:o1'])
+  expect(w.archive()).toEqual([])
+  w.store['sweep:settled'] = { v: 1, closed: {}, gone: {}, began: iso(w.clock.now() + 31 * 60_000), by: 'other' }
+  await again($, w, 's2')
+  expect(archived(w)).toEqual(['offer:o1'])
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'start', offers: 1, short: false })
+})
+
 test('#5555: a clearing out that ran past its lease leaves the lease another session has taken since as that session wrote it', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1', TWO, 'As asked')
