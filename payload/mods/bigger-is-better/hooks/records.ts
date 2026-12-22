@@ -120,7 +120,7 @@ export const ARCHIVE_PRUNE_MS = 30_000
 const ENDED_PASS_LINE_MARKS = ['"kind":"archived"', '"key":"pass:', '"ended":{'] as const
 
 const PRUNE_AWK = String.raw`
-function strip(s,   i, j, n, c, depth, instr, esc) {
+function strip(s, i, j, n, c, depth, instr, esc) {
   while ((i = index(s, "\"typed\":[")) > 0) {
     depth = 0; instr = 0; esc = 0; n = length(s)
     for (j = i + 8; j <= n; j++) {
@@ -139,7 +139,7 @@ function strip(s,   i, j, n, c, depth, instr, esc) {
 }
 function at(s) { return match(s, /^\{"v":[0-9]+,"kind":"[^"]*","at":"[^"]*"/) ? substr(s, RSTART + RLENGTH - 25, 24) : "" }
 function endedPassKeptForGood(s) { return ${ENDED_PASS_LINE_MARKS.map(mark => `index(s, ${JSON.stringify(mark)})`).join(' && ')} }
-function expired(s,   a) { a = at(s); return a != "" && a < cut && !endedPassKeptForGood(s) }
+function expired(s, a) { a = at(s); return a != "" && a < cut && !endedPassKeptForGood(s) }
 `
 
 export const ARCHIVE_PRUNE_SCRIPT = [
