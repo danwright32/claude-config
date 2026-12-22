@@ -519,6 +519,14 @@ test('#4811: the review prints how many reads of the stored offers were timed an
   expect(printed()).toContain('  Reads of the stored offers before a merge: not measured (no merge was judged against stored offers in these records).')
 })
 
+const clearedOut = (at: number, chars: number, rest: Record<string, unknown> = {}) => rec('swept', at, 's1', { mode: 'start', offers: 4, chars, limit: 4_194_304, keys: 3746, short: false, ...rest })
+
+test('#5555: the review prints how full the store was at its newest whole clearing out, however long ago, and with none says not measured', () => {
+  const full = printed({ ...RECORDS, events: read([...EVENTS, clearedOut(NOW - 30 * DAY, 2_050_000), clearedOut(NOW - 3 * DAY, 3_725_388), clearedOut(NOW - DAY, 1_000, { short: true }), clearedOut(NOW - DAY, 9, { limit: 'x' })]) })
+  expect(full).toContain("  The guard's store: 3,725,388 of the 4,194,304 characters it can hold (89%), read 3 days ago, when it last moved finished records out to its archive file.")
+  expect(printed()).toContain("  The guard's store: not measured (no clearing out of it went through the whole store in these records).")
+})
+
 const notJudged = (at: number, session: string, rest: Record<string, unknown>) => rec('unjudged', at, session, { tool: 'Bash', agent: null, ...rest })
 const LEFT_AT_END = (end: string, waited: number, call = 'c7') => ({ call, why: 'end-wait-ran-out', end, waited, files: [] })
 
