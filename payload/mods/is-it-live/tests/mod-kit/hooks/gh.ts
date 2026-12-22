@@ -68,6 +68,17 @@ const shortValuesFor = (sub: string, act: string): string => {
   return s[act] ?? s['*'] ?? (SHORT_VALUES['*'] as Record<string, string>)['*'] as string
 }
 
+const QUOTED_OUTPUT = /^(?:\d*|&)>>?\|?(?:[^>|&]|&[^\d-])/
+const TWO_DIGIT_DESCRIPTOR = /^\d{2,}[<>]/
+const certainRedirectAt = (words: readonly string[], k: number): number => {
+  const taken = redirectAt(words, k)
+  const word = words[k] as string
+  if (!taken || QUOTED_OUTPUT.test(word) || TWO_DIGIT_DESCRIPTOR.test(word)) return 0
+  if (taken === 1) return 1
+  const target = words[k + 1]
+  return target === undefined || target.startsWith('-') || redirectAt(words, k + 1) ? 0 : taken
+}
+
 /** A gh command's words, `gh` first (by name or path), read as gh reads them; undefined when the words are no gh command. */
 export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   if ((words[0] ?? '').split('/').pop() !== 'gh') return undefined
@@ -81,7 +92,7 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   let lead = 0
   for (; lead < rest.length; lead++) {
     const w = rest[lead] as string
-    const taken = redirectAt(rest, lead)
+    const taken = certainRedirectAt(rest, lead)
     if (taken) {
       lead += taken - 1
       continue
@@ -103,7 +114,7 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   let past = subAt + 1
   for (; subAt >= 0 && past < rest.length; past++) {
     const w = rest[past] as string
-    const taken = redirectAt(rest, past)
+    const taken = certainRedirectAt(rest, past)
     if (taken) past += taken - 1
     else if (w === '-R' || w === '--repo') past++
     else if (!w.startsWith('--repo=') && !/^-R./.test(w)) break
@@ -123,7 +134,7 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   for (; k < rest.length; k++) {
     if (k === subAt || k === actAt) continue
     const w = rest[k] as string
-    const taken = redirectAt(rest, k)
+    const taken = certainRedirectAt(rest, k)
     if (taken) {
       k += taken - 1
       continue

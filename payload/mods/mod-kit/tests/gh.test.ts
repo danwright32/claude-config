@@ -69,6 +69,21 @@ describe('ghArgs reads gh as pflag does', () => {
     expect(flagOf(read('gh pr comment 5 -b "> quoted line"'), '-b')).toBe('> quoted line')
     expect(read('gh pr comment 5 --body ">" 2>&1').positionals).toEqual(['5'])
   })
+  test('a word that may be a quoted argument hides neither itself nor the flag after it (#5567)', () => {
+    const read = (line: string) => ghArgs(pipeline(line)[0]!.words) as GhArgs
+    expect(hasFlag(read('gh pr merge ">" --admin --squash'), '--admin')).toBe(true)
+    expect(read('gh pr merge ">" --admin --squash').positionals).toEqual(['>'])
+    expect(hasFlag(read("gh pr merge '<' --auto"), '--auto')).toBe(true)
+    expect(read('gh pr merge --squash ">"').positionals).toEqual(['>'])
+    expect(read('gh issue close 5 --comment ">" -R o/r').named).toBe('o/r')
+    expect(read('gh pr merge 12>/tmp/out --squash').positionals).not.toEqual([])
+    expect(read('gh pr merge ">x" --squash').positionals).toEqual(['>x'])
+    expect(read('gh pr merge "&>x"').positionals).toEqual(['&>x'])
+    expect(read('gh pr merge ">" 2>&1').positionals).toEqual(['>'])
+    expect(read('gh pr merge ">" > /tmp/out').positionals).toEqual(['>'])
+    expect(read('gh pr merge ">"').positionals).toEqual(['>'])
+    expect(read('gh pr merge 12 --squash 2>/tmp/out').positionals).toEqual(['12'])
+  })
   test('only gh api carries an api reading', () => {
     expect(gh('gh pr view 5').api).toBeUndefined()
     expect(api('gh api repos/o/r/pulls/5').method).toBe('GET')
