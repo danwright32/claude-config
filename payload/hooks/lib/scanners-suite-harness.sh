@@ -13,18 +13,8 @@ case "${TMPROOT%/}" in
 esac
 trap 'rm -rf "$TMPROOT"' EXIT
 
-# Every run of the gate in this suite keeps its record of passed scans in the throwaway, never in
-# the real ~/.claude/state/scanners-passed, where a test's pass would be trusted by a later real
-# push (claude-config#789, L2). Exported once, here, so no case can forget it; the guard at the end
-# checks no fixture's record reached the real folder anyway.
 export SCANNERS_STATE_DIR="$TMPROOT/scanners-state"
 
-# The messages of the commits a push adds are checked against the work repository list, read live
-# through gh (claude-config#2111), so every push in a fixture with a commit to judge reads it. CI
-# cannot read the real list, and no case may depend on what it holds, so gh is a fake for the whole
-# suite, exported once here: it answers only the list, from $WN_FAKE_LIST, whose names are invented
-# and are not the acme/widget the fixtures' messages name. A case points WN_FAKE_LIST elsewhere to
-# make the list unreadable.
 mkdir -p "$TMPROOT/ghbin"
 cat > "$TMPROOT/ghbin/gh" <<'SH'
 #!/usr/bin/env bash
@@ -40,19 +30,13 @@ chmod +x "$TMPROOT/ghbin/gh"
 printf '{"repos":[{"owner":"Globex-Corp","name":"halcyon"}]}\n' > "$TMPROOT/wn-list.json"
 export WN_FAKE_LIST="$TMPROOT/wn-list.json"
 export PATH="$TMPROOT/ghbin:$PATH"
-# The work MacBook's project list the message check also reads (claude-config#2184), one invented
-# project on it, since the hooks this suite copies elsewhere have no CLAUDE.md two folders above.
 printf '## Projects\n\nOn Dans-MacBook-Pro:\n- `~/Apps/Quillfeather`\n' > "$TMPROOT/wn-projects.md"
-# The scanner reads a list named here only under the test marker (claude-config#2231), which the
-# runner exports; it is set here too, so this suite run on its own reads the same list.
 export HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_LIST="$TMPROOT/wn-projects.md"
 
 state_rel=".claude/state/scanners-passed"
 
 
-# A repository shaped like this one: the marker the hook keys on, plus whatever scanners the test
-# wants. Everything happens in a throwaway git repo, never against the real one (L2).
-mkrepo(){            # $1 = name  -> prints the repo path
+mkrepo(){
   local r="$TMPROOT/$1"
   mkdir -p "$r/payload/hooks" "$r/tests"
   git -C "$r" init -q
@@ -62,9 +46,7 @@ mkrepo(){            # $1 = name  -> prints the repo path
   printf '%s' "$r"
 }
 
-# A scanner suite: one that reads the repository's own tracked files, which is the property that
-# makes it invisible to a gate reading the diff.
-add_scanner(){       # $1 = repo  $2 = name  $3 = exit code
+add_scanner(){
   cat > "$1/payload/hooks/test-$2.sh" <<EOF
 #!/usr/bin/env bash
 git ls-files '*.sh' >/dev/null
@@ -74,34 +56,13 @@ EOF
   chmod +x "$1/payload/hooks/test-$2.sh"
 }
 
-# A suite that reads only what it was given, so it is NOT a scanner and must not be run here.
-add_plain(){         # $1 = repo  $2 = name
+add_plain(){
   printf '#!/usr/bin/env bash\necho "plain %s ran"\nexit 0\n' "$2" > "$1/payload/hooks/test-$2.sh"
   chmod +x "$1/payload/hooks/test-$2.sh"
 }
 
 commit_all(){ git -C "$1" add -A >/dev/null 2>&1; git -C "$1" commit -q -m "fixture" >/dev/null 2>&1; }
 
-# The hook reads a Claude Code PreToolUse payload on stdin.
-#
-# The exit code comes back as this function's OWN status, never through a variable: every call
-# below is inside a command substitution, which is a subshell, so a variable set in here never
-# reaches the caller and every exit code read that way was the previous one (measured: three
-# checks passed against a stale 0).
-#
-# EVERY CALL HAS A DEADLINE OF ITS OWN (claude-config#1889). The gate starts and stops processes
-# of its own, and on 2026-10-29 one of them outlived its kill on Linux CI, so a gate call waited out
-# the gate's whole 150 second budget instead of about one second. Nothing failed: each call was
-# merely slow, the suite ran into its 1200 second wall clock, and the flake recheck then ate the
-# rest of the 40 minute CI job, so the only thing anybody saw was a cancelled job naming no test
-# (L240, L313). So the gate runs in a process group of its own (lib/bounded-run.sh) and is killed,
-# with everything it started, at FIRE_DEADLINE seconds. That call then exits 124, which every
-# check on its exit code names, and it is written to FIRE_DEADLINE_LOG, which a check at the end
-# names by fixture and command, so a hang fails by name rather than eating the job.
-#
-# 60 seconds, a setting rather than a measurement: well clear of a call that takes about a second
-# on a quiet machine, and well inside the gate's own budget of 150, so a call that waits out that
-# budget is caught here first.
 . "$_SCANNERS_HARNESS_LIB/bounded-run.sh" || {
   echo "FAIL: $(basename "$0"): lib/bounded-run.sh is missing, so the gate calls cannot be bounded. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -115,7 +76,7 @@ if _wn_got="$(whole_above_zero "$FIRE_DEADLINE")"; then FIRE_DEADLINE="$_wn_got"
   exit 2
 fi
 FIRE_DEADLINE_LOG="$TMPROOT/fire-deadlines"
-fire(){              # $1 = repo  $2 = the command  -> prints the hook's output, exits with its code
+fire(){
   local payload
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"
   bounded_run "$FIRE_DEADLINE" bash "$H" <<< "$payload"
@@ -127,25 +88,20 @@ fire(){              # $1 = repo  $2 = the command  -> prints the hook's output,
   return "$BOUNDED_RC"
 }
 
-# The work names the commit message check reads (claude-config#1995), and the gate call that hands
-# them over. Defined here, beside fire, because the parts that read the checkout use them too (their
-# pretend push is handed WN_READER, claude-config#3312): the organisation is an invented one, handed
-# to the scanner by hash, and the registry reader is a stub, so what this Mac's own registry holds
-# cannot decide a case.
 WN_HASH="$(printf '%s' "acme-hq" | shasum -a 256 | cut -d' ' -f1)"
 WN_READER="$TMPROOT/wn-registry-missing.js"
 printf 'console.log(JSON.stringify({state: "missing", file: "/nowhere/repos.local.json"}))\n' > "$WN_READER"
-wn_fire(){           # $1 = repo  $2 = command  [$3 = registry reader] -> output, the gate's exit code
+wn_fire(){
   ( export HOOK_TESTS_RUNNING=1 WORK_NAMES_EXTRA_HASHES="$WN_HASH" WORK_NAMES_REGISTRY_READER="${3:-$WN_READER}"; fire "$1" "$2" )
 }
 . "$_SCANNERS_HARNESS_LIB/hook-notice.sh"
-fire_stdout(){       # $1 = repo  $2 = the command  [$3 = env assignment]  -> sets FS_OUT and FS_RC
+fire_stdout(){
   local payload
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"
   bounded_run "$FIRE_DEADLINE" env -- ${3:+"$3"} bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$payload"
   FS_OUT="$BOUNDED_OUT"; FS_RC="$BOUNDED_RC"
 }
-add_locked_scanner(){   # $1 = repo  $2 = name  $3 = refusals before it runs  $4 = exit code once it runs
+add_locked_scanner(){
   cat > "$1/payload/hooks/test-$2.sh" <<EOF
 #!/usr/bin/env bash
 git ls-files '*.sh' >/dev/null
@@ -160,12 +116,10 @@ exit $4
 EOF
   chmod +x "$1/payload/hooks/test-$2.sh"
 }
-budget_ready(){   # $1 = repo -> the file its held scanner writes once holding
+budget_ready(){
   printf '%s' "$TMPROOT/$(basename "$1").budget-ready"
 }
-add_held_scanner(){   # $1 = repo  $2 = name  $3 = the hold file  $4 = exit code once released  [$5 = siblings it waits for, by name]
-  # The record of runs and the process id are kept by name, so a name given twice adds one case's
-  # runs to another's count.
+add_held_scanner(){
   grep -q -x -F -e "$2" "$TMPROOT/held-names" 2>/dev/null \
     && check "every held scanner in this suite has a name of its own" "$2 is already another case's held scanner, whose record of runs and process id this one would add to"
   printf '%s\n' "$2" >> "$TMPROOT/held-names"
@@ -191,23 +145,18 @@ exit ${4:-0}
 EOF
   chmod +x "$1/payload/hooks/test-$2.sh"
 }
-# The runs a held scanner has made, counted from its own record.
 held_runs(){ grep -c . "$TMPROOT/$1.runs" 2>/dev/null || true; }
-# Waits until the held scanner's recorded process has gone, with the shared ceiling only a hang
-# reaches (lib/hang-wait.sh), never a short one a loaded Mac would. 0 when it has gone.
 . "$_SCANNERS_HARNESS_LIB/hang-wait.sh" || {
   echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so the waits on a released scanner cannot be bounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-held_gone(){   # $1 = name
+held_gone(){
   local p
   p="$(cat "$TMPROOT/$1.pid" 2>/dev/null)"
   [ -n "$p" ] || return 1
   hang_wait '! kill -0 "$p" 2>/dev/null'
 }
-# Every held scanner this suite started, ended whatever state a failed case left it in, so none
-# outlives the suite (L235). Called at the end and from the exit trap.
 HELD_PIDS="$TMPROOT/held-pids"
 note_held(){ cat "$TMPROOT/$1.pid" >> "$HELD_PIDS" 2>/dev/null; }
 reap_held(){
@@ -219,14 +168,7 @@ reap_held(){
 trap 'reap_held; rm -rf "$TMPROOT"' EXIT
 BUDGETSTATE="$TMPROOT/budget-state"
 budgetfire(){ SCANNERS_STATE_DIR="$BUDGETSTATE" SCANNERS_BUDGET_SECONDS=20 SCANNERS_BUDGET_ENDS_WHEN="$(budget_ready "$1")" SCANNERS_BUDGET_ENDS_NOT_BEFORE=2 fire "$@"; }
-# --- WHAT A GATE KILLED AT ITS CALL DEADLINE LEFT BEHIND, printed (claude-config#3333, L177). On
-#     2026-11-21 the case further down for a run without a key ended at its 50 second call deadline
-#     on GitHub's runner with nothing printed, and passed when run again, so nothing said where the
-#     gate had been for the 27 seconds past its stop. A gate that ends by itself removes its own
-#     folder; one killed from outside leaves it, holding what its supervising process was doing,
-#     what its run was doing, and the run's output and errors so far. gate_left prints that folder,
-#     for a call given a temporary folder of its own, so the next such failure names the step.
-gate_left(){   # $1 = the TMPDIR the call was given -> what the gate's leftover folder holds, on one line
+gate_left(){
   local d f any=""
   for d in "$1"/scanners-gate.*; do
     [ -d "$d" ] || continue
@@ -238,10 +180,8 @@ gate_left(){   # $1 = the TMPDIR the call was given -> what the gate's leftover 
   done
   [ -n "$any" ] || printf ' [the gate left no folder, so it ended by itself and removed it]'
 }
-# How the gate names a repository in its state folder: its origin, or its path when it has none. The
-# fixtures below that are given an origin are given their own path as one, so this names them too.
 fx_key(){ printf '%s' "$(cd "$1" && pwd -P)" | shasum -a 256 | awk '{print $1}'; }
-add_counting_scanner(){  # $1 = repo  $2 = name  $3 = the file each run appends a line to
+add_counting_scanner(){
   cat > "$1/payload/hooks/test-$2.sh" <<EOF
 #!/usr/bin/env bash
 git ls-files '*.sh' >/dev/null
@@ -258,16 +198,12 @@ _leaked=""
 for _fx in "$TMPROOT"/*/; do
   [ -e "$_fx/.git" ] || continue
   _fx_key="$(fx_key "$_fx")"
-  # The folder a record is kept in since #1910, and the single file it was before, both looked for.
   [ -e "$REAL_STATE/$_fx_key.txt" ] && { _leaked="$_leaked $(basename "$_fx")"; rm -f "$REAL_STATE/$_fx_key.txt"; }
   [ -d "$REAL_STATE/$_fx_key" ] && { _leaked="$_leaked $(basename "$_fx")"; rm -rf "${REAL_STATE:?}/${_fx_key:?}"; }
 done
 [ -z "$_leaked" ] && check "no fixture wrote a pass record into the real state folder" ok \
   || check "no fixture wrote a pass record into the real state folder" "these did, and were removed:$_leaked"
 
-# --- no gate call ran into its call deadline (claude-config#1889). Each one that did has already
-#     failed its own exit code check; this names them together, by fixture and command, so a gate
-#     that has started to hang is one line to read rather than a scatter of exit=124.
 [ ! -s "$FIRE_DEADLINE_LOG" ] && check "no gate call ran past its ${FIRE_DEADLINE} second call deadline" ok \
   || check "no gate call ran past its ${FIRE_DEADLINE} second call deadline" "these were stopped there: $(tr '\n' ';' < "$FIRE_DEADLINE_LOG")"
 

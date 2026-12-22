@@ -17,16 +17,6 @@ H="$DIR/scanners-before-push.sh"
   exit 1
 }
 
-# --- PUSHES TAKE TURNS AT THE SCAN (claude-config#3536). Every push started every scanner at once,
-#     and nothing spaced two pushes apart, so several agents pushing on a loaded Mac each ran the
-#     whole selection beside the others' and every one of them was starved: on the night of
-#     2026-11-23 seven pushes from five agents were stopped at the hard stop of 160 seconds, and two
-#     more on 2026-11-25. Now one push at a time on this Mac scans, through the queue the full suite
-#     runs already take turns in (lib/merge-turn.sh), and a push waits its turn inside the time the
-#     gate has. Proved by condition, never a stopwatch (L290): the first push's scanner holds until
-#     this suite releases it, and the second push's budget is made to end, by the file this suite
-#     writes, while the first still holds the turn. Today the second push starts its own scanner at
-#     once beside the first's; it must instead start nothing and refuse, saying it waited.
 TURNSTATE="$TMPROOT/turn-state"
 RTA="$(mkrepo turn-first)"; HOLDTA="$TMPROOT/hold-3536a"; : > "$HOLDTA"
 add_held_scanner "$RTA" lambda "$HOLDTA" 0; commit_all "$RTA"
@@ -34,15 +24,12 @@ RTB="$(mkrepo turn-second)"; MU_COUNT="$TMPROOT/mu-3536.count"
 add_counting_scanner "$RTB" mu "$MU_COUNT"; commit_all "$RTB"
 TURN_B_ENDS="$TMPROOT/turn-b-ends"; : > "$TURN_B_ENDS"
 turnfire_b(){ SCANNERS_STATE_DIR="$TURNSTATE" SCANNERS_BUDGET_SECONDS=20 SCANNERS_BUDGET_ENDS_WHEN="$TURN_B_ENDS" SCANNERS_BUDGET_ENDS_NOT_BEFORE=2 fire "$@"; }
-# A push that must go through gets the gate's own budget, as every passing case here does, never an
-# early end: that would fail a slow machine as out of time (L290).
 turnfire_ok(){ SCANNERS_STATE_DIR="$TURNSTATE" fire "$@"; }
 ( SCANNERS_STATE_DIR="$TURNSTATE" SCANNERS_BUDGET_SECONDS=50 fire "$RTA" "git push" > "$TMPROOT/turn-a.out"; echo $? > "$TMPROOT/turn-a.rc" ) &
 _turn_a=$!
 if hang_wait '[ -s "$TMPROOT/lambda.pid" ]'; then
   note_held lambda
   o3536b="$(turnfire_b "$RTB" "git push")"; c3536b=$?
-  # A scanner that never ran wrote no count file at all, which counted reads as nothing.
   _mu="$(counted "$MU_COUNT")"
   [ "$c3536b" -eq 2 ] && [ "${_mu:-0}" = "0" ] \
     && check "#3536 a push while another push's scan holds the turn starts no scanner of its own and is refused" ok \
@@ -54,8 +41,6 @@ if hang_wait '[ -s "$TMPROOT/lambda.pid" ]'; then
     && grep -q 'Send the same push again' <<< "$o3536b" && ! grep -q 'did not finish in' <<< "$o3536b" \
     && check "#3536 and says it waited its turn behind the named checkout's push, and that the push can be sent again" ok \
     || check "#3536 and says it waited its turn behind the named checkout's push, and that the push can be sent again" "out=$o3536b"
-  # A listing runs no scanner, so it takes no turn: with the turn held and the same early end, a
-  # listing that waited would be refused at it.
   o3536l="$(SCANNERS_LIST=1 turnfire_b "$RTB" "git push")"; c3536l=$?
   [ "$c3536l" -eq 0 ] && grep -q '^SUITE .*test-mu.sh' <<< "$o3536l" \
     && check "#3536 a listing of the scanners takes no turn and answers while another push scans" ok \
@@ -68,16 +53,12 @@ wait "$_turn_a"
 [ "$(cat "$TMPROOT/turn-a.rc" 2>/dev/null)" = "0" ] \
   && check "#3536 the push holding the turn goes through once its scan finishes" ok \
   || check "#3536 the push holding the turn goes through once its scan finishes" "exit=$(cat "$TMPROOT/turn-a.rc" 2>/dev/null) out=$(cat "$TMPROOT/turn-a.out" 2>/dev/null)"
-# Once the turn is free the same push takes it and is scanned.
 rm -f "$TURN_B_ENDS"
 o3536b2="$(turnfire_ok "$RTB" "git push")"; c3536b2=$?
 [ "$c3536b2" -eq 0 ] && [ "$(counted "$MU_COUNT")" = "1" ] \
   && check "#3536 once the turn is free the waiting push takes it and is scanned" ok \
   || check "#3536 once the turn is free the waiting push takes it and is scanned" "exit=$c3536b2 mu runs=$(counted "$MU_COUNT") out=$o3536b2"
 
-# A HOLDER THAT DIED NEVER BLOCKS THE NEXT (L409, L617). Proved by killing a real holder rather
-# than by a ticket written by hand: a push holding the turn has its whole run killed, as the hard stop
-# does, and leaves its ticket behind; the next push passes over it and is scanned.
 RTC="$(mkrepo turn-killed)"; HOLDTC="$TMPROOT/hold-3536c"; : > "$HOLDTC"
 add_held_scanner "$RTC" nu "$HOLDTC" 0; commit_all "$RTC"
 ( SCANNERS_STATE_DIR="$TURNSTATE" SCANNERS_BUDGET_SECONDS=50 fire "$RTC" "git push" > /dev/null; echo $? > "$TMPROOT/turn-c.rc" ) &
@@ -104,13 +85,6 @@ else
 fi
 rm -f "$HOLDTC"
 
-# A GATE KILLED OUTRIGHT DOES NOT LEAVE ITS RUN HOLDING THE TURN (claude-config#4359). The gate's
-# own process is killed with a signal it cannot act on, while its run waits on a held scanner with
-# the budget the gate ships with. The run is found by the process id on the turn's ticket and the
-# gate by being that run's parent. The gate's timer must then end the run. That it was ended, and
-# did not end because its scan finished, is read from the file the held scanner keeps for as long
-# as it holds and removes when it finishes. State and temporary folders of its own, since a gate
-# killed this way leaves its ticket and its folder behind.
 RTK="$(mkrepo gate-killed)"; HOLDTK="$TMPROOT/hold-4359k"; : > "$HOLDTK"
 add_held_scanner "$RTK" xi "$HOLDTK" 0; commit_all "$RTK"
 READYTK="$(budget_ready "$RTK")"
@@ -126,7 +100,6 @@ if hang_wait '[ -e "$READYTK" ]'; then
   done
   [ -n "$_gk_run" ] && _gk_gate="$(ps -o ppid= -p "$_gk_run" 2>/dev/null | tr -d ' ')"
 fi
-# Pid 1 is launchd, which a gate whose parent has gone is handed to, so it is never the gate.
 if _wn_got="$(whole_above_zero "$_gk_gate")" && [ "$_wn_got" != 1 ]; then _gk_gate="$_wn_got"; else _gk_gate=""; fi
 if [ -n "$_gk_run" ] && [ -n "$_gk_gate" ] && kill -0 "$_gk_run" 2>/dev/null; then
   kill -KILL "$_gk_gate" 2>/dev/null
@@ -143,12 +116,6 @@ rm -f "$HOLDTK"
 wait "$_gk_bg" 2>/dev/null
 held_gone xi || check "#4359 and the scanner that gate had started ends once it is let go" "pid $(cat "$TMPROOT/xi.pid" 2>/dev/null) still running"
 
-# A GATE KILLED OUTRIGHT LEAVES NO SCANNER WITHOUT A KEY RUNNING INTO THE NEXT PUSH (claude-config#4809).
-# Without a key for what its scanners read, a gate's scanners are its own to stop, and a gate killed
-# outright stops nothing. Staged with a copy of the gate whose listing of the files that differ from
-# the commit fails, so it has no key, carrying the libraries a real push loads, and a held scanner
-# that writes down, as it starts, whether the copy an earlier push started is still running. The gate
-# is killed as in the case above; the next push must have stopped that copy before it starts its own.
 F4809="$TMPROOT/fakehooks-4809"; mkdir -p "$F4809/lib"
 cp "$H" "$F4809/scanners-before-push.sh"
 python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$F4809/lib" push-scope.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh suite-arms-check.sh hook-notice.sh load-average.sh merge-turn.sh pid-lock.sh recorded-pid.sh \
@@ -195,7 +162,6 @@ if [ -n "$_kk_run" ] && [ -n "$_kk_gate" ] && [ -n "$_kk_scan" ]; then
   hang_wait '! kill -0 "$_kk_run" 2>/dev/null' \
     || check "#4809 the killed gate's run is ended by its timer" "run pid $_kk_run still running"
   wait "$_kk_bg" 2>/dev/null
-  # Seen running once its gate and run have gone, so the stop below can only be the next push's.
   kill -0 "$_kk_scan" 2>/dev/null \
     && check "#4809 the scanner a killed gate started without a key is still running once that gate has gone" ok \
     || check "#4809 the scanner a killed gate started without a key is still running once that gate has gone" "pid $_kk_scan had already ended"
@@ -220,9 +186,6 @@ fi
 rm -f "$HOLD4809"
 [ -n "$_kk_scan" ] && { hang_wait '! kill -0 "$_kk_scan" 2>/dev/null' || kill -KILL "$_kk_scan" 2>/dev/null; }
 
-# THE RUNS OF A GATE RUN STILL GOING ARE NEVER STOPPED (claude-config#4809). Staged as a record whose
-# gate run is this suite's own shell, alive, and whose run is a held process leading a session of its
-# own, its command line naming its folder as a gate's run does. A push must leave both alone.
 LIVE4809="$TMPROOT/keyless-live-run"; HOLDL4809="$TMPROOT/hold-4809-live"; mkdir -p "$LIVE4809" "$S4809/unkeyed"; : > "$HOLDL4809"
 _kl_pid="$(perl -e 'use POSIX (); my $pid = fork(); exit 1 unless defined $pid;
   if ($pid == 0) { POSIX::setsid(); open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
@@ -239,9 +202,6 @@ fi
 rm -f "$HOLDL4809"
 [ -n "$_kl_pid" ] && { hang_wait '! kill -0 "$_kl_pid" 2>/dev/null' || kill -KILL -- "-$_kl_pid" 2>/dev/null; }
 
-# A PUSH REFUSED AFTER IT STOPPED AN EARLIER PUSH'S SCANNER SAYS SO TOO (claude-config#4809). Staged
-# as a record whose gate run has ended (a process this suite started and waited for) over a held
-# run, and a push whose own scanner fails.
 DEAD4809="$TMPROOT/keyless-dead-run"; HOLDD4809="$TMPROOT/hold-4809-dead"; mkdir -p "$DEAD4809"; : > "$HOLDD4809"
 _kd_pid="$(perl -e 'use POSIX (); my $pid = fork(); exit 1 unless defined $pid;
   if ($pid == 0) { POSIX::setsid(); open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
@@ -261,8 +221,6 @@ fi
 rm -f "$HOLDD4809" "$S4809/unkeyed/dead.staged"
 [ -n "$_kd_pid" ] && { hang_wait '! kill -0 "$_kd_pid" 2>/dev/null' || kill -KILL -- "-$_kd_pid" 2>/dev/null; }
 
-# A SCANNER RUN THAT COULD NOT BE RECORDED STILL RUNS, AND THE PUSH SAYS SO (claude-config#4809). The
-# folder for the records is a plain file here, so nothing can be written into it.
 S4809u="$TMPROOT/keyless-unrecorded-state"; mkdir -p "$S4809u"; : > "$S4809u/unkeyed"
 RU4809="$(mkrepo keyless-unrecorded)"; add_scanner "$RU4809" tau 0; commit_all "$RU4809"
 o4809u="$(TMPDIR="$TMPROOT/keyless-killed-tmp" SCANNERS_STATE_DIR="$S4809u" H="$F4809/scanners-before-push.sh" fire "$RU4809" "git push" 2>&1)"; c4809u=$?
@@ -271,10 +229,6 @@ o4809u="$(TMPDIR="$TMPROOT/keyless-killed-tmp" SCANNERS_STATE_DIR="$S4809u" H="$
   && check "#4809 a scanner run that could not be recorded still runs, and the push names the folder it could not write" ok \
   || check "#4809 a scanner run that could not be recorded still runs, and the push names the folder it could not write" "exit=$c4809u out=${o4809u:0:900}"
 
-# A LIVE HOLDER STUCK PAST THE HARD STOP is passed over (L523): no gate run lives past the hard
-# stop's cap from its start (a setting the gate sets, not a measurement), so a ticket that has held
-# the turn longer is not a push being scanned. Staged with a live process this suite owns and a mark
-# saying it took the turn long before.
 sleep 300 </dev/null >/dev/null 2>&1 &
 _stuck=$!
 _stuck_dir=""
@@ -295,12 +249,6 @@ else
 fi
 kill -9 "$_stuck" 2>/dev/null; wait "$_stuck" 2>/dev/null
 
-# --- a push carrying a second copy of the settings lookup is refused (claude-config#3859). The scan
-#     that keeps lib/settings-file.sh the only lookup reads every suite the payload ships, so a copy
-#     in any one of them fails it. The fixture holds the real suite, the shell libraries it loads,
-#     and plain suites enough to clear that suite's own floor on how many it must have read, so the
-#     planted copy is all that differs between the two pushes. The first push must say a scan RAN:
-#     going through is also what a gate that never selected the suite does (L98).
 R3859="$(mkrepo settingscopy)"
 : > "$R3859/claude-sync"
 mkdir -p "$R3859/payload/hooks/lib"
@@ -313,8 +261,6 @@ o3859a="$(fire "$R3859" "git push")"; c3859a=$?
 [ "$c3859a" -eq 0 ] && grep -q -F '1 whole tree scan(s) passed' <<< "$o3859a" \
   && check "#3859 with every suite asking the shared settings lookup, the settings file suite is run and the push goes through" ok \
   || check "#3859 with every suite asking the shared settings lookup, the settings file suite is run and the push goes through" "exit=$c3859a out=$o3859a"
-# The spelling is handed to printf apart from the path before it, so no line of this suite holds
-# the copy it plants, which the real scan would report here.
 printf '#!/usr/bin/env bash\nSETTINGS="$DIR/../%s"\necho "plain ownlookup ran"\nexit 0\n' "settings.hooks.json" > "$R3859/payload/hooks/test-ownlookup.sh"
 commit_all "$R3859"
 o3859b="$(fire "$R3859" "git push")"; c3859b=$?
