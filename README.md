@@ -6616,7 +6616,9 @@ waiting passes over a holder that has held the turn for an hour (`MWR_TURN_HOLD_
 setting), which then joins the line again; the turn is asked again just before the gates, so a run
 that lost it never merges under the one that has it. Different repositories have different queues.
 It orders only this Mac's helpers: the other MacBook's, a typed merge and GitHub's merge queue never
-see it, and settling still answers those. It decides the order of merges, never whether one is
+see it, and settling still answers those. Where drafts wait for their turn, the run holding it also
+takes the turn both Macs share before it updates or merges ("One turn to merge that both Macs
+share"). It decides the order of merges, never whether one is
 right, so a run that cannot take a turn says so and goes on as before.
 A turn is never taken that cannot be finished (claude-config#1604). On 2026-10-23 about 20 helpers
 queued in one repository, and each spent most of its three hour deadline in line, took the turn,
@@ -14753,6 +14755,56 @@ workflow's pull request types). All three jobs are skipped and never only the pa
 merge gates read a workflow that skipped some of its jobs as one that ran ("A workflow that
 skipped every job tested nothing", above).
 
+#### One turn to merge that both Macs share (#5018, phase 4)
+
+Where pull requests open as drafts that wait for their turn (the switch below), the turn to merge
+is one turn for both Macs, kept on GitHub, so a merge from either Mac never moves main under a test
+the other Mac's run is waiting on. Counted over the 60 pull requests merged from 2026-12-19 to
+2026-12-22 (127 runs, 67 more than one each), merges made on the other Mac put a pull request
+behind main under its test in 16 of the 67 (24%), up to 25 (37%) counting runs both Macs moved.
+
+The turn is a lease: the ref `refs/merge-turn/lease` on the repository, naming a commit whose
+message says who holds it (the pull request, its Mac, its lease time). `lib/shared-turn.sh` changes
+it only by pushes conditioned on what it last read, so two takers racing can never both hold it:
+creating it only if it does not exist, renewing or taking it over only if it still names the commit
+read, giving it back only if it still names the holder's own. It is read and written with git
+(ls-remote, fetch, push), never the API, so it spends none of the account's hourly allowance.
+
+- The merge helper takes it once it holds this Mac's turn (`lib/merge-turn.sh`) and before it
+  updates, marks ready or merges (`lib/merge-shared-turn.sh`). Its deadline starts once it holds
+  both. While another holds it, the helper says who, on which Mac, how long, and when the lease
+  lapses, as working (renewed lately) or stalled (not renewed for half its lease time), and the
+  heartbeat says it is still waiting between.
+- The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) while it works, and
+  once more just before the merge; a renewal that finds the lease taken over merges nothing and
+  waits for the turn again. It gives the lease back when it exits, merged or stopped.
+- A lease stops counting once its holder stops renewing it: each Mac judges that on its own clock,
+  from when it first saw the lease unchanged, after the lease's time (`MWR_SHARED_TURN_TTL_SECONDS`,
+  ten minutes, for the helper). So a Mac that sleeps holding the turn holds the other up for at
+  most that long, and the two Macs' clocks never need to agree. A holder renewing for longer than
+  an hour (`MWR_TURN_HOLD_SECONDS`) is passed over, as on one Mac.
+- A lease that cannot be read or written is never read as free: the helper tries again at its next
+  look, and three failures in a row (`MWR_SHARED_TURN_TRIES`) stop it, saying why, with nothing
+  merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`).
+- Where the switch is off or missing nothing changes and no lease is read. The switch is read once
+  a run, at the run's turn, for every pull request (phase 3 read it only for a draft).
+- The sync's own pull request (`claude-sync`, `sync_pr_open` and `sync_pr_advance`) opens as a
+  draft, and a run outside any Claude session (the change watcher's tick, every ten minutes) takes
+  the same lease, marks it ready, and merges it once its tests pass, holding the lease throughout.
+  Its lease lasts 30 minutes (`SYNC_TURN_TTL_SECONDS`), three of the watcher's looks, renewed at
+  each. One that fails at its turn gives the turn back and is made a draft again, so a fix sent to
+  it is tested at its next turn, not on its push; a canceled verdict within 15 minutes of the ready
+  (`SYNC_TURN_READY_GRACE_SECONDS`) is the draft's skipped suite and is waited past. While another
+  holds the turn its record says `waiting-turn`, naming the holder, which `claude-sync stuck`
+  repeats once it has waited two hours. A run inside a Claude session neither takes the turn nor
+  marks the draft ready. The lease is kept in `.sync-pr-turn` beside `.sync-pr` in the clone.
+
+Each Mac keeps what it has seen of the lease in `~/.claude/state/merge-turns-shared/<owner>/<name>/`
+(never synced). To see who holds the turn: `git ls-remote https://github.com/<owner>/<name>.git
+refs/merge-turn/lease`, and the commit's message names the holder. Not measured before shipping:
+the real count of runs per pull request, which is measured once enough pull requests have merged
+under it.
+
 #### Pull requests open as drafts and are marked ready at their turn (#5018, phase 3)
 
 A pull request here is tested on GitHub once, at its turn to merge. Every pull request opens as a
@@ -14792,8 +14844,8 @@ which.
 
 What it does not do. Nothing refuses a pull request opened ready where the switch is on yet: the
 opening gate is unchanged, so such a pull request is tested on every push as before, and #5605
-adds that refusal. The sync's own pull requests (`claude-sync`) open ready and merge themselves,
-outside the turn. The merge line's ahead test (`lib/merge-ahead.sh`, ELIGIBLE) still refuses a
+adds that refusal. The sync's own pull requests (`claude-sync`) open as drafts too where the switch
+is on, and merge themselves at the turn both Macs share ("One turn to merge that both Macs share"). The merge line's ahead test (`lib/merge-ahead.sh`, ELIGIBLE) still refuses a
 draft, so with every pull request a draft until its turn the line starts no ahead test here (Dan,
 2026-12-21: it stays so).
 

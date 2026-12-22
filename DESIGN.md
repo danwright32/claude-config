@@ -6273,6 +6273,53 @@ merge one untested.
   were put to Dan: on 2026-12-21 he chose to enforce drafts in a follow up (#5605) and to keep the
   ahead test's draft clause as it is.
 
+## One turn to merge for both Macs, as a lease on GitHub (#5018, phase 4)
+
+Counted on 2026-12-22 over the last 60 merged pull requests: 127 test runs, 2.12 a pull request, 67
+extra. The work MacBook merged 32 of the 60, only 3 of them sync pull requests, and merges from the
+other Mac alone put a pull request behind main under its test in 16 of the 67 (24%), up to 25 (37%)
+counting runs both Macs moved. The turn of `lib/merge-turn.sh` is per Mac, so it could not see
+those. Dan's decision of 2026-12-22, by picker: one turn for both Macs, kept on GitHub, taken by
+every merge helper and by both Macs' syncs.
+
+- **A ref, moved only by conditioned pushes.** `refs/merge-turn/lease` names a commit whose message
+  is the lease. git's `--force-with-lease` with an explicit expected value is checked by the
+  receiving side under its ref lock, which is the compare and swap the turn needs: create only if
+  absent, replace only if unchanged, delete only if still one's own. REST's ref update has no
+  expected value (a force update would let two takers both win), and the git protocol spends none of
+  the hourly API allowance that merges share. A refused push is judged by reading the ref again,
+  never by git's words, so a lost race and a failure to write are told apart from the state.
+- **Lapse judged by each reader on its own clock.** A lease carries its holder's lease time, and a
+  reader treats it as lapsed once it has seen the same commit for that long, counting from its own
+  first sight, kept per Mac so a later run on the same Mac keeps it. No time the other Mac wrote is
+  compared with this Mac's clock, so clock drift between the Macs changes nothing; the cost is that
+  a reader that starts late waits a whole lease time from its first look. The holder renews every
+  minute, a tenth of its ten minute lease, so only a Mac that stopped loses it.
+- **After this Mac's turn, before the update.** The local queue still orders the runs of one Mac
+  (fair, first come), and only its holder asks GitHub, so a line of waiters on one Mac costs one
+  reader of the lease. Taken before the update and the ready, so neither Mac updates or starts a run
+  while the other's is under test. The deadline starts once both are held, as it started at the
+  local take.
+- **Fail loud, bounded.** A lease that cannot be read is never free; three failures in a row stop
+  the run. A renewal that finds the lease taken over makes the run wait again, and the renewal just
+  before the merge must succeed. Giving it back is conditioned on it still being the run's own, so a
+  run that slept never deletes the lease of the run that took it over.
+- **The same switch as drafts.** The turn is shared exactly where drafts wait for their turn: the
+  run that marks a draft ready is the one the other Mac must not merge under, and one switch keeps
+  the two from disagreeing (L261). Reading it for every pull request costs one REST call a run,
+  which phase 3 had saved for pull requests that are not drafts.
+- **The sync holds it on the watcher's clock.** The sync's pull request is advanced by the change
+  watcher every ten minutes, not by a process that waits, so its lease lasts three of those looks
+  and is renewed at each, and is kept in a file between them (`st_save`, `st_load`). A failed run
+  makes the pull request a draft again and gives the turn back: left ready, a fix would be tested
+  on its push outside any turn, and a draft re-marked ready on the same head would only run the
+  same failing tests again, so a failed draft waits for a new head.
+- **What it does not do.** There is no queue across the Macs: when the lease is given back, whichever
+  Mac's holder looks first takes it, each looking every half minute to a minute. The sync looks only
+  every ten minutes, so on a busy day it can lose the turn to helpers again and again; its record
+  says `waiting-turn` and `claude-sync stuck` reports it after two hours. A typed merge still
+  ignores it. The merge line is unchanged, and still starts no ahead test on a draft.
+
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
 `ALLOW_RED_MERGE=1` is the word for the rules about a pull request's checks. Until #4867
