@@ -1,16 +1,9 @@
-// What a dispatched agent's claim keeps beside its pass: the release or the urgent patch its branch
-// is built under, which a pass has no field for. The merge of that branch is read against it, so a
-// job an agent built is judged at its merge as the main session's own is: an urgent patch's
-// question comes due (owed.ts), and a released job is sized against the version asked for
-// (results.ts).
-//
-// A record names the format that wrote it (`v`) and is read by that format's reader and no other.
-
 import type { EngineInterface } from 'claude-code'
 import { isTime, isWords as words } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'
-import { passOf, sha256 } from './passes.ts'
-import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
+import { sha256 } from './passes.ts'
+import { reads } from './settled.ts'
+import { TRIES, readAt, setAt } from './versions.ts'
 
 export const HANDED_FORMAT = 1
 export const HANDED_PREFIX = 'handed:'
@@ -97,26 +90,9 @@ async function handedWhere($: EngineInterface, mine: (h: Handed) => boolean): Pr
   return { handed, unread }
 }
 
-/**
- * Removes each record older than `keepMs` at `now` whose pass is gone, replaced or ended, and
- * answers how many it removed, kept and could not read. A record whose pass still passes is kept
- * at any age, since its merge is still to be judged. What cannot be read is left where it is.
- * Throws when the store fails.
- */
-export async function sweptHanded($: EngineInterface, now: number, keepMs: number): Promise<{ removed: number; kept: number; unread: number }> {
-  const count = { removed: 0, kept: 0, unread: 0 }
-  for (const key of (await $.store.keys()).filter(k => k.startsWith(HANDED_PREFIX))) {
-    const r = await readAt($, key)
-    const read = isFields(r.value) && typeof r.value.subject === 'string' ? readHanded(r.value.subject, r.value) : { unread: 'it names no subject' }
-    if ('unread' in read) {
-      count.unread++
-      continue
-    }
-    const h = read.handed
-    const pass = now - Date.parse(h.at) > keepMs ? await passOf($, h.subject, h.lasting, h.session) : undefined
-    const stands = pass !== undefined && pass.at === h.at && pass.ended === undefined
-    if (now - Date.parse(h.at) > keepMs && !stands && (await deleteAt($, key, r.version))) count.removed++
-    else count.kept++
-  }
-  return count
-}
+reads('handed', (_key, kept) => {
+  const read = isFields(kept) && typeof kept.subject === 'string' ? readHanded(kept.subject, kept) : undefined
+  if (read === undefined || 'unread' in read) return undefined
+  const h = read.handed
+  return { subject: h.subject, lasting: h.lasting, session: h.session, at: h.at, ...(h.released !== undefined ? { released: h.released } : {}), ...(h.urgent !== undefined ? { urgent: h.urgent } : {}) }
+})

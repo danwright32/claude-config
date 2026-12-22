@@ -1,82 +1,3 @@
-// The baseline: the passes of the jobs already under way on a Mac when the guard began to refuse.
-//
-// Once on each Mac, at the first session start that finds no record of it, every job already under
-// way gets a pass of its own kind (`predates-guard`), so the refusal at the first change holds none
-// of them and none is counted as picked. A job is a local branch of a repository that holds
-// commits its default branch lacks and whose tip was committed in the BASELINE_RECENT_DAYS days
-// before the seeding, or the branch of an open pull request whatever its age. An older branch with
-// no open pull request gets no pass, since a branch merged by a squash still holds commits its
-// default branch lacks, and neither does a branch with a recent tip that has no open pull request
-// and no commit since its newest pull request merged: its job is finished. A branch committed to
-// after that merge holds new work, and is judged by its tip like any other. The run says how many
-// there were of each. Where GitHub did not say which branches have a merged pull request, the
-// branches with a recent tip keep their passes and the repository is said; where it did not list
-// every open pull request, the older branches are asked about by name, and the repository is said.
-// The repositories looked
-// in are the ones this Mac's sessions are known to work in: each folder the events file says a
-// session started in, each project of the Mac's project list, and the folder this session started
-// in. One whose main working tree is under a system temp folder is left out, since nothing there is
-// ever refused, and a folder under a system temp folder or no longer on disk is not asked about.
-//
-// While a seeding is under way a job already under way has no pass yet. `seedingNow` says so, and
-// the refusal at the first change lets through a change held for the lack of a pass alone.
-//
-// A seeded pass is kept under its branch alone (passes.ts `seededKey`), whichever session works
-// there, and ends at its pull request's merge like any other. A branch that holds a live pass keeps
-// it, and one whose pass ended at a merge gets none: its job is finished. Each seeded pass writes a
-// `seeded` decisions line, the run writes one `baseline` events line, and Dan is told once how many.
-//
-// The record of the seeding keeps the rule it was seeded under (`rule`, BASELINE_RULE), the
-// repositories it read and the places it could not. A later session start seeds a Mac again where
-// its record names an older rule or none, and reads again each place the record says could not be
-// read. Seeding again gives the passes the rule gives that are missing and ends the passes the
-// baseline gave that the rule does not give, in the repositories it reads: only a pass of the
-// baseline's own kind, removed on the version it was read at, so a pass a claim, an exemption or
-// any other tool wrote over it stands.
-//
-// The baseline is the jobs under way when the guard began to refuse here, so a branch is counted
-// by the day the baseline was first seeded, never by the day it is seeded again, and keeping a pass
-// and giving one are judged apart. A pass the baseline gave is kept where its branch has an open
-// pull request, or a newest commit no more than BASELINE_RECENT_DAYS days older than that day, a
-// commit made since included. A branch with no pass from the baseline is given one only where it
-// was under way on that day: its open pull request was opened by then, or its newest commit is
-// from the BASELINE_RECENT_DAYS days up to that day and the oldest entry its reflog keeps says it
-// was a branch here by then. One committed to since, one whose reflog begins after that day, holds
-// nothing or cannot be read, and one whose open pull request cannot be dated to that day, gets
-// none: it cannot be told from a job begun after the guard began to refuse.
-//
-// A pass is ended only on what git and GitHub said. Where GitHub neither listed a repository's
-// open pull requests nor answered about its branches by name, no pass that only GitHub's word
-// could keep is ended there: each is counted and said, and the repository is kept in the record
-// (`unasked`) and asked about again at a later start. A first seeding keeps such a repository there
-// too, since it gave no pass to an older branch there whose pull request is open: a later start
-// asks, and gives one to such a branch where GitHub dates the pull request to that seeding or
-// before. Where gh itself says none of the repository's remotes is on a GitHub it knows, and git
-// gives every remote's address and each names another host, by itself or by what ssh's own
-// settings resolve it to, there is no GitHub to ask, and such a pass is ended, as a first seeding
-// would have given it none. Where git or ssh does not say where a remote is, that cannot be told,
-// and gh's words are GitHub saying nothing. Each pass ended writes a
-// `pass-ended` events line (`why: baseline-rule`) holding the key and the whole of what was
-// removed, so it can be put back. The run writes one `baseline-again` events line, and Dan is told
-// how many were ended and how many given.
-//
-// Nothing here is done over without end. A place that still cannot be read, or a repository GitHub
-// still says nothing of, is written to the events line and not said to Dan again until it is tried
-// no more: at the BASELINE_ASKS'th later start that leaves it so it is moved to `stopped`, which is
-// said once. The record counts those starts for each place by itself, and for each of the two
-// ways a start can leave it (`tried`), so a place owed late is tried as often as one owed from the
-// first, and one left unread and unasked in turn is still tried no more once either count is
-// full. A Mac seeded again whole that could not keep
-// or end a pass is seeded again at up to BASELINE_TRIES starts, and the last of them records the
-// rule all the same and names each such pass (`unsettled`). While a Mac is seeded again its record
-// stays done, so `seedingNow` lets nothing through.
-//
-// A caller can rely on: `seeded` never throwing; the baseline running once on a Mac for each rule,
-// however many sessions start together; a repository that could not be read being said, never
-// passed, and tried again no sooner than BASELINE_RETAKE_MS after the last try; no pass but one
-// the baseline gave ever being ended here, and none on GitHub's silence; and no later start giving
-// a pass to a branch it cannot place on or before the day the baseline was first seeded.
-
 import type { EngineInterface } from 'claude-code'
 import { isReviewerBranch } from './agents.ts'
 import { GUARD_SAID, MOD } from './feature.ts'
@@ -85,7 +6,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { isCount, isTime } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'
 import { GIT_MS, PASS_PREFIX, base, heldAt, iso, keepPass, live, readPass, seededKey, type Pass } from './passes.ts'
-import { DECISIONS, EVENTS, event, headlessOf, logged, readRecords } from './records.ts'
+import { DECISIONS, EVENTS, archivedEnded, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 import { inTemp } from './watcher.ts'
@@ -561,17 +482,25 @@ async function jobsOf($: EngineInterface, r: Repository, asOf: number, again: Ag
 
 type Count = { jobs: number; standing: number; ended: number; old: number; merged: number }
 
-// One job's pass, kept unless its branch holds a pass already, and what came of it: `given`,
-// `stood` where the branch held one, or `withheld` where it held none and `mayGive` says no, the
-// job not being one a later seeding gives a pass. `mayGive` is asked only of a branch that holds
-// none. Throws where the store fails.
-async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<Pass, 'subject'>, count: Count, mayGive: () => Promise<boolean>): Promise<'given' | 'stood' | 'withheld'> {
+async function seedOne(
+  $: EngineInterface,
+  r: Repository,
+  job: Job,
+  fresh: Omit<Pass, 'subject'>,
+  count: Count,
+  mayGive: () => Promise<boolean>,
+  movedOut: () => Promise<ReadonlySet<string>>,
+): Promise<'given' | 'stood' | 'withheld'> {
   const subject = `${r.main}@${job.branch}`
   const key = await seededKey(subject)
   const had = (await heldAt($, key, subject)).pass
   if (had !== undefined) {
     if (live(had)) count.standing += 1
     else count.ended += 1
+    return 'stood'
+  }
+  if ((await movedOut()).has(key)) {
+    count.ended += 1
     return 'stood'
   }
   if (!(await mayGive())) return 'withheld'
@@ -670,11 +599,6 @@ async function stillHeld($: EngineInterface, hold: Hold): Promise<boolean> {
   return true
 }
 
-// A pass for each job under way, as of `asOf`, in each repository found. One that cannot be read
-// gets none: it is said where `isSaid`, and otherwise only handed back, for a run that tries again
-// a repository Dan was already told of. A run with a `hold` stops at the repository it finds the
-// hold lost before. `again` is null at the first seeding, and at a later one gives each
-// repository what `jobsOf` takes. Throws only where the hold cannot be read or written.
 async function passesGiven($: EngineInterface, found: Found, fresh: Omit<Pass, 'subject'>, asOf: number, isSaid: boolean, hold: Hold | null, again: ((main: string) => Again) | null): Promise<Swept> {
   const s: Swept = {
     count: { jobs: 0, standing: 0, ended: 0, old: 0, merged: 0 },
@@ -690,6 +614,8 @@ async function passesGiven($: EngineInterface, found: Found, fresh: Omit<Pass, '
     unchecked: [],
     unkept: [],
   }
+  let ended: Promise<ReadonlySet<string>> | undefined
+  const movedOut = () => (ended ??= archivedEnded($))
   for (const [root, why] of found.unplaced) {
     if (isSaid) await fault($, `find the repository of ${base(root)}`, HELD, new Error(why))
     s.unread.push(root)
@@ -715,8 +641,7 @@ async function passesGiven($: EngineInterface, found: Found, fresh: Omit<Pass, '
     for (const job of read.value.jobs) {
       const subject = `${r.main}@${job.branch}`
       try {
-        // A commit from before the day can be the tip of a branch made after it.
-        const came = await seedOne($, r, job, fresh, s.count, async () => !since.has(job.branch) && (!byTip.has(job.branch) || (await wasHeadBy($, r.main, job.branch, asOf))))
+        const came = await seedOne($, r, job, fresh, s.count, async () => !since.has(job.branch) && (!byTip.has(job.branch) || (await wasHeadBy($, r.main, job.branch, asOf))), movedOut)
         if (came === 'given') s.added.add(subject)
         else if (came === 'withheld') s.since += 1
       } catch (err) {

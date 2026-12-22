@@ -1275,32 +1275,46 @@ const answeredOne = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
   return { w, key: key as string }
 }
 
-test('an answered question is archived whole and removed from the store a day after its answer, and an unanswered one never is', KIT_SCOPE_LIVE, async ($, on) => {
+test('an answered question is archived without the words Dan typed and removed from the store a day after its answer, once the pass its release gave has ended, and an unanswered one never is', KIT_SCOPE_LIVE, async ($, on) => {
   const { w, key } = await answeredOne($, on)
   await w.clock.advance(DAY / 2)
   await again($, w, 's3')
   expect(owedKeys(w)).toEqual([key])
   expect(w.archive()).toEqual([])
-  const held = structuredClone(w.store[key])
+  const kept = w.store[key] as { parts: Record<string, unknown> }
+  kept.parts.typed = [{ at: new Date(T0).toISOString(), day: T0_DAY, words: 'cache it for an hour instead' }]
+  const held = structuredClone(kept)
   await w.clock.advance(DAY)
   await again($, w, 's4')
+  expect(owedKeys(w)).toEqual([key])
+  expect(w.archive().filter(l => l.key === key)).toEqual([])
+  await merged($, w, '12-faster-report', 34)
+  await w.clock.advance(DAY + 1000)
+  await again($, w, 's5')
   expect(owedKept(w)).toEqual([])
-  const archived = w.archive()
+  const archived = w.archive().filter(l => l.key === key)
   expect(archived).toHaveLength(1)
   expect(archived[0]).toMatchObject({ kind: 'archived', key })
-  expect(archived[0]?.value).toEqual(held)
-  expect(w.events().filter(e => e.kind === 'owed-removed')).toEqual([expect.objectContaining({ keepDays: 1 })])
+  const { typed: _typed, ...parts } = held.parts
+  expect(archived[0]?.value).toEqual({ ...held, parts })
+  expect(JSON.stringify(w.appended)).not.toContain('cache it for an hour instead')
+  expect(w.events().filter(e => e.kind === 'swept').at(-1)).toMatchObject({ owed: 1, short: false })
   expect(w.decisions().some(l => l.kind === 'owed-answered')).toBe(true)
 })
 
 test('an answered question whose archive line cannot be written stays in the store past the day', KIT_SCOPE_LIVE, async ($, on) => {
   const { w, key } = await answeredOne($, on)
+  await merged($, w, '12-faster-report', 34)
   w.ctl.appendFails = ['archive.jsonl']
   await w.clock.advance(2 * DAY)
   await again($, w, 's3')
   expect(owedKeys(w)).toEqual([key])
   expect(w.archive()).toEqual([])
-  expect(w.events().filter(e => e.kind === 'owed-removed')).toEqual([])
+  expect(w.events().filter(e => e.kind === 'swept').at(-1)).toMatchObject({ owed: 0, short: true })
+  w.ctl.appendFails = []
+  await again($, w, 's4')
+  expect(owedKeys(w)).toEqual([])
+  expect(w.archive().map(l => l.key)).toContain(key)
 })
 
 test('a stored question is read by the format that wrote it, field by field, and one that does not read is the guard’s own failure, said, with the others still listed'.replace('’', "'"), KIT, async ($, on) => {
