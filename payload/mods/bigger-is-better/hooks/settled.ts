@@ -63,7 +63,7 @@ export const REMOVAL_RULES: readonly Rule[] = [
     key: 'pass:',
     kind: 'pass',
     removal: 'archived when settled',
-    when: 'It ended, or it is for one session and was left unused, KEEP_DAYS ago or by a session since closed; and a claim under a bigger pick has its result settled, no urgent patch still waits on its merge, and each offer with a bigger job on its subject not yet ended leaves with it. A pass that lasts as its branch does never leaves while it passes.',
+    when: 'It ended KEEP_DAYS ago or its session has closed since it ended, or it has not ended, is for one session and was last used KEEP_DAYS ago, whatever that session does; and a claim under a bigger pick has its result settled, no urgent patch still waits on its merge, and each offer with a bigger job on its subject not yet ended leaves with it. A pass that lasts as its branch does never leaves while it passes.',
   },
   {
     key: 'offer:',
@@ -91,7 +91,7 @@ export const REMOVAL_RULES: readonly Rule[] = [
   { key: 'baseline:seeded', whole: true, kind: 'kept', removal: 'never', when: 'One record: the day each repository was first seeded.' },
   { key: 'unguarded:said', whole: true, kind: 'kept', removal: 'never', when: 'One record: the sessions already named as unguarded.' },
   { key: 'typedShown', whole: true, kind: 'shown', removal: 'never', when: 'One record: which of his typed words Dan has been shown.' },
-  { key: SWEPT_KEY, whole: true, kind: 'kept', removal: 'never', when: 'One record: when the store was last cleared out.' },
+  { key: SWEPT_KEY, whole: true, kind: 'kept', removal: 'never', when: 'One record: when the daily clearing out last ran to its end.' },
   { key: SETTLED_KEY, whole: true, kind: 'kept', removal: 'never', when: 'One record: what the clearing out keeps between runs.' },
   { key: 'sweep:dispatches', whole: true, kind: 'retired', removal: 'removed', when: 'At the next clearing out: nothing writes or reads it any more.' },
 ]
@@ -381,7 +381,7 @@ export type CutShort ={ by: 'out-of-time' } | { by: 'archive-not-written' } | { 
 export type Cleared =
   | { ran: false; why: 'nothing-kept' | 'not-due' }
   | { ran: false; why: 'busy'; leaseBegan: number; isThisSessions: boolean }
-  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; openSessions: 'believed' | OpenListNotBelieved | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
+  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; openSessions: 'believed' | OpenListNotBelieved | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number | null; idle: string[] | null; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
 
 const settledRef = { plugin: 'bigger-is-better', key: 'settled' } as const
 
@@ -608,9 +608,9 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     })
   }
   if (cutShort === null && isDaily) await wrote($, SWEPT_KEY, began)
-  const passes = judging?.passes ?? []
   const count = (prefix: string) => [...values.keys()].filter(k => k.startsWith(prefix)).length
   const chars = wholeStoreChars(sum)
+  const ended = await $.clock.now()
   const done: Cleared = {
     ran: true,
     cutShort,
@@ -619,22 +619,22 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     archived,
     unbuiltPicks,
     raced,
-    unread: judging?.unread ?? 0,
-    idle: passes.filter(p => p.live && p.lasting),
+    unread: judging?.unread ?? null,
+    idle: judging === undefined ? null : judging.passes.filter(p => p.live && p.lasting && ended - p.usedAt > PASS_IDLE_DAYS_TEST_BAR * DAY_MS).map(p => p.subject),
     keptPasses: count('pass:'),
     keptOffers: count('offer:'),
     charsBefore,
     chars,
     keys: values.size,
-    ms: (await $.clock.now()) - began,
+    ms: ended - began,
   }
-  if (cutShort === null) await fullSaid($, chars, done.unread)
+  if (cutShort === null && judging !== undefined) await fullSaid($, chars, judging.unread)
   return done
 }
 
 export type RefusedForSize = { chars: number; limit: number; writeChars: number }
 
-export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & { ran: true }, idle: number, refused?: RefusedForSize): Promise<void> {
+export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & { ran: true }, refused?: RefusedForSize): Promise<void> {
   const of = (prefix: string) => c.archived[prefix] ?? 0
   const counted = ['offer:', 'pass:', 'claimed:', 'replaced:', 'result:', 'dispatch:', 'handed:', 'owed:']
   await event($, 'swept', {
@@ -649,8 +649,8 @@ export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & {
     handed: of('handed:'),
     owed: of('owed:'),
     other: Object.entries(c.archived).reduce((n, [prefix, moved]) => (counted.includes(prefix) ? n : n + moved), 0),
-    unread: c.unread,
-    idle,
+    ...(c.unread !== null ? { unread: c.unread } : {}),
+    ...(c.idle !== null ? { idle: c.idle.length } : {}),
     kept: c.keptPasses + c.keptOffers,
     raced: c.raced,
     short: c.cutShort !== null,
@@ -672,9 +672,8 @@ export async function clearedDaily($: EngineInterface, mode: 'start' | 'write'):
   await step($, 'clear out its store', 'nothing more was moved out, and the store grows until a later clearing out', async () => {
     const cleared = await clearedOut($, mode)
     if (!cleared.ran) return
-    const now = await $.clock.now()
-    const idle = cleared.idle.filter(p => now - p.usedAt > PASS_IDLE_DAYS_TEST_BAR * DAY_MS).map(p => p.subject)
-    await clearedSaid($, mode, cleared, idle.length)
+    await clearedSaid($, mode, cleared)
+    const idle = cleared.idle ?? []
     if (idle.length) await event($, 'pass-idle', { count: idle.length, days: PASS_IDLE_DAYS_TEST_BAR, subjects: idle.slice(0, 20) })
     if (cleared.pruned !== null && 'lines' in cleared.pruned && cleared.pruned.lines > 0) await event($, 'archive-pruned', { lines: cleared.pruned.lines, keepDays: ARCHIVE_KEEP_DAYS })
   })
@@ -682,7 +681,7 @@ export async function clearedDaily($: EngineInterface, mode: 'start' | 'write'):
 
 async function clearedLater($: EngineInterface, refused: RefusedForSize): Promise<void> {
   const s = await step($, 'clear out its store', 'nothing more was moved out, and the store grows until a later clearing out', () => clearedOut($, 'late'))
-  if ('value' in s && s.value.ran) await clearedSaid($, 'late', s.value, 0, refused)
+  if ('value' in s && s.value.ran) await clearedSaid($, 'late', s.value, refused)
 }
 
 export const overLimit = (err: unknown): { chars: number; limit: number } | undefined => {
@@ -724,7 +723,7 @@ export async function relieved($: EngineInterface, refused: RefusedForSize): Pro
     isThisSessions: turn.isThisSessions,
   })
   if (!cleared.ran) return cleared.why === 'busy' ? heldBy(cleared) : { state: 'nothing-finished' }
-  await clearedSaid($, 'full', cleared, 0, refused)
+  await clearedSaid($, 'full', cleared, refused)
   const cut = cleared.cutShort
   if (cut?.by === 'out-of-time') {
     $.clock.after(0, () => {

@@ -552,6 +552,36 @@ test('#5555: a clearing out of a full store that runs out of the time a tool cal
   expect(keys(w, 'offer:')).toEqual(['offer:new'])
 })
 
+const withAPassLeftIdle = async ($: T$, on: Parameters<typeof treeWorld>[1], offers: number) => {
+  const w = await app($, on)
+  await answered($, w, 'seed', TWO, 'As asked')
+  await answered($, w, 'held')
+  expect((await tool($, COVER, { offer: 'held', issues: [12], path: APP })).deny).toBeUndefined()
+  oldOffers(w, 'seed', offers)
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.ctl.storeLimit = JSON.stringify(w.store).length + 500
+  return w
+}
+
+test('#5555: the swept line of a clearing out a full store asked for counts the passes left idle, as the daily one does, and never writes a zero it did not count', KIT, async ($, on) => {
+  const w = await withAPassLeftIdle($, on, 12)
+  expect((await offer($, TWO, 'new')).deny).toBeUndefined()
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'full', short: false, idle: 1, unread: 0 })
+})
+
+test('#5555: a clearing out cut short before it judged the store leaves idle and unread off its swept line, since neither was counted, and the one that carries on after the call counts both', KIT, async ($, on) => {
+  const w = await withAPassLeftIdle($, on, 60)
+  w.ctl.offerReadMs = 200
+  await offer($, TWO, 'new')
+  w.ctl.offerReadMs = undefined
+  await w.clock.settle()
+  const lines = swept(w).filter(l => l.mode === 'full' || l.mode === 'late')
+  expect(lines.map(l => [l.mode, l.short, 'idle' in l, l.idle, 'unread' in l, l.unread])).toEqual([
+    ['full', true, false, undefined, false, undefined],
+    ['late', false, true, 1, true, 0],
+  ])
+})
+
 test('#5555: a clearing out begun with no room for its lease stops where another session takes the lease, and leaves that lease as it found it', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'seed', TWO, 'As asked')
