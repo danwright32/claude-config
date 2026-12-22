@@ -386,8 +386,8 @@ check_eq "#5018 p3: a draft waiting in line is not marked ready, and is still wa
 
 draft_world 0
 out="$(run 7 --squash)"; rc=$?
-took_at="$(grep -n 'Took the turn both Macs share' <<< "$out" | head -1 | cut -d: -f1)"
-ready_at_line="$(grep -n 'so it was marked ready for review now' <<< "$out" | head -1 | cut -d: -f1)"
+took_at="$(awk '/Took the turn both Macs share/ && !n { n = NR } END { print n }' <<< "$out")"
+ready_at_line="$(awk '/so it was marked ready for review now/ && !n { n = NR } END { print n }' <<< "$out")"
 check_eq "#5018 p4: a draft is marked ready only once it holds the turn both Macs share" "0 yes" "$rc $([ -n "$took_at" ] && [ -n "$ready_at_line" ] && [ "$took_at" -lt "$ready_at_line" ] && echo yes || echo no)"
 draft_world 0
 ( . "$DIR/lib/shared-turn.sh"; st_open acme/widget "$WORKDIR/offline/acme/widget.git" "$WORKDIR/other-mac-ci" && st_take 1000000 "#9 from the other Mac" 600 3600; st_close ) >/dev/null

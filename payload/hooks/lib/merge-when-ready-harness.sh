@@ -690,11 +690,9 @@ export MWR_WORK_NAMES_GATE="$STUBS/work-names-gate.sh"
 # as it does inside a full run.
 export HOOK_TESTS_RUNNING=1
 
-# --- git with no network and no Mac's own settings ------------------------------------------------
-# A conflicted update is now merged locally when only README.md's mods table rows conflict
-# (claude-config#1867), and that fetches from the checkout's origin. Every GitHub address is pointed
-# at a folder that does not exist, so a section that reaches it fails at once rather than going to
-# the network, and section 27 points acme/widget at a local bare repository of its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+  GIT_CONFIG_COUNT
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$WORKDIR/gitconfig"
 printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[url "%s/offline/"]\n\tinsteadOf = https://github.com/\n' "$WORKDIR" > "$GIT_CONFIG_GLOBAL"

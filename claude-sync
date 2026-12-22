@@ -7205,7 +7205,11 @@ sync_turn_leave(){
     echo "claude-sync: the turn both Macs share to merge in $1 could not be given back: $SYNC_TURN_WHY. Its lease lapses by itself within $(( SYNC_TURN_TTL / 60 )) minutes." >&2
     rm -f "$SYNC_TURN_FILE"; return 0
   fi
-  if st_load "$SYNC_TURN_FILE"; then st_leave || rc=$?; fi
+  if ! st_load "$SYNC_TURN_FILE"; then
+    echo "claude-sync: the record of the lease this clone kept on the turn both Macs share to merge in $1 could not be read, so nothing was given back. A lease it held lapses by itself within $(( SYNC_TURN_TTL / 60 )) minutes." >&2
+    rm -f "$SYNC_TURN_FILE"; st_close; return 0
+  fi
+  st_leave || rc=$?
   case "$rc" in
     0) echo "Gave back the turn both Macs share to merge in $1." ;;
     1) echo "Left the turn both Macs share to merge in $1 where it stands: another had taken it over." ;;

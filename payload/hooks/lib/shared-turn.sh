@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 
+_ST_LIB="${BASH_SOURCE[0]%/*}"; [ "$_ST_LIB" != "${BASH_SOURCE[0]}" ] || _ST_LIB=.
+# shellcheck source=whole-number.sh
+. "$_ST_LIB/whole-number.sh" 2>/dev/null
+# shellcheck source=this-mac.sh
+. "$_ST_LIB/this-mac.sh" 2>/dev/null
 ST_REF="refs/merge-turn/lease"
 ST_TTL_DEFAULT=600; ST_TTL_MIN=60; ST_TTL_MAX=3600
-case "${SHARED_TURN_GIT_SECONDS:-}" in ''|*[!0-9]*|0) ST_GIT_SECONDS=30 ;; *) ST_GIT_SECONDS="$SHARED_TURN_GIT_SECONDS" ;; esac
+ST_GIT_SECONDS="$(whole_above_zero "${SHARED_TURN_GIT_SECONDS:-}" 2>/dev/null)" || ST_GIT_SECONDS=30
 ST_SLUG=""; ST_URL=""; ST_DIR=""; ST_WORK=""; ST_TOKEN="${ST_TOKEN:-}"; ST_ERR=""; ST_OUT=""
 ST_SHA=""; ST_HOLDER=""; ST_KEY=""; ST_HOST=""; ST_TTL=0; ST_SEEN_AT=0; ST_KEY_AT=0; ST_LAPSE_AT=0
 ST_EXPIRED=""; ST_OVER=""; ST_MINE=""; ST_TIP=""
@@ -61,7 +66,7 @@ st__observe(){
 
 st__free(){ ST_SHA=""; ST_HOLDER=""; ST_KEY=""; ST_HOST=""; ST_TTL=0; ST__READ_SHA=""; }
 st_read(){
-  local now="$1" bound="${2:-0}" out rc=0 got l
+  local now="$1" bound="${2:-0}" out rc=0 got l msg
   ST_ERR=""; ST_EXPIRED=""; ST_OVER=""; ST_MINE=""
   st__tip || return 2
   ST_SHA="$ST_TIP"
@@ -76,12 +81,13 @@ st_read(){
     got="$(git -C "$ST_WORK" rev-parse -q --verify refs/seen/lease 2>/dev/null)"
     [ -n "$got" ] || { ST_ERR="git fetched the lease in $ST_SLUG but left no commit to read"; return 2; }
     ST_SHA="$got"; ST_HOLDER=""; ST_KEY=""; ST_HOST=""; ST_TTL=""
+    msg="$(git -C "$ST_WORK" cat-file commit "$ST_SHA" 2>/dev/null)"
     while IFS= read -r l; do
       case "$l" in
         "holder "*) ST_HOLDER="${l#holder }" ;; "key "*) ST_KEY="${l#key }" ;;
         "host "*) ST_HOST="${l#host }" ;; "ttl "*) ST_TTL="${l#ttl }" ;;
       esac
-    done < <(git -C "$ST_WORK" cat-file commit "$ST_SHA" 2>/dev/null)
+    done <<< "$msg"
     st__num "$ST_TTL" || ST_TTL="$ST_TTL_DEFAULT"
     [ "$ST_TTL" -ge "$ST_TTL_MIN" ] || ST_TTL="$ST_TTL_MIN"
     [ "$ST_TTL" -le "$ST_TTL_MAX" ] || ST_TTL="$ST_TTL_MAX"
@@ -99,7 +105,7 @@ st_read(){
 
 st__next(){ ST_N=$(( ST_N + 1 )); }
 st__commit(){
-  local tree host="${SHARED_TURN_HOST:-$(hostname -s 2>/dev/null)}"
+  local tree host="${SHARED_TURN_HOST:-$(this_mac_name 2>/dev/null)}"
   tree="$(git -C "$ST_WORK" hash-object -t tree -w --stdin < /dev/null 2>/dev/null)" || return 1
   GIT_AUTHOR_NAME="merge turn" GIT_AUTHOR_EMAIL="merge-turn@${host:-mac}.invalid" GIT_AUTHOR_DATE="@$1 +0000" \
   GIT_COMMITTER_NAME="merge turn" GIT_COMMITTER_EMAIL="merge-turn@${host:-mac}.invalid" GIT_COMMITTER_DATE="@$1 +0000" \
@@ -131,7 +137,7 @@ st_take(){
   st__move "$exp" "$new"
   case $? in
     0) ST_MY_SHA="$new"; ST_RENEWED="$1"; return 0 ;;
-    1) ST_MY_KEY=""; return 1 ;;
+    1) ST_MY_KEY=""; st_read "$1" "${4:-0}" || return 2; return 1 ;;
     *) ST_MY_TRY="$new"; return 2 ;;
   esac
 }

@@ -440,14 +440,6 @@ ahead_missed(){
   [ -z "$MAH_MISS_NOTE" ] || ahead_spool "merge-when-ready.sh: the merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have (every merge by what the line did: $MAH_TALLY). Each was next behind a run holding the turn with the line switched on and had no answer from it, or left no timing record. The merges are unaffected; the line's tick (lib/merge-ahead.sh) is where to look."
 }
 
-# A DRAFT IS MARKED READY AT ITS TURN (claude-config#5018, phase 3), here for the size reason above.
-# In a repository that opens its pull requests as drafts (.claude/drafts-until-turn.json on its
-# default branch, judged by lib/drafts_until_turn.py, the one reading the opening step and the old
-# pull request sorter ask too), a draft's suites skip, so nothing has tested it on GitHub before its
-# turn. merge-when-ready.sh calls this holding the turn and up to date with its base, so the run that
-# marking it ready starts tests the tree that merges, and no update after it cancels that run.
-# Anywhere else a draft still means held, and it goes on to the stop it always met. The switch is
-# read once a run, and only for a draft. Returns 0 to go on as before, 1 to look again.
 DUT_LIB="$MWR_LIB/drafts_until_turn.py"
 DUT_FILE=".claude/drafts-until-turn.json"
 dut_verdict=""; dut_fails=0; dut_why=""; ready_for=""; ready_at=0

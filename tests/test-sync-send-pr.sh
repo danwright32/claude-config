@@ -49,9 +49,13 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"
 HOOK="$HERE/../payload/hooks/sync-stuck-notice.sh"
+. "$HERE/../payload/hooks/lib/shared-turn.sh" || {
+  echo "FAIL: $(basename "$0"): lib/shared-turn.sh is missing, so the other Mac's turn cannot be played."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 other(){
-  ( . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/shared-turn.sh" || exit 2
-    SHARED_TURN_HOST=other-mac
+  ( SHARED_TURN_HOST=other-mac
     st_open acme/widgets "$WB" "$WORK/other-mac" || exit 2
     st_load "$WORK/other-mac/lease" || true
     case "$1" in
@@ -758,10 +762,13 @@ n23d="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
 check "(fixture) it opened as a draft" "grep -qx '$n23d' '$WORK/drafts'" "$(cat "$GPRS")"
 rm -f "$WORK/dut"
 ci "$(branch_tip "$BB")" cancelled
+printf 'cut short\n' > "$RB/.sync-pr-turn"
 o23o="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "M2: with the switch off, a draft sync pull request is marked ready, taking no turn" \
   "! grep -qx '$n23d' '$WORK/drafts' && [ -z \"\$(lease_holder)\" ] && line_has \"\$o23o\" 'marked ready'" "$o23o
 $(cat "$RB/.sync-pr")"
+check "b: a lease record that cannot be read is said to be unread, never given back" \
+  "line_has \"\$o23o\" 'could not be read, so nothing was given back' && ! line_has \"\$o23o\" 'Gave back the turn' && [ ! -f '$RB/.sync-pr-turn' ]" "$o23o"
 o23o1="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "M2: and the skipped suite read just after is waited past, not reported as failed" \
   "[ \"\$(spr_state_b2)\" != failed ]" "$o23o1

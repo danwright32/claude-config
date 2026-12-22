@@ -32,7 +32,10 @@ sh_failed(){
 sh_waiting(){
   local age=$(( $1 - ST_SEEN_AT )) who="${ST_HOLDER:-a holder that left no name}${ST_HOST:+ on $ST_HOST}"
   if [ "$ST_KEY" != "$sh_key" ]; then sh_key="$ST_KEY"; line_moved_at="$1"; line_spare; fi
-  if [ "$age" -ge $(( ST_TTL / 2 )) ]; then
+  if [ -z "$ST_SHA" ]; then
+    sh_state=working
+    sh_wait "Head ${head:0:7}: another holder took the turn both Macs share to merge in $slug just before this run, and it is free again; this run asks for it at the next look." ""
+  elif [ "$age" -ge $(( ST_TTL / 2 )) ]; then
     sh_state=stalled
     sh_wait "Head ${head:0:7}: waiting for the turn both Macs share to merge in $slug, which $who holds but has stopped renewing its lease (its Mac may be asleep, or its run stopped)." \
       " Not renewed for $(dur "$age"); it lapses at $(st_et "$ST_LAPSE_AT"), and this run takes the turn then."

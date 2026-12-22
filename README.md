@@ -14791,7 +14791,8 @@ read, giving it back only if it still names the holder's own. It is read and wri
   an hour (`MWR_TURN_HOLD_SECONDS`) is passed over, as on one Mac.
 - A lease that cannot be read or written is never read as free: the helper tries again at its next
   look, and three failures in a row (`MWR_SHARED_TURN_TRIES`) stop it, saying why, with nothing
-  merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`).
+  merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`, a setting and
+  not a measurement).
 - Where the switch is off or missing nothing changes and no lease is read. The switch is read once
   a run, at the run's turn, for every pull request (phase 3 read it only for a draft). A read of it
   that fails is tried again at the next look, three tries in all as for the lease
@@ -14806,7 +14807,8 @@ read, giving it back only if it still names the holder's own. It is read and wri
   it is tested at its next turn, not on its push; a canceled verdict within 15 minutes of the ready
   (`SYNC_TURN_READY_GRACE_SECONDS`) is the draft's skipped suite and is waited past. While another
   holds the turn its record says `waiting-turn`, naming the holder, which `claude-sync stuck`
-  repeats once it has waited two hours. A run inside a Claude session neither takes the turn nor
+  repeats once it has waited two hours (each of these times is a setting, not a measurement). A run
+  inside a Claude session neither takes the turn nor
   marks the draft ready, though one that reads a failure gives the turn back and makes the pull
   request a draft again as the watcher does. A renewal GitHub could not take keeps the record of
   holding the lease, so the next run renews it rather than waiting on itself. The lease is kept in

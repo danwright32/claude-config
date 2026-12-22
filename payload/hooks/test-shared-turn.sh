@@ -12,6 +12,9 @@ LIB="$HOOK_DIR/lib/shared-turn.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/shared-turn-test.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+  GIT_CONFIG_COUNT
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$WORK/gitconfig"
 printf '[init]\n\tdefaultBranch = main\n' > "$GIT_CONFIG_GLOBAL"
 export SHARED_TURN_HOST=test-mac
@@ -152,6 +155,16 @@ n1out="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-
   st_take 1010 "#7" 600 3600 && sh_took 1010')"
 check_has "n1: the helper says its earlier take had reached GitHub" "could not confirm then, had reached GitHub" "$n1out"
 case "$n1out" in *"Took the turn"*|*"past the"*) fail "n1: and never that it took the turn from itself (got '$n1out')" ;; *) pass ;; esac
+fresh_remote
+raceout="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-$2}"; }; say(){ printf "%s\n" "$*"; }; mins(){ echo "$1 s"; }; dur(){ echo "$1 s"; }
+  slug=acme/widget; pr=7; head=abcdef0123; TURN_HOLD=3600; st_close; . "$HOOK_DIR/lib/merge-shared-turn.sh"
+  sh_wait(){ printf "%s%s\n" "$1" "$2"; }; line_spare(){ :; }
+  st_open acme/widget "$REMOTE" "$WORK/mac-a" || exit 9
+  eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ mac b "st_take 2000 \"#9\" 600 3600" >/dev/null; real_move "$@"; }
+  st_take 2000 "#7" 600 3600; rc=$?; echo "rc $rc"; [ "$rc" -ne 1 ] || sh_waiting 2000')"
+check_has "a: a take that loses the race for a free turn waits" "rc 1" "$raceout"
+check_has "a: and names the holder that won it" "which #9 on test-mac holds" "$raceout"
+case "$raceout" in *"stopped renewing"*) fail "a: and never calls a holder that just took it stalled (got '$raceout')" ;; *) pass ;; esac
 fresh_remote
 mac a 'st_take 1000 "#1" 600 3600' >/dev/null
 mac a 'st__move(){ return 2; }; st_renew 1060' >/dev/null
