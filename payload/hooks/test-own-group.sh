@@ -22,8 +22,8 @@ case "${WORK%/}" in
 esac
 trap 'rm -rf "$WORK"' EXIT
 
-if ! . "$DIR/lib/own-group.sh" 2>/dev/null || ! declare -F og_start og_said >/dev/null; then
-  echo "FAIL: $DIR/lib/own-group.sh is missing, or does not define og_start and og_said, so there is no library to test."
+if ! . "$DIR/lib/own-group.sh" 2>/dev/null || ! declare -F og_start og_wait og_said >/dev/null; then
+  echo "FAIL: $DIR/lib/own-group.sh is missing, or does not define og_start, og_wait and og_said, so there is no library to test."
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 fi
@@ -41,7 +41,7 @@ held() {
     t0=$SECONDS
     while [ -e "$1/hold" ] && [ $((SECONDS - t0)) -lt "$2" ]; do /bin/sleep 0.1; done' held "$WORK" "$((HANG_S * 2))"
 }
-speaks() { echo "to out"; echo "to err" >&2; read -r line; echo "read $line"; }
+speaks() { echo "to out"; echo "to err" >&2; read -r line; echo "read $line"; return 3; }
 
 : > "$WORK/hold"
 og_start "$WORK/said" /dev/null /dev/null /dev/null held; rc=$?
@@ -55,21 +55,22 @@ check_eq "and what that shell starts is in the same group" "$leader" "$(group_of
 kill -HUP -- "-$leader" 2>/dev/null
 if [ -n "$grandchild" ] && hang_wait 'gone "$grandchild"'; then ok
 else bad "a hangup to the group ends what the command started (pid '${grandchild:-none}' is still running)"; kill -KILL "${grandchild:-0}" 2>/dev/null; fi
-wait "$leader" 2>/dev/null
+og_wait "$leader"
 rm -f "$WORK/hold"
 
 printf 'the line\n' > "$WORK/in"
 og_start "$WORK/said2" "$WORK/in" "$WORK/out" "$WORK/err" speaks
-wait "$OG_PID"
+og_wait "$OG_PID"; rc=$?
+check_eq "og_wait gives the command's own exit code" "3" "$rc"
 check_eq "its input is the file named" "to out
 read the line" "$(cat "$WORK/out")"
 check_eq "and its standard error goes to the file named" "to err" "$(cat "$WORK/err")"
 
 set +m
-og_start "$WORK/said3" /dev/null /dev/null /dev/null true; wait "$OG_PID"
+og_start "$WORK/said3" /dev/null /dev/null /dev/null true; og_wait "$OG_PID"
 case "$-" in *m*) bad "a caller without job control is left without it" ;; *) ok ;; esac
 set -m
-og_start "$WORK/said3" /dev/null /dev/null /dev/null true; wait "$OG_PID"
+og_start "$WORK/said3" /dev/null /dev/null /dev/null true; og_wait "$OG_PID"
 case "$-" in *m*) ok ;; *) bad "a caller with job control is left with it" ;; esac
 set +m
 
@@ -103,7 +104,7 @@ case "$starts" in ''|*[!0-9]*) starts=3000 ;; esac
 i=0; raced=0; led=0; : > "$WORK/passed-on"
 while [ "$i" -lt "$starts" ]; do
   og_start "$WORK/said-many" /dev/null /dev/null /dev/null true || { bad "start $i was made"; break; }
-  wait "$OG_PID" 2>/dev/null
+  og_wait "$OG_PID"
   if [ -s "$WORK/said-many" ]; then
     raced=$((raced + 1))
     [ -e "$WORK/said-many.led" ] && led=$((led + 1))

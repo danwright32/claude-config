@@ -10,15 +10,22 @@ og__settle() {
 }
 
 og_start() {
-  local said="$1" in="$2" out="$3" err="$4" was_on=""
+  local said="$1" in="$2" out="$3" err="$4" was_on="" pid=""
   shift 4
   OG_PID=""
   case "$-" in *m*) was_on=1 ;; esac
   rm -f "$said.led" 2>/dev/null
   set -m
-  { ( set +m; og__settle "$said"; "$@" ) < "$in" > "$out" 2> "$err" & } 2> "$said" && OG_PID=$!
+  { ( set +m; og__settle "$said"; "$@" ) < "$in" > "$out" 2> "$err" &
+    pid=$!; } 2> "$said"
   [ -n "$was_on" ] || set +m
+  OG_PID="$pid"
   [ -n "$OG_PID" ]
+}
+
+og_wait() {
+  local pid="$1"
+  wait "$pid" 2>/dev/null
 }
 
 og_said() {

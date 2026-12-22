@@ -137,7 +137,7 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   now="$(date +%s 2>/dev/null)" || now=""
   case "$now" in ''|*[!0-9]*) now="" ;; esac
   if [ -z "$GB_DIR" ] || [ ! -d "$GB_DIR" ] || [ -z "$now" ] || ! command -v perl >/dev/null 2>&1 \
-    || ! declare -F og_start og_said >/dev/null 2>&1; then
+    || ! declare -F og_start og_wait og_said >/dev/null 2>&1; then
     [ -n "$GB_DIR" ] && [ -d "$GB_DIR" ] && rm -rf "$GB_DIR"
     GB_DIR=""
     printf '%s: its own stop could not be set up (no temporary folder, no date, no perl or no lib/own-group.sh beside it), so this run is bounded only by the %ss Claude Code gives it (claude-config#4715).\n' "$GB_NAME" "$GB_LIMIT" >&2
@@ -189,14 +189,14 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   timer=$!
   # Standard error is closed on each wait: bash reports a job it reaps after a kill on its own
   # standard error, which is where this gate's refusal goes.
-  wait "$body" 2>/dev/null; rc=$?
+  og_wait "$body"; rc=$?
   if [ -n "$GB__STOPPED" ]; then
     # The signal is ignored from here, never put back to its default, under which one already on
     # its way would end this shell before it had refused.
     trap '' USR1
     kill -KILL "$timer" 2>/dev/null
     gb__end_run "$body"
-    wait "$body" 2>/dev/null; rc=$?
+    og_wait "$body"; rc=$?
     wait "$timer" 2>/dev/null
   else
     kill -KILL "$timer" 2>/dev/null; wait "$timer" 2>/dev/null

@@ -769,7 +769,7 @@ quiz_gate() { quiz_is_owed; printf '%s %s\n' "$?" "$QUIZ_VERDICT" > "$gate_out";
 gate_pid=""
 # Reaped on both paths below before this hook writes anything, and nothing is written while it runs
 # (#1989): a gate exiting while the decision is printed would cut it short under bash 3.2 (L1035).
-[ -n "$gate_out" ] && declare -F og_start og_said >/dev/null \
+[ -n "$gate_out" ] && declare -F og_start og_wait og_said >/dev/null \
   && og_start "$gate_out.said" /dev/null /dev/null /dev/null quiz_gate && gate_pid="$OG_PID"
 if [ -n "$gate_pid" ]; then
   # The deadline's clock is bash's own SECONDS. Only under a test run (HOOK_TESTS_RUNNING=1) a whole
@@ -786,11 +786,11 @@ if [ -n "$gate_pid" ]; then
     # KILL, which nothing in the gate can ignore, so the wait straight after returns at once. A TERM
     # left a gh that ignored it running after the hook had answered, and the gate unreaped.
     kill -KILL -- "-$gate_pid" 2>/dev/null || kill -KILL "$gate_pid" 2>/dev/null
-    wait "$gate_pid" 2>/dev/null
+    og_wait "$gate_pid"
     label_timed_out=1
     gate_rc=0; QUIZ_VERDICT="label-timeout"
   else
-    wait "$gate_pid" 2>/dev/null
+    og_wait "$gate_pid"
     read -r gate_rc QUIZ_VERDICT < "$gate_out" 2>/dev/null || { gate_rc=0; QUIZ_VERDICT="unreadable"; }
   fi
   og_said "$gate_out.said" "$gate_pid"
