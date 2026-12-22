@@ -93,7 +93,7 @@ sh_check(){   # $1 = now: 0 to go on (not shared here, or held), 1 to wait (turn
   local t="$1" rc
   sh_switch; rc=$?
   [ "$rc" -ne 1 ] || return 0
-  if [ "$rc" -eq 2 ]; then sh_wait "Head ${head:0:7}: paused for GitHub's rate limit before reading whether the turn to merge in $slug is shared by both Macs." ""; return 1; fi
+  if [ "$rc" -eq 2 ]; then sh_wait "Head ${head:0:7}: waiting to read again whether the turn to merge in $slug is shared by both Macs ($dut_why)." ""; return 1; fi
   if [ -n "$ST_MY_SHA" ] && [ -z "$sh_lost" ]; then sh_renew_due "$t"; [ -n "$sh_lost" ] || return 0; fi
   if [ -n "$sh_lost" ]; then
     sh_lost=""

@@ -6307,13 +6307,29 @@ every merge helper and by both Macs' syncs.
 - **The same switch as drafts.** The turn is shared exactly where drafts wait for their turn: the
   run that marks a draft ready is the one the other Mac must not merge under, and one switch keeps
   the two from disagreeing (L261). Reading it for every pull request costs one REST call a run,
-  which phase 3 had saved for pull requests that are not drafts.
+  which phase 3 had saved for pull requests that are not drafts. Since every run now reads it, in
+  every repository, a failed read gets the lease's three tries before it stops a run, so one 5xx
+  from the contents API no longer stops a merge that is not a draft's.
+- **Renewed before every merge sent.** The hold bound passes over a holder still renewing once its
+  key has held for an hour, as the turn on one Mac does, so the other Mac can take the lease while
+  this run's last gates are asked. The renewal just before the merge, and again just before the
+  bypass merge after its gate and judgement, is what makes that safe: a lease taken over meanwhile
+  merges nothing.
+- **A try is not a hold.** A take whose push may have landed, though its answer and the read after
+  it failed, is a failure to write and holds nothing, so the run does not go on to update or merge;
+  but the next read that finds that commit takes it as its own (`ST_MY_TRY`), and the sync keeps it
+  for its next tick, so neither waits a lease time on itself. Likewise a renewal that could not be
+  written keeps the record of the lease, and only one found taken over forgets it.
 - **The sync holds it on the watcher's clock.** The sync's pull request is advanced by the change
   watcher every ten minutes, not by a process that waits, so its lease lasts three of those looks
   and is renewed at each, and is kept in a file between them (`st_save`, `st_load`). A failed run
   makes the pull request a draft again and gives the turn back: left ready, a fix would be tested
   on its push outside any turn, and a draft re-marked ready on the same head would only run the
-  same failing tests again, so a failed draft waits for a new head.
+  same failing tests again, so a failed draft waits for a new head. A run inside a Claude session
+  that reads a failure does the same: making a pull request a draft is no merge, so none of the
+  session's merge gates is in its way. With the switch turned off, which is how this phase is undone,
+  a draft would otherwise stay one for good, its skipped suite read as a failure on every head, so
+  the next run outside a session marks it ready and gives back any lease it held.
 - **What it does not do.** There is no queue across the Macs: when the lease is given back, whichever
   Mac's holder looks first takes it, each looking every half minute to a minute. The sync looks only
   every ten minutes, so on a busy day it can lose the turn to helpers again and again; its record

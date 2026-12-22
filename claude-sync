@@ -7191,8 +7191,9 @@ sync_turn_hold(){   # $1 = owner/name
   if st_load "$SYNC_TURN_FILE"; then
     st_renew "$now"; rc=$?
     if [ "$rc" -eq 0 ]; then st_save "$SYNC_TURN_FILE"; st_close; return 0; fi
-    rm -f "$SYNC_TURN_FILE"
-    if [ "$rc" -eq 1 ]; then echo "claude-sync: the turn both Macs share to merge in $1 is no longer sync pull request #$SPR_N's: another took it over after its lease lapsed." >&2; fi
+    # Only a lease really lost is forgotten. One GitHub could not take (rc 2) still names this
+    # clone's own commit, and forgetting it would make the next run wait on itself.
+    if [ "$rc" -eq 1 ]; then rm -f "$SYNC_TURN_FILE"; echo "claude-sync: the turn both Macs share to merge in $1 is no longer sync pull request #$SPR_N's: another took it over after its lease lapsed." >&2; fi
   fi
   [ "$rc" -eq 2 ] || { st_take "$now" "sync from $(sync_hostname) #$SPR_N" "$SYNC_TURN_TTL" "$SYNC_TURN_HOLD"; rc=$?; }
   case "$rc" in
@@ -7212,6 +7213,9 @@ sync_turn_hold(){   # $1 = owner/name
     *)
       echo "claude-sync: sync pull request #$SPR_N was not merged on this run, because the turn both Macs share to merge in $1 could not be read or written: $ST_ERR." >&2
       sync_pr_set_state unreadable "the turn both Macs share could not be read or written: $ST_ERR"
+      # A take whose push may have landed is kept as this clone's try (st_save), so the next run's
+      # renewal holds the turn if it did.
+      [ -z "$ST_MY_SHA$ST_MY_TRY" ] || st_save "$SYNC_TURN_FILE"
       st_close; return 1 ;;
   esac
 }
@@ -7232,12 +7236,26 @@ sync_turn_leave(){   # $1 = owner/name
   esac
   rm -f "$SYNC_TURN_FILE"; st_close
 }
+# Marks the draft sync pull request ready for review, which starts the run that tests it, and moves
+# the record to the state given; 1 when gh did not, with that said and recorded.
+sync_pr_mark_ready(){   # $1 = owner/name  $2 = gh  $3 = the state it is then in
+  local out rc=0
+  out="$(pr_bounded "$2" pr ready "$SPR_N" --repo "$1" 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "marking #$SPR_N ready for review")"
+  if [ "$rc" -ne 0 ]; then
+    out="$(printf '%s' "$out" | tr '\n' ' ')"
+    echo "claude-sync: sync pull request #$SPR_N could not be marked ready for review, so its tests have not started; the next run tries again. gh said: $out" >&2
+    sync_pr_set_state unreadable "could not be marked ready for review (gh said: ${out:0:300})"
+    return 1
+  fi
+  sync_pr_set_state "$3" ""
+}
 # A verdict that ends the turn: the turn goes back, and the pull request is a draft again, so a fix
-# sent to it is not tested on its push but at its next turn.
+# sent to it is not tested on its push but at its next turn. A run inside a Claude session does both
+# too: making a pull request a draft is no merge, so no merge gate of the session's is in the way.
 sync_turn_drop(){   # $1 = owner/name  $2 = gh
   local out rc=0
   sync_turn_leave "$1"
-  [ -z "${CLAUDECODE:-}" ] || return 0
   out="$(pr_bounded "$2" pr ready "$SPR_N" --repo "$1" --undo 2>&1)" || rc=$?
   [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "making #$SPR_N a draft again")"
   [ "$rc" -eq 0 ] || echo "claude-sync: sync pull request #$SPR_N could not be made a draft again, so a fix sent to it is tested on its push rather than at its turn: $(printf '%s' "$out" | tr '\n' ' ')" >&2
@@ -7308,7 +7326,22 @@ sync_pr_advance(){
   sync_turn_switch "$gh" "$slug"
   case "$SYNC_TURN_SWITCH" in
     on) turn=1 ;;
-    "off "*) ;;
+    "off "*)
+      # Switched off, as this phase is undone: a lease left from when it was on is given back, and a
+      # draft is marked ready outside a session, since its suites skip while it is one and nothing
+      # else would ever mark it ready.
+      sync_turn_leave "$slug"
+      if [ "$dr" = true ]; then
+        if [ "$SPR_STATE" = failed ]; then sync_pr_set_state failed "$SPR_WHY"; sync_pr_tell; return 0; fi
+        if [ -n "${CLAUDECODE:-}" ]; then
+          sync_pr_set_state open ""
+          echo "Sync pull request #$SPR_N is a draft, and drafts no longer wait for their turn in $slug. The change watcher marks it ready for review, since a Claude session does not."
+          return 0
+        fi
+        sync_pr_mark_ready "$slug" "$gh" readied || return 0
+        echo "Sync pull request #$SPR_N was a draft, and drafts no longer wait for their turn in $slug, so it was marked ready for review, which starts the run that tests it."
+        return 0
+      fi ;;
     *)
       out="$(sync_turn_switch_words "$slug")"
       echo "claude-sync: sync pull request #$SPR_N was not merged on this run, because $out." >&2
@@ -7327,16 +7360,7 @@ sync_pr_advance(){
   if [ -n "$turn" ] && [ -z "${CLAUDECODE:-}" ]; then
     sync_turn_hold "$slug" || return 0
     if [ "$dr" = true ]; then
-      rc=0
-      out="$(pr_bounded "$gh" pr ready "$SPR_N" --repo "$slug" 2>&1)" || rc=$?
-      [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "marking #$SPR_N ready for review")"
-      if [ "$rc" -ne 0 ]; then
-        out="$(printf '%s' "$out" | tr '\n' ' ')"
-        echo "claude-sync: sync pull request #$SPR_N holds its turn but could not be marked ready for review, so its tests have not started; the next run tries again. gh said: $out" >&2
-        sync_pr_set_state unreadable "could not be marked ready for review at its turn (gh said: ${out:0:300})"
-        return 0
-      fi
-      sync_pr_set_state turn ""
+      sync_pr_mark_ready "$slug" "$gh" turn || return 0
       echo "Sync pull request #$SPR_N holds the turn both Macs share and was marked ready for review, which starts the run that tests it."
       return 0
     fi
@@ -7377,15 +7401,17 @@ sync_pr_advance(){
       sync_pr_tell ;;
     cancelled)
       now="$(date +%s)"
-      if [ -n "$turn" ] && [ "$SPR_STATE" = turn ] && [ "$(( now - SPR_SINCE ))" -lt "$SYNC_TURN_READY_GRACE" ]; then
-        sync_pr_set_state turn ""
+      if { [ "$SPR_STATE" = turn ] || [ "$SPR_STATE" = readied ]; } && [ "$(( now - SPR_SINCE ))" -lt "$SYNC_TURN_READY_GRACE" ]; then
+        sync_pr_set_state "$SPR_STATE" ""
         return 0
       fi
       [ -z "$turn" ] || sync_turn_drop "$slug" "$gh"
       sync_pr_set_state failed "had its tests canceled, so no verdict is coming for it"
       sync_pr_tell ;;
     pending|none)
-      if [ -n "$turn" ] && [ -z "${CLAUDECODE:-}" ]; then sync_pr_set_state turn ""; else sync_pr_set_state open ""; fi ;;
+      if [ -n "$turn" ] && [ -z "${CLAUDECODE:-}" ]; then sync_pr_set_state turn ""
+      elif [ "$SPR_STATE" = readied ]; then sync_pr_set_state readied ""
+      else sync_pr_set_state open ""; fi ;;
     rate-limited|rate-limited-secondary)
       sync_pr_set_state unreadable "$(ci_rate_limit_note "$ci")" ;;
     timed-out)

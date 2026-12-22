@@ -450,9 +450,11 @@ ahead_missed(){
 # read once a run, and only for a draft. Returns 0 to go on as before, 1 to look again.
 DUT_LIB="$MWR_LIB/drafts_until_turn.py"
 DUT_FILE=".claude/drafts-until-turn.json"
-dut_verdict=""; ready_for=""; ready_at=0
+dut_verdict=""; dut_fails=0; dut_why=""; ready_for=""; ready_at=0
 # dut_read <what the stop says first, as "#7 is a draft">: sets dut_verdict to on or off, once a run. Returns 1
-# when paused for the rate limit, to look again; a switch that could not be read stops the run.
+# to look again (dut_why says why): paused for the rate limit, or a read that failed, tried again as the
+# shared turn's own reads are (MWR_SHARED_TURN_TRIES), since phase 4 reads it at every run's turn. A
+# switch still unread after those tries, or one that says neither on nor off, stops the run.
 dut_read(){
   local out err ef rc ans
   [ -z "$dut_verdict" ] || return 0
@@ -463,13 +465,20 @@ dut_read(){
   out="$(gh_as api "repos/$slug/contents/$DUT_FILE" -H "Accept: application/vnd.github.raw" 2>"$ef")"; rc=$?
   err="$(cat "$ef" 2>/dev/null)"; rm -f "$ef"
   [ "$rc" -eq 0 ] || out="$out${out:+$'\n'}$err"
-  if [ "$rc" -ne 0 ] && ghp_rate_limited "$out"; then rate_pause "whether $slug opens its pull requests as drafts" "$out"; return 1; fi
+  if [ "$rc" -ne 0 ] && ghp_rate_limited "$out"; then dut_why="paused for GitHub's rate limit"; rate_pause "whether $slug opens its pull requests as drafts" "$out"; return 1; fi
   ans="$(printf '%s' "$out" | python3 "$DUT_LIB" judge --rc "$rc" 2>&1)"
   case "$ans" in
     on) dut_verdict=on ;;
     off|"off "*) dut_verdict=off ;;
     "broken "*) stop 1 "Stopped: $1, and $slug's drafts switch ($DUT_FILE on its default branch) says neither on nor off: ${ans#broken }. Nothing was merged; fix the file on $slug's default branch, then run the same command again." ;;
-    *) stop 1 "Stopped: $1, and whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read: ${ans#unread }. Nothing was merged; run the same command again." ;;
+    *)
+      dut_fails=$(( dut_fails + 1 ))
+      if [ "$dut_fails" -lt "${SH_TRIES:-3}" ]; then
+        dut_why="its last read failed"
+        say "Whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read (try $dut_fails of ${SH_TRIES:-3}): ${ans#unread }. It is read again at the next look."
+        return 1
+      fi
+      stop 1 "Stopped: $1, and whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read: ${ans#unread }. Nothing was merged; run the same command again." ;;
   esac
 }
 # A base pull request held only by being a draft (wait_for_base names a conflict or a failed check

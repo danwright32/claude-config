@@ -155,4 +155,22 @@ check_eq "R7: a run taken over that runs out of time waiting merges nothing" "3 
 check "R7: it ran out of time waiting for the turn the other Mac holds" "Out of time" "$out"
 check_eq "R7: and leaves the other Mac's lease where it stands" "#9 from the other Mac" "$(lease_holder)"
 
+# =================================================================================================
+# S8. The renewal just before the merge (R4, R5): the last guard against a merge without the lease.
+# The other Mac takes the lease over, or GitHub stops taking pushes, while the last gate is asked.
+# =================================================================================================
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s' "$OTHER steal" > "$ST/on-verify-gate"
+for i in $(seq 1 40); do on_sleep "$OTHER renew >/dev/null"; done
+out="$(MWR_LINE_SECONDS=300 run 7 --squash)"; rc=$?
+check_eq "R4: a lease taken over just before the merge merges nothing" "0" "$(count gh-calls 'pr merge')"
+check "R4: and says the renewal just before the merge found it taken over" "Did not merge #7: the turn both Macs share to merge in acme/widget is no longer its own" "$out"
+check_eq "R4: and leaves the other Mac's lease where it stands" "#9 from the other Mac" "$(lease_holder)"
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s' "chmod 555 '$LEASE_REPO/refs/merge-turn'" > "$ST/on-verify-gate"
+out="$(run 7 --squash)"; rc=$?
+chmod 755 "$LEASE_REPO/refs/merge-turn" 2>/dev/null
+check_eq "R5: a renewal just before the merge that cannot be written stops the run, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "R5: saying the turn could not be confirmed just before the merge" "could not be confirmed just before its merge" "$out"
+
 echo; mwr_harness_result

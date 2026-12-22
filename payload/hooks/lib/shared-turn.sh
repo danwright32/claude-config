@@ -52,7 +52,7 @@ case "${SHARED_TURN_GIT_SECONDS:-}" in ''|*[!0-9]*|0) ST_GIT_SECONDS=30 ;; *) ST
 ST_SLUG=""; ST_URL=""; ST_DIR=""; ST_WORK=""; ST_TOKEN="${ST_TOKEN:-}"; ST_ERR=""; ST_OUT=""
 ST_SHA=""; ST_HOLDER=""; ST_KEY=""; ST_HOST=""; ST_TTL=0; ST_SEEN_AT=0; ST_KEY_AT=0; ST_LAPSE_AT=0
 ST_EXPIRED=""; ST_OVER=""; ST_MINE=""; ST_TIP=""
-ST_MY_SHA=""; ST_MY_KEY=""; ST_MY_HOLDER=""; ST_MY_TTL=0; ST_MY_SINCE=0; ST_RENEWED=0; ST_N=0
+ST_MY_SHA=""; ST_MY_TRY=""; ST_MY_KEY=""; ST_MY_HOLDER=""; ST_MY_TTL=0; ST_MY_SINCE=0; ST_RENEWED=0; ST_N=0
 ST__READ_SHA=""
 
 st_et(){ TZ=America/New_York date -r "$1" '+%-I:%M %p ET' 2>/dev/null || TZ=America/New_York date -d "@$1" '+%-I:%M %p ET' 2>/dev/null || printf 'epoch second %s' "$1"; }
@@ -140,6 +140,8 @@ st_read(){   # $1 = now, $2 = hold bound (0 or none: no bound)
     ST__READ_SHA="$ST_SHA"
   fi
   [ "$ST_SHA" != "$ST_MY_SHA" ] || ST_MINE=1
+  if [ -z "$ST_MINE" ] && [ -n "$ST_MY_TRY" ] && [ "$ST_SHA" = "$ST_MY_TRY" ]; then ST_MY_SHA="$ST_MY_TRY"; ST_MINE=1; fi
+  ST_MY_TRY=""
   st__observe "$now"
   ST_LAPSE_AT=$(( ST_SEEN_AT + ST_TTL ))
   [ "$now" -lt "$ST_LAPSE_AT" ] || ST_EXPIRED=1
@@ -148,10 +150,11 @@ st_read(){   # $1 = now, $2 = hold bound (0 or none: no bound)
 }
 
 # A lease commit for this holder at <now>: an empty tree, no parent, its fields in the message, and
-# a count so two renewals in one second still differ.
+# a count so two renewals in one second still differ. Run in a command substitution, so the count
+# is moved by its callers (st__next), where it survives; moved in here it never would.
+st__next(){ ST_N=$(( ST_N + 1 )); }
 st__commit(){   # $1 = now; prints the commit
   local tree host="${SHARED_TURN_HOST:-$(hostname -s 2>/dev/null)}"
-  ST_N=$(( ST_N + 1 ))
   tree="$(git -C "$ST_WORK" hash-object -t tree -w --stdin < /dev/null 2>/dev/null)" || return 1
   GIT_AUTHOR_NAME="merge turn" GIT_AUTHOR_EMAIL="merge-turn@${host:-mac}.invalid" GIT_AUTHOR_DATE="@$1 +0000" \
   GIT_COMMITTER_NAME="merge turn" GIT_COMMITTER_EMAIL="merge-turn@${host:-mac}.invalid" GIT_COMMITTER_DATE="@$1 +0000" \
@@ -181,18 +184,20 @@ st_take(){   # $1 = now, $2 = holder, $3 = ttl, $4 = hold bound
   [ -z "$ST_SHA" ] || [ -n "$ST_EXPIRED" ] || [ -n "$ST_OVER" ] || return 1
   exp="$ST_SHA"
   ST_MY_HOLDER="$2"; ST_MY_TTL="$3"; ST_MY_SINCE="$1"; ST_MY_KEY="$$.$RANDOM$RANDOM.$1"
-  new="$(st__commit "$1")" || { ST_ERR="git could not make a lease commit"; ST_MY_KEY=""; return 2; }
+  st__next; new="$(st__commit "$1")" || { ST_ERR="git could not make a lease commit"; ST_MY_KEY=""; return 2; }
   st__move "$exp" "$new"
   case $? in
     0) ST_MY_SHA="$new"; ST_RENEWED="$1"; return 0 ;;
     1) ST_MY_KEY=""; return 1 ;;
-    *) ST_MY_KEY=""; return 2 ;;
+    # Not known to have landed, so not held: kept as a try, which the next read that finds it takes
+    # as this holder's own rather than waiting a lease time on it (st_read).
+    *) ST_MY_TRY="$new"; return 2 ;;
   esac
 }
 st_renew(){   # $1 = now
   local new
   [ -n "$ST_MY_SHA" ] || return 1
-  new="$(st__commit "$1")" || { ST_ERR="git could not make a lease commit"; return 2; }
+  st__next; new="$(st__commit "$1")" || { ST_ERR="git could not make a lease commit"; return 2; }
   st__move "$ST_MY_SHA" "$new"
   case $? in
     0) ST_MY_SHA="$new"; ST_RENEWED="$1"; return 0 ;;
@@ -207,10 +212,12 @@ st_leave(){
   ST_MY_SHA=""; ST_MY_KEY=""
   return "$rc"
 }
-st_save(){ printf '%s %s %s %s %s\n%s\n' "${ST_MY_SHA:--}" "${ST_MY_KEY:--}" "$ST_MY_TTL" "$ST_MY_SINCE" "$ST_RENEWED" "$ST_MY_HOLDER" > "$1.$$" 2>/dev/null && mv -f "$1.$$" "$1"; }
+# A try not known to have landed is kept in place of the lease: the next run's renewal, conditioned
+# on it, holds the turn if it landed and finds it lost if not.
+st_save(){ printf '%s %s %s %s %s\n%s\n' "${ST_MY_SHA:-${ST_MY_TRY:--}}" "${ST_MY_KEY:--}" "$ST_MY_TTL" "$ST_MY_SINCE" "$ST_RENEWED" "$ST_MY_HOLDER" > "$1.$$" 2>/dev/null && mv -f "$1.$$" "$1"; }
 st_load(){
   local s k t si r h
-  { read -r s k t si r; IFS= read -r h; } < "$1" 2>/dev/null || return 1
+  { read -r s k t si r; IFS= read -r h; } 2>/dev/null < "$1" || return 1
   [ "${#s}" -ge 40 ] && st__num "$t" && st__num "$si" && st__num "$r" || return 1
   ST_MY_SHA="$s"; ST_MY_KEY="$k"; ST_MY_TTL="$t"; ST_MY_SINCE="$si"; ST_RENEWED="$r"; ST_MY_HOLDER="$h"
 }

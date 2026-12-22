@@ -3610,6 +3610,7 @@ EOF_VIEW
       bypass_sleep again
       # And its stop after a failed overnight deploy, for the same reason (see deploy_stop).
       deploy_stop again
+      sh_confirm || continue
       # Sent with the token GitHub was asked about (bypass_author), never one fetched again now:
       # the account compared with who opened the pull request is the account this merges as
       # (claude-config#3571). bypass_judge returns 0 only with that token in hand: bypass_author

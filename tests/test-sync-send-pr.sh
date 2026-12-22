@@ -707,6 +707,20 @@ o23c="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: the draft's canceled suite just after it is marked ready is waited past, not reported as failed" \
   "[ \"\$(spr_state_b2)\" = turn ] && [ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ]" "$o23c
 $(cat "$RB/.sync-pr")"
+# A renewal GitHub could not take (played by the shared repo refusing every push) left the lease as
+# it was, the sync's own: the record of holding it stays, so the next run renews it, never waiting on
+# itself while helpers on both Macs wait on a lease nobody renews.
+ci "$(branch_tip "$BB")" in_progress
+: > "$WORK/refuse-other"
+o23f="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+rm -f "$WORK/refuse-other"
+check "M1: a renewal that could not be written keeps the record of holding the turn, and says why" \
+  "[ -f '$RB/.sync-pr-turn' ] && [ \"\$(spr_state_b2)\" = unreadable ] && [ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ]" "$o23f
+$(cat "$RB/.sync-pr")"
+o23f2="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "M1: and the next run renews its own lease rather than waiting on itself" \
+  "[ \"\$(spr_state_b2)\" = turn ] && [ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ] && ! line_has \"\$o23f2\" 'waits for the turn'" "$o23f2
+$(cat "$RB/.sync-pr")"
 ci "$(branch_tip "$BB")" failure
 o23r="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: a sync pull request that fails at its turn gives the turn back and is a draft again" \
@@ -745,6 +759,40 @@ run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
 run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
 rm -f "$WORK/dut"
 check "(fixture) the last one merged once the switch read again" "[ ! -f '$RB/.sync-pr' ] && [ -z \"\$(lease_holder)\" ]" "$(cat "$GPRS")"
+# Turning the switch off is how this phase is undone: a draft sync pull request open then is marked
+# ready on the next run outside a session, and its skipped suite just after is never read as failed.
+printf '{"enabled": true}' > "$WORK/dut"
+edit B b23d 'sent as a draft, then the switch is turned off'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+n23d="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+check "(fixture) it opened as a draft" "grep -qx '$n23d' '$WORK/drafts'" "$(cat "$GPRS")"
+rm -f "$WORK/dut"
+ci "$(branch_tip "$BB")" cancelled
+o23o="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "M2: with the switch off, a draft sync pull request is marked ready, taking no turn" \
+  "! grep -qx '$n23d' '$WORK/drafts' && [ -z \"\$(lease_holder)\" ] && line_has \"\$o23o\" 'marked ready'" "$o23o
+$(cat "$RB/.sync-pr")"
+o23o1="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "M2: and the skipped suite read just after is waited past, not reported as failed" \
+  "[ \"\$(spr_state_b2)\" != failed ]" "$o23o1
+$(cat "$RB/.sync-pr")"
+ci "$(branch_tip "$BB")" success
+o23o2="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "M2: and it merges once its tests pass" "line_has \"\$o23o2\" \"#$n23d\" 'merged into main'" "$o23o2"
+# A failure at its turn read by a run inside a Claude session makes it a draft again too, as the
+# watcher's run does, so a fix sent to it waits for its next turn untested.
+printf '{"enabled": true}' > "$WORK/dut"
+edit B b23e 'fails at its turn, seen from a session'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+n23e="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+check "(fixture) it holds the turn and was marked ready" "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23e' ] && ! grep -qx '$n23e' '$WORK/drafts'" "$(cat "$RB/.sync-pr")"
+ci "$(branch_tip "$BB")" failure
+o23e="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 CLAUDECODE=1)"
+check "m6: a failure read inside a Claude session gives the turn back and makes it a draft again" \
+  "[ \"\$(spr_state_b2)\" = failed ] && [ -z \"\$(lease_holder)\" ] && grep -qx '$n23e' '$WORK/drafts'" "$o23e
+$(cat "$RB/.sync-pr")"
+rm -f "$WORK/dut"
 
 # ---- where the writes landed (L322) ----
 check "the records are in the fixture clones, never this checkout" \

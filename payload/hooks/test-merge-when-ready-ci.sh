@@ -435,6 +435,14 @@ draft_world 0; printf 'gh: Bad credentials (HTTP 401)\n' > "$ST/dut-down"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3: an unread switch marks nothing ready and merges nothing" "1 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
 check "#5018 p3: the stop names the switch it could not read and gh's words" "whether acme/widget opens its pull requests as drafts that are marked ready at their turn (.claude/drafts-until-turn.json on its default branch) could not be read: gh exited 1: gh: Bad credentials (HTTP 401)" "$out"
+check "#5018 p4: only after the same tries the shared turn's own reads get" "could not be read (try 2 of 3)" "$out"
+
+# Phase 4 reads the switch at every run's turn, so one failed read of it is tried again at the next
+# look, as the lease's reads are (MWR_SHARED_TURN_TRIES), never a stop on the first.
+draft_world 0; printf 'gh: Server Error (HTTP 502)\n' > "$ST/dut-fails"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p4: a switch read that fails once is tried again, and the draft is marked ready and merged" "0 1 1" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p4: saying the read is tried again" "could not be read (try 1 of 3)" "$out"
 
 # GitHub refuses the ready: stopped, saying so, nothing merged.
 draft_world 0; printf 'GraphQL: Resource not accessible by integration (markPullRequestReadyForReview)\n' > "$ST/ready-down"
