@@ -45,6 +45,15 @@ expect "a Snowflake write is approved" allow mcp__claude_ai_Snowflake__sql_exec_
 expect "a write through another Snowflake server is approved" allow mcp__snowflake_rw__run_sql '{"sql": "update t set a = 1"}'
 expect "a read is left to the hook that approves reads" none "$SQL" '{"project_id": "exampleproject", "query": "select 1"}'
 
+expect "a Supabase call whose statement is a list is still asked about" ask "$SQL" '{"project_id": "exampleproject", "query": ["delete", "from", "runs"]}'
+expect "a Supabase call whose whole input is text is still asked about" ask "$SQL" '"delete from runs"'
+expect "a Supabase call with an empty statement is still asked about" ask "$SQL" '{"project_id": "exampleproject", "query": " "}'
+expect "a migration with no statement is still asked about" ask mcp__claude_ai_Supabase__apply_migration '{"project_id": "exampleproject", "name": "m"}'
+expect "a Snowflake call whose statement is a list is still asked about" ask mcp__claude_ai_Snowflake__sql_exec_tool '{"sql": ["delete from t"]}'
+expect "a statement that is not text on another Snowflake server is still asked about" ask mcp__snowflake_rw__run_sql '{"sql": 5}'
+expect "a statement in no field the guard knows is still asked about" ask mcp__snowflake_rw__run_sql '{"body": "delete from t"}'
+expect "a notebook run is not asked about, and stays with auto mode's check" none mcp__claude_ai_Supabase__run_notebook '{"project_id": "exampleproject", "notebook_id": "n1"}'
+
 expect_bash "a lone supabase db push is not asked about, and stays with auto mode's check" none "supabase db push"
 expect_bash "a database reset is not asked about, and stays with auto mode's check" none "supabase db reset --linked"
 expect_bash "a lone supabase db query write is approved" allow "supabase db query --linked --yes 'delete from runs'"

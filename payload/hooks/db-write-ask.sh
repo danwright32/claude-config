@@ -524,6 +524,9 @@ def standing(database):
     except Exception:
         return None
 
+def readable(statement):
+    return isinstance(statement, str) and bool(statement.strip())
+
 def settle(database, approve=True):
     """Leave without asking when a standing answer covers the call: approved, or left to the
     checks that run after this hook."""
@@ -725,7 +728,8 @@ stmt = said(query)
 covered_database = calls.standing_tool_database(tool) if calls is not None else None
 
 if tool == DB_MIGRATION:
-    settle(covered_database)
+    if readable(query):
+        settle(covered_database)
     ask("apply_migration always changes the database, on " + where + ". " + stmt)
 
 # The one predicate for read only, which read-only-query-allow.sh approves by.
@@ -736,7 +740,8 @@ if tool == DB_SQL:
     ok, why = ro.read_only_approval(tool, ti)
     if ok:
         sys.exit()
-    settle(covered_database)
+    if readable(query):
+        settle(covered_database)
     ask("execute_sql is not provably read only (" + why + "), on " + where + ". " + stmt)
 # The Snowflake connection whose role can only read is judged by the predicate too, under its
 # Snowflake rules, so what read-only-query-allow.sh approves there is not asked about. Without the
@@ -745,7 +750,8 @@ if ro is not None and tool == getattr(ro, "SNOWFLAKE_TOOL", None):
     ok, why = ro.read_only_approval(tool, ti)
     if ok:
         sys.exit()
-    settle(covered_database)
+    if isinstance(ti, dict) and readable(ti.get("sql")):
+        settle(covered_database)
     ask(tool + " is not provably read only (" + why + "). " + said(ti.get("sql") if isinstance(ti, dict) else None), "2536")
 
 # Any other database tool, and a database client in a Bash command (claude-config#2536). Which
@@ -858,6 +864,7 @@ if tool == "Bash":
 try:
     change = calls.supabase_change(tool, ti)
 except Exception as e:
+    covered_database = None
     change = (tool + " could not be read (" + type(e).__name__ + "), so whether it changes a database "
               "could not be told")
 if change is not None:
@@ -884,7 +891,10 @@ except Exception as e:
 if found is None:
     sys.exit()
 why, s = found
-settle(covered_database, approve=s is not None)
+if readable(s):
+    settle(covered_database)
+elif tool in calls.ALWAYS_ASKED:
+    settle(covered_database, approve=False)
 ask(why + (", on " + where if isinstance(project, str) and project else "")
     + ("" if s is None else ". " + said(s)), "2536")
 ' "$HOOK_DIR" "$db_call" "$1" 2>/dev/null
