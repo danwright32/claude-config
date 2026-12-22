@@ -585,6 +585,47 @@ SUPABASE_DEPLOY_VALUED = {"--import-map", "-j", "--jobs"}
 SUPABASE_FUNCTIONS_OTHER = {"serve", "new", "list", "delete", "download"}
 REDIRECT = re.compile(r"&>>?|<<<|<<-?|<>|[<>]&|>>|>\||<|>")
 
+BILLED_SUPABASE_TOOLS = {"create_branch", "create_project"}
+BILLED_SUPABASE_RUN = re.compile(r"supabase (?:branches|projects) create ")
+WHOLE_SUPABASE_WRITE = re.compile(r"supabase (?:db query|migration (?:up|down|repair|squash)) ")
+CLIENT_DATABASES = {"supabase": "supabase", "snowsql": "snowflake"}
+
+
+def standing_tool_database(tool):
+    """The database an MCP tool belongs to that a standing answer can cover, or None. A tool that
+    adds to the bill is never covered."""
+    server = tool.rpartition("__")[0].lower()
+    if not server.startswith("mcp__") or _supabase_tool(tool) in BILLED_SUPABASE_TOOLS:
+        return None
+    named = [db for db in ("supabase", "snowflake") if db in server]
+    return named[0] if len(named) == 1 else None
+
+
+def standing_run_database(finding, command):
+    """The database one of bash_findings()'s findings is about that a standing answer can cover, or
+    None: never a function deploy, a run that adds to the bill, or a command that could hide one."""
+    why = finding[0]
+    if is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
+        return None
+    if why.startswith("a database client is named in a command"):
+        if re.search(r"functions|deploy|create", command):
+            return None
+        named = {CLIENT_DATABASES.get(m.group(0)) for m in CLIENT_WORD.finditer(command)}
+        return named.pop() if len(named) == 1 else None
+    return CLIENT_DATABASES.get(why.partition(" ")[0])
+
+
+def whole_supabase_write(command, found, sw, cwd):
+    """Whether the whole command is one Supabase CLI run that writes statements or migration
+    records, by both readings of it, so approving it approves nothing else."""
+    if not found or not all(WHOLE_SUPABASE_WRITE.match(f[0]) for f in found) or read_crudely(command, sw, cwd):
+        return False
+    plain = plain_supabase(command, sw, cwd)
+    if plain is None:
+        return False
+    sure, fault = asked_reading(sw, lambda: plain_supabase(command, sw, cwd))
+    return fault is None and sure == plain
+
 
 def asked_words():
     """Every word one of which a call must hold for this file to ask about it. db-write-ask.sh

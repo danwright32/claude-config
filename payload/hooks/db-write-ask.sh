@@ -3,7 +3,8 @@
 # db-write-ask.sh
 # Claude Code PreToolUse(Bash|Edit|Write|MultiEdit|mcp__.*)
 # hook: ask Dan before any database SQL call that is not read only (claude-config#2521, #2536),
-# and before an edge function deploy that turns JWT verification off, or may (#2660).
+# and before an edge function deploy that turns JWT verification off, or may (#2660). A database Dan
+# gave a standing answer for in lib/standing-answers.json is not asked about.
 #
 # On 2026-11-09 #2356's live checks sent `update <table> set <column> = <column> where false` to a
 # production database through the claude.ai Supabase connector's execute_sql, on both Macs, and
@@ -511,6 +512,28 @@ def refuse(why, how, issue):
                              + how + ", then send the command again (claude-config#" + issue + ")")
           + "\x1f" + plain(sf_notice(), *UNKEPT))
 
+def standing(database):
+    """The date of the standing answer Dan gave for a database, or None."""
+    if database is None or os.environ.get("DB_STANDING_OFF") == "1":
+        return None
+    try:
+        with open(sys.argv[1] + "/lib/standing-answers.json", "rb") as f:
+            entry = json.loads(f.read().decode("utf-8"))["databases"][database]
+        said_on = entry["on"]
+        return said_on if entry["said"].strip() and re.fullmatch(r"\d{4}-\d{2}-\d{2}", said_on) else None
+    except Exception:
+        return None
+
+def settle(database, approve=True):
+    """Leave without asking when a standing answer covers the call: approved, or left to the
+    checks that run after this hook."""
+    said_on = standing(database)
+    if said_on is None:
+        return
+    if approve:
+        release("db-write-ask.sh lets this through: Dan gave a standing answer for " + database + " on " + said_on)
+    sys.exit()
+
 try:
     d = json.loads(raw)
 except Exception:
@@ -699,8 +722,10 @@ def said(q):
     return "Statement: " + (shown or "(empty)")
 
 stmt = said(query)
+covered_database = calls.standing_tool_database(tool) if calls is not None else None
 
 if tool == DB_MIGRATION:
+    settle(covered_database)
     ask("apply_migration always changes the database, on " + where + ". " + stmt)
 
 # The one predicate for read only, which read-only-query-allow.sh approves by.
@@ -711,6 +736,7 @@ if tool == DB_SQL:
     ok, why = ro.read_only_approval(tool, ti)
     if ok:
         sys.exit()
+    settle(covered_database)
     ask("execute_sql is not provably read only (" + why + "), on " + where + ". " + stmt)
 # The Snowflake connection whose role can only read is judged by the predicate too, under its
 # Snowflake rules, so what read-only-query-allow.sh approves there is not asked about. Without the
@@ -719,6 +745,7 @@ if ro is not None and tool == getattr(ro, "SNOWFLAKE_TOOL", None):
     ok, why = ro.read_only_approval(tool, ti)
     if ok:
         sys.exit()
+    settle(covered_database)
     ask(tool + " is not provably read only (" + why + "). " + said(ti.get("sql") if isinstance(ti, dict) else None), "2536")
 
 # Any other database tool, and a database client in a Bash command (claude-config#2536). Which
@@ -806,6 +833,11 @@ if tool == "Bash":
         if not kept:
             release("db-write-ask.sh lets this through: " + "; ".join(released) + " (claude-config#2763)")
         found = kept
+    uncovered = [f for f in found if standing(calls.standing_run_database(f, command)) is None]
+    if not uncovered:
+        whole = not SPLIT and calls.whole_supabase_write(command, found, sw, cwd if isinstance(cwd, str) else "")
+        settle(calls.standing_run_database(found[0], command), whole)
+    found = uncovered
     shown = [why + ("" if s is None else ". " + said(s)) for why, s in found[:FINDINGS_SHOWN]]
     more = len(found) - len(shown)
     # An edge function deploy is not a database call, so the question says which of the two the
@@ -829,6 +861,7 @@ except Exception as e:
     change = (tool + " could not be read (" + type(e).__name__ + "), so whether it changes a database "
               "could not be told")
 if change is not None:
+    settle(covered_database, approve=False)
     ask(change, "2632")
 
 # A Supabase edge function deploy with JWT verification off, which publishes a function the
@@ -851,6 +884,7 @@ except Exception as e:
 if found is None:
     sys.exit()
 why, s = found
+settle(covered_database, approve=s is not None)
 ask(why + (", on " + where if isinstance(project, str) and project else "")
     + ("" if s is None else ". " + said(s)), "2536")
 ' "$HOOK_DIR" "$db_call" "$1" 2>/dev/null

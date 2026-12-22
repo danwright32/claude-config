@@ -1,0 +1,12 @@
+{
+  "databases": {
+    "supabase": {
+      "said": "I actually don't need to be asked on any supabase or snowflake commands either",
+      "on": "2026-12-22"
+    },
+    "snowflake": {
+      "said": "I actually don't need to be asked on any supabase or snowflake commands either",
+      "on": "2026-12-22"
+    }
+  }
+}
