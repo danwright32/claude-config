@@ -4646,7 +4646,24 @@ a here string, or from a process substitution (`cat land.sh | bash`, `bash <(cat
 xargs bash`); commands taken out of a file by a substitution and handed to eval or a shell (`eval
 "$(cat land.sh)"`, `bash -c "$(< land.sh)"`, `source <(cat land.sh)`); a shell run on a file that
 find or xargs names only as it runs (`find . -exec bash {} \;`); and a script file run beneath
-five others, which is as deep as scripts are read (`MAX_DEPTH` in `lib/shell-words.py`). Counted
+five others, which is as deep as scripts are read (`MAX_DEPTH` in `lib/shell-words.py`). Since
+#5403 a word zsh fills with a file's name is refused the same way: zsh runs the commands inside a
+word written `=(...)` at the start of a word, writes what they print to a file, and puts that
+file's name in the word's place, so a shell handed the word as its script file or on its input,
+and a `source` of it, run commands that are in no file a gate can read (`bash =(echo git push
+origin HEAD:main)`, `source =(cat land.sh)`, `bash < =(cat land.sh)`, and the word glued to the
+redirection, `bash <=(cat land.sh)`). Until then the word's first piece was read as the name of a
+script file that is not there, and such a push passed every merge gate while the same push typed,
+or handed to `bash -c`, was refused. The command is now read a second time with each such word as
+one word, beside the first reading, so nothing the first refuses is let through, and a script
+file or a string that stands behind such a word is read as well (`bash --rcfile =(echo true)
+land.sh`). The word is refused whatever it would run, as the same command written with `<(...)`
+is, and its text is never read, even where it is an `echo`: zsh's own `echo` rewrites backslash
+escapes, so the text written is not always the script that runs. Where no shell runs the word
+(`cat =(...)`, `diff =(...) =(...)`, a script's argument, the word in quotes) the command is
+answered as before, and of 58 everyday commands `test-merge-file-word.sh` asks of the reader, the
+forms with `=(...)` and `<(...)` among them, none was refused before the change and none is after
+it. Not read: the word inside a script file, as with the other refused forms. Counted
 on 2026-12-02 over the 188,331 Bash calls the personal MacBook's session records hold: 42 calls
 feed a shell a file with `<`, 11 pipe a file into a shell, 2 hand a shell a process substitution,
 3 hand eval or a shell `$(cat <file>)`, 9 feed a shell a here document, 13 run a shell or a
