@@ -62,12 +62,12 @@ def gh_program(program=None):
     return program or os.environ.get("DRAFTS_UNTIL_TURN_GH") or "gh"
 
 
-def ask(exe, args, env=None, given=None):
+def ask(gh_and_its_words, env=None, given=None):
     seconds = READ_SECONDS if given is None else min(READ_SECONDS, given.left())
     if seconds <= 0:
         return None, f"no time was left of the {given.said()} to ask gh", ""
     try:
-        proc = subprocess.run([exe] + args, stdin=subprocess.DEVNULL, capture_output=True,
+        proc = subprocess.run(gh_and_its_words, stdin=subprocess.DEVNULL, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=seconds, env=env)
     except OSError as e:
         return None, f"could not run gh ({e})", ""
@@ -79,7 +79,8 @@ def ask(exe, args, env=None, given=None):
 
 
 def read(repo, program=None, env=None, given=None):
-    rc, out, err = ask(gh_program(program), api_args(repo), env, given)
+    gh = gh_program(program)
+    rc, out, err = ask([gh] + api_args(repo), env, given)
     if rc is None:
         return "unread", out
     if rc == 0:
@@ -87,35 +88,35 @@ def read(repo, program=None, env=None, given=None):
     return judge(rc, out + ("\n" if out else "") + err)
 
 
-def repository_unseen(repo, exe, env, given):
-    rc, out, err = ask(exe, ["api", f"repos/{repo}", "--silent"], env, given)
+def repository_unseen(repo, gh, env, given):
+    rc, out, err = ask([gh, "api", f"repos/{repo}", "--silent"], env, given)
     if rc is None:
         return out
     return "" if rc == 0 else failed(rc, out + ("\n" if out else "") + err)
 
 
-def other_accounts(exe, given):
-    rc, out, err = ask(exe, ["auth", "status"], None, given)
+def other_accounts(gh, given):
+    rc, out, err = ask([gh, "auth", "status"], None, given)
     if rc is None:
         return []
     listed = ACCOUNT.findall(out + "\n" + err)
     return list(dict.fromkeys(name for name, active in listed if active != "true"))
 
 
-def account_env(exe, account, given):
-    rc, out, _ = ask(exe, ["auth", "token", "-u", account], None, given)
+def account_env(gh, account, given):
+    rc, out, _ = ask([gh, "auth", "token", "-u", account], None, given)
     token = (out or "").strip() if rc == 0 else ""
     return dict(os.environ, GH_TOKEN=token) if token else None
 
 
 def read_any_account(repo, program=None, given=None):
-    exe = gh_program(program)
+    gh = gh_program(program)
     waiting, listed, first = [None], False, ""
     while waiting:
         env = waiting.pop(0)
-        verdict, why = read(repo, exe, env, given)
+        verdict, why = read(repo, gh, env, given)
         if (verdict, why) == ("off", "no-switch"):
-            unseen = repository_unseen(repo, exe, env, given)
+            unseen = repository_unseen(repo, gh, env, given)
             if not unseen:
                 return verdict, why
             verdict, why = "unread", unseen
@@ -124,7 +125,7 @@ def read_any_account(repo, program=None, given=None):
         first = first or why
         if not listed:
             listed = True
-            envs = (account_env(exe, name, given) for name in other_accounts(exe, given))
+            envs = (account_env(gh, name, given) for name in other_accounts(gh, given))
             waiting = [e for e in envs if e]
     return "unread", f"no account gh is logged in as here could read {repo} ({first})"
 

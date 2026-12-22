@@ -231,6 +231,12 @@ REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
 if [ -n "$REPO" ]; then
   out="$(python3 "$LIB" judge --rc 0 < "$REPO/.claude/drafts-until-turn.json" 2>&1)"
   check_eq "#5018 claude-config's own switch is on" "on" "$out"
+  seen="$(python3 -B -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("scan", sys.argv[1])
+scan = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scan)
+print(" ".join(sorted(scan.py_runs(open(sys.argv[2], encoding="utf-8").read()))))' "$REPO/tools/gh-bulk-scan.py" "$LIB" 2>&1)"
+  check_eq "#5605 the bulk scan sees the reader run gh, by the word of each call it writes out" "* api auth" "$seen"
 else
   echo "SUITE-PART-UNMEASURED $DIR/.. is not the payload of a claude-config checkout, so claude-config's own switch was not read"
 fi
