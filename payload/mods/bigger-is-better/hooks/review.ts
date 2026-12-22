@@ -1,12 +1,3 @@
-// The bigger is better guard's reviews: what its record files add up to, and the weekly line.
-// Pure: it is handed what the files hold and answers counts and sentences, so the mod's tests,
-// the review script (payload/hooks/lib/bigger-is-better-review.mjs) and the question the pairings
-// feature words all count with the same code. Nothing it answers holds a path, a branch, a
-// repository or a session: a label comes out only where it is one from the two fixed lists.
-//
-// Every count is a join a script can run over the lines the mod writes. A count whose line no
-// module writes yet answers as not measured, never as zero.
-
 import { among } from './kept-values.ts'
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-4.ts'
 import { pairingName, samePairing, type KindOfWork, type Pairing, type PairingsRead, type WhatItIsFor } from './pairings-format-1.ts'
@@ -33,10 +24,9 @@ const WOULD_HOLD_KIND = 'would-have-held'
 export const LET_THROUGH_KIND = 'let-through'
 /** Kinds the review counts from that no module writes yet. A count resting on one answers as not measured until a line of it is read. */
 export const NOT_WRITTEN_YET: readonly string[] = []
-/** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
   decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
-  events: ['loaded', OFF_KIND, 'refused', WOULD_HOLD_KIND, HOLD_KIND, LET_THROUGH_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read'],
+  events: ['loaded', OFF_KIND, 'refused', WOULD_HOLD_KIND, HOLD_KIND, LET_THROUGH_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read', 'swept'],
   errors: ['error'],
 } as const
 /** How long Claude Code waits for a guard to answer before it refuses the call. */
@@ -84,9 +74,7 @@ export type Tallies = {
   last: number | undefined
   sessions: number
   loaded: number
-  /** The session starts with the off switch set. */
   switchedOff: number
-  /** The let through lines, by why the change was let through: a line is written once a session for a reason, a subject, what held it and a tool. */
   letThrough: { asleep: number; seeding: number; other: number }
   holds: Holds
   wouldHold: Holds
@@ -94,7 +82,6 @@ export type Tallies = {
   pairs: PairTally[]
   unlabeled: number
   released: number
-  /** Picks left out because their job was offered again and Dan answered the offer made in their place. */
   offeredAgain: number
   seeded: { measured: boolean; count: number }
   exempt: { byReason: [string, number][]; crossed: number }
@@ -102,17 +89,14 @@ export type Tallies = {
   through: { pairing: Pairing; jobs: number }[]
   throughElsewhere: number
   unseen: { lines: number; files: number }
-  /** The calls the watcher did not judge, each counted once however many lines it left, and those of them the end of a turn or of a session stopped waiting for. */
   neverJudged: { calls: number; atEnd: number }
   owed: { unanswered: number; overdue: number; notDue: number }
-  /** Answers to a question asked with the session's recommendation, and those Dan chose as recommended; at the judge step, each of its two answers apart. */
   recommended: { answered: number; followed: number; judge: { met: number; metFollowed: number; notMet: number; notMetFollowed: number } }
-  /** The times Dan typed in place of choosing, and the questions he typed at. The lines counted hold none of his words. */
   typed: { times: number; questions: number }
   mergesNoResult: number
   judged: { count: number; median: number; p90: number; max: number }
-  /** The reads of the stored offers a merge judgment timed, and the slowest of them with how many offers it read. */
   offersRead: { count: number; slowest?: { ms: number; offers: number } }
+  store?: { chars: number; limit: number; at: number }
   errors: number
 }
 
@@ -139,12 +123,6 @@ type Step =
 const noHolds = (measured: boolean): Holds => ({ measured, episodes: 0, caught: 0, late: 0, falseHold: 0, crossed: 0, otherPass: 0, unknownPick: 0, nothing: 0 })
 const pairKey = (k: string, f: string) => `${k}\n${f}`
 
-/**
- * The counts of the three record files, each read once. `since` leaves out what was written before
- * it; what a count joins to (the pick behind a claim, the answer to a question) is read from every
- * line whenever it was written. A line that is not one record, or names no kind, time or session,
- * is counted as unread and never dropped unseen.
- */
 export const tally = (records: Records, pairings: PairingsRead, o: { now: number; since?: number }): Tallies => {
   const inWindow = (t: number) => (o.since === undefined || t >= o.since) && t <= o.now
   const found = (src: Source) => ({ state: src.state, ...(src.state === 'unreadable' ? { why: src.why } : {}), lines: 0, unread: 0 })
@@ -185,12 +163,12 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let crossed = 0
   let errors = 0
   const unseen = { lines: 0, files: 0 }
-  // Each call the watcher did not judge, and whether an end stopped waiting for it.
   const unjudgedCalls = new Map<string, boolean>()
   const recommended: Tallies['recommended'] = { answered: 0, followed: 0, judge: { met: 0, metFollowed: 0, notMet: 0, notMetFollowed: 0 } }
   let typedTimes = 0
   const typedAt = new Set<string>()
   const offersRead: Tallies['offersRead'] = { count: 0 }
+  let store: Tallies['store']
 
   const each =(name: keyof Records, take: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
     const src = records[name]
@@ -224,7 +202,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     const subject = text(l.subject)
     if (kind === 'offered') {
       step(session, { t, n: n++, what: 'offered' })
-      // The last offer made in place of a pick is the one the guard keeps for it.
       if (offer !== undefined) for (const old of picksReplaced(l.replaced)) offeredInPlace.set(old, offer)
     } else if (kind === 'picked' || kind === 'declined') {
       if (offer !== undefined) answeredOffers.add(offer)
@@ -239,8 +216,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (subject !== undefined && offer !== undefined) step(session, { t, n: n++, what: 'claimed', subject, offer })
     } else if (kind === 'exempt') {
       if (subject !== undefined) step(session, { t, n: n++, what: 'exempt', subject })
-      // Only an urgent patch's exemption names the question it owes. One handed to a dispatched agent
-      // writes a second line naming the same question, and is one patch.
       const patch = text(l.owed)
       if (inWindow(t) && (patch === undefined || !patches.has(patch))) {
         if (patch !== undefined) patches.add(patch)
@@ -251,7 +226,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (subject !== undefined) step(session, { t, n: n++, what: 'pass', subject })
       if (kind === 'paired') paired.push({ t, k: l.kindOfWork, f: l.whatItIsFor })
       else if (inWindow(t)) {
-        // A release and a dispatched agent's claim under it each write a line naming the offer, and are one release.
         if (kind === 'released' && (offer === undefined || !releases.has(offer))) {
           if (offer !== undefined) releases.add(offer)
           released += 1
@@ -261,7 +235,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (offer !== undefined && (results.get(offer)?.t ?? -1) <= t) results.set(offer, { t, verdict: l.verdict })
     } else if (kind === 'owed') {
       const id = text(l.owed)
-      // A worded question and a released job's are due from the moment they are kept; an urgent patch's comes due by a line of its own.
       if (id !== undefined && !owed.has(id)) owed.set(id, { kind: l.owedKind, due: l.owedKind === 'worded' || l.owedKind === 'released' ? t : undefined })
     } else if (kind === 'owed-due') {
       const q = owed.get(text(l.owed) ?? '')
@@ -316,8 +289,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       }
     } else if (kind === 'unjudged') {
       if (inWindow(t)) {
-        // One call can leave several lines: one at an end that stopped waiting, then one when its
-        // judgment fails, or one for each checkout it could not read. A line naming no call counts by itself.
         const id = text(l.call)
         const key = id === undefined ? `line ${unjudgedCalls.size}` : `${text(l.session) ?? ''} ${id}`
         unjudgedCalls.set(key, (unjudgedCalls.get(key) ?? false) || l.why === 'end-wait-ran-out')
@@ -334,6 +305,10 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
         offersRead.count += 1
         if (offersRead.slowest === undefined || ms > offersRead.slowest.ms) offersRead.slowest = { ms, offers }
       }
+    } else if (kind === 'swept') {
+      const chars = count(l.chars)
+      const limit = count(l.limit)
+      if (chars !== undefined && limit !== undefined && limit > 0 && l.short === false && t <= o.now && (store === undefined || t > store.at)) store = { chars, limit, at: t }
     }
   })
 
@@ -343,7 +318,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
 
   const measured = (kind: string) => seen.has(kind) || !NOT_WRITTEN_YET.includes(kind)
 
-  // What followed each hold, session by session, in the order the lines were written.
   const holds = noHolds(measured(HOLD_KIND))
   const wouldHold = noHolds(true)
   const offers = { refused: 0, runs: 0, caught: 0, neverFollowed: 0 }
@@ -397,8 +371,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (refusedRun) offers.neverFollowed += 1
   }
 
-  // A pick whose job was offered again, once Dan answered the offer made in its place, is the same
-  // job as that answer: counted once, under the later offer where he picked there.
   let offeredAgain = 0
   for (const [old, by] of offeredInPlace) {
     const pick = picks.get(old)
@@ -407,7 +379,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (inWindow(pick.t)) offeredAgain += 1
   }
 
-  // The picks, by pairing. A release and a seeded pass write no picked line, so neither is one.
   const pairs = new Map<string, PairTally>()
   const pairOf = (k: KindOfWork, f: WhatItIsFor): PairTally => {
     const key = pairKey(k, f)
@@ -437,7 +408,6 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   }
   for (const k of KINDS_OF_WORK) for (const f of WHAT_IT_IS_FOR) if (declined.has(pairKey(k, f))) pairOf(k, f).declined = declined.get(pairKey(k, f)) ?? 0
 
-  // The jobs each exempt pairing let through, from the day it was decided.
   const active = 'pairings' in pairings ? pairings.pairings : []
   const under = (j: { t: number; k: unknown; f: unknown }, p: Pairing) => samePairing({ kindOfWork: j.k, whatItIsFor: j.f }, p) && j.t >= Date.parse(`${p.decided}T00:00:00.000Z`) && j.t <= o.now
   const through = active.map(pairing => ({ pairing, jobs: paired.filter(j => under(j, pairing)).length }))
@@ -491,6 +461,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     mergesNoResult,
     judged: { count: times.length, median: at(0.5), p90: at(0.9), max: times[times.length - 1] ?? 0 },
     offersRead,
+    ...(store !== undefined ? { store } : {}),
     errors,
   }
 }
@@ -531,7 +502,6 @@ const holdLines = (h: Holds, said: string): string[] => [
   `    nothing followed in that session: ${h.nothing}`,
 ]
 
-/** The review as it is printed: counts and the two fixed lists' labels, and nothing else a record held. */
 export const reviewLines = (t: Tallies): string[] => {
   const out: string[] = ['Bigger is better review']
   const files = FILES.map(name => ({ name, ...t.files[name] }))
@@ -550,7 +520,6 @@ export const reviewLines = (t: Tallies): string[] => {
   out.push('', 'At the first change')
   out.push(...holdLines(t.holds, 'Held'))
   out.push(...holdLines(t.wouldHold, 'Would have held, recording only'))
-  // Each is a change that ran, so the watcher counted it under would have held too.
   out.push(
     `  Let through where it would have held: ${t.letThrough.asleep} while the Mac was asleep, ${t.letThrough.seeding} while this Mac's baseline was being seeded${t.letThrough.other > 0 ? `, ${t.letThrough.other} for a reason this script does not know` : ''}.`,
   )
@@ -617,6 +586,12 @@ export const reviewLines = (t: Tallies): string[] => {
     slowest !== undefined
       ? `  Reads of the stored offers before a merge: ${t.offersRead.count} timed, the slowest ${slowest.ms} ms over ${many(slowest.offers, 'offer')}.`
       : '  Reads of the stored offers before a merge: not measured (no merge was judged against stored offers in these records).',
+  )
+  const days = t.store === undefined ? 0 : Math.floor((t.now - t.store.at) / DAY_MS)
+  out.push(
+    t.store !== undefined
+      ? `  The guard's store: ${t.store.chars.toLocaleString('en-US')} of the ${t.store.limit.toLocaleString('en-US')} characters it can hold (${Math.round((t.store.chars / t.store.limit) * 100)}%), read ${days === 0 ? 'today' : `${many(days, 'day')} ago`}, when it last moved finished records out to its archive file.`
+      : "  The guard's store: not measured (no clearing out of it went through the whole store in these records).",
   )
   out.push(`  Errors of the mod's own: ${t.errors}.`)
   return out

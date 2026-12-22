@@ -474,6 +474,16 @@ many as fit in 256 characters, and counts the rest along with every key the reco
 which the served app chooses. A `start` that cannot make the run's folder under `kept` exits 8
 with `start-error` and names that folder; it is never reported as `run-not-kept`.
 
+How much of a file in the receipt folder is read at all is held to a limit too (#5382, #5578), by
+one read every reader shares, `verification.read_capped`. The end of a log reads only its last
+4096 bytes. Anything read whole has a limit, and a file past it is refused by its name and size,
+unread: a picture past 16 MiB (`screenshots-picture-too-large`), a receipt beside the run past
+1 MiB (refused as `receipt-disagrees`), and, in `shoot_native.py`, an `areas.json` past 1 MiB or
+a row count past 1 KiB. A test in `test_receipt_folder.py` reads the harness and `shoot_native.py`
+and fails, naming the file and line, on any read of a receipt folder file outside that one read,
+or on a limit handed to it that is not one of the limits the test lists, each with its basis:
+measured from kept runs, fixed by the file's format, or chosen where there was nothing to measure.
+
 The receipt folder itself cannot be swapped for another (#5352). Every profile refuses the
 renaming, removing, replacing and making of each receipt folder's name, of the folder they are
 all in, and of each run's `worktree`, so no app can leave a symlink where the harness then writes
@@ -515,12 +525,12 @@ beside it must still be that record (the warn mode rule below).
 
 A run is run by the scripts it started with (#5419). `start` copies this skill, its tests left out,
 into `kept/<id>/skill/` and starts the run's supervisor from that copy. `run_session.py` drive,
-stop, status and screenshots, `screenshots.py shoot`, and `verification.py` record render and
+stop, status, screenshots and compare, `screenshots.py shoot`, and `verification.py` record render and
 receipt show hand themselves to that copy before anything else of theirs loads, and the commands
 above are typed as they are. The copy is made whole or not at all, and a copy missing the script
 asked for is refused as `run-copy-incomplete` (exit 8). A run with no copy, started before this, is
 run by whatever is installed. The base run of a comparison is started with `--scripts-of <head
-receipt id>` (#5468): that start is run by the head run's copy, and the base keeps no copy of its
+receipt id>` (#5468), as `run_session.py compare` starts it (#5277): that start is run by the head run's copy, and the base keeps no copy of its
 own, only a link to the head's, so the two runs run one version and keep one copy between them. A
 head run that keeps no copy is refused as `run-copy-missing` (exit 3): start the head run again, then
 the base run. A base start not run through the installed `run_session.py`, so not by the head run's
@@ -826,14 +836,16 @@ The runner's brief:
 >    `python3 ~/.claude/skills/verification-guides/scripts/run_session.py stop <receipt id>`.
 >    When `stop` exits non zero, report its refusal word for word in your hand back and start no
 >    further run: the app may still be running and holding its port.
-> 7. When step 5 listed pictures, take the base's and write the section. Start a run of the base
->    (`git -C <path> fetch origin <base sha>`, then `run_session.py start --repo <path> --sha <base sha> --areas <a,b> --scripts-of <head receipt id>`),
->    shoot it (`screenshots.py shoot <base receipt id> --side base --areas-file <scratch>/areas.json`)
->    and stop it, always. Then
->    `python3 ~/.claude/skills/verification-guides/scripts/run_session.py screenshots <head receipt id> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <base receipt id>`
->    publishes the pictures and writes the `## Screenshots` section into the PR's description
->    itself. Keep what it printed or its refusal word for word. After a refusal the description
->    is not known to hold this run's pictures: do not write them in any other way.
+> 7. When step 5 listed pictures and step 6's stop exited 0, take the base's and write the section
+>    with one command:
+>    `python3 ~/.claude/skills/verification-guides/scripts/run_session.py compare <head receipt id> --base <base sha> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n>`.
+>    It runs the base, shoots it, always stops it, then publishes the pictures and writes the
+>    `## Screenshots` section into the PR's description itself. Keep what it printed or its refusal
+>    word for word. Where only the write was refused, its last line, `base-run-kept`, names the
+>    same command with `--base-receipt <base receipt id>`, which writes again from the base run it
+>    kept without running it: run that once the refusal before it is dealt with, never a new base
+>    run. After a refusal the description is not known to hold this run's pictures: do not write
+>    them in any other way.
 > 8. Write the draft `{"receipt_id", "nonce", "areas": [{"area", "checks": [{"id", "result", "note", "blame"}], "done_when": [{"id", "result", "note"}], "screenshots", "guide_edits": [{"check_id", "new", "why"}]}]}`
 >    to `<scratchpad>/verify-<n>/draft.json`, render it with
 >    `python3 ~/.claude/skills/verification-guides/scripts/verification.py record render --pr-body <scratchpad>/verify-<n>/body.md < <scratchpad>/verify-<n>/draft.json > <scratchpad>/verify-<n>/comment.md`,
@@ -847,7 +859,8 @@ The runner's brief:
 ### Screenshots, when a touched area declares screens
 
 [scripts/screenshots.py](scripts/screenshots.py) takes and publishes them, and the runner's own
-`run_session.py screenshots` writes them into the pull request's description (claude-config#5227),
+`run_session.py compare` runs the base and writes them into the pull request's description
+(claude-config#5227, #5277),
 so a run that passes leaves the merge check's pictures check nothing to refuse. Steps 5 and 7 of
 the runner's brief are these, in the same run:
 
@@ -872,10 +885,30 @@ the runner's brief are these, in the same run:
    scale of 1, 2 or 3, and reported at least the minimum rows; a run of zero tests passes, so the
    picture is the proof. A SwiftPM command needs `--disable-sandbox`, since the run's own sandbox
    already wraps it.
-2. Shoot the base: `run_session.py start ... --scripts-of <head receipt id>` at the PR's `baseRefOid` (fetch it first), `shoot ... --side base`,
-   then `run_session.py stop`. One run at a time per project, so the base run follows the head run's stop.
-3. Write the section: `run_session.py screenshots <head receipt id> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <id>`.
-   It publishes the pictures, then writes the `## Screenshots` block into the description on
+2. Shoot the base and write the section, in one command (claude-config#5277):
+   `run_session.py compare <head receipt id> --base <the PR's baseRefOid> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n>`.
+   One run at a time per project, so it refuses a head run that has not stopped (`head-running`,
+   exit 5) and one whose stop did not end clean, with the refusals `stop` gave it
+   (`head-stop-unclean`, exit 8: its app may still hold the port the base run would be checked
+   against), and a base run is never taken at the head, so it refuses a `--base` at the head run's
+   commit (`base-is-head`, exit 6); neither runs anything, and neither does an areas file that
+   names none of the head run's areas (`base-areas-none`) or whose run areas declare no screens
+   (`screenshots-no-screens`). It fetches the base commit from origin where the checkout lacks it
+   (`base-fetch-failed`, exit 3, when it cannot), starts the base run with `--scripts-of <head
+   receipt id>` and only the head run's areas the areas file names (an area the pull request adds
+   has no base picture), shoots it with `--side base`, and stops it whatever the shoot did: a stop
+   that refuses is said first, with what the shoot refused or did not save after it, and nothing is
+   written. A stop signal (SIGTERM, SIGINT or SIGHUP) while the base run is shot ends the shoot;
+   one while it starts or stops waits for that to finish; either way the base run is stopped,
+   `compare-signalled` is said, beside any refusal of the start or the stop, and nothing is
+   written. It prints what the start, the stop and the write each print, in that order.
+   Where only the write is refused, a last line, `base-run-kept`, names the rerun:
+   `run_session.py compare <head receipt id> --base-receipt <base receipt id> ...` with the rest
+   as before, which writes from that kept base run without running it again. It refuses a base
+   run that has not stopped (`base-running`), whose stop did not end clean (`base-stop-unclean`,
+   where only `--base` and a new base run go on), or that is at the head's commit. `run_session.py
+   screenshots`, which `compare` runs for the write, takes the same words with `--base-receipt`.
+3. The write publishes the pictures, then writes the `## Screenshots` block into the description on
    GitHub. It refuses a missing picture by area, screen, side, width and theme before uploading anything.
    In a private repository, and in a public one whose screens all use a seed declared synthetic, it
    adds the pictures to the orphan `pr-screenshots` branch through GitHub's git data API (no push),

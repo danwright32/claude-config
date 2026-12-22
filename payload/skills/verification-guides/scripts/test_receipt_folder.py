@@ -30,6 +30,7 @@ import run_fixture as runs  # noqa: E402
 import test_run_session_egress as forged  # noqa: E402
 import verification as v  # noqa: E402
 import children  # noqa: E402
+import permissions  # noqa: E402
 
 # Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
 tearDownModule = children.end_of_suite
@@ -466,7 +467,8 @@ class RecordAndCopyTests(unittest.TestCase):
             self.leave("x" * (egress.BESIDE_MAX + 1))
         for left, how in ((gone, "it is gone"), (lambda: self.leave("{"), "it is not JSON"),
                           (lambda: self.leave("[]"), "it is not a receipt"), (a_pipe, "it is not a file"),
-                          (a_symlink, "it could not be opened as a file"), (too_much, "it is larger than any receipt")):
+                          (a_symlink, "it could not be opened as a file"), (too_much, "it is larger than any receipt the harness writes (receipt.json is %d bytes"
+                                     % (egress.BESIDE_MAX + 1))):
             with self.subTest(how=how):
                 left()
                 rec = run_session.update_receipt(self.rdir)
@@ -1274,12 +1276,15 @@ ELSEWHERE = {
     "v.tally_unseen_write": "the same, written",
     "shots.write_section": "the pictures a run's drive calls left, for the pull request's Screenshots section, with"
                            " each run's own record handed over in place of the receipt beside it",
+    "shots.shoot": "the run's own record, read by load_record, for its areas, and whether each picture a drive call"
+                   " was asked for is there, looked for through picture; compare shoots the base run with it",
     "kernel_readings.kernel_reading": "this Mac's own measurements of its kernel's connection log",
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
            "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
            "v.parse_guide", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
-           "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "shots.parse_block", "shots.ui_areas")
+           "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "v.read_capped", "shots.parse_block",
+           "shots.ui_areas", "shots.required_shots", "shots.label")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
 # one of these reaches a receipt folder by none of the names the scan follows.
 ONLY_IN = {
@@ -1811,6 +1816,247 @@ class PictureLimitTests(unittest.TestCase):
         self.assertEqual(data[:4], b"\x89PNG")
 
 
+class CappedReadTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "serve.log")
+
+    def leave(self, head, size):
+        with open(self.path, "wb") as f:
+            f.write(head)
+            f.truncate(size)
+
+    def read(self, most, part=None):
+        with open(self.path, "rb") as f:
+            return v.read_capped(f, "serve.log", most, part)
+
+    def test_a_file_within_its_limit_is_read_whole(self):
+        self.leave(b"line\n", 1000)
+        self.assertEqual(len(self.read(1000)), 1000)
+
+    def test_a_file_over_its_limit_is_refused_by_name_and_size_unread(self):
+        size = 64 << 20
+        self.leave(b"line\n", size)
+        import tracemalloc
+        tracemalloc.start()
+        try:
+            with self.assertRaises(OSError) as refused:
+                self.read(1 << 20)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(refused.exception.errno, errno.EFBIG)
+        self.assertIn("serve.log", str(refused.exception))
+        self.assertIn(str(size), str(refused.exception))
+        self.assertLess(peak, 1 << 20, "the refused file was read into memory: peak %d bytes" % peak)
+
+    def test_the_end_of_a_log_is_its_last_part_whatever_its_size(self):
+        with open(self.path, "wb") as f:
+            f.truncate(64 << 20)
+            f.seek(0, os.SEEK_END)
+            f.write(b"the last line\n")
+        self.assertEqual(self.read(14, "end"), b"the last line\n")
+
+    def test_the_start_of_a_file_is_its_first_part_whatever_its_size(self):
+        self.leave(b"\x89PNG", 64 << 20)
+        self.assertEqual(self.read(4, "start"), b"\x89PNG")
+
+    def test_a_part_that_is_neither_end_is_refused(self):
+        self.leave(b"x", 1)
+        with self.assertRaises(ValueError):
+            self.read(1, "middle")
+
+
+LIMITED_READ = ("verification.py", "read_capped")
+FOLDER_OPENERS = ("receipt_folder", "alone", "in_shown")
+FILE_OPENERS = ("open", "os.fdopen", "io.open")
+EVERY_READ_IS_THE_FOLDERS = ("shoot_native.py",)
+READ_METHODS = ("read", "read1", "readline", "readlines", "readinto", "readall", "read_text", "read_bytes")
+READ_CALLS = ("os.read", "os.pread", "os.readv", "json.load", "pickle.load", "marshal.load", "shutil.copyfileobj",
+              "mmap.mmap")
+LIMITS = {
+    "PICTURE_MAX": "a picture a drive call left: 16 MiB, about seventeen times the largest of 1,232 screenshots kept"
+                   " on this Mac (972,665 bytes, measured 2026-12-21); the headroom is chosen",
+    "BESIDE_MAX": "the receipt beside the run: 1 MiB, about fifty times the largest of 209 kept receipts (19,794"
+                  " bytes, measured 2026-12-21); the headroom is chosen",
+    "QUOTED_LOG_MOST": "the end of a log quoted in a message: only its last part is read, never refused",
+    "QUOTED_MOST": "egress's name for QUOTED_LOG_MOST",
+    "AREAS_MOST": "an areas.json the native shot helper reads: 1 MiB, about eighty times the largest of 209 kept"
+                  " (12,430 bytes, measured 2026-12-21); the headroom is chosen",
+    "ROWS_MOST": "a row count an offscreen test writes: a whole number of up to nine digits and its line end; no"
+                 " native shot is kept on this Mac to measure, so 1 KiB is chosen",
+    "PNG_HEAD": "a PNG's first 24 bytes, its signature and header up to the height: the format's, not chosen",
+}
+
+
+def limited_sources():
+    sources = harness_sources()
+    for name in EVERY_READ_IS_THE_FOLDERS:
+        with open(os.path.join(HERE, name)) as f:
+            sources[name] = f.read()
+    return sources
+
+
+def unlimited_reads(sources):
+    import ast
+    found, used, calls, takes = [], set(), [], {}
+
+    def said(node):
+        return ast.unparse(node)
+
+    def last(node):
+        return said(node).split(".")[-1]
+
+    def find(name, node, function, what):
+        found.append("%s:%d: in %s, %s: %s" % (name, node.lineno, function, what, said(node)[:120]))
+
+    for name, text in sources.items():
+        held, files = {}, {}
+
+        def of_folder(expr, function):
+            return name in EVERY_READ_IS_THE_FOLDERS or any(
+                (isinstance(n, ast.Call) and last(n.func) in FOLDER_OPENERS)
+                or (isinstance(n, ast.Name) and n.id in held.get(function, ())) for n in ast.walk(expr))
+
+        def judge(node, function, receiver, what):
+            if (name, function) == LIMITED_READ:
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "read" and len(node.args) == 1 and not node.keywords):
+                    find(name, node, function, "reads with no size limit in the limited read")
+            elif receiver is not None and of_folder(receiver, function):
+                find(name, node, function, "%s a file of the receipt folder outside the limited read: read it through"
+                                           " v.read_capped with a limit named in LIMITS" % what)
+
+        def walk(node, function):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function = node.name
+                params = [a.arg for a in node.args.posonlyargs + node.args.args]
+                if "most" in params:
+                    defaults = node.args.defaults
+                    at = params.index("most") - (len(params) - len(defaults))
+                    takes[node.name] = (params.index("most"), defaults[at] if at >= 0 else None, name, node)
+            elif isinstance(node, ast.Assign) and of_folder(node.value, function):
+                held.setdefault(function, set()).update(t.id for t in node.targets if isinstance(t, ast.Name))
+            elif isinstance(node, ast.withitem) and isinstance(node.optional_vars, ast.Name):
+                if of_folder(node.context_expr, function):
+                    held.setdefault(function, set()).add(node.optional_vars.id)
+                if isinstance(node.context_expr, ast.Call) and said(node.context_expr.func) in FILE_OPENERS:
+                    files.setdefault(function, set()).add(node.optional_vars.id)
+            elif isinstance(node, ast.Call):
+                callee = said(node.func)
+                if callee in READ_CALLS:
+                    judge(node, function, node.args[0] if node.args else None, "reads")
+                elif isinstance(node.func, ast.Attribute) and node.func.attr in READ_METHODS:
+                    judge(node, function, node.func.value, "reads")
+                else:
+                    calls.append((name, node, function, last(node.func)))
+            elif isinstance(node, (ast.For, ast.comprehension)) and (
+                    (isinstance(node.iter, ast.Name) and node.iter.id in files.get(function, ()))
+                    or (isinstance(node.iter, ast.Call) and said(node.iter.func) in FILE_OPENERS)):
+                judge(node.iter, function, node.iter, "iterates")
+            for child in ast.iter_child_nodes(node):
+                walk(child, function)
+        walk(ast.parse(text), "<module>")
+
+    def limit(node):
+        return isinstance(node, (ast.Name, ast.Attribute)) and last(node) in LIMITS
+
+    def handed(node, callee):
+        for k in node.keywords:
+            if k.arg == "most":
+                return k.value
+        at = takes[callee][0]
+        return node.args[at] if at < len(node.args) else None
+
+    limited = {LIMITED_READ[1]}
+    while True:
+        more = {function for _, node, function, callee in calls if callee in limited and callee in takes
+                and function in takes and isinstance(handed(node, callee), ast.Name)
+                and handed(node, callee).id == "most"} - limited
+        if not more:
+            break
+        limited |= more
+    for name, node, function, callee in calls:
+        if callee not in limited or callee not in takes:
+            continue
+        given = handed(node, callee)
+        if given is None:
+            given = takes[callee][1]
+        if limit(given):
+            used.add(last(given))
+        elif not (isinstance(given, ast.Name) and given.id == "most" and function in limited):
+            find(name, node, function, "hands %s a limit that is not one named in LIMITS" % callee)
+    for callee in limited:
+        if callee in takes and takes[callee][1] is not None and not limit(takes[callee][1]):
+            find(takes[callee][2], takes[callee][3], callee, "takes by default a limit that is not one named in LIMITS")
+    return found, used
+
+
+def limited_back(added, to):
+    sources = limited_sources()
+    sources[to] += "\n\n" + added
+    return unlimited_reads(sources)[0], len(sources[to].splitlines()) - len(added.splitlines())
+
+
+class LimitedReadScanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.found, cls.used = unlimited_reads(limited_sources())
+
+    def test_every_read_of_a_file_the_app_wrote_in_the_receipt_folder_has_a_limit(self):
+        self.assertEqual(self.found, [], "\n" + "\n".join(self.found))
+
+    def test_every_limit_listed_is_still_used(self):
+        self.assertEqual(sorted(set(LIMITS) - self.used), [], "a limit that is listed is gone: take it off the list")
+
+    PLANTED = {
+        "a file of the folder read whole": ("egress.py",
+            "def peek(rdir):\n    with os.fdopen(alone(rdir, 'serve.log', os.O_RDONLY), 'rb') as f:\n"
+            "        return f.read()\n"),
+        "a file of the folder read by its descriptor": ("egress.py",
+            "def peek(rdir):\n    fd = in_shown(rdir, 'serve.log', os.O_RDONLY)\n    return os.read(fd, 1 << 40)\n"),
+        "a file of the folder read as JSON": ("egress.py",
+            "def peek(rdir):\n    with os.fdopen(alone(rdir, 'x.json', os.O_RDONLY)) as f:\n        return json.load(f)\n"),
+        "a file of the folder read a line at a time": ("egress.py",
+            "def peek(rdir):\n    with os.fdopen(alone(rdir, 'serve.log', os.O_RDONLY)) as f:\n"
+            "        return [line for line in f]\n"),
+        "a file reached through the folder's descriptor": ("egress.py",
+            "def peek(rdir):\n    folder = receipt_folder(rdir)\n"
+            "    fd = os.open('serve.log', os.O_RDONLY, dir_fd=folder)\n    return os.read(fd, 10)\n"),
+        "a file of the folder handed to the limited read with a limit of its own": ("egress.py",
+            "def peek(rdir):\n    with os.fdopen(alone(rdir, 'serve.log', os.O_RDONLY), 'rb') as f:\n"
+            "        return v.read_capped(f, 'serve.log', 1 << 40)\n"),
+        "a reader of the folder handed a limit worked out from the file": ("egress.py",
+            "def peek(rdir):\n    return read_shown(rdir, 'serve.log', os.path.getsize(shown(rdir, 'serve.log')))\n"),
+        "a reader of the folder whose own default is no limit": ("egress.py",
+            "def peek(rdir, most=10 ** 12):\n    return read_shown(rdir, 'serve.log', most)\n"),
+        "a file the native shot helper reads whole": ("shoot_native.py",
+            "def peek(rdir):\n    with open(os.path.join(rdir, 'native-shot', 'x.rows')) as f:\n        return f.read()\n"),
+        "a file the native shot helper reads a line of": ("shoot_native.py",
+            "def peek(path):\n    with open(path) as f:\n        return f.readline()\n"),
+    }
+
+    ON = {"a reader of the folder whose own default is no limit": 1}
+
+    def test_each_kind_of_unlimited_read_added_is_found_by_file_and_line(self):
+        for what, (to, added) in self.PLANTED.items():
+            with self.subTest(added=what):
+                found, at = limited_back(added, to)
+                where = "%s:%d: in peek" % (to, at + self.ON.get(what, len(added.splitlines())))
+                self.assertTrue([f for f in found if f.startswith(where)],
+                                "the scan passed %s at %s:\n%s\n%s" % (what, where, added, "\n".join(found)))
+
+    def test_the_limited_read_with_its_size_taken_away_is_found(self):
+        sources = limited_sources()
+        changed = sources["verification.py"].replace("f.read(most)", "f.read()")
+        self.assertNotEqual(changed, sources["verification.py"], "the limited read reads no `f.read(most)` to change")
+        sources["verification.py"] = changed
+        found = unlimited_reads(sources)[0]
+        self.assertTrue([f for f in found if f.startswith("verification.py:") and " in read_capped," in f],
+                        "\n".join(found))
+
+
 
 REFUSAL_MOST = 16384
 LOG_END_MOST = 4200
@@ -2154,11 +2400,8 @@ class QuotedRefusalRunTests(runs.RunFixture):
         sha = self.commit()
         kept = egress.kept_root(self.home)
         os.makedirs(os.path.join(kept, "locks"))
-        os.chmod(kept, 0o500)
-        try:
+        with permissions.taken_away(kept, 0o500):
             r = self.start(sha)
-        finally:
-            os.chmod(kept, 0o700)
         self.assertEqual(r.returncode, 8, r.stderr)
         rid = self.only_receipt_id()
         self.assertIn("verification: start-error:", r.stderr)
