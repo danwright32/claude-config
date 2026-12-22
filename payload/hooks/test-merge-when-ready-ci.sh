@@ -384,6 +384,20 @@ draft_world 0
 out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
 check_eq "#5018 p3: a draft waiting in line is not marked ready, and is still waiting when its looks run out" "3 0" "$rc $(count gh-calls 'pr ready')"
 
+# Phase 4: the turn a draft is marked ready at is the one both Macs share (R9 for the helper). Taken
+# before the ready; and while the other Mac holds it, the draft is not marked ready at all.
+draft_world 0
+out="$(run 7 --squash)"; rc=$?
+took_at="$(grep -n 'Took the turn both Macs share' <<< "$out" | head -1 | cut -d: -f1)"
+ready_at_line="$(grep -n 'so it was marked ready for review now' <<< "$out" | head -1 | cut -d: -f1)"
+check_eq "#5018 p4: a draft is marked ready only once it holds the turn both Macs share" "0 yes" "$rc $([ -n "$took_at" ] && [ -n "$ready_at_line" ] && [ "$took_at" -lt "$ready_at_line" ] && echo yes || echo no)"
+draft_world 0
+( . "$DIR/lib/shared-turn.sh"; st_open acme/widget "$WORKDIR/offline/acme/widget.git" "$WORKDIR/other-mac-ci" && st_take 1000000 "#9 from the other Mac" 600 3600; st_close ) >/dev/null
+out="$(MWR_LINE_SECONDS=120 run 7 --squash)"; rc=$?
+check_eq "#5018 p4: a draft whose shared turn the other Mac holds is not marked ready, and nothing merges" "3 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p4: it says who holds the turn both Macs share" "which #9 from the other Mac on test-mac holds" "$out"
+rm -rf "$WORKDIR/other-mac-ci"
+
 # No turn could be taken: the run would go on without one, so it is never this draft's turn and it
 # is not marked ready; it stops saying why, merging nothing.
 draft_world 0; : > "$WORKDIR/turns-not-a-folder"
@@ -397,7 +411,8 @@ rm -f "$WORKDIR/turns-not-a-folder"
 draft_world 0; printf '' > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3: an empty switch file marks nothing ready and merges nothing" "1 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
-check "#5018 p3: the stop says the switch says neither on nor off, and why" "Stopped: #7 is a draft, and acme/widget's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off: the file is empty." "$out"
+# Read first at the run's turn since phase 4, for the turn both Macs share, so the stop names that.
+check "#5018 p3: the stop says the switch says neither on nor off, and why" "Stopped: The turn both Macs share decides #7's merge where drafts wait for their turn, and acme/widget's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off: the file is empty." "$out"
 draft_world 0; printf 'enabled: true' > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
 check "#5018 p3: and a switch that is not JSON says so" "says neither on nor off: the file is not JSON." "$out"
@@ -468,10 +483,12 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3 control: with no switch a draft base stops it, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
 check "#5018 p3 control: saying the base is a draft" '#6, the pull request for feat/base ("Base change"), is a draft' "$out"
 
-# A pull request that is not a draft never has the switch asked for.
+# A pull request that is not a draft is never marked ready. Phase 4 reads the switch once for it too,
+# at its turn, since the switch also says whether that turn is shared by both Macs (lib/merge-shared-
+# turn.sh): phase 3 asked it only for a draft, to spend no call where none was needed.
 fresh "$OLD" 0 "$GREEN"; printf '%s' "$DUT_ON" > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
-check_eq "#5018 p3 control: a pull request that is not a draft merges with no switch read and no ready" "0 0 0" "$rc $(count gh-calls 'drafts-until-turn') $(count gh-calls 'pr ready')"
+check_eq "#5018 p3 control: a pull request that is not a draft merges with the switch read once and no ready" "0 1 0" "$rc $(count gh-calls 'drafts-until-turn') $(count gh-calls 'pr ready')"
 
 # Control: a workflow with a job that ran beside one that was skipped is ready as it was.
 fresh "$OLD" 0 "$SOME_SKIPPED"

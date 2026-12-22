@@ -67,7 +67,9 @@ SWITCH_READ='api repos/acme/widget/contents/.claude/merge-ahead.json -H Accept: 
 SWEEP_READ='api repos/acme/widget/git/matching-refs/heads/merge-line/?per_page=100'
 LINE_ON_SAID='The merge line (lib/merge-ahead.sh) is switched on for acme/widget.'
 # The fixture is a whole merge, never an error state or an empty file kept as the baseline.
-check_eq "#4770 R8 control: the recorded log is one whole merge, 21 calls" "21" "$(grep -c . "$R8_TODAY" 2>/dev/null)"
+# 22 since #5018 phase 4: the drafts switch is read once at every run's turn, since it also says
+# whether the turn to merge is shared by both Macs (lib/merge-shared-turn.sh).
+check_eq "#4770 R8 control: the recorded log is one whole merge, 22 calls" "22" "$(grep -c . "$R8_TODAY" 2>/dev/null)"
 check_eq "#4770 R8 control: it holds the update, the merge and the branch's deletion" "1 1 1" "$(grep -c '^pr update-branch 7' "$R8_TODAY") $(grep -c '^pr merge 7 .* --match-head-commit' "$R8_TODAY") $(grep -c '^api -X DELETE repos/acme/widget/git/refs/heads/feat/x$' "$R8_TODAY")"
 check_eq "#4770 R8 control: and no read of the switch or of the line's branches" "0" "$(grep -c -e 'merge-ahead.json' -e 'merge-line/' "$R8_TODAY")"
 r8_world(){

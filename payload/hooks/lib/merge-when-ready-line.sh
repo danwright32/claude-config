@@ -451,7 +451,7 @@ ahead_missed(){
 DUT_LIB="$MWR_LIB/drafts_until_turn.py"
 DUT_FILE=".claude/drafts-until-turn.json"
 dut_verdict=""; ready_for=""; ready_at=0
-# dut_read <which draft, as the stop names it>: sets dut_verdict to on or off, once a run. Returns 1
+# dut_read <what the stop says first, as "#7 is a draft">: sets dut_verdict to on or off, once a run. Returns 1
 # when paused for the rate limit, to look again; a switch that could not be read stops the run.
 dut_read(){
   local out err ef rc ans
@@ -459,7 +459,7 @@ dut_read(){
   # The file is judged from gh's standard output alone: gh can print a notice on its error output
   # after a clean read. Its error output is read only when the read failed.
   ef="$(mktemp "${TMPDIR:-/tmp}/mwr-dut.XXXXXX" 2>/dev/null)" || ef=""
-  [ -n "$ef" ] || stop 1 "Stopped: $1 is a draft, and whether $slug opens its pull requests as drafts that are marked ready at their turn could not be read: no file could be made for gh's error output. Nothing was merged; run the same command again."
+  [ -n "$ef" ] || stop 1 "Stopped: $1, and whether $slug opens its pull requests as drafts that are marked ready at their turn could not be read: no file could be made for gh's error output. Nothing was merged; run the same command again."
   out="$(gh_as api "repos/$slug/contents/$DUT_FILE" -H "Accept: application/vnd.github.raw" 2>"$ef")"; rc=$?
   err="$(cat "$ef" 2>/dev/null)"; rm -f "$ef"
   [ "$rc" -eq 0 ] || out="$out${out:+$'\n'}$err"
@@ -468,20 +468,20 @@ dut_read(){
   case "$ans" in
     on) dut_verdict=on ;;
     off|"off "*) dut_verdict=off ;;
-    "broken "*) stop 1 "Stopped: $1 is a draft, and $slug's drafts switch ($DUT_FILE on its default branch) says neither on nor off: ${ans#broken }. Nothing was merged; fix the file on $slug's default branch, then run the same command again." ;;
-    *) stop 1 "Stopped: $1 is a draft, and whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read: ${ans#unread }. Nothing was merged; run the same command again." ;;
+    "broken "*) stop 1 "Stopped: $1, and $slug's drafts switch ($DUT_FILE on its default branch) says neither on nor off: ${ans#broken }. Nothing was merged; fix the file on $slug's default branch, then run the same command again." ;;
+    *) stop 1 "Stopped: $1, and whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read: ${ans#unread }. Nothing was merged; run the same command again." ;;
   esac
 }
 # A base pull request held only by being a draft (wait_for_base names a conflict or a failed check
 # first) is held only where a draft means held: where drafts wait for their turn it merges at its
 # own, so the pull request stacked on it waits for it. Returns 1 to look again.
 base_draft_held(){
-  dut_read "#$base_pr, the pull request for $base," || return 1
+  dut_read "#$base_pr, the pull request for $base, is a draft" || return 1
   [ "$dut_verdict" != on ] || base_pr_held=""
 }
 draft_ready(){
   local out h="${head:0:7}"
-  dut_read "#$pr" || return 1
+  dut_read "#$pr is a draft" || return 1
   [ "$dut_verdict" = on ] || return 0
   # A run going on with no turn never reaches this draft's turn, so it is not marked ready.
   [ "$turn_state" != off ] \
