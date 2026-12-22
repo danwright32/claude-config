@@ -20955,7 +20955,8 @@ written by a call of its own; and `archive.jsonl`, one line a record moved out o
 whose lines are dropped once they are a year old, but for the line of a pass that ended, which is
 kept for good because it is what stops a branch getting a fresh pass if the guard seeds its store
 again (Dan, 2026-12-21). The search for those lines reads the archive file and the copy a pruning
-moves aside (`archive.jsonl.pruning`), and gives no answer where either moved while it read. Beside them is `pages/`, one page an offer Dan asked to have
+moves aside (`archive.jsonl.pruning`), and gives no answer where either moved while it read.
+Beside them is `pages/`, one page an offer Dan asked to have
 explained, written whole each time and never removed by the guard. Every line of the three files
 carries a format version and whether the session was headless. Every step of a hook that can fail
 (the reading of one checkout, one merge, the turn end's reading of what is owed) runs through
@@ -21299,10 +21300,10 @@ followed each would have held line, picks by pairing, exemptions, every exempt p
 it let through, questions unanswered, merges with no result, judgement time, how long each
 merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
 merge command, with its milliseconds, the offers it read and the picks it looked up, #4811), and
-how full the store was at its newest clearing out (the `swept` line's characters and limit, #5555). A
-count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than the
-test bar as not yet measured. The end of turn issue review carries one line about the guard, at most
-once a week
+how full the store was at its newest clearing out (the `swept` line's characters and limit, #5555).
+A count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than
+the test bar as not yet measured. The end of turn issue review carries one line about the guard,
+at most once a week
 and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
 day, merges with no result, exemptions past their bar, a record file that could not be read, a read
 of the stored offers before a merge that took more than half the 10 seconds a guard has. A line that
