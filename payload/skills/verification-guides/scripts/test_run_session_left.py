@@ -1,10 +1,6 @@
 """Tests that a run ends what it started outside its process groups (claude-config#5444), against
 this Mac's real sandbox and process table. They skip as UNMEASURED where the Mac cannot measure.
 Built on run_fixture.py, whose header says how a run a test starts is made and how it always ends.
-
-A build daemon leaves the process group and the session of whatever started it, so ending that
-group does not reach it. Each case has the fake project leave such a helper (run_fixture.FAKE_LEFT)
-from serve, from setup or from a drive call, and reads after `stop` whether it is still there.
 """
 
 import json

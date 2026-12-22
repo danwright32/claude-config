@@ -664,6 +664,22 @@ class ProjectCommandTests(unittest.TestCase):
         with open(ledger) as f:
             self.assertEqual([(e["e"], e["pid"]) for e in map(json.loads, f)], [(egress.COMMAND_SAID, 4321)])
 
+    def test_a_command_interrupted_while_it_runs_is_killed_before_the_interruption_goes_on(self):
+        killed = []
+
+        class Interrupted(self.Ran):
+            def communicate(inner, timeout=None):
+                raise KeyboardInterrupt
+
+            def kill(inner):
+                killed.append(True)
+
+        with mock.patch.object(egress, "no_sandbox_here", return_value=None), \
+                mock.patch.object(subprocess, "Popen", return_value=Interrupted()), \
+                self.assertRaises(KeyboardInterrupt):
+            run_session.run_project_command(self.rdir, self.rec, ": > %s" % self.ran, 5)
+        self.assertEqual(killed, [True])
+
     def test_a_command_is_run_under_the_runs_sandbox_and_the_profile_of_project_commands(self):
         (code, out), calls = self.run_it(self.rec)
         self.assertEqual((code, out), (0, "out"))

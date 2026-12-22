@@ -2350,15 +2350,100 @@ class CutOffTests(RunFixture):
         self.assertIsNone(rec["left_running"], rec)
         self.assertIn("the process table could not be read: a stand in", rec["left_running_unread"])
 
-    def test_a_last_list_that_cannot_be_read_ends_nothing_and_says_so(self):
+    def unreadable_last_list(self, said):
         rdir = self.a_run_on_disk(recoverable=True)
         with open(run_session.kept(rdir, LAST_LIST), "w") as f:
-            f.write('{"processes": [{"pid": "1"}]')
-        with self.no_signal_reaches(1) as asked:
+            f.write(said)
+        with self.no_signal_reaches(1, os.getpid()) as asked:
             rec, raised = self.stop_from_another_process(rdir)
         self.assertEqual(asked, [])
         self.assertIsNone(rec["left_running"], rec)
         self.assertIn(LAST_LIST, rec["left_running_unread"])
+
+    def test_a_last_list_that_is_not_whole_ends_nothing_and_says_so(self):
+        self.unreadable_last_list('{"processes": [{"pid": "1"}]')
+
+    @NEEDS_START_TIMES
+    def test_a_last_list_naming_launchd_ends_nothing_and_says_so(self):
+        self.unreadable_last_list(json.dumps({"at": "2026-12-21T12:00:00Z", "why": None, "processes": [
+            {"pid": 1, "process": "launchd", "whose": "run", "started": run_session.process_started(1)}]}))
+
+    @NEEDS_START_TIMES
+    def test_a_last_list_naming_a_part_no_run_has_ends_nothing_and_says_so(self):
+        self.unreadable_last_list(json.dumps({"at": "2026-12-21T12:00:00Z", "why": None, "processes": [
+            {"pid": os.getpid(), "process": "a stand in", "whose": "serve",
+             "started": run_session.process_started(os.getpid())}]}))
+
+    def test_a_later_list_that_cannot_be_made_keeps_the_last_good_one_and_says_so(self):
+        rdir = self.a_run_on_disk(recoverable=True)
+        me = os.getpid()
+        seen = {"pid": me, "name": "a stand in", "seen": float(run_session.process_started(me))}
+
+        class Monitor:
+            lists = [[(seen, "run")], run_session.egress.Unavailable("the process table could not be read: a stand in")]
+
+            def still_running(inner):
+                said = inner.lists.pop(0) if len(inner.lists) > 1 else inner.lists[0]
+                if isinstance(said, Exception):
+                    raise said
+                return said
+
+        class Done:
+            turns = [False, False, False, True]
+
+            def wait(inner, limit_s):
+                return inner.turns.pop(0)
+
+        with mock.patch.object(run_session, "say"):
+            run_session.keep_list(rdir, Monitor(), Done())
+        last = run_session.LastList(rdir)
+        self.assertEqual([(rec["pid"], whose) for rec, whose in last.still_running()], [(me, "run")])
+        self.assertIn("the process table could not be read: a stand in", last.partial)
+
+    def test_the_list_a_supervisor_keeps_carries_what_it_could_not_read_the_mark_of(self):
+        rdir = self.a_run_on_disk(recoverable=True)
+        unread = [{"pid": 4321, "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY}]
+
+        class Monitor:
+            def still_running(inner):
+                inner.mark_unread = unread
+                return []
+
+        class Done:
+            turns = [False, True]
+
+            def wait(inner, limit_s):
+                return inner.turns.pop(0)
+
+        run_session.keep_list(rdir, Monitor(), Done())
+        last = run_session.LastList(rdir)
+        self.assertEqual(last.still_running(), [])
+        self.assertEqual(last.mark_unread, unread)
+
+    def test_a_stop_names_what_the_run_could_not_read_the_mark_of_and_leaves_it_running(self):
+        unread = [{"pid": 4321, "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY}]
+
+        class MonitorThatCouldNotReadOne(MonitorThatSaysClean):
+            def still_running(inner):
+                inner.mark_unread = unread
+                return []
+
+        rdir = self.a_run_on_disk()
+        with self.no_signal_reaches(4321) as asked:
+            rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatCouldNotReadOne())
+        self.assertEqual(asked, [])
+        self.assertEqual(rec["mark_unread"], unread, rec)
+        self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"])
+
+    def test_a_stop_by_a_later_process_names_what_the_last_list_could_not_read_the_mark_of(self):
+        rdir = self.a_run_on_disk(recoverable=True)
+        unread = [{"pid": 4321, "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY}]
+        with open(run_session.kept(rdir, LAST_LIST), "w") as f:
+            json.dump({"at": "2026-12-21T12:00:00Z", "why": None, "processes": [], "mark_unread": unread}, f)
+        with self.no_signal_reaches(4321) as asked:
+            rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(asked, [])
+        self.assertEqual(rec["mark_unread"], unread, rec)
 
     def test_a_look_at_the_whole_process_table_is_taken_before_setups_group_is_ended(self):
         # What setup started is tied to it by its parent, and what is first seen once its parent

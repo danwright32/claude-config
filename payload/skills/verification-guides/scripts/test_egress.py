@@ -3053,12 +3053,16 @@ class FakeTable:
 
     def __init__(self, procs, free=(1,)):
         self.procs, self.free, self.starts, self.marks = dict(procs), set(free), {}, {}
+        self.responsibles = {}
 
     def pids(self):
         return set(self.procs)
 
     def mark(self, pid):
         return self.marks.get(pid) if pid in self.procs else None
+
+    def responsible(self, pid):
+        return self.responsibles.get(pid) if pid in self.procs else None
 
     def info(self, pid):
         return self.procs.get(pid)
@@ -3659,6 +3663,30 @@ class KernelLateTies(KernelFixture):
         self.orphan(260, RUN_MARK + ":run")
         self.spawn(210, SERVE)
         self.assertEqual(self.running(), [(SERVE, "run"), (210, "run")])
+        self.assertEqual([e["pid"] for e in self.k.mark_unread], [260])
+        self.assertIn("sysctl said no", self.k.mark_unread[0]["why"])
+
+    def test_a_process_the_kernel_shows_no_environment_for_is_not_listed_and_is_named_as_unread(self):
+        self.orphan(260, egress.MARK_HIDDEN)
+        self.orphan(261)
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [])
+        self.assertEqual(self.k.mark_unread, [{"pid": 260, "process": "daemon", "why": egress.MARK_HIDDEN_WHY}])
+
+    def test_a_process_another_app_is_responsible_for_is_not_named_as_unread(self):
+        self.table.responsibles.update({ME: 150, 260: 150, 261: 900})
+        self.orphan(260, egress.MARK_HIDDEN)
+        self.orphan(261, egress.MARK_HIDDEN)
+        self.exits(SERVE)
+        self.running()
+        self.assertEqual([e["pid"] for e in self.k.mark_unread], [260])
+
+    def test_the_monitor_hands_on_what_it_could_not_read_the_mark_of(self):
+        self.assertIsNone(self.m.mark_unread)
+        self.orphan(260, egress.MARK_HIDDEN)
+        self.exits(SERVE)
+        self.assertEqual(self.m.still_running(), [])
+        self.assertEqual([e["pid"] for e in self.m.mark_unread], [260])
 
     def test_a_reader_told_no_mark_ties_nothing_by_one(self):
         self.m.mark = None
@@ -3715,6 +3743,43 @@ class KernelLateTies(KernelFixture):
         with children.started(["/usr/bin/true"]) as gone:
             gone.wait(timeout=30)
         self.assertIsNone(table.mark(gone.pid))
+
+    def test_the_real_table_says_an_apple_signed_program_shows_no_environment(self):
+        if sys.platform != "darwin":
+            self.skipTest("libproc is macOS's")
+        table = egress.ProcessTable()
+        env = dict(os.environ, **{egress.RUN_MARK_ENV: RUN_MARK + ":run"})
+        p = children.start(self, [sys.executable, "-c", LATE_SLEEP, children.mark()], env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        pid = int(p.stdout.readline())
+        self.addCleanup(self.end_pid, pid)
+        deadline = time.monotonic() + 30
+        while (table.info(pid) or (None,))[0] != 1 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(table.info(pid)[0], 1, "the fixture's sleep still has the process that started it")
+        while table.info(pid)[2] != "sleep" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIs(table.mark(pid), egress.MARK_HIDDEN)
+        self.assertEqual(table.responsible(pid), table.responsible(os.getpid()))
+        self.assertIsNotNone(table.responsible(os.getpid()))
+
+    @staticmethod
+    def end_pid(pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+LATE_SLEEP = (
+    "import os, sys\n"
+    "if os.fork():\n"
+    "    os._exit(0)\n"
+    "os.setsid()\n"
+    "if os.fork():\n"
+    "    os._exit(0)\n"
+    "print(os.getpid(), flush=True)\n"
+    "os.execv('/bin/sleep', ['sleep', '60'])\n")
 
 
 class KernelServeSeenTwice(KernelFixture):

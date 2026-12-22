@@ -141,8 +141,8 @@ by nothing and named in `stop_detail`. Where serve's group is one of them `stop`
 `serve-unconfirmed`; where setup's group or the report stream's is one, and `ps` still lists a
 member under that number or cannot list the group, the receipt names it in `groups_unconfirmed` and
 `stop` exits 8 with `group-unconfirmed`; a supervisor with no start time recorded makes `stop` exit
-8 with `supervisor-unconfirmed`. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
-by then be another program's: `stop_detail` names the groups it did not signal, and anything left
+8 with `supervisor-unconfirmed`. Once the supervisor has removed that file, `stop` signals no group number from the record, because those numbers may
+by then be another program's (it still ends each process on the supervisor's last list, below): `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
 with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
 or not read, and for an ordinary stop whose `ps` failed or could not be started, which kills
@@ -167,14 +167,24 @@ otherwise says why it was not: no list could be made (on a run whose supervisor 
 machine where the monitor could not start), the list was the last one the supervisor wrote before
 it was gone (a `recovered` run: `stop` ends what that list names, from `started.json` in the run's
 own folder, each only while it is still the process that started then, and anything started after
-the list was written is in no list), a later list could not be made or what was new in it could
-not be read, or the run was still starting processes at the last list it makes (`LIST_TURNS` in
+the list was written is in no list; where the supervisor could not make a list after its last good
+one, that list is kept and this says from when later ones failed), a later list could not be made
+or what was new in it could not be read, or the run was still starting processes at the last list it makes (`LIST_TURNS` in
 run_session.py sets how many). `left_running` then still names every process known to be running,
 and is `null` only where none is known. A run with a process left running, or with a list that was
 not whole, never records `egress` as `clean`. What launchd starts on the run's behalf is not ended
 and not named: it carries none of the run's environment, so nothing tells it from any other program
 launchd starts meanwhile. Neither is a process the run started that cleared its own environment
-and whose parent had gone before the process table was next read.
+and whose parent had gone before the process table was next read. Nor is one the kernel shows no
+environment for, as it shows none for any Apple signed program (`/bin/sh`, `sleep`): a double
+forked shell or sleep the run left, first seen once its parent had gone, cannot be tied by the
+mark. The receipt names each such process still there at the stop in `mark_unread` (`pid`,
+`process`, `why`), and leaves it running: only those the same app is responsible for as the
+run's supervisor (macOS's responsible process), since an app's other sessions start such programs
+too. In 100 seconds on the work MacBook on 2026-12-22, 23 new programs with no environment
+appeared under launchd, 4 of them from the same app, so they are named rather than made to keep
+`egress` from reading `clean`. `mark_unread` is `null` where no list was made, and an empty list
+where none was found.
 
 The receipt's `egress` is the verdict of the egress monitor, [scripts/egress.py](scripts/egress.py),
 which the run's supervisor starts before serve and settles after serve's whole process group is

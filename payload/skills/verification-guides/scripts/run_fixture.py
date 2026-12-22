@@ -122,8 +122,7 @@ while True:
 #                 said which process it is and the run's monitor has made one more test connection.
 #                 The monitor makes about one a second and looks at the process table many times
 #                 in between, so the helper was seen there while the process that started it still
-#                 was: a helper first seen after that process had gone has launchd for its parent,
-#                 and nothing ties it to a run.
+#                 was.
 #   stay <name>   the helper: says which process, group and session it is in FAKE_DIR/<name>, and
 #                 stays.
 # The helper ends when the test's folder is gone, which is the end of its test, and at a limit, so

@@ -1071,12 +1071,6 @@ def drive_wrap(receipt_id, folder=None):
 
 
 def ledger_write(path, key, event, why=None, now=time.time, pid=None):
-    """Append one line: test connection `key` was `fired`, `seen` (its report arrived), `unmade` (its
-    program never ran, so nothing connected) or `failed` (its program ran and did not succeed, so
-    it may have connected), the last two with `why`. One write of one short line, so two
-    processes' lines never mix. A line with `pid` says which process made a drive call's test
-    connection (see drive_beat), under a key of its own that ledger_read counts as no connection.
-    A `harness` line is a drive call that made none (drive_harness), and counts as none too."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
@@ -1371,6 +1365,10 @@ LAUNCHD = 1
 RUN_MARK_ENV = "VERIFICATION_RUN_MARK"
 KERN_PROCARGS2 = (1, 49)
 MARK_PARTS = ("run", "setup", "command")
+MARK_HIDDEN = object()
+MARK_HIDDEN_WHY = ("the kernel shows no environment for it, as for any Apple signed program such as /bin/sh or sleep,"
+                   " so the run's mark could not be read: whether the run left it cannot be told")
+MARK_UNREAD_WHY = "its environment could not be read, so the run's mark could not be: %s"
 COMMAND_SAID = "command"
 PARENTS_FOLLOWED = 64  # how far up a process's line of parents is followed before it is called unfollowable
 SYSCTL = "/usr/sbin/sysctl"
@@ -1647,6 +1645,10 @@ class ProcessTable:
         self.system.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
         self.system.sandbox_check.restype = ctypes.c_int
         self.libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        self.answerable = getattr(self.system, "responsibility_get_pid_responsible_for_pid", None)
+        if self.answerable is not None:
+            self.answerable.argtypes = [ctypes.c_int]
+            self.answerable.restype = ctypes.c_int
         self.room = (ctypes.c_int * self.ROOM)()
 
     def pids(self):
@@ -1677,11 +1679,16 @@ class ProcessTable:
         raw = args.raw[:size.value]
         argc = int.from_bytes(raw[:4], sys.byteorder)
         words = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")
-        key = (RUN_MARK_ENV + "=").encode()
-        for word in words[argc:]:
+        key = (RUN_MARK_ENV + "=").encode("ascii", errors="strict")
+        environment = [word for word in words[argc:] if word]
+        for word in environment:
             if word.startswith(key):
                 return word[len(key):].decode(errors="replace")
-        return None
+        return None if environment else MARK_HIDDEN
+
+    def responsible(self, pid):
+        said = self.answerable(pid) if self.answerable is not None else -1
+        return said if said > 0 else None
 
     def unboxed(self, pid):
         """True only for a process that is alive and under no sandbox. Measured: 0 for a process under
@@ -1874,7 +1881,7 @@ class Kernel:
         # What says which process a number named, for a tie something is ended by (_kind, `sure`):
         # when each harness wrote its pid, and when serve started, read when the reader was told of it.
         self.harness_at, self.serve_began = {}, None
-        self.commands_at = {}
+        self.commands_at, self.mark_unread = {}, None
         # The pids of the monitor's own short programs, each with when it said so: a canary, and a
         # drive call's test connection. Such a program is often gone before the process table is
         # looked at, so its line is known by the pid it wrote down and by when.
@@ -2044,37 +2051,22 @@ class Kernel:
             self.procs.poll()
 
     def still_running(self):
-        """The processes the run started that are there now (claude-config#5444), each as its record
-        and whose it is, `run`, `setup` or `command`: serve, setup's command, whatever either or a
-        drive call started, and whatever the project's ready, stamp and stop commands started
-        (claude-config#5492), at any depth and in any process group or session. A stop ends these
-        once the run's process groups are dealt with. Raises Unavailable where the process table
-        was not read for the whole run: a list made from a table with a gap in it would read as
-        complete.
-
-        Whose a process is comes first from the rule a line of the log is tied by (_kind), asked
-        to be `sure`: a process is ended by this list, so a number that named serve, setup or a
-        drive call's harness ties nothing once another process has it. A process under a command
-        the ledger names is the command's. A process that rule cannot tie (one first seen once its
-        parent had gone, one launchd started, one whose line of parents cannot be followed) is the
-        run's only where its environment carries this run's mark (RUN_MARK_ENV), which the run
-        puts in the environment of everything it starts and which a double fork keeps. launchd
-        passes on none of its asker's environment, so what it started is left running, as a
-        process whose parent outside the run is still there is, whatever mark it carries."""
         if self.procs is None:
             raise Unavailable(self.failure or "the process table was not being read in this run")
         self.procs.poll()
         if self.procs.failure:
             raise Unavailable(self.procs.failure)
         self._roots()
-        found = []
+        found, unread = [], []
         for rec in self.procs.living():
             if not rec["pre"]:
                 whose = self._kind(rec, 0, sure=True)[0]
                 if whose not in ("run", "setup"):
-                    whose = "command" if self._under_command(rec) else self._marked(rec) if whose is None else None
+                    whose = ("command" if self._under_command(rec) else self._marked(rec, unread) if whose is None
+                             else None)
                 if whose:
                     found.append((rec, whose))
+        self.mark_unread = unread
         return found
 
     def _under_command(self, rec):
@@ -2090,16 +2082,25 @@ class Kernel:
             rec = self.procs.at(rec["parent"], rec["seen"])
         return False
 
-    def _marked(self, rec):
+    def _marked(self, rec, unread):
         mark = getattr(self.monitor, "mark", None)
         if not mark:
             return None
         try:
             said = self.table.mark(rec["pid"])
-        except Exception:
+            why = MARK_HIDDEN_WHY if said is MARK_HIDDEN else None
+        except (OSError, ValueError, ctypes.ArgumentError) as e:
+            said, why = None, MARK_UNREAD_WHY % ("%s: %s" % (type(e).__name__, e))
+        if why:
+            if self._same_app(rec["pid"]):
+                unread.append({"pid": rec["pid"], "process": rec.get("name") or "a process with no name", "why": why})
             return None
         token, _, part = (said or "").rpartition(":")
         return part if token == mark and part in MARK_PARTS else None
+
+    def _same_app(self, pid):
+        mine, theirs = self.table.responsible(self.me), self.table.responsible(pid)
+        return mine is None or theirs is None or mine == theirs
 
     def own(self, pid, at=None):
         """A program of the monitor's own said its pid at `at` (now, unless given)."""
@@ -2707,7 +2708,7 @@ class Monitor:
 
     def __init__(self, rdir, receipt_id, allow, egress_s, setup_allow=None, mark=None):
         self.rdir = rdir
-        self.mark = mark
+        self.mark, self.mark_unread = mark, None
         self.tag = "vg-egress-" + receipt_id
         # Every canary runs under a profile of its own whose tag carries its own sequence number, so a
         # canary is known by that TAG and never by its pid: a canary exits at once, and macOS may hand
@@ -3387,7 +3388,9 @@ class Monitor:
     def still_running(self):
         """The processes the run started that are there now, for the stop to end (Kernel.still_running).
         Raises Unavailable where the process table was not read for the whole run."""
-        return self.kernel.still_running()
+        found = self.kernel.still_running()
+        self.mark_unread = self.kernel.mark_unread
+        return found
 
     def setup_started(self, pid):
         """Setup's own process, which leads its process group, and the moment it was started: the
