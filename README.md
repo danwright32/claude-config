@@ -7856,7 +7856,10 @@ whose commit date is after the opening; a second share leaves out merges that br
 in, which come from the base moving. Such a merge is known by its headline: git's own (`Merge
 branch 'main' into`, `Merge remote-tracking branch 'origin/main'`), one naming a remote's copy
 (`Merge origin/main into`) and, since #5136, the two a session writes by hand (`Merge main into`
-and `Merge main, with`), which had counted #4912's plain base merge as a push of its own. A commit
+and `Merge main, with`), which had counted #4912's plain base merge as a push of its own, and
+since #5640 two more a session writes (`Merge main: ` and `Merge main after `), which two work
+repository pull requests of 2026-12-15 to 2026-12-22 carried. Any other continuation (`Merge main
+and ...`) is still counted as a push, since such a headline can name a change of its own. A commit
 made before the opening and pushed after it is not seen. The issue's own baseline (26%,
 41 minutes, measured over 2026-11-26 to 2026-12-03) came from a count over session records whose
 script was not kept, so the figures are compared against the same tool run over the week before
@@ -8021,10 +8024,12 @@ be killed. Where `ps` cannot be read the watcher cannot count what was left, and
 group all the same, saying so: that group holds only what the job started. A process that moved
 to a session or group of its own is out of its reach, as it is out of every stop's here.
 
-`review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
-repository that has whole repository checks: one whose checkout holds
-`payload/hooks/run-all-tests.sh` beside `payload/hooks/scanners-before-push.sh`. Anywhere else
-it asks for nothing and the gate is as it was. A head with no pass is refused as CHECK NOT PASSED,
+`review-before-pr-gate.sh` asks that record first (`verdict`), before either review, in two kinds
+of repository. One has whole repository checks: its checkout holds
+`payload/hooks/run-all-tests.sh` beside `payload/hooks/scanners-before-push.sh`. The other has
+none and a pull request workflow that can be started by hand, where the check runs the
+repository's own CI instead (#5640, below). Anywhere else it asks for nothing and the gate is as it
+was. A head with no pass is refused as CHECK NOT PASSED,
 in the words of what happened: no check has run on it, the check failed (each failed check named),
 the check stopped without finishing (its record says running and its process is gone), the pass
 no longer stands, the record there is not one the check wrote, or origin does not hold the commit
@@ -8078,6 +8083,55 @@ exited as a run with failed suites does and given a total of those failures out 
 listed. This is the answer the issue recommended to its open question; the other was to hold every
 pull request until main is green.
 
+**Where the repository has no such suites: its own CI, before the opening (#5640).** After #5136
+the share of merged pull requests pushed to after opening, base merges left out, read 23% from
+2026-12-15 to 2026-12-22 (116 of 506) against a promise of about 15%: 14% on the personal MacBook
+and 27% on the work MacBook, where 300 of 354 merged pull requests were in repositories the check
+asked nothing of. Of 83 of their first late pushes read from GitHub, 40 followed a CI check that
+had already failed on the commit the pull request opened with. So in a repository with no whole
+repository checks, the check reads `.github/workflows` as the head holds it
+(`lib/ci-direct-checks.py --dispatch`), and a workflow whose `on:` names both `pull_request` and
+`workflow_dispatch` is that repository's pull request CI. Where there is one, the verdict no
+longer answers that nothing is needed: the head needs a pass, recorded and read exactly as above.
+The run then does this in place of the suites:
+
+1. Brings the base in as always, and asks origin which commit it holds for the branch
+   (`git ls-remote`). GitHub runs a workflow only on a commit origin holds, so where origin does
+   not hold the head the run stops, records nothing, and says which push to make. The check never
+   pushes: a push from inside it would pass none of the gates a session's own push meets.
+2. Reads the runs GitHub has for exactly that commit (`actions/runs?head_sha=<head>` with
+   `event=workflow_dispatch`), and for each workflow takes the newest whose `head_sha` is the
+   head. One already there is read and no other is started, so a check run again after its
+   deadline, or after `gh run rerun`, spends no second run. With none there it starts the workflow
+   on the branch (`gh workflow run <file> --ref <branch>`), once.
+3. Waits for each run. A run that ended as `success` passes, and the record notes its number.
+   Any other end fails the check and names the workflow, the run, each job that did not pass and
+   the command that runs the failed jobs again. A workflow GitHub would not start, a run not
+   listed for exactly the head five minutes after it was started (the branch may have moved under
+   the start), runs GitHub would not list on three looks in a row, a repository no account gh is
+   logged in as can read, and a run still going at the check's own deadline are each held and
+   named, never read as a pass. The run goes on at GitHub after a deadline, and the next check
+   reads it.
+
+A workflow is not started where a pull request of this branch would not start it: its
+`pull_request` trigger names `branches` the base is not among, or `paths` none of the branch's
+changes match (`branches-ignore` and `paths-ignore` likewise, by GitHub's filter patterns). It is
+named as `Not run before the opening`, as is a workflow that runs on pull requests and has no
+`workflow_dispatch` trigger, and the gate says each as the pull request opens. A repository whose
+pull request workflows all lack that trigger is asked for nothing, as before, and the gate says
+`NOT RUN BEFORE OPENING` for each.
+
+Every look at GitHub goes through `lib/gh-poll.sh` (the session's looks a minute, the wait that
+grows from one minute to three while nothing changes, the pause on a rate limit answer) and
+`lib/gh-allowance.sh` (the floor of allowance kept for merges). A repository the active account
+cannot see is asked as another account gh is logged in as, by its token for those calls alone; the
+active account is never changed. The waits take the check's injected sleep and clock
+(`PR_OPENING_CHECK_SLEEP`, `PR_OPENING_CHECK_CLOCK`, under the hooks' test marker), so no test
+waits. What it costs: one hand started run of each such workflow per opening, on the runner that
+repository's CI already uses. What it cannot see: steps a workflow runs only on a real pull request
+(a check of the pull request's text, a deploy preview) are skipped on a hand started run and can
+still fail after the opening.
+
 What it does not do. It does not make the push gate lighter: the push that follows runs the gate's
 own scanners again, which is the same suites twice, and nothing here shares a pass between the two
 (the lever not pulled; the opening check reads a clone of the commit, the gate the folder). It
@@ -8086,10 +8140,12 @@ read the whole repository, the kind a change breaks without touching. It takes n
 and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails the check, with a
 line saying to run it again. A workflow step that runs something other than `bash <script>` with
 the pull request's base, or base and head, as its arguments is not read. A repository without
-the two marker files is asked for nothing.
+the two marker files, and with no pull request workflow that can be started by hand, is asked for
+nothing.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate-order.sh`
+origin is a bare clone on disk, with gh a stand in for the CI cases), the last two sections of
+`payload/hooks/test-review-before-pr-gate-order.sh`
 (the gate's reading of each record, and of what origin holds), and the last section of
 `payload/hooks/test-pr-review-gate-records.sh` (the commands that could write a pass by hand).
 

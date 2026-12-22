@@ -6615,7 +6615,51 @@ choices inside it, and why:
   session's shell. The run now asks the shell's own table of jobs before each signal and each
   look, and drops a number once it has waited on it.
 - **Only where the checks exist.** A repository without the runner and the push gate in its
-  checkout is asked for nothing, so no other project's opening changed.
+  checkout is asked for nothing, so no other project's opening changed. #5640 below changed that
+  for a repository whose pull request CI can be started by hand.
+
+**Where there are no suites, the repository's own CI runs before the opening (#5640).** Measured
+from 2026-12-15 to 2026-12-22, 23% of merged pull requests were still pushed to after opening
+(116 of 506, base merges left out), 27% on the work MacBook, where 300 of 354 were in
+repositories the rule above asked nothing of, and 40 of 83 first late pushes read from GitHub
+followed a CI check already failed on the opening commit. Dan chose the version asked for on
+2026-12-22 (issue #5640). The choices inside it, and why:
+
+- **One predicate says a repository's CI is needed, read from the commit.** A workflow whose `on:`
+  names `pull_request` and `workflow_dispatch`, in `.github/workflows` as the head holds it. The
+  run and the verdict both ask `lib/ci-direct-checks.py --dispatch` of that commit, so the gate
+  never asks for a pass the run would not record, and a file beside the commit decides nothing.
+  The trigger filters (`branches`, `paths` and their ignore forms) decide only which workflows a
+  run starts, never whether a pass is needed.
+- **The check does not push.** The issue's words were that it pushes the branch. A push made
+  inside the command would meet none of the gates a session's own push meets (the tests gate, the
+  style check, the lessons review's findings), so the command would be a way around them. It asks
+  origin which commit it holds, and where that is not the head it stops and names the push. The
+  cost is one more run of the command after that push.
+- **The run is found by its commit, never by when it was started.** `gh workflow run` returns no
+  run, and GitHub runs it on whatever the branch holds at that moment. So the check lists the
+  hand started runs whose `head_sha` is the head and takes the newest of each workflow. A run
+  for another commit is never read, and none found five minutes after the start is held by name
+  (L98, L179). Reading a run already there, before starting one, is also what keeps a second
+  check of one head from spending a second run.
+- **Anything but a run read as `success` holds.** A refused start, an unread list, an account
+  that cannot see the repository, a run still going at the deadline: each is recorded as a
+  failure of the check under its own name. The other choice, letting the opening through where
+  CI could not be asked, is what main did and what left 40 failures to be found after opening.
+- **A workflow with no `workflow_dispatch` is named, not held.** Nothing here can start it, and
+  holding would close every opening in that repository until its workflow file changed, which
+  is another repository's change. The gate says `NOT RUN BEFORE OPENING` as the pull request
+  opens.
+- **Looks go through the session's shared policy.** `lib/gh-poll.sh` for the pace and the rate
+  limit pause, `lib/gh-allowance.sh` for the allowance floor, the check's own injected sleep and
+  a clock seam for the waits (L524).
+
+Not built, from the bigger version Dan was offered: naming the hand started run so the work
+repositories' reuse proof lets the pull request's own run rest on it, checking the pull request's
+text before it opens, starting claude-config's own tests workflow the same way, moving the
+verification guide run and design pages before the opening, and applying a database migration
+before it. The estimate for this version was about 16% (79 of 506); it is measured with
+`tools/review-before-pr-count.py --pr-figures` over a week after it ships.
 
 Left as they are, on purpose. The push after a pass runs the gate's scanners a second time; sharing
 a pass between the two was not built, because the gate reads the folder and the check a clone, and

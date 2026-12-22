@@ -1575,5 +1575,304 @@ REAL
   check_eq "this repository is one that has whole repository checks: a head never checked is not passed" "4" "$vrc"
 fi
 
+echo "lib/ci-direct-checks.py --dispatch reads which pull request workflows can be started by hand (#5640)"
+P="$W/plan-fixture"; mkdir -p "$P/.github/workflows"
+cat > "$P/.github/workflows/ci.yml" <<'YML'
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+    inputs:
+      ahead:
+        type: boolean
+        default: false
+jobs: {}
+YML
+cat > "$P/.github/workflows/db.yml" <<'YML'
+"on":
+  pull_request:
+    paths:
+      - "db/**"
+      - '!db/notes/**'
+      - "**/migrate-*.sql"
+  schedule:
+    - cron: "40 7 * * *"   # nightly
+  workflow_dispatch:
+jobs: {}
+YML
+cat > "$P/.github/workflows/docs.yml" <<'YML'
+on:
+  pull_request:
+    paths-ignore: ['docs/**', '*.md']
+  workflow_dispatch:
+jobs: {}
+YML
+printf 'on: [push, pull_request]\njobs: {}\n' > "$P/.github/workflows/lint.yml"
+printf 'on:\n  workflow_dispatch:\n  schedule:\n    - cron: "0 8 * * *"\njobs:\n  a:\n    steps:\n      - run: echo pull_request\n' > "$P/.github/workflows/nightly.yml"
+printf 'on:\n  pull_request_target:\n  workflow_dispatch:\njobs: {}\n' > "$P/.github/workflows/target.yml"
+printf 'on:\n  - pull_request\n  - workflow_dispatch\njobs: {}\n' > "$P/.github/workflows/list.yaml"
+got="$(python3 "$DIRECT" --dispatch "$P" 2>&1)"; drc=$?
+check_eq "asked with no base and no changes, every workflow a pull request and a hand start both run is one to run, and one with no hand start is named" \
+  $'0:run\tci.yml\t\nrun\tdb.yml\t\nrun\tdocs.yml\t\nunstartable\tlint.yml\t\nrun\tlist.yaml\t' "$drc:$got"
+got="$(printf 'src/app.ts\nREADME.md\n' | python3 "$DIRECT" --dispatch "$P" --base main --changed - 2>&1)"
+check "a workflow whose paths none of the changes match is skipped, with why" $'skip\tdb.yml\tits pull_request trigger names paths, and none of this branch'"'"'s changes match them' "$got"
+check "one whose ignored paths leave a changed file over is run" $'run\tdocs.yml\t' "$got"
+check "and one whose branches hold the base is run" $'run\tci.yml\t' "$got"
+got="$(printf 'db/notes/a.md\n' | python3 "$DIRECT" --dispatch "$P" --base release/2 --changed - 2>&1)"
+check "a path a later ! pattern takes back out does not match" $'skip\tdb.yml\t' "$got"
+check "a base a ** pattern holds is run" $'run\tci.yml\t' "$got"
+got="$(printf 'docs/x.md\nREADME.md\n' | python3 "$DIRECT" --dispatch "$P" --base main --changed - 2>&1)"
+check "a branch every changed file of which is ignored is skipped" $'skip\tdocs.yml\tits pull_request trigger ignores paths, and every one of this branch'"'"'s changes is among them' "$got"
+got="$(printf 'tools/db/migrate-12.sql\n' | python3 "$DIRECT" --dispatch "$P" --base develop --changed - 2>&1)"
+check "a base its branches do not hold is skipped, naming the base" $'skip\tci.yml\tits pull_request trigger names branches, and develop is not among them' "$got"
+check "a path **/ matches at any depth" $'run\tdb.yml\t' "$got"
+got="$(python3 "$DIRECT" --dispatch "$W/no-such-folder" 2>&1)"; drc=$?
+check_eq "a folder with no workflows lists nothing to start and exits 0" "0:" "$drc:$got"
+got="$(python3 "$DIRECT" --dispatch 2>&1)"; drc=$?
+check_eq "asked wrongly it exits 2" "2" "$drc"
+
+mkdir -p "$W/ghbin"
+cat > "$W/ghbin/gh" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_DIR/calls"
+case "$1 ${2:-}" in
+  "auth status") cat "$GH_DIR/auth-status" 2>/dev/null; exit 0 ;;
+  "auth token") printf 'token-of-%s\n' "$4"; exit 0 ;;
+esac
+if [ -f "$GH_DIR/only-account" ] && [ "${GH_TOKEN:-}" != "token-of-$(cat "$GH_DIR/only-account")" ]; then
+  echo "gh: Not Found (HTTP 404)" >&2; exit 1
+fi
+[ -z "${GH_TOKEN:-}" ] || printf '%s\t%s\n' "$GH_TOKEN" "$1 ${2:-}" >> "$GH_DIR/asked-as"
+case "$1 ${2:-}" in
+  "workflow run")
+    if [ -f "$GH_DIR/start-fails" ]; then cat "$GH_DIR/start-fails" >&2; exit 1; fi
+    [ ! -f "$GH_DIR/runs-after-start.json" ] || cp "$GH_DIR/runs-after-start.json" "$GH_DIR/runs.json"
+    exit 0 ;;
+  "api "*"/actions/runs?"*)
+    n=$(( $(cat "$GH_DIR/looks" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$GH_DIR/looks"
+    if [ -f "$GH_DIR/look-fails.$n" ]; then cat "$GH_DIR/look-fails.$n" >&2; exit 1; fi
+    [ ! -f "$GH_DIR/runs.$n.json" ] || cp "$GH_DIR/runs.$n.json" "$GH_DIR/runs.json"
+    cat "$GH_DIR/runs.json" 2>/dev/null || printf '{"total_count":0,"workflow_runs":[]}\n'
+    exit 0 ;;
+  "api "*"/jobs"*) cat "$GH_DIR/jobs.json" 2>/dev/null || printf '{"jobs":[]}\n'; exit 0 ;;
+esac
+echo "gh stand in: no answer for: $*" >&2; exit 9
+EOS
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "$GH_DIR/sleeps"\n' > "$W/bin/vsleep"
+printf '#!/usr/bin/env bash\nawk -v t="$VCLOCK_BASE" '"'"'{ t += $1 } END { printf "%%d\\n", t }'"'"' "$GH_DIR/sleeps"\n' > "$W/bin/vclock"
+chmod +x "$W/ghbin/gh" "$W/bin/vsleep" "$W/bin/vclock"
+ci_workflow(){ printf 'name: CI\non:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\njobs: {}\n'; }
+mk_ci(){   # $1 = a name
+  mk "$1" bare
+  mkdir -p "$REPO/.github/workflows"
+  ci_workflow > "$REPO/.github/workflows/ci.yml"
+  G add -A; G commit -q -m "its workflows"
+  G remote set-url origin https://github.com/acme/widget.git
+  G config "url.$ORIGIN.insteadOf" https://github.com/acme/widget.git
+  GH_DIR="$W/$1-gh"; mkdir -p "$GH_DIR"; : > "$GH_DIR/calls"; : > "$GH_DIR/sleeps"
+  export GH_DIR VCLOCK_BASE; VCLOCK_BASE="$(date +%s)"
+  export GH_POLL_STATE_DIR="$W/$1-ghpoll" GH_ALLOWANCE_STATE_DIR="$W/$1-gha" GHA_RUN="t$1"
+  HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
+}
+runs_json(){   # $1 = the head, $2 = status, $3 = conclusion or nothing, $4 = the run, $5 = the workflow's file
+  local c=null; [ -z "${3:-}" ] || c="\"$3\""
+  printf '{"total_count":1,"workflow_runs":[{"id":%s,"run_number":7,"run_attempt":1,"name":"CI","path":".github/workflows/%s","head_sha":"%s","head_branch":"feat/x","event":"workflow_dispatch","status":"%s","conclusion":%s,"html_url":"https://github.com/acme/widget/actions/runs/%s"}]}\n' \
+    "${4:-501}" "${5:-ci.yml}" "$1" "$2" "$c" "${4:-501}"
+}
+ci_run(){
+  OUT="$(PATH="$W/ghbin:$PATH" CLAUDE_CODE_SESSION_ID=t5640 GH_ALLOWANCE_SLEEP="$W/bin/vsleep" \
+    PR_OPENING_CHECK_SLEEP="$W/bin/vsleep" PR_OPENING_CHECK_CLOCK="$W/bin/vclock" bash "$CHECK" --dir "$REPO" "$@" 2>&1)"; RC=$?
+}
+starts(){ grep -c '^workflow run ' "$GH_DIR/calls" || true; }
+slept(){ awk '{ t += $1 } END { printf "%d\n", t }' "$GH_DIR/sleeps"; }
+
+echo "R1 where a repository has no suites and its CI can be started by hand, a head needs a pass (#5640)"
+mk_ci ci
+verdict
+check_eq "R1 before any run, the verdict is that no check has run, never that none is needed" "4" "$VRC"
+check "R1 naming the command to run" "lib/pr-opening-check.sh --dir" "$VOUT"
+ci_run
+check_eq "a head origin does not hold is not checked" "2" "$RC"
+check "it says origin does not hold the head" "origin has no branch feat/x" "$OUT"
+check "and the push that puts it there" "push origin HEAD:feat/x" "$OUT"
+check_eq "and starts no workflow" "0" "$(starts)"
+verdict
+check_eq "R1 and nothing is recorded as passed" "4" "$VRC"
+
+G push -q origin HEAD:feat/x 2>/dev/null
+runs_json "$HEAD_NOW" in_progress "" > "$GH_DIR/runs-after-start.json"
+runs_json "$HEAD_NOW" completed success > "$GH_DIR/runs.4.json"
+t_before=$SECONDS
+ci_run
+check_eq "once origin holds the head and its CI passes on it, the check exits 0" "0" "$RC"
+check "it says what runs" "this repository's own CI (ci.yml) and the lessons review" "$OUT"
+check_eq "it started the workflow on the branch, once" "1" "$(starts)"
+check "naming the workflow, the repository and the branch to gh" "workflow run ci.yml --repo acme/widget --ref feat/x" "$(cat "$GH_DIR/calls")"
+check "it asked GitHub for the runs of the exact head" "actions/runs?head_sha=$HEAD_NOW&event=workflow_dispatch" "$(cat "$GH_DIR/calls")"
+check "it says the run is still going while it is" "STILL RUNNING: this repository's CI on $SHORT_NOW: ci.yml run 501 (in_progress)" "$OUT"
+check "its PASSED line names the run that passed" "its repository's CI passed (ci.yml run 501)" "$(printf '%s\n' "$OUT" | grep 'PASSED: ')"
+[ "$(slept)" -ge 60 ] && ok || bad "the waits between looks went through the sleep it was handed (asked for $(slept)s in all)"
+[ $(( SECONDS - t_before )) -lt 30 ] && ok || bad "no wait on GitHub was a real one (the run took $(( SECONDS - t_before ))s)"
+verdict
+check_eq "R1 the verdict is then a pass" "0" "$VRC"
+calls_before="$(wc -l < "$GH_DIR/calls")"
+ci_run
+check_eq "a second run of a head that passed exits 0" "0" "$RC"
+check "saying its CI is not run again" "CI already passed on $SHORT_NOW" "$OUT"
+check_eq "and asks GitHub nothing" "$calls_before" "$(wc -l < "$GH_DIR/calls")"
+
+echo "R2 a run that cannot be found for the exact commit holds the opening by name (#5640)"
+mk_ci ci-moved
+G push -q origin HEAD:feat/x 2>/dev/null
+runs_json "$(G rev-parse origin/main)" completed success > "$GH_DIR/runs-after-start.json"
+t_before=$SECONDS
+ci_run
+check_eq "R2 a started workflow whose only run is of another commit is not a pass" "1" "$RC"
+check "R2 it is named as not read, by the workflow's name" "NOT READ: ci.yml: no run of it for exactly $SHORT_NOW" "$OUT"
+check_not "R2 and nothing says it passed" "PASSED" "$OUT"
+[ "$(slept)" -ge 300 ] && ok || bad "R2 it looked for the run for five minutes of its own clock before giving up (slept $(slept)s)"
+[ $(( SECONDS - t_before )) -lt 30 ] && ok || bad "R2 and waited none of them for real (the run took $(( SECONDS - t_before ))s)"
+verdict
+check_eq "R2 the verdict is a failure" "1" "$VRC"
+check "R2 naming the workflow" "ci.yml: no run of it for exactly $SHORT_NOW" "$VOUT"
+
+mk_ci ci-refused
+G push -q origin HEAD:feat/x 2>/dev/null
+printf 'could not create workflow dispatch event: HTTP 422: Workflow does not have workflow_dispatch trigger\n' > "$GH_DIR/start-fails"
+ci_run
+check_eq "R2 a workflow GitHub would not start is not a pass" "1" "$RC"
+check "R2 it is named, with what GitHub said" "NOT READ: ci.yml: GitHub did not start it on feat/x (could not create workflow dispatch event: HTTP 422" "$OUT"
+verdict
+check_eq "R2 the verdict is a failure" "1" "$VRC"
+
+mk_ci ci-unanswered
+G push -q origin HEAD:feat/x 2>/dev/null
+for n in 1 2 3; do printf 'gh: Server Error (HTTP 500)\n' > "$GH_DIR/look-fails.$n"; done
+ci_run
+check_eq "R2 runs GitHub would not list are not a pass" "1" "$RC"
+check "R2 said as GitHub not answering, with its words" "NOT READ: this repository's CI: GitHub did not answer which runs $SHORT_NOW has, on 3 looks in a row (gh: Server Error (HTTP 500))" "$OUT"
+check_eq "R2 and no workflow was started on an unread answer" "0" "$(starts)"
+
+echo "a CI run that failed is named with the jobs that failed, and one already there is not started again"
+mk_ci ci-red
+G push -q origin HEAD:feat/x 2>/dev/null
+runs_json "$HEAD_NOW" completed failure 777 > "$GH_DIR/runs.json"
+printf '{"jobs":[{"name":"web tests (2)","status":"completed","conclusion":"failure"},{"name":"lint","status":"completed","conclusion":"success"},{"name":"deploy check","status":"completed","conclusion":"skipped"},{"name":"replay","status":"completed","conclusion":"cancelled"}]}\n' > "$GH_DIR/jobs.json"
+ci_run
+check_eq "a head whose CI run failed exits 1" "1" "$RC"
+check "naming the workflow, the run and each job that failed" "FAILED: ci.yml: run 777 of $SHORT_NOW ended as failure: web tests (2) (failure), replay (cancelled)." "$OUT"
+check "with where the run is" "https://github.com/acme/widget/actions/runs/777" "$OUT"
+check "and how to run it again where the failure is not the branch's" "gh run rerun 777 --repo acme/widget --failed" "$OUT"
+check_eq "the run GitHub already had for the head is read, and no other started" "0" "$(starts)"
+verdict
+check_eq "the verdict is a failure" "1" "$VRC"
+check "naming the job" "web tests (2) (failure)" "$VOUT"
+
+echo "each of several workflows is read from the one list of runs, whatever was asked of GitHub between them"
+mk_ci ci-two
+ci_workflow > "$REPO/.github/workflows/sql.yml"; G add -A; G commit -q -m "a second workflow"
+HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
+G push -q origin HEAD:feat/x 2>/dev/null
+{ runs_json "$HEAD_NOW" completed failure 777 ci.yml; runs_json "$HEAD_NOW" completed success 778 sql.yml; } \
+  | jq -s '{total_count: 2, workflow_runs: (map(.workflow_runs) | add)}' > "$GH_DIR/runs.json"
+printf '{"jobs":[{"name":"web tests","status":"completed","conclusion":"failure"}]}\n' > "$GH_DIR/jobs.json"
+ci_run
+check_eq "one workflow failed, so the check exits 1" "1" "$RC"
+check "the failed one is named with its job" "FAILED: ci.yml: run 777 of $SHORT_NOW ended as failure: web tests (failure)." "$OUT"
+check "the other is read as passed, after the first one's jobs were asked for" "sql.yml passed on $SHORT_NOW as run 778" "$OUT"
+check_eq "and neither was started again" "0" "$(starts)"
+
+echo "a CI run still going at the deadline is not a pass, and the wait for it is on the injected clock"
+mk_ci ci-slow
+G push -q origin HEAD:feat/x 2>/dev/null
+runs_json "$HEAD_NOW" queued "" > "$GH_DIR/runs.json"
+t_before=$SECONDS
+PR_OPENING_CHECK_DEADLINE_SECONDS=900 ci_run
+check_eq "it exits 1" "1" "$RC"
+check "it says it stopped, and on what" "STOPPED after 15m 00s" "$OUT"
+check "naming the run it was waiting on" "ci.yml run 501 (queued)" "$OUT"
+check "and that the run goes on at GitHub for the next check to read" "The run goes on at GitHub" "$OUT"
+[ "$(slept)" -ge 900 ] && ok || bad "the deadline was reached on the injected clock (slept $(slept)s)"
+[ $(( SECONDS - t_before )) -lt 30 ] && ok || bad "and not by waiting for real (the run took $(( SECONDS - t_before ))s)"
+looks="$(cat "$GH_DIR/looks")"
+[ "$looks" -ge 5 ] && [ "$looks" -le 8 ] && ok || bad "the wait between looks grew from a minute to three while nothing changed, as lib/gh-poll.sh has it ($looks looks in 15 minutes, where a look a minute is 15)"
+
+echo "a rate limit answer pauses the session's looks through lib/gh-poll.sh"
+mk_ci ci-limited
+G push -q origin HEAD:feat/x 2>/dev/null
+runs_json "$HEAD_NOW" completed success > "$GH_DIR/runs.json"
+printf 'gh: API rate limit exceeded for user ID 1 (HTTP 403)\n' > "$GH_DIR/look-fails.1"
+ci_run
+check_eq "the check still passes once GitHub answers" "0" "$RC"
+check "it says the wait is on a rate limit, never on CI" "GitHub refused the look for its rate limit" "$OUT"
+[ -f "$GH_POLL_STATE_DIR/t5640/pause" ] && ok || bad "the pause is the session's, kept where every loop of the session reads it"
+[ -f "$GH_POLL_STATE_DIR/t5640/polls" ] && ok || bad "each look was counted against the session's looks a minute"
+
+echo "a repository the active account cannot see is asked as an account that can"
+mk_ci ci-account
+G push -q origin HEAD:feat/x 2>/dev/null
+printf 'work\n' > "$GH_DIR/only-account"
+printf 'github.com\n  Logged in to github.com account home (keyring)\n  - Active account: true\n  Logged in to github.com account work (keyring)\n  - Active account: false\n' > "$GH_DIR/auth-status"
+runs_json "$HEAD_NOW" completed success > "$GH_DIR/runs.json"
+ci_run
+check_eq "the check passes" "0" "$RC"
+check "the runs were asked for as the account that can see the repository" $'token-of-work\tapi repos/acme/widget/actions/runs' "$(cat "$GH_DIR/asked-as" 2>/dev/null)"
+mk_ci ci-noaccount
+G push -q origin HEAD:feat/x 2>/dev/null
+printf 'nobody\n' > "$GH_DIR/only-account"
+printf 'github.com\n  Logged in to github.com account home (keyring)\n  - Active account: true\n  Logged in to github.com account work (keyring)\n  - Active account: false\n' > "$GH_DIR/auth-status"
+ci_run
+check_eq "R2 where no account gh has can see the repository, nothing passes" "1" "$RC"
+check "R2 and it says so" "no account gh is logged in as here could read acme/widget" "$OUT"
+
+echo "a workflow a pull request of this branch would not start is not started, and is named"
+mk_ci ci-paths
+printf 'on:\n  pull_request:\n    paths: ["db/**"]\n  workflow_dispatch:\njobs: {}\n' > "$REPO/.github/workflows/db.yml"
+printf 'on:\n  pull_request:\njobs: {}\n' > "$REPO/.github/workflows/labels.yml"
+G add -A; G commit -q -m "more workflows"; HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
+G push -q origin HEAD:feat/x 2>/dev/null
+runs_json "$HEAD_NOW" completed success > "$GH_DIR/runs.json"
+ci_run
+check_eq "the check passes on the workflow that would run" "0" "$RC"
+check "it names the workflow whose paths the branch does not touch" "Not run before the opening: db.yml: its pull_request trigger names paths" "$OUT"
+check "and the one that cannot be started by hand" "Not run before the opening: labels.yml: it runs on pull requests and has no workflow_dispatch trigger" "$OUT"
+check_not "and starts neither" "workflow run db.yml" "$(cat "$GH_DIR/calls")"
+check_not "and starts neither" "workflow run labels.yml" "$(cat "$GH_DIR/calls")"
+
+echo "where a pull request of this branch would start no workflow, the pass says so and claims no CI passed"
+mk_ci ci-none
+printf 'on:\n  pull_request:\n    paths: ["db/**"]\n  workflow_dispatch:\njobs: {}\n' > "$REPO/.github/workflows/ci.yml"
+G add -A; G commit -q -m "CI for the database alone"; HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
+: > "$GH_DIR/calls"
+ci_run
+check_eq "the check exits 0" "0" "$RC"
+check "its PASSED line says no workflow would start" "no workflow of its repository's CI is one a pull request of this branch would start" "$(printf '%s\n' "$OUT" | grep 'PASSED: ')"
+check_not "and does not say CI passed" "its repository's CI passed" "$OUT"
+check_eq "GitHub was asked nothing" "" "$(cat "$GH_DIR/calls")"
+verdict
+check_eq "the verdict is a pass" "0" "$VRC"
+check "that names the workflow not run" "NOT RUN BEFORE OPENING: ci.yml: its pull_request trigger names paths" "$VOUT"
+
+echo "a repository whose pull request workflows cannot be started by hand asks for no check, and says which"
+mk plain-ci bare
+mkdir -p "$REPO/.github/workflows"; printf 'on:\n  pull_request:\njobs: {}\n' > "$REPO/.github/workflows/tests.yml"
+G add -A; G commit -q -m "its workflow"
+verdict
+check_eq "the verdict is that none is needed" "10" "$VRC"
+check "naming the workflow that could not be run before the opening" "NOT RUN BEFORE OPENING: tests.yml runs on pull requests and has no workflow_dispatch trigger" "$VOUT"
+
+echo "R3 a repository with whole repository checks runs them as before, and asks GitHub nothing"
+mk r3
+ci_workflow > "$REPO/.github/workflows/ci.yml"; G add -A; G commit -q -m "a workflow a hand start runs too"
+GH_DIR="$W/r3-gh"; mkdir -p "$GH_DIR"; : > "$GH_DIR/calls"; : > "$GH_DIR/sleeps"; export GH_DIR
+OUT="$(PATH="$W/ghbin:$PATH" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "R3 the check exits 0" "0" "$RC"
+check "R3 on its suites" "All 2 whole repository suites passed" "$OUT"
+check "R3 with the PASSED line it always had" "its whole repository checks passed and its lessons review is done." "$OUT"
+check_eq "R3 and gh was never run" "" "$(cat "$GH_DIR/calls")"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

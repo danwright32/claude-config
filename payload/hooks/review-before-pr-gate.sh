@@ -19,7 +19,6 @@
 # counts only while origin's copy, as last fetched, is that commit. It is also for one base: the
 # verdict is asked for the base the command names with --base, and when it names none judges
 # against the one gh opens on: the branch's gh-merge-base setting, else origin's default branch.
-# A repository with no whole repository checks is asked for nothing (that command's NEEDED).
 #
 # TWO REVIEWS ARE READ, each from a record this hook does not write.
 #   The lessons review of the head (lib/pr-review.sh). `check --gate push` is the push gate's
@@ -555,9 +554,11 @@ What to do next: Push $short, the commit that passed, $(push_from). Run this gh 
 $OC_WHY"
     fi
     # A pass that set a failure aside because the base fails the same way is said as it opens.
-    oc_red="$(awk '/^MAIN IS RED: / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    oc_red="$(awk '/^(MAIN IS RED|NOT RUN BEFORE OPENING): / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
     [ -z "$oc_red" ] || said+="${said:+ }$oc_red" ;;
-  10) ;;
+  10)
+    oc_unrun="$(awk '/^NOT RUN BEFORE OPENING: / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    [ -z "$oc_unrun" ] || said+="${said:+ }$oc_unrun" ;;
   3)
     led_cases="STILL RUNNING"
     refuse "Refusing to open the pull request for $branch: its opening check is not done.

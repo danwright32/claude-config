@@ -88,9 +88,177 @@ def direct_checks(root):
     return found
 
 
+ON_LINE = re.compile(r"""^(?:on|"on"|'on')\s*:\s*(.*)$""")
+FILTERS = ("branches", "branches-ignore", "paths", "paths-ignore")
+
+
+def uncommented(value):
+    return re.sub(r"\s+#.*$", "", value).strip()
+
+
+def unquoted(value):
+    return value.strip().strip("'\"")
+
+
+def flow_items(value):
+    return [unquoted(item) for item in value.strip()[1:-1].split(",") if item.strip()]
+
+
+def block_events(block):
+    events, event, name = {}, None, None
+    if not block:
+        return events
+    depth = len(block[0]) - len(block[0].lstrip())
+    for line in block:
+        text = uncommented(line.strip())
+        if len(line) - len(line.lstrip()) <= depth:
+            event, name = unquoted(text.lstrip("- ").partition(":")[0]), None
+            events[event] = {}
+        elif event is not None and text.startswith("- "):
+            if name is not None:
+                events[event][name].append(unquoted(text[2:]))
+        elif event is not None:
+            name, _, value = text.partition(":")
+            name, value = unquoted(name), value.strip()
+            events[event][name] = flow_items(value) if value.startswith("[") else ([unquoted(value)] if value else [])
+    return events
+
+
+def triggers(lines):
+    for at, line in enumerate(lines):
+        found = ON_LINE.match(line)
+        if not found:
+            continue
+        rest = uncommented(found.group(1))
+        if rest.startswith("["):
+            return {name: {} for name in flow_items(rest)}
+        if rest.startswith("{"):
+            return {name: {} for name in re.findall(r"([A-Za-z_]+)\s*:", rest)}
+        if rest:
+            return {unquoted(rest): {}}
+        block = []
+        for below in lines[at + 1:]:
+            if below[:1] not in (" ", "\t") and not below.startswith("- "):
+                break
+            block.append(below)
+        return block_events(block)
+    return {}
+
+
+def pattern_regex(pattern):
+    out, at = [], 0
+    while at < len(pattern):
+        char = pattern[at]
+        if pattern.startswith("**/", at):
+            out.append("(?:.*/)?")
+            at += 3
+        elif pattern.startswith("**", at):
+            out.append(".*")
+            at += 2
+        elif char == "*":
+            out.append("[^/]*")
+            at += 1
+        elif char in "?+":
+            out.append(char)
+            at += 1
+        elif char == "[" and pattern.find("]", at) > at:
+            end = pattern.find("]", at)
+            out.append(pattern[at:end + 1])
+            at = end + 1
+        else:
+            out.append(re.escape(char))
+            at += 1
+    try:
+        return re.compile("".join(out))
+    except re.error:
+        return None
+
+
+def held(patterns, value):
+    among = False
+    for pattern in patterns:
+        negative = pattern.startswith("!")
+        regex = pattern_regex(pattern[1:] if negative else pattern)
+        if regex.fullmatch(value) if regex else not negative:
+            among = not negative
+    return among
+
+
+def not_started(filters, base, changed):
+    if base is not None:
+        if filters.get("branches") and not held(filters["branches"], base):
+            return "its pull_request trigger names branches, and %s is not among them" % base
+        if filters.get("branches-ignore") and held(filters["branches-ignore"], base):
+            return "its pull_request trigger ignores branches, and %s is among them" % base
+    if changed is not None:
+        if filters.get("paths") and not any(held(filters["paths"], path) for path in changed):
+            return "its pull_request trigger names paths, and none of this branch's changes match them"
+        if filters.get("paths-ignore") and all(held(filters["paths-ignore"], path) for path in changed):
+            return "its pull_request trigger ignores paths, and every one of this branch's changes is among them"
+    return ""
+
+
+def dispatch_plan(root, base, changed):
+    folder = os.path.join(root, ".github", "workflows")
+    plan = []
+    if not os.path.isdir(folder):
+        return plan
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith((".yml", ".yaml")):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as handle:
+            events = triggers(code_lines(handle.read()))
+        if "pull_request" not in events:
+            continue
+        if "workflow_dispatch" not in events:
+            plan.append(("unstartable", name, ""))
+            continue
+        why = not_started(events["pull_request"], base, changed)
+        plan.append(("skip" if why else "run", name, why))
+    return plan
+
+
+def dispatch_main(argv):
+    root, base, changed, rest = None, None, None, list(argv)
+    while rest:
+        word = rest.pop(0)
+        if word in ("--base", "--changed") and rest:
+            value = rest.pop(0)
+            if word == "--base":
+                base = value
+            else:
+                if value == "-":
+                    listed = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+                else:
+                    with open(value, encoding="utf-8", errors="replace") as handle:
+                        listed = handle.read()
+                changed = [line for line in listed.split("\n") if line.strip()]
+        elif root is None and not word.startswith("--"):
+            root = word
+        else:
+            root = None
+            break
+    if root is None:
+        sys.stderr.write(USAGE)
+        return 2
+    for kind, name, why in dispatch_plan(root, base, changed):
+        sys.stdout.write("%s\t%s\t%s\n" % (kind, name, why))
+    return 0
+
+
+USAGE = ("usage: ci-direct-checks.py <checkout>\n"
+         "       ci-direct-checks.py --dispatch <checkout> [--base <branch>] [--changed <file of paths, or ->]\n")
+
+
 def main(argv):
+    if argv[:1] == ["--dispatch"]:
+        try:
+            return dispatch_main(argv[1:])
+        except OSError as error:
+            sys.stderr.write("ci-direct-checks: a workflow could not be read: %s\n" % error)
+            return 1
     if len(argv) != 1:
-        sys.stderr.write("usage: ci-direct-checks.py <checkout>\n")
+        sys.stderr.write(USAGE)
         return 2
     try:
         found = direct_checks(argv[0])
