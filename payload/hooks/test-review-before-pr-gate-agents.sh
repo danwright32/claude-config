@@ -15,9 +15,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# ===========================================================================================
-# 3. A review agent the session declared for the branch, read from the session's transcript.
-# ===========================================================================================
 reset_state; clean_review
 
 new_tx; review_of toolu_R1
@@ -37,8 +34,6 @@ check "R3 naming the agent's id" "ag-toolu_R1" "$err"
 check_not "R3 and it is not called unread" "FINDINGS UNREAD" "$err"
 fire "$ELSEWHERE" "gh pr create --repo acme/widget --head feat/sync --base main --title T --body B"
 check_eq "R3 the same from another folder, by --head" "2" "$rc"
-# The command and its folder are cut apart byte by byte, so a command holding characters outside
-# ASCII (written here as their bytes) still gives its folder, whose branch is the one judged.
 fire "$REPO" $'gh pr create --title "caf\xc3\xa9 \xe2\x9c\x93 fix" --body-file body.md'
 check_eq "the cut: an opening whose title holds characters outside ASCII is still refused for its folder's branch" "2" "$rc"
 check "the cut: as still running, which needs the folder read right" "STILL RUNNING: the review agent \"Review of the sync fix\"" "$err"
@@ -78,7 +73,6 @@ new_tx; review_of toolu_R1 fix/other; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "R3 a review of another branch does not hold this branch's opening" "0" "$rc"
 
-# F2. The line is written by a model, so a near spelling of it is read as the line it is.
 while IFS= read -r spelled; do
   [ -n "$spelled" ] || continue
   new_tx; review_line toolu_R1 "$spelled"; tx launched "$TX" toolu_R1
@@ -127,8 +121,6 @@ new_tx; review_line toolu_R1 '**REVIEWS BRANCH:** `origin/fix/other`.'; tx launc
 fire "$REPO" "$CREATE"
 check_eq "F2 a near spelling that names another branch does not hold this one" "0" "$rc"
 
-# A name on the label's line that carries a mark is read as written and with the mark taken off,
-# since one name too many only holds: neither reading holds any other branch.
 vague_brief "REVIEWS BRANCH: feat/sync)"
 reads "feat/sync)"
 check_eq "a name with a mark after it is still read as written" "3" "$jrc"
@@ -136,7 +128,6 @@ reads feat/sync
 check_eq "and with the mark taken off" "3" "$jrc"
 reads other/x
 check_eq "and holds no other branch" "0" "$jrc"
-# A name inside square brackets is read as one inside round ones is.
 vague_brief "REVIEWS BRANCH: [feat/sync]"
 reads feat/sync
 check_eq "a name inside square brackets on the label's line is read with the brackets taken off" "3" "$jrc"
@@ -152,10 +143,6 @@ for spelled in "REVIEWS BRANCH: [[feat/sync]]" "REVIEWS BRANCH: [origin/feat/syn
   reads other/x
   check_eq "and holds no other branch: [$spelled]" "0" "$jrc"
 done
-# A name with a bracket in front that, with the marks around it taken off, still holds a bracket
-# or a comma is a link or a list, and the line's own placeholder word inside brackets is the line
-# left unfilled. Neither names one branch, so the line is an attempt that cannot be read, whatever
-# branch is asked about.
 while IFS= read -r spelled; do
   [ -n "$spelled" ] || continue
   vague_brief "$spelled"
@@ -174,9 +161,6 @@ REVIEWS BRANCH: [branch-name]
 REVIEWS BRANCH: (branch)
 REVIEWS BRANCH: [`branch_name`].
 NO_ONE_BRANCH
-# A bare name, with no bracket in front, that holds a comma or a bracket inside may be one branch
-# (git takes feat/a,b, fix/x(y) and rel]1 as names) or names run together. It is read as a review
-# of every name that stands whole in it, and it makes the brief unclear for no other branch.
 while IFS='|' read -r spelled held; do
   [ -n "$spelled" ] || continue
   vague_brief "$spelled"
@@ -206,9 +190,6 @@ REVIEWS BRANCH: fix/x(y);|fix/x(y) fix/x
 REVIEWS BRANCH: fix/x(y);,z|fix/x(y) fix/x z
 This agent REVIEWS BRANCH: fix/x(y);.|fix/x(y) fix/x
 BARE_NAMES
-# A colon is a mark git refuses inside a branch's name, so a bare value with a colon before an
-# inside comma or bracket names no one branch: the line is unclear and holds every branch, the
-# ones its pieces spell included, rather than naming its pieces and passing every other branch.
 while IFS='|' read -r spelled asked; do
   [ -n "$spelled" ] || continue
   vague_brief "$spelled"
@@ -227,13 +208,6 @@ REVIEWS BRANCH: feat/sync:,feat/other|feat/third
 REVIEWS BRANCH: feat/sync:,feat/other|feat/sync
 REVIEWS BRANCH: feat/a(b):,c|feat/a(b)
 COLON_INSIDE
-# Every name of a bare list is read as a single name is, with the marks a sentence puts after a
-# name taken off, wherever in the list the mark stands. The sweep makes every list of two and of
-# three names with every mark of one or two characters the single name rule takes off, after the
-# first, a middle, the last or every name, bare or in quotes, on the label's line and inside a
-# sentence, and asks it of each name and of a branch it does not name. A colon after a name that
-# is not the last is the one mark that stays inside, and on the label's line that list is unclear
-# for every branch.
 python3 -B - "$AGENTS" > "$WORKDIR/sweep.txt" 2>&1 <<'PY'
 import importlib.util, itertools, sys
 spec = importlib.util.spec_from_file_location("review_agents", sys.argv[1])
@@ -277,9 +251,6 @@ vague_brief "Your brief carries REVIEWS BRANCH: [branch] on a line of its own."
 reads feat/sync
 check_eq "the placeholder in brackets inside a sentence makes no brief unreadable" "0" "$jrc"
 
-# N1. A line that BEGINS with the label and names no one branch is an attempt at the line that
-# cannot be read: the brief may be a review of this branch, so it is never read as no review. It
-# refuses in its own words while that agent has not reported, whatever branch is opened.
 while IFS= read -r spelled; do
   [ -n "$spelled" ] || continue
   vague_brief "$spelled"
@@ -314,10 +285,6 @@ tx stopped "$TX" toolu_U1
 fire "$REPO" "$CREATE"
 check_eq "N1 nor does one that was stopped" "0" "$rc"
 
-# N1. The words anywhere else in a line are prose about the line, or ordinary English, and are not
-# read: a brief that only talks about the line holds no opening, of this branch or another. Nor
-# are they read at a line's start where no colon follows the label and it is not in capitals:
-# that is a sentence that happens to begin with them.
 while IFS= read -r spelled; do
   [ -n "$spelled" ] || continue
   vague_brief "$spelled"
@@ -343,8 +310,6 @@ Reviews Branch feat/sync
 Review branch feat/sync against main: report what you find.
 PROSE
 
-# N1. The one exception: the label in capitals, a colon and a name inside a sentence is read as a
-# review of THAT name, so the spelling never passes in silence, and it holds no other branch.
 while IFS= read -r spelled; do
   [ -n "$spelled" ] || continue
   vague_brief "$spelled"
@@ -361,13 +326,11 @@ The reviewer's brief carried "REVIEWS BRANCH: `feat/sync`" on a line of its own.
 Its brief said **REVIEWS BRANCH:** origin/feat/sync, and nothing more.
 INSIDE
 
-# N1. A good line of its own beside prose about the line: a review of the one branch it names.
 vague_brief "REVIEWS BRANCH: feat/sync" "Its line was REVIEWS BRANCH: <branch> before." "Never write the words REVIEWS BRANCH in a builder's brief."
 reads feat/sync
 check_eq "N1 a good line beside prose about the line holds its own branch" "3" "$jrc"
 reads other/x
 check_eq "N1 and no other" "0" "$jrc"
-# A line that begins with the label and cannot be read is not excused by a good line beside it.
 vague_brief "REVIEWS BRANCH: feat/sync" "REVIEWS BRANCH: <the second branch>"
 reads other/x
 check_eq "N1 an unreadable line of its own beside a good one still refuses every opening" "4" "$jrc"

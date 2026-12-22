@@ -17,8 +17,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 reset_state; clean_review
 
-# N2. A stop is read from TaskStop's ANSWER, never from the call alone. TaskStop takes a task's id
-# and answers a call's own id with an error (measured 2026-12-04), so naming one ends nothing.
 NO_TASK='<tool_use_error>No task found with ID: %s. Background agents running or waiting: ag-toolu_Z9 (Another agent)</tool_use_error>'
 running_review; tx stop "$TX" toolu_R1 toolu_R1
 # shellcheck disable=SC2059  # the answer's text is the format, as Claude Code writes it
@@ -57,8 +55,6 @@ new_tx; tx stopped "$TX" toolu_R1; review_of toolu_R1; tx launched "$TX" toolu_R
 fire "$REPO" "$CREATE"
 check_eq "N2 a TaskStop written before the Agent call ends nothing" "2" "$rc"
 
-# N2. The two records that hold no agent id for the call: no TaskStop can name them, so each
-# refusal says what does end the wait, and names no TaskStop.
 new_tx; review_of toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "N2 a declared Agent call with no result line holds the opening" "2" "$rc"
@@ -85,8 +81,6 @@ check_eq "N2 a TaskStop naming the call's own id does not end a launch in an unk
 tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "N2 its report shown to the session does" "0" "$rc"
-# So does the notice of a stop that carries the call's id: it says that launch's run is over, as
-# it does for a launch read as running, and it is the one way on where the launch names no agent.
 for status in killed stopped; do
   new_tx; review_of toolu_R1; tx odd "$TX" toolu_R1; tx queued "$TX" toolu_R1 "$status"
   fire "$REPO" "$CREATE"
@@ -108,8 +102,6 @@ new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check "F3 the refusal for an agent still running names the stop that ends the wait" "TaskStop naming ag-toolu_R1" "$err"
 
-# A finished agent whose report is queued and not shown is FINDINGS UNREAD whatever a TaskStop
-# answered: the stop is the way out for an agent still running, never past a report nobody read.
 unread_review
 fire "$REPO" "$CREATE"
 check_eq "unread: a report queued and not shown holds the opening" "2" "$rc"
@@ -127,7 +119,6 @@ fire "$REPO" "$CREATE"
 check_eq "unread: nor does a TaskStop answered as having stopped it" "2" "$rc"
 check "unread: still findings unread after that answer" "FINDINGS UNREAD: the review agent" "$err"
 check_not "unread: and nothing says it was stopped before it reported" "was stopped before it reported" "$out$err"
-# A queue line with no time on it is still a report queued: the time is only what the refusal says.
 running_review
 tx raw "$TX" toolu_R1 '{"type":"queue-operation","operation":"enqueue","sessionId":"s1","content":"<task-notification>\n<task-id>ag-toolu_R1</task-id>\n<tool-use-id>toolu_R1</tool-use-id>\n<output-file>/tmp/out</output-file>\n<status>completed</status>\n<summary>Agent done</summary>\n</task-notification>"}'
 tx stopped "$TX" toolu_R1
@@ -138,11 +129,6 @@ tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "unread: the report being shown ends it" "0" "$rc"
 check_eq "unread: in silence" "" "$out$err"
-# A stop the session made leaves a notice of its own beside it: queued, carrying the call's id,
-# its status killed (measured on 2026-12-04 over 14 days of one Mac's session records: 9 of 9
-# stops of an agent on its first run answered as stopped, 6 with the notice queued between the
-# call and its answer and 3 before the call). That notice is no report, so the stop the STILL
-# RUNNING refusal names passes the opening, as that refusal says.
 running_review; tx stop "$TX" toolu_R1; tx queued "$TX" toolu_R1 killed
 fire "$REPO" "$CREATE"
 check_eq "stop: a stop not yet answered, its own notice queued, still holds" "2" "$rc"
@@ -169,8 +155,6 @@ tx shown "$TX" toolu_R1 killed
 fire "$REPO" "$CREATE"
 check_eq "stop: and that notice shown ends the run as stopped" "0" "$rc"
 check "stop: said, never held" "was stopped before it reported" "$out"
-# A real report is still never passed by a stop, whatever the stop answered: the notice's status
-# says which it is.
 running_review; tx stop "$TX" toolu_R1; tx queued "$TX" toolu_R1 completed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
 fire "$REPO" "$CREATE"
 check_eq "stop: a report queued between a stop and its answer is not passed by that stop" "2" "$rc"
@@ -178,7 +162,6 @@ check "stop: it is findings unread" "FINDINGS UNREAD: the review agent" "$err"
 running_review; tx queued "$TX" toolu_R1 failed; tx stopped "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "stop: nor is the notice of a run that failed" "2" "$rc"
-# A resumed reviewer stopped the same way: the stop's notice names the agent and not the call.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
 tx stop "$TX" toolu_R1; tx requeued "$TX" toolu_R1 - killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
 fire "$REPO" "$CREATE"
@@ -192,21 +175,16 @@ tx requeued "$TX" toolu_R1 2; tx reshown "$TX" toolu_R1 2
 fire "$REPO" "$CREATE"
 check_eq "stop: until that run's own report is shown" "0" "$rc"
 check_eq "stop: in silence" "" "$out$err"
-# Stopped on its first run, asked again, stopped again: it never reported, and each notice shown
-# was a stop's, so the gate still says so.
 running_review; tx stop "$TX" toolu_R1; tx queued "$TX" toolu_R1 killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"; tx shown "$TX" toolu_R1 killed
 tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
 tx stop "$TX" toolu_R1; tx requeued "$TX" toolu_R1 - killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"; tx reshown "$TX" toolu_R1 - killed
 fire "$REPO" "$CREATE"
 check_eq "stop: a reviewer stopped, asked again and stopped again holds nothing" "0" "$rc"
 check "stop: and is said as stopped before it reported, never passed in silence as reported" "was stopped before it reported" "$out"
-# The same for the report of a run a send started.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx stopped "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "unread: a resumed run's report queued and not shown is not passed by a stop either" "2" "$rc"
 check "unread: as findings unread" "FINDINGS UNREAD: the review agent" "$err"
-# Nor where the reviewer was set running a second time before that report was shown, and the
-# second run was stopped: any report of a later run still queued is asked before the stop.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
 tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed
 tx stop "$TX" toolu_R1; tx requeued "$TX" toolu_R1 - killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
@@ -218,17 +196,14 @@ tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "unread: once that report is shown, the stop of the run after it passes the opening" "0" "$rc"
 check "unread: said as stopped before it reported again" "was stopped before it reported again" "$out"
-# And for a first report still unread under a resumed run that was stopped.
 unread_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx stopped "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "unread: a first report still queued holds after the run a send started was stopped" "2" "$rc"
 check "unread: as findings unread, not as stopped" "FINDINGS UNREAD: the review agent" "$err"
-# A launch in a shape the reader does not know, whose report is queued: it finished, so it is unread.
 new_tx; review_of toolu_R1; tx oddid "$TX" toolu_R1; tx queued "$TX" toolu_R1; tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 error "$NOT_RUNNING"
 fire "$REPO" "$CREATE"
 check_eq "unread: a launch in an unknown shape whose report is queued holds whatever the stop answered" "2" "$rc"
 check "unread: as findings unread, since a queued report says it finished" "FINDINGS UNREAD: the review agent" "$err"
-# A brief with an unreadable line, its report queued: the refusal says the report is not shown yet.
 vague_brief "REVIEWS BRANCH: <branch>"; tx queued "$TX" toolu_U1
 fire "$REPO" "$CREATE"
 check_eq "unread: an agent with an unreadable line whose report is queued refuses" "2" "$rc"

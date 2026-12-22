@@ -15,9 +15,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# ===========================================================================================
-# 5. The reader by itself: its exit code is the answer.
-# ===========================================================================================
 new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
 judged="$(python3 "$AGENTS" judge --transcript "$TX" --branch feat/sync)"; jrc=$?
 check_eq "the reader exits 3 while a declared review holds" "3" "$jrc"
@@ -26,8 +23,6 @@ judged="$(python3 "$AGENTS" judge --transcript "$TX" --branch fix/other)"; jrc=$
 check_eq "the reader exits 0 with nothing held" "0" "$jrc"
 python3 "$AGENTS" judge --transcript "$WORKDIR/nope.jsonl" --branch feat/sync >/dev/null 2>&1; jrc=$?
 check_eq "the reader exits 4 on a transcript it cannot open" "4" "$jrc"
-# --within is what the gate has left for waits (claude-config#4715). With none, a call the record
-# does not hold is not waited for and is said as not read; with plenty, every wait is taken.
 new_tx; : > "$WORKDIR/waits-counted"
 judged="$(payload_of "$REPO" "$CREATE" "$TX" toolu_never | REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" python3 "$AGENTS" judge --branch feat/sync --within 0)"; jrc=$?
 check_eq "the reader exits 4 where its waits were cut and the record does not hold the call" "4" "$jrc"
@@ -42,9 +37,6 @@ tx bash "$TX" toolu_held "$CREATE"
 judged="$(payload_of "$REPO" "$CREATE" "$TX" toolu_held | python3 "$AGENTS" judge --branch feat/sync --within 0)"; jrc=$?
 check_eq "the reader with no time left still answers where the record holds the call" "0:" "$jrc:$judged"
 
-# ===========================================================================================
-# 6. R7. The order the skill and the rule files set: review, then the first push, then the opening.
-# ===========================================================================================
 SKILL="$DIR/../skills/orchestrate/SKILL.md"
 RULES="$DIR/../skills/orchestrate/agent-rules.md"
 GLOBAL="$DIR/../CLAUDE.md"
@@ -59,14 +51,11 @@ if [ -f "$SKILL" ] && [ -f "$RULES" ] && [ -f "$GLOBAL" ]; then
     || bad "R7 the orchestrate skill reviews before it pushes"
   [ -n "$push_at" ] && [ -n "$open_at" ] && [ "$push_at" -lt "$open_at" ] && ok \
     || bad "R7 the orchestrate skill pushes before it opens the pull request"
-  # The opening check passes one commit, and the gate opens only on the commit origin holds, so
-  # the check runs on the reviewed branch and its pass is what gets pushed.
   check_at="$(line_of "$SKILL" 'Run the opening check of the branch')"
   [ -n "$check_at" ] && [ -n "$review_at" ] && [ -n "$push_at" ] && [ "$review_at" -lt "$check_at" ] && [ "$check_at" -lt "$push_at" ] && ok \
     || bad "R7 the orchestrate skill runs the opening check after its review and before its push (review '$review_at', check '$check_at', push '$push_at')"
   grep -qF -- 'bash ~/.claude/hooks/lib/pr-opening-check.sh --dir <worktree path>' "$SKILL" && ok \
     || bad "R7 the orchestrate skill names the command that runs the opening check"
-  # Asked of the file, never by comparing its whole text: a failure then says one line, not the file.
   grep -qF -- 'REVIEWS BRANCH: <branch>' "$SKILL" && ok || bad "R7 a reviewer's brief carries the line the gate reads"
   grep -qF -- 'Push your branch.' "$RULES" && bad "R7 the agent rules no longer tell a builder to push its branch" || ok
   grep -qF -- 'Do not push' "$RULES" && ok || bad "R7 the agent rules tell a builder to hand back without pushing"
@@ -75,10 +64,6 @@ else
   bad "R7 the orchestrate skill, its agent rules or the global rules are not beside this suite, so the order was not read"
 fi
 
-# ===========================================================================================
-# 7. R24. The nudge: a review agent started on a branch whose pull request is already open is
-# told, as context and never as a refusal, that the review should have come first.
-# ===========================================================================================
 NUDGE="$DIR/review-after-pr-nudge.sh"
 agent_payload(){ # <cwd> <brief> [tool name]
   python3 -c 'import json,sys
@@ -138,8 +123,6 @@ if [ -f "$NUDGE" ]; then
   check_eq "R24 gh failing: says nothing, so nothing false" "" "$out$err"
   FAKE_GH_LIST='not json' nudge "$REPO" "$BRIEF"
   check_eq "R24 gh answering what is not JSON: says nothing" "" "$out$err"
-  # gh hangs until the hold file goes, which nothing here removes before the nudge returns, so
-  # only the nudge's own bound can end the wait before the hang ceiling.
   : > "$WORKDIR/gh-hold"
   t0=$SECONDS
   FAKE_GH_LIST="$OPEN_PR" FAKE_GH_LIST_HOLD="$WORKDIR/gh-hold" REVIEW_AFTER_PR_GH_SECONDS=1 nudge "$REPO" "$BRIEF"
@@ -165,12 +148,6 @@ for g in d["hooks"].get("PreToolUse",[]):
             print("%s\t%s" % (g.get("matcher",""), h.get("onFailure","-")))' "$SETTINGS_FILE" 2>/dev/null)"
 check_eq "R24 the nudge is registered on Agent calls, without onFailure block, so it can never refuse one" $'Agent\t-' "$nudge_reg"
 
-# ===========================================================================================
-# 8. A library function is never run past unloaded. Each function of another library that the
-# gate, the nudge or lib/pr-opening.sh calls is checked as loaded, so a library of another version,
-# or the fallback standing in for a missing one, is said instead of failing as an unknown command
-# whose empty answer reads as nothing to hold.
-# ===========================================================================================
 lib_calls_unchecked(){ # <file> [the variable naming what the file needs]: each unchecked call, one a line
   python3 - "$1" "${2:-}" <<'PY'
 import re, sys
@@ -200,12 +177,9 @@ for f in review-before-pr-gate.sh review-after-pr-nudge.sh; do
   grep -q 'po_missing' "$DIR/$f" && ok || bad "$f does not ask lib/pr-opening.sh which function it reads through is missing (po_missing)"
 done
 check_eq "lib/pr-opening.sh names every function of another library it calls in PO_NEEDS" "" "$(lib_calls_unchecked "$DIR/lib/pr-opening.sh" PO_NEEDS)"
-# The scan itself, seen to fail: a call nothing checks is named.
 printf '%s\n' 'declare -F po_checkout_slug >/dev/null || exit 0' 'po_checkout_slug "$cwd" ""' 'hook_context_json PreToolUse "$said"' > "$WORKDIR/unchecked.sh"
 check_eq "the scan names a call that nothing checks" "hook_context_json" "$(lib_calls_unchecked "$WORKDIR/unchecked.sh")"
 
-# The nudge with lib/hook-notice.sh gone: the fallback says only the notice, so the nudge says it
-# did not run, and never drops its advice in silence.
 NOTICELESS="$WORKDIR/hooks-noticeless"; mkdir -p "$NOTICELESS"
 cp "$NUDGE" "$NOTICELESS/"; cp -RL "$DIR/lib" "$NOTICELESS/lib"; rm -f "$NOTICELESS/lib/hook-notice.sh"
 NUDGE_WHOLE="$NUDGE"; NUDGE="$NOTICELESS/review-after-pr-nudge.sh"
@@ -216,8 +190,6 @@ check "and says it did not run" "review-after-pr-nudge did not run" "$out"
 check "naming the library" "hook-notice.sh" "$out"
 check_not "and no unknown command is run past" "command not found" "$err"
 
-# The gate with a push-scope.sh of another version, one without ps_runs_gh: the shared reading of
-# an opening runs through it, and without it every command reads as no opening.
 SHORT_LIB="$WORKDIR/hooks-short"; mkdir -p "$SHORT_LIB"
 cp "$GATE" "$SHORT_LIB/"; cp -RL "$DIR/lib" "$SHORT_LIB/lib"
 printf '\nunset -f ps_runs_gh\n' >> "$SHORT_LIB/lib/pr-opening.sh"
@@ -229,20 +201,10 @@ check_eq "the gate with ps_runs_gh unloaded refuses an opening rather than readi
 check "naming the function that did not load" "ps_runs_gh" "$err"
 check_eq "and starts no review it could not judge" "0" "$(calls)"
 
-# po_opening_words itself, read through the same libraries: it answers 2, with no opening, while
-# a function it reads through is missing.
 po_rc="$( { . "$DIR/lib/merge-target.sh" && . "$DIR/lib/pr-opening.sh"; } 2>/dev/null || exit 9
   unset -f mt_command_segments; po_opening_words "gh pr create --fill" 2>/dev/null; printf '%s %s' "$?" "${PO_CREATES:-}")"
 check_eq "po_opening_words answers 2 and no opening while mt_command_segments is missing" "2 0" "$po_rc"
 
-# ===========================================================================================
-# The opening check of the head (claude-config#5136). In a repository that has whole repository
-# checks, a head with no pass recorded by lib/pr-opening-check.sh is refused, before any review is
-# asked. The records are written here through the library's own recorder, signed as that command
-# signs them, in the shape it writes; its own suite, test-pr-opening-check.sh, holds what it writes
-# and when. Every case above runs in a repository with no such checks, and none of them is asked
-# for a record.
-# ===========================================================================================
 echo "the opening check's record is read first where the repository has whole repository checks"
 OCR="$WORKDIR/ocrepo"; mkdir -p "$OCR/payload/hooks" "$OCR/engine"
 git init -q "$OCR"
@@ -260,7 +222,6 @@ OC_SHA="$(O rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
 OC_KEY="$(bash -c ". '$DIR/lib/ai-review-common.sh'; ar_repo_key '$OCR'")"
 OC_BASE="$(O rev-parse refs/remotes/origin/main)"
 oc_record(){ printf '%b' "$1" | bash -c '. "$1"; ar_opening_pass_record "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$OC_KEY" "$OC_SHA" || bad "the fixture's record could not be written through the library's recorder"; }
-# The same lines put where the recorder would put them, by hand.
 oc_by_hand(){ local f; f="$(bash -c '. "$1"; ar__opening_pass_file "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$OC_KEY" "$OC_SHA")"; mkdir -p "${f%/*}"; printf '%b' "$1" > "$f"; }
 oc_pass(){ printf 'state\\tpassed\\nbranch\\tfeat/gadget\\nbase\\tmain\\t%s\\nstarted\\t%s\\nended\\t%s\\nmain-red\\ttests/test-alpha.sh\\torigin/main\\tabc1234\\n' "$OC_BASE" "$(date +%s)" "$(date +%s)"; }
 OC_CREATE='gh pr create --title "Gadget fix" --body-file body.md'
@@ -316,7 +277,6 @@ check "as a check not passed, saying the check did not write it" "CHECK NOT PASS
 check "naming the command that runs the check" "lib/pr-opening-check.sh --dir " "$err"
 check_eq "and no lessons review was started" "0" "$(calls)"
 
-# The base moved, as this checkout last fetched it, to a commit that changes what the branch changes.
 reset_state; new_tx
 oc_record "$(oc_pass)"
 O update-ref refs/remotes/origin/feat/gadget "$OC_SHA"
@@ -332,7 +292,6 @@ check_eq "and no lessons review was started" "0" "$(calls)"
 O update-ref refs/remotes/origin/main "$OC_BASE"
 O update-ref -d refs/remotes/origin/feat/gadget
 
-# The clean review of the checked head, for the three openings below.
 oc_review(){
   KEY_WAS="$KEY"; KEY="$OC_KEY"
   FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" start --gate push --dir "$OCR" --sha "$OC_SHA" --branch feat/gadget >/dev/null 2>&1
@@ -365,7 +324,6 @@ fire "$OCR" "$OC_CREATE"
 check_eq "a head that passed its opening check, origin holding it and its lessons review clean, opens" "0" "$rc"
 check "and main being red is said as it opens, by name" "MAIN IS RED: tests/test-alpha.sh fails on origin/main itself too" "$out"
 
-# The same pass, origin holding the head, for a pull request that names another base.
 reset_state; new_tx
 oc_record "$(oc_pass)"
 fire "$OCR" 'gh pr create --base release --title "Gadget fix" --body-file body.md'
@@ -374,9 +332,6 @@ check "as a check not passed, naming the base the pass was made against" "CHECK 
 check "and the command that runs the check against the base named" "--base release" "$err"
 check_eq "and no lessons review was started for it" "0" "$(calls)"
 
-# No base named, on a branch whose gh-merge-base setting names one: gh opens the pull request on
-# that base, so the pass made against main is not one for it. The record names another branch,
-# so the setting read is that of the branch this command opens from, which the gate hands on.
 reset_state; new_tx
 oc_record "$(oc_pass | sed 's/branch\\tfeat\/gadget/branch\\tfeat\/elsewhere/')"
 O config "branch.feat/gadget.gh-merge-base" release

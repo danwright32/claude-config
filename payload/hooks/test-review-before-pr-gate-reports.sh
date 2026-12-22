@@ -17,10 +17,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 reset_state; clean_review
 
-# A reviewer that reported and is then sent a message is running again, until the report of that
-# run is shown. The shapes are the ones measured on 2026-12-04 over 14 days of one Mac's session
-# records: 280 answers to a send named the agent as resumed (resumedAgentId), and the report of a
-# resumed run named the agent's id as its task id and never the first call's id (271 of 271).
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
 fire "$REPO" "$CREATE"
 check_eq "resumed: a reviewer sent a message after it reported holds the opening" "2" "$rc"
@@ -52,8 +48,6 @@ check_eq "resumed: a send not yet answered changes nothing" "0" "$rc"
 reported_review; tx send "$TX" toolu_R1 1 ag-toolu_Z9; tx sent "$TX" toolu_R1 1 resumed ag-toolu_Z9
 fire "$REPO" "$CREATE"
 check_eq "resumed: a send to another agent changes nothing" "0" "$rc"
-# A message that names the reviewer by the name its Agent call gave, not by its id: the answer
-# names the agent it resumed, and that is what is read, whatever the message's `to` held.
 reported_review; tx send "$TX" toolu_R1 1 sync-reviewer; tx sent "$TX" toolu_R1 1 resumed
 fire "$REPO" "$CREATE"
 check_eq "resumed: a message naming the reviewer by a name, answered as having resumed its agent, holds the opening" "2" "$rc"
@@ -67,7 +61,6 @@ check_eq "resumed: a message by name answered as having resumed another agent ch
 reported_review; tx send "$TX" toolu_R1 1 sync-reviewer; tx sent "$TX" toolu_R1 1 error
 fire "$REPO" "$CREATE"
 check_eq "resumed: a message by name answered with an error changes nothing" "0" "$rc"
-# The first report shown a second time is the first run's, and ends no run a message started.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "resumed: the first report shown again does not end the run a message started" "2" "$rc"
@@ -84,7 +77,6 @@ check "resumed: a send to a reviewer still on its first run leaves it as it was"
 tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "resumed: and its one report ends the wait" "0" "$rc"
-# Two resumes in a row, each after the report before it.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
 tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed
 fire "$REPO" "$CREATE"
@@ -93,8 +85,6 @@ check "resumed: as still running the second time" "was sent another message" "$e
 tx requeued "$TX" toolu_R1 2; tx reshown "$TX" toolu_R1 2
 fire "$REPO" "$CREATE"
 check_eq "resumed: and passes once the second run reported" "0" "$rc"
-# Resumed a second time while the first resumed run's report was queued and not shown: that report
-# being shown ends one run, and the other is still going.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
 tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed; tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
@@ -103,8 +93,6 @@ check "resumed: as still running" "STILL RUNNING: the review agent" "$err"
 tx requeued "$TX" toolu_R1 2; tx reshown "$TX" toolu_R1 2
 fire "$REPO" "$CREATE"
 check_eq "resumed: and the second report ends it" "0" "$rc"
-# Sent while the first report was queued and not shown: the first report being shown does not end
-# the run the send started.
 running_review; tx queued "$TX" toolu_R1; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "resumed: a reviewer resumed before its first report was shown holds after that report is shown" "2" "$rc"
@@ -112,7 +100,6 @@ check "resumed: as still running after the first report" "was sent another messa
 tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "resumed: until the resumed run's own report is shown" "0" "$rc"
-# A stop is read as now: one answered after the resume ends that run, one before it ends nothing.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx stopped "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "resumed: a resumed reviewer stopped by its id does not hold the opening" "0" "$rc"
@@ -127,8 +114,6 @@ check_eq "resumed: a reviewer that ran in the foreground and is then resumed hol
 tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "resumed: until its report is shown" "0" "$rc"
-# A reviewer whose first run ended with no report of its own, then set running again by a message:
-# the report of that run settles the call, since it is the agent's report and it was shown.
 running_review; tx stopped "$TX" toolu_R1; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "resumed: a reviewer stopped, then resumed, with that run's report queued holds as unread" "2" "$rc"
@@ -142,8 +127,6 @@ tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" to
 fire "$REPO" "$CREATE"
 check_eq "resumed: the same where the stop was answered not running" "0" "$rc"
 check_eq "resumed: in silence there too" "" "$out$err"
-# The same where nothing in the record ended the first run: it is read as running when the send is
-# answered as resumed, and the resumed run's report is the agent's report.
 running_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
 fire "$REPO" "$CREATE"
 check_eq "resumed: a reviewer read as on its first run and answered as resumed holds the opening" "2" "$rc"
@@ -154,14 +137,10 @@ check_eq "resumed: in silence after the report" "" "$out$err"
 tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 plain
 fire "$REPO" "$CREATE"
 check_eq "resumed: and a message after that report, answered in a shape naming no resume, holds again" "2" "$rc"
-# A first report queued and never shown is still unread after a later run's report was shown.
 unread_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "resumed: a first report queued and never shown still holds after a later report was shown" "2" "$rc"
 check "resumed: as findings unread for the first report" "FINDINGS UNREAD: the review agent" "$err"
-# A notice shown for the agent that is not the call's own report, while its first run is read as
-# running and no message has set it running again, says that run is over: the session did not
-# stop it with TaskStop, so no stop is in the record.
 running_review; tx requeued "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
 check_eq "ended: a notice naming the agent, queued and not shown, ends nothing" "2" "$rc"
@@ -178,9 +157,6 @@ tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "ended: and that run's report being shown settles it" "0" "$rc"
 check_eq "ended: in silence" "" "$out$err"
-# A stop's notice that names the agent and not the call is for the run going when it was QUEUED.
-# Shown after a message has set the agent running again, it ends nothing of the run the message
-# started: that run is still going, and its report is still to be read.
 running_review; tx requeued "$TX" toolu_R1 - stopped; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
 tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
@@ -195,20 +171,16 @@ tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "late notice: that report shown settles the call" "0" "$rc"
 check_eq "late notice: in silence" "" "$out$err"
-# The same for the notice of a stop the session made, which carries the call's id.
 running_review; tx stop "$TX" toolu_R1; tx queued "$TX" toolu_R1 killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
 tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx shown "$TX" toolu_R1 killed
 fire "$REPO" "$CREATE"
 check_eq "late notice: the notice of the session's own stop, shown after a message resumed the agent, does not end the resumed run" "2" "$rc"
 check "late notice: which holds as sent another message" "was sent another message" "$err"
-# Two notices queued for the first run before the message: neither is the resumed run's.
 running_review; tx requeued "$TX" toolu_R1 - stopped; tx requeued "$TX" toolu_R1 - stopped
 tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx reshown "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
 check_eq "late notice: two stop notices queued before the message, both shown after it, do not end the resumed run" "2" "$rc"
 check "late notice: it holds as sent another message after both" "was sent another message" "$err"
-# One queued before the message and one while the resumed run was going: the first shown ends
-# nothing of the resumed run, whichever of the two it is, and the second ends it.
 running_review; tx requeued "$TX" toolu_R1 - stopped; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
 tx requeued "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
@@ -218,8 +190,6 @@ tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
 check_eq "late notice: the second shown ends the resumed run" "0" "$rc"
 check "late notice: said as stopped, never held" "was stopped before it reported" "$out"
-# A notice queued while a resumed run was going is that run's: shown after a further message set
-# the agent running once more, it ends that run and not the one going now.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 - stopped
 tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed; tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
@@ -232,8 +202,6 @@ tx reshown "$TX" toolu_R1 2
 fire "$REPO" "$CREATE"
 check_eq "late notice: and that report shown settles the call" "0" "$rc"
 check_eq "late notice: in silence after the last report" "" "$out$err"
-# A stop notice shown that the record never held queued, with a resumed run open, could be the
-# first run's or that run's, so it ends neither: the hold stays, and the stop it names ends it.
 running_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
 check_eq "late notice: a stop notice shown that was never queued in the record does not end a resumed run" "2" "$rc"
@@ -246,9 +214,6 @@ running_review; tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
 check_eq "late notice: a stop notice never queued in the record, shown with no message sent, ends the first run" "0" "$rc"
 check "late notice: said as stopped before it reported" "was stopped before it reported" "$out"
-# A report queued for a reviewer whose call no longer holds, with no message of this session
-# behind it: something the record does not hold set the agent running again, and its report is
-# unread. It holds until it is shown, whatever was shown or answered before it.
 unsent_report(){ # <what the case is, in words>, the record already written
   tx requeued "$TX" toolu_R1 -
   fire "$REPO" "$CREATE"
@@ -272,7 +237,6 @@ new_tx; review_of toolu_R1; tx foreground "$TX" toolu_R1
 unsent_report "after the agent ran in the foreground"
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
 unsent_report "after the report of a run a message started was shown"
-# Under a first report still queued, it holds after that first report is shown.
 unread_review; tx requeued "$TX" toolu_R1 -; tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "unsent report: one queued under a first report still unread holds after the first is shown" "2" "$rc"
@@ -280,8 +244,6 @@ check "unsent report: as findings unread for the one not shown" "FINDINGS UNREAD
 tx reshown "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: and passes once it is shown too" "0" "$rc"
-# A second report queued with no message behind it, while every counted run already has a report
-# waiting, is another run's: the showing of one leaves the other unread.
 reported_review; tx requeued "$TX" toolu_R1 -; tx requeued "$TX" toolu_R1 - failed; tx reshown "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: with two queued and no message behind either, one shown leaves the opening held" "2" "$rc"
@@ -290,8 +252,6 @@ tx reshown "$TX" toolu_R1 - failed
 fire "$REPO" "$CREATE"
 check_eq "unsent report: the second of the two shown ends the hold" "0" "$rc"
 check_eq "unsent report: in silence after both were shown" "" "$out$err"
-# One report queued on two queue lines, its notice the same text on both, is one report: one
-# showing ends it. Two queued whose texts differ are two, and both must be shown.
 reported_review; tx requeued "$TX" toolu_R1 -; tx requeued "$TX" toolu_R1 -; tx reshown "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: one report queued twice with the same text is ended by one showing" "0" "$rc"
@@ -322,8 +282,6 @@ check "unsent report: it is findings unread, not sent another message" "FINDINGS
 tx reshown "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: and it shown ends the hold" "0" "$rc"
-# A stop's notice queued for the call's first run says that run is over, so a report queued after
-# it with no message behind it is another run's: the showing of the stop's notice does not pass it.
 running_review; tx requeued "$TX" toolu_R1 - stopped; tx requeued "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: one queued after a stop notice was queued for the first run holds the opening" "2" "$rc"
@@ -336,8 +294,6 @@ check_not "unsent report: and nothing says the agent was stopped while that repo
 tx reshown "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: that report shown ends the hold the stop notice left" "0" "$rc"
-# The same where the notice queued is the one the session's own stop leaves, which carries the
-# call's id: the stop's answer does not pass a report queued after that notice.
 running_review; tx queued "$TX" toolu_R1 killed; tx requeued "$TX" toolu_R1 -; tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
 fire "$REPO" "$CREATE"
 check_eq "unsent report: one queued after the notice of the session's own stop was queued is not passed by that stop's answer" "2" "$rc"
@@ -345,12 +301,9 @@ check "unsent report: it is findings unread after the stop was answered" "FINDIN
 tx reshown "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: and that report shown ends the hold after the stop" "0" "$rc"
-# With no stop's notice queued, a report queued while the first run is read as running is left
-# as it was: the run holds as still running.
 running_review; tx requeued "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check "unsent report: one queued while the first run is read as running, no stop notice queued, holds as still running" "STILL RUNNING: the review agent" "$err"
-# The notice of a stop never ends a run whose report is queued and not shown.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
 tx requeued "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
@@ -359,9 +312,6 @@ check "unread: it is still findings unread" "FINDINGS UNREAD: the review agent" 
 tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "unread: and that report shown ends the hold" "0" "$rc"
-# A notice is for an agent only where the agent's id is the notification block's OWN task id, the
-# one that follows the block's opening tag. A line that only holds a reviewer's task id tag, in
-# another task's notice or beside it, says nothing of that reviewer.
 two_running(){ new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; review_of toolu_R2; tx launched "$TX" toolu_R2; }
 state_in(){ printf '%s\n' "$judged" | awk -F'\t' -v a="$1" '$3 == a {print $1}'; }
 R1_TAG='<task-id>ag-toolu_R1</task-id>'
@@ -401,8 +351,6 @@ two_running; tx line "$TX" - said "block=ag-toolu_R2,-,stopped,the words <task-n
 reads feat/sync
 check_eq "own notice: a block whose summary holds an opening tag alone ends at its own closing tag, so the report after it in the line is read" "" "$(state_in ag-toolu_R1)"
 check_eq "own notice: and the block itself is still its own reviewer's stop notice" "stopped" "$(state_in ag-toolu_R2)"
-# On a queue line too: a report queued for another reviewer that mentions a settled one is not a
-# report waiting for the settled one.
 reported_review; review_of toolu_R2; tx launched "$TX" toolu_R2
 tx line "$TX" - queued "block=ag-toolu_R2,toolu_R2,completed,made up, see $R1_TAG"
 reads feat/sync
@@ -412,9 +360,6 @@ tx line "$TX" - shown "block=ag-toolu_R2,toolu_R2,completed,made up, see $R1_TAG
 reads feat/sync
 check_eq "own notice: that report shown settles both" "0" "$jrc"
 check_eq "own notice: with no line left" "" "$judged"
-# A block whose task id stands behind another tag of its own (a task type, a status, a tool use
-# id), not right behind the opening tag, is still that task's notice, with the status and tool
-# use id it holds before its summary. A task id inside a summary that comes first is a mention.
 LATE_ID(){ printf '<task-notification>\n<task-type>agent</task-type>\n<task-id>ag-toolu_R1</task-id>\n%s<status>%s</status>\n<summary>made up</summary>\n</task-notification>' "$1" "$2"; }
 reported_review; tx line "$TX" - queued "$(LATE_ID "" completed)"
 fire "$REPO" "$CREATE"
@@ -437,7 +382,6 @@ two_running
 tx line "$TX" - said "<task-notification>"$'\n'"<summary>see $R1_TAG</summary>"$'\n'"<status>stopped</status>"$'\n'"</task-notification>"
 reads feat/sync
 check_eq "own notice: a task id inside a summary that comes before any task id is a mention" "running" "$(state_in ag-toolu_R1)"
-# A line that holds two blocks: each is read for its own agent, with its own status.
 two_running; tx line "$TX" - said "block=ag-toolu_R1,toolu_R1,completed,done" "block=ag-toolu_R2,-,stopped,over"
 reads feat/sync
 check_eq "own notice: a report and another reviewer's stop notice in one line end both" "0" "$jrc"
@@ -449,8 +393,6 @@ reads feat/sync
 check_eq "own notice: a resumed reviewer's report shown after another's stop notice that mentions it, in one line, settles it" "" "$(state_in ag-toolu_R1)"
 check_eq "own notice: and the stop notice ends its own reviewer in that line" "stopped" "$(state_in ag-toolu_R2)"
 check_eq "own notice: so nothing holds" "0" "$jrc"
-# One notice can be for several tasks: it names each as a task id of its own, one after another
-# behind its opening tag. A task id that follows anything else in the block is a mention.
 BOTH="<task-notification>"$'\n'"<task-id>ag-toolu_R2</task-id>"$'\n'"$R1_TAG"$'\n'"<status>stopped</status>"$'\n'"<summary>made up</summary>"$'\n'"</task-notification>"
 two_running; tx line "$TX" - queued "$BOTH"
 reads feat/sync
@@ -464,7 +406,6 @@ two_running; tx line "$TX" - said "<task-notification>"$'\n'"<task-id>ag-toolu_R
 reads feat/sync
 check_eq "own notice: a task id that follows the status of another's stop notice is a mention, and its reviewer reads as running" "running" "$(state_in ag-toolu_R1)"
 
-# Both kinds at once: each is named with its own case.
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
 bash "$LIB" start --gate push --dir "$REPO" --sha "$HEAD_SHA" --branch feat/sync >/dev/null 2>&1
 wait_final "$HEAD_SHA" || bad "the review never finished"

@@ -4,8 +4,6 @@ _RBH_LIB="$(cd "${_RBH_LIB:-/}" && pwd)"
 LIB="$DIR/lib/pr-review.sh"
 . "$_RBH_LIB/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 export FAKE_HANG_S="$HANG_S"
-# The two pipes here (a ledger whose write never returns) are made by lib/fifo-gate.sh, whose keeper
-# ends a wait at them by the same ceiling.
 . "$_RBH_LIB/fifo-gate.sh" || { echo "FAIL: lib/fifo-gate.sh could not be read, so this suite's pipes would have no keeper"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 GATE="$DIR/review-before-pr-gate.sh"
 AGENTS="$DIR/lib/review-agents.py"
@@ -25,7 +23,6 @@ export PR_REVIEW_DEADLINE_SECONDS=30
 export AI_REVIEW_HOST="Daniels-MacBook-Pro-2"
 unset AI_REVIEW_HOSTS SKIP_PR_REVIEW PR_REVIEW_READ 2>/dev/null || true
 
-# --- the fake claude and gh, as test-pr-review-push.sh has them ---
 FAKEBIN="$WORKDIR/bin"; mkdir -p "$FAKEBIN"
 export FAKE_LOG="$WORKDIR/fakelog"; mkdir -p "$FAKE_LOG"
 export FAKE_STREAM="$DIR/lib/fake-claude-stream.py"
@@ -85,7 +82,6 @@ export PR_REVIEW_PUSH_POLL_SECONDS=3 PR_REVIEW_PUSH_WAIT_SECONDS=9
 export PATH="$FAKEBIN:$PATH"
 calls(){ if [ -f "$FAKE_LOG/calls" ]; then grep -c . "$FAKE_LOG/calls"; else echo 0; fi; }
 
-# --- fixture: a bare origin named as a GitHub repository, main, and a feature branch ---
 ORIGIN="$WORKDIR/origin.git"
 git init -q --bare "$ORIGIN"
 REPO="$WORKDIR/repo"
@@ -105,8 +101,6 @@ G checkout -q -b feat/sync
 printf 'def create_event():\n    raise OSError\ndef delete_event():\n    pass\n' > "$REPO/engine/sync.py"
 G commit -q -am "one"
 HEAD_SHA="$(G rev-parse HEAD)"
-# A second folder of the same repository standing on another branch, as an orchestrating session's
-# own checkout is when it opens a pull request for a builder's branch by name.
 ELSEWHERE="$WORKDIR/elsewhere"
 G worktree add -q -b parked "$ELSEWHERE" main
 
@@ -125,7 +119,6 @@ reset_state(){
 }
 key_in(){ [[ "$1" =~ PR_REVIEW_READ=([a-f0-9]+) ]] && printf '%s' "${BASH_REMATCH[1]}"; }
 
-# --- transcripts, in the shapes Claude Code writes (measured 2026-12-03; see the gate's header) ---
 cat > "$WORKDIR/tx.py" <<'PY'
 import json, os, sys
 kind, path, rid = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -133,7 +126,7 @@ rest = sys.argv[4:]
 SID = os.environ["TX_SID"]
 def put(line):
     line.setdefault("sessionId", SID)
-    open(path, "a").write(json.dumps(line, separators=(",", ":")) + "\n")
+    open(path, "a", errors="strict").write(json.dumps(line, separators=(",", ":")) + "\n")
 def notice(status="completed"):
     return ("<task-notification>\n<task-id>ag-%s</task-id>\n<tool-use-id>%s</tool-use-id>\n"
             "<output-file>/tmp/out</output-file>\n<status>%s</status>\n<summary>Agent done</summary>\n"
@@ -236,17 +229,12 @@ elif kind == "tail":      # what Claude Code writes that is no line of the conve
         put(line)
     sys.exit(0)
 elif kind == "raw":       # rest[0] is written as it is
-    open(path, "a").write(rest[0] + "\n"); sys.exit(0)
+    open(path, "a", errors="surrogateescape").write(rest[0] + "\n"); sys.exit(0)
 put(line)
 PY
 tx(){ python3 "$WORKDIR/tx.py" "$@"; }
-# The record sits where a real one does, under a home folder and then .claude/projects, and the
-# login is an invented one that holds the letters gh, as a real login can: those letters and the
-# word projects are then in every payload, whatever the command (claude-config#4358).
 HOME_PARENT="Users"   # joined below, so this file holds no home folder's path as text
 HOME_SHAPE="$WORKDIR/$HOME_PARENT/robin-knightley"
-# A record is named for its session and each of its lines carries that id, which is what ties it
-# to the session a hook's payload names.
 SID="0f9d2c1e-5a4b-4c3d-9e8f-7a6b5c4d3e2f"
 export TX_SID="$SID"
 TX="$HOME_SHAPE/.claude/projects/-Users-robin-knightley-Apps-widget/$SID.jsonl"
@@ -255,9 +243,6 @@ new_tx(){ : > "$TX"; printf '{"type":"user","timestamp":"2026-12-03T18:59:00.000
 review_line(){ tx agent "$TX" "$1" "Review of the sync fix" "Read the rules first." "$2" "Read the diff and report."; }
 review_of(){ review_line "$1" "REVIEWS BRANCH: ${2:-feat/sync}"; }
 
-# The payload carries the session's id and the id of the call being judged, as a real one does.
-# PAYLOAD_DESC and PAYLOAD_AGENT add the call's description and a subagent's id, PAYLOAD_NO_CWD
-# takes its folder out, and PAYLOAD_SESSION names another session, or none with a dash.
 CALL="toolu_call0"; calln=0
 payload_of(){ # <cwd> <command> [transcript, or - for none] [tool use id, or - for none]
   python3 -c 'import json,os,sys
@@ -271,20 +256,12 @@ if os.environ.get("PAYLOAD_NO_CWD"): del d["cwd"]
 print(json.dumps(d))' "$1" "$2" "${3:-$TX}" "${4:-$CALL}"
 }
 OUT="$WORKDIR/out"; ERR="$WORKDIR/err"
-# The wait for a call not yet written to the record is a program here, never a real sleep.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKEBIN/no-sleep"; chmod +x "$FAKEBIN/no-sleep"
 export REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/no-sleep"
-# The reader's clock is the moment the records here are stamped for, never the Mac's, so no
-# record of a session at work reads as one Claude Code stopped writing days ago.
 epoch_of(){ python3 -c 'import calendar, sys, time; print(calendar.timegm(time.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ")))' "$1"; }
 export REVIEW_BEFORE_PR_NOW="$(epoch_of 2026-12-03T19:00:00Z)"
-# How long a refusal's ledger write may take before the gate stops it: the hang ceiling here, so a
-# loaded Mac never loses a line a case reads. The one case of a write that never returns sets its own.
 export REVIEW_BEFORE_PR_LEDGER_SECONDS="$HANG_S"
 WHY_LINE="A fix pushed after a pull request opens starts every check again, so every review of a branch finishes before its pull request opens (claude-config#4358)."
-# Each call fired here is written to the record it names first, so the gate reads up to it with no
-# wait. A real session's record rarely holds the call when its hook starts (0 of 23 calls measured
-# 2026-12-07, #4585), and the cases that set NO_CALL_LINE stand in for that.
 fire(){ # <cwd> <command> [transcript] -> sets rc, out (stdout), err (stderr)
   calln=$((calln + 1)); CALL="toolu_call$calln"
   local t="${3:-$TX}"
@@ -302,8 +279,6 @@ clean_review(){ # a finished lessons review of the head with nothing found
 
 [ -f "$GATE" ] || { bad "review-before-pr-gate.sh is missing, so nothing holds a pull request for its review"; printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"; exit 1; }
 [ -f "$AGENTS" ] || { bad "lib/review-agents.py is missing, so no declared review agent can be read"; printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"; exit 1; }
-# What the reader alone answers for a branch, from the record as it stands: its exit is the answer
-# (0 nothing holds, 3 a review holds, 4 the record could not be read).
 reads(){ judged="$(python3 "$AGENTS" judge --transcript "$TX" --branch "$1")"; jrc=$?; }
 vague_brief(){ new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "Read the rules first." "$@"; tx launched "$TX" toolu_U1; }
 running_review(){ new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; }

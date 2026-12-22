@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# Tests for review-before-pr-gate.sh (PreToolUse on `gh pr create`), lib/review-agents.py (the
-# session's declared review agents, read from its own transcript), the read only `outcome` verb of
-# lib/pr-review.sh, and the order the orchestrate skill and the rule files set (claude-config#4358).
-#
-# Every answer the gate has is PRODUCED here: a lessons review still running, one with findings
-# nobody has read, one read by a push, one with nothing found, one that did not finish as a review;
-# a declared review agent still running, one whose report is queued and not yet shown, one shown,
-# one stopped, one that ran in the foreground, one that never launched, one for another branch;
-# and each record the gate cannot read, which refuses in its own words.
-#
-# A fake claude and a fake gh stand in for the real ones, the review state is the scratch folder's,
-# the repository is a throwaway with a bare origin, and every transcript is one this suite writes
-# in the shapes measured from real session records (the measurement is in the gate's header), so
-# nothing here reaches the network, Dan's reviews or a real session's record.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -29,9 +15,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# ===========================================================================================
-# 1. What is not an opening of a pull request passes, whatever state the records are in.
-# ===========================================================================================
 reset_state; new_tx
 for c in 'echo hello' 'gh pr view 7' 'gh pr list' 'echo "gh pr create --fill"' 'git push origin feat/sync' \
          $'cat <<EOF > notes.md\ngh pr create --fill\nEOF'; do
