@@ -631,15 +631,38 @@ class ProjectCommandTests(unittest.TestCase):
         self.rec = {"worktree": self.wt, "egress_sandbox": ["/a/sandbox", "-f", "/a/profile"],
                     "run_folder": os.path.join(self.top, "ledger", os.path.basename(self.rdir) + ".run")}
 
+    class Ran:
+        pid, returncode = 4321, 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *raised):
+            return False
+
+        def communicate(self, timeout=None):
+            return "out\n", ""
+
     def run_it(self, rec, no_sandbox=None):
         calls = []
 
         def run(argv, **kwargs):
             calls.append((argv, kwargs))
-            return subprocess.CompletedProcess(argv, 0, "out\n", "")
+            return self.Ran()
         with mock.patch.object(egress, "no_sandbox_here", return_value=no_sandbox), \
-                mock.patch.object(subprocess, "run", side_effect=run):
+                mock.patch.object(subprocess, "Popen", side_effect=run):
             return run_session.run_project_command(self.rdir, rec, ": > %s" % self.ran, 5), calls
+
+    def test_a_command_carries_the_runs_mark_and_its_process_is_written_to_the_runs_ledger(self):
+        ledger = os.path.join(self.top, "ledger", "a-run.jsonl")
+        os.makedirs(self.rec["run_folder"])
+        with open(os.path.join(self.rec["run_folder"], egress.DRIVE_WRAP), "w") as f:
+            json.dump({"sandbox": ["/a/sandbox", "-f", "/a/profile"], "ledger": ledger, "beats": True}, f)
+        (code, out), calls = self.run_it(dict(self.rec, run_mark="abc"))
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0][1]["env"][egress.RUN_MARK_ENV], "abc:command")
+        with open(ledger) as f:
+            self.assertEqual([(e["e"], e["pid"]) for e in map(json.loads, f)], [(egress.COMMAND_SAID, 4321)])
 
     def test_a_command_is_run_under_the_runs_sandbox_and_the_profile_of_project_commands(self):
         (code, out), calls = self.run_it(self.rec)
@@ -1223,7 +1246,7 @@ WT_USES = {
     ("start", "os.path.join"): "the project's areas.json and guides, read before anything is served",
     ("start", "v.load_areas"): "the folder a guide's path is held to, before anything is served",
     ("start", "json.dumps"): "tells the caller where the worktree is",
-    ("run_project_command", "subprocess.run"): "the folder the project's own command is run in",
+    ("run_project_command", "subprocess.Popen"): "the folder the project's own command is run in",
     ("run_setup", "subprocess.Popen"): "the folder setup is run in",
     ("supervise", "subprocess.Popen"): "the folder serve is run in",
     ("drive", "dict"): "tells the drive helper where the worktree is",

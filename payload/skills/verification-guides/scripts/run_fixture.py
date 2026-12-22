@@ -446,6 +446,7 @@ FAKE_SANDBOX = '#!/bin/sh\nshift 2\nexec "$@"\n'
 # run_session: the `stop` that reads it can be a later version than the supervisor that wrote it,
 # so the name and the words are a contract, and a test that borrowed them could not see one change.
 RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS = "recover-by-receipt", "held\n"
+LAST_LIST = "started.json"
 # What a test is told when its held setup stand in ended while the test still held it.
 HELD_SETUP_ENDED = "the held setup ended while its test still held it: %s"
 HELD_SETUP_KILLED = ("it said nothing of why, which only an end it cannot see leaves: a signal it cannot catch,"

@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_session  # noqa: E402
 import verification as v  # noqa: E402
 from run_fixture import (  # noqa: E402
-    DISK_FULL, FAKE_SANDBOX, RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS, RunFixture, git,
+    DISK_FULL, FAKE_SANDBOX, LAST_LIST, RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS, RunFixture, git,
     wait_group_empty,
 )
 import children  # noqa: E402
@@ -1518,7 +1518,8 @@ class CutOffTests(RunFixture):
         """The run's folder and name, the app's hosts and the limit: what either monitor is made with."""
         _, args, kwargs = made
         self.assertEqual((args[0], args[1:], kwargs),
-                         (self.rdir_on_disk(), (rec["receipt_id"], [], 1), {"setup_allow": None}))
+                         (self.rdir_on_disk(), (rec["receipt_id"], [], 1),
+                          {"setup_allow": None, "mark": rec.get("run_mark")}))
 
     def test_a_project_that_says_refuse_is_run_by_the_refusing_monitor_and_no_other(self):
         made, _, rec = self.monitor_made_for("refuse")
@@ -2298,6 +2299,66 @@ class CutOffTests(RunFixture):
         self.assertIsNone(rec["left_running"], "a list nothing made was recorded as an empty one")
         self.assertIn("supervisor", rec["left_running_unread"])
         self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+
+    def last_list(self, rdir, *entries, why=None):
+        with open(run_session.kept(rdir, LAST_LIST), "w") as f:
+            json.dump({"at": "2026-12-21T12:00:00Z", "why": why, "processes": None if why else [
+                {"pid": p.pid, "process": "a stand in", "whose": whose, "started": started}
+                for p, whose, started in entries]}, f)
+
+    @NEEDS_START_TIMES
+    def test_a_stop_by_a_later_process_ends_what_the_supervisors_last_list_named_and_names_each(self):
+        deaf, obedient = self.child(), self.child("print('up', flush=True)\nimport sys\nsys.stdin.read()\n")
+        rdir = self.a_run_on_disk(recoverable=True)
+        self.last_list(rdir, (deaf, "run", run_session.process_started(deaf.pid)),
+                       (obedient, "command", run_session.process_started(obedient.pid)))
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertIsNone(raised)
+        self.assertEqual((obedient.poll(), deaf.poll()), (-signal.SIGTERM, -signal.SIGKILL))
+        self.assertEqual(rec["stopped_by"], "recovered", rec)
+        self.assertEqual(rec["also_ended"], [{"pid": deaf.pid, "process": "a stand in", "whose": "run"},
+                                             {"pid": obedient.pid, "process": "a stand in", "whose": "command"}], rec)
+        self.assertIsNone(rec["left_running"], "a list the supervisor made before it was gone was recorded as whole")
+        self.assertIn("2026-12-21T12:00:00Z", rec["left_running_unread"])
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+
+    @NEEDS_START_TIMES
+    def test_a_stop_after_a_supervisor_that_had_begun_to_end_its_groups_still_ends_what_its_last_list_named(self):
+        helper = self.child()
+        rdir = self.a_run_on_disk()
+        self.last_list(rdir, (helper, "run", run_session.process_started(helper.pid)))
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(helper.wait(timeout=30), -signal.SIGKILL)
+        self.assertEqual(rec["also_ended"], [{"pid": helper.pid, "process": "a stand in", "whose": "run"}], rec)
+
+    @NEEDS_START_TIMES
+    def test_a_number_the_last_list_named_that_another_process_holds_now_is_not_signalled(self):
+        helper = self.child()
+        rdir = self.a_run_on_disk(recoverable=True)
+        self.last_list(rdir, (helper, "run", STRANGER_START))
+        with self.no_signal_reaches(helper.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(asked, [])
+        self.assertIsNone(helper.poll())
+        self.assertEqual(rec["also_ended"], [], rec)
+        self.assertIn("2026-12-21T12:00:00Z", rec["left_running_unread"])
+
+    def test_a_stop_by_a_later_process_says_why_the_supervisor_could_not_list_what_the_run_started(self):
+        rdir = self.a_run_on_disk(recoverable=True)
+        self.last_list(rdir, why="the process table could not be read: a stand in")
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertIsNone(rec["left_running"], rec)
+        self.assertIn("the process table could not be read: a stand in", rec["left_running_unread"])
+
+    def test_a_last_list_that_cannot_be_read_ends_nothing_and_says_so(self):
+        rdir = self.a_run_on_disk(recoverable=True)
+        with open(run_session.kept(rdir, LAST_LIST), "w") as f:
+            f.write('{"processes": [{"pid": "1"}]')
+        with self.no_signal_reaches(1) as asked:
+            rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(asked, [])
+        self.assertIsNone(rec["left_running"], rec)
+        self.assertIn(LAST_LIST, rec["left_running_unread"])
 
     def test_a_look_at_the_whole_process_table_is_taken_before_setups_group_is_ended(self):
         # What setup started is tied to it by its parent, and what is first seen once its parent

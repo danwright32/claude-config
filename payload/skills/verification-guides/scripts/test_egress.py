@@ -3052,10 +3052,13 @@ class FakeTable:
     started, for a test that gives one number to two processes in turn: 0.0 for any it leaves out."""
 
     def __init__(self, procs, free=(1,)):
-        self.procs, self.free, self.starts = dict(procs), set(free), {}
+        self.procs, self.free, self.starts, self.marks = dict(procs), set(free), {}, {}
 
     def pids(self):
         return set(self.procs)
+
+    def mark(self, pid):
+        return self.marks.get(pid) if pid in self.procs else None
 
     def info(self, pid):
         return self.procs.get(pid)
@@ -3586,6 +3589,132 @@ class KernelTies(KernelFixture):
         with self.assertRaises(egress.Unavailable) as said:
             self.m.still_running()
         self.assertIn("libproc said no", str(said.exception))
+
+
+RUN_MARK = "5f0c9a2e" * 4
+
+LATE_DAEMON = (
+    "import os, sys\n"
+    "if os.fork():\n"
+    "    os._exit(0)\n"
+    "os.setsid()\n"
+    "if os.fork():\n"
+    "    os._exit(0)\n"
+    "os.chdir('/')\n"
+    "print(os.getpid(), flush=True)\n"
+    "sys.stdin.read()\n")
+
+
+class KernelLateTies(KernelFixture):
+    monitor_args = {"mark": RUN_MARK}
+
+    def running(self):
+        return sorted((rec["pid"], whose) for rec, whose in self.k.still_running())
+
+    def orphan(self, pid, mark=None, parent=1):
+        self.table.procs[pid] = (parent, pid, "daemon")
+        self.table.starts[pid] = self.now[0]
+        if mark is not None:
+            self.table.marks[pid] = mark
+        self.tick()
+
+    def test_what_serve_setup_or_a_command_left_first_seen_after_its_starter_had_gone_is_listed_by_its_mark(self):
+        self.orphan(260, RUN_MARK + ":run")
+        self.orphan(261, RUN_MARK + ":setup")
+        self.orphan(262, RUN_MARK + ":command")
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [(260, "run"), (261, "setup"), (262, "command")])
+
+    def test_a_process_whose_parent_was_gone_before_it_was_ever_seen_is_listed_by_its_mark(self):
+        self.orphan(264, RUN_MARK + ":run", parent=259)
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [(264, "run")])
+
+    def test_what_such_a_process_started_in_its_turn_is_listed_by_the_mark_it_inherited(self):
+        self.orphan(260, RUN_MARK + ":run")
+        self.spawn(263, 260, group=263)
+        self.table.marks[263] = RUN_MARK + ":run"
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [(260, "run"), (263, "run")])
+
+    def test_a_stranger_handed_the_runs_mark_by_a_program_from_before_the_run_is_not_listed(self):
+        self.spawn(300, 160, name="zsh")
+        self.table.marks[300] = RUN_MARK + ":run"
+        self.spawn(301, 300, group=301)
+        self.table.marks[301] = RUN_MARK + ":run"
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_a_process_with_no_mark_another_runs_or_a_part_no_run_has_is_not_listed(self):
+        self.orphan(270)
+        self.orphan(271, "0" * 32 + ":run")
+        self.orphan(272, RUN_MARK + ":serve")
+        self.orphan(273, RUN_MARK)
+        self.orphan(274, RUN_MARK + "0:run")
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_a_mark_that_cannot_be_read_ties_nothing_and_the_list_is_still_made(self):
+        self.table.mark = mock.Mock(side_effect=OSError("sysctl said no"))
+        self.orphan(260, RUN_MARK + ":run")
+        self.spawn(210, SERVE)
+        self.assertEqual(self.running(), [(SERVE, "run"), (210, "run")])
+
+    def test_a_reader_told_no_mark_ties_nothing_by_one(self):
+        self.m.mark = None
+        self.orphan(260, RUN_MARK + ":run")
+        self.exits(SERVE)
+        self.assertEqual(self.running(), [])
+
+    def test_what_a_project_command_run_by_start_left_is_listed_as_the_commands_once_the_command_has_gone(self):
+        self.spawn(710, 160, name="sh")
+        self.assertIsNone(egress.command_started(self.m.ledger, 710, now=lambda: self.now[0]))
+        self.spawn(711, 710, group=711)
+        self.exits(710, SERVE)
+        self.assertEqual(self.running(), [(711, "command")])
+
+    def test_what_the_stop_command_the_supervisor_runs_left_is_listed_as_the_commands(self):
+        self.spawn(720, ME, name="sh")
+        self.assertIsNone(egress.command_started(self.m.ledger, 720, now=lambda: self.now[0]))
+        self.spawn(721, 720, group=721)
+        self.spawn(722, 721)
+        self.exits(720, SERVE)
+        self.assertEqual(self.running(), [(721, "command"), (722, "command")])
+
+    def test_a_later_process_with_a_commands_number_and_what_it_started_are_not_listed(self):
+        self.spawn(710, 160, name="sh")
+        egress.command_started(self.m.ledger, 710, now=lambda: self.now[0])
+        self.exits(710, SERVE)
+        self.now[0] += 600.0
+        self.spawn(710, 160, name="zsh")
+        self.spawn(715, 710, name="vim")
+        self.assertEqual(self.running(), [])
+
+    def test_a_command_whose_line_cannot_be_written_says_why(self):
+        blocker = os.path.join(self.tmp.name, "a-file")
+        with open(blocker, "w"):
+            pass
+        self.assertIn("could not be written", egress.command_started(os.path.join(blocker, "ledger"), 710))
+
+    def test_the_real_table_reads_the_mark_of_a_process_whose_starter_has_gone(self):
+        if sys.platform != "darwin":
+            self.skipTest("libproc is macOS's")
+        table = egress.ProcessTable()
+        env = dict(os.environ, **{egress.RUN_MARK_ENV: RUN_MARK + ":run"})
+        p = children.start(self, [sys.executable, "-c", LATE_DAEMON, children.mark()], env=env,
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(p.stdin.close)
+        pid = int(p.stdout.readline())
+        self.assertNotEqual(pid, p.pid)
+        deadline = time.monotonic() + 30
+        while (table.info(pid) or (None,))[0] != 1 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(table.info(pid)[0], 1, "the fixture's daemon still has the process that started it")
+        self.assertEqual(table.mark(pid), RUN_MARK + ":run")
+        self.assertIsNone(table.mark(1))
+        with children.started(["/usr/bin/true"]) as gone:
+            gone.wait(timeout=30)
+        self.assertIsNone(table.mark(gone.pid))
 
 
 class KernelServeSeenTwice(KernelFixture):

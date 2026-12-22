@@ -9,6 +9,7 @@ from serve, from setup or from a drive call, and reads after `stop` whether it i
 
 import json
 import os
+import signal
 import sys
 import unittest
 
@@ -16,7 +17,9 @@ sys.dont_write_bytecode = True  # a module beside this one is carried by the syn
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import run_session  # noqa: E402
-from run_fixture import MEASURED, SETUP_COMMAND, RunFixture, alive, wait_for_file  # noqa: E402
+from run_fixture import (  # noqa: E402
+    LAST_LIST, MEASURED, SETUP_COMMAND, RunFixture, alive, wait_for, wait_for_file, wait_gone,
+)
 import children  # noqa: E402
 
 # Fails this suite when a stand in serve carrying its mark outlives it.
@@ -81,6 +84,52 @@ class LeftRunningTests(RunFixture):
         self.assertEqual(d.returncode, 0, d.stderr)
         pid = self.helper("drive-left", self.receipt(rid)["serve_pgid"])
         self.assert_ended_by_the_stop(rid, pid, "run")
+
+    @MEASURED
+    def test_helpers_the_ready_stamp_and_stop_commands_left_in_sessions_of_their_own_are_gone_after_stop(self):
+        rid = self.run_of(self.commit(
+            ready='cat "$FAKE_DIR/ready.fifo" >/dev/null && python3 scripts/fake_left.py leave ready-left',
+            stamp="python3 scripts/fake_left.py leave stamp-left >/dev/null && git rev-parse HEAD",
+            stop='python3 scripts/fake_left.py leave stop-left; : > "$FAKE_DIR/stop-ran"'))
+        serve = self.receipt(rid)["serve_pgid"]
+        ready, stamp = self.helper("ready-left", serve), self.helper("stamp-left", serve)
+        s = self.run_cli("stop", rid)
+        said = wait_for_file(os.path.join(self.fake, "stop-left"), 1)
+        self.assertIsNotNone(said, "the stop command's helper never said which process it is")
+        stop = int(said.split()[0])
+        self.assertEqual([p for p in (ready, stamp, stop) if alive(p)], [],
+                         "a process a project command started in a session of its own outlived the stop")
+        self.assertEqual(s.returncode, 0, s.stderr)
+        rec = self.receipt(rid)
+        self.assertEqual(sorted((e["pid"], e["whose"]) for e in rec["also_ended"]),
+                         sorted((p, "command") for p in (ready, stamp, stop)), rec)
+        self.assertEqual((rec["left_running"], rec["left_running_unread"]), ([], None), rec)
+
+    @MEASURED
+    def test_a_helper_serve_left_is_gone_after_a_stop_that_finds_its_supervisor_killed_outright(self):
+        self.extra_env = dict(self.extra_env, FAKE_SERVE_LEAVES="1")
+        rid = self.run_of(self.commit())
+        rec = self.receipt(rid)
+        pid = self.helper("serve-left", rec["serve_pgid"])
+        rdir = os.path.join(self.home, "receipts", rid)
+
+        def listed():
+            try:
+                with open(run_session.kept(rdir, LAST_LIST)) as f:
+                    return pid in [e["pid"] for e in json.load(f)["processes"] or []]
+            except (OSError, ValueError, KeyError, TypeError):
+                return False
+        self.assertTrue(wait_for(listed, 30), "the supervisor never wrote a list naming what serve left")
+        self.assertTrue(run_session.supervisor_alive(rdir), "the supervisor was gone before it was killed")
+        os.kill(rec["supervisor_pid"], signal.SIGKILL)
+        self.assertEqual(wait_gone([rec["supervisor_pid"]]), [], "the supervisor outlived SIGKILL")
+        s = self.run_cli("stop", rid)
+        self.assertFalse(alive(pid), "a process the run started in a session of its own outlived the stop")
+        rec = self.receipt(rid)
+        self.assertEqual(rec["stopped_by"], "recovered", rec)
+        self.assertEqual([(e["pid"], e["whose"]) for e in rec["also_ended"]], [(pid, "run")], rec)
+        self.assertIsNone(rec["left_running"], rec)
+        self.assertEqual(s.returncode, 0, s.stderr)
 
 
 if __name__ == "__main__":

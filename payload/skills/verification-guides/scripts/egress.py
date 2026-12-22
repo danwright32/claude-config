@@ -1175,6 +1175,14 @@ def drive_harness(ledger, call, now=time.time):
     return None
 
 
+def command_started(ledger, pid, now=time.time):
+    try:
+        ledger_write(ledger, "command-%d-%d" % (pid, time.time_ns()), COMMAND_SAID, now=now, pid=pid)
+    except OSError as e:
+        return "%s could not be written: %s" % (ledger, e)
+    return None
+
+
 def _ends(name):
     """The two ends of a socket lsof names with `->`: its local port, or None when lsof wrote none;
     the remote host as lsof wrote it, without an interface; and the remote port as lsof wrote it."""
@@ -1360,6 +1368,10 @@ PROCESSES_KEPT = 400000  # how many processes a reader keeps a record of
 TIE_LATE_S = 5.0  # how long after its connect a process may first have been seen in the process table
 TIE_EARLY_S = 0.05  # how far the clock that timed a line is trusted against the one that timed a look
 LAUNCHD = 1
+RUN_MARK_ENV = "VERIFICATION_RUN_MARK"
+KERN_PROCARGS2 = (1, 49)
+MARK_PARTS = ("run", "setup", "command")
+COMMAND_SAID = "command"
 PARENTS_FOLLOWED = 64  # how far up a process's line of parents is followed before it is called unfollowable
 SYSCTL = "/usr/sbin/sysctl"
 SYSCTL_MAX_S = 10
@@ -1634,6 +1646,7 @@ class ProcessTable:
         self.system = ctypes.CDLL(ctypes.util.find_library("System") or "/usr/lib/libSystem.B.dylib", use_errno=True)
         self.system.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
         self.system.sandbox_check.restype = ctypes.c_int
+        self.libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
         self.room = (ctypes.c_int * self.ROOM)()
 
     def pids(self):
@@ -1652,6 +1665,23 @@ class ProcessTable:
     def started(self, pid):
         """When the process `pid` started (process_started), or None when no process has it."""
         return process_started(pid)
+
+    def mark(self, pid):
+        mib = (ctypes.c_int * 3)(*KERN_PROCARGS2, pid)
+        size = ctypes.c_size_t(0)
+        if self.libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
+            return None
+        args = ctypes.create_string_buffer(size.value)
+        if self.libc.sysctl(mib, 3, args, ctypes.byref(size), None, 0) != 0:
+            return None
+        raw = args.raw[:size.value]
+        argc = int.from_bytes(raw[:4], sys.byteorder)
+        words = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")
+        key = (RUN_MARK_ENV + "=").encode()
+        for word in words[argc:]:
+            if word.startswith(key):
+                return word[len(key):].decode(errors="replace")
+        return None
 
     def unboxed(self, pid):
         """True only for a process that is alive and under no sandbox. Measured: 0 for a process under
@@ -1844,6 +1874,7 @@ class Kernel:
         # What says which process a number named, for a tie something is ended by (_kind, `sure`):
         # when each harness wrote its pid, and when serve started, read when the reader was told of it.
         self.harness_at, self.serve_began = {}, None
+        self.commands_at = {}
         # The pids of the monitor's own short programs, each with when it said so: a canary, and a
         # drive call's test connection. Such a program is often gone before the process table is
         # looked at, so its line is known by the pid it wrote down and by when.
@@ -2014,19 +2045,22 @@ class Kernel:
 
     def still_running(self):
         """The processes the run started that are there now (claude-config#5444), each as its record
-        and whose it is, `run` or `setup`: serve, setup's command, whatever either or a drive call
-        started, at any depth and in any process group or session. A stop ends these once the
-        run's process groups are dealt with. Raises Unavailable where the process table was not
-        read for the whole run: a list made from a table with a gap in it would read as complete.
+        and whose it is, `run`, `setup` or `command`: serve, setup's command, whatever either or a
+        drive call started, and whatever the project's ready, stamp and stop commands started
+        (claude-config#5492), at any depth and in any process group or session. A stop ends these
+        once the run's process groups are dealt with. Raises Unavailable where the process table
+        was not read for the whole run: a list made from a table with a gap in it would read as
+        complete.
 
-        Whose a process is comes from the rule a line of the log is tied by (_kind), so the same
-        processes are left out: one first seen once its parent had gone, which has launchd for its
-        parent by then (a helper whose starter exits within PROCESS_POLL_S of starting it), one
-        launchd started for the run, and one whose line of parents cannot be followed. None of
-        those is known to be the run's, so none is listed, and none is ended by anything that
-        goes by this. And here the rule is asked to be `sure`: a process is ended by this list,
-        so a number that named serve, setup or a drive call's harness ties nothing once another process
-        has it."""
+        Whose a process is comes first from the rule a line of the log is tied by (_kind), asked
+        to be `sure`: a process is ended by this list, so a number that named serve, setup or a
+        drive call's harness ties nothing once another process has it. A process under a command
+        the ledger names is the command's. A process that rule cannot tie (one first seen once its
+        parent had gone, one launchd started, one whose line of parents cannot be followed) is the
+        run's only where its environment carries this run's mark (RUN_MARK_ENV), which the run
+        puts in the environment of everything it starts and which a double fork keeps. launchd
+        passes on none of its asker's environment, so what it started is left running, as a
+        process whose parent outside the run is still there is, whatever mark it carries."""
         if self.procs is None:
             raise Unavailable(self.failure or "the process table was not being read in this run")
         self.procs.poll()
@@ -2037,9 +2071,35 @@ class Kernel:
         for rec in self.procs.living():
             if not rec["pre"]:
                 whose = self._kind(rec, 0, sure=True)[0]
-                if whose in ("run", "setup"):
+                if whose not in ("run", "setup"):
+                    whose = "command" if self._under_command(rec) else self._marked(rec) if whose is None else None
+                if whose:
                     found.append((rec, whose))
         return found
+
+    def _under_command(self, rec):
+        for _ in range(PARENTS_FOLLOWED):
+            if rec is None or rec["pre"]:
+                return False
+            with self.lock:
+                wrote = list(self.commands_at.get(rec["pid"], ()))
+            if any(rec["seen"] - TIE_LATE_S <= t and (rec["gone"] is None or t <= rec["gone"] + TIE_LATE_S)
+                   for t in wrote):
+                return True
+            self.procs.look(rec["parent"])
+            rec = self.procs.at(rec["parent"], rec["seen"])
+        return False
+
+    def _marked(self, rec):
+        mark = getattr(self.monitor, "mark", None)
+        if not mark:
+            return None
+        try:
+            said = self.table.mark(rec["pid"])
+        except Exception:
+            return None
+        token, _, part = (said or "").rpartition(":")
+        return part if token == mark and part in MARK_PARTS else None
 
     def own(self, pid, at=None):
         """A program of the monitor's own said its pid at `at` (now, unless given)."""
@@ -2190,6 +2250,9 @@ class Kernel:
                     m = DRIVE_KEY.match(ev["k"])
                     at = float(ev["t"])
                 except (ValueError, KeyError, TypeError):
+                    continue
+                if ev.get("e") == COMMAND_SAID and isinstance(ev.get("pid"), int):
+                    self.commands_at.setdefault(ev["pid"], []).append(at)
                     continue
                 if not m:
                     continue
@@ -2642,8 +2705,9 @@ class Monitor:
     # in its word to the drive call (_say_drive_wrap).
     drive_beats = True
 
-    def __init__(self, rdir, receipt_id, allow, egress_s, setup_allow=None):
+    def __init__(self, rdir, receipt_id, allow, egress_s, setup_allow=None, mark=None):
         self.rdir = rdir
+        self.mark = mark
         self.tag = "vg-egress-" + receipt_id
         # Every canary runs under a profile of its own whose tag carries its own sequence number, so a
         # canary is known by that TAG and never by its pid: a canary exits at once, and macOS may hand

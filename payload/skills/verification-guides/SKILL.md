@@ -149,25 +149,32 @@ or not read, and for an ordinary stop whose `ps` failed or could not be started,
 serve's group without listing it and records `egress` as `unmeasured` where the monitor would have
 said clean: nothing has checked that the app is gone or its port free, so look before the next run.
 
-A program that serve, setup or a drive call starts in a session of its own (a build daemon, a
-watcher) is in none of those process groups. The monitor ties each process to the run by the
-parent it had when it first appeared, and when the run ends the supervisor ends each one still
-running: asked to end, then killed `timeouts.stop_s` later (a cut off kills at once). It lists
-again after each kill and kills what is new, since a process can start another while it is
-being ended. The receipt
-names each one ended that way in `also_ended` (`pid`, `process`, and `whose`: `run` or `setup`) and
-each one still running after the kill in `left_running`, with `why`. `stop` exits 8 with
-`left-running` when that list is not empty: look at each process by its number before ending
-anything by hand. `left_running_unread` is `null` when the list was a whole one, and otherwise
-says why it was not: no list could be made (always so for a `recovered` run, whose monitor went
-with its supervisor, and for a run on a machine where the monitor could not start), a later list
-could not be made or what was new in it could not be read, or the run was still starting
-processes at the last list it makes (`LIST_TURNS` in run_session.py sets how many). `left_running` then still names every process known to be running,
+A program that serve, setup, a drive call or the project's `ready`, `stamp` or `stop` command
+starts in a session of its own (a build daemon, a watcher) is in none of those process groups. The
+monitor ties each process to the run by the parent it had when it first appeared, and when the run
+ends the supervisor ends each one still running: asked to end, then killed `timeouts.stop_s` later
+(a cut off kills at once). It lists again after each kill and kills what is new, since a process
+can start another while it is being ended. A process first seen after its parent had gone (a
+helper whose starter exits within a few hundredths of a second, or a double fork) is tied by the
+run's mark instead: a random word the run keeps in its record and puts in the environment of
+everything it starts, as `VERIFICATION_RUN_MARK`. The mark ties only a process nothing else does,
+so a program started from outside the run is never ended, whatever its environment holds. The
+receipt names each one ended that way in `also_ended` (`pid`, `process`, and `whose`: `run`,
+`setup` or `command`) and each one still running after the kill in `left_running`, with `why`.
+`stop` exits 8 with `left-running` when that list is not empty: look at each process by its number
+before ending anything by hand. `left_running_unread` is `null` when the list was a whole one, and
+otherwise says why it was not: no list could be made (on a run whose supervisor wrote none, or on a
+machine where the monitor could not start), the list was the last one the supervisor wrote before
+it was gone (a `recovered` run: `stop` ends what that list names, from `started.json` in the run's
+own folder, each only while it is still the process that started then, and anything started after
+the list was written is in no list), a later list could not be made or what was new in it could
+not be read, or the run was still starting processes at the last list it makes (`LIST_TURNS` in
+run_session.py sets how many). `left_running` then still names every process known to be running,
 and is `null` only where none is known. A run with a process left running, or with a list that was
-not whole, never records `egress` as `clean`. Three things are not ended, because nothing ties them
-to the run: a process whose parent had gone before the process table was next read (a helper
-started by a program that exits within a few hundredths of a second), what the project's
-`ready`, `stamp` and `stop` commands start, and what launchd starts on the run's behalf.
+not whole, never records `egress` as `clean`. What launchd starts on the run's behalf is not ended
+and not named: it carries none of the run's environment, so nothing tells it from any other program
+launchd starts meanwhile. Neither is a process the run started that cleared its own environment
+and whose parent had gone before the process table was next read.
 
 The receipt's `egress` is the verdict of the egress monitor, [scripts/egress.py](scripts/egress.py),
 which the run's supervisor starts before serve and settles after serve's whole process group is
