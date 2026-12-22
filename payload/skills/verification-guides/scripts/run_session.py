@@ -7,6 +7,8 @@
     run_session.py status <receipt id>
     run_session.py screenshots <head receipt id> --areas-file <base areas.json> --repo <owner/name>
                                --pr <n> --base-receipt <id> [--link <private Artifact URL>]
+    run_session.py compare <head receipt id> --areas-file <base areas.json> --repo <owner/name> --pr <n>
+                           (--base <40 hex base> | --base-receipt <id>) [--link <private Artifact URL>]
 
 `start` checks out the PR head in a DETACHED worktree under the run's receipt folder, starts the
 project's serve command under a supervisor, waits for the project's ready command, and prints the
@@ -193,9 +195,10 @@ method that measures. A project whose areas.json says `egress.method: refuse` is
 monitor that refuses every connection off this machine and measures nothing (egress_monitor is
 where the choice is made), and every receipt names its method in `egress.method` (#5393).
 
-Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read by `start` alone: the
-number of a descriptor that is the read end of a pipe (the lifeline above), or unset for a run with
-none; anything else is refused as `lifeline-bad` before a run starts.
+Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read only by a start,
+the one inside `compare` included: the number of a descriptor that is the read end of a pipe (the
+lifeline above), or unset for a run with none; anything else is refused as `lifeline-bad` before a
+run starts.
 
 Three injectable clocks (L524), each a number of at
 least 0 that multiplies seconds, default 1: VERIFICATION_TIME_SCALE scales every poll delay (the
@@ -220,6 +223,7 @@ import os
 import secrets
 import select
 import shutil
+import shlex
 import signal
 import stat
 import subprocess
@@ -235,8 +239,9 @@ import pinned  # noqa: E402
 # Before anything else beside this file is imported: a command naming a run is run by the copy of
 # this file that run keeps, so a later install does not reach a run already going (pinned.py).
 SHARED = {"start": "--scripts-of"}  # the option naming the run whose copy a base run's start is run by
+NAMING_A_RUN = (("drive",), ("stop",), ("status",), ("screenshots",), ("compare",))
 if __name__ == "__main__":
-    pinned.hand_off(__file__, sys.argv[1:], (("drive",), ("stop",), ("status",), ("screenshots",)), options=SHARED)
+    pinned.hand_off(__file__, sys.argv[1:], NAMING_A_RUN, options=SHARED)
 import egress  # noqa: E402
 import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
@@ -467,9 +472,9 @@ def not_kept(rdir):
         there = egress.beside(rdir)
         if there is None:
             v.fail("receipt-missing", "no receipt %s at %s" % (run_id(rdir), egress.shown(rdir, RECEIPT)))
-        said = json.loads(there)
+        said = v.app_json(there)
         said = said if isinstance(said, dict) else {}
-        claims = "; ".join("%s %r" % (what, said.get(key)) for what, key in (
+        claims = "; ".join("%s %s" % (what, v.quoted(said.get(key), written=True)) for what, key in (
             ("it stopped at", "stopped_at"), ("its supervisor was process", "supervisor_pid"),
             ("serve's process group was", "serve_pgid"), ("the report stream's process group was", "egress_monitor_pgid"),
             ("its worktree was", "worktree")))
@@ -525,6 +530,9 @@ def update_receipt(rdir, first=False, **fields):
     try:
         lock = open(kept(rdir, RECEIPT_LOCK), "a", errors="replace")
     except FileNotFoundError:
+        if first:
+            v.fail("start-error", "the run's own folder, %s, could not be made, so run %s has no record and this could"
+                   " not be written in one" % (egress.kept_folder(rdir), run_id(rdir)))
         not_kept(rdir)
     with lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -573,7 +581,8 @@ def refused(rec):
     return ("receipt-disagrees", "the receipt beside run %s was not the run's own record: %s. Nothing in it was"
             " gone by: what was removed, signaled and run came from the run's own folder, and the receipt was"
             " written again from it. The app this run served can write that receipt, so stop this run and start"
-            " a new run" % (rec.get("receipt_id"), "; ".join("%s (found at %s)" % (r["how"], r["at"]) for r in found)))
+            " a new run" % (rec.get("receipt_id"), "; ".join(
+                "%s (found at %s)" % (v.quoted(r["how"], v.QUOTED_HOW_MOST), r["at"]) for r in found)))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2196,7 +2205,7 @@ def held_by_an_older_run(home, repo):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return os.read(fd, 200).decode(errors="replace").strip() or "unknown"
+            return v.quoted(os.read(fd, 200).decode(errors="replace").strip()) or "unknown"
         return None
     finally:
         os.close(fd)
@@ -2448,8 +2457,8 @@ def start(repo, sha, areas_csv, scripts_of=None):
     if rec.get("stopped_at"):
         v.fail("serve-stopped", "serve stopped as it became ready (%s)" % rec.get("stopped_by"))
     print(json.dumps({"receipt_id": rid, "receipt_dir": rdir, "url": doc.get("url"), "worktree": wt,
-                      "build_stamp": stamp, "build_stamp_source": source}))
-    return 0
+                      "build_stamp": stamp, "build_stamp_source": source}), flush=True)
+    return rid
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2597,6 +2606,10 @@ def stop(rid):
     # Written once more, so that a receipt rewritten beside the run since its ending is found too.
     rec = update_receipt(rdir)
     print(summary(rec))
+    return refuse_unclean(rec)
+
+
+def refuse_unclean(rec):
     rewritten = [refused(rec)] if refused(rec) else []
     # A run whose worktree is still there has not been stopped clean, whatever else went well.
     left = [] if rec.get("worktree_removed") else [(
@@ -2728,6 +2741,128 @@ def write_screenshots(rid, areas_file, slug, pr, base_rid, link=None):
     return 0
 
 
+def stopped_record(rid, which):
+    rec = update_receipt(v.receipt_dir(rid))
+    if refused(rec):
+        v.fail(*refused(rec))
+    if not rec.get("stopped_at"):
+        v.fail("%s-running" % which, "the %s run %s has not stopped, so nothing was run or written: stop it first"
+               " with run_session.py stop %s" % (which, rid, rid))
+    try:
+        refuse_unclean(rec)
+    except v.VerificationError as e:
+        again = ("start a new head run of the pull request and compare that one" if which == "head" else
+                 "run compare with --base <the base sha> in place of --base-receipt, which takes a new base run")
+        raise v.VerificationError([(
+            "%s-stop-unclean" % which, "the %s run %s is recorded as stopped, and its stop did not end clean, as the"
+            " lines below say, so what it served may still be running and holding its port, and nothing was run or"
+            " written. The record keeps how that stop ended, so this run is refused however often it is asked: deal"
+            " with each line below, then %s" % (which, rid, again))] + e.problems) from None
+    return rec
+
+
+def not_the_head(head, sha, what):
+    if sha == head.get("head_sha"):
+        v.fail("base-is-head", "%s is at %s, the commit the head run %s was taken at. A base run is taken at the pull"
+               " request's base commit (its baseRefOid), never at its head, so nothing was run or written"
+               % (what, sha, head.get("receipt_id")))
+
+
+def shoot_and_stop(base_rid, areas, phase):
+    try:
+        try:
+            phase["now"] = "shooting"
+            if phase["signal"] is not None:
+                phase["now"] = "stopping"
+                raise StopRequested()
+            failed = shots.shoot(base_rid, "base", areas)
+        finally:
+            phase["now"] = "stopping"
+    except BaseException as e:
+        try:
+            stop(base_rid)
+        except v.VerificationError as s:
+            if isinstance(e, v.VerificationError):
+                raise v.VerificationError(s.problems + e.problems) from None
+            raise
+        raise
+    missing = [] if not failed else [(
+        "drive-failed", "the drive helper did not save %s in the base run %s, which is stopped, so nothing was"
+        " written" % ("; ".join(shots.label(s) for s in failed), base_rid))]
+    try:
+        stop(base_rid)
+    except v.VerificationError as s:
+        raise v.VerificationError(s.problems + missing) from None
+    if missing:
+        raise v.VerificationError(missing)
+
+
+def run_base(rid, head, base_sha, wanted, areas):
+    phase = {"now": "starting", "signal": None, "base": None}
+
+    def on_signal(signum, frame):
+        phase["signal"] = signum
+        if phase["now"] == "shooting":
+            phase["now"] = "stopping"
+            raise StopRequested()
+
+    def signalled():
+        return ("compare-signalled", "compare was sent signal %d while the base run %s ran, and ended or stopped that"
+                " run as the lines here say, so nothing was written" % (phase["signal"], phase["base"] or "it started"))
+
+    was = {s: signal.signal(s, on_signal) for s in STOP_SIGNALS}
+    try:
+        phase["base"] = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid)
+        try:
+            shoot_and_stop(phase["base"], areas, phase)
+        except StopRequested:
+            pass
+    except v.VerificationError as e:
+        if phase["signal"] is None:
+            raise
+        raise v.VerificationError(e.problems + [signalled()]) from None
+    finally:
+        for s, handler in was.items():
+            signal.signal(s, handler)
+    if phase["signal"] is not None:
+        raise v.VerificationError([signalled()])
+    return phase["base"]
+
+
+def compare(rid, areas_file, slug, pr, base_sha=None, base_rid=None, link=None):
+    head = stopped_record(rid, "head")
+    areas = v.load_areas(areas_file)
+    wanted = [a for a in head.get("areas", []) if a in v.area_names(areas)]
+    if not wanted:
+        v.fail("base-areas-none", "none of run %s's areas (%s) is named in %s, the base's areas.json, so the base has"
+               " nothing to picture and no base run was started" % (rid, ", ".join(head.get("areas", [])), areas_file))
+    if not shots.required_shots(areas, head.get("areas", [])):
+        v.fail("screenshots-no-screens", "run %s covers %s, and none of them declares screens in %s, so there is"
+               " nothing to picture and no base run was started" % (rid, ", ".join(head.get("areas", [])), areas_file))
+    if base_rid is not None:
+        not_the_head(head, stopped_record(base_rid, "base").get("head_sha"), "the base run %s" % base_rid)
+        return write_screenshots(rid, areas_file, slug, pr, base_rid, link)
+    if not v.SHA_RE.match(base_sha):
+        v.fail("bad-sha", "--base %r is not a full 40 character commit SHA (use the PR's baseRefOid)" % base_sha)
+    not_the_head(head, base_sha, "--base")
+    repo = head["repo"]
+    if git(repo, "cat-file", "-e", base_sha + "^{commit}", check=False).returncode != 0:
+        fetched = git(repo, "fetch", "origin", base_sha, check=False)
+        if fetched.returncode != 0:
+            v.fail("base-fetch-failed", "commit %s is not in %s and could not be fetched from origin (%s), so no base"
+                   " run was started" % (base_sha, repo, fetched.stderr.strip()[:300]))
+    base_rid = run_base(rid, head, base_sha, wanted, areas)
+    try:
+        return write_screenshots(rid, areas_file, slug, pr, base_rid, link)
+    except v.VerificationError as e:
+        again = "run_session.py compare %s --base-receipt %s --areas-file %s --repo %s --pr %d%s" % (
+            rid, base_rid, shlex.quote(areas_file), shlex.quote(slug), pr,
+            "" if link is None else " --link %s" % shlex.quote(link))
+        raise v.VerificationError(e.problems + [(
+            "base-run-kept", "the base run %s was shot and stopped and is kept, so once the refusal above is dealt"
+            " with, the section is written from it without running the base again by: %s" % (base_rid, again))])
+
+
 def main(argv):
     # SIGCHLD is set back to its default. Where the system acts on an ignored SIGCHLD it collects
     # every child of the process the moment the child exits, and then no child would pin its number
@@ -2766,16 +2901,28 @@ def main(argv):
         s.add_argument(k, required=True)
     s.add_argument("--pr", required=True, type=int)
     s.add_argument("--link")
+    s = sub.add_parser("compare")
+    s.add_argument("receipt_id")
+    for k in ("--areas-file", "--repo"):
+        s.add_argument(k, required=True)
+    s.add_argument("--pr", required=True, type=int)
+    s.add_argument("--link")
+    base = s.add_mutually_exclusive_group(required=True)
+    base.add_argument("--base")
+    base.add_argument("--base-receipt")
     a = ap.parse_args(argv) if argv_drive is None else None
     try:
         if argv_drive is not None:
             return drive(argv_drive[1], argv_drive[3], argv_drive[5:])
         if a.cmd == "start":
-            return start(a.repo, a.sha, a.areas, a.scripts_of)
+            start(a.repo, a.sha, a.areas, a.scripts_of)
+            return 0
         if a.cmd == "stop":
             return stop(a.receipt_id)
         if a.cmd == "screenshots":
             return write_screenshots(a.receipt_id, a.areas_file, a.repo, a.pr, a.base_receipt, a.link)
+        if a.cmd == "compare":
+            return compare(a.receipt_id, a.areas_file, a.repo, a.pr, a.base, a.base_receipt, a.link)
         return status(a.receipt_id)
     except v.VerificationError as e:
         for kind, msg in e.problems:

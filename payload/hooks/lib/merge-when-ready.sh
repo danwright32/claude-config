@@ -81,7 +81,8 @@
 # pull requests merging at once and each head's checks taking 15 to 30 minutes, main moved faster
 # than that: #1267 stopped twice and #1257 once, and each time a person waited for main to go quiet
 # and started it again by hand. Now a pull request behind its base is updated at once the first
-# time, and after that only once the base's tip (read from the same compare that measures how far
+# time (unless a run of the tree the update would make is still going, lib/merge-run-wait.sh,
+# claude-config#5589), and after that only once the base's tip (read from the same compare that measures how far
 # behind it is, so it costs no call) has been unchanged for MWR_SETTLE_SECONDS, so a burst of merges
 # costs one fresh check run, not one per merge. There is no count of updates: the deadline, three
 # hours by default from taking the repository's turn (claude-config#1604, see out_of_time), and the
@@ -521,6 +522,8 @@ interval="$POLL"
 . "$MWR_LIB/merge-approval-dropped.sh" 2>/dev/null || early "$MWR_LIB/merge-approval-dropped.sh is missing, so an approval an update drops cannot be seen. Nothing was merged."
 # shellcheck source=merge-sleep-mode.sh
 . "$MWR_LIB/merge-sleep-mode.sh" 2>/dev/null || early "$MWR_LIB/merge-sleep-mode.sh is missing, so what sleep mode holds of a merge cannot be asked. Nothing was merged."
+# shellcheck source=merge-run-wait.sh
+. "$MWR_LIB/merge-run-wait.sh" 2>/dev/null || early "$MWR_LIB/merge-run-wait.sh is missing, so a run testing the tree an update would make cannot be waited on. Nothing was merged."
 # A DELIBERATE LOAD WINDOW is named beside every failure (claude-config#1618). On 2026-10-23 this
 # helper stopped five times on GitHub reads at a load average of 342 while a builder's load
 # reproduction ran, and nothing it said named that load. tools/load-window.sh records each window in
@@ -3354,7 +3357,7 @@ EOF_VIEW
   # GitHub having caught up, so a 404 after this is a refusal again.
   { [ "$head" != "$updated_from" ] || [ "$behind" -eq 0 ]; } && catching_up=""
   # When the base's tip was last SEEN to change (claude-config#1271). The first look has nothing to
-  # compare with, so a pull request already behind is updated at once; the time is the look that
+  # compare with, so a pull request already behind is updated at once (but see run_wait below); the time is the look that
   # saw the change, never GitHub's commit date, so a clock between them cannot shorten the wait. A
   # compare that names no tip leaves this unset, and the helper then updates at once each time, as
   # it did before: more check runs spent, never a merge any gate would refuse.
@@ -3388,6 +3391,9 @@ EOF_VIEW
       say_once "ucup:$head" "Head ${head:0:7} is $behind behind $base, and its run's failed jobs $uc_said, so it is updated past them rather than stopped."
       uc_pass_for="$head"
     fi
+    # A RUN OF THE TREE AN UPDATE WOULD MAKE is waited on rather than canceled (claude-config#5589,
+    # lib/merge-run-wait.sh). Not for a head being updated past a red it did not cause.
+    if [ "$uc_pass_for" != "$head" ]; then run_wait; [ "$?" -ne 5 ] || continue; fi
     # MAIN STILL MOVING: wait for it to be still before updating. Each update starts a fresh check
     # run of 15 to 30 minutes (as they ran on 2026-10-16), and a base still taking merges would leave the new head behind again
     # before it finished, so a burst of merges is answered with one update after it, not one each.

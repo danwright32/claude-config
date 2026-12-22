@@ -138,9 +138,9 @@ BLAMES = ("code", "guide")
 EXIT_BY_KIND = {
     "usage": 2,
     "areas-missing": 3, "record-none": 3, "receipt-missing": 3, "agent-not-found": 3, "run-copy-missing": 3, "run-copy-not-used": 3,
-    "commit-missing": 3,
-    "agent-ambiguous": 5, "run-busy": 5, "record-held": 5,
-    "record-other-sha": 6, "runs-not-one-version": 6,
+    "commit-missing": 3, "base-fetch-failed": 3,
+    "agent-ambiguous": 5, "run-busy": 5, "record-held": 5, "head-running": 5, "base-running": 5,
+    "record-other-sha": 6, "runs-not-one-version": 6, "base-is-head": 6,
     "bucket-unowned": 7, "bucket-ambiguous": 7,
     # a model check guide whose area has changed since it was last checked, or never checked
     "guide-stale": 9,
@@ -149,7 +149,7 @@ EXIT_BY_KIND = {
     "supervisor-unconfirmed": 8, "group-unconfirmed": 8,
     "supervisor-hung": 8, "drive-failed": 8, "disk-full": 8, "start-error": 8, "start-cleanup-failed": 8,
     "egress-unavailable": 8, "run-not-kept": 8, "worktree-left": 8, "stop-command-not-run": 8,
-    "setup-failed": 8, "left-running": 8,
+    "setup-failed": 8, "left-running": 8, "head-stop-unclean": 8, "base-stop-unclean": 8,
 }
 
 
@@ -178,6 +178,42 @@ def one_line(s):
 def first_line(s):
     """The first line of a tool's output that holds anything, stripped; "" when none does."""
     return next((l.strip() for l in (s or "").splitlines() if l.strip()), "")
+
+
+QUOTED_VALUE_MOST = 256
+QUOTED_LOG_MOST = 4096
+QUOTED_HOW_MOST = 2 * QUOTED_VALUE_MOST
+
+
+def app_json(text):
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("it holds lists or objects nested deeper than can be read") from None
+
+
+def quoted(value, most=QUOTED_VALUE_MOST, end=False, written=False):
+    if isinstance(value, str) and not written:
+        text = value
+    else:
+        try:
+            text = repr(value)
+        except RecursionError:
+            text = "(a %s nested too deep to write out)" % type(value).__name__
+    kept, size = [], 0
+    for c in reversed(text) if end else text:
+        piece = (c if c in "\n\t" or c.isprintable()
+                 else c.encode("unicode_escape", errors="backslashreplace").decode("ascii", errors="replace"))
+        if size + len(piece) > most:
+            break
+        kept.append(piece)
+        size += len(piece)
+    left = len(text) - len(kept)
+    shown = "".join(reversed(kept) if end else kept)
+    if not left:
+        return shown
+    count = "%d character%s" % (left, "" if left == 1 else "s")
+    return "(%s before this left out) %s" % (count, shown) if end else "%s (%s more left out)" % (shown, count)
 
 
 def verification_home():
@@ -258,7 +294,7 @@ def parse_areas(text, root=None):
     Returns the document with `timeouts` filled from the defaults.
     """
     try:
-        doc = json.loads(text)
+        doc = app_json(text)
     except ValueError as e:
         fail("areas-not-json", "areas.json is not JSON: %s" % e)
     if not isinstance(doc, dict):
@@ -1193,7 +1229,7 @@ def _noted_refusals(rec):
         return []
     if not isinstance(noted, list):
         return ["the record notes a refusal in a form its runner never writes (%.80r)" % (noted,)]
-    return ["%s (found at %s)" % (r["how"], r["at"])
+    return ["%s (found at %s)" % (quoted(r["how"], QUOTED_HOW_MOST), r["at"])
             if isinstance(r, dict) and isinstance(r.get("how"), str) and isinstance(r.get("at"), str)
             else "the record notes a refusal in a form its runner never writes (%.80r)" % (r,) for r in noted]
 

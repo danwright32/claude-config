@@ -5,7 +5,9 @@
 #
 #   mfw_may_merge PAYLOAD   exit 0 when the payload names a merge, by the words every merge typed
 #                           into a command holds (mt__might_merge in lib/merge-target.sh), names a
-#                           push, which can land a branch on the default branch, names graphql,
+#                           push, which can land a branch on the default branch, names git in
+#                           any capitals, whose subcommand can be a push no word of the text
+#                           spells (mt__git_unplaced in lib/merge-target.sh), names graphql,
 #                           where a document sent from a file holds the merge's words and the
 #                           command none (mt__may_send_document in lib/merge-target.sh), holds a
 #                           pair of braces, which can make any of those words (bp_holds_pair in
@@ -131,6 +133,12 @@ mfw_may_merge() {   # $1 = the hook payload, as received
   case "$1" in *merge*|*Merge*|*enqueuePullRequest*) return 0 ;; esac
   command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
   case "$1" in *push*|*graphql*) return 0 ;; esac
+  # git, in any capitals: a git command can push with a subcommand that holds no word push (a
+  # substitution, a variable, an alias), and the reader refuses one it cannot place by name
+  # (mt__git_unplaced in lib/merge-target.sh, claude-config#5456). The letters are looked for
+  # anywhere in the text, so github sends a payload on too: a test of where the name stands would
+  # be a reading of the command, and a payload sent on for nothing costs one read.
+  case "$1" in *[Gg][Ii][Tt]*) return 0 ;; esac
   if bp_holds_pair "$1"; then return 0; fi
   # Another spelling of the GraphQL address matters only where a file may hold the document, and
   # the words that name one are few enough to keep an escape in an ordinary command from the

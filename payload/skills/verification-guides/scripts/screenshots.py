@@ -37,9 +37,11 @@ CLI (every refusal prints `verification: <kind>: <message>` on stderr):
                          --head-receipt <id> [--link <private Artifact URL>]      manifest on stdout
   screenshots.py render --manifest <f> --body <f>          the new PR body on stdout
 
-Neither publish nor render edits a pull request. The runner does, with `run_session.py screenshots`
-(claude-config#5227), which calls write_section here: publish, then the block written into the body
-GitHub holds, only the block changed, and the edit read back.
+Neither publish nor render edits a pull request. The runner does, with `run_session.py compare`
+(claude-config#5277), which runs the base and then writes as `run_session.py screenshots` does
+(claude-config#5227), the command for a write by hand from runs already shot. Both call
+write_section here: publish, then the block written into the body GitHub holds, only the block
+changed, and the edit read back.
 """
 
 import argparse
@@ -624,8 +626,9 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
     found = parse_block(body)
     if not found["found"]:
         add("screenshots-missing", names, "the body has no %s block, and these pictures are missing: %s. Take them"
-            " with the verification-guides skill's RUN procedure (screenshots.py shoot, then run_session.py"
-            " screenshots, which writes the block)" % (HEADING, _named(required)))
+            " with the verification-guides skill's RUN procedure (screenshots.py shoot of the head, then"
+            " run_session.py compare once the head run is stopped, which runs the base and writes the block)"
+            % (HEADING, _named(required)))
         return out
     if found["errors"]:
         add("screenshots-malformed", names, "the %s block is malformed: %s. Write it again with run_session.py"

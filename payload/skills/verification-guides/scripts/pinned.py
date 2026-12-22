@@ -6,8 +6,8 @@ starts the run's supervisor from that copy. A start with `--scripts-of <head rec
 run of a comparison, is itself run by the head run's copy, and its own place is a link to that copy
 (share): the two runs of one comparison run one version and keep one copy (claude-config#5468).
 Every later command that names the run hands itself to
-the copy before it imports anything else beside it: `run_session.py` drive, stop, status and
-screenshots, `screenshots.py shoot`, and `verification.py` record render and receipt show. So a
+the copy before it imports anything else beside it: `run_session.py` drive, stop, status,
+screenshots and compare, `screenshots.py shoot`, and `verification.py` record render and receipt show. So a
 config pull that installs new scripts while a run is going does not reach those steps, whichever
 path a session types; SKILL.md names what it can still reach. A run that keeps no copy, one started
 by a harness from before this file, is gone by with whatever is installed, as before.
