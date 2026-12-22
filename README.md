@@ -7695,8 +7695,8 @@ every Bash call pays and which stays bounded only by Claude Code's limit (the si
 refusal and its ledger line, and for the process to start on a busy Mac. Measured on 2026-12-08
 at a load average of 12 to 14, nine runs each way, taken in turn, twice: an opening that passes
 took a median of 0.34 s before the change and 0.35 s after. A stop under real load was not
-reproduced: rows B1 and B5 of `test-review-before-pr-gate-records.sh` bring it on with a step held
-open and a file whose presence is the stop (B2 to B4 hold the budget setting, the registered limit and
+reproduced: rows B1 and B5 of `test-review-before-pr-gate-waits.sh` bring it on with a step held open
+and a file whose presence is the stop (B2 to B4 hold the budget setting, the registered limit and
 the missing library), so no row there waits on the clock, and where the 100
 seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
 `test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
@@ -7823,11 +7823,12 @@ Two more an eighth independent review named on 2026-12-04 from made up records:
   a call's id). It is the class of the first entry above, tags that do not pair, in another
   spelling, and it was not met for the same reason.
 
-Tests: six suites in `payload/hooks` that run the gate in one world,
-`lib/review-before-pr-gate-harness.sh` (#5605, #5630): `test-review-before-pr-gate.sh` (sections 1
-and 2, the lessons review), `-agents.sh` and `-agents-resumed.sh` (section 3, the declared review
-agents), `-records.sh` (sections 4 to 4d), `-opening.sh` (sections 5 to 8 and the opening check)
-and `-drafts.sh` (an opening that would open ready, #5605).
+Tests: `payload/hooks/test-review-before-pr-gate.sh` (the lessons review) and the suites
+beside it named `test-review-before-pr-gate-*.sh` (declared review agents, their stops and reports,
+unreadable records, waits and the gate's own time, the order, and an opening that would open
+ready where the drafts switch is on, #5605), which share their fixtures
+through `payload/hooks/lib/review-before-pr-gate-harness.sh`. The checks are split across them so
+that none nears the suite cost ceiling `run-all-tests.sh` sets (claude-config#5630).
 
 `review-after-pr-nudge.sh` (PreToolUse on Agent, advisory, 15 seconds) meets the same rule from the
 other side. When a session starts a review agent, an `Agent` call whose brief carries
@@ -7843,8 +7844,7 @@ It says nothing wherever it cannot tell: no such line, a folder that is no check
 repository, gh failing, slow or answering in another shape, a merged or closed pull request, or an
 open one from a fork's branch of the same name. Silence never claims the branch has no pull
 request. It is registered without `onFailure` block, so a crash or a timeout lets the Agent call
-go ahead. Tests: section 7 of
-`payload/hooks/test-review-before-pr-gate-opening.sh`.
+go ahead. Tests: the R24 rows of `payload/hooks/test-review-before-pr-gate-order.sh`.
 
 Whether the change worked is judged by two figures the issue names, printed by
 `python3 -I tools/review-before-pr-count.py --pr-figures --from YYYY-MM-DD --to YYYY-MM-DD`: of
@@ -8089,8 +8089,8 @@ the pull request's base, or base and head, as its arguments is not read. A repos
 the two marker files is asked for nothing.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk), the last section of
-`payload/hooks/test-review-before-pr-gate-opening.sh` (the gate's reading of each record, and of what origin holds), and the last section of
+origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate-order.sh`
+(the gate's reading of each record, and of what origin holds), and the last section of
 `payload/hooks/test-pr-review-gate-records.sh` (the commands that could write a pass by hand).
 
 #### When Claude Code writes a call to the transcript (#4585)
@@ -8205,8 +8205,8 @@ message, the largest gap before a call (266) and the gate's own 60 seconds, 926 
 a call's line takes to land once its hook has started was not
 read again; it is above, at 1.12 seconds at most. Not in the sample, and so not covered: a Mac
 that slept in the middle of a turn, and a picker that waited on Dan ahead of the opening in the
-same message. Tests: `hooks/test-session-record.sh` for the two functions, and section 4a of
-`hooks/test-review-before-pr-gate-records.sh` (rows T6) for what the gate says.
+same message. Tests: `hooks/test-session-record.sh` for the two functions, and the T6 rows of
+`hooks/test-review-before-pr-gate-waits.sh` for what the gate says.
 
 #### Scoring the review itself
 

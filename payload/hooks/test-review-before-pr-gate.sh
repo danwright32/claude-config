@@ -1,38 +1,4 @@
 #!/usr/bin/env bash
-# Tests for review-before-pr-gate.sh (PreToolUse on `gh pr create`), sections 1 and 2: what is not
-# an opening of a pull request, and the lessons review of the branch (still running, findings
-# unread, read, nothing found, one that did not finish as a review, and a head with no review,
-# whose start the gate hands to a process of its own), with the read only `outcome` verb of
-# lib/pr-review.sh (claude-config#4358).
-#
-# Every answer the gate has is PRODUCED in the six suites: a lessons review still running, one
-# with findings nobody has read, one read by a push, one with nothing found, one that did not
-# finish as a review; a declared review agent still running, one whose report is queued and not
-# yet shown, one shown, one stopped, one that ran in the foreground, one that never launched, one
-# for another branch; and each record the gate cannot read, which refuses in its own words.
-#
-# A fake claude and a fake gh stand in for the real ones, the review state is the scratch folder's,
-# the repository is a throwaway with a bare origin, and every transcript is one this suite writes
-# in the shapes measured from real session records (the measurement is in the gate's header), so
-# nothing here reaches the network, Dan's reviews or a real session's record.
-#
-# The gate's checks are spread over six suites, each a run of its sections in their order, so that
-# none is a long pole held against run-all-tests.sh's cost ceiling (L315, claude-config#3575,
-# #5630). Each section keeps its number, so "section N" in a comment names the section of that
-# number in whichever suite holds it. The world they run the gate in (the fake claude and gh, the
-# clock and sleep, the repository, the transcripts, the counters, fire and reset_state) is
-# lib/review-before-pr-gate-harness.sh, the one place every one of them takes it from.
-#
-# A receive runs a suite when it names a file the receive changed, so each of the six names the
-# gate and what it and that world read: hooks/review-before-pr-gate.sh,
-# hooks/lib/ai-review-common.sh, hooks/lib/brace-pair.sh, hooks/lib/drafts_until_turn.py,
-# hooks/lib/gate-budget.sh, hooks/lib/hook-notice.sh, hooks/lib/merge-target.sh,
-# hooks/lib/merge-when-ready.sh, hooks/lib/pr-opening-check.sh, hooks/lib/pr-opening.sh,
-# hooks/lib/pr-review.sh, hooks/lib/review-agents.py, hooks/lib/session_record.py,
-# hooks/lib/shell-words.py, hooks/lib/hang-wait.sh, hooks/lib/fifo-gate.sh,
-# hooks/lib/fake-claude-stream.py, hooks/lib/review-runners-done.sh, hooks/pr-review-push-gate.sh
-# and .claude/drafts-until-turn.json. These names are what the suite picker reads, so they stay
-# here as written.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -43,11 +9,12 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/review-before-pr-gate-harness.sh" || { echo "FAIL: lib/review-before-pr-gate-harness.sh could not be read, so this suite has no world to run the gate in"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$DIR/lib/review-before-pr-gate-harness.sh" || {
+  echo "FAIL: $(basename "$0"): lib/review-before-pr-gate-harness.sh is missing, so there are no fixtures to run the gate in. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
-# ===========================================================================================
-# 1. What is not an opening of a pull request passes, whatever state the records are in.
-# ===========================================================================================
 reset_state; new_tx
 for c in 'echo hello' 'gh pr view 7' 'gh pr list' 'echo "gh pr create --fill"' 'git push origin feat/sync' \
          $'cat <<EOF > notes.md\ngh pr create --fill\nEOF'; do

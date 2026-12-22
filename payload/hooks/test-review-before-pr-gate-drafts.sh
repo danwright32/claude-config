@@ -1,30 +1,4 @@
 #!/usr/bin/env bash
-# Tests for review-before-pr-gate.sh, the rows of claude-config#5605 (D1 to D19): a pull request
-# opens as a draft where the repository's drafts wait for their turn. An opening gh does not read
-# as a draft is refused as OPENS READY where the repository's switch is on, and as SWITCH NOT READ
-# where the switch is broken or could not be read; a draft, a switch that is off and a repository
-# with no switch go on as before.
-#
-# A fake gh answers the switch from FAKE_GH_SWITCH and stands in for the real one, so nothing here
-# reaches the network or a real repository's switch.
-#
-# The gate's checks are spread over six suites, each a run of its sections in their order, so that
-# none is a long pole held against run-all-tests.sh's cost ceiling (L315, claude-config#3575,
-# #5630). Each section keeps its number, so "section N" in a comment names the section of that
-# number in whichever suite holds it. The world they run the gate in (the fake claude and gh, the
-# clock and sleep, the repository, the transcripts, the counters, fire and reset_state) is
-# lib/review-before-pr-gate-harness.sh, the one place every one of them takes it from.
-#
-# A receive runs a suite when it names a file the receive changed, so each of the six names the
-# gate and what it and that world read: hooks/review-before-pr-gate.sh,
-# hooks/lib/ai-review-common.sh, hooks/lib/brace-pair.sh, hooks/lib/drafts_until_turn.py,
-# hooks/lib/gate-budget.sh, hooks/lib/hook-notice.sh, hooks/lib/merge-target.sh,
-# hooks/lib/merge-when-ready.sh, hooks/lib/pr-opening-check.sh, hooks/lib/pr-opening.sh,
-# hooks/lib/pr-review.sh, hooks/lib/review-agents.py, hooks/lib/session_record.py,
-# hooks/lib/shell-words.py, hooks/lib/hang-wait.sh, hooks/lib/fifo-gate.sh,
-# hooks/lib/fake-claude-stream.py, hooks/lib/review-runners-done.sh, hooks/pr-review-push-gate.sh
-# and .claude/drafts-until-turn.json. These names are what the suite picker reads, so they stay
-# here as written.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -35,7 +9,11 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/review-before-pr-gate-harness.sh" || { echo "FAIL: lib/review-before-pr-gate-harness.sh could not be read, so this suite has no world to run the gate in"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$DIR/lib/review-before-pr-gate-harness.sh" || {
+  echo "FAIL: $(basename "$0"): lib/review-before-pr-gate-harness.sh is missing, so there are no fixtures to run the gate in. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 echo "a pull request opens as a draft where the repository's drafts wait for their turn (claude-config#5605)"
 gh_calls(){ grep '^api ' "$FAKE_LOG/gh-calls" 2>/dev/null; }

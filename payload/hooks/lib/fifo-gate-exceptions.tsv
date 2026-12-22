@@ -34,7 +34,8 @@ unheld	payload/hooks/test-fifo-gate.sh	u.tmpdir	Tests that an unheld pipe's wait
 unheld	payload/hooks/test-draft-edit-review-notice.sh	draft-saved	The writer's open has to wait for the hook's: that wait is how the writer knows the hook has reached the mark before it writes a later second.
 unheld	payload/hooks/test-slack-drafts-only-gate-scripts.sh	budget-time-pipe	The gate's write has to find no reader, so the reader opens and goes before it; a held pipe would take the line.
 unheld	tests/test-design-round-merge-routes.sh	go	The line under test reads it with cat, which ends on the end of file its writer's close gives; a held pipe gives none.
-unheld	payload/hooks/test-review-before-pr-gate-records.sh	$LEDGER	The gate's write of a ledger line has to hold with nobody reading, twice; a held pipe would take the line at once.
+unheld	payload/hooks/test-review-before-pr-gate-records.sh	$LEDGER	The gate's write of a ledger line has to hold with nobody reading; a held pipe would take the line at once.
+unheld	payload/hooks/test-review-before-pr-gate-waits.sh	$LEDGER	The gate's write of a ledger line has to hold with nobody reading; a held pipe would take the line at once.
 raw	payload/skills/verification-guides/scripts/test_egress_refusing.py	fifo	The fake app's open has to wait for this test's reader, which is how the test knows serve under the refusing profile is ready. The test opens its own end without waiting and polls it with a limit, so nothing of the test's waits there.
 unheld	payload/skills/verification-guides/scripts/run_fixture.py	ready.fifo	The fake app's open has to wait for the ready command's read, which is how a run is known to be ready.
 unheld	payload/skills/verification-guides/scripts/test_run_session.py	stop-reason	The test reads the supervisor's arrival from nobody being at the pipe before it; a keeper there would answer for it.
