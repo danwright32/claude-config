@@ -172,11 +172,13 @@ LABELS = (
     ("ledger_unread", "RECORDED:   as FINDINGS UNREAD"),
     ("ledger_not_read", "RECORDED:   as RECORD NOT READ"),
     ("ledger_check", "RECORDED:   as CHECK NOT PASSED"),
+    ("ledger_opens_ready", "RECORDED:   as OPENS READY"),
+    ("ledger_switch", "RECORDED:   as SWITCH NOT READ"),
     ("ledger_unreadable", "RECORDED: ledger lines that could not be read"),
 )
 # The ledger's cases as the guard writes them, each to its count. One refusal can name two.
 LEDGER_CASES = {"STILL RUNNING": "ledger_running", "FINDINGS UNREAD": "ledger_unread", "RECORD NOT READ": "ledger_not_read",
-                "CHECK NOT PASSED": "ledger_check"}
+                "CHECK NOT PASSED": "ledger_check", "OPENS READY": "ledger_opens_ready", "SWITCH NOT READ": "ledger_switch"}
 
 
 def fail(code, why):
@@ -609,14 +611,14 @@ PLANTED = {
     ],
 }
 
-# The guard's ledger as it writes it: three refusals in the window, one of them naming two cases,
-# one before the window, and two lines that are not the ledger's.
 PLANTED_LEDGER_SINCE = 1000
 PLANTED_LEDGER = [
     "2000\tSTILL RUNNING\tacme/widget\tfeat/a\t0123abc",
     "2001\tFINDINGS UNREAD,STILL RUNNING\tacme/widget\tfeat/a\t0123abc",
     "2002\tRECORD NOT READ\t-\t-\t-",
     "2004\tCHECK NOT PASSED\tacme/widget\tfeat/a\t0123abc",
+    "2005\tOPENS READY\tacme/widget\tfeat/a\t0123abc",
+    "2006\tSWITCH NOT READ\tacme/widget\tfeat/a\t0123abc",
     "999\tSTILL RUNNING\tacme/widget\tfeat/a\t0123abc",
     "2003\tSOMETHING ELSE\tacme/widget\tfeat/a\t0123abc",
     "not a line of the ledger",
@@ -634,7 +636,8 @@ PLANTED_COUNTS = {
     "described_running": 3, "described_running_reported": 1, "described_running_stopped": 0, "described_running_lost": 2,
     "described_running_resumed": 2, "described_again": 1,
     "described_unread": 0,
-    "ledger_refusals": 4, "ledger_running": 2, "ledger_unread": 1, "ledger_not_read": 1, "ledger_check": 1, "ledger_unreadable": 2,
+    "ledger_refusals": 6, "ledger_running": 2, "ledger_unread": 1, "ledger_not_read": 1, "ledger_check": 1,
+    "ledger_opens_ready": 1, "ledger_switch": 1, "ledger_unreadable": 2,
 }
 
 

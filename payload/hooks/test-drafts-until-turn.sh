@@ -31,19 +31,39 @@ check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3
 cat > "$WORKDIR/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$W/calls"
+as="${GH_TOKEN:-active}"
+sees(){ [ ! -e "$W/sees" ] || grep -qx "$as" "$W/sees"; }
+gone(){ printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 case "$*" in
   "api repos/o/r/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw")
+    printf '%s\n' "$as" >> "$W/asked-as"
     [ -s "$W/down" ] && { cat "$W/down" >&2; exit 1; }
+    sees || gone
     [ -s "$W/noise" ] && cat "$W/noise" >&2
     [ -e "$W/switch" ] && { cat "$W/switch"; exit 0; }
-    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    gone ;;
+  "api repos/o/r --silent")
+    sees || gone
+    exit 0 ;;
+  "auth status")
+    [ -e "$W/accounts" ] && sed 's/^/  Logged in to github.com account /; s/$/ (keyring)/' "$W/accounts"
+    exit 0 ;;
+  "auth token -u "*)
+    name="$4"
+    [ -e "$W/no-token-$name" ] && exit 1
+    printf 'tok-%s\n' "$name" ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
 esac
 EOS
 chmod +x "$WORKDIR/gh"
 export W="$WORKDIR"
+unset GH_TOKEN GITHUB_TOKEN 2>/dev/null || true
 read_it(){ DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r 2>&1; }
-reset(){ rm -f "$WORKDIR/switch" "$WORKDIR/down" "$WORKDIR/calls"; }
+read_any(){ DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r --any-account 2>&1; }
+reset(){ rm -f "$WORKDIR/switch" "$WORKDIR/down" "$WORKDIR/calls" "$WORKDIR/sees" "$WORKDIR/accounts" "$WORKDIR/asked-as" "$WORKDIR"/no-token-*; }
+calls(){ cat "$WORKDIR/calls" 2>/dev/null; }
+asked_as(){ tr '\n' ' ' < "$WORKDIR/asked-as" 2>/dev/null; }
+CONTENTS="api repos/o/r/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw"
 
 if [ ! -f "$LIB" ]; then
   bad "#5018 lib/drafts_until_turn.py is there"
@@ -107,6 +127,60 @@ check_eq "#5018 judge: an empty file is broken, exit 2" "2 broken the file is em
 out="$(printf 'error connecting to api.github.com\n' | python3 "$LIB" judge --rc 1)"; rc=$?
 check_eq "#5018 judge: any other failure is unread, exit 2" "2 unread gh exited 1: error connecting to api.github.com" "$rc $out"
 
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: a switch the active account reads as on is on" "0 on" "$rc $out"
+check_eq "#5605 any account: in the one read of the file" "$CONTENTS" "$(calls)"
+
+reset; printf '{"enabled": false}\n' > "$WORKDIR/switch"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: a switch saying enabled false is off" "0 off switched-off" "$rc $out"
+check_eq "#5605 any account: in the one read of the file" "$CONTENTS" "$(calls)"
+
+reset
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: no file in a repository the active account can read is off" "0 off no-switch" "$rc $out"
+check_eq "#5605 any account: once the repository itself answered that account" "$CONTENTS"$'\n'"api repos/o/r --silent" "$(calls)"
+
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; printf 'tok-other\n' > "$WORKDIR/sees"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: a repository no account here can see is unread, exit 2" "2" "$rc"
+check "#5605 any account: said as unread, never as off" "unread no account gh is logged in as here could read o/r" "$out"
+check "#5605 any account: with gh's own words" "gh: Not Found (HTTP 404)" "$out"
+
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; printf 'alpha\nbeta\n' > "$WORKDIR/accounts"; printf 'tok-beta\n' > "$WORKDIR/sees"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: a switch only another logged in account can read is on" "0 on" "$rc $out"
+check_eq "#5605 any account: asked as the active account first, then each other in turn" "active tok-alpha tok-beta " "$(asked_as)"
+
+reset; printf 'alpha\nbeta\n' > "$WORKDIR/accounts"; printf 'tok-beta\n' > "$WORKDIR/sees"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: no file in a repository only another account can read is off" "0 off no-switch" "$rc $out"
+
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; printf 'alpha\nbeta\n' > "$WORKDIR/accounts"; printf 'tok-beta\n' > "$WORKDIR/sees"; : > "$WORKDIR/no-token-alpha"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: an account whose token gh cannot give is passed over" "0 on|active tok-beta " "$rc $out|$(asked_as)"
+
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; printf 'alpha\n' > "$WORKDIR/accounts"; printf 'gh: Bad credentials (HTTP 401)\n' > "$WORKDIR/down"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: a sign in every account is refused with is unread, exit 2" "2" "$rc"
+check "#5605 any account: with gh's own words" "gh: Bad credentials (HTTP 401)" "$out"
+check_eq "#5605 any account: after each account was asked" "active tok-alpha " "$(asked_as)"
+
+reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; printf 'alpha\n' > "$WORKDIR/accounts"; printf 'error connecting to api.github.com\n' > "$WORKDIR/down"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: a read that failed for no reason of the account is unread at once" "2 unread gh exited 1: error connecting to api.github.com" "$rc $out"
+check_eq "#5605 any account: and no other account is asked" "$CONTENTS" "$(calls)"
+
+reset; printf '{}\n' > "$WORKDIR/switch"; printf 'alpha\n' > "$WORKDIR/accounts"
+out="$(read_any)"; rc=$?
+check_eq "#5605 any account: a broken file is broken at once" "2 broken the file has no enabled set to true or false" "$rc $out"
+check_eq "#5605 any account: and no other account is asked" "$CONTENTS" "$(calls)"
+
+reset
+out="$(read_it)"; rc=$?
+check_eq "#5605 the plain read still takes a 404 as no switch in its one call" "0 off no-switch|$CONTENTS" "$rc $out|$(calls)"
+
 # ---- usage ----
 python3 "$LIB" read >/dev/null 2>&1; rc=$?
 check_eq "#5018 read with no repository is a usage error" "64" "$rc"
@@ -114,6 +188,9 @@ reset
 DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo 'not a repo' >/dev/null 2>&1; rc=$?
 check_eq "#5018 a repository that is not owner/name is a usage error" "64" "$rc"
 check_eq "#5018 and nothing is asked" "no" "$([ -e "$WORKDIR/calls" ] && echo yes || echo no)"
+reset
+DRAFTS_UNTIL_TURN_GH="$WORKDIR/gh" python3 "$LIB" read --repo o/r --some-account >/dev/null 2>&1; rc=$?
+check_eq "#5605 read with a flag it does not know is a usage error" "64|no" "$rc|$([ -e "$WORKDIR/calls" ] && echo yes || echo no)"
 python3 "$LIB" judge < /dev/null >/dev/null 2>&1; rc=$?
 check_eq "#5018 judge with no exit code is a usage error" "64" "$rc"
 
