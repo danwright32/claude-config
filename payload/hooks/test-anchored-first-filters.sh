@@ -5,7 +5,7 @@
 # UTF-8. The nudge and the scratchpad gate, whose old globs took time in the square of the payload's
 # size, read a large payload naming the first part many times once; server-skill-ask.sh's old glob
 # was never slow, so it has no timing row (said where its rows are). Each hook's other
-# behavior is in its own suite (the nudge's in test-review-before-pr-gate.sh, R24).
+# behavior is in its own suite (the nudge's in test-review-before-pr-gate-order.sh, R24).
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
