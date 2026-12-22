@@ -122,9 +122,6 @@ else fail "lib/merge-target.sh no longer hands its callers the reading of GitHub
 
 echo "merge-helper-sources: every shell script stays a margin under the size the merge gates read a script to (#4772, #5516)"
 
-# The merge guard reads a script's text to find a merge in it, and a copy of the helper is refused
-# as a merge only because that text is read. Past shell-words.py's SCRIPT_MAX_BYTES the copy is not
-# read at all, so the helper's growth goes into the files it sources.
 CAP_MARGIN=2056
 
 cap_sizes() {
