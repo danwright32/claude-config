@@ -3395,10 +3395,10 @@ GIT_OWN_COMMANDS = frozenset((
 ).split())
 # git's own options in front of its subcommand that take no value.
 GIT_FLAGS = frozenset((
-    "--version", "-v", "--help", "-h", "--html-path", "--man-path", "--info-path", "-p", "--paginate",
-    "-P", "--no-pager", "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks",
-    "--no-advice", "--bare", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
-    "--icase-pathspecs"))
+    "--version -v --help -h --html-path --man-path --info-path -p --paginate -P --no-pager "
+    "--no-replace-objects --no-lazy-fetch --no-optional-locks --no-advice --bare "
+    "--literal-pathspecs --glob-pathspecs --noglob-pathspecs --icase-pathspecs"
+).split())
 # Those written with their value glued on.
 GIT_GLUED = re.compile(r"--(?:git-dir|work-tree|namespace|exec-path|config-env|attr-source|list-cmds)=")
 GIT_SUB_PLAIN = re.compile(r"[a-z][a-z0-9-]*\Z")
