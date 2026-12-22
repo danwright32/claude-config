@@ -183,7 +183,7 @@ rest = sys.argv[4:]
 SID = os.environ["TX_SID"]
 def put(line):
     line.setdefault("sessionId", SID)
-    open(path, "a").write(json.dumps(line, separators=(",", ":")) + "\n")
+    open(path, "a", errors="strict").write(json.dumps(line, separators=(",", ":")) + "\n")
 def notice(status="completed"):
     return ("<task-notification>\n<task-id>ag-%s</task-id>\n<tool-use-id>%s</tool-use-id>\n"
             "<output-file>/tmp/out</output-file>\n<status>%s</status>\n<summary>Agent done</summary>\n"
@@ -286,7 +286,7 @@ elif kind == "tail":      # what Claude Code writes that is no line of the conve
         put(line)
     sys.exit(0)
 elif kind == "raw":       # rest[0] is written as it is
-    open(path, "a").write(rest[0] + "\n"); sys.exit(0)
+    open(path, "a", errors="strict").write(rest[0] + "\n"); sys.exit(0)
 put(line)
 PY
 tx(){ python3 "$WORKDIR/tx.py" "$@"; }
