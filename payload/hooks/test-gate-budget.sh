@@ -94,7 +94,7 @@ run() {
     bash-said-moved|bash-said-unmoved)
       perl -e 'print getppid(), "\n"' > "$W/me"; read -r me < "$W/me"
       printf '%s: child setpgid (%s to %s): Operation not permitted\n' "$0" "$me" "$me" >> "$GB_DIR/start"
-      [ "$D_MODE" = bash-said-moved ] && : > "$GB_DIR/start.led"
+      [ "$D_MODE" = bash-said-moved ] && printf '%s\n' "$me" > "$GB_DIR/start.led"
       exit 0 ;;
     run-said-alike)
       perl -e 'print getppid(), "\n"' > "$W/me"; read -r me < "$W/me"

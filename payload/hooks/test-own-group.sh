@@ -83,12 +83,15 @@ check_eq "and no process id is given" "" "$OG_PID"
 
 line_for(){ printf '%s: child setpgid (%s to %s): Operation not permitted' "$1" "$2" "$2"; }
 s="$WORK/said-cases"
-line_for gate.sh 4242 > "$s"; : > "$s.led"
+line_for gate.sh 4242 > "$s"; echo 4242 > "$s.led"
 check_eq "bash's line for this start is not passed on once its shell was seen leading its group" "" "$(og_said "$s" 4242 2>&1)"
-rm -f "$s.led"
-check_eq "it is passed on when the shell was never seen leading its group" "$(line_for gate.sh 4242)" "$(og_said "$s" 4242 2>&1)"
 : > "$s.led"
+check_eq "it is passed on when the shell was never seen leading its group" "$(line_for gate.sh 4242)" "$(og_said "$s" 4242 2>&1)"
+echo 4242 > "$s.led"
 check_eq "and when it names another process" "$(line_for gate.sh 4242)" "$(og_said "$s" 4243 2>&1)"
+echo 4243 > "$s.led"
+check_eq "and when the mark left by an earlier start names another shell" "$(line_for gate.sh 4242)" "$(og_said "$s" 4242 2>&1)"
+echo 4242 > "$s.led"
 check_eq "and when no process is named to the reader" "$(line_for gate.sh 4242)" "$(og_said "$s" "" 2>&1)"
 { echo "gate.sh: /tmp/x/out: Is a directory"; line_for gate.sh 4242; echo; echo "gate.sh: fork: Resource temporarily unavailable"; } > "$s"
 check_eq "every other line bash said is passed on, in order" "gate.sh: /tmp/x/out: Is a directory
@@ -107,7 +110,7 @@ while [ "$i" -lt "$starts" ]; do
   og_wait "$OG_PID"
   if [ -s "$WORK/said-many" ]; then
     raced=$((raced + 1))
-    [ -e "$WORK/said-many.led" ] && led=$((led + 1))
+    [ "$(cat "$WORK/said-many.led" 2>/dev/null)" = "$OG_PID" ] && led=$((led + 1))
   fi
   og_said "$WORK/said-many" "$OG_PID" 2>> "$WORK/passed-on"
   i=$((i + 1))
