@@ -115,6 +115,7 @@ export const SEEN_SCRIPT = [
 export const seenArgv = (dir: string, sessions: readonly string[]): string[] => ['/bin/sh', '-c', SEEN_SCRIPT, MOD, dir, ...sessions]
 
 export const ARCHIVE_KEEP_DAYS = 365
+export const ARCHIVE_PRUNE_MS = 30_000
 
 const ENDED_PASS_LINE_MARKS = ['"kind":"archived"', '"key":"pass:', '"ended":{'] as const
 
@@ -655,7 +656,7 @@ export async function archivedAway($: EngineInterface, records: readonly { key: 
 
 export async function archivePruned($: EngineInterface): Promise<number> {
   const { dir } = await folderOf($)
-  const { r } = await started($, archivePruneArgv(dir, (await $.clock.now()) - ARCHIVE_KEEP_DAYS * 24 * 60 * 60 * 1000), { timeoutMs: ROTATE_MS })
+  const { r } = await started($, archivePruneArgv(dir, (await $.clock.now()) - ARCHIVE_KEEP_DAYS * 24 * 60 * 60 * 1000), { timeoutMs: ARCHIVE_PRUNE_MS })
   if (r.exitCode !== 0) throw new Error(firstLine(r.stderr) || `the pruning exited ${r.exitCode}`)
   return Number(r.stdout.trim()) || 0
 }

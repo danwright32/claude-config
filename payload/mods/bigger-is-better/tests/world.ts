@@ -259,6 +259,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     storeLimit?: number
     appendFails: string[]
     archivePruneFails?: string
+    onArchivePrune?: () => void
     archiveSearchFails?: string
     rotateFails?: string
     rotated: Record<string, string>
@@ -441,6 +442,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       return answer(ok(''))
     }
     if (argv[0] === '/bin/sh' && argv[2] === ARCHIVE_PRUNE_SCRIPT) {
+      ctl.onArchivePrune?.()
       if (ctl.archivePruneFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.archivePruneFails })
       const file = `${argv[4]}/archive.jsonl`
       const untyped = (v: unknown): unknown =>

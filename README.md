@@ -20937,7 +20937,9 @@ it made for a day more. The record of a worktree built on no branch leaves `KEEP
 folder is first seen gone. One session clears out at a time: its turn is free to take once it is
 30 minutes old or the session holding it is no longer open. The clearing out
 runs at a session start, or after a write of a session open longer, at most once a day, and at
-once when the store refuses a write for size: that write is then tried once more, and only a
+once when the store refuses a write for size (that one does not count as the day's, so the
+daily one, which also prunes the archive file while it holds its turn, still runs):
+that write is then tried once more, and only a
 second refusal reaches the session, saying how full the store is and which of six things
 happened (records are still moving out, another session holds the turn and since when, the
 archive file could not be written so the finished records stay, records moved out and it is

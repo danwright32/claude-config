@@ -391,6 +391,72 @@ test('#5555: the daily pruning of the archive keeps for good the line of a pass 
   expect(w.events().filter(l => l.kind === 'archive-pruned').at(-1)).toMatchObject({ lines: 2, keepDays: 365 })
 })
 
+const ancientOfferLine = () => `${JSON.stringify({ v: 1, kind: 'archived', at: iso(T0 - 800 * DAY), session: 's0', headless: false, key: 'offer:ancient', value: { id: 'ancient' } })}\n`
+const pruned = (w: TW) => w.events().filter(l => l.kind === 'archive-pruned')
+
+test('#5555: the daily pruning of the archive runs while the clearing out still holds its lease, so no other clearing out that holds a lease appends to the file as it is moved aside, and the lease is given up after it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', TWO, 'As asked')
+  w.appended[`${w.dir}/archive.jsonl`] = ancientOfferLine()
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  const turnAtEachPruning: unknown[] = []
+  w.ctl.onArchivePrune = () => turnAtEachPruning.push(structuredClone(w.store['sweep:settled']))
+  await again($, w, 's2')
+  expect(turnAtEachPruning).toEqual([{ v: 1, closed: {}, gone: {}, began: iso(w.clock.now()), by: 's2' }])
+  expect(Object.keys(w.store['sweep:settled'] as object).sort()).toEqual(['closed', 'gone', 'v'])
+  expect(archived(w)).toEqual(['offer:o1'])
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'start', offers: 1, short: false, archivePruned: 1 })
+  expect(pruned(w).at(-1)).toMatchObject({ lines: 1, keepDays: 365 })
+})
+
+test('#5555: a clearing out that finds another session has taken its lease does not prune the archive file, and its swept line says the turn was not held', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', TWO, 'As asked')
+  w.appended[`${w.dir}/archive.jsonl`] = ancientOfferLine()
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.tctl.raceAtRead = { key: 'offer:o1', value: { v: 1, closed: {}, gone: {}, began: iso(w.clock.now() + 60_000), by: 'other' }, landsAt: 'sweep:settled' }
+  let prunings = 0
+  w.ctl.onArchivePrune = () => {
+    prunings += 1
+  }
+  await again($, w, 's2')
+  expect(w.tctl.raceAtRead).toBeUndefined()
+  expect(prunings).toBe(0)
+  expect(archived(w)).toEqual(['offer:ancient', 'offer:o1'])
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'start', offers: 1, archivePruned: 'turn-not-held' })
+  expect(pruned(w)).toEqual([])
+})
+
+test('#5555: a pruning of the archive file that fails is said as a failure of the guard, the clearing out still completes and gives up its lease, and no archive-pruned line is written', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', TWO, 'As asked')
+  w.appended[`${w.dir}/archive.jsonl`] = ancientOfferLine()
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.ctl.archivePruneFails = 'mv: archive.jsonl: Permission denied'
+  await again($, w, 's2')
+  expect(keys(w, 'offer:')).toEqual([])
+  expect(archived(w)).toEqual(['offer:ancient', 'offer:o1'])
+  expect(swept(w).at(-1)).toMatchObject({ mode: 'start', offers: 1, short: false, archivePruned: 'failed' })
+  expect(pruned(w)).toEqual([])
+  expect(w.logs.filter(l => l.includes('could not prune its archive file (mv: archive.jsonl: Permission denied)'))).toHaveLength(1)
+  expect(w.errors().at(-1)).toMatchObject({ doing: 'prune its archive file', error: 'mv: archive.jsonl: Permission denied' })
+  expect(Object.keys(w.store['sweep:settled'] as object).sort()).toEqual(['closed', 'gone', 'v'])
+})
+
+test('#5555: a clearing out that a full store asked for is not the clearing out of the day, so the daily one still runs after it, prunes the archive file and writes its own swept line', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'seed', TWO, 'As asked')
+  oldOffers(w, 'seed', 12)
+  w.appended[`${w.dir}/archive.jsonl`] = ancientOfferLine()
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.ctl.storeLimit = JSON.stringify(w.store).length + 500
+  expect((await offer($, TWO, 'new')).deny).toBeUndefined()
+  await w.clock.settle()
+  expect(swept(w).map(l => [l.mode, l.short, l.archivePruned])).toEqual([['full', false, undefined], ['write', false, 1]])
+  expect(archived(w)).not.toContain('offer:ancient')
+  expect(pruned(w).at(-1)).toMatchObject({ lines: 1, keepDays: 365 })
+})
+
 const oldOffers = (w: TW, from: string, count: number, name = 'old') => {
   for (let i = 0; i < count; i++) w.store[`offer:${name}${i}`] = { ...(structuredClone(w.store[`offer:${from}`]) as object), id: `${name}${i}` }
 }

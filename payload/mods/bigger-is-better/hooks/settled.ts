@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { GUARD_SAID } from './feature.ts'
 import { isFields } from './offer-format-4.ts'
-import { ARCHIVE_KEEP_DAYS, archivePruned, archivedAway, event } from './records.ts'
+import { ARCHIVE_KEEP_DAYS, ARCHIVE_PRUNE_MS, archivePruned, archivedAway, event } from './records.ts'
 import { openSessions } from './sessions.ts'
 import { step } from './step.ts'
 import { TRIES, deleteAt, readAt, wrote, wroteAt } from './store-calls.ts'
@@ -375,11 +375,12 @@ export const charsOf = (key: string, value: unknown): number => JSON.stringify(k
 const wholeStoreChars = (sumOfRecords: number): number => Math.max(2, sumOfRecords + 1)
 
 export type Mode = 'start' | 'write' | 'full' | 'late'
-export type CutShort = { by: 'out-of-time' } | { by: 'archive-not-written' } | { by: 'turn-taken'; leaseBegan: number; isThisSessions: boolean }
+export type Pruned = { lines: number } | { not: 'failed' | 'turn-not-held' }
+export type CutShort ={ by: 'out-of-time' } | { by: 'archive-not-written' } | { by: 'turn-taken'; leaseBegan: number; isThisSessions: boolean }
 export type Cleared =
   | { ran: false; why: 'nothing-kept' | 'not-due' }
   | { ran: false; why: 'busy'; leaseBegan: number; isThisSessions: boolean }
-  | { ran: true; cutShort: CutShort | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
+  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number; idle: PassView[]; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
 
 const settledRef = { plugin: 'bigger-is-better', key: 'settled' } as const
 
@@ -468,6 +469,19 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   let raced = 0
   let unbuiltPicks = 0
   let cutShort = null as CutShort | null
+  const isDaily = mode === 'start' || mode === 'write'
+  let pruned: Pruned | null = null
+  const prunedWhileTheTurnIsThisRuns = async (): Promise<Pruned> => {
+    const s = await step($, 'prune its archive file', 'the file keeps lines past their keep until a later clearing out prunes it', async () => {
+      if (!hasLease) return null
+      const current = stampIn(await $.store.get(SETTLED_KEY))
+      const leftOfTheLease = LEASE_TAKEN_FOR_STOPPED_AFTER_MS - ((await $.clock.now()) - began)
+      if (current.began !== myLease.began || current.by !== mine || leftOfTheLease <= ARCHIVE_PRUNE_MS) return null
+      return archivePruned($)
+    })
+    if ('said' in s) return { not: 'failed' }
+    return s.value === null ? { not: 'turn-not-held' } : { lines: s.value }
+  }
   let sum = 0
   let charsBefore: number | null = null
   let judging: Judged | undefined
@@ -553,6 +567,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       }
       await flushed()
     }
+    if (isDaily) pruned = await prunedWhileTheTurnIsThisRuns()
   } finally {
     await step($, 'give up its turn at clearing out the store', `no other session clears the store out until that turn is ${LEASE_TAKEN_FOR_STOPPED_AFTER_MS / 60_000} minutes old`, async () => {
       let readRefused: unknown
@@ -580,13 +595,14 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       throw new Error(`the record of whose turn it is changed under ${TRIES} tries to write it`)
     })
   }
-  if (cutShort === null) await wrote($, SWEPT_KEY, began)
+  if (cutShort === null && isDaily) await wrote($, SWEPT_KEY, began)
   const passes = judging?.passes ?? []
   const count = (prefix: string) => [...values.keys()].filter(k => k.startsWith(prefix)).length
   const chars = wholeStoreChars(sum)
   const done: Cleared = {
     ran: true,
     cutShort,
+    pruned,
     archived,
     unbuiltPicks,
     raced,
@@ -626,6 +642,7 @@ export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & {
     raced: c.raced,
     short: c.cutShort !== null,
     ...(c.cutShort !== null ? { cutShortBy: c.cutShort.by } : {}),
+    ...(c.pruned !== null ? { archivePruned: 'lines' in c.pruned ? c.pruned.lines : c.pruned.not } : {}),
     charsBefore: c.charsBefore,
     chars: c.chars,
     limit: STORE_LIMIT,
@@ -645,8 +662,7 @@ export async function clearedDaily($: EngineInterface, mode: 'start' | 'write'):
     const idle = cleared.idle.filter(p => now - p.usedAt > PASS_IDLE_DAYS_TEST_BAR * DAY_MS).map(p => p.subject)
     await clearedSaid($, mode, cleared, idle.length)
     if (idle.length) await event($, 'pass-idle', { count: idle.length, days: PASS_IDLE_DAYS_TEST_BAR, subjects: idle.slice(0, 20) })
-    const pruned = await step($, 'prune its archive file', 'the file keeps lines past their keep until a later clearing out prunes it', () => archivePruned($))
-    if ('value' in pruned && pruned.value > 0) await event($, 'archive-pruned', { lines: pruned.value, keepDays: ARCHIVE_KEEP_DAYS })
+    if (cleared.pruned !== null && 'lines' in cleared.pruned && cleared.pruned.lines > 0) await event($, 'archive-pruned', { lines: cleared.pruned.lines, keepDays: ARCHIVE_KEEP_DAYS })
   })
 }
 

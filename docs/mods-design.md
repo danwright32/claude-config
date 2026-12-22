@@ -13925,7 +13925,11 @@ bigger version of the fix, and that archived records stay readable for one year.
   `platformLimit`) and the size of the write (`writeChars`) beside the guard's count before it
   moved anything (`charsBefore`). A store with no room for the clearing out's
   own lease is cleared without one until the first records have left. No refusal is weakened:
-  a write that cannot be kept is refused as before.
+  a write that cannot be kept is refused as before. A clearing out a full store asked for
+  (`full`, and the `late` one that carries on after the call) does not move `sweep:last`, the
+  time of the last daily clearing out, and does not prune. Stamped by those runs, a store
+  found full every day had its daily clearing out answer `not-due` and its archive file was
+  never pruned (lessons review of this change), so the daily one still runs that day.
 - **Said to Dan.** A session is told once when the store is past 80% of its limit after a
   clearing out (`STORE_WARN_SHARE`), in place of the 3 MiB line. Each clearing out writes a
   `swept` line with its mode, what it moved by kind, what it could not read, the characters and
@@ -13945,8 +13949,16 @@ bigger version of the fix, and that archived records stay readable for one year.
   it is finished, every refused write reads the whole store again, for up to `RELIEF_MS`, inside
   the 10 seconds Claude Code gives the hook; the write is refused either way. And a line
   appended to the archive file a pruning moved aside, between the pruning's last check of that
-  file's size and its removal, is lost; only a clearing out running without the lease, on a
-  store too full to hold one, can append then. How long an
+  file's size and its removal, is lost. The pruning runs inside the daily clearing out while
+  that run still holds the lease on `sweep:settled`, and only where the lease read back is
+  still its own with more of its 30 minutes left than the pruning may take
+  (`ARCHIVE_PRUNE_MS`), so a clearing out that holds a lease cannot append then. The lessons
+  review of this change found the pruning ran after the lease was given up, where any clearing
+  out could. Two can still append then: a clearing out running without the lease, on a store
+  too full to hold one, and one whose lease another session took because the list of open
+  sessions it read did not name the holder. A daily clearing out that prunes nothing for want
+  of the turn says so in its `swept` line (`archivePruned` is `turn-not-held`, `failed`, or the
+  count of lines changed). How long an
   unversioned read takes on the live store
   is not measured; the clearing out makes one for each key, then versioned reads only of what
   it moves. The first clearing out of the live store was estimated, from a copy read on
