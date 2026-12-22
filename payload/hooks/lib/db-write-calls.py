@@ -587,7 +587,11 @@ REDIRECT = re.compile(r"&>>?|<<<|<<-?|<>|[<>]&|>>|>\||<|>")
 
 BILLED_SUPABASE_TOOLS = {"create_branch", "create_project"}
 BILLED_SUPABASE_RUN = re.compile(r"supabase (?:branches|projects) create ")
-WHOLE_SUPABASE_WRITE = re.compile(r"supabase (?:db query|migration (?:up|down|repair|squash)) ")
+APPROVED_SUPABASE_RUNS = {("db", "query"), ("migration", "up"), ("migration", "down"), ("migration", "repair"),
+                          ("migration", "squash")}
+APPROVED_SUPABASE_FLAGS = {"--linked", "--remote", "--local", "--yes", "-f", "--file", "-o", "--output",
+                           "--output-format", "--workdir", "--debug", "--status", "--include-all", "--version", "--last"}
+OTHER_ADDRESS = re.compile(r"--db-url|postgres(?:ql)?://")
 CLIENT_DATABASES = {"supabase": "supabase", "snowsql": "snowflake"}
 
 
@@ -603,9 +607,10 @@ def standing_tool_database(tool):
 
 def standing_run_database(finding, command):
     """The database one of bash_findings()'s findings is about that a standing answer can cover, or
-    None: never a function deploy, a run that adds to the bill, or a command that could hide one."""
+    None: never a function deploy, a run that adds to the bill, a run sent to a database by its
+    address, or a command that could hide one."""
     why = finding[0]
-    if is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
+    if OTHER_ADDRESS.search(command) or is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
         return None
     if why.startswith("a database client is named in a command"):
         if re.search(r"functions|deploy|create", command):
@@ -618,10 +623,15 @@ def standing_run_database(finding, command):
 def whole_supabase_write(command, found, sw, cwd):
     """Whether the whole command is one Supabase CLI run that writes statements or migration
     records, by both readings of it, so approving it approves nothing else."""
-    if not found or not all(WHOLE_SUPABASE_WRITE.match(f[0]) for f in found) or read_crudely(command, sw, cwd):
+    if not found or read_crudely(command, sw, cwd):
         return False
     plain = plain_supabase(command, sw, cwd)
     if plain is None:
+        return False
+    run = sw.command_words(plain[1])
+    if tuple(run[1:3]) not in APPROVED_SUPABASE_RUNS:
+        return False
+    if any(w.startswith("-") and w.partition("=")[0] not in APPROVED_SUPABASE_FLAGS for w in run[3:]):
         return False
     sure, fault = asked_reading(sw, lambda: plain_supabase(command, sw, cwd))
     return fault is None and sure == plain

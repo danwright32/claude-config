@@ -992,9 +992,9 @@ test('R5, R10: Partly or no records his judgment, owes the decide step at once w
   expect(decideId).not.toBe('t1')
   expect(kept(w)[0]?.answer).toBeUndefined()
   const waiting = await merge($, w)
-  expect(waiting.deny).toContain('Dan judged its result partly or not met and has not said what happens next.')
+  expect(waiting.deny).toContain('Dan judged its result partly or not met, and what happens next is not settled.')
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['decide-unanswered'] })
-  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: you judged the result for ${SHOWN} partly or not met, and have not said what happens next.` })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: you judged the result for ${SHOWN} partly or not met, and what happens next is not settled.` })
   const decide = await recommended($, waiting.deny, 'ship', 'One slow load in ten.')
   expect(textOf(decide).split('\n').slice(0, 3)).toEqual([`${NAME} is not live yet and short of its promise: what now?`, '', 'You judged it partly or not met on 2026-12-02.'])
   expect(textOf(decide)).not.toContain('Promised')
@@ -1005,6 +1005,29 @@ test('R5, R10: Partly or no records his judgment, owes the decide step at once w
   expect(await merge($, w)).toEqual(RAN)
   // His judgment is his own answer in the dialog: each step's decisions line says which step it was.
   expect(of(w.decisions(), 'owed-answered').map(l => [l.step, l.chose, l.recommended])).toEqual([['judge', 'not-met', 'not-met'], ['decide', 'ship', 'ship']])
+})
+
+test('a judgment his standing answer made is never worded as his: the next step is owed at once, and the hold, the question and the kept record all name the standing answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  const deny = await unjudged($, w)
+  const asking = /"question": "([^"]+)"/.exec(deny ?? '')?.[1] as string
+  w.tctl.standing = JSON.stringify({ choices: { results: { said: 'take what you recommend', on: '2026-12-01' } } })
+  const settle = async (question: string, recommend: string) => (await $.tool.call({ tool: RECOMMEND, tool_use_id: `rec-${question}`, question, why: 'One load showed a wait.', recommend } as never)) as R
+  const told = said(await settle(asking, 'not-met'))
+  expect(told).toContain('The judgment is recorded, and the guard now owes him the next step')
+  expect(told).not.toContain('His judgment')
+  expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { answer: { chose: 'not-met', by: 'standing', on: '2026-12-01' } } })
+  const decideId = String(kept(w)[0]?.question)
+  expect(w.kept('owed:').find(o => o.id === decideId)).toMatchObject({ parts: { facts: ['Your standing answer of 2026-12-01 judged it partly or not met on 2026-12-02.'] } })
+  const waiting = await merge($, w)
+  expect(waiting.deny).toContain("Dan's standing answer of 2026-12-01 judged its result partly or not met")
+  expect(waiting.deny).not.toContain('Dan judged')
+  await settle(decideId, 'keep-going')
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'keep-going', by: 'standing', on: '2026-12-01' } })
+  const held = await merge($, w)
+  expect(held.deny).toContain("Dan's standing answer of 2026-12-01 chose Keep building until it meets it on its result")
+  expect(held.deny).not.toContain('Dan chose')
 })
 
 test('R5: where the session ended after Dan judged partly or no and before the next step was owed, the next session start owes the decide step, and a merge sent before he answers it is held', KIT, async ($, on) => {
@@ -1023,7 +1046,7 @@ test('R5: where the session ended after Dan judged partly or no and before the n
   expect(w.kept('owed:').find(o => o.id === decideId)).toMatchObject({ v: 4, parts: { step: 'decide', facts: ['You judged it partly or not met on 2026-12-02.'] } })
   expect(kept(w)[0]?.answer).toBeUndefined()
   const waiting = await merge($, w)
-  expect(waiting.deny).toContain('Dan judged its result partly or not met and has not said what happens next.')
+  expect(waiting.deny).toContain('Dan judged its result partly or not met, and what happens next is not settled.')
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['decide-unanswered'] })
   expect(w.reached.filter(t => t === 'Bash')).toEqual([])
 })
@@ -1612,7 +1635,7 @@ test('a judgment Dan gave of a result counts for that result alone: where the st
   // Still possible: a judgment of the result that stands is carried on to its decide step.
   const told = await chose($, w, await recommended($, held.deny, 'not-met', 'Two loads showed a wait.'), 'Partly or no, ask me what next (Recommended)')
   expect(said(told)).toContain('the guard now owes him the next step')
-  expect((await merge($, w)).deny).toContain('Dan judged its result partly or not met and has not said what happens next.')
+  expect((await merge($, w)).deny).toContain('Dan judged its result partly or not met, and what happens next is not settled.')
 })
 
 test('a judge step still waiting from a replaced result, which the store would not remove, is never asked of the result that replaces it: the next merge asks the new result its own question, an answer to the old one settles nothing, and the old one is taken back once the store removes it', KIT, async ($, on) => {

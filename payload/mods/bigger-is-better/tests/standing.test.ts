@@ -75,6 +75,8 @@ for (const [what, input] of [
   ['costs something new each month', withPath(PLAIN, 'bigger.recurringCost', 'a paid plan')],
   ['touches a safety control', withPath(PLAIN, 'bigger.safetyControls', 'the sign in check')],
   ['is a visual design', withPath(PLAIN, 'kindOfWork', 'visual design')],
+  ['says it deletes rows for good', withPath(PLAIN, 'bigger.risk', 'It deletes production rows for good.')],
+  ['says it cannot be undone', withPath(PLAIN, 'bigger.breaks', "a sent report can't be undone")],
 ] as const)
   test(`Dan is still asked where the recommended version ${what}`, KIT, async ($, on) => {
     const w = await opened($, on)

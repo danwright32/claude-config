@@ -57,6 +57,7 @@ mcp__betterstack__remove_monitor mcp__betterstack__stop_server mcp__betterstack_
 mcp__plugin_cloudflare_cloudflare-api__execute mcp__acme__query mcp__acme__fetch mcp__acme__get
 mcp__acme__get_or_create_user mcp__acme__fetch_and_delete mcp__acme__get_api_key mcp__acme__list_secrets
 mcp__acme__getting_started mcp__monitor__run mcp__acme__monitors mcp__acme
+mcp__acme__find_replace mcp__acme__list_archive mcp__acme__list_unsubscribe mcp__acme__search_subscribe
 """.split()
 
 
@@ -78,6 +79,26 @@ for tool in LEFT:
     check("anything else is left to the usual check: " + tool, got == "none", got)
 got = decide("mcp__acme_warehouse__search_rows", {"sql": "delete from t"})
 check("a read by name that carries SQL is left to the usual check", got == "none", got)
+
+for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "delete from t"}),
+                   ("mcp__acme_warehouse__query_data", {"options": {"text": "UPDATE t SET a = 1"}}),
+                   ("mcp__acme_warehouse__query_data", {"query": "with x as (delete from t returning *) select * from x"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "delete/**/from t"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select 1; drop table t"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "truncate t"}),
+                   ("mcp__acme__query_graph",{"query": "mutation { issueDelete(id: 1) { success } }"}),
+                   ("mcp__acme__search_graphql", {"query": "mutation { issueDelete(id: 1) { success } }"}),
+                   ("mcp__http__fetch_url", {"url": "https://example.com", "method": "POST"}),
+                   ("mcp__http__fetch_page", {"request": [{"body": "x"}]}),
+                   ("mcp__http__fetch_page", {"url": "https://example.com/?q=1"})]:
+    got = decide(tool, sent)
+    check("a read by name whose input can change something is left to the usual check: " + tool + " " + json.dumps(sent), got == "none", got)
+for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "select 1"}),
+                   ("mcp__acme__fetch_thing", {"method": "GET", "id": "1"}),
+                   ("mcp__acme__search_docs", {"query": "how to delete a user"}),
+                   ("mcp__acme__search_docs", {"query": "genetic mutation rates"})]:
+    got = decide(tool, sent)
+    check("a read whose input changes nothing is approved: " + tool + " " + json.dumps(sent), got == "allow", got)
 
 spec = importlib.util.spec_from_file_location("connector_changes", hooks + "/lib/connector-changes.py")
 changes = importlib.util.module_from_spec(spec)

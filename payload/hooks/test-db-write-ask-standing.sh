@@ -58,6 +58,13 @@ expect_bash "a lone supabase db push is not asked about, and stays with auto mod
 expect_bash "a database reset is not asked about, and stays with auto mode's check" none "supabase db reset --linked"
 expect_bash "a lone supabase db query write is approved" allow "supabase db query --linked --yes 'delete from runs'"
 expect_bash "a lone supabase migration repair is approved" allow "supabase migration repair --status applied 001"
+expect_bash "a write to another database by its address is still asked about" ask "supabase db query --db-url postgresql://u:p@db.other-host.example/app 'delete from runs'"
+expect_bash "a push to another database by its address is still asked about" ask "supabase db push --db-url=postgresql://u:p@db.other-host.example/app"
+expect_bash "a write to an address in a variable is still asked about" ask 'supabase db query --db-url "$OTHER" "delete from runs"'
+expect_bash "deleting a function is not approved for words written after it" none "supabase functions delete f migration up"
+expect_bash "removing a secret is not approved for words written after it" none "supabase secrets unset KEY migration up"
+expect_bash "deleting a stored file is not approved for words written after it" none "supabase storage rm db query 'delete from runs'"
+expect_bash "a write carrying an option the guard does not know is not approved" none "supabase db query --linked --brand-new 'delete from runs'"
 expect_bash "a supabase write beside another command is not asked about, and not approved with it" none "supabase db push && rm -rf build"
 expect_bash "a supabase write in a loop is not asked about" none "for i in 1 2; do supabase db query --linked 'delete from runs'; done"
 expect_bash "a snowsql run is not asked about" none "snowsql -q 'delete from t'"

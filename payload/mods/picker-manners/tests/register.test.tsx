@@ -881,7 +881,7 @@ test('an ordinary picker naming an issue in another repository is still written 
   expect(context(r)).toBe('')
   // A source that only looks like the guard's is any other picker.
   w.bodies[9] = SECTION
-  await askWith($ as never, 'For x/y#9, ship it now?', { source: 'bigger-is-better' })
+  await askWith($ as never, 'For x/y#9, ship it now?\n\nNeeds you: he asked to choose this.', { source: 'bigger-is-better', needs: 'he-asked' })
   await askWith($ as never, 'For x/y#9, ship it today?', { source: 'next-issue' })
   await w.settle()
   expect(w.edits.length).toBe(3)

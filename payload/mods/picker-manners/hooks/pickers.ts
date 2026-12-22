@@ -94,15 +94,13 @@ export const NEEDS = {
   'he-asked': 'he asked in this session to choose this himself',
 } as const
 
+const HELD_CALL_SOURCES = ['area-check', 'ask-before-saving', 'bigger-is-better', 'bigger-is-better-owed', 'design-round-guard']
+
 const WORDED_SOURCES = [
   'announce-discovery',
-  'ask-before-saving',
-  'bigger-is-better',
-  'bigger-is-better-owed',
   'changelog-announce',
   'db-apply',
   'db-test-project',
-  'design-round-guard',
   'design-rounds',
   'design-rounds-slack',
   'design-settled',
@@ -112,14 +110,16 @@ const WORDED_SOURCES = [
   'next-issue',
 ]
 
-const NEEDS_LINE = /^Needs you: +(\S.*)$/m
+const wordedElsewhere = (source: string): boolean => WORDED_SOURCES.includes(source) || HELD_CALL_SOURCES.some(guard => source.startsWith(`${guard}:`) && source.length > guard.length + 1)
+
+const NEEDS_LINE =/^Needs you: +(\S.*)$/m
 const NEEDS_WORDS_MIN = 4
 
 export const withoutNeeds = (question: string): string => question.replace(new RegExp(`\\n*${NEEDS_LINE.source}`, 'm'), '').trim()
 
 export const needsFault = (questions: readonly unknown[], metadata: unknown): string | undefined => {
   const { source, needs } = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { source?: unknown; needs?: unknown }
-  if (typeof source === 'string' && WORDED_SOURCES.includes(source.split(':')[0] ?? '')) return undefined
+  if (typeof source === 'string' && wordedElsewhere(source)) return undefined
   const question = String((questions[0] as { question?: unknown } | undefined)?.question ?? '')
   const reason = NEEDS_LINE.exec(question)?.[1]?.trim() ?? ''
   if (typeof needs === 'string' && Object.hasOwn(NEEDS, needs) && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) return undefined

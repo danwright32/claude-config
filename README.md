@@ -13252,7 +13252,7 @@ it when it would have asked:
 | Key | What happens in place of the question | Read by |
 |---|---|---|
 | `databases` | Supabase and Snowflake statements and migrations are approved | `hooks/db-write-ask.sh` |
-| `versions` | An offer takes the version the session recommends, where that version removes nothing, deletes no file, adds no recurring cost and touches no safety control, and the job is not a visual design | bigger-is-better |
+| `versions` | An offer takes the version the session recommends, where that version removes nothing, deletes no file, adds no recurring cost and touches no safety control, the job is not a visual design, and nothing in it says it cannot be undone | bigger-is-better |
 | `results` | A question on a job's result takes the answer the session recommends | bigger-is-better |
 | `lessons` | A lesson its picker would have shown is approved for its one Edit | ask-before-saving |
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
@@ -13271,10 +13271,10 @@ kinds, and the sources of the guards and skills that word their own pickers).
 Supabase and Snowflake are the exception since 2026-12-22 (Dan: "I actually don't need to be asked on
 any supabase or snowflake commands either"). With his standing answer in place, `hooks/db-write-ask.sh`
 approves a statement or migration sent through either connector, and a `supabase db query` or migration
-command alone in its call. It stays silent, so auto mode's check still decides, on `supabase db push`,
+command alone in its call, with only the options it knows. It stays silent, so auto mode's check still decides, on `supabase db push`,
 `supabase db reset`, a branch or project deleted or paused, `run_notebook`, and a command it cannot
 read. It still asks about creating a Supabase project or branch, about deploying a function with its
-sign in check off or from a shell, about a connector statement it cannot read, and about every other
+sign in check off or from a shell, about a connector statement it cannot read, about a run sent to a database by its address (`--db-url`), and about every other
 database. `DB_STANDING_OFF=1` turns the exception off for one run. The rest of this section is what
 happens without it.
 

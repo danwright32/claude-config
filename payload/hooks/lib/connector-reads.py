@@ -8,8 +8,20 @@ READ_NAMES = {"soql query"}
 CHANGE_WORDS = {
     "and", "or", "then", "create", "update", "upsert", "insert", "add", "delete", "remove", "set", "reset", "send",
     "write", "edit", "save", "run", "execute", "invoke", "upload", "share", "publish", "deploy", "apply", "merge",
-    "cancel", "pause", "claim", "rotate",
+    "cancel", "pause", "claim", "rotate", "replace", "archive", "unarchive", "subscribe", "unsubscribe", "move", "rename",
+    "assign", "unassign", "post", "put", "patch", "restore", "trash", "purge", "clear", "close", "start", "stop",
+    "approve", "reject", "import", "register", "revoke", "grant", "enable", "disable", "submit", "trigger", "mark",
 }
+REQUEST_KEYS = {"url", "uri", "body", "headers", "mutation"}
+READING_METHODS = {"get", "head"}
+SQL_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
+SQL_OBJECT = r"(?:table|view|index|schema|database|function|procedure|role|user|policy|trigger|type|sequence|warehouse|stage|task)\b"
+WRITES_DATA = re.compile(r"\binsert\s+(?:overwrite\s+)?into\b|\bupdate\s+[^;]*?\sset\s|\bdelete\s+from\b|\bmerge\s+into\b"
+                         r"|\bselect\b[^;]*\binto\s"
+                         r"|\bcreate\s+(?:or\s+replace\s+)?(?:\w+\s+){0,2}" + SQL_OBJECT +
+                         r"|\b(?:drop|alter)\s+(?:\w+\s+)?" + SQL_OBJECT +
+                         r"|(?:^|;)\s*(?:truncate|grant|revoke|call|copy|exec|execute|do|vacuum|refresh|put|remove)\s+\S", re.I)
+GRAPHQL_CHANGE = re.compile(r"\b(?:mutation|subscription)\b\s*\w*\s*(?:\([^)]*\)\s*)?\{", re.I)
 NOUNS = re.compile(r"\b(?:public and private|rule set|simulation run)\b")
 SECRET_WORDS = {
     "key", "keys", "secret", "secrets", "credential", "credentials", "password", "passwords", "token", "tokens",
@@ -36,8 +48,40 @@ def carries_sql(tool_input):
     return isinstance(tool_input, dict) and any("sql" in words(k) for k in tool_input if isinstance(k, str))
 
 
+def fields(value, key=""):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from fields(v, str(k))
+    elif isinstance(value, list):
+        for v in value:
+            yield from fields(v, key)
+    else:
+        yield key, value
+
+
+def keys(value):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield str(k)
+            yield from keys(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from keys(v)
+
+
+def may_change(verb, tool_input):
+    if any(REQUEST_KEYS & set(words(k)) for k in keys(tool_input)):
+        return True
+    for key, value in fields(tool_input):
+        if key.lower() == "method" and str(value).lower() not in READING_METHODS:
+            return True
+        if isinstance(value, str) and (GRAPHQL_CHANGE.search(value) or verb == "query" and WRITES_DATA.search(SQL_COMMENT.sub(" ", value))):
+            return True
+    return False
+
+
 def is_read(tool, tool_input):
-    """Whether an MCP tool only reads, by its name, and its call carries no SQL."""
+    """Whether an MCP tool only reads, by its name, and its call carries nothing that could change data."""
     server, sep, name = tool.rpartition("__")
     if not sep or not server.startswith("mcp__") or carries_sql(tool_input):
         return False
@@ -53,4 +97,4 @@ def is_read(tool, tool_input):
     judged = NOUNS.sub("noun", " ".join(said)).split()
     if not said or said[0] not in READ_VERBS or set(judged) & (CHANGE_WORDS | SECRET_WORDS):
         return False
-    return len(said) > 1 or said[0] in READ_ALONE
+    return (len(said) > 1 or said[0] in READ_ALONE) and not may_change(said[0], tool_input)

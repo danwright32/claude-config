@@ -18,7 +18,16 @@ export const whoChose = (kept: unknown): string => {
   return since === undefined ? 'Dan chose' : `Dan's standing answer of ${since} chose`
 }
 
-const saysNone = (text: string, none: string): boolean => text.trim().replace(/\.$/, '').toLowerCase() === none
+export const standingKept = (kept: unknown): Partial<ByStanding> => {
+  const since = standingSince(kept)
+  return since === undefined ? {} : { by: 'standing', on: since }
+}
+
+export const judgedBy = (since: string | undefined): string => (since === undefined ? 'You judged' : `Your standing answer of ${since} judged`)
+
+const CANNOT_BE_PUT_BACK = /\b(?:irreversibl[ey]|unrecoverabl[ey]|permanent(?:ly)?|for good|for ever|forever|(?:cannot|can't|can not|no way to) (?:be )?(?:undone|undo|reversed|reverse|recovered|recover|restored|restore|put back)|(?:delet|eras|wip|purg|destroy)(?:es?|ed|ing|s) (?:\w+ ){0,3}(?:data|rows?|records?|tables?|files?|history|backups?|users?|accounts?|customers?))\b/i
+
+const saysNone =(text: string, none: string): boolean => text.trim().replace(/\.$/, '').toLowerCase() === none
 
 export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
   if (offer.kindOfWork === 'visual design') return undefined
@@ -29,7 +38,8 @@ export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
     Array.isArray(version.removesPaths) &&
     version.removesPaths.length === 0 &&
     saysNone(version.recurringCost, 'none') &&
-    saysNone(version.safetyControls, 'none touched')
+    saysNone(version.safetyControls, 'none touched') &&
+    ![version.what, version.risk, 'plan' in version ? version.plan : '', 'breaks' in version ? version.breaks : ''].some(text => CANNOT_BE_PUT_BACK.test(String(text)))
   if (!undoable) return undefined
   return 'bigger' in offer ? offer.recommended : 'none-bigger-confirmed'
 }
