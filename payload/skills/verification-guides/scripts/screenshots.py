@@ -626,8 +626,9 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
     found = parse_block(body)
     if not found["found"]:
         add("screenshots-missing", names, "the body has no %s block, and these pictures are missing: %s. Take them"
-            " with the verification-guides skill's RUN procedure (screenshots.py shoot, then run_session.py"
-            " screenshots, which writes the block)" % (HEADING, _named(required)))
+            " with the verification-guides skill's RUN procedure (screenshots.py shoot of the head, then"
+            " run_session.py compare once the head run is stopped, which runs the base and writes the block)"
+            % (HEADING, _named(required)))
         return out
     if found["errors"]:
         add("screenshots-malformed", names, "the %s block is malformed: %s. Write it again with run_session.py"

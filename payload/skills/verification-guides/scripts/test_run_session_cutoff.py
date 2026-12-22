@@ -2893,11 +2893,6 @@ class ScreenshotsSectionTests(unittest.TestCase):
 
 
 class CompareTests(unittest.TestCase):
-    """`compare` is every step after the head run stops (claude-config#5277): a run of the base
-    commit, never the head, started by the head run's scripts, shot and always stopped, then the
-    Screenshots section, and a rerun that writes the section again from a kept base run without
-    running it again. The base run's start, shoot and stop are stand ins here that record their
-    order; test_run_session.py runs them for real."""
 
     def setUp(self):
         ScreenshotsSectionTests.setUp(self)
@@ -2913,7 +2908,8 @@ class CompareTests(unittest.TestCase):
         self.base = git(self.origin, "rev-parse", "HEAD")
         git(self.repo, "remote", "add", "origin", self.origin)
         self.head_rdir = os.path.join(self.home, "receipts", self.ts.RID_H)
-        run_session.update_receipt(self.head_rdir, repo=self.repo)
+        run_session.update_receipt(self.head_rdir, repo=self.repo, worktree_removed=True)
+        run_session.update_receipt(os.path.join(self.home, "receipts", self.ts.RID_B), worktree_removed=True)
         self.steps = []
         self.start_does = lambda: None
         self.shoot_does = lambda: []
@@ -3101,9 +3097,70 @@ class CompareTests(unittest.TestCase):
         def note(signum, frame):
             self.noted.append(signum)
         self.noted = []
-        for s in (signal.SIGTERM, signal.SIGHUP):
+        for s in run_session.STOP_SIGNALS:
             self.addCleanup(signal.signal, s, signal.signal(s, note))
         return note
+
+    def test_a_ctrl_c_while_the_base_starts_or_is_shot_stops_it_and_writes_nothing(self):
+        note = self.noted_signals()
+        for where in ("start", "shoot"):
+            with self.subTest(where=where):
+                self.steps = []
+                interrupt = lambda: os.kill(os.getpid(), signal.SIGINT)
+                self.start_does = interrupt if where == "start" else (lambda: None)
+                self.shoot_does = (lambda: interrupt() or []) if where == "shoot" else (lambda: [])
+                code, out, err = self.run_it("--base", self.base)
+                self.assertEqual(self.steps[-1], ("stop", self.ts.RID_B))
+                self.assertIn("verification: compare-signalled:", err)
+                self.assert_nothing_written()
+                self.assertIs(signal.getsignal(signal.SIGINT), note)
+        self.assertEqual(self.noted, [])
+
+    def test_a_head_run_whose_stop_did_not_end_clean_is_refused_and_nothing_is_run(self):
+        for unclean, kind in (({"serve_survivors": [4242]}, "serve-survived"),
+                              ({"serve_pgid": 4242, "serve_survivors": None}, "serve-unconfirmed"),
+                              ({"left_running": [{"process": "daemon", "pid": 4243, "why": "still there"}]},
+                               "left-running"),
+                              ({"worktree_removed": False}, "worktree-left"),
+                              ({"stop_command_exit": "not-run"}, "stop-command-not-run")):
+            with self.subTest(kind=kind):
+                clean = {"serve_survivors": None, "serve_pgid": None, "left_running": None, "worktree_removed": True,
+                         "stop_command_exit": None}
+                run_session.update_receipt(self.head_rdir, **dict(clean, **unclean))
+                self.steps = []
+                code, out, err = self.run_it("--base", self.base)
+                self.assertEqual((code, out), (8, ""))
+                self.assertIn("verification: head-stop-unclean:", err)
+                self.assertIn("verification: %s:" % kind, err)
+                self.assertEqual(self.steps, [])
+                self.assert_nothing_written()
+
+    def test_a_signal_noted_before_the_base_stop_refuses_is_said_with_the_refusal(self):
+        self.noted_signals()
+
+        def stopping():
+            os.kill(os.getpid(), signal.SIGTERM)
+            v.fail("serve-survived", "serve processes [4242] outlived the stop")
+        self.stop_does = stopping
+        code, out, err = self.run_it("--base", self.base)
+        self.assertEqual(code, 8)
+        self.assertIn("verification: serve-survived:", err)
+        self.assertIn("verification: compare-signalled:", err)
+        self.assert_nothing_written()
+
+    def test_a_signal_noted_before_the_start_refuses_is_said_with_the_refusal(self):
+        self.noted_signals()
+
+        def starting():
+            os.kill(os.getpid(), signal.SIGHUP)
+            v.fail("ready-timeout", "the ready command never succeeded")
+        self.start_does = starting
+        code, out, err = self.run_it("--base", self.base)
+        self.assertEqual(code, 8)
+        self.assertIn("verification: ready-timeout:", err)
+        self.assertIn("verification: compare-signalled:", err)
+        self.assertEqual(self.steps, [("start", self.repo, self.base, "invoices", self.ts.RID_H)])
+        self.assert_nothing_written()
 
     def test_a_stop_signal_while_the_base_is_shot_stops_it_and_writes_nothing(self):
         note = self.noted_signals()

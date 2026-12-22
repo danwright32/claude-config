@@ -2606,6 +2606,10 @@ def stop(rid):
     # Written once more, so that a receipt rewritten beside the run since its ending is found too.
     rec = update_receipt(rdir)
     print(summary(rec))
+    return refuse_unclean(rec)
+
+
+def refuse_unclean(rec):
     rewritten = [refused(rec)] if refused(rec) else []
     # A run whose worktree is still there has not been stopped clean, whatever else went well.
     left = [] if rec.get("worktree_removed") else [(
@@ -2744,6 +2748,13 @@ def stopped_record(rid, which):
     if not rec.get("stopped_at"):
         v.fail("%s-running" % which, "the %s run %s has not stopped, so nothing was run or written: stop it first"
                " with run_session.py stop %s" % (which, rid, rid))
+    try:
+        refuse_unclean(rec)
+    except v.VerificationError as e:
+        raise v.VerificationError([(
+            "%s-stop-unclean" % which, "the %s run %s is recorded as stopped, and its stop did not end clean, as the"
+            " lines below say, so what it served may still be running and holding its port, and nothing was run or"
+            " written. Deal with each line below before running this again" % (which, rid))] + e.problems) from None
     return rec
 
 
@@ -2784,7 +2795,7 @@ def shoot_and_stop(base_rid, areas, phase):
 
 
 def run_base(rid, head, base_sha, wanted, areas):
-    phase = {"now": "starting", "signal": None}
+    phase = {"now": "starting", "signal": None, "base": None}
 
     def on_signal(signum, frame):
         phase["signal"] = signum
@@ -2792,20 +2803,27 @@ def run_base(rid, head, base_sha, wanted, areas):
             phase["now"] = "stopping"
             raise StopRequested()
 
-    was = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGHUP)}
+    def signalled():
+        return ("compare-signalled", "compare was sent signal %d while the base run %s ran, and ended or stopped that"
+                " run as the lines here say, so nothing was written" % (phase["signal"], phase["base"] or "it started"))
+
+    was = {s: signal.signal(s, on_signal) for s in STOP_SIGNALS}
     try:
-        base_rid = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid)
+        phase["base"] = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid)
         try:
-            shoot_and_stop(base_rid, areas, phase)
+            shoot_and_stop(phase["base"], areas, phase)
         except StopRequested:
             pass
+    except v.VerificationError as e:
+        if phase["signal"] is None:
+            raise
+        raise v.VerificationError(e.problems + [signalled()]) from None
     finally:
         for s, handler in was.items():
             signal.signal(s, handler)
     if phase["signal"] is not None:
-        v.fail("compare-signalled", "compare was sent signal %d while the base run %s ran, and stopped that run, so"
-               " nothing was written" % (phase["signal"], base_rid))
-    return base_rid
+        raise v.VerificationError([signalled()])
+    return phase["base"]
 
 
 def compare(rid, areas_file, slug, pr, base_sha=None, base_rid=None, link=None):
