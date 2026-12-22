@@ -26,7 +26,7 @@ pub_publish(){
   git -C "$1" remote add origin "$TMPROOT/$(basename "$1")-remote.git"
   git -C "$1" push -q origin main >/dev/null 2>&1; git -C "$1" fetch -q origin >/dev/null 2>&1
 }
-pub_branch(){ git -C "$1" checkout -q main; git -C "$1" checkout -q -B "$2"; }   # $1 = repo  $2 = a branch cut fresh from main
+pub_branch(){ git -C "$1" checkout -q main; git -C "$1" checkout -q -B "$2"; }
 WN_BROKEN="$TMPROOT/wn-registry-broken.js"
 printf 'console.log("not json")\n' > "$WN_BROKEN"
 wn_commit(){ git -C "$1" commit -q --allow-empty -m "$2" >/dev/null 2>&1; }
@@ -123,7 +123,7 @@ printf 'readme\n' > "$RD/README.md"
 commit_all "$RD"
 git -C "$RD" branch -M main; git -C "$RD" remote add origin "$DLB"
 git -C "$RD" push -q origin main >/dev/null 2>&1; git -C "$RD" fetch -q origin >/dev/null 2>&1
-dl_branch(){ git -C "$RD" checkout -q main; git -C "$RD" checkout -q -B "$1"; }   # $1 = a branch cut fresh from main
+dl_branch(){ git -C "$RD" checkout -q main; git -C "$RD" checkout -q -B "$1"; }
 dl_armed(){ printf '#!/usr/bin/env bash\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || exit 1\nsuite_deadline_arm || exit $?\necho %s\n' "$2" > "$1"; }
 DL_WHY="do not source lib/suite-deadline.sh and call suite_deadline_arm"
 dl_branch docs; printf 'more\n' >> "$RD/README.md"; commit_all "$RD"
@@ -217,22 +217,13 @@ add_walker(){
 RW="$(pub_repo walkers)"
 add_walker "$RW" needles named
 add_walker "$RW" inwalk inline
-# Controls, each failing if run: one that finds its checkout and walks nothing, one that walks and
-# finds no checkout (a suite walking a scratch home of its own), and one that names both only in
-# comments, which are not code.
 printf '#!/usr/bin/env bash\nREPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\necho "rootonly ran"\nexit 1\n' > "$RW/payload/hooks/test-rootonly.sh"
 printf '#!/usr/bin/env bash\npython3 -c "import os; list(os.walk(\\"/tmp/x\\"))"\necho "walkonly ran"\nexit 1\n' > "$RW/payload/hooks/test-walkonly.sh"
 printf '#!/usr/bin/env bash\n# lib/checkout-root.sh\n# os.walk(\necho "commented ran"\nexit 1\n' > "$RW/payload/hooks/test-commented.sh"
-# A walk is a walk however it is spelled (L247): test-bad-byte-locale.sh reads every suite with a find
-# over the checkout that prunes .git, and was missed while os.walk was the only spelling read. A find
-# over a scratch folder of the suite's own, which prunes no .git, is not a walk of the checkout.
 printf '#!/usr/bin/env bash\nROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\nfind "$ROOT" \\( -name .git -o -name worktrees \\) -prune -o -type f -name "test-*.sh" -print >/dev/null\necho "findwalk ran"\nexit 1\n' > "$RW/payload/hooks/test-findwalk.sh"
 printf '#!/usr/bin/env bash\nROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\nfind "$STATE" -name "*.txt" -type f >/dev/null\necho "findscratch ran"\nexit 1\n' > "$RW/payload/hooks/test-findscratch.sh"
-# A published suite that arms its deadline, for a push that changes it.
 dl_armed "$RW/tests/test-published.sh" published
 pub_publish "$RW"
-# The listing says which walkers a push changing a suite would add, in a line of their own, so the
-# floor above (which names the scanners every push runs) is not read as covering them.
 _wl="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RW" | SCANNERS_LIST=1 bash "$H" 2>&1)"
 grep -q -x 'WHEN-A-SUITE-CHANGES payload/hooks/test-needles.sh' <<< "$_wl" \
   && grep -q -x 'WHEN-A-SUITE-CHANGES payload/hooks/test-inwalk.sh' <<< "$_wl" \
@@ -247,13 +238,11 @@ grep -q -E 'test-(rootonly|walkonly|commented|findscratch)[.]sh' <<< "$_wl" \
 grep -q -E '^SUITE payload/hooks/test-(needles|inwalk)[.]sh$' <<< "$_wl" \
   && check "#3183 and never lists a walker among the scanners every push runs" "got=$_wl" \
   || check "#3183 and never lists a walker among the scanners every push runs" ok
-# Control: a push changing no suite runs no walker, so each one failing changes nothing.
 pub_branch "$RW" docs; printf 'more\n' >> "$RW/README.md"; commit_all "$RW"
 out="$(wn_fire "$RW" "git push -u origin docs")"; rc=$?
 [ "$rc" -eq 0 ] && grep -q -F "1 whole tree scan(s) passed" <<< "$out" \
   && check "#3183 (control) a push changing no suite runs no walker" ok \
   || check "#3183 (control) a push changing no suite runs no walker" "exit=$rc out=$out"
-# A push ADDING a suite runs both walkers, and their failure refuses it, naming each.
 pub_branch "$RW" add-suite; dl_armed "$RW/tests/test-added.sh" added; commit_all "$RW"
 out="$(wn_fire "$RW" "git push -u origin add-suite")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-needles.sh" <<< "$out" && grep -q -F "payload/hooks/test-inwalk.sh" <<< "$out" \
@@ -263,15 +252,12 @@ out="$(wn_fire "$RW" "git push -u origin add-suite")"; rc=$?
 grep -q -E 'test-(rootonly|walkonly|commented|findscratch)[.]sh' <<< "$out" \
   && check "#3183 and runs none of the controls" "out=$out" \
   || check "#3183 and runs none of the controls" ok
-# A push CHANGING a published suite runs them too: it is the case #3177 was.
 pub_branch "$RW" change-suite; printf 'echo more\n' >> "$RW/tests/test-published.sh"; commit_all "$RW"
 out="$(wn_fire "$RW" "git push -u origin change-suite")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-needles.sh" <<< "$out" \
   && check "#3183 a push changing a published suite runs the walkers too" ok \
   || check "#3183 a push changing a published suite runs the walkers too" "exit=$rc out=$out"
 git -C "$RW" checkout -q main
-# A walker the floor names is held to it like a scanner (#1744): one that stops being recognised as
-# walking the checkout drops out of what a suite changing push runs, and nothing else would say so.
 RFW="$(mkrepo floorwalk)"; add_scanner "$RFW" alpha 0
 printf '#!/usr/bin/env bash\nREPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\npython3 - <<PY\nimport os\nfor b, d, n in os.walk("."):\n    pass\nPY\nexit 0\n' > "$RFW/payload/hooks/test-pwalk.sh"
 chmod +x "$RFW/payload/hooks/test-pwalk.sh"
@@ -287,17 +273,12 @@ out="$(fire "$RFW" "git push")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-pwalk.sh" <<< "$out" \
   && check "#3183 a named walker that stops walking the checkout blocks the push, naming it" ok \
   || check "#3183 a named walker that stops walking the checkout blocks the push, naming it" "exit=$rc out=$out"
-# The refusal says how a walker is recognised in the words the rule now has (claude-config#3662), and
-# names the one way out a branch has when main stopped selecting the suite after the branch was cut:
-# its floor still names the suite, and taking main in removes the line.
 grep -q -F "its own code runs lib/checkout-root.sh" <<< "$out" \
   && check "#3662 the refusal says a walker is a suite whose own code runs the helper" ok \
   || check "#3662 the refusal says a walker is a suite whose own code runs the helper" "exit=$rc out=$out"
 grep -q -F "bring main into this branch" <<< "$out" \
   && check "#3662 and tells a branch cut before main stopped selecting a suite to bring main in" ok \
   || check "#3662 and tells a branch cut before main stopped selecting a suite to bring main in" "exit=$rc out=$out"
-# A walker that already passed on this exact tree is skipped like a scanner, and the line saying what
-# ran counts only the walkers that ran: a retry that ran none must not say it included them.
 RWP="$(pub_repo walkpass)"
 printf '#!/usr/bin/env bash\nREPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\npython3 - <<PY\nimport os\nfor b, d, n in os.walk("."):\n    pass\nPY\nexit 0\n' > "$RWP/payload/hooks/test-pwalk.sh"
 chmod +x "$RWP/payload/hooks/test-pwalk.sh"
@@ -314,38 +295,20 @@ out="$(SCANNERS_STATE_DIR="$WPSTATE" wn_fire "$RWP" "git push -u origin add-suit
   || check "#3183 and a retry that skipped it, having passed on this tree, does not say it was included" "exit=$rc out=$out"
 git -C "$RWP" checkout -q main
 
-# --- claude-config#3662: a suite FINDS its checkout only when its own code RUNS lib/checkout-root.sh.
-#     The helper's name inside text the suite hands to something else is not a run. Until
-#     2026-11-25 any code line naming the helper counted, and the gate took
-#     test-slack-drafts-only-gate-runners.sh for a walker on two mentions that are both text: a
-#     fixture command it hands the Slack gate names the helper, and a heredoc names a lib program
-#     holding that gate's own walk of a folder a command names. It walks nothing of the checkout,
-#     and it was the slowest suite the gate ran (85 to 89 seconds of processor time alone, 3 runs
-#     on 2026-11-25).
-#     Measured 2026-11-25 on main: of the 68 suites whose code names the helper, 66 run it inside a
-#     command substitution, and the 2 that never run it are that suite and the sync suite, which
-#     copies the helper into a scratch lib by name.
-#     One stand in per way the recogniser knows a suite reads the whole tree, so a tightening that
-#     drops a real kind fails here by name (L247), beside the shapes that are only text.
 RK="$(mkrepo kinds)"; mkdir -p "$RK/payload/hooks/lib"
 printf 'import os\nfor b, d, n in os.walk("."):\n    pass\n' > "$RK/payload/hooks/kwalk-beside.py"
 printf 'import pathlib\nfor p in pathlib.Path(".").rglob("*.sh"):\n    pass\n' > "$RK/payload/hooks/lib/kwalk-inlib.py"
-kind(){   # $1 = name, then the suite's lines, one per argument
+kind(){
   local f="$RK/payload/hooks/test-k-$1.sh"; shift
   { printf '#!/usr/bin/env bash\n'; printf '%s\n' "$@"; printf 'exit 0\n'; } > "$f"; chmod +x "$f"
 }
 K_RUN='REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"'
 K_WALK='python3 -c "import os, sys; list(os.walk(sys.argv[1]))" "$REPO"'
-# Every way a walk is spelled, with the helper run inside a command substitution, as the real
-# walkers run it.
 kind oswalk "$K_RUN" "$K_WALK"
 kind rglob "$K_RUN" 'python3 -c "import pathlib, sys; list(pathlib.Path(sys.argv[1]).rglob(sys.argv[2]))" "$REPO" "*.sh"'
 kind find "$K_RUN" 'find "$REPO" \( -name .git -o -name worktrees \) -prune -o -type f -print >/dev/null'
 kind beside "$K_RUN" 'SCAN="$DIR/kwalk-beside.py"' 'python3 "$SCAN" "$REPO" >/dev/null'
 kind inlib "$K_RUN" 'AUDIT="$DIR/lib/kwalk-inlib.py"' 'python3 "$AUDIT" "$REPO" >/dev/null'
-# Every way the helper is run: behind a default, in backticks, inside another substitution, as a
-# command of its own (alone, after another command, as a condition, on the line after the
-# substitution opens), sourced, and through a variable holding its path.
 kind default 'REPO="${KIND_ROOT:-$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)}"' "$K_WALK"
 kind backtick 'REPO=`bash "$DIR/lib/checkout-root.sh" "$DIR/.."`' "$K_WALK"
 kind nested 'REPO="$(bash "$(dirname "$HOOK")/lib/checkout-root.sh" "$(dirname "$HOOK")")"' "$K_WALK"
@@ -355,13 +318,8 @@ kind tested 'if ! bash "$DIR/lib/checkout-root.sh" "$DIR/.." > "$T/root" 2>/dev/
 kind split 'REPO="$(' '  bash "$DIR/lib/checkout-root.sh" "$DIR/.."' ')"' "$K_WALK"
 kind sourced '. "$DIR/lib/checkout-root.sh"' "$K_WALK"
 kind heldvar 'HELPER="$DIR/lib/checkout-root.sh"' 'REPO="$(bash "$HELPER" "$DIR/..")"' "$K_WALK"
-# The two ways a suite lists the repository's files, which every push runs.
 kind lsfiles 'git ls-files "*.sh" >/dev/null'
 kind repofiles 'bash "$DIR/lib/repo-files.sh" . "*.sh" >/dev/null'
-# Text only. The first is the runners suite's own shape, its line naming the helper copied from
-# that suite: commands in a list handed to another gate, and a lib program that walks named in a
-# heredoc. The second names the helper every other way that is not a run: among the lib files it
-# copies to a scratch folder, in a pattern, and in two messages, and it walks that scratch folder.
 kind fixturetext \
   'for c in "bash $T/plain.sh" \' \
   "         \"cat > \$T/h.py <<'EOF'" \
@@ -406,17 +364,10 @@ grep -q 'test-k-fixturetext[.]sh' <<< "$_kl" \
 grep -q 'test-k-nametext[.]sh' <<< "$_kl" \
   && check "#3662 nor one naming it only as a file to copy, in a pattern and in messages, while walking a scratch folder" "got=$_kl" \
   || check "#3662 nor one naming it only as a file to copy, in a pattern and in messages, while walking a scratch folder" ok
-# The stand ins are 16 selected and 2 not, so a listing that came back empty or refused cannot pass
-# the two absence checks above unseen (L98).
 [ "$(grep -c 'test-k-' <<< "$_kl")" -eq 16 ] \
   && check "#3662 and the listing those were read from names all 16 stand ins that read the tree" ok \
   || check "#3662 and the listing those were read from names all 16 stand ins that read the tree" "got=$_kl"
 
-# --- claude-config#3160: the Slack alert guard is retired, and with it the step that ran its suite
-#     before any push changing a file in its folder (#2834). A branch cut before the retirement can
-#     still carry such a file; the gate now judges it with the scanners alone, never refusing the
-#     push for a guard suite the tree no longer holds. Whether the file belongs is the sync's
-#     question (a deletion is not undone by a stale copy), not this gate's.
 RG="$(pub_repo retired-guard)"
 pub_publish "$RG"
 pub_branch "$RG" stale; mkdir -p "$RG/payload/mods/slack-alert-guard/hooks"

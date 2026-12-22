@@ -249,7 +249,7 @@ fi
 exec "$REALPERL" "\$@"
 EOF
 chmod +x "$OWNBIN/perl"
-_state3333(){ ps -o stat= -p "$1" 2>/dev/null | tr -d ' '; }   # $1 = a pid -> its state as ps gives it, nothing once it has gone
+_state3333(){ ps -o stat= -p "$1" 2>/dev/null | tr -d ' '; }
 rm -f "$TMPROOT/ownend.release"
 gate_in_background ownend "$TMPROOT/hardstop-deadlines" "$OWNBIN"
 _held3333o="no"

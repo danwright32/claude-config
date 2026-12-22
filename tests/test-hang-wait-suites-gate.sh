@@ -248,16 +248,53 @@ SI_MODE=failed; ( judge "$W" "$W/si.list" "$W/si.out" stand_in ) 2>> "$W/si.nois
 case "$got" in "missing 2 of 3 judged; tests/b.sh (its judge exited 1 without writing a line"*) check "the control: a judge that failed by itself (as a write that fails does) without a line is named, and fails rather than being unmeasured" ok ;;
   *) check "the control: a judge that failed by itself (as a write that fails does) without a line is named, and fails rather than being unmeasured" "account said '$got'" ;; esac
 
+list_sourcing(){
+  local root="$1" files="$2" out="$3" f
+  : > "$out"
+  while IFS= read -r f; do
+    case "$f" in *.sh) ;; *) continue ;; esac
+    case "$f" in */lib/hang-wait.sh) continue ;; esac
+    [ -f "$root/$f" ] || continue
+    grep -q -E '^[^#]*(^|[;&|{( ]|then |do )(\.|source)[[:space:]][^#]*hang-wait\.sh' "$root/$f" 2>/dev/null && printf '%s\n' "$f" >> "$out"
+  done < "$files"
+  local names grew=1
+  while [ -n "$grew" ]; do
+    grew=""
+    names="$(sed -e 's#.*/##' -e 's/[.]/[.]/g' "$out" | sort -u | paste -s -d '|' -)"
+    [ -n "$names" ] || break
+    while IFS= read -r f; do
+      case "$f" in *.sh) ;; *) continue ;; esac
+      case "$f" in */lib/hang-wait.sh) continue ;; esac
+      [ -f "$root/$f" ] || continue
+      grep -q -x -F -e "$f" "$out" && continue
+      grep -q -E "^[^#]*(^|[;&|{( ]|then |do )(\\.|source)[[:space:]][^#]*(^|[/\"'[:space:]])($names)([\"'[:space:]]|\$)" "$root/$f" 2>/dev/null \
+        && { printf '%s\n' "$f" >> "$out"; grew=1; }
+    done < "$files"
+  done
+}
+LS="$W/lst"
+mkdir -p "$LS/hk/lib"
+printf '%s\n' '#!/bin/bash' 'hang_wait(){ :; }' > "$LS/hk/lib/hang-wait.sh"
+printf '%s\n' '#!/bin/bash' '. "$(dirname "${BASH_SOURCE[0]}")/hang-wait.sh"' > "$LS/hk/lib/world.sh"
+printf '%s\n' '#!/bin/bash' 'DIR="$(cd "$(dirname "$0")" && pwd)"' '. "$DIR/lib/hang-wait.sh"' "hang_wait '[ -e x ]'" > "$LS/hk/test-direct.sh"
+printf '%s\n' '#!/bin/bash' 'DIR="$(cd "$(dirname "$0")" && pwd)"' '. "$DIR/lib/world.sh" || exit 1' "hang_wait '[ -e x ]'" > "$LS/hk/test-through.sh"
+printf '%s\n' '#!/bin/bash' '. "$DIR/lib/world.sh" || exit 1' > "$LS/hk/lib/outer.sh"
+printf '%s\n' '#!/bin/bash' '. "$DIR/lib/outer.sh"' > "$LS/hk/test-twice.sh"
+printf '%s\n' '#!/bin/bash' '# . lib/world.sh is named only here' 'echo world.sh' > "$LS/hk/test-none.sh"
+printf '%s\n' hk/lib/hang-wait.sh hk/lib/world.sh hk/lib/outer.sh hk/test-direct.sh hk/test-through.sh hk/test-twice.sh hk/test-none.sh > "$LS/files"
+list_sourcing "$LS" "$LS/files" "$LS/out"
+_lst="$(sort "$LS/out" | tr '\n' ' ')"
+[ "$_lst" = "hk/lib/outer.sh hk/lib/world.sh hk/test-direct.sh hk/test-through.sh hk/test-twice.sh " ] \
+  && check "the listing takes in scripts that get lib/hang-wait.sh through a library they source, at any depth, and no script that only names one (#3926)" ok \
+  || check "the listing takes in scripts that get lib/hang-wait.sh through a library they source, at any depth, and no script that only names one (#3926)" "listed: $_lst"
+
 # The real scripts: every shell file the repository ships whose code sources lib/hang-wait.sh.
 bash "$HOOKS/lib/repo-files.sh" "$ROOT" > "$W/files" 2>"$W/files.err" || { check "the repository's files were listed" "$(cat "$W/files.err")"; }
-: > "$W/suites"
-while IFS= read -r f; do
-  case "$f" in *.sh) ;; *) continue ;; esac
-  case "$f" in */lib/hang-wait.sh) continue ;; esac
-  [ -f "$ROOT/$f" ] || continue
-  grep -q -E '^[^#]*(^|[;&|{( ]|then |do )(\.|source)[[:space:]][^#]*hang-wait\.sh' "$ROOT/$f" 2>/dev/null && printf '%s\n' "$f" >> "$W/suites"
-done < "$W/files"
+list_sourcing "$ROOT" "$W/files" "$W/suites"
 n="$(grep -c . "$W/suites")"
+grep -q -x -F payload/hooks/test-scanners-push-stops.sh "$W/suites" \
+  && check "a suite that gets lib/hang-wait.sh through a library it sources is listed (#3926)" ok \
+  || check "a suite that gets lib/hang-wait.sh through a library it sources is listed (#3926)" "list: $(tr '\n' ' ' < "$W/suites")"
 # L98: a sweep that finds nothing to judge must not read as every script passing. These two are the
 # suites #2668 changed that still source the helper, so each must be in the list.
 grep -q -x -F payload/hooks/test-context-size-notice.sh "$W/suites" && grep -q -x -F payload/hooks/test-pr-review.sh "$W/suites" \

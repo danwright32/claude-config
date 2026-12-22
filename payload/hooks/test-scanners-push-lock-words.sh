@@ -12,11 +12,6 @@
 #
 # Each case has a row for the decision (the exit code, the lock, whether the scanner ran) and a
 # separate row for the words, so a change to the words that moved a decision fails by name.
-#
-# A suite of its own, apart from test-scanners-before-push.sh: every case here waits out the
-# deadline the gate sets on a lock, and that suite's wall clock has no room for more cases
-# (claude-config#3926). The fixture helpers below repeat that suite's, because sharing them needs
-# an edit of it, which waits on the same issue.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

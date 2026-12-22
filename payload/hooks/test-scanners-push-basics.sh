@@ -376,20 +376,9 @@ printf '#!/usr/bin/env bash\ncount=0   # as git ls-files would count them\nexit 
 printf '#!/usr/bin/env bash\ncat > "$T/fake-git" <<FAKE\ncase "\\$1" in ls-files) exit 128 ;; esac\nFAKE\nexit 0\n' > "$RMC/payload/hooks/test-heredoc.sh"
 printf '#!/usr/bin/env bash\necho "lib/repo-files.sh gave nothing, so nothing was read"\nexit 0\n' > "$RMC/payload/hooks/test-instring.sh"
 printf '#!/usr/bin/env bash\nsep="\000"\ngit ls-files >/dev/null\nexit 0\n' > "$RMC/payload/hooks/test-nulbyte.sh"
-# The one reading that leans the other way, said here so it is a decision somebody can see: a line
-# beginning with a hash INSIDE a heredoc is read as a comment, exactly as the two other recognisers
-# read it. In the shell, Python and awk the heredocs here hold, such a line is a comment too.
 printf '#!/usr/bin/env bash\ncat > "$T/notes" <<NOTES\n# git ls-files\nNOTES\nexit 0\n' > "$RMC/payload/hooks/test-hashdoc.sh"
-# A suite whose comment names the lister and whose code walks its checkout is a walker, run when a
-# push changes a suite, and no longer a scanner every push runs.
 printf '#!/usr/bin/env bash\n# git ls-files would miss the drafts\nROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\npython3 -c "import os, sys; list(os.walk(sys.argv[1]))" "$ROOT"\nexit 0\n' > "$RMC/payload/hooks/test-walknote.sh"
-# Inside a suite that runs by section, a section is picked by the same code lines: the first holds
-# the globbed listing only in a comment, the second really makes it. The variable is written in two
-# pieces so this suite's own text does not hold it.
 printf '#!/usr/bin/env bash\nonly="${SECTION_%s:-}"\nsection "talks about a scan"\n# it used to run: git ls-files '"'"'*.sh'"'"'\nsection "really scans"\ngit ls-files '"'"'*.sh'"'"' >/dev/null\nexit 0\n' ONLY > "$RMC/payload/hooks/test-parts.sh"
-# Whether a suite runs by section is read from its code lines too. A scanner whose comment names
-# that variable was taken for one that runs by section, and with no section making a globbed
-# listing it was neither listed nor run, while the floor went on counting it as selected.
 printf '#!/usr/bin/env bash\n# not run by section: SECTION_%s is only named here\ngit ls-files >/dev/null\nexit 0\n' ONLY > "$RMC/payload/hooks/test-secnote.sh"
 commit_all "$RMC"
 _ml="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RMC" | SCANNERS_LIST=1 bash "$H" 2>&1)"
@@ -419,7 +408,6 @@ grep -q 'talks about a scan' <<< "$_ml" \
 grep -q -x 'SUITE payload/hooks/test-secnote.sh' <<< "$_ml" \
   && check "#3409 a scanner whose comment names the section variable is listed as a whole suite" ok \
   || check "#3409 a scanner whose comment names the section variable is listed as a whole suite" "got=$_ml"
-# And on a real push, since the listing and the run decide it in two places: it fails when run.
 RSN="$(mkrepo secnote)"
 printf '#!/usr/bin/env bash\n# not run by section: SECTION_%s is only named here\ngit ls-files >/dev/null\necho "secnote ran"\nexit 1\n' ONLY > "$RSN/payload/hooks/test-secnote.sh"
 commit_all "$RSN"
@@ -428,8 +416,6 @@ osn="$(fire "$RSN" "git push")"; csn=$?
   && check "#3409 and it is run whole before a push, so its failure blocks" ok \
   || check "#3409 and it is run whole before a push, so its failure blocks" "exit=$csn out=$osn"
 
-# --- listing the selection runs NONE of it. It used to be read after every scanner had already
-#     run, so asking what the gate covers cost exactly what the gate costs (L102).
 R10="$(mkrepo listonly)"
 printf '#!/usr/bin/env bash\ngit ls-files >/dev/null\n: > "%s/ran"\nexit 0\n' "$R10" > "$R10/payload/hooks/test-eta.sh"
 commit_all "$R10"

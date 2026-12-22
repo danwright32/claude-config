@@ -37,3 +37,21 @@
 #         for the same reason as the five above: the needle names what the TOOL would print, and
 #         the test that rules it out has no reason to contain it.
 tests/test-claude-sync.sh: 6
+
+# Four, each a phrase scanners-before-push.sh prints in the state being ruled out, from the split
+# of test-scanners-before-push.sh into suites on lib/scanners-suite-harness.sh (claude-config#3926).
+# In the one suite each had a positive twin in another section; the split put the twin in a sibling
+# suite, so no literal is shared inside the file any more. Read on 2026-12-22, all sound:
+#   basics   "out of time"  the words of the refusal for a budget that ran out, which a failing
+#            scanner's refusal must not use; asserted present in -push-budget.sh and -push-turns.sh.
+#   budget   "payload/hooks/test-alpha.sh"  the path the gate prints for a scanner, here of the one
+#            that passed, which the refusal must not name; the twin names test-omega.sh by its file
+#            name, and the full path is asserted in the floor fixture of test-scanners-before-push.sh.
+#   records  "goes on in the background"  the promise the gate makes for a run left going with a key,
+#            ruled out for a run without one; asserted present in -push-stops.sh (#3357).
+#   turns    "did not finish in"  the gate's words for scanners that ran out of budget, ruled out for
+#            a push that only waited its turn; asserted present in -push-budget.sh and -push-records.sh.
+payload/hooks/test-scanners-push-basics.sh: 1
+payload/hooks/test-scanners-push-budget.sh: 1
+payload/hooks/test-scanners-push-records.sh: 1
+payload/hooks/test-scanners-push-turns.sh: 1
