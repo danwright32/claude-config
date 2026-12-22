@@ -572,8 +572,6 @@ for tree in posts quiet; do
   printf '%s\n' '#!/bin/bash' "$SV_ROOT" 'go() { . "$ROOT/lib/x.sh"; }' \
     "mk() { local top='ROOT=/elsewhere'; printf '%s\\n' 'ROOT=\"\$(pwd)\"' 'read ROOT' >/dev/null; }" 'mk' 'go' \
     > "$T/sv/$tree/quotedset.sh"
-  # test-scanners-before-push.sh: lib/hang-wait.sh sourced where the walk does not reach, and its
-  # waits on written out conditions, bind nothing the script's own values depend on.
   printf '%s\n' '#!/bin/bash' "$SV_ROOT" 'go() { . "$ROOT/lib/x.sh"; }' \
     "waits() { . \"$DIR/lib/hang-wait.sh\"; hang_wait '[ -d \"\$ROOT\" ]'; }" 'go' > "$T/sv/$tree/hwunfollowed.sh"
 done
