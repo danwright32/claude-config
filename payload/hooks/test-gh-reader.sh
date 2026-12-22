@@ -603,7 +603,8 @@ check_eq "and a creation's words after its action" "yes:--fill" "$crashed"
 # Every gate read only commands in command position, so a command another program runs was invisible
 # to all of them: `bash -c 'git push --force'`, `eval`, `xargs git push`, `nohup`, `rtk proxy`.
 # A launcher that runs its own arguments is read through like env and sudo, by the tool reading.
-check_eq "#1478 xargs runs its command" "$G|push||" "$(reading "xargs $G push")"
+# A push behind xargs is marked in the third place: xargs can hand it words nothing reads (#5456).
+check_eq "#1478 xargs runs its command" "$G|push|xargs|" "$(reading "xargs $G push")"
 check_eq "#1478 xargs's own options and their values are passed over" "$G|add||{}" "$(reading "xargs -0 -n 1 -I {} -P 4 $G add {}")"
 check_eq "#1478 xargs -I with its value attached" "$G|add||{}" "$(reading "xargs -I{} $G add {}")"
 check_eq "#1478 nohup runs its command" "$G|push||origin" "$(reading "nohup $G push origin")"

@@ -1652,13 +1652,20 @@ for row in "ps_is_git_push|ls src/{a,b}" "ps_is_git_commit|ls src/{a,b}" "ps_is_
   if counted "$pred" "$c"; then check "#5178 control: $pred says no to braces that make none: $c" "it said yes"
   else check "#5178 control: $pred says no to braces that make none: $c" ok; fi
 done
-# A brace that is no pair the reader writes out starts nothing, as a command with no brace does.
-for c in "ls -la" "awk '{print \$1, \$2}' notes.txt" "git stash show stash@{0}" "echo {1..3}"; do
+# A brace that is no pair the shells expand starts nothing, as a command with no brace does.
+for c in "ls -la" "awk '{print \$1, \$2}' notes.txt" "git stash show stash@{0}" "echo {1 .. 3}"; do
   counted ps_is_git_push "$c"
   n="$(starts)"
   [ "$n" -eq 0 ] && check "#5178 control: no reader starts for a command with no pair and no push: $c" ok \
     || check "#5178 control: no reader starts for a command with no pair and no push: $c" "$n starts"
 done
+# A range makes a word as a list does (`git pus{h..h}`, claude-config#5456), so it is read, in one
+# start, and one that makes only arguments is still no push.
+if counted ps_is_git_push "echo {1..3}"; then check "#5456 a range that makes only arguments is no push: echo {1..3}" "it said yes"
+else check "#5456 a range that makes only arguments is no push: echo {1..3}" ok; fi
+n="$(starts)"
+[ "$n" -eq 1 ] && check "#5456 a command with a range is read in one start: echo {1..3}" ok \
+  || check "#5456 a command with a range is read in one start: echo {1..3}" "$n starts"
 # With no reader the crude cut reads a command where every character of it is plain, and answers
 # yes for any other that can run git: one that holds the word git, cut by quotes or not, or a $, a
 # backtick or a brace (claude-config#5347). Each row: the answer with no reader, the answer with

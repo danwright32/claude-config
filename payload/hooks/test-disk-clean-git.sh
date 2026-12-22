@@ -287,13 +287,18 @@ check "dc_git: and the fixture kept its stash, which a stash pop would have take
 # and a run that broke the refusal on purpose reached github.com with all three. The fixture keeps
 # its GitHub address, which the scans read, and refuses https itself, so the same three called bare
 # stop before any connection. The proxy is a port nothing serves, so this case can fail without
-# reaching anything either.
-for q in "fetch origin" "remote update" "remote show origin"; do
-  # shellcheck disable=SC2086
-  o="$(GIT_TERMINAL_PROMPT=0 git -C "$C" -c http.proxy=http://127.0.0.1:9 $q 2>&1 </dev/null)"; rc=$?
-  check "#3333 'git $q' called bare on the fixture is stopped by the fixture's own setting, before it connects" \
-    "$(if [ "$rc" -ne 0 ]; then has "$o" "transport 'https' not allowed"; else echo "exit 0: $o"; fi)"
-done
+# reaching anything either. Each call spells its subcommand out: the merge gates refuse a run of
+# a file that holds a git command whose subcommand is a variable (claude-config#5456).
+stopped_bare() {  # $1 = the words after git, $2 = what the call printed, $3 = its exit
+  check "#3333 'git $1' called bare on the fixture is stopped by the fixture's own setting, before it connects" \
+    "$(if [ "$3" -ne 0 ]; then has "$2" "transport 'https' not allowed"; else echo "exit 0: $2"; fi)"
+}
+o="$(GIT_TERMINAL_PROMPT=0 git -C "$C" -c http.proxy=http://127.0.0.1:9 fetch origin 2>&1 </dev/null)"; rc=$?
+stopped_bare "fetch origin" "$o" "$rc"
+o="$(GIT_TERMINAL_PROMPT=0 git -C "$C" -c http.proxy=http://127.0.0.1:9 remote update 2>&1 </dev/null)"; rc=$?
+stopped_bare "remote update" "$o" "$rc"
+o="$(GIT_TERMINAL_PROMPT=0 git -C "$C" -c http.proxy=http://127.0.0.1:9 remote show origin 2>&1 </dev/null)"; rc=$?
+stopped_bare "remote show origin" "$o" "$rc"
 : > "$LOG"
 # A folder that is no repository, and one that is not there, fail as git fails.
 mkdir -p "$F/plain"

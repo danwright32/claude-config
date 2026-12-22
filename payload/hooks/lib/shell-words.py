@@ -19,8 +19,9 @@ hook that slow is killed and the command goes unscreened.
       "<its words, 0x1f between them>" 0x1c "<its git -C directory>" 0x1c "<1 when the text read
       on its own is exactly this one command, else 0>" 0x1c "<the command from its name on, past
       leading reserved words and assignments>" 0x1c "<those assignments, one per line>" 0x1c "<the
-      gh or git subcommand it runs, tool_field: tool 0x1d sub 0x1d act 0x1d words, else rtk's own
-      subcommand, rtk_field, in the same shape, or empty>" 0x1c "<the wrapper, `bash -c`, `eval` or
+      gh or git subcommand it runs, tool_field: tool 0x1d sub 0x1d act 0x1d words, else git's name
+      in capitals, capitals_field, else rtk's own subcommand, rtk_field, each in the same shape,
+      or empty>" 0x1c "<the wrapper, `bash -c`, `eval` or
       `env -S`, when it hands a string to a shell or eval, with 0x1d and why after it when that string
       cannot be read; `direct` or `source` with 0x1d and why, for a script file run by its path or
       sourced, which hands no string (claude-config#1623); else empty>" 0x1c "<the place of its
@@ -61,8 +62,9 @@ hook that slow is killed and the command goes unscreened.
       line holds more commands after its openers than that many rounds of rewrites settle.
   shell-words.py tool       stdin: one command
       the gh or git subcommand it runs, as gh and git themselves find it past the options written in
-      front (tool_field), else rtk's own subcommand (rtk_field, claude-config#1468), or nothing when
-      it runs none of them, exit 0 either way (claude-config#1188).
+      front (tool_field), else git's name in capitals (capitals_field, claude-config#5456), else
+      rtk's own subcommand (rtk_field, claude-config#1468), or nothing when it runs none of them,
+      exit 0 either way (claude-config#1188).
   shell-words.py words      stdin: one command
       its words as the shell reads them, quotes removed, joined by 0x1f, past any leading reserved
       word (then, do, else, ...), so the first word is the command's own; see command_words().
@@ -3034,7 +3036,7 @@ def gh_long_form(sub, act):
 # git's own options in front of its subcommand that take the next word as their value (`git -C <dir>
 # push`, `git -c k=v commit`); every other option there stands alone. The subcommand is the first
 # word that is not an option (git.c handle_options).
-GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
+GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--attr-source"}
 
 
 def gh_path(words):
@@ -3336,9 +3338,11 @@ def gh_command(words):
     return found[1:] if found and found[0] == "gh" else None  # gh-reader: the one reading
 
 
-def tool_field(rest):
+def tool_field(rest, passed=None):
     """One command's reading for lib/push-scope.sh, from its text from its own name on (command_rest):
-    tool 0x1d sub 0x1d act 0x1d its words joined by 0x1f, or "" when it runs neither gh nor git. A gh
+    tool 0x1d sub 0x1d act 0x1d its words joined by 0x1f, or "" when it runs neither gh nor git. For
+    git, act is why its subcommand cannot be placed, or empty where it can (git_unplaced, which
+    reads the runners passed over in front of the command from passed). A gh
     command's words are the flags written in front then the words after the action, all the
     subcommand's own; a git command's are the words after its subcommand, git's own options in front
     being read by git_dir. No word is a redirection, wherever one was written (tool_words,
@@ -3348,7 +3352,159 @@ def tool_field(rest):
         return ""
     tool, sub, act, front, after = found
     words = front + after if tool == "gh" else after
+    if tool == "git":  # gh-reader: the one reading of which program a command runs
+        act = git_unplaced(rest, passed)
     return tool + "\x1d" + sub + "\x1d" + act + "\x1d" + "\x1f".join(words)
+
+
+# ---- a git command whose subcommand cannot be placed (claude-config#5456) ------------------------
+# git_path takes the first word behind git's own options for the subcommand, as git does, and a
+# gate then asks whether that word is push. A word the shell makes as it runs is none the gates
+# can ask that of: a brace range (`git pus{h..h}`), a substitution (`git $(echo push)`), a
+# variable, a pattern. Neither is a plain word git's settings can make another name for push (`git
+# -c alias.p=push p`), nor a word read where the subcommand is not: behind an option no reading
+# knows, which may take the next word as its value, or behind a substitution written bare, whose
+# output the shell cuts into words of its own (`git -C $(echo . push) origin x`). xargs adds
+# words nothing reads, so behind it a git with no subcommand written, or a push, is not placed
+# either. Such a command is marked in its field, where a gh command's action stands and git has
+# none, and a merge gate refuses it by name (mt__git_unplaced in lib/merge-target.sh).
+
+# The commands git ships, as `git --list-cmds=main,nohelpers` lists them. git runs its own
+# command of a name before any alias of that name, so none of these is ever an alias. A name
+# missing here is refused as one that may be.
+GIT_OWN_COMMANDS = frozenset((
+    "add am annotate apply archimport archive backfill bisect blame branch bugreport bundle cat-file "
+    "check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry "
+    "cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential "
+    "credential-cache credential-netrc credential-osxkeychain credential-store cvsexportcommit "
+    "cvsimport cvsserver daemon describe diagnose diff diff-files diff-index diff-pairs diff-tree "
+    "difftool fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref "
+    "for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep hash-object help hook "
+    "http-backend http-fetch http-push imap-send index-pack init init-db instaweb interpret-trailers "
+    "log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file "
+    "merge-index merge-octopus merge-one-file merge-ours merge-recursive merge-recursive-ours "
+    "merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool mktag mktree "
+    "multi-pack-index mv name-rev notes p4 pack-objects pack-redundant pack-refs patch-id pickaxe "
+    "prune prune-packed pull push quiltimport range-diff read-tree rebase receive-pack reflog refs "
+    "remote remote-ext remote-fd remote-ftp remote-ftps remote-http remote-https repack replace "
+    "replay request-pull rerere reset restore rev-list rev-parse revert rm send-email send-pack "
+    "shell shortlog show show-branch show-index show-ref sparse-checkout stage stash status "
+    "stripspace submodule subtree switch symbolic-ref tag unpack-file unpack-objects update-index "
+    "update-ref update-server-info upload-archive upload-pack var verify-commit verify-pack "
+    "verify-tag version whatchanged worktree write-tree"
+).split())
+# git's own options in front of its subcommand that take no value.
+GIT_FLAGS = frozenset((
+    "--version -v --help -h --html-path --man-path --info-path -p --paginate -P --no-pager "
+    "--no-replace-objects --no-lazy-fetch --no-optional-locks --no-advice --bare "
+    "--literal-pathspecs --glob-pathspecs --noglob-pathspecs --icase-pathspecs"
+).split())
+# Those written with their value glued on.
+GIT_GLUED = re.compile(r"--(?:git-dir|work-tree|namespace|exec-path|config-env|attr-source|list-cmds)=")
+GIT_SUB_PLAIN = re.compile(r"[a-z][a-z0-9-]*\Z")
+# A word that is all arguments of the function, or the script, it stands in: "$@", $*, $1, "${@:2}".
+OWN_ARGUMENTS = re.compile(r"(?:\$[@*0-9]|\$\{[@*0-9][^{}$`]*\})+\Z")
+
+
+def _runs_bare(word):
+    """Whether a word as written holds a substitution outside quotes: $( ), a backquote, <( )
+    or >( ). The shell cuts what one prints into words, so the word can be several, or none."""
+    probe, i, n = word + "\n", 0, len(word)
+    while i < n:
+        c, nx = word[i], word[i + 1:i + 2]
+        if c == "\\":
+            i += 2
+        elif c == "`" or (c in "$<>" and nx == "("):
+            return True
+        elif c in "'\"" or (c == "$" and nx in ("'", "{")):
+            i = _past(probe, i)
+        else:
+            i += 1
+    return False
+
+
+def _plain_word(word):
+    """One word as written with its quotes removed, or None where it is no one word."""
+    try:
+        cut = shell_split(word)
+    except ValueError:
+        return None
+    return cut[0] if len(cut) == 1 else None
+
+
+def git_in_capitals(rest):
+    """Whether a command's own name is git written with a capital (GIT, Git): a file system that
+    ignores capitals runs it as git, and no reading here reads it as git."""
+    name = (first_word(rest)[0] or "").split("/")[-1]
+    return name != "git" and name.lower() == "git"  # gh-reader: the one reading of which program a command runs
+
+
+def git_unplaced(rest, passed=None):
+    """Why the subcommand of one git command cannot be placed, from its text from its own name
+    on (command_rest) and the runners passed over in front of it, or "" where it can:
+
+      word    the subcommand is no plain word: the shell makes it as it runs
+      own     the subcommand is the arguments of the function or script it stands in. A gate
+              refuses it in a typed command and leaves it alone in a script file
+      front   a word in front of the subcommand is a substitution written bare, or a word
+              whose end cannot be told
+      option  an option in front of the subcommand is none of git's that this reading knows
+      alias   the subcommand is a plain word that is no command of git's own
+      xargs   xargs hands git words nothing reads, and no subcommand is written or it is push
+
+    The words are read as written, one at a time, to the subcommand and no further: a commit
+    message behind it can hold a quote that never closes. A command whose braces the reading
+    writes out, all of them (braced_command), is not judged as typed: the command made is read
+    as a command of its own, and this is asked of that one (`git a{dd,dd} -A` is `git add -A`)."""
+    s = join_continuations(unredirected(rest)[0])
+    if "{" in s:
+        made = braced_command("", rest)
+        if made and made[0] is not None and not made[1]:
+            return ""
+    probe, n = s + "\n", len(s)
+    behind_xargs = any(p[0].split("/")[-1] == "xargs" for p in passed or ())
+    i = 0
+
+    def word():
+        nonlocal i
+        while i < n and s[i].isspace():
+            i += 1
+        if i >= n:
+            return ""
+        end = _word_end(s, i, probe)
+        if end is None:
+            return None
+        at, i = i, end
+        return s[at:end]
+
+    word()  # git's own name
+    while True:
+        w = word()
+        if w is None:
+            return "front"
+        if w == "":
+            return "xargs" if behind_xargs else ""
+        plain = _plain_word(w)
+        if plain is None or _runs_bare(w):
+            # An option, or a value glued to one, stands in front; any other word stands where
+            # the subcommand does.
+            return "front" if w.startswith("-") else "word"
+        if plain.startswith("-") and plain != "-":
+            if plain in GIT_VALUED:
+                value = word()
+                if value is None or (value and _runs_bare(value)):
+                    return "front"
+                continue
+            if plain in GIT_FLAGS or GIT_GLUED.match(plain):
+                continue
+            return "option"
+        if OWN_ARGUMENTS.match(plain):
+            return "own"
+        if not GIT_SUB_PLAIN.match(plain):
+            return "word"
+        if plain not in GIT_OWN_COMMANDS:
+            return "alias"
+        return "xargs" if behind_xargs and plain == "push" else ""
 
 
 def rtk_field(passed):
@@ -3372,12 +3528,24 @@ def rtk_field(passed):
     return "rtk\x1d" + words[0] + "\x1d\x1d" + "\x1f".join(words[1:])
 
 
+def capitals_field(rest):
+    """The reading of a command whose own name is git written with a capital (git_in_capitals):
+    "capitals" 0x1d the name as typed 0x1d 0x1d, or "" (claude-config#5456). No reading here reads
+    it as git, so no question about git answers for it, and the field is how a gate that refuses
+    it by name knows it. It is asked only where tool_field found neither gh nor git, and before
+    rtk_field: rtk runs the program its first word names, so `rtk GIT push` is this command too."""
+    if not git_in_capitals(rest):
+        return ""
+    return "capitals\x1d" + (first_word(rest)[0] or "").split("/")[-1] + "\x1d\x1d"
+
+
 def program_field(text):
     """(the command from its own name on, its assignments, its reading) for one command's text: the
-    gh or git reading (tool_field), else rtk's own subcommand (rtk_field), else ""."""
+    gh or git reading (tool_field), else git's name in capitals (capitals_field), else rtk's own
+    subcommand (rtk_field), else ""."""
     passed = []
     rest, assigns = command_rest(text, passed)
-    return rest, assigns, tool_field(rest) or rtk_field(passed)
+    return rest, assigns, tool_field(rest, passed) or capitals_field(rest) or rtk_field(passed)
 
 
 # ---- commands a wrapper runs: a shell's -c string, eval, env -S (claude-config#1478) ------------
