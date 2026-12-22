@@ -138,9 +138,9 @@ BLAMES = ("code", "guide")
 EXIT_BY_KIND = {
     "usage": 2,
     "areas-missing": 3, "record-none": 3, "receipt-missing": 3, "agent-not-found": 3, "run-copy-missing": 3, "run-copy-not-used": 3,
-    "commit-missing": 3,
-    "agent-ambiguous": 5, "run-busy": 5, "record-held": 5,
-    "record-other-sha": 6, "runs-not-one-version": 6,
+    "commit-missing": 3, "base-fetch-failed": 3,
+    "agent-ambiguous": 5, "run-busy": 5, "record-held": 5, "head-running": 5, "base-running": 5,
+    "record-other-sha": 6, "runs-not-one-version": 6, "base-is-head": 6,
     "bucket-unowned": 7, "bucket-ambiguous": 7,
     # a model check guide whose area has changed since it was last checked, or never checked
     "guide-stale": 9,
@@ -149,7 +149,7 @@ EXIT_BY_KIND = {
     "supervisor-unconfirmed": 8, "group-unconfirmed": 8,
     "supervisor-hung": 8, "drive-failed": 8, "disk-full": 8, "start-error": 8, "start-cleanup-failed": 8,
     "egress-unavailable": 8, "run-not-kept": 8, "worktree-left": 8, "stop-command-not-run": 8,
-    "setup-failed": 8, "left-running": 8,
+    "setup-failed": 8, "left-running": 8, "head-stop-unclean": 8, "base-stop-unclean": 8,
 }
 
 
