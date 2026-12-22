@@ -20926,9 +20926,11 @@ of the bigger version a job was claimed under whose result is not settled, a res
 him, and anything a record that stays still names. A pick of the bigger version that nothing was
 ever claimed under and that has no result is moved to the archive 90 days after Dan picked it
 (`UNBUILT_BIGGER_PICK_KEEP_DAYS`; Dan, 2026-12-21), and the `swept` line counts those as
-`unbuiltPicks`. An offer, a claim or a dispatch of a session that has closed is settled
-a day after the session is first seen closed (the sessions open are read from
-`~/.claude/sessions`), and otherwise `KEEP_DAYS` days after it was last touched. The list of open
+`unbuiltPicks`. An offer, a claim that has ended or a dispatch of a session that has closed is
+settled a day after the session is first seen closed (the sessions open are read from
+`~/.claude/sessions`), and otherwise `KEEP_DAYS` days after it was last touched. A claim that
+has not ended is not settled by its session closing: one kept for a single session leaves
+`KEEP_DAYS` days after its last use. The list of open
 sessions is believed only when it reads whole and names the session doing the clearing out;
 otherwise no session is taken for closed. A session that starts takes itself out of the sessions
 seen closed, and one that has touched a record since it was seen closed is counted closed only
@@ -20948,7 +20950,11 @@ early says why in its `swept` line (`cutShortBy`), and only one that ran out of 
 call has carries on after the call. The
 `swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the
 platform's own figures from the refusal (`platformWould`, `platformLimit`) and the size of the
-write (`writeChars`). A session is told once when
+write (`writeChars`). Every `swept` line says whether the list of open sessions was believed
+(`openSessions`), and where it was not, why, with the error of a listing that failed
+(`openSessionsError`): no session is taken for closed then. Its counts of records that did not
+read and of lasting passes left idle (`unread`, `idle`) are left off a line whose clearing out
+stopped before it judged the store, so a zero there was counted. A session is told once when
 the store is past 80% of its limit after a clearing out. A session resumed after its offer was
 archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
 The records are kept in
@@ -21009,9 +21015,12 @@ branch merges, and a released job is sized against the version asked for. A revi
 branch is not judged, and is logged `not-judged` once a session: its shape is one constant in
 `hooks/agents.ts`, which the orchestrate skill's suite reads its brief against, and every branch
 under the `review/` that shape opens with counts as one, as does every branch that ends as it does
-(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). Dispatch records
-`KEEP_DAYS` days old go at a session start, and so do the records beside an agent's pass that old,
-once the pass is gone or has ended. Its passes need Claude Code 2.1.333 or newer: on an older one
+(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). A dispatch record is moved
+to the archive by the daily clearing out (`hooks/settled.ts`, #5555) `KEEP_DAYS` days after it
+was recorded, or a day after its session is first seen closed. The record beside an agent's
+pass is moved `KEEP_DAYS` days after it was kept, once that pass no longer passes, and for an
+urgent patch once its question is answered, due or gone. Its passes need Claude Code 2.1.333
+or newer: on an older one
 none is kept, and it says once a session that this Claude Code is too old for it to judge changes
 and which release it needs. After that line a call of any of its tools that meets the same failure
 is refused in a few words that point back to it, never with advice to send the call again, and

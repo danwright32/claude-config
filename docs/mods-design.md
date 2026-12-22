@@ -9927,8 +9927,7 @@ on a merge that grew past the version picked.
   dispatch under: the session releases the offer with the release tool (#4181) and dispatches
   the builder under `released` (#4331), and the builder claims as any builder does. The dispatch names
   an issue, so a job with no issue has nothing to be recorded under. A builder that never claims is not stopped: its first
-  change is logged `would-have-held` with its agent id, by the watcher. The bytes the `swept`
-  line reports do not count dispatch records.
+  change is logged `would-have-held` with its agent id, by the watcher.
 - **Seen in a real session, Claude Code 2.1.335, with a stand in for the model.** A subagent's
   call reached both tools with its agent id. A builder's claim with no dispatch was refused and
   told to hand back, and its write was logged `would-have-held`. After the main session's
@@ -10421,10 +10420,15 @@ for such a job is held until it has. What ran in real sessions is under
   describes a permanent state. So `listed` says the questions due and the patches waiting on a
   merge, then the results lines, then the line naming the patches whose checkout has no GitHub
   remote, and its `owed-listed` record holds `remoteless` beside the two results counts.
-- **What a result is removed by.** A settled result (met, or answered) is removed at a session
-  start once it is `KEEP_DAYS` old, no stored pass names its offer and no subject claimed under
-  its offer still has a pass. One still waiting on a measurement or an answer is never removed,
-  and nothing is removed while a pass or a record of an offer's claimed jobs cannot be read.
+- **What a result is removed by.** Since #5555 a result leaves with the offer it is the result
+  of, by that offer's rule in `REMOVAL_RULES` (`hooks/settled.ts`), and is written to
+  `archive.jsonl` before it is removed; where the offer is already gone it leaves by the same
+  rule. So a settled result (met, or answered) goes once its offer was last touched `KEEP_DAYS`
+  ago or a day after its sessions are seen closed, and only after every pass, dispatch and
+  question that names the offer has left. One still waiting on a measurement or an answer is
+  never removed. The deletion at a session start this part first had, with its own conditions
+  on stored passes, is gone
+  ([#5555](#settled-records-leave-the-store-by-one-table-5555-built-2026-12-21)).
 - **Two lookups a held job's merge.** The hold's read ahead of the merge and the watcher's read
   after it are separate calls: one asks before the merge has run and the other once it has. A
   merge run from inside a script mod-kit reads as running nothing is seen by neither.
@@ -10498,8 +10502,10 @@ pick of the bigger version"), which a merge could then wait on with nothing able
 - **A record that does not read** is said in a failure line at each merge command and at each
   session start, and leaves out the picks it holds. Since #4600 it holds the merge of a branch
   it still names whose live pass names another offer, where it may hold a bigger pick the
-  branch was claimed under before, and stops no other merge. While one does not read, no
-  settled result is removed and its offer is not cleared out.
+  branch was claimed under before, and stops no other merge. While one does not read, the
+  clearing out (`judged` in `hooks/settled.ts`) leaves in the store that record's own offer
+  with what is kept beside it, every pass, and whatever waits for a pass to leave first. The
+  settled result of another offer that waits on no pass still leaves with its offer.
 - **What the result tool tells the session.** A short result for a job found in a record is held
   for like any other while its branch holds a live pass. Where the branch holds none, the tool
   says the guard holds no merge for Dan's answer. It says the same of a job found only through
@@ -12765,10 +12771,12 @@ whose frames and fixture disagree.
     his words. It is written over the version read before a line is said, so of two sessions
     starting together one shows them, and a write the store refuses shows nothing and is said.
     Names of entries no longer kept beside a result are dropped at the next showing.
-  - **Nothing he typed is removed unshown.** A settled result is removed with the record beside
-    it once it is 14 days old, and a showing can be a week or more away, so the sweep leaves a
-    result whose record still holds an entry he has not been shown. A record of the showings
-    that cannot be read counts there as nothing shown.
+  - **Nothing he typed is removed unshown.** A settled result leaves the store with its offer
+    and the record beside it (since #5555, by the offer's rule in `hooks/settled.ts`: `KEEP_DAYS`
+    after the offer was last touched, or a day after its sessions are seen closed), and a
+    showing can be a week or more away, so the clearing out leaves a result whose record still
+    holds an entry he has not been shown. The archive line of that record is written without
+    his words. A record of the showings that cannot be read counts there as nothing shown.
   - **What it does not show**: words at a question he has not answered yet, which stand with
     the question and open its next asking, and words at the deleted file and pairing questions,
     which are kept with the question only and go when it is removed.
@@ -13869,8 +13877,11 @@ bigger version of the fix, and that archived records stay readable for one year.
   after Dan picked it, keyed on the pick's own time (Dan, 2026-12-21: "Expire after 90 days").
   It is archived, never deleted, and the `swept` line counts these as `unbuiltPicks`. One a job
   was claimed under still waits for its result.
-- **A closed session.** An offer with what is kept beside it, a claim and a dispatch count as
-  settled once every session that touched them has closed. The open sessions are Claude Code's
+- **A closed session.** An offer with what is kept beside it, a claim that has ended and a
+  dispatch count as settled once every session that touched them has closed. A pass that has
+  not ended is not settled by its session closing: one kept for a single session leaves
+  `KEEP_DAYS` after its last use, and one that lasts as its branch does never leaves while it
+  passes. The open sessions are Claude Code's
   own records under `~/.claude/sessions`, through the one reader in `hooks/sessions.ts`. A
   session is taken for closed a day after a clearing out first finds it gone (`CLOSED_KEEP_MS`),
   so one that restarts or resumes within the day finds its records. Where the records cannot be
@@ -13958,7 +13969,14 @@ bigger version of the fix, and that archived records stay readable for one year.
   too full to hold one, and one whose lease another session took because the list of open
   sessions it read did not name the holder. A daily clearing out that prunes nothing for want
   of the turn says so in its `swept` line (`archivePruned` is `turn-not-held`, `failed`, or the
-  count of lines changed). How long an
+  count of lines changed). Where the list of open sessions was not believed, no session is
+  taken for closed and an offer still waiting for an answer, which leaves only once its session
+  has closed, stays; the `swept` line says so (`openSessions` is `believed`, `not-read` with
+  the error under `openSessionsError`, `a-record-unread` or `this-session-not-listed`), where
+  the lessons review found the error dropped and nothing recorded. The line's `unread` and
+  `idle` are counted by every clearing out that judged the store, a `full` or `late` one
+  included, and left off one that stopped before judging: the review found `idle: 0` written
+  by runs that had not counted (L90). How long an
   unversioned read takes on the live store
   is not measured; the clearing out makes one for each key, then versioned reads only of what
   it moves. The first clearing out of the live store was estimated, from a copy read on
