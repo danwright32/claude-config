@@ -603,7 +603,7 @@ test('a settled result of a bigger pick a branch was claimed under before is kep
   for (const id of ['o1', 'o2']) expect((await result($, { ...ONE_TEN, offer: id }, `t-${id}`)).deny).toBeUndefined()
   await w.clock.advance((KEEP_DAYS + 1) * DAY)
   await again($, w, 's2')
-  expect(of(w.events(), 'result-removed')).toEqual([])
+  expect(w.archive().filter(l => String(l.key).startsWith('result:'))).toEqual([])
   expect(kept(w).map(r => r.offer).sort()).toEqual(['o1', 'o2'])
   w.tctl.prs['34'] = pr()
   expect(await merge($, w)).toEqual(RAN)
@@ -901,7 +901,6 @@ test('a result reads with the parts it was judged from, one stored before parts 
   ] as const)
     expect(readResult('o1', { ...two, ...change })).toEqual({ unread: why })
 })
-
 
 test('R5: a result an earlier guard could not judge asks first only whether it met what it promised, the question kept beside the result and never on it, and Yes settles it with nothing more asked', KIT, async ($, on) => {
   const w = await app($, on)
@@ -4538,7 +4537,7 @@ test('nothing is listed in another repository, with nobody at the prompt, while 
   expect(w.logs[0]).toContain('has 1 result due after shipping in app: 7-old-report in app (offer o8')
 })
 
-test('a settled result is removed once it is KEEP_DAYS old and no pass names its offer, and one still waiting never is', KIT, async ($, on) => {
+test('a settled result is moved out to the archive once it is KEEP_DAYS old and no pass names its offer, and one still waiting never is', KIT, async ($, on) => {
   const w = await app($, on)
   const stored = (offer: string, over: object) => ({
     v: 1, offer, subject: `${APP}@7-old-report`, main: APP, shown: '7-old-report in app', at: iso(T0), session: 's1', headless: false,
@@ -4554,14 +4553,15 @@ test('a settled result is removed once it is KEEP_DAYS old and no pass names its
   await w.clock.advance(KEEP_DAYS * DAY - HOUR)
   await again($, w, 's2')
   expect(kept(w)).toHaveLength(5)
-  await w.clock.advance(2 * HOUR)
+  expect(w.archive()).toEqual([])
+  await w.clock.advance(DAY + HOUR)
   await again($, w, 's3')
-  // The met one of a job whose pass still stands is kept: the list of merges with no result reads it.
   expect(kept(w).map(r => r.offer).sort()).toEqual(['o1', 'o7', 'o8'])
-  expect(of(w.events(), 'result-removed').map(e => [e.offer, e.verdict, e.keepDays])).toEqual([['o5', 'met', KEEP_DAYS], ['o6', 'short', KEEP_DAYS]])
+  expect(w.archive().map(l => [l.kind, l.key, (l.value as { verdict: string }).verdict])).toEqual([['archived', 'result:o5', 'met'], ['archived', 'result:o6', 'short']])
+  expect(of(w.events(), 'swept').at(-1)).toMatchObject({ mode: 'start', results: 2, keepDays: KEEP_DAYS })
 })
 
-test('a record beside a removed result that another write changed first is said to stay in the store, and is never passed over as removed', KIT, async ($, on) => {
+test('a record beside a settled result that another write changes just as it is moved out stays in the store as that write left it, and is counted, never passed over as removed', KIT, async ($, on) => {
   const w = await app($, on)
   w.store['result:o5'] = {
     v: 1, offer: 'o5', subject: `${APP}@7-old-report`, main: APP, shown: '7-old-report in app', at: iso(T0), session: 's1', headless: false,
@@ -4571,15 +4571,20 @@ test('a record beside a removed result that another write changed first is said 
   const beside = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
   const theirs = { ...beside, typed: [...beside.typed, { at: iso(T0 + HOUR), day: '2026-12-02', words: 'and on which copy', step: 'decide' }] }
   w.store['resultAsked:o5'] = beside
-  // Dan has been shown what he typed there, so nothing of it keeps the result.
   w.store.typedShown = { v: 1, at: iso(T0), shown: [`o5:decide:${iso(T0)}`] }
   w.tctl.raceAtDelete = { key: 'resultAsked:o5', value: theirs }
   await w.clock.advance(KEEP_DAYS * DAY + HOUR)
   await again($, w, 's2')
   expect(kept(w)).toEqual([])
-  expect(of(w.events(), 'result-removed').map(e => e.offer)).toEqual(['o5'])
   expect(w.store['resultAsked:o5']).toEqual(theirs)
-  expect(w.logs).toContain(`${FAILED}remove the record kept beside the result of offer o5 (another write got there first), so it stays in the store, read by nothing; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
+  expect(of(w.events(), 'swept').at(-1)).toMatchObject({ results: 1, raced: 1, short: false })
+  expect(w.archive().map(l => l.key)).toEqual(['result:o5', 'resultAsked:o5'])
+  expect(JSON.stringify(w.archive())).not.toContain('was the cache cold')
+  w.logs.length = 0
+  await w.clock.advance(DAY + HOUR)
+  await again($, w, 's3')
+  expect(w.logs.join('\n')).toContain('You typed on 2026-12-02: "and on which copy"')
+  expect(w.store['resultAsked:o5']).toBeUndefined()
 })
 
 test('R7 reader: a settled result past its keep days stays, with the record beside it, until Dan has been shown what he typed at its questions', KIT, async ($, on) => {
@@ -4591,12 +4596,10 @@ test('R7 reader: a settled result past its keep days stays, with the record besi
   }
   w.store['resultAsked:o5'] = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
   await w.clock.advance(KEEP_DAYS * DAY + HOUR)
-  // Nobody at the prompt: his words cannot be shown, so nothing is removed.
   await again($, w, 'h1', false)
   expect(kept(w).map(r => r.offer)).toEqual(['o5'])
   expect(w.store['resultAsked:o5']).toBeDefined()
-  expect(of(w.events(), 'result-removed')).toEqual([])
-  // With him there they are shown, and the start after that removes both.
+  expect(w.archive()).toEqual([])
   w.logs.length = 0
   await again($, w, 's2')
   expect(readerLines(w)).toEqual([
@@ -4606,12 +4609,15 @@ test('R7 reader: a settled result past its keep days stays, with the record besi
     '  You chose "Ship it as it is" on 2026-12-02.',
   ])
   expect(kept(w)).toHaveLength(1)
+  await w.clock.advance(DAY + HOUR)
   await again($, w, 's3')
   expect(kept(w)).toEqual([])
   expect(w.store['resultAsked:o5']).toBeUndefined()
+  expect(w.archive().map(l => l.key)).toEqual(['result:o5', 'resultAsked:o5'])
+  expect(JSON.stringify(w.appended)).not.toContain('was the cache cold')
 })
 
-test('R7 reader: where the record beside a result past its keep days cannot be read, that one result is kept and the failure is said, and the start still reads the results that wait', KIT, async ($, on) => {
+test('whichever read of the store a start is refused, a versioned one, a plain one or the listing of its keys, a settled result and the record beside it both stay or both go, the failure of the clearing out is said, and the start still reads the results that wait', KIT, async ($, on) => {
   const w = await app($, on)
   const seed = () => {
     w.store['result:o5'] = {
@@ -4620,31 +4626,40 @@ test('R7 reader: where the record beside a result past its keep days cannot be r
       label: 'measured', verdict: 'short', shipped: false, basis: 'timed over 20 loads', measured: { text: 'it loads in 2.6 seconds', number: 2.6 }, question: 'q5', answer: { at: iso(T0), chose: 'ship' },
     }
     w.store['resultAsked:o5'] = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
-    // Shown an hour ago, so the result is due to go and the reader itself reads no record at this start.
     w.store.typedShown = { v: 1, at: iso(T0 + KEEP_DAYS * DAY), shown: [`o5:decide:${iso(T0)}`] }
+    delete w.store['sweep:last']
   }
   await w.clock.advance(KEEP_DAYS * DAY + HOUR)
-  const SAID = `${FAILED}read what Dan typed at the questions of the result of offer o5 (the store could not be read), so that result is kept at this start`
-  // The store refuses one read a start, each in turn, until the refused one is the read of the record beside the result.
-  let hit = 0
-  for (let n = 1; n <= 40 && hit === 0; n++) {
-    seed()
-    w.logs.length = 0
-    w.tctl.readFailsAt = n
-    await again($, w, `s${n}`)
-    w.tctl.readFailsAt = undefined
-    if (!w.logs.some(l => l.startsWith(SAID))) continue
-    hit = n
-    expect(kept(w).map(r => r.offer)).toEqual(['o5'])
-    expect(w.store['resultAsked:o5']).toBeDefined()
-    expect(w.logs.filter(l => l.includes('read the results waiting at this start'))).toEqual([])
-    expect(w.logs.join('\n')).not.toContain('was the cache cold')
+  const SAID = `${FAILED}clear out its store (`
+  let started = 0
+  const startsRefusedARead = async (refuseTheReadNumbered: (n: number) => void, wasRefused: () => boolean, stop: () => void) => {
+    let saidByTheClearingOut = 0
+    let cleared = 0
+    for (let n = 1; n <= 400 && cleared < 3; n++) {
+      seed()
+      w.logs.length = 0
+      refuseTheReadNumbered(n)
+      await again($, w, `s${(started += 1)}`)
+      const refused = wasRefused()
+      stop()
+      const left = [w.store['result:o5'], w.store['resultAsked:o5']].filter(v => v !== undefined).length
+      expect([0, 2]).toContain(left)
+      expect(w.logs.join('\n')).not.toContain('was the cache cold')
+      if (!refused) cleared += 1
+      if (!w.logs.some(l => l.startsWith(SAID) && l.includes('the store could not be read'))) continue
+      saidByTheClearingOut += 1
+      expect(left).toBe(2)
+      expect(w.logs.filter(l => l.includes('read the results waiting at this start'))).toEqual([])
+    }
+    expect(cleared).toBe(3)
+    expect(kept(w)).toEqual([])
+    expect(w.store['resultAsked:o5']).toBeUndefined()
+    return saidByTheClearingOut
   }
-  expect(hit).toBeGreaterThan(0)
-  // The control: with every read answered the same result is removed.
-  seed()
-  await again($, w, 'last')
-  expect(kept(w)).toEqual([])
+  const versionedOnly = await startsRefusedARead(n => (w.tctl.readFailsAt = n), () => w.tctl.readFailsAt === undefined, () => (w.tctl.readFailsAt = undefined))
+  const ofAnyKind = await startsRefusedARead(n => (w.ctl.readOfAnyKindFailsAt = n), () => w.ctl.readOfAnyKindFailsAt === undefined, () => (w.ctl.readOfAnyKindFailsAt = undefined))
+  expect(versionedOnly).toBeGreaterThan(0)
+  expect(ofAnyKind).toBeGreaterThan(versionedOnly)
 })
 
 // ---- Results beside an urgent patch whose checkout has no GitHub remote ----

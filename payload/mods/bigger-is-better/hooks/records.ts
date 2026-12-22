@@ -1,21 +1,3 @@
-// The bigger is better guard's record files, and the one way any feature of the mod writes or reads
-// them: where they are kept, what every line carries, the shell calls that write, read and rotate
-// them, and the mod's own failure line. The first half is pure, so the mod's tests and the
-// repository's shell suite (tests/test-bigger-is-better-records.sh, which runs these scripts against a
-// real /bin/sh) read the same words the mod runs. The second half is what a feature calls.
-//
-// The files, in a folder beside ~/.claude and never inside it, so the sync never carries them and
-// no mod's store is touched by reading them:
-// - decisions.jsonl: every offer made and every choice Dan gave. Never rotated: it is what the
-//   reviews count from, and a few dozen lines a day stay small.
-// - events.jsonl: what the mod did that is no decision (loaded, an offer refused, a picker refused
-//   or left unanswered). Moved aside whole at a session start once it is over ROTATE_BYTES, into
-//   rotated/, and nothing is deleted.
-// - errors.jsonl: the mod's own failures, each written by a call of its own, so the failure of a
-//   write to one of the other two is still kept.
-// - archive.jsonl: a record moved out of the mod's store, whole, under its store key. Appended to
-//   and never rotated here; pruning it to one year comes with claude-config#5555.
-
 import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { GUARD_SAID, MOD } from './feature.ts'
@@ -132,7 +114,69 @@ export const SEEN_SCRIPT = [
 /** The call that prints which of `sessions` the events files in `dir` hold a line of. */
 export const seenArgv = (dir: string, sessions: readonly string[]): string[] => ['/bin/sh', '-c', SEEN_SCRIPT, MOD, dir, ...sessions]
 
-/** How a session is named where it is handed to a shell call: a word of letters, digits and dashes. */
+export const ARCHIVE_KEEP_DAYS = 365
+export const ARCHIVE_PRUNE_MS = 30_000
+
+const ENDED_PASS_LINE_MARKS = ['"kind":"archived"', '"key":"pass:', '"ended":{'] as const
+
+const PRUNE_AWK = String.raw`
+function strip(s, i, j, n, c, depth, instr, esc) {
+  while ((i = index(s, "\"typed\":[")) > 0) {
+    depth = 0; instr = 0; esc = 0; n = length(s)
+    for (j = i + 8; j <= n; j++) {
+      c = substr(s, j, 1)
+      if (instr) { if (esc) esc = 0; else if (c == "\\") esc = 1; else if (c == "\"") instr = 0 }
+      else if (c == "\"") instr = 1
+      else if (c == "[") depth++
+      else if (c == "]") { depth--; if (depth == 0) break }
+    }
+    if (j > n) return s
+    if (substr(s, j + 1, 1) == ",") j++
+    else if (substr(s, i - 1, 1) == ",") i--
+    s = substr(s, 1, i - 1) substr(s, j + 1)
+  }
+  return s
+}
+function at(s) { return match(s, /^\{"v":[0-9]+,"kind":"[^"]*","at":"[^"]*"/) ? substr(s, RSTART + RLENGTH - 25, 24) : "" }
+function endedPassKeptForGood(s) { return ${ENDED_PASS_LINE_MARKS.map(mark => `index(s, ${JSON.stringify(mark)})`).join(' && ')} }
+function expired(s, a) { a = at(s); return a != "" && a < cut && !endedPassKeptForGood(s) }
+`
+
+export const ARCHIVE_PRUNE_SCRIPT = [
+  'd=$1; cut=$2',
+  'f=$d/archive.jsonl; t=$d/archive.jsonl.pruning',
+  `prog='${PRUNE_AWK}'`,
+  'carry() { awk -v cut="$cut" "$prog"\'{ if (!expired($0)) print strip($0) }\' >> "$f"; }',
+  'if [ -e "$t" ]; then carry < "$t" || exit 1; rm "$t" || exit 1; fi',
+  '[ -f "$f" ] || { echo 0; exit 0; }',
+  'n=$(awk -v cut="$cut" "$prog"\'{ if (expired($0) || index($0, "\\"typed\\":[")) n++ } END { print n + 0 }\' "$f") || exit 1',
+  '[ "$n" -gt 0 ] || { echo 0; exit 0; }',
+  'mv "$f" "$t" || exit 1',
+  'read=0',
+  'while size=$(($(wc -c < "$t"))) && [ "$size" -gt "$read" ]; do',
+  '  tail -c "+$((read + 1))" "$t" | carry || exit 1',
+  '  read=$size',
+  'done',
+  'rm "$t" || exit 1',
+  'echo "$n"',
+].join('\n')
+
+export const archivePruneArgv = (dir: string, cutMs: number): string[] => ['/bin/sh', '-c', ARCHIVE_PRUNE_SCRIPT, MOD, dir, new Date(cutMs).toISOString()]
+
+export const ARCHIVE_ENDED_SCRIPT = [
+  'f=$1; t=$1.pruning',
+  'whichFilesAreThere() { ls -i "$f" "$t" 2>/dev/null; }',
+  'before=$(whichFilesAreThere)',
+  '[ -n "$before" ] || exit 0',
+  'for p in "$t" "$f"; do [ ! -e "$p" ] || [ -r "$p" ] || { echo "$p could not be read" >&2; exit 1; }; done',
+  `found=$(for p in "$t" "$f"; do [ ! -e "$p" ] || cat "$p"; done | ${ENDED_PASS_LINE_MARKS.map(mark => `grep -a -F -e '${mark}'`).join(' | ')} | sed -n -e 's/^.*"key":"\\(pass:[0-9a-f]*\\)".*$/\\1/p')`,
+  '[ "$(whichFilesAreThere)" = "$before" ] || { echo "$f was moved by a pruning while it was searched" >&2; exit 1; }',
+  '[ -z "$found" ] || printf \'%s\\n\' "$found"',
+  'exit 0',
+].join('\n')
+
+export const archiveEndedArgv = (dir: string): string[] => ['/bin/sh', '-c', ARCHIVE_ENDED_SCRIPT, MOD, `${dir}/${ARCHIVE}`]
+
 export const SESSION_WORD = /^[A-Za-z0-9-]{1,100}$/
 
 export type Lines = { lines: Record<string, unknown>[]; unread: number }
@@ -158,16 +202,6 @@ export const linesIn = (text: string): Lines => {
   }
   return { lines, unread }
 }
-
-// ---- What a feature calls ----
-//
-// A feature writes a line with `event` (the events file) or `logged` (the decisions file), reads
-// one of the files with `readRecords`, and reports a failure of the mod's own with `failed`. A
-// feature never runs a shell call against the folder itself: the folder, the format of a line and
-// the failure line would then each have a second home.
-//
-// Everything here that takes `$` is a function declaration: past an import, the engine follows `$`
-// into a function declaration and into nothing else, so one written as a const fails the load.
 
 const APPEND_MS = 5_000
 const READ_MS = 10_000
@@ -611,7 +645,30 @@ export async function logged($: EngineInterface, file: string, kind: string, res
     return false
   }
 }
-/** One line appended to the events file: what the mod did that is no decision. Never throws. */
+export async function archivedAway($: EngineInterface, records: readonly { key: string; value: unknown }[]): Promise<void> {
+  if (records.length === 0) return
+  const { dir } = await folderOf($)
+  const head = await lineFor($, 'archived', {})
+  const text = records.map(r => `${JSON.stringify({ ...head, key: r.key, value: r.value })}\n`).join('')
+  const { r } = await started($, appendArgv(dir, ARCHIVE), { stdin: text, timeoutMs: APPEND_MS })
+  if (r.exitCode !== 0) throw new Error(`the archive lines could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+}
+
+export async function archivePruned($: EngineInterface): Promise<number> {
+  const { dir } = await folderOf($)
+  const { r } = await started($, archivePruneArgv(dir, (await $.clock.now()) - ARCHIVE_KEEP_DAYS * 24 * 60 * 60 * 1000), { timeoutMs: ARCHIVE_PRUNE_MS })
+  if (r.exitCode !== 0) throw new Error(firstLine(r.stderr) || `the pruning exited ${r.exitCode}`)
+  return Number(r.stdout.trim()) || 0
+}
+
+export async function archivedEnded($: EngineInterface): Promise<Set<string>> {
+  const { dir } = await folderOf($)
+  const { r } = await started($, archiveEndedArgv(dir), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`${ARCHIVE} could not be searched: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error(`the search of ${ARCHIVE} printed more than could be read whole`)
+  return new Set(r.stdout.split('\n').filter(Boolean))
+}
+
 export async function event($: EngineInterface, kind: string, rest: LineRest): Promise<void> {
   await logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
 }

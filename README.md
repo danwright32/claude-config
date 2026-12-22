@@ -206,9 +206,23 @@ helper's name inside text the suite hands to something else, a fixture command f
 a list of files to copy, is not a run (#3662). Until 2026-11-25 any code line naming the helper
 counted, which put `test-slack-drafts-only-gate-runners.sh` in the gate on a fixture command and on
 the Slack gate's own walk, at 85 to 89 seconds of processor time (3 runs, 2026-11-25); CI still runs
-it on every pull request. `.claude/scanners-floor.txt` names every suite the gate selects, and
-`test-scanners-before-push.sh` holds the two equal and keeps one stand in per way a suite reads the
-tree, so a change to the rule that drops a real kind fails by name.
+it on every pull request. `.claude/scanners-floor.txt` names every suite the gate selects,
+`test-scanners-before-push.sh` holds the two equal, and `test-scanners-push-changes.sh` keeps one
+stand in per way a suite reads the tree, so a change to the rule that drops a real kind fails by name.
+
+The gate's own cases were one suite, `test-scanners-before-push.sh`, until it took 618 to 691
+seconds on a loaded Mac (load averages of 90 to 368, 2026-11-29 to 2026-12-22), past the 600 second
+cost ceiling, and stopped merges with every check passing (#3926). They are now seven suites that
+run in one world, `hooks/lib/scanners-suite-harness.sh` (the throwaway folder, the stand in for gh,
+the fixture helpers, the gate call and its deadline, and the closing checks that no fixture wrote a
+record of passes into the real state folder and that no gate call ran into its deadline), each
+check moved unchanged but two (the guard that the gate's suites are not its own subjects now finds
+the seven suites on the harness and the two that set the gate as their `H`, where it found only
+the one file before, and the #1881 check now asserts the full path of the scanner it
+names): `test-scanners-before-push.sh` (the selection, the floor and the parts that
+read the checkout), `test-scanners-push-basics.sh`, `-push-budget.sh`, `-push-stops.sh`,
+`-push-records.sh`, `-push-changes.sh` and `-push-turns.sh`. Run one after another on 2026-12-22 at
+load averages of 50 to 145 on 18 cores, the slowest took 161 seconds and all seven 642.
 
 A file stored that way never equals its payload copy byte for byte, so every comparison between the
 two sides goes through one view of the payload as it should look on THIS Mac. `claude-sync status`
@@ -7695,7 +7709,7 @@ every Bash call pays and which stays bounded only by Claude Code's limit (the si
 refusal and its ledger line, and for the process to start on a busy Mac. Measured on 2026-12-08
 at a load average of 12 to 14, nine runs each way, taken in turn, twice: an opening that passes
 took a median of 0.34 s before the change and 0.35 s after. A stop under real load was not
-reproduced: rows B1 and B5 of `test-review-before-pr-gate.sh` bring it on with a step held open
+reproduced: rows B1 and B5 of `test-review-before-pr-gate-waits.sh` bring it on with a step held open
 and a file whose presence is the stop (B2 to B4 hold the budget setting, the registered limit and
 the missing library), so no row there waits on the clock, and where the 100
 seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
@@ -7708,7 +7722,8 @@ four times a second while it waits for the stop and then ends itself (#4359).
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
-(`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, two joined by a comma), the repository as
+(`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, `CHECK NOT PASSED`, `OPENS READY`,
+`SWITCH NOT READ`, two joined by a comma), the repository as
 GitHub names it, the branch, the head. Only what resolved is written: the repository once a
 checkout of it was found, the branch and its head once the branch was found there, and a dash
 before that, so a word of the command that named nothing is never written, and no path. The line
@@ -7822,7 +7837,12 @@ Two more an eighth independent review named on 2026-12-04 from made up records:
   a call's id). It is the class of the first entry above, tags that do not pair, in another
   spelling, and it was not met for the same reason.
 
-Tests: `payload/hooks/test-review-before-pr-gate.sh`.
+Tests: `payload/hooks/test-review-before-pr-gate.sh` (the lessons review) and the suites
+beside it named `test-review-before-pr-gate-*.sh` (declared review agents, their stops and reports,
+unreadable records, waits and the gate's own time, the order, and an opening that would open
+ready where the drafts switch is on, #5605), which share their fixtures
+through `payload/hooks/lib/review-before-pr-gate-harness.sh`. The checks are split across them so
+that none nears the suite cost ceiling `run-all-tests.sh` sets (claude-config#5630).
 
 `review-after-pr-nudge.sh` (PreToolUse on Agent, advisory, 15 seconds) meets the same rule from the
 other side. When a session starts a review agent, an `Agent` call whose brief carries
@@ -7838,7 +7858,7 @@ It says nothing wherever it cannot tell: no such line, a folder that is no check
 repository, gh failing, slow or answering in another shape, a merged or closed pull request, or an
 open one from a fork's branch of the same name. Silence never claims the branch has no pull
 request. It is registered without `onFailure` block, so a crash or a timeout lets the Agent call
-go ahead. Tests: section 7 of `payload/hooks/test-review-before-pr-gate.sh`.
+go ahead. Tests: the R24 rows of `payload/hooks/test-review-before-pr-gate-order.sh`.
 
 Whether the change worked is judged by two figures the issue names, printed by
 `python3 -I tools/review-before-pr-count.py --pr-figures --from YYYY-MM-DD --to YYYY-MM-DD`: of
@@ -8083,7 +8103,7 @@ the pull request's base, or base and head, as its arguments is not read. A repos
 the two marker files is asked for nothing.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate.sh`
+origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate-order.sh`
 (the gate's reading of each record, and of what origin holds), and the last section of
 `payload/hooks/test-pr-review-gate-records.sh` (the commands that could write a pass by hand).
 
@@ -8199,8 +8219,8 @@ message, the largest gap before a call (266) and the gate's own 60 seconds, 926 
 a call's line takes to land once its hook has started was not
 read again; it is above, at 1.12 seconds at most. Not in the sample, and so not covered: a Mac
 that slept in the middle of a turn, and a picker that waited on Dan ahead of the opening in the
-same message. Tests: `hooks/test-session-record.sh` for the two functions, and section 4a of
-`hooks/test-review-before-pr-gate.sh` (rows T6) for what the gate says.
+same message. Tests: `hooks/test-session-record.sh` for the two functions, and the T6 rows of
+`hooks/test-review-before-pr-gate-waits.sh` for what the gate says.
 
 #### Scoring the review itself
 
@@ -14768,11 +14788,15 @@ tree tested. A run that could not take a turn (its turn folder could not be made
 draft's turn, so it stops rather than mark the draft ready.
 
 The switch is `.claude/drafts-until-turn.json` on a repository's default branch, holding
-`{"enabled": true}`; this repository's is on. Three things read it, all through
+`{"enabled": true}`; this repository's is on. Four things read it, all through
 `lib/drafts_until_turn.py` so they never disagree about what a draft means in a repository:
 
 - The orchestrate skill's opening step runs `python3 ~/.claude/hooks/lib/drafts_until_turn.py read
-  --repo <owner>/<name>` and opens with `--draft` where it prints `on`.
+  --repo <owner>/<name> --any-account`, the read the gate makes, and opens with `--draft` where it
+  prints `on`.
+- The opening gate (`hooks/review-before-pr-gate.sh`) reads it for a `gh pr create` that opens no
+  draft, and refuses the opening where it is on or cannot be read ("The opening gate refuses a pull
+  request opened ready where the switch is on", below).
 - The merge helper reads it once a run, and only for a draft: on, it marks the draft ready at its
   turn, and a draft base of a stacked pull request held only by being a draft is waited for rather
   than read as held. A draft base that conflicts or has a check that did not pass still stops it at
@@ -14788,11 +14812,95 @@ Only a JSON object whose `enabled` is the JSON `true` is on, and one whose `enab
 off. No file (GitHub's 404) is off. A file that is there but says neither (empty, not JSON, not an
 object, no `enabled` set to true or false) is broken, and a read that failed any other way is
 unread: neither is ever read as off. The helper stops, naming which; the sorter asks Dan, saying
-which.
+which; the opening gate refuses an opening that is no draft, saying which.
 
-What it does not do. Nothing refuses a pull request opened ready where the switch is on yet: the
-opening gate is unchanged, so such a pull request is tested on every push as before, and #5605
-adds that refusal. The sync's own pull requests (`claude-sync`) open ready and merge themselves,
+The reader's commands. `read --repo <owner>/<name>` asks GitHub with gh (or the program
+`DRAFTS_UNTIL_TURN_GH` names in its place), as the account `GH_TOKEN` names or the active one, in
+one call that names no ref. `--any-account` and `--within <seconds>` are for a caller that has not
+read the repository itself and for one with a time limit of its own (the opening gate is both,
+below). `judge --rc <gh's exit>` judges a read another caller made, from gh's output and error on
+standard input. Each prints one line, `on`, `off <no-switch|switched-off>`, `broken <why>` or
+`unread <why>`, and exits `0` for on and off, `2` for broken and unread, `64` for a usage error.
+
+**The opening gate refuses a pull request opened ready where the switch is on (#5605).** Only the
+skill's text asked a session to open with `--draft`, so a session on an older copy of the skill, or
+one opening a pull request by hand, opened it ready and it was tested on every push before its
+turn. Dan chose on 2026-12-21 to enforce it. `hooks/review-before-pr-gate.sh` now asks, before the
+opening check and before either review, whether the `gh pr create` it is judging opens a draft:
+
+- A `gh pr create` that opens a draft passes this step with GitHub asked nothing, whatever the
+  switch says.
+- One that opens no draft has the switch of its repository read (the repository `--repo` names, or
+  else origin's). On, it is refused as `OPENS READY`, saying to run it again with `--draft` and
+  that the merge helper marks the pull request ready at its turn. Off, or no switch file, it goes on
+  to the opening check and the reviews exactly as before.
+- A switch that is broken or could not be read is refused as `SWITCH NOT READ`, naming which and
+  why, since the gate cannot say the switch is off. So is an opening whose repository neither
+  `--repo` nor origin's address names as `<owner>/<name>` (GitHub is asked nothing for it), and one
+  judged with `lib/drafts_until_turn.py` or `python3` missing. Adding
+  `--draft` passes the step in each case, which is what the skill's opening step asks for where the
+  switch stays unread or is broken.
+
+Neither refusal has an override, and each leaves its line in `pr-opening-refusals.tsv` under its
+own case. Nothing is started for a refused head: the review of it is asked for when the opening
+is run again.
+
+Whether the command opens a draft is read as gh reads its words (`lib/pr-opening.sh`, `PO_DRAFT`).
+The last spelling wins, so `--draft --draft=false` opens no draft and `--draft=false -d` opens one.
+`--draft=<value>` and `-d=<value>` are a draft only for the values gh takes as true (`1`, `t`, `T`,
+`TRUE`, `true`, `True`). A `--draft` that is another flag's value (`--title --draft`) or stands
+behind a bare `--` is no draft. A word the shell expands before gh sees it (one holding `$` or a
+backquote) is read where it is a flag's own value, as in `--title "$TITLE"` or `--body "$(cat
+body.md)"`. Standing where gh reads a flag (`--draft $EXTRA`), it could take `--draft` as its value
+or switch it off again, so the command is read as one that may open ready, and where the switch is
+on the refusal names the word. Where the switch is broken or unread such a command is refused as
+`SWITCH NOT READ` too, and its next step is to write `--draft` and the other flags out as words of
+their own, never to add the `--draft` it already has. A value written with no quotes, which the shell may cut into
+several words or into none, is read as it is written, as the branch and the base are.
+
+The gate has not read the repository itself, as the helper and the sorter have by the time they
+ask, so it asks with `read --repo <owner>/<name> --any-account`. GitHub answers 404 both for a
+repository with no switch file and for a repository the asking account cannot see, so no file
+counts as off only once the repository itself has answered that account (`gh api
+repos/<owner>/<name>`). An account GitHub refuses or hides the repository from (401, 403, 404)
+gives way to each other account gh is logged in as on the Mac, asked by its own token, and where
+none can read the repository the answer is unread, never off. The account `gh auth status` marks
+active was asked first, so it is not asked a second time by its token. The switch belongs to the
+repository, so whichever account reads it gives the same answer. Any other failure (no network, gh
+missing, no answer in time) is unread at once, with no other account asked. This read is the one
+call the gate makes to GitHub, and it runs inside the gate's own time ("Its own time" above): the
+gate hands the reader what is left of the time it gives its waits (`--within <seconds>`, from
+`gb_left`), and every gh call of the read shares it. A gh that hangs is therefore the reader's own
+`unread`, and the gate's `SWITCH NOT READ`, before the gate's stop (`GB_STOP`), where the reader's
+own wait for a gh call (`READ_SECONDS`), the longer of the two, would have ended as the stop's
+`RECORD NOT READ`. With no time left nothing is asked. The helper's and the sorter's plain read
+keeps `READ_SECONDS` a call.
+
+The sync's own pull requests are not refused, and the gate holds no exemption for them (the open
+question of #5605, answered with its recommended choice, "Let them through until phase 4 moves
+them into the turn", under Dan's standing rule for this repository and not put to him). The gate
+is a `PreToolUse` hook on Bash, and it judges the command a session hands to Bash. The sync opens
+its pull request with a `gh pr create` that `claude-sync` runs itself (`sync_pr_open`), so no Bash
+command ever spells it, whether the scheduled job runs the sync or a session runs `claude-sync
+push`. What tells the two apart is therefore only where the `gh pr create` is written: in a
+session's own command it is judged, and nothing in the command (a `sync/` branch after `--head`,
+the sync's title or body) passes it as the sync's. Phase 4 changes `claude-sync` itself.
+
+What this does not cover. The gate reads `gh pr create` and its alias `gh pr new`, and no other way
+to open a pull request: a `gh api` call to a `pulls` endpoint, a GraphQL `createPullRequest`
+mutation, `curl`, and a gh alias of the user's own are read by no opening gate, for a draft or for
+the reviews. `gh pr ready` is not read either, so a session can still mark its own draft ready
+before its turn; the skill tells it not to. The repository is the one `--repo` or origin names, so
+a `GH_REPO` set in front of the command is not followed.
+
+`gh pr create --web` with no `--draft` is refused where the switch is on like any other opening
+that is no draft. gh refuses the two together: review 1 of #5605 found the words "the `--draft`
+flag is not supported with `--web`" in the gh on this Mac (2.89.0, 2026-12-21). So for an opening
+gh reads as one in the browser (`--web`, `-w`, `--web=true`; `PO_WEB` in `lib/pr-opening.sh`) each
+refusal's next step is to run it without `--web` and with `--draft` added, then show its page with
+`gh pr view --web`, and never to add `--draft` beside `--web`.
+
+What it does not do. The sync's own pull requests (`claude-sync`) open ready and merge themselves,
 outside the turn. The merge line's ahead test (`lib/merge-ahead.sh`, ELIGIBLE) still refuses a
 draft, so with every pull request a draft until its turn the line starts no ahead test here (Dan,
 2026-12-21: it stays so).
@@ -20961,16 +21069,61 @@ can hold a `claude -p` exit past the line, up to those limits (a git read 10 sec
 of a merge 20, mod-kit's git 3); bounding them is #5009. A session with no call
 waiting ends as it did. What
 was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)" and "The programs
-an end waits on stop with its wait (#5005)". At a session
-start, where no sweep has finished in the last day, the mod removes ended passes, passes their
-session left behind and offers no pass
-names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code
-allows; `decisions.jsonl` keeps every offer whole. The records are kept in
-`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value that
+an end waits on stop with its wait (#5005)". The store
+holds 4,194,304 characters and Claude Code refuses every write past that, so the mod clears it out
+(#5555): every kind of record it keeps has one removal rule, in the table `REMOVAL_RULES` of
+`hooks/settled.ts`, and a write to a key with no rule there throws before the store is asked
+(`tests/test-bigger-is-better-store-keys.sh` reads the keys out of the hooks and fails for one the
+table does not cover). A record that is settled by its rule is written whole to `archive.jsonl`
+and only then removed, at the version it was read at; the words Dan typed at a question are left
+out of the archive line. What is never settled: a question Dan has not answered, a pass that
+still passes for more than one session, an offer waiting on him in a session still open, a pick
+of the bigger version a job was claimed under whose result is not settled, a result waiting on
+him, and anything a record that stays still names. A pick of the bigger version that nothing was
+ever claimed under and that has no result is moved to the archive 90 days after Dan picked it
+(`UNBUILT_BIGGER_PICK_KEEP_DAYS`; Dan, 2026-12-21), and the `swept` line counts those as
+`unbuiltPicks`. An offer, a claim that has ended or a dispatch of a session that has closed is
+settled a day after the session is first seen closed (the sessions open are read from
+`~/.claude/sessions`), and otherwise `KEEP_DAYS` days after it was last touched. A claim that
+has not ended is not settled by its session closing: one kept for a single session leaves
+`KEEP_DAYS` days after its last use. The list of open
+sessions is believed only when it reads whole and names the session doing the clearing out;
+otherwise no session is taken for closed. A session that starts takes itself out of the sessions
+seen closed, and one that has touched a record since it was seen closed is counted closed only
+from the clearing out that next finds it closed, so a session resumed and quit again keeps what
+it made for a day more. The record of a worktree built on no branch leaves `KEEP_DAYS` after its
+folder is first seen gone. One session clears out at a time: its turn is free to take once it is
+30 minutes old or the session holding it is no longer open. The clearing out
+runs at a session start, or after a write of a session open longer, at most once a day, and at
+once when the store refuses a write for size (that one does not count as the day's, so the
+daily one, which also prunes the archive file while it holds its turn, still runs):
+that write is then tried once more, and only a
+second refusal reaches the session, saying how full the store is and which of six things
+happened (records are still moving out, another session holds the turn and since when, the
+archive file could not be written so the finished records stay, records moved out and it is
+still full, nothing in it is finished, or the clearing out failed). A clearing out that stopped
+early says why in its `swept` line (`cutShortBy`), and only one that ran out of the time a tool
+call has carries on after the call. The
+`swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the
+platform's own figures from the refusal (`platformWould`, `platformLimit`) and the size of the
+write (`writeChars`). Every `swept` line says whether the list of open sessions was believed
+(`openSessions`), and where it was not, why, with the error of a listing that failed
+(`openSessionsError`): no session is taken for closed then. Its counts of records that did not
+read and of lasting passes left idle (`unread`, `idle`) are left off a line whose clearing out
+stopped before it judged the store, so a zero there was counted. A session is told once when
+the store is past 80% of its limit after a clearing out. A session resumed after its offer was
+archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
+The records are kept in
+`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves every file, and a value that
 is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
-moved aside whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`,
-written by a call of its own. Beside them is `pages/`, one page an offer Dan asked to have
+moved aside whole into `rotated/` at a session start once it is over 4 MiB; `errors.jsonl`,
+written by a call of its own; and `archive.jsonl`, one line a record moved out of the store,
+whose lines are dropped once they are a year old, but for the line of a pass that ended, which is
+kept for good because it is what stops a branch getting a fresh pass if the guard seeds its store
+again (Dan, 2026-12-21). The search for those lines reads the archive file and the copy a pruning
+moves aside (`archive.jsonl.pruning`), and gives no answer where either moved while it read.
+Beside them is `pages/`, one page an offer Dan asked to have
 explained, written whole each time and never removed by the guard. Every line of the three files
 carries a format version and whether the session was headless. Every step of a hook that can fail
 (the reading of one checkout, one merge, the turn end's reading of what is owed) runs through
@@ -21018,9 +21171,12 @@ branch merges, and a released job is sized against the version asked for. A revi
 branch is not judged, and is logged `not-judged` once a session: its shape is one constant in
 `hooks/agents.ts`, which the orchestrate skill's suite reads its brief against, and every branch
 under the `review/` that shape opens with counts as one, as does every branch that ends as it does
-(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). Dispatch records
-`KEEP_DAYS` days old go at a session start, and so do the records beside an agent's pass that old,
-once the pass is gone or has ended. Its passes need Claude Code 2.1.333 or newer: on an older one
+(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). A dispatch record is moved
+to the archive by the daily clearing out (`hooks/settled.ts`, #5555) `KEEP_DAYS` days after it
+was recorded, or a day after its session is first seen closed. The record beside an agent's
+pass is moved `KEEP_DAYS` days after it was kept, once that pass no longer passes, and for an
+urgent patch once its question is answered, due or gone. Its passes need Claude Code 2.1.333
+or newer: on an older one
 none is kept, and it says once a session that this Claude Code is too old for it to judge changes
 and which release it needs. After that line a call of any of its tools that meets the same failure
 is refused in a few words that point back to it, never with advice to send the call again, and
@@ -21311,12 +21467,13 @@ The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file: what
 followed each would have held line, picks by pairing, exemptions, every exempt pairing with the jobs
-it let through, questions unanswered, merges with no result, judgement time and how long each
+it let through, questions unanswered, merges with no result, judgement time, how long each
 merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
-merge command, with its milliseconds, the offers it read and the picks it looked up, #4811). A
-count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than the
-test bar as not yet measured. The end of turn issue review carries one line about the guard, at most
-once a week
+merge command, with its milliseconds, the offers it read and the picks it looked up, #4811), and
+how full the store was at its newest clearing out (the `swept` line's characters and limit, #5555).
+A count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than
+the test bar as not yet measured. The end of turn issue review carries one line about the guard,
+at most once a week
 and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
 day, merges with no result, exemptions past their bar, a record file that could not be read, a read
 of the stored offers before a merge that took more than half the 10 seconds a guard has. A line that
