@@ -474,6 +474,16 @@ many as fit in 256 characters, and counts the rest along with every key the reco
 which the served app chooses. A `start` that cannot make the run's folder under `kept` exits 8
 with `start-error` and names that folder; it is never reported as `run-not-kept`.
 
+How much of a file in the receipt folder is read at all is held to a limit too (#5382, #5578), by
+one read every reader shares, `verification.read_capped`. The end of a log reads only its last
+4096 bytes. Anything read whole has a limit, and a file past it is refused by its name and size,
+unread: a picture past 16 MiB (`screenshots-picture-too-large`), a receipt beside the run past
+1 MiB (refused as `receipt-disagrees`), and, in `shoot_native.py`, an `areas.json` past 1 MiB or
+a row count past 1 KiB. A test in `test_receipt_folder.py` reads the harness and `shoot_native.py`
+and fails, naming the file and line, on any read of a receipt folder file outside that one read,
+or on a limit handed to it that is not one of the limits the test lists, each with its basis:
+measured from kept runs, fixed by the file's format, or chosen where there was nothing to measure.
+
 The receipt folder itself cannot be swapped for another (#5352). Every profile refuses the
 renaming, removing, replacing and making of each receipt folder's name, of the folder they are
 all in, and of each run's `worktree`, so no app can leave a symlink where the harness then writes
