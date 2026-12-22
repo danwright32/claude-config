@@ -1,20 +1,4 @@
 #!/bin/bash
-# The bigger is better guard's record files (claude-config#4178), written, read and rotated by a REAL
-# /bin/sh on throwaway folders, with the folder rule and every shell call imported from
-# payload/mods/bigger-is-better/hooks/records.ts itself, never a copy. The mod's own tests run with no
-# shell, so they answer for these calls with a fake (tests/world.ts); this suite holds the calls to
-# what that fake assumes, and measures where the writes LAND rather than trusting the variable that
-# is meant to move them (L322, L528).
-#   - With CLAUDE_BIGGER_IS_BETTER_DIR's value handed in, every line lands in that folder and nothing
-#     is made under HOME; with none, the lines land in HOME's .claude-bigger-is-better; a value that
-#     is no absolute path gives no folder at all.
-#   - An append adds a line and never replaces the file, and a decisions file that cannot be written
-#     does not stop the errors file being written by its own call (L561).
-#   - The read hands back every line as it was written and changes nothing, reads a file not there
-#     yet as nothing, and fails on one it cannot read.
-#   - The rotation moves an events file over the bound aside whole, leaves one at or under the bound,
-#     never touches the decisions or errors file however big, and a name already taken or a rename
-#     that fails leaves the events file where it was, byte for byte.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -37,7 +21,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=22
+EXPECTED=27
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -376,6 +360,130 @@ const seeded = () => {
   const wrong = F.REAL_CASES.cases.map(([path, real], i) => (printed[i] !== undefined && R.plain(printed[i]) === `${b}/${real}` ? '' : `${path}: ${printed[i]}`)).filter(Boolean)
   say(`the read of where paths really are prints one line a path and, on this machine's shell and disk, where each of the ${F.REAL_CASES.cases.length} cases the test world's stand in is held to says it is`,
     r.status === 0 && printed.length === F.REAL_CASES.cases.length && wrong.length === 0, `status=${r.status} lines=${printed.length} stderr=${(r.stderr ?? '').trim().slice(0, 120)} wrong=${wrong.join(' | ')}`)
+}
+{
+  n++
+  const d = home()
+  const T = Date.UTC(2026, 11, 21, 15, 0, 0)
+  const DAY = 24 * 60 * 60 * 1000
+  const line = (at, key, value) => JSON.stringify(lineOf('archived', at, 's1', false, { key, value }))
+  const typed = [{ at: 'x', day: 'y', words: 'a ] bracket, a "quote" and a \\ slash' }]
+  const kept = [
+    line(T - 10 * DAY, 'owed:mid', { id: 'mid', parts: { header: 'On return', typed, wording: 2 }, offer: 'o1' }),
+    line(T - 10 * DAY, 'owed:first', { parts: { typed, header: 'On return' } }),
+    line(T - 10 * DAY, 'owed:last', { parts: { header: 'On return', typed: [] } }),
+    line(T - 10 * DAY, 'resultAsked:only', { typed }),
+    line(T - 364 * DAY, 'offer:clean', { id: 'clean', note: 'typed words are not a list here', typed: 'no' }),
+  ]
+  const old = line(T - 366 * DAY, 'offer:old', { id: 'old' })
+  const junk = 'not a line of the guard at all'
+  const file = `${d}/archive.jsonl`
+  const aside = `${file}.pruning`
+  const none = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
+  const noneMade = existsSync(file)
+  writeFileSync(file, [old, ...kept, junk].map(l => `${l}\n`).join(''))
+  const first = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
+  const after = text(file).split('\n').filter(Boolean)
+  const read = after.slice(0, 5).map(l => { try { return JSON.parse(l) } catch { return { unread: l } } })
+  const want = [
+    { id: 'mid', parts: { header: 'On return', wording: 2 }, offer: 'o1' },
+    { parts: { header: 'On return' } },
+    { parts: { header: 'On return' } },
+    {},
+    { id: 'clean', note: 'typed words are not a list here', typed: 'no' },
+  ]
+  const values = JSON.stringify(read.map(l => l.value)) === JSON.stringify(want)
+  const before = text(file)
+  const ino = lstatSync(file).ino
+  const second = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
+  const untouched = text(file) === before && lstatSync(file).ino === ino
+  writeFileSync(aside, [old, kept[0]].map(l => `${l}\n`).join(''))
+  const third = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
+  const carried = text(file).split('\n').filter(Boolean)
+  say('the pruning of the archive file drops a line older than its keep that is not the line of an ended pass (which the last check here shows is kept), takes every list of typed words out of the lines it keeps and leaves them JSON, keeps a line it cannot date, prints how many lines it dropped or changed, leaves a file with nothing to prune untouched, makes no file where there is none, and carries a file left aside back in',
+    R.ARCHIVE_KEEP_DAYS === 365 && none.status === 0 && none.stdout === '0\n' && !noneMade
+      && first.status === 0 && first.stdout.trim() === '5' && after.length === 6 && values && after[4] === kept[4] && after[5] === junk && !after.includes(old) && !text(file).includes('bracket') && !existsSync(aside)
+      && second.status === 0 && second.stdout === '0\n' && untouched
+      && third.status === 0 && carried.length === 7 && !carried.includes(old) && !text(file).includes('bracket') && !existsSync(aside),
+    `none=${none.status}:${none.stdout.trim()}:${noneMade} first=${first.status}:${first.stdout.trim()}:${(first.stderr ?? '').trim().slice(0, 200)} lines=${after.length} values=${values}:${JSON.stringify(read.map(l => l.value)).slice(0, 400)} second=${second.status}:${second.stdout.trim()}:${untouched} third=${third.status}:${carried.length}:${existsSync(aside)}`)
+}
+{
+  n++
+  const d = home()
+  const T = Date.UTC(2026, 11, 21, 15, 0, 0)
+  const line = (kind, key, value) => JSON.stringify(lineOf(kind, T, 's1', false, { key, value }))
+  const file = `${d}/archive.jsonl`
+  const absent = run(R.archiveEndedArgv(d))
+  writeFileSync(file, [
+    line('archived', 'pass:0a1b2c', { subject: '/w/app@12-faster-report', ended: { at: 'x', why: 'merged', pr: 34 } }),
+    line('archived', 'pass:ffee00', { subject: '/w/app@13-live' }),
+    line('archived', 'offer:o1', { id: 'o1', note: 'an offer that says "ended":{ in its words' }),
+    line('swept', 'pass:123abc', { ended: { at: 'x' } }),
+    line('archived', 'pass:77aa77', { subject: '/w/app@14-done', ended: { at: 'y', why: 'merged' } }),
+  ].map(l => `${l}\n`).join(''))
+  const found = run(R.archiveEndedArgv(d))
+  say('the search of the archive file prints the key of each pass that had ended when it was moved out and of nothing else, and prints nothing where there is no file yet',
+    absent.status === 0 && absent.stdout === '' && found.status === 0 && found.stdout === 'pass:0a1b2c\npass:77aa77\n',
+    `absent=${absent.status}:${JSON.stringify(absent.stdout)} found=${found.status}:${JSON.stringify(found.stdout)}:${(found.stderr ?? '').trim().slice(0, 120)}`)
+}
+{
+  n++
+  const d = home()
+  const T = Date.UTC(2026, 11, 21, 15, 0, 0)
+  const file = `${d}/archive.jsonl`
+  if (isRoot) unmeasured('the search of the archive file fails on a file it cannot read', 'running as root, which no file mode refuses')
+  else {
+    writeFileSync(file, `${JSON.stringify(lineOf('archived', T, 's1', false, { key: 'pass:0a1b2c', value: { subject: '/w/app@12-faster-report', ended: { at: 'x', why: 'merged', pr: 34 } } }))}\n`)
+    const readable = run(R.archiveEndedArgv(d))
+    chmodSync(file, 0o000)
+    const shut = run(R.archiveEndedArgv(d))
+    chmodSync(file, 0o600)
+    say('the search of the archive file fails, with nothing printed, on a file it cannot read, though the same file read while it could be finds its ended pass',
+      readable.status === 0 && readable.stdout === 'pass:0a1b2c\n' && shut.status !== 0 && shut.stdout === '',
+      `readable=${readable.status}:${JSON.stringify(readable.stdout)} shut=${shut.status}:${JSON.stringify(shut.stdout)}`)
+  }
+}
+{
+  n++
+  const d = home()
+  const T = Date.UTC(2026, 11, 21, 15, 0, 0)
+  const line = (key, value) => JSON.stringify(lineOf('archived', T, 's1', false, { key, value }))
+  const file = `${d}/archive.jsonl`
+  const aside = `${file}.pruning`
+  const ended = (key) => `${line(key, { subject: `/w/app@${key}`, ended: { at: 'x', why: 'merged' } })}\n`
+  writeFileSync(aside, ended('pass:0a1b2c'))
+  const asideOnly = run(R.archiveEndedArgv(d))
+  writeFileSync(file, ended('pass:77aa77'))
+  const both = run(R.archiveEndedArgv(d))
+  rmSync(aside)
+  const shim = `${d}/shim`
+  mkdirSync(shim)
+  const grep = spawnSync('/bin/sh', ['-c', 'command -v grep'], { encoding: 'utf8' }).stdout.trim()
+  writeFileSync(`${shim}/grep`, `#!/bin/sh\nmv "${file}" "${aside}" 2>/dev/null\nexec ${grep} "$@"\n`, { mode: 0o755 })
+  const argv = R.archiveEndedArgv(d)
+  const moved = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', env: { ...process.env, PATH: `${shim}:${process.env.PATH}` } })
+  say('the search of the archive file finds an ended pass in the file a pruning moved aside where that is the only file, finds the passes of both files where there are both, and fails with nothing printed where the archive file is moved aside while it is searched',
+    asideOnly.status === 0 && asideOnly.stdout === 'pass:0a1b2c\n' && both.status === 0 && both.stdout.split('\n').filter(Boolean).sort().join() === 'pass:0a1b2c,pass:77aa77' && existsSync(aside) && moved.status !== 0 && moved.stdout === '',
+    `asideOnly=${asideOnly.status}:${JSON.stringify(asideOnly.stdout)} both=${both.status}:${JSON.stringify(both.stdout)} moved=${moved.status}:${JSON.stringify(moved.stdout)}:${existsSync(aside)}:${(moved.stderr ?? '').trim().slice(0, 160)}`)
+}
+{
+  n++
+  const d = home()
+  const T = Date.UTC(2026, 11, 21, 15, 0, 0)
+  const DAY = 24 * 60 * 60 * 1000
+  const line = (at, key, value) => JSON.stringify(lineOf('archived', at, 's1', false, { key, value }))
+  const file = `${d}/archive.jsonl`
+  const endedOld = line(T - 800 * DAY, 'pass:0a1b2c', { subject: '/w/app@12-faster-report', ended: { at: 'x', why: 'merged', pr: 34 } })
+  const liveOld = line(T - 800 * DAY, 'pass:ffee00', { subject: '/w/app@13-left-unused' })
+  const offerOld = line(T - 800 * DAY, 'offer:o1', { id: 'o1' })
+  const recent = line(T - 10 * DAY, 'offer:o2', { id: 'o2' })
+  writeFileSync(file, [endedOld, liveOld, offerOld, recent].map(l => `${l}\n`).join(''))
+  const pruned = run(R.archivePruneArgv(d, T - R.ARCHIVE_KEEP_DAYS * DAY))
+  const after = text(file).split('\n').filter(Boolean)
+  const found = run(R.archiveEndedArgv(d))
+  say('the pruning of the archive file never drops the line of a pass that had ended, however old, still drops a line as old of a pass that had not ended and of an offer, and the search finds that ended pass afterwards',
+    pruned.status === 0 && pruned.stdout.trim() === '2' && after.length === 2 && after[0] === endedOld && after[1] === recent && found.status === 0 && found.stdout === 'pass:0a1b2c\n',
+    `pruned=${pruned.status}:${pruned.stdout.trim()}:${(pruned.stderr ?? '').trim().slice(0, 160)} lines=${after.length}:${after.map(l => l.slice(0, 90)).join(' | ')} found=${found.status}:${JSON.stringify(found.stdout)}`)
 }
 console.log(`DONE\t${n}`)
 JS

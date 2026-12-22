@@ -101,6 +101,7 @@ hook that slow is killed and the command goes unscreened.
 The context stack: " ' ` quotes, $( and ${ substitutions, and plain ( inside a substitution.
 Inside a substitution quotes open afresh, so X="$(a "b c")" is one word.
 """
+import bisect
 import functools
 import os
 import re
@@ -5303,15 +5304,9 @@ def _quoting_bodies(s, parts):
     return bodies
 
 
-def _quoting_listed(s, gaps, listed):
-    """Whether the word after the last of gaps is an element of a list an assignment holds.
-    gaps are the stretches of s outside every quoted string, in order, that were passed since
-    listed was the answer: the last opening or closing in them decides, and listed where they
-    hold none. Only text outside a quoted string is asked, so a `NAME=(` inside one opens
-    nothing. A gap of three, (start, end, None), is a stretch _QUOTING_STRETCH_TEXT passed, read here
-    into the gaps the walk would have given only when the gaps after it answer nothing."""
+def _quoting_listed(s, gaps, listed, ends=None):
     for gap in reversed(gaps):
-        for a, b in reversed(_quoting_stretch_gaps(s, gap[0], gap[1]) if len(gap) == 3 else (gap,)):
+        for a, b in reversed(_quoting_stretch_gaps(s, gap[0], gap[1], ends) if len(gap) == 3 else (gap,)):
             last = None
             for last in _QUOTING_LIST.finditer(s, a, b):
                 pass
@@ -5320,10 +5315,10 @@ def _quoting_listed(s, gaps, listed):
     return listed
 
 
-def _quoting_stretch_gaps(s, start, end):
-    """The gaps _quoting_off_all's walk gives for s from start to end, a stretch it passed in one
-    _QUOTING_STRETCH_TEXT match: it rewrites no word there, so this is its walk without the rewrites."""
+def _quoting_stretch_gaps(s, start, end, ends=None):
     gaps, i, at, n = [], start, start, len(s)
+    if ends is None:
+        ends = _QuotingEnds(s)
     while True:
         m = _QUOTING_NEXT.search(s, at, end)
         if m is None:
@@ -5341,7 +5336,7 @@ def _quoting_stretch_gaps(s, start, end):
         while w > i and not s[w - 1].isspace() and s[w - 1] not in _QUOTING_ENDS:
             w -= 1
         gaps.append((i, w))
-        i = at = _quoting_word_end(s, w, n, None)
+        i = at = _quoting_word_end(s, w, n, ends)
     gaps.append((i, end))
     return gaps
 
@@ -5425,9 +5420,117 @@ def _quoting_past(s, i):
     return n
 
 
-def _quoting_word_end(s, j, n, probe):
-    """Where the word of s that starts at j ends, as _quoting_off_all's walk reads it: at a blank,
-    one of ;|&()<> or the end. probe is s with a line break after it, or None to make it here."""
+_QUOTING_STOPS = {"'": re.compile("'"), "$'": re.compile(r"['\\]"), '"': re.compile(r"""["`$\\]"""),
+                  "`": re.compile(r"""['"`$()}\\]""")}
+_QUOTING_STOPS_OF = {"'": "'", "$'": "$'", '"': '"', "`": "`", "(": "`", "{": "`"}
+_QUOTING_BLOCK = 4096
+
+
+class _QuotingEnds:
+    def __init__(self, s):
+        self.s = s
+        self.probe = None
+        self.whole = False
+        self.stops = {}
+        self.known = {mode: {} for mode in _QUOTING_STOPS_OF}
+
+    def __call__(self, j):
+        if self.probe is None:
+            self.probe = self.s + "\n"
+        if self.whole:
+            return self.settled(j)
+        k = _quoting_past(self.probe, j)
+        if k >= len(self.probe):
+            self.whole = True
+        return k
+
+    def _next_stop(self, mode, i):
+        key = _QUOTING_STOPS_OF[mode]
+        blocks = self.stops.get(key)
+        if blocks is None:
+            blocks = self.stops[key] = {}
+        probe, n = self.probe, len(self.probe)
+        b = i // _QUOTING_BLOCK
+        while b * _QUOTING_BLOCK < n:
+            stops = blocks.get(b)
+            if stops is None:
+                start = b * _QUOTING_BLOCK
+                found = _QUOTING_STOPS[key].finditer(probe, start, start + _QUOTING_BLOCK)
+                stops = blocks[b] = [m.start() for m in found]
+            x = bisect.bisect_left(stops, i)
+            if x < len(stops):
+                return stops[x]
+            b += 1
+        return n
+
+    def settled(self, j):
+        if self.probe is None:
+            self.probe = self.s + "\n"
+        probe = self.probe
+        n = len(probe)
+        c, after = probe[j:j + 1], probe[j + 1:j + 2]
+        if c and c in "'\"`":
+            mode, i = c, j + 1
+        elif c == "$" and after in ("'", "{"):
+            mode, i = ("$'" if after == "'" else "{"), j + 2
+        else:
+            return _quoting_past(probe, j)
+        frames, seen = [], []
+        while True:
+            e = self._next_stop(mode, i)
+            known = self.known[mode]
+            child = None
+            if e >= n:
+                end = n
+            elif e in known:
+                end = known[e]
+            else:
+                seen.append(e)
+                c = probe[e]
+                if c == "\\":
+                    i = e + 2
+                    continue
+                end = None
+                if mode in ("'", "$'"):
+                    end = e + 1
+                elif mode == '"':
+                    if c == '"':
+                        end = e + 1
+                    elif c == "`":
+                        child = ("`", e + 1)
+                    elif probe[e + 1:e + 2] in ("(", "{"):
+                        child = (probe[e + 1], e + 2)
+                elif c == "`" and mode == "`":
+                    end = e + 1
+                elif c in "'\"`(":
+                    child = (c, e + 1)
+                elif c == "$":
+                    after = probe[e + 1:e + 2]
+                    if after in ("'", "{"):
+                        child = ("$'" if after == "'" else "{", e + 2)
+                elif (c == ")" and mode == "(") or (c == "}" and mode == "{"):
+                    end = e + 1
+                if child is not None:
+                    frames.append((mode, seen))
+                    (mode, i), seen = child, []
+                    continue
+                if end is None:
+                    i = e + 1
+                    continue
+            for p in seen:
+                known[p] = end
+            if end >= n:
+                for mode, seen in frames:
+                    for p in seen:
+                        self.known[mode][p] = n
+                return n
+            if not frames:
+                return end
+            mode, seen = frames.pop()
+            i = end
+
+
+def _quoting_word_end(s, j, n, ends):
     skip_one = _quoting_patterns()[0].match
     while j < n and not s[j].isspace() and s[j] not in _QUOTING_ENDS:
         skip = skip_one(s, j)
@@ -5438,9 +5541,9 @@ def _quoting_word_end(s, j, n, probe):
         if ch == "\\":
             j += 2
         elif ch in "'\"`" or (ch == "$" and s[j + 1:j + 2] in ("'", "{")):
-            if probe is None:
-                probe = s + "\n"
-            k = _quoting_past(probe, j)
+            if ends is None:
+                ends = _QuotingEnds(s)
+            k = ends(j)
             j = k if j < k <= n else j + 1
         else:
             j += 1
@@ -5448,14 +5551,10 @@ def _quoting_word_end(s, j, n, probe):
 
 
 def _quoting_off_all(s):
-    """quoting_off with nothing known of the line's heredocs: every word of s it rewrites."""
-    out, i, n, probe = [], 0, len(s), s + "\n"
+    out, i, n, ends = [], 0, len(s), _QuotingEnds(s)
     gaps, listed = [], False
     stretch = _quoting_patterns()[1].match
-    # The text from kept on is as typed so far: it is copied out only where a word is rewritten, and
-    # most long texts have none (claude-config#5379).
     kept = 0
-    # Where the search for the next thing to read starts: i, or past a # inside a word.
     at = 0
     while i < n:
         if at == i:
@@ -5482,8 +5581,6 @@ def _quoting_off_all(s):
         while w > i and not s[w - 1].isspace() and s[w - 1] not in _QUOTING_ENDS:
             w -= 1
         gaps.append((i, w))
-        # _quoting_plain asked only of a word its pieces run to the end of, which few words are:
-        # its own walk of the pieces, done in one step.
         made, run = None, _QUOTING_PIECES.match(s, w)
         if run is not None and (run.end() == n or s[run.end()].isspace() or s[run.end()] in _QUOTING_ENDS):
             made = _quoting_plain(s, w, n)
@@ -5494,8 +5591,7 @@ def _quoting_off_all(s):
             if s[max(0, b - 2):b] == "<<" or s[max(0, b - 3):b] == "<<-":
                 made = None
         if made is not None:
-            # Asked only for a word about to be rewritten, which few words are.
-            listed = _quoting_listed(s, gaps, listed)
+            listed = _quoting_listed(s, gaps, listed, ends)
             del gaps[:]
             if listed:
                 made = None
@@ -5504,7 +5600,7 @@ def _quoting_off_all(s):
             out.append(made[0])
             kept = i = at = made[1]
             continue
-        i = at = _quoting_word_end(s, w, n, probe)
+        i = at = _quoting_word_end(s, w, n, ends)
     out.append(s[kept:])
     return "".join(out)
 
