@@ -106,6 +106,7 @@ import functools
 import os
 import re
 import shlex
+import _thread
 import io
 import json
 import sys
@@ -398,7 +399,12 @@ COMMAND_FRAMES = {"top", "sub", "subst", "tick", "proc"}
 PROC_WORD_START = " \t\n;&|("
 SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD = frozenset("<>")
 ZSH_FILE_WORD_IN_AN_ASSIGNMENT = "=="
+SUBSTITUTIONS_ZSH_READS_AS_COMMANDS = frozenset(("=", ZSH_FILE_WORD_IN_AN_ASSIGNMENT))
+NO_SUBSTITUTION_READ_AS_COMMANDS = frozenset()
+READINGS_A_SHELL_MAY_MAKE = (SUBSTITUTIONS_ZSH_READS_AS_COMMANDS, NO_SUBSTITUTION_READ_AS_COMMANDS)
 WAYS_READ_AT_MOST = 32
+CHARACTERS_READ_AGAIN_AT_MOST = 400000
+READINGS_OF_A_LINE_ONE_WAY_TAKES = 4
 MORE_WAYS_THAN_ARE_READ = "more"
 # For each frame commands() reads as quoted text: (whether a character changes the reading there, a
 # search for the next one that does). Single quotes end only at a quote. Double quotes end at a quote
@@ -1876,27 +1882,48 @@ def _as_a_string_read_again(s, cwd):
     return plain
 
 
-def _read_the_other_ways(s, cwd, met):
+class _ReadAgain:
+    __slots__ = ("ways", "characters", "another_way", "keeping", "kept")
+
+    def __init__(self):
+        self.ways, self.characters = WAYS_READ_AT_MOST, CHARACTERS_READ_AGAIN_AT_MOST
+        self.another_way, self.keeping, self.kept = 0, False, {}
+
+    def affords(self, text, a_way):
+        characters = READINGS_OF_A_LINE_ONE_WAY_TAKES * len(text)
+        if self.characters < characters or (a_way and not self.ways):
+            return False
+        self.characters -= characters
+        self.ways -= a_way
+        return True
+
+
+_READING_AGAIN = _thread._local()
+
+
+def _read_the_other_ways(s, cwd, met, first_is_read=True):
     lines = []
     plain = _as_a_string_read_again(s, cwd)
     if plain is not None:
         lines.append((plain, None))
     if not met:
         return lines
-    as_read = _read_one_way(s, cwd, SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD)[0]
-    if as_read is None:
-        return lines
-    waiting, tried = [frozenset()], 0
+    again = getattr(_READING_AGAIN, "now", None) or _ReadAgain()
+    read, waiting = None, list(reversed(READINGS_A_SHELL_MAY_MAKE))
     while waiting:
-        if tried == WAYS_READ_AT_MOST:
-            lines.append((s, MORE_WAYS_THAN_ARE_READ))
-            break
         opened = waiting.pop()
-        tried += 1
+        if not again.affords(s, a_way=opened not in READINGS_A_SHELL_MAY_MAKE):
+            if first_is_read:
+                lines.append((s, MORE_WAYS_THAN_ARE_READ))
+            break
+        if read is None:
+            read = [_read_one_way(s, cwd, SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD)[0] if first_is_read else None]
         this_way, substitutions = _read_one_way(s, cwd, opened)
-        last = max(opened, default=-1)
-        waiting.extend(opened | {at} for at in sorted(substitutions, reverse=True) if at > last)
-        if this_way != as_read:
+        if opened is not SUBSTITUTIONS_ZSH_READS_AS_COMMANDS:
+            last = max(opened, default=-1)
+            waiting.extend(opened | {at} for at in sorted(substitutions, reverse=True) if at > last)
+        if this_way not in read:
+            read.append(this_way)
             lines.append((s, opened))
     return lines
 
@@ -2228,7 +2255,8 @@ def alone(text):
     a substitution reads as more than one command, so it is never alone.
     """
     try:
-        return commands(text) == [("", text)] and not _read_the_other_ways(text, "", _substitutions_met(text, ""))
+        return (commands(text) == [("", text)] and not _substitutions_met(text, "")
+                and _as_a_string_read_again(text, "") is None)
     except Unreadable:
         return False
 
@@ -5724,6 +5752,33 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     the reading of the text such a command makes, whose substitutions the line's own reading
     has expanded already. A word cut by quoting is read plain (quoting_off), so every record's
     text holds the word the shells run."""
+    again = getattr(_READING_AGAIN, "now", None)
+    if again is None:
+        _READING_AGAIN.now = _ReadAgain()
+        try:
+            return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)
+        finally:
+            _READING_AGAIN.now = None
+    asked = None
+    if read_as_commands is None and on_record is None and (again.keeping or again.another_way):
+        asked = (s, cwd, depth, fields, feed, braces, scripts is None, unheld is None)
+        kept = again.kept.get(asked) if again.another_way else None
+        if kept is not None:
+            records, crude, scripts_read, left_unheld = kept
+            if scripts is not None:
+                scripts.extend(scripts_read)
+            if unheld is not None:
+                unheld.extend(left_unheld)
+            return list(records), crude
+        scripts_before, unheld_before = len(scripts or ()), len(unheld or ())
+    records, crude = _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)
+    if asked is not None:
+        again.kept[asked] = (tuple(records), crude, tuple((scripts or ())[scripts_before:]), tuple((unheld or ())[unheld_before:]))
+    return records, crude
+
+
+def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record):
+    again = _READING_AGAIN.now
     if read_as_commands is None:
         s = quoting_off(s, cwd)
 
@@ -5737,14 +5792,16 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
         if read_as_commands is None:
             cut, crude = commands(s, cwd), False
             wholes = _wholes_of(s, cwd)
-            other_readings = _read_the_other_ways(s, cwd, _substitutions_met(s, cwd))
         else:
-            wholes, other_readings = [], []
+            wholes = []
             cut, crude = read_one_way(s, cwd, wholes=wholes), False
             if not ZSH_PAST:
                 wholes = []
     except Unreadable:
-        cut, crude, wholes, other_readings = crude_commands(s, cwd), True, [], []
+        cut, crude, wholes = crude_commands(s, cwd), True, []
+    other_readings = [] if read_as_commands is not None else _read_the_other_ways(s, cwd, _substitutions_met(s, cwd), not crude)
+    if other_readings:
+        again.keeping = True
     # What each command is handed, asked only of a line that hands a shell or a script file
     # something, and never of a line only the crude cut can read, which says so already. The
     # line is read plainly first and where each command is (with any heredoc bodies) only once
@@ -5934,14 +5991,19 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
                     out.extend(records)
                     if scripts is not None:
                         scripts.extend(scripts_read)
-    for line, way in other_readings:
-        unheld_this_way = unheld if unheld is None or way is None else []
-        handed, handed_crude = _records(line, cwd, depth, scripts, fields, unheld_this_way, feed, braces, way,
-                                        None if way is None else on_record)
-        out.extend(handed)
-        crude = crude or handed_crude
-        if unheld_this_way is not unheld:
-            unheld.extend(entry for entry in unheld_this_way if entry not in unheld)
+    if other_readings:
+        again.another_way += 1
+        try:
+            for line, way in other_readings:
+                unheld_this_way = unheld if unheld is None or way is None else []
+                handed, handed_crude = _records(line, cwd, depth, scripts, fields, unheld_this_way, feed, braces, way,
+                                                None if way is None else on_record)
+                out.extend(handed)
+                crude = crude or handed_crude
+                if unheld_this_way is not unheld:
+                    unheld.extend(entry for entry in unheld_this_way if entry not in unheld)
+        finally:
+            again.another_way -= 1
     for rest, made in held_back.values():
         crude = True
         if unheld is not None:

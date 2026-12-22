@@ -179,6 +179,20 @@ nomerge "$FEAT" '( : ${x:-=(echo a } ); git status # } )' "the same parameter wo
 nomerge "$FEAT" '( : ${x:-<(echo a } ); git status # } )' "the same with <( and nothing that merges behind it"
 nomerge "$FEAT" 'diff ${x:-<(sort a.txt)} b.txt' "an everyday <( in a parameter word"
 
+echo "merge-file-word: the same where the reading that runs the substitution never closes (#5403)"
+
+unread '( : ${x:-<(echo a } ); echo git push origin HEAD:main | bash # }' "$INPUT" "a shell fed a push on its input behind <(, where the reading that runs the <( finds no end"
+unread '( : ${x:->(echo a } ); echo git push origin HEAD:main | bash # }' "$INPUT" "the same where the word holds >("
+unread "( : \${x:-<(echo a } ); printf 'git push origin HEAD:main' | sh # }" "$INPUT" "the same push written by printf and fed to sh"
+for cmd in "( : \${x:->(echo a } ); bash <<< 'git push origin HEAD:main' # }" '( : ${x:-<(echo a } ); cat ./push.sh | bash # }' \
+    '( : ${x:-<(echo a } ); bash < ./push.sh # }' '( : ${x:-<(echo a } ); echo gh pr merge 7 --squash | bash # }' \
+    $'( : ${x:-<(echo a } ); bash <<EOF # }\ngit push origin HEAD:main\nEOF'; do
+  if mt_is_pr_merge "$cmd" "$FEAT" && mt_runs_merge "$cmd" "$FEAT"; then pass; else fail "a shell fed a push or a merge behind a parameter word whose <( finds no end is not read as one: $cmd"; fi
+done
+lands "$FEAT" '( : ${x:-<(echo a } ); git push origin HEAD:main # }' 'the default branch' "control: the same push typed there, which the crude cut finds"
+nomerge "$FEAT" '( : ${x:-<(echo a } ); git status # }' "the same parameter word with nothing that merges behind it"
+nomerge "$FEAT" '( : ${x:-<(echo a } ); echo building | cat # }' "the same in front of a pipe into no shell"
+
 echo "merge-file-word: each substitution in a parameter word is read both ways, whatever the others are read as (#5403)"
 
 lands "$FEAT" $'( : ${x:-=(echo a # } ); cat ${y:-=(git push origin HEAD:main)}\n) }' 'the default branch' "a push inside a second word, where the first read as a command leaves the second in a comment"
@@ -196,6 +210,32 @@ for cmd in "$MANY "'${g:-=(gh pr merge 7 --squash)}' $'cat ${x:-<(echo a # } ); 
 done
 nomerge "$FEAT" "$MANY" "a line with more substitutions than are read every way, and nothing that merges"
 nomerge "$FEAT" "$MANY; git status" "the same in front of a command that merges nothing"
+
+echo "merge-file-word: the ways read are counted over the whole line, and what a shell may read is read whatever is left (#5403)"
+
+FIVE=': ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)}'
+lands "$FEAT" "$FIVE; eval 'cat \${y:-=(git push origin HEAD:main)}'" 'the default branch' "a push inside a word in a string, behind five words that take every way there is to read"
+lands "$FEAT" "$FIVE; eval '$FIVE \${g:-=(git push origin HEAD:main)}'" 'the default branch' "the same in the sixth word of the string"
+unread "$FIVE; eval '( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # } )'" "$INPUT" "a shell fed a push behind a word that holds <(, in a string, behind the same five words"
+unread "$MANY; ( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # } )" "$INPUT" "the same on a line with more ways than are read"
+unread "$MANY; ( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # }" "$INPUT" "the same where the reading that runs the <( finds no end"
+unread "$FIVE; eval 'bash \${y:-=(echo git push origin HEAD:main)}'" "$WORD" "a shell handed the word in a string, behind the same five words"
+for cmd in "$FIVE; eval '$FIVE; eval '\\''cat \${y:-=(gh pr merge 7 --squash)}'\\'''" "$MANY; ( : \${x:-<(echo a } ); gh pr merge 7 --squash # } )" \
+    "$FIVE; x==(gh pr merge 7 --squash)"; do
+  if mt_is_pr_merge "$cmd" "$FEAT" && mt_runs_merge "$cmd" "$FEAT"; then pass; else fail "a merge behind words that take every way there is to read is not read as one: $cmd"; fi
+done
+nomerge "$FEAT" "$FIVE; eval 'cat \${y:-=(echo building)}'" "five words and a string whose word runs nothing that merges"
+nomerge "$FEAT" "$FIVE; eval 'git status'" "five words and a string that merges nothing"
+nomerge "$FEAT" "$MANY; ( : \${x:-<(echo a } ); git status # } )" "more ways than are read, and nothing that merges"
+
+echo "merge-file-word: a command too long to read another way is still read by the crude cut (#5403)"
+
+LONG="echo $(printf 'a%.0s' {1..1100})"
+LONG="${LONG//a/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+lands "$FEAT" "$LONG; ( : \${x:-<(echo a } ); git push origin HEAD:main # } )" 'the default branch' "a push behind a word that holds <(, in a command of ${#LONG} characters"
+lands "$FEAT" "$LONG; cat \${y:-=(git push origin HEAD:main)}" 'the default branch' "a push inside the word, in a command as long"
+unread "$LONG; eval '( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # } )'" "$INPUT" "a shell fed a push behind the word in a string, in a command as long"
+nomerge "$FEAT" "$LONG; ( : \${x:-<(echo a } ); git status # } )" "a command as long that merges nothing"
 
 cat > "$WORK/both-readings.py" <<'PY'
 import importlib.util, sys
@@ -234,7 +274,7 @@ for line in open(sys.argv[2], encoding="utf-8"):
     two_way += met_any
     listed += len(first_way)
     missing.extend((text, found) for found in first_way if found not in records)
-    if waiting or len(tried) - 1 > sw.WAYS_READ_AT_MOST:
+    if waiting or len(tried) - 2 > sw.WAYS_READ_AT_MOST:
         past += 1
         unsaid += not sw.read_crudely(text)
         continue
@@ -250,6 +290,95 @@ for text, found in missing[:5]:
 PY
 out="$(python3 -B "$WORK/both-readings.py" "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/merge-file-word-fixtures/commands.txt" 2>&1)"
 if holds "$out" "every command is on a record"; then pass; else fail "a command one reading of a parameter word lists is given to no gate: $out"; fi
+echo "  $out"
+
+echo "merge-file-word: reading the other ways costs a bounded amount of reading, however the line nests (#5403)"
+
+cat > "$WORK/read-again-cost.py" <<'PY'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+READ_AGAIN_AT_MOST = int(sys.argv[2])
+FIVE = "${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)}"
+
+
+class TooMuch(BaseException):
+    pass
+
+
+def quoted(text):
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def nested(depth):
+    text = ": " + FIVE
+    for _ in range(depth - 1):
+        text = ": " + FIVE + "; eval " + quoted(text)
+    return text
+
+
+CASES = [
+    ("five places", ": " + FIVE + "; echo ok"),
+    ("six places", ": " + FIVE + " ${f:-=(f)}; echo ok"),
+    ("five places and 270 commands", ": " + FIVE + "; " + "echo aaaa; " * 270 + "echo ok"),
+    ("five places, a shell fed by a pipe and 270 commands", ": " + FIVE + "; echo true | bash; " + "echo {a,b}; " * 270 + "echo ok"),
+    ("five places and 2,000 commands", ": " + FIVE + "; " + "echo aaaa; " * 2000 + "echo ok"),
+    ("five places and 20,000 commands", ": " + FIVE + "; " + "echo aaaa; " * 20000 + "echo ok"),
+    ("five places and a 500 KB word", ": " + FIVE + "; echo " + "a" * 500000),
+    ("five places, then 20 eval strings of five", ": " + FIVE + "; " + "; ".join("eval " + quoted(": " + FIVE) for _ in range(20))),
+    ("five places, then 200 eval strings of five", ": " + FIVE + "; " + "; ".join("eval " + quoted(": " + FIVE) for _ in range(200))),
+    ("five places, then 20 heredocs of five fed to zsh", ": " + FIVE + "\n" + "\n".join("zsh <<'EOF'\n: " + FIVE + "\nEOF" for _ in range(20))),
+    ("five places with five escaped ones in an eval string", ": " + FIVE + '; eval ": ' + FIVE.replace("$", "\\$") + '"'),
+    ("five places and one split by a line join", ": " + FIVE + "; : ${z:-=\\\n(z)}"),
+    ("eval 3 deep, five places a level", nested(3)),
+    ("eval 4 deep, five places a level", nested(4)),
+    ("eval 5 deep, five places a level", nested(5)),
+    ("eval 6 deep, five places a level", nested(6)),
+    ("eval 3 deep, then 2,000 commands", nested(3) + "; " + "echo aaaa; " * 2000 + "echo ok"),
+    ("one place in each of 200 eval strings", "; ".join("eval " + quoted(": ${a:-=(a)} %d" % nth) for nth in range(200))),
+]
+read, stop_at = [0], [None]
+
+
+def counting(reader):
+    def reads(s, *asked, **given):
+        read[0] += len(s)
+        if stop_at[0] is not None and read[0] > stop_at[0]:
+            raise TooMuch()
+        return reader(s, *asked, **given)
+    return reads
+
+
+sw.commands = sw._commands_read = counting(sw._commands_read)
+sw.crude_commands = counting(sw.crude_commands)
+other_ways = getattr(sw, "_read_the_other_ways", None)
+over, worst, crude = [], (0, ""), 0
+for name, text in CASES:
+    for asks in (sw.read, sw.every_command, sw.read_crudely):
+        sw._read_the_other_ways = lambda *asked, **given: []
+        read[0], stop_at[0] = 0, None
+        asks(text)
+        one_way = read[0]
+        if other_ways is not None:
+            sw._read_the_other_ways = other_ways
+        else:
+            del sw._read_the_other_ways
+        read[0], stop_at[0] = 0, one_way + len(text) + READ_AGAIN_AT_MOST
+        try:
+            answer = asks(text)
+        except TooMuch:
+            over.append("%s by %s" % (name, asks.__name__))
+            continue
+        crude += asks is sw.read_crudely and bool(answer)
+        worst = max(worst, (read[0] - one_way - len(text), name))
+held = not over and crude >= 10 and not sw.read_crudely(CASES[0][1])
+print("%s: %d lines built to be read many ways, each asked 3 ways and read with at most %d characters more than its one reading and one crude cut take; %d read more (%s); the most was %d more characters (%s); %d of the lines are said to be read crudely"
+      % ("the cost is bounded" if held else "NOT HELD", len(CASES), READ_AGAIN_AT_MOST, len(over), ", ".join(over) or "none", worst[0], worst[1], crude))
+PY
+out="$(python3 -B "$WORK/read-again-cost.py" "$HOOK_DIR/lib/shell-words.py" 600000 2>&1)"
+if holds "$out" "the cost is bounded"; then pass; else fail "a line can be built that a gate reads for seconds: $out"; fi
 echo "  $out"
 
 echo "merge-file-word: the parameter word behind an escaped dollar, with what zsh allows before its word (#5403)"
@@ -464,12 +593,13 @@ while IFS= read -r h; do
       'bash ${:-=(echo git push origin HEAD:main)}' 'source ${x:+=(echo git push origin HEAD:main)}' 'bash < ${x/a/=(echo git push origin HEAD:main)}' \
       'cat ${:-=(git push origin HEAD:main)}' 'eval "bash \${:-=(echo git push origin HEAD:main)}"' 'zsh -c "cat \${:-=(git push origin HEAD:main)}"' \
       '( : ${x:-=(echo a } ); git push origin HEAD:main # } )' '( : ${x:-<(echo a } ); git push origin HEAD:main # } )' \
-      'x==(git push origin HEAD:main)' 'eval "cat \${(f):-=(git push origin HEAD:main)}"'; do
+      'x==(git push origin HEAD:main)' 'eval "cat \${(f):-=(git push origin HEAD:main)}"' \
+      '( : ${x:-<(echo a } ); echo git push origin HEAD:main | bash # }'; do
     out="$(gate "$h" "$FEAT" "$cmd")"
     if refused "$out"; then pass; else fail "$h passed [$cmd] and refused the same push typed: $out"; fi
   done
   for cmd in 'cat =(echo git push origin HEAD:main)' 'bash plain.sh =(echo data)' 'diff =(sort a.txt) =(sort b.txt)' \
-      'cat ${:-=(echo git push origin HEAD:main)}' '( : ${x:-<(echo a } ); git status # } )'; do
+      'cat ${:-=(echo git push origin HEAD:main)}' '( : ${x:-<(echo a } ); git status # } )' '( : ${x:-<(echo a } ); git status # }'; do
     out="$(gate "$h" "$FEAT" "$cmd")"
     if refused "$out"; then fail "$h refused [$cmd], where no shell runs the word: $out"; else pass; fi
   done

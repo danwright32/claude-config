@@ -4661,12 +4661,20 @@ Where a substitution written inside a `${...}` ends is not the same in every she
 closing brace inside the parentheses ends the expansion in the one reading and is a word of the
 command in the other. So the shared reader (`lib/shell-words.py`) keeps the reading it always
 gave, which no gate loses a command of, and reads the line again with each such substitution
-taken the other way, in every combination of them up to 32 readings (`WAYS_READ_AT_MOST`), and
+taken the other way, and
 the gates are given each command a reading holds that the first does not, whatever program is
 handed the word: `cat ${:-=(git push origin HEAD:main)}` is the push, and so is the push in `( :
 ${x:-<(echo a } ); git push origin HEAD:main # } )`, which every merge gate passed before #5403
-because the first reading takes it for text of the expansion. A line with more readings than
-that is read by the crude cut too and said to be read crudely. The same holds behind an escaped
+because the first reading takes it for text of the expansion. The other readings are made where
+the first cannot be read as well (`( : ${x:-<(echo a } ); echo git push origin HEAD:main | bash
+# }`, where the reading that runs the `<(` finds no end). Two of them are the readings a shell
+may make, zsh's (`=(` run, `<(` and `>(` text) and the one with none run, and each text gets
+those two whatever else was read. Every other combination is one of 32 more ways
+(`WAYS_READ_AT_MOST`), counted over the whole command: the line, each string, heredoc and
+script file it hands a shell, at every depth. All of it together reads at most 400,000
+characters again (`CHARACTERS_READ_AGAIN_AT_MOST`, each way charged four readings of its text),
+and what a string holds is read once, not once for each way its line is read. A text left with
+ways untried is read by the crude cut too and said to be read crudely. The same holds behind an escaped
 dollar, since a double quoted string a shell is handed holds `\${` as `${` when it is read again
 (`eval "bash \${:-=(cat land.sh)}"`), and where a backslash at a line's end joins two lines
 inside the `${` or between the `=` and its parenthesis. Not
