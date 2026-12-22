@@ -62,6 +62,29 @@ done
 out="$(HOME="$TMP/home/zzuser" GUARD_CORPUS_WORK="$TMP/work" GUARD_CORPUS_PROJECTS="$TMP/none.txt" "$PY" -I "$TOOLS/scan.py" "$TMP/clean.txt" 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] && check "the scan refuses to run with no project list" ok || check "the scan refuses to run with no project list" "exit 0: $out"
 
+cat >"$TMP/projects-shared.txt" <<'EOF'
+- `~/Non-zzvault/Apps/Zzledger`: an invented project, under a parent folder every entry shares (repo Zzworks-Co/project-sync-zzplum).
+- `~/Non-zzvault/Apps/repo-zzkettle`: another, whose folder starts with an ordinary word.
+- `~/Non-zzvault/Apps/Zzflow`: a third, kept beside the repo that holds its notes.
+EOF
+shared(){ HOME="$TMP/home/zzuser" GUARD_CORPUS_WORK="$TMP/work" GUARD_CORPUS_PROJECTS="$TMP/projects-shared.txt" "$PY" -I "$@"; }
+scan_shared(){
+  local name="$1" text="$2" expected="$3" out rc
+  printf '%s\n' "$text" >"$TMP/shared.txt"
+  out="$(shared "$TOOLS/scan.py" "$TMP/shared.txt" 2>&1)"; rc=$?
+  [ "$rc" -eq "$expected" ] && check "$name" ok || check "$name" "exit $rc, not $expected: $out"
+}
+scan_shared "the scan passes the ordinary word non, which the parent folder of every listed entry starts with" 'echo non ascii' 0
+scan_shared "the scan passes the word repo, which one listed project's folder starts with" 'echo which repo' 0
+scan_shared "the scan passes an ordinary word that follows repo in an entry's prose, where no owner/name stands" 'echo that' 0
+scan_shared "the scan still refuses the rest of the parent folder every listed entry shares" 'ls zzvault' 1
+scan_shared "the scan still refuses the own word of a project whose folder starts with repo" 'ls zzkettle' 1
+scan_shared "the scan still refuses that project's folder name whole" 'ls repo-zzkettle' 1
+scan_shared "the scan still refuses the owner of an owner/name that follows repo in an entry" 'ls zzworks' 1
+scan_shared "the scan still refuses the own word of an owner/name that follows repo in an entry" 'ls zzplum' 1
+scan_shared "the scan still refuses two joined ordinary words of an owner/name that follows repo in an entry" 'cat project_sync' 1
+scan_shared "the scan still refuses the own word of a project whose entry holds repo only in prose" 'ls zzflow' 1
+
 stripped="$(printf '%s' "cat $TMP/home/zzuser/Apps/Zzledger/.env.local; cd ~/Apps/Zz\\ Books && gh pr list --repo Zz-Corp/zzledger-web; grep -c zzledgerKey CLAUDE.md" | invented "$TOOLS/sanitize.py" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the stripper runs" "exit $rc: $stripped"
