@@ -58,6 +58,22 @@ else bad "a hangup to the group ends what the command started (pid '${grandchild
 og_wait "$leader"
 rm -f "$WORK/hold"
 
+: > "$WORK/hold"; rm -f "$WORK/grandchild.pid"
+( og_start "$WORK/said-held" /dev/null /dev/null /dev/null held; echo "$OG_PID" > "$WORK/held.pid" ) 2> "$WORK/caller-stderr"
+held_pid="$(cat "$WORK/held.pid" 2>/dev/null)"
+hang_wait '[ -s "$WORK/grandchild.pid" ]' || bad "the command started by a caller that has gone reached its step"
+if [ -x /usr/sbin/lsof ] && [ -n "$held_pid" ]; then
+  open_files="$(/usr/sbin/lsof -p "$held_pid" 2>/dev/null)"
+  check "lsof could read the open files of the started shell" "$held_pid" "$open_files"
+  if [[ "$open_files" != *"caller-stderr"* ]]; then ok
+  else bad "the started shell does not hold its caller's standard error open after the caller has gone"; echo "  open: $(grep caller-stderr <<< "$open_files")"; fi
+else
+  echo "SUITE-PART-UNMEASURED whether the started shell holds its caller's standard error, because /usr/sbin/lsof is not here or no process id was kept"
+fi
+rm -f "$WORK/hold"
+[ -n "$held_pid" ] && { hang_wait 'gone "$held_pid"' || kill -KILL -- "-$held_pid" 2>/dev/null; }
+check_eq "and the caller's own standard error took nothing from the start" "" "$(cat "$WORK/caller-stderr")"
+
 printf 'the line\n' > "$WORK/in"
 og_start "$WORK/said2" "$WORK/in" "$WORK/out" "$WORK/err" speaks
 og_wait "$OG_PID"; rc=$?
@@ -91,6 +107,8 @@ echo 4242 > "$s.led"
 check_eq "and when it names another process" "$(line_for gate.sh 4242)" "$(og_said "$s" 4243 2>&1)"
 echo 4243 > "$s.led"
 check_eq "and when the mark left by an earlier start names another shell" "$(line_for gate.sh 4242)" "$(og_said "$s" 4242 2>&1)"
+rm -f "$s.led"
+check_eq "and when no mark was written, with nothing said of the missing mark" "$(line_for gate.sh 4242)" "$(og_said "$s" 4242 2>&1)"
 echo 4242 > "$s.led"
 check_eq "and when no process is named to the reader" "$(line_for gate.sh 4242)" "$(og_said "$s" "" 2>&1)"
 { echo "gate.sh: /tmp/x/out: Is a directory"; line_for gate.sh 4242; echo; echo "gate.sh: fork: Resource temporarily unavailable"; } > "$s"

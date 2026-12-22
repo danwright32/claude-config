@@ -7711,7 +7711,9 @@ permitted` on the caller's standard error, which failed rows across the gate sui
 it quiet. The library sends what bash says in that moment to a file of its own; the run's own
 output never passes through it. The child, when bash spoke, checks that it leads its group before
 its first step, and every line of the file is passed on except bash's line for that start once
-the group is seen made. Bash has no other way to put a subshell in a group of its own, so the
+the group is seen made, as soon as the run has been waited for and before its own output. The
+caller's standard error is put back before the run starts, so a run that outlives its caller
+holds none of it open. Bash has no other way to put a subshell in a group of its own, so the
 start cannot avoid the call; `test-own-group.sh` starts 3000 commands and says how many drew the
 line. `suite-deadline.sh` and `tools/load-window.sh` still start with plain job control: nothing
 waits on those starts, so nothing could pass on what bash said. Nor does the disk-clean scan,

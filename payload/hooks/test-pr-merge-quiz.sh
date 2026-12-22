@@ -847,6 +847,15 @@ if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL:
 if holds "$slow_out" 'could not be read in time'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the quiz says the label could not be read in time"; fi
 saw label-timeout 1 "a label read past its deadline"
 saw started 1 "a hook run that reached the label gate"
+forget_verdicts
+NO_GROUP="$FIXTURE/hook-no-own-group"; mkdir -p "$NO_GROUP"
+cp "$HOOK" "$NO_GROUP/"; cp -RL "$DIR/lib" "$NO_GROUP/lib"; rm -f "$NO_GROUP/lib/own-group.sh"
+t0=$SECONDS
+slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$NO_GROUP/pr-merge-quiz.sh" ) 2>/dev/null)"
+took=$((SECONDS - t0))
+if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with lib/own-group.sh missing, a label read past its deadline is still cut at it (took ${took}s)"; fi
+if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 and the quiz still fires (got: ${slow_out:0:200})"; fi
+saw label-timeout 1 "#5163 a label read past its deadline with lib/own-group.sh missing"
 # A gate past its deadline is stopped outright and reaped before the hook says anything (#1989). It
 # was asked to stop with TERM and left: a gh ignoring TERM went on running after the hook had
 # answered, and the gate, never waited for on that path, could exit while the hook was printing its

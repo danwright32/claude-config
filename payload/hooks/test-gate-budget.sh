@@ -95,6 +95,7 @@ run() {
       perl -e 'print getppid(), "\n"' > "$W/me"; read -r me < "$W/me"
       printf '%s: child setpgid (%s to %s): Operation not permitted\n' "$0" "$me" "$me" >> "$GB_DIR/start"
       [ "$D_MODE" = bash-said-moved ] && printf '%s\n' "$me" > "$GB_DIR/start.led"
+      [ "$D_MODE" = bash-said-unmoved ] && echo "the run's own line" >&2
       exit 0 ;;
     run-said-alike)
       perl -e 'print getppid(), "\n"' > "$W/me"; read -r me < "$W/me"
@@ -338,6 +339,8 @@ check_eq "#5163 with nothing of that line on the gate's standard error" "" "$out
 fresh 11
 out="$(D_MODE=bash-said-unmoved bash "$WORK/drive.sh" 2>&1)"
 check "#5163 the same line, with the run never seen leading its group, is passed on" "child setpgid (" "$out"
+check "#5163 before what the run itself said, as bash said it first" "child setpgid (" "${out%%$'\n'*}"
+check_eq "#5163 and said once" "1" "$(grep -c "child setpgid (" <<< "$out")"
 fresh 12
 out="$(D_MODE=run-said-alike bash "$WORK/drive.sh" 2>&1)"
 check "#5163 a line the run itself prints that reads like bash's is passed on word for word" "child setpgid (" "$out"
