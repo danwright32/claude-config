@@ -2312,8 +2312,8 @@ mt__route_script() {  # $1 = the script file, $2 = how it merges
 }
 
 mt__holds_zsh_file_word() {
-  local at_a_word_start='(^|[[:space:];&|(<>])=\('
-  [[ "$1" =~ $at_a_word_start ]]
+  local at_a_word_start='(^|[[:space:];&|(<>])=\(' in_a_parameter_word='\$\{.*=\('
+  [[ "$1" =~ $at_a_word_start || "$1" =~ $in_a_parameter_word ]]
 }
 
 mt__script_route() {  # $1 = command
@@ -2521,14 +2521,26 @@ def fed_file(rest):
     if found and found[2] == sw.WHY_INPUT and len(feeds) == 1 and feeds[0]:
         return feeds[0]
     return None
-# zsh swaps a word written =( ) for a file it writes as the command runs: https://github.com/danwright32/claude-config/issues/5403
 ZSH_FILE_WORD = "\x01zsh-file-word-%d\x01"
 ZSH_FILE_WORD_HEAD = ZSH_FILE_WORD.split("%")[0]
 ZSH_FILE_WORD_GLUED_TO_REDIRECTION = re.compile(r"([<>])=\(")
-ZSH_FILE_WORD_MAY_START = re.compile(r"(?:^|[\s;&|(<>])=\(")
+ZSH_FILE_WORD_MAY_START = re.compile(r"(?:^|[\s;&|(<>])=\(|\$\{[\s\S]*=\(")
 ZSH_FILE_WORD_UNREAD = "unread"
 def is_zsh_file_word(word):
     return word.startswith(ZSH_FILE_WORD_HEAD)
+def holds_zsh_file_word(word):
+    return ZSH_FILE_WORD_HEAD in word
+def unquoted_parameter_words_holding_a_zsh_file_word(text):
+    spans, at = [], 0
+    while at < len(text):
+        if text[at] == "\\":
+            at += 2
+            continue
+        end = sw._past(text, at)
+        if text.startswith("${", at) and "=(" in text[at:end]:
+            spans.append((at, end))
+        at = end
+    return spans
 def zsh_file_words_masked(text):
     text = ZSH_FILE_WORD_GLUED_TO_REDIRECTION.sub(r"\1 =(", text)
     parts = []
@@ -2536,7 +2548,8 @@ def zsh_file_words_masked(text):
         sw.commands(text, parts=parts)
     except sw.Unreadable:
         return None
-    spans = sorted(set((x[0], x[1]) for p in parts if len(p["scope"]) == 1 for x in p["inner"] if text.startswith("=(", x[0])))
+    spans = set((x[0], x[1]) for p in parts if len(p["scope"]) == 1 for x in p["inner"] if text.startswith("=(", x[0]))
+    spans = sorted(spans.union(unquoted_parameter_words_holding_a_zsh_file_word(text)))
     masked, words_as_written, at = [], [], 0
     for start, end in spans:
         if start < at:
@@ -2997,9 +3010,9 @@ def walk(text, d, depth, me):
             continue
         if not name:
             continue
-        if name == "{}" or name.startswith("<(") or is_zsh_file_word(name):
+        if name == "{}" or name.startswith("<(") or holds_zsh_file_word(name):
             if me == "":
-                unread.append(("found" if name == "{}" else "word" if is_zsh_file_word(name) else "text", ""))
+                unread.append(("found" if name == "{}" else "word" if holds_zsh_file_word(name) else "text", ""))
             continue
         if syntax_only(t, name):
             continue
@@ -3264,10 +3277,10 @@ mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts,
 
 # The refusal for a command that runs a shell's commands from somewhere nothing here can read
 # them: it is refused whatever they are, with the way to write it so they can be read.
-mt__route_script_unread() {  # $1 = input | text | found | made | deep, $2 = for deep, the file and how deep
+mt__route_script_unread() {
   local what how="Run the script file by its path, as bash <file> or ./<file>, so its commands are read"
   case "$1" in
-    word) what="a script file zsh writes only as the command runs, from a word written =(...) that is handed to a shell or sourced"
+    word) what="a script file zsh writes only as the command runs, from a word written =(...), by itself or inside a \${...} word, that is handed to a shell or sourced"
           how="Write its commands in a script file in a command of its own, and run that file by its path in the next one, as bash <file> or ./<file>, so its commands are read" ;;
     input) what="a shell that takes its commands on its input (a pipe, a here document, a here string or a process substitution)" ;;
     text) what="commands taken out of a file by a substitution, as \$(cat <file>) or <(cat <file>)" ;;

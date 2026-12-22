@@ -4652,7 +4652,11 @@ word written `=(...)` at the start of a word, writes what they print to a file, 
 file's name in the word's place, so a shell handed the word as its script file or on its input,
 and a `source` of it, run commands that are in no file a gate can read (`bash =(echo git push
 origin HEAD:main)`, `source =(cat land.sh)`, `bash < =(cat land.sh)`, and the word glued to the
-redirection, `bash <=(cat land.sh)`). Until then the word's first piece was read as the name of a
+redirection, `bash <=(cat land.sh)`). zsh fills the word in as well where it is the word of a
+parameter expansion outside quotes (`bash ${:-=(cat land.sh)}`, `${x:+=(...)}`, `${x/a/=(...)}`,
+measured on zsh 5.9), so a `${...}` outside quotes that holds `=(` is read as one such word. Not
+read: a name in a variable (`x==(cat land.sh) eval 'bash $x'`), as a script file named by a
+variable is not. Until then the word's first piece was read as the name of a
 script file that is not there, and such a push passed every merge gate while the same push typed,
 or handed to `bash -c`, was refused. The command is now read a second time with each such word as
 one word, beside the first reading, so nothing the first refuses is let through, and a script

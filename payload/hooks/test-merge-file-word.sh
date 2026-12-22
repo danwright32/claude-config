@@ -108,6 +108,27 @@ unread 'bash =(echo git push origin feature)' "$WORD" "a push of the branch to i
 unread 'bash =(echo hello)' "$WORD" "a word that would run no git at all"
 unread 'bash =(cat plain.sh)' "$WORD" "a script that pushes nothing copied into the word"
 
+echo "merge-file-word: the word inside a parameter word, which zsh fills in as well (#5403)"
+
+unread 'bash ${:-=(echo git push origin HEAD:main)}' "$WORD" "the word as the default of a parameter word that names nothing"
+unread 'bash ${x:-=(echo git push origin HEAD:main)}' "$WORD" "the word as the default of an unset name"
+unread 'bash ${x-=(echo git push origin HEAD:main)}' "$WORD" "the word as the default with no colon"
+unread 'bash ${x:==(echo git push origin HEAD:main)}' "$WORD" "the word as the value a parameter word assigns"
+unread 'bash ${x:+=(echo git push origin HEAD:main)}' "$WORD" "the word as what stands in for a set name"
+unread 'bash ${x/a/=(echo git push origin HEAD:main)}' "$WORD" "the word as a replacement's new text"
+unread 'bash ${x:-${y:-=(echo git push origin HEAD:main)}}' "$WORD" "the word two parameter words deep"
+unread 'zsh ${:-=(echo git push origin HEAD:main)}' "$WORD" "the parameter word handed to zsh"
+unread 'source ${:-=(echo git push origin HEAD:main)}' "$WORD" "the parameter word sourced"
+unread '. ${x:+=(echo git push origin HEAD:main)}' "$WORD" "the parameter word sourced with a dot"
+unread 'bash < ${:-=(echo git push origin HEAD:main)}' "$WORD" "the parameter word fed to bash on its input"
+unread 'bash -x ${:-=(echo git push origin HEAD:main)}' "$WORD" "an option of the shell's in front of the parameter word"
+unread 'env bash ${:-=(echo git push origin HEAD:main)}' "$WORD" "the parameter word behind env"
+unread "zsh -c 'bash \${:-=(echo git push origin HEAD:main)}'" "$WORD" "the parameter word inside a string handed to zsh"
+unread 'find . -maxdepth 0 -exec bash ${:-=(echo git push origin HEAD:main)} \;' "$WORD" "the parameter word handed to a shell run by find"
+unread 'bash ./${:-=(echo git push origin HEAD:main)}' "$WORD" "the parameter word behind the start of a path"
+unread 'bash ${:-=(cat push.sh)}' "$WORD" "a file's text copied into the parameter word"
+unread 'bash ${:-=(echo hello)}' "$WORD" "a parameter word that would run no git at all"
+
 echo "merge-file-word: the same commands written with <(...), which were refused before (#5403)"
 
 unread 'bash <(echo git push origin HEAD:main)' "$INPUT" "the push in a process substitution handed to bash"
@@ -120,7 +141,8 @@ unread 'bash <(echo hello)' "$INPUT" "a process substitution that would run no g
 echo "merge-file-word: with no python3 the word handed to a shell is refused (#5403)"
 
 for cmd in 'bash =(echo git push origin HEAD:main)' 'source =(echo git push origin HEAD:main)' 'bash < =(echo git push origin HEAD:main)' \
-    'bash --rcfile =(echo --help ) ./push.sh' 'bash --rcfile =(echo true) ./push.sh' 'bash =(cat push.sh)'; do
+    'bash --rcfile =(echo --help ) ./push.sh' 'bash --rcfile =(echo true) ./push.sh' 'bash =(cat push.sh)' \
+    'bash ${:-=(echo git push origin HEAD:main)}' 'source ${x:+=(echo git push origin HEAD:main)}'; do
   out="$(nopy_answer "$FEAT" "$cmd")"
   if holds "$out" "untold"; then pass; else fail "with no python3 [$cmd] was not refused: $out"; fi
 done
@@ -164,6 +186,15 @@ nomerge "$FEAT" "bash -c 'echo \"\$1\"' _ =(echo git push origin HEAD:main)" "th
 nomerge "$FEAT" 'find . -maxdepth 1 -exec cat =(echo data) \;' "the word handed to a program find runs that is no shell"
 nomerge "$FEAT" 'ls | xargs diff =(sort a.txt)' "the word handed to a program xargs runs that is no shell"
 nomerge "$FEAT" 'bash ./plain.sh' "a script file that pushes nothing, run by its path"
+nomerge "$FEAT" 'cat ${:-=(echo git push origin HEAD:main)}' "the parameter word only read by cat"
+nomerge "$FEAT" 'diff ${:-=(sort a.txt)} ${:-=(sort b.txt)}' "two parameter words compared by diff"
+nomerge "$FEAT" 'echo "${x:-=(echo git push origin HEAD:main)}"' "the parameter word in quotes, where zsh fills in nothing"
+nomerge "$FEAT" 'bash "${x:-=(echo git push origin HEAD:main)}"' "the parameter word in quotes handed to bash, which is a file's name as written"
+nomerge "$FEAT" 'bash plain.sh ${x:-=(echo data)}' "the parameter word handed to a script as its argument"
+nomerge "$FEAT" 'find . -maxdepth 1 -exec cat ${x:-=(echo data)} \;' "the parameter word handed to a program find runs that is no shell"
+nomerge "$FEAT" 'names=(one two); echo ${names[1]:-none}' "an array and a parameter word that holds no such word"
+nomerge "$FEAT" 'bash plain.sh ${1:-all}; names=(one two)' "a script handed a parameter word, in front of an array"
+nomerge "$FEAT" 'bash ${SCRIPT:-plain.sh}' "a shell handed a parameter word whose default is a script that pushes nothing"
 lands "$FEAT" 'diff =(echo git push origin HEAD:main) <(echo b)' 'handed to diff' "the word holding a push, handed to diff, as before"
 lands "$FEAT" 'tee =(echo git push origin HEAD:main)' 'handed to tee' "the word holding a push, handed to tee, as before"
 
@@ -249,11 +280,13 @@ while IFS= read -r h; do
   if refused "$out"; then fail "control: $h refused a file only read: $out"; else pass; fi
   for cmd in 'bash =(echo git push origin HEAD:main)' 'bash =(echo "git push origin HEAD:main")' 'zsh =(echo git push origin HEAD:main)' \
       'source =(echo git push origin HEAD:main)' '. =(echo git push origin HEAD:main)' 'bash < =(echo git push origin HEAD:main)' \
-      'bash <=(echo git push origin HEAD:main)' 'bash =(echo "git pu\x73h origin HEAD:main")' 'bash =(cat push.sh)'; do
+      'bash <=(echo git push origin HEAD:main)' 'bash =(echo "git pu\x73h origin HEAD:main")' 'bash =(cat push.sh)' \
+      'bash ${:-=(echo git push origin HEAD:main)}' 'source ${x:+=(echo git push origin HEAD:main)}' 'bash < ${x/a/=(echo git push origin HEAD:main)}'; do
     out="$(gate "$h" "$FEAT" "$cmd")"
     if refused "$out"; then pass; else fail "$h passed [$cmd] and refused the same push typed: $out"; fi
   done
-  for cmd in 'cat =(echo git push origin HEAD:main)' 'bash plain.sh =(echo data)' 'diff =(sort a.txt) =(sort b.txt)'; do
+  for cmd in 'cat =(echo git push origin HEAD:main)' 'bash plain.sh =(echo data)' 'diff =(sort a.txt) =(sort b.txt)' \
+      'cat ${:-=(echo git push origin HEAD:main)}'; do
     out="$(gate "$h" "$FEAT" "$cmd")"
     if refused "$out"; then fail "$h refused [$cmd], where no shell runs the word: $out"; else pass; fi
   done
