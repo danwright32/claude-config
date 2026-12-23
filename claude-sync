@@ -7181,7 +7181,7 @@ sync_turn_hold(){
       if [ -n "$ST_MINE" ]; then
         echo "Sync pull request #$SPR_N holds the turn both Macs share to merge in $1: the lease it asked for earlier, which it could not confirm then, had reached GitHub."
       elif [ -n "$ST_HOLDER" ] && [ -z "$ST_EXPIRED" ]; then
-        echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N, from $ST_HOLDER, which had held it past the $((SYNC_TURN_HOLD / 60)) minutes one pull request may hold it while another waits."
+        echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N, from $ST_HOLDER, which had held it past the $(duration_in_words "$SYNC_TURN_HOLD") one pull request may hold it while another waits."
       elif [ -n "$ST_HOLDER" ]; then
         echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N, from $ST_HOLDER, whose lease had lapsed."
       else
@@ -7204,18 +7204,18 @@ sync_turn_leave(){
   local rc=0
   [ -f "$SYNC_TURN_FILE" ] || return 0
   if ! sync_turn_open "$1"; then
-    echo "claude-sync: the turn both Macs share to merge in $1 could not be given back: $SYNC_TURN_WHY. Its lease lapses by itself within $(( SYNC_TURN_TTL / 60 )) minutes." >&2
+    echo "claude-sync: the turn both Macs share to merge in $1 could not be given back: $SYNC_TURN_WHY. Its lease lapses by itself within $(duration_in_words "$SYNC_TURN_TTL")." >&2
     rm -f "$SYNC_TURN_FILE"; return 0
   fi
   if ! st_load "$SYNC_TURN_FILE"; then
-    echo "claude-sync: the record of the lease this clone kept on the turn both Macs share to merge in $1 could not be read, so nothing was given back. A lease it held lapses by itself within $(( SYNC_TURN_TTL / 60 )) minutes." >&2
+    echo "claude-sync: the record of the lease this clone kept on the turn both Macs share to merge in $1 could not be read, so nothing was given back. A lease it held lapses by itself within $(duration_in_words "$SYNC_TURN_TTL")." >&2
     rm -f "$SYNC_TURN_FILE"; st_close; return 0
   fi
   st_leave || rc=$?
   case "$rc" in
     0) echo "Gave back the turn both Macs share to merge in $1." ;;
     1) echo "Left the turn both Macs share to merge in $1 where it stands: another had taken it over." ;;
-    *) echo "claude-sync: the turn both Macs share to merge in $1 could not be given back: $ST_ERR. Its lease lapses by itself within $(( SYNC_TURN_TTL / 60 )) minutes." >&2 ;;
+    *) echo "claude-sync: the turn both Macs share to merge in $1 could not be given back: $ST_ERR. Its lease lapses by itself within $(duration_in_words "$SYNC_TURN_TTL")." >&2 ;;
   esac
   rm -f "$SYNC_TURN_FILE"; st_close
 }

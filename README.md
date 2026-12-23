@@ -14826,7 +14826,8 @@ read, giving it back only if it still names the holder's own. It is read and wri
   marks the draft ready, though one that reads a failure gives the turn back and makes the pull
   request a draft again as the watcher does. A renewal GitHub could not take keeps the record of
   holding the lease, so the next run renews it rather than waiting on itself. The lease is kept in
-  `.sync-pr-turn` beside `.sync-pr` in the clone. Turning the switch off (how this phase is undone)
+  `.sync-pr-turn` beside `.sync-pr` in the clone, and what the sync has seen of the lease in the
+  folder `.sync-pr-turn.d` beside it. Turning the switch off (how this phase is undone)
   leaves no sync pull request a draft: the next run outside a session gives back any lease it held
   and marks a draft ready, and the skipped suite read just after is waited past as above.
 
