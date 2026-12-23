@@ -769,8 +769,9 @@ quiz_gate() { quiz_is_owed; printf '%s %s\n' "$?" "$QUIZ_VERDICT" > "$gate_out";
 gate_pid=""
 if [ -z "$gate_out" ]; then
   :
-elif declare -F og_start og_said >/dev/null; then
-  og_start "$gate_out.said" /dev/null /dev/null /dev/null quiz_gate && gate_pid="$OG_PID"
+elif declare -F og_start og_said >/dev/null \
+  && og_start "$gate_out.said" /dev/null /dev/null /dev/null quiz_gate; then
+  gate_pid="$OG_PID"
 else
   set -m
   quiz_gate </dev/null >/dev/null 2>&1 &

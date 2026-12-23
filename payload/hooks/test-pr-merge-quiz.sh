@@ -856,6 +856,17 @@ took=$((SECONDS - t0))
 if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with lib/own-group.sh missing, a label read past its deadline is still cut at it (took ${took}s)"; fi
 if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 and the quiz still fires (got: ${slow_out:0:200})"; fi
 saw label-timeout 1 "#5163 a label read past its deadline with lib/own-group.sh missing"
+forget_verdicts
+REFUSED_GROUP="$FIXTURE/hook-own-group-refused"; mkdir -p "$REFUSED_GROUP"
+cp "$HOOK" "$REFUSED_GROUP/"; cp -RL "$DIR/lib" "$REFUSED_GROUP/lib"
+printf '%s\n' 'eval "og__real_$(declare -f og_start)"' \
+  "og_start() { shift; og__real_start '$FIXTURE/no-such-folder/said' \"\$@\"; }" >> "$REFUSED_GROUP/lib/own-group.sh"
+t0=$SECONDS
+slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$REFUSED_GROUP/pr-merge-quiz.sh" ) 2>/dev/null)"
+took=$((SECONDS - t0))
+if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with og_start refused (no file for what bash says), a label read past its deadline is still cut at it (took ${took}s)"; fi
+if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 and with og_start refused the quiz still fires (got: ${slow_out:0:200})"; fi
+saw label-timeout 1 "#5163 a label read past its deadline with og_start refused"
 # A gate past its deadline is stopped outright and reaped before the hook says anything (#1989). It
 # was asked to stop with TERM and left: a gh ignoring TERM went on running after the hook had
 # answered, and the gate, never waited for on that path, could exit while the hook was printing its
