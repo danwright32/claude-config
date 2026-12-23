@@ -1641,10 +1641,10 @@ class ProcessTable:
         mib = (ctypes.c_int * 3)(*KERN_PROCARGS2, pid)
         size = ctypes.c_size_t(0)
         if self.libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
-            return None
+            return self._unread_mark(pid, ctypes.get_errno())
         args = ctypes.create_string_buffer(size.value)
         if self.libc.sysctl(mib, 3, args, ctypes.byref(size), None, 0) != 0:
-            return None
+            return self._unread_mark(pid, ctypes.get_errno())
         raw = args.raw[:size.value]
         argc = int.from_bytes(raw[:4], sys.byteorder)
         words = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")
@@ -1654,6 +1654,11 @@ class ProcessTable:
             if word.startswith(key):
                 return word[len(key):].decode(errors="replace")
         return None if environment else MARK_HIDDEN
+
+    def _unread_mark(self, pid, err):
+        if self.started(pid) is None:
+            return None
+        raise OSError(err, "sysctl could not read its environment: %s" % (os.strerror(err) if err else "it said nothing"))
 
     def responsible(self, pid):
         said = self.answerable(pid) if self.answerable is not None else -1
@@ -2029,6 +2034,7 @@ class Kernel:
             self.procs.poll()
 
     def still_running(self):
+        self.mark_unread = None
         if self.procs is None:
             raise Unavailable(self.failure or "the process table was not being read in this run")
         self.procs.poll()
@@ -3366,9 +3372,10 @@ class Monitor:
     def still_running(self):
         """The processes the run started that are there now, for the stop to end (Kernel.still_running).
         Raises Unavailable where the process table was not read for the whole run."""
-        found = self.kernel.still_running()
-        self.mark_unread = self.kernel.mark_unread
-        return found
+        try:
+            return self.kernel.still_running()
+        finally:
+            self.mark_unread = self.kernel.mark_unread
 
     def setup_started(self, pid):
         """Setup's own process, which leads its process group, and the moment it was started: the

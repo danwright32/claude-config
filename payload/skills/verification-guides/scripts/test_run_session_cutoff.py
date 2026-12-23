@@ -297,6 +297,7 @@ class CutOffTests(RunFixture):
             # A later process: it knows nothing of what a stop inside this one did.
             stack.enter_context(mock.patch.dict(run_session.STOP_COMMAND, clear=True))
             stack.enter_context(mock.patch.dict(run_session.LEFT, clear=True))
+            stack.enter_context(mock.patch.dict(run_session.LINEAGES, clear=True))
             stack.enter_context(mock.patch.object(run_session, "FORBIDDEN", set()))
             try:
                 run_session.stop(os.path.basename(rdir))
@@ -898,7 +899,7 @@ class CutOffTests(RunFixture):
         emptied = [False, True]
         with self.no_signal_reaches(serve.pid) as asked:
             rec, raised = self.stop_from_another_process(
-                rdir, process_started=lambda pid: leader.pop(0) if leader else None,
+                rdir, process_started=lambda pid: (leader.pop(0) if leader else None) if pid == serve.pid else None,
                 wait_gone=lambda pgid, limit_s: emptied.pop(0), live_members=lambda pgid: [])
         self.assertEqual(asked, [("group", serve.pid, "SIGTERM"), ("group", serve.pid, "SIGKILL")])
         self.assertIsNone(raised)
@@ -2402,9 +2403,10 @@ class CutOffTests(RunFixture):
         self.assertEqual([(rec["pid"], whose) for rec, whose in last.still_running()], [(me, "run")])
         self.assertIn("the process table could not be read: a stand in", last.partial)
 
+    @NEEDS_START_TIMES
     def test_the_list_a_supervisor_keeps_carries_what_it_could_not_read_the_mark_of(self):
         rdir = self.a_run_on_disk(recoverable=True)
-        unread = [{"pid": 4321, "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY}]
+        unread = [{"pid": os.getpid(), "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY}]
 
         class Monitor:
             def still_running(inner):
@@ -2420,7 +2422,7 @@ class CutOffTests(RunFixture):
         run_session.keep_list(rdir, Monitor(), Done())
         last = run_session.LastList(rdir)
         self.assertEqual(last.still_running(), [])
-        self.assertEqual(last.mark_unread, unread)
+        self.assertEqual(last.mark_unread, [dict(unread[0], started=run_session.process_started(os.getpid()))])
 
     def test_a_stop_names_what_the_run_could_not_read_the_mark_of_and_leaves_it_running(self):
         unread = [{"pid": 4321, "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY}]
@@ -2437,15 +2439,240 @@ class CutOffTests(RunFixture):
         self.assertEqual(rec["mark_unread"], unread, rec)
         self.assertEqual(rec["egress"]["verdict"], "clean", rec["egress"])
 
-    def test_a_stop_by_a_later_process_names_what_the_last_list_could_not_read_the_mark_of(self):
+    def lineage_on_disk(self, rdir, *entries):
+        with open(run_session.kept(rdir, run_session.LINEAGE), "w") as f:
+            json.dump({"members": [{"pid": p.pid, "process": "a stand in", "whose": whose, "started": started}
+                                   for p, whose, started in entries], "unread": [], "at": None, "later": None}, f)
+
+    @NEEDS_START_TIMES
+    def test_a_stop_ends_what_the_record_of_parents_tied_once_the_monitor_no_longer_lists_it(self):
+        helper = self.child()
+        rdir = self.a_run_on_disk()
+        self.lineage_on_disk(rdir, (helper, "run", run_session.process_started(helper.pid)))
+        with mock.patch.dict(run_session.LINEAGES, clear=True):
+            rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatSaysClean())
+        self.assertEqual(helper.wait(timeout=30), -signal.SIGKILL)
+        self.assertEqual(rec["also_ended"], [{"pid": helper.pid, "process": "a stand in", "whose": "run"}], rec)
+        self.assertEqual((rec["left_running"], rec["left_running_unread"]), ([], None), rec)
+
+    @NEEDS_START_TIMES
+    def test_a_stop_ends_what_a_listed_process_started_though_the_monitor_does_not_list_it(self):
+        parent = self.child("import subprocess, sys\n"
+                            "c = subprocess.Popen([sys.executable, '-c', 'import sys\\nsys.stdin.read()'],"
+                            " stdin=subprocess.PIPE)\n"
+                            "print('up', flush=True)\n"
+                            "print(c.pid, flush=True)\n"
+                            "sys.stdin.read()\n")
+        grandchild = int(parent.stdout.readline())
+        rdir = self.a_run_on_disk()
+        with mock.patch.dict(run_session.LINEAGES, clear=True):
+            rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatSawStarted(parent))
+        self.assertEqual(sorted(e["pid"] for e in rec["also_ended"]), sorted([parent.pid, grandchild]), rec)
+
+    @NEEDS_START_TIMES
+    def test_a_number_the_record_of_parents_named_that_another_process_holds_now_is_not_signalled(self):
+        helper = self.child()
+        rdir = self.a_run_on_disk()
+        self.lineage_on_disk(rdir, (helper, "run", STRANGER_START))
+        with mock.patch.dict(run_session.LINEAGES, clear=True), self.no_signal_reaches(helper.pid) as asked:
+            rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatSaysClean())
+        self.assertEqual(asked, [])
+        self.assertIsNone(helper.poll())
+        self.assertEqual(rec["also_ended"], [], rec)
+
+    @NEEDS_START_TIMES
+    def test_a_stop_by_a_later_process_ends_what_the_record_of_parents_tied(self):
+        helper = self.child()
         rdir = self.a_run_on_disk(recoverable=True)
-        unread = [{"pid": 4321, "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY}]
+        self.lineage_on_disk(rdir, (helper, "setup", run_session.process_started(helper.pid)))
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(helper.wait(timeout=30), -signal.SIGKILL)
+        self.assertEqual(rec["also_ended"], [{"pid": helper.pid, "process": "a stand in", "whose": "setup"}], rec)
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+
+    @NEEDS_START_TIMES
+    def test_what_the_projects_stop_command_starts_in_a_stop_after_the_supervisor_is_ended_and_recorded(self):
+        said = os.path.join(self.fake, "helper-pid")
+        record = run_session.kept(self.rdir_on_disk(), run_session.LINEAGE)
+        program = ("import json, os, subprocess, sys, time\n"
+                   "h = subprocess.Popen([sys.executable, '-c', 'import time\\nwhile True: time.sleep(5)'],"
+                   " start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,"
+                   " stderr=subprocess.DEVNULL, close_fds=True)\n"
+                   "open(sys.argv[1], 'w').write(str(h.pid))\n"
+                   "end = time.monotonic() + 60\n"
+                   "while time.monotonic() < end:\n"
+                   "    try:\n"
+                   "        if h.pid in [m['pid'] for m in json.load(open(sys.argv[2]))['members']]:\n"
+                   "            break\n"
+                   "    except (OSError, ValueError, KeyError, TypeError):\n"
+                   "        pass\n"
+                   "    time.sleep(0.02)\n")
+        script = os.path.join(self.fake, "stop-starts-a-helper.py")
+        with open(script, "w") as f:
+            f.write(program)
+        rdir = self.a_run_on_disk(stop_command="%s %s %s %s" % (sys.executable, script, said, record),
+                                  recoverable=True)
+        with mock.patch.object(run_session, "COMMAND_WALK_S", 0.05):
+            rec, raised = self.stop_from_another_process(rdir)
+        with open(said) as f:
+            pid = int(f.read())
+        started = run_session.process_started(pid)
+        if started is not None:
+            self.addCleanup(run_session.signal_started, pid, started, signal.SIGKILL)
+        self.assertEqual(rec["stop_command_exit"], 0, rec)
+        self.assertIsNone(run_session.process_started(pid), "what the project's stop command started outlived the stop")
+        self.assertIn((pid, "command"), [(e["pid"], e["whose"]) for e in rec["also_ended"]], rec)
+
+    def child_gone(self):
+        p = self.child()
+        p.stdin.close()
+        p.wait(timeout=30)
+        return p
+
+    @NEEDS_START_TIMES
+    def test_a_stop_by_a_later_process_names_only_what_it_could_not_read_the_mark_of_that_is_still_there(self):
+        there, gone, stranger, unpinned = self.child(), self.child_gone(), self.child(), self.child_gone()
+        rdir = self.a_run_on_disk(recoverable=True)
+        unread = [{"pid": p.pid, "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY, "started": started}
+                  for p, started in ((there, run_session.process_started(there.pid)), (gone, RECORDED_START),
+                                     (stranger, STRANGER_START))]
+        unread.append({"pid": unpinned.pid, "process": "sleep", "why": run_session.NO_START % "a stand in"})
         with open(run_session.kept(rdir, LAST_LIST), "w") as f:
             json.dump({"at": "2026-12-21T12:00:00Z", "why": None, "processes": [], "mark_unread": unread}, f)
-        with self.no_signal_reaches(4321) as asked:
-            rec, raised = self.stop_from_another_process(rdir)
-        self.assertEqual(asked, [])
-        self.assertEqual(rec["mark_unread"], unread, rec)
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual(rec["mark_unread"], unread[:1], rec)
+
+    def test_the_list_a_supervisor_keeps_names_what_it_could_not_pin_for_a_later_stop(self):
+        rdir = self.a_run_on_disk(recoverable=True)
+        me = os.getpid()
+        seen = {"pid": me, "name": "a stand in", "seen": time.time()}
+
+        class Monitor:
+            def still_running(inner):
+                inner.mark_unread = []
+                return [(seen, "run")]
+
+        class Done:
+            turns = [False, True]
+
+            def wait(inner, limit_s):
+                return inner.turns.pop(0)
+
+        def unreadable(pid):
+            raise OSError("sysctl said no")
+
+        with mock.patch.object(run_session, "process_started", unreadable), \
+                mock.patch.dict(run_session.LINEAGES, clear=True):
+            run_session.keep_list(rdir, Monitor(), Done())
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertEqual([e["pid"] for e in rec["mark_unread"]], [me], rec)
+        self.assertIn("sysctl said no", rec["mark_unread"][0]["why"])
+        self.assertEqual(rec["also_ended"], [], rec)
+
+    def a_stop_whose_own_listing_fails(self, *tied):
+        stale = [{"pid": 4321, "process": "sleep", "why": run_session.egress.MARK_HIDDEN_WHY}]
+
+        class MonitorThatCannotList(MonitorThatSaysClean):
+            mark_unread = stale
+
+            def still_running(inner):
+                raise run_session.egress.Unavailable("the process table could not be read: a stand in")
+
+        rdir = self.a_run_on_disk()
+        self.lineage_on_disk(rdir, *tied)
+        with mock.patch.dict(run_session.LINEAGES, clear=True):
+            rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatCannotList())
+        self.assertIsNone(rec["mark_unread"], rec)
+        self.assertIn("a stand in", rec["left_running_unread"])
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+        return rec
+
+    def test_a_stop_whose_own_listing_fails_records_no_earlier_mark_unread_as_measured(self):
+        self.a_stop_whose_own_listing_fails()
+
+    @NEEDS_START_TIMES
+    def test_a_stop_whose_own_listing_fails_still_ends_what_the_record_of_parents_tied_and_says_so(self):
+        helper = self.child()
+        rec = self.a_stop_whose_own_listing_fails((helper, "run", run_session.process_started(helper.pid)))
+        self.assertEqual(helper.wait(timeout=30), -signal.SIGKILL)
+        self.assertEqual([e["pid"] for e in rec["also_ended"]], [helper.pid], rec)
+
+    def test_setup_does_not_run_its_command_when_the_supervisor_never_recorded_it(self):
+        rdir = self.a_run_on_disk()
+        ran = os.path.join(self.fake, "setup-ran")
+        doc = {"commands": {"setup": 'echo ran > "%s"' % ran}, "timeouts": {"setup_s": 30}}
+        told, really = [], run_session.update_receipt
+
+        class Monitor(MonitorThatSaysClean):
+            sandbox, setup_profile = self.stand_in("sandbox-exec", FAKE_SANDBOX), "/dev/null"
+
+            def beat_now(inner):
+                pass
+
+            def setup_started(inner, pid):
+                told.append(pid)
+
+            def setup_ended(inner, why):
+                pass
+
+        def killed_before_the_record(rdir, first=False, **fields):
+            if "setup_pid" in fields:
+                raise OSError(errno.EIO, "the supervisor was killed here")
+            return really(rdir, first, **fields)
+
+        with mock.patch.object(run_session, "update_receipt", killed_before_the_record), \
+                mock.patch.object(run_session, "signal_own", lambda child, sig: True), \
+                self.assertRaises(OSError):
+            run_session.run_setup(rdir, run_session.read_receipt(rdir), doc, Monitor(), lambda: False)
+        _, status = os.waitpid(told[0], 0)
+        self.assertFalse(os.path.exists(ran), "setup ran its command though nothing recorded it")
+        self.assertEqual(os.waitstatus_to_exitcode(status), 125)
+
+    def test_setup_does_not_run_its_command_when_the_record_of_parents_could_not_name_it(self):
+        rdir = self.a_run_on_disk()
+        ran = os.path.join(self.fake, "setup-ran")
+        doc = {"commands": {"setup": 'echo ran > "%s"' % ran}, "timeouts": {"setup_s": 30}}
+        with mock.patch.object(run_session, "tie_root", return_value=False):
+            why = run_session.run_setup(rdir, run_session.read_receipt(rdir), doc, None, lambda: False)
+        self.assertFalse(os.path.exists(ran), "setup ran its command though the record of parents did not name it")
+        self.assertIn("could not name it", str(why))
+
+    @NEEDS_START_TIMES
+    def test_a_cut_off_kills_what_the_monitor_listed_before_it_waits_on_the_record_of_parents(self):
+        helper = self.child()
+        rdir = self.a_run_on_disk()
+        listing, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def hangs():
+            listing.set()
+            release.wait(60)
+            return run_session.parent_table()
+
+        lineage = run_session.Lineage(rdir, table=hangs)
+        monitor = MonitorThatSawStarted(helper, seen=float(run_session.process_started(helper.pid)))
+        with mock.patch.dict(run_session.LINEAGES, {rdir: lineage}):
+            cut = threading.Thread(target=run_session.kill_started, args=(monitor, rdir), daemon=True)
+            cut.start()
+            self.assertTrue(listing.wait(30))
+            try:
+                code = helper.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                code = None
+            release.set()
+            cut.join(30)
+        self.assertEqual(code, -signal.SIGKILL, "the cut off waited on the record of parents before killing")
+
+    @NEEDS_START_TIMES
+    def test_a_recovered_stop_names_both_the_old_list_and_a_record_of_parents_it_could_not_read(self):
+        helper = self.child()
+        rdir = self.a_run_on_disk(recoverable=True)
+        self.last_list(rdir, (helper, "run", run_session.process_started(helper.pid)))
+        with open(run_session.kept(rdir, run_session.LINEAGE), "w") as f:
+            f.write('{"members": [{"pid": 3')
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertIn("2026-12-21T12:00:00Z", rec["left_running_unread"])
+        self.assertIn(run_session.LINEAGE, rec["left_running_unread"])
 
     def test_a_look_at_the_whole_process_table_is_taken_before_setups_group_is_ended(self):
         # What setup started is tied to it by its parent, and what is first seen once its parent

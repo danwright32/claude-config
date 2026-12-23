@@ -1941,7 +1941,7 @@ mt__unread_route() {  # $1 = command
   MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
   # A git command whose subcommand nothing places is asked last, so a command another route
   # refuses keeps that route's sentence (mt__git_unplaced_route, claude-config#5456).
-  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__handed_script_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1" || mt__git_unplaced_route "$1"
+  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__handed_script_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1" || mt__ways_untried_route "$1" || mt__git_unplaced_route "$1"
   MT__ROUTE_RC=$?
   MT__ROUTE_CMD="$key"
   return "$MT__ROUTE_RC"
@@ -2311,6 +2311,11 @@ mt__route_script() {  # $1 = the script file, $2 = how it merges
   MT_ROUTE_WHY="this command runs the script file $1, which merges a pull request ($2). A merge inside a script is one no gate reads: nothing has read the pull request's checks, its lessons review or its changelog record, and nothing holds the merge to the commit it judged. Run the merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>, which asks every gate itself, and run the rest of the script without it."
 }
 
+mt__holds_zsh_file_word() {
+  local at_a_word_start='(^|[[:space:];&|(<>])=\(' in_a_parameter_word='\$\{.*=\('
+  [[ "$1" =~ $at_a_word_start || "$1" =~ $in_a_parameter_word ]]
+}
+
 mt__script_route() {  # $1 = command
   local rc i end ran=0 out rec path text how k row tools="" named=0 runs="" seg dirs ptext ukind="" uwhat=""
   local -a paths=() texts=() pdirs=() ptexts=()
@@ -2324,7 +2329,7 @@ mt__script_route() {  # $1 = command
     case "${PS__R_WRAP[$i]}" in *$'\x1d'*) ran=1; break ;; esac
     i=$((i + 1))
   done
-  [ "$ran" -eq 1 ] || return 1
+  [ "$ran" -eq 1 ] || mt__holds_zsh_file_word "$1" || return 1
   for row in "${MT_MERGE_TOOLS[@]}"; do
     row="${row%%|*}"; tools="$tools $row"
     case "$1" in *"${row##*/}"*) named=1 ;; esac
@@ -2516,6 +2521,78 @@ def fed_file(rest):
     if found and found[2] == sw.WHY_INPUT and len(feeds) == 1 and feeds[0]:
         return feeds[0]
     return None
+ZSH_FILE_WORD = "\x01zsh-file-word-%d\x01"
+ZSH_FILE_WORD_HEAD = ZSH_FILE_WORD.split("%")[0]
+ZSH_FILE_WORD_GLUED_TO_REDIRECTION = re.compile(r"([<>])=\(")
+ZSH_FILE_WORD_MAY_START = re.compile(r"(?:^|[\s;&|(<>])=\(|\$\{[\s\S]*=\(")
+ZSH_FILE_WORD_UNREAD = "unread"
+def is_zsh_file_word(word):
+    return word.startswith(ZSH_FILE_WORD_HEAD)
+def holds_zsh_file_word(word):
+    return ZSH_FILE_WORD_HEAD in word
+def unquoted_parameter_words_holding_a_zsh_file_word(text):
+    spans, at = [], 0
+    while at < len(text):
+        if text[at] == "\\":
+            at += 2
+            continue
+        end = sw._past(text, at)
+        if text.startswith("${", at) and "=(" in text[at:end]:
+            spans.append((at, end))
+        at = end
+    return spans
+def zsh_file_words_masked(text):
+    text = ZSH_FILE_WORD_GLUED_TO_REDIRECTION.sub(r"\1 =(", text)
+    parts = []
+    try:
+        sw.commands(text, parts=parts)
+    except sw.Unreadable:
+        return None
+    spans = set((x[0], x[1]) for p in parts if len(p["scope"]) == 1 for x in p["inner"] if text.startswith("=(", x[0]))
+    spans = sorted(spans.union(unquoted_parameter_words_holding_a_zsh_file_word(text)))
+    masked, words_as_written, at = [], [], 0
+    for start, end in spans:
+        if start < at:
+            continue
+        masked.append(text[at:start] + ZSH_FILE_WORD % len(words_as_written))
+        words_as_written.append(text[start:end])
+        at = end
+    return "".join(masked) + text[at:], words_as_written
+def same_string_cut_at_blanks(string, cut_at_blanks, words_as_written):
+    if cut_at_blanks is None:
+        return False
+    if string == cut_at_blanks:
+        return True
+    try:
+        pieces = []
+        for word in shlex.split(string):
+            if is_zsh_file_word(word):
+                pieces.extend(sw.shell_split(words_as_written[int(word[len(ZSH_FILE_WORD_HEAD):-1])]))
+            else:
+                pieces.append(word)
+        return pieces == shlex.split(cut_at_blanks)
+    except (ValueError, IndexError):
+        return False
+def zsh_file_word_readings(rest, why, rd):
+    if not ZSH_FILE_WORD_MAY_START.search(rest):
+        return []
+    as_cut_at_blanks = sw.wrapped(rest)
+    masked = zsh_file_words_masked(rest)
+    if masked is None:
+        return ZSH_FILE_WORD_UNREAD if as_cut_at_blanks else []
+    masked, words_as_written = masked
+    if not words_as_written:
+        return []
+    as_zsh_runs_it = sw.wrapped(masked)
+    if not as_zsh_runs_it:
+        return []
+    wrapper, string, reason = as_zsh_runs_it
+    if string is None:
+        return [] if reason == why and reason != sw.WHY_INPUT else [(masked, wrapper, reason)]
+    if not same_string_cut_at_blanks(string, as_cut_at_blanks[1] if as_cut_at_blanks else None, words_as_written):
+        return ZSH_FILE_WORD_UNREAD
+    return [(sw.program_field(t2)[0].strip(), wrapper2, why2)
+            for _, t2, wrapper2, why2, _ in sw.every_command(string, rd) if why2 and ZSH_FILE_WORD_HEAD in t2]
 def suite_by_path(name, rd):
     # (full path, text) of a file named as a suite, run by its path, whose first line the shared
     # reader takes to name no shell, so it hands back nothing. The kernel still runs what that line
@@ -2895,7 +2972,10 @@ def reduced(key):
             keep(rest)
     return "\n".join(lines)
 def walk(text, d, depth, me):
-    every = list(sw.every_command(text, d))
+    ways_left_untried = []
+    every = list(sw.every_command(text, d, ways_left_untried=ways_left_untried))
+    if me != "" and ways_left_untried[0]:
+        unread.append(("ways-file", me))
     # The commands that run a file the text itself writes from a program output. The file as it
     # is on disk now is not what will run, so such a command is refused unread, in the command
     # as typed (claude-config#4507).
@@ -2910,10 +2990,20 @@ def walk(text, d, depth, me):
     texts[me] = (text, fields, ctx)
     for f, here in zip(fields, ctx):
         commands.append((f[1], me, here))
+    readings = []
     for (rd, t, wrapper, why, _), f, here in zip(every, fields, ctx):
+        readings.append((rd, t, wrapper, why, f[1], here))
+        as_zsh_runs_it = zsh_file_word_readings(f[1], why, rd)
+        if as_zsh_runs_it == ZSH_FILE_WORD_UNREAD:
+            if me == "":
+                unread.append(("word", ""))
+            continue
+        for rest2, wrapper2, why2 in as_zsh_runs_it:
+            readings.append((rd, t, wrapper2, why2, rest2, here))
+    for rd, t, wrapper, why, rest, here in readings:
         name = sw.script_file(why) if why else None
         if why == sw.WHY_INPUT:
-            name = fed_file(f[1])
+            name = fed_file(rest)
             if name is None:
                 if me == "":
                     unread.append(("input", ""))
@@ -2923,13 +3013,13 @@ def walk(text, d, depth, me):
             continue
         if not name:
             continue
-        if name == "{}" or name.startswith("<("):
+        if name == "{}" or name.startswith("<(") or holds_zsh_file_word(name):
             if me == "":
-                unread.append(("found" if name == "{}" else "text", ""))
+                unread.append(("found" if name == "{}" else "word" if holds_zsh_file_word(name) else "text", ""))
             continue
         if syntax_only(t, name):
             continue
-        if f[1] in made:
+        if rest in made:
             unread.append(("made", ""))
             continue
         got = sw.script_text(name, rd, wrapper)
@@ -2952,7 +3042,7 @@ def walk(text, d, depth, me):
             handed = ("from", me) if here == "" else None
         for found in founds:
             # Asked before the file counts as seen: the same tool run a second way is still to be read.
-            if depth == 0 and is_tool(found[0], f[1]):
+            if depth == 0 and is_tool(found[0], rest):
                 continue
             if found[0] in seen:
                 if found[0] in scripts and handed not in scripts[found[0]]:
@@ -3190,18 +3280,37 @@ mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts,
 
 # The refusal for a command that runs a shell's commands from somewhere nothing here can read
 # them: it is refused whatever they are, with the way to write it so they can be read.
-mt__route_script_unread() {  # $1 = input | text | found | made | deep, $2 = for deep, the file and how deep
+mt__route_script_unread() {
   local what how="Run the script file by its path, as bash <file> or ./<file>, so its commands are read"
   case "$1" in
+    word) what="a script file zsh writes only as the command runs, from a word written =(...), by itself or inside a \${...} word, that is handed to a shell or sourced"
+          how="Write its commands in a script file in a command of its own, and run that file by its path in the next one, as bash <file> or ./<file>, so its commands are read" ;;
     input) what="a shell that takes its commands on its input (a pipe, a here document, a here string or a process substitution)" ;;
     text) what="commands taken out of a file by a substitution, as \$(cat <file>) or <(cat <file>)" ;;
     found) what="a shell on a file that find or xargs names only as it runs ({})" ;;
     made) what="a script file it writes itself from text that is not written in the command (the output of sed or another program, or a copy of other files)"
           how="Write the script file in a command of its own, and run it in the next one, so its commands are read from the file" ;;
+    ways) what="commands inside words written =(...), <(...) or >(...) in \${...} words, in a command that holds more of those words, or is longer, than every reading of them is made for"
+          how="Write the command with fewer of those words and none inside another, so every reading of it is made" ;;
+    ways-file) what="the script file $2, which holds more words written =(...), <(...) or >(...) in \${...} words, or is longer, than every reading of them is made for"
+          how="Write the script with fewer of those words and none inside another, so every reading of it is made" ;;
+    ways-unasked) what="commands inside words written =(...), <(...) or >(...) in \${...} words, and nothing here could say whether every reading of them was made: python3 or lib/shell-words.py is missing, failed or older than this gate"
+          how="Bring the hooks up to date with claude-sync pull and run the command again, or write it without those words" ;;
     *) what="the script file $2, which is deeper than script files are read" ;;
   esac
   MT_ROUTE_KIND=script
   MT_ROUTE_WHY="this command runs $what, so what it runs cannot be read before it runs, and a merge there would be one no gate reads: nothing would have read the pull request's checks, its lessons review or its changelog record. $how, and run a merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+}
+
+mt__ways_untried_route() {
+  local answer
+  case "$1" in *'$'*'{'*[=\<\>]*'('*|*=*[=\<\>]*'('*) ;; *) return 1 ;; esac
+  answer="$(printf '%s' "$1" | python3 -B "$MT_SHELL_WORDS" ways-untried "$MT_SESSION_DIR" 2>/dev/null)" || answer=""
+  case "$answer" in
+    tried) return 1 ;;
+    untried) mt__route_script_unread ways "" ;;
+    *) mt__route_script_unread ways-unasked "" ;;
+  esac
 }
 
 # rtk in front of a command, with an option of rtk's own the reading does not know.
