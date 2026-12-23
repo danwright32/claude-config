@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Tests for the check-later skill's instructions.
-#
-# The skill writes rows to a Slack list by column KEY, so a key that drifts from the list's schema
-# writes nothing or the wrong column; a session may start it itself, as may Dan typing it or the end
-# of turn hook sending a session to it, and rows are written under his standing answer; and the list's
-# Reminder Saved box is Dan's own record that he set the reminder, so the skill must never tick it.
-# Nothing here reaches Slack. CHECK_LATER_SKILL points the suite at another copy, which is how a
-# broken copy is shown to fail.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -30,9 +22,6 @@ check "the skill is there to read" "$([ -f "$SKILL" ] && echo ok || echo "no $SK
 front="$(awk 'NR==1 && $0=="---" {on=1; next} on && $0=="---" {exit} on {print}' "$SKILL" 2>/dev/null)"
 
 check "its name is check-later" "$(grep -qx 'name: check-later' <<< "$front" && echo ok || echo "frontmatter: $front")"
-# #2532, Dan 2026-11-09: "there's no reason you shouldn't be able to start that yourself". A session
-# that knows a step is due at a later time starts the skill through the Skill tool, so the frontmatter
-# must not switch model invocation off; step 6 writes rows under Dan's standing answer (2026-12-22).
 check "a session can start it through the Skill tool" \
   "$(grep -q '^disable-model-invocation:' <<< "$front" && echo "frontmatter still sets disable-model-invocation" || echo ok)"
 check "the description says a session starts it itself when work is due at a later time" \

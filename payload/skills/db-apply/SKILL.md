@@ -68,7 +68,7 @@ Try in order, and record which one works in the project's memory so future sessi
    end $$;
    ```
 
-   The expected count comes from a select of the same `where` clause, run first and shown at the confirmation gate in section 3. A run that exits 0 proves the count matched; an exit with the raised message proves nothing changed. Then read it back: run a select that proves the data landed (the rows are gone, the new values are there), through the Supabase MCP `execute_sql` tool, or through this same path with `--read-only` added where the CLI has it, and report the count it shows. Schema changes do not take this path: they go through path 1 or `apply_migration`.
+   The expected count comes from a select of the same `where` clause, run first and stated in the reply, or shown at the confirmation gate where section 3 calls for one. A run that exits 0 proves the count matched; an exit with the raised message proves nothing changed. Then read it back: run a select that proves the data landed (the rows are gone, the new values are there), through the Supabase MCP `execute_sql` tool, or through this same path with `--read-only` added where the CLI has it, and report the count it shows. Schema changes do not take this path: they go through path 1 or `apply_migration`.
 
 4. **psql, only where it is installed** (it was not on Daniels-MacBook-Pro-2 on 2026-10-08). Write the SQL to a file, then run it with the connection string read from the project's env file inside the command, so the command text never holds it. Use the variable name and env file the project actually uses (`DATABASE_URL` in `.env.local` here; `.dev.vars` and other names exist):
 
