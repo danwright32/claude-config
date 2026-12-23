@@ -9,6 +9,7 @@ import { askFault } from './mod-kit/shown.ts'
 import { MORNING_TOOL, besideOf, morningCall, pageOf, pastedTicks, readBackCall, rowsOf, tickedIn, type KeptMorning, type Offered } from './morningbatch.ts'
 import { dirsOf } from './mergedeploy.ts'
 import type { HeldDelivery } from './nightheld.ts'
+import { expandCommands } from './nightbans.ts'
 import { ghWords, type Cmd } from './nobuild.ts'
 import type { ItemState, Named } from './settled.ts'
 import { lookKinds, sameRows, type NightQuestion } from './wake.ts'
@@ -111,15 +112,15 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
   const text = `${h.label} ${h.call}`
   const { slug: own } = await io.repo().catch(() => ({ root: null, slug: null }))
   const named: Named[] = []
-  let cmds: Awaited<ReturnType<MorningIo['commands']>>
+  let judged: Cmd[]
   try {
-    cmds = await io.commands(h.call)
+    judged = await expandCommands(await io.commands(h.call), io.commands)
   } catch {
     return null
   }
   // A call held for an effect the reader did read (a merge, a push, a branch delete) acts on
   // something the end of a worktree says nothing of, so only one it could not tell is placed.
-  const tree = UNCERTAIN_CALL.test(h.label) ? ranOnlyIn(cmds, await io.home().catch(() => ''), h.call) : null
+  const tree = UNCERTAIN_CALL.test(h.label) ? ranOnlyIn(judged, await io.home().catch(() => ''), h.call) : null
   if (tree !== null) {
     let stands: boolean | null
     try {
@@ -132,9 +133,9 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
     const at = stands ? await io.branchOf(tree).catch(() => null) : null
     if (at?.own && own) named.push(...at.issues.map(number => ({ repo: own, number })))
   }
-  const moved = movesFolder(cmds)
+  const moved = movesFolder(judged)
   const actsWhenClosed = new Set<string>()
-  for (const c of cmds) {
+  for (const c of judged) {
     const reading = c.mergeHelper ?? (c.gh && NAMES_ITEM.has(c.gh.sub) ? c.gh : undefined)
     if (!reading) continue
     const run = mergeRunOf(reading, moved)

@@ -458,6 +458,7 @@ by_verdict(){ node --experimental-strip-types --no-warnings "$BY_ENTRY" "$BY_REC
 by_asleep(){ PATH="$BY_SLEEP/bin:$PATH" CLAUDE_SLEEP_RECORD="$BY_REC" run "$@"; }
 BY_OPTED='{"repo":"acme/widget","mergeDeploys":false,"adminMerge":"green-pinned"}'
 BY_PLAIN='{"repo":"acme/widget","mergeDeploys":false}'
+BY_DEPLOYS='{"repo":"acme/widget","mergeDeploys":true}'
 BY_SLEEP_NO="sleep mode is on and does not allow a merge past that review in acme/widget tonight (sleep mode will not admin merge a PR in acme/widget"
 
 # Asleep, in a repository whose entry allows an admin merge tonight: sent, and said.
@@ -469,17 +470,16 @@ check "#3534 asleep and allowed: it says sleep mode allows it" "Sleep mode is on
 check_eq "#3534 asleep and allowed: said once, though sleep mode is asked twice" "1" "$(printf '%s\n' "$out" | grep -c 'Sleep mode is on, and it allows')"
 check_eq "#3534 asleep and allowed: one bypass merge" "1" "$(by_admin)"
 
-# Asleep, merge only, with no adminMerge on its entry: nothing merges there overnight past an approval.
-by_state; by_night "$(by_lists "$BY_PLAIN")"
+by_state; by_night "$(by_lists "$BY_DEPLOYS")"
 out="$(by_asleep 7 --squash)"; rc=$?
-by_refused "asleep, merge only with no adminMerge" "$rc" "$out"
-check "#3534 asleep, merge only with no adminMerge: it says sleep mode does not allow it there, in sleep mode's words" "$BY_SLEEP_NO, which does not allow admin merges overnight (adminMerge on its mergeOnly entry in mods/sleep-repos.local.json))" "$out"
-check "#3534 asleep, merge only with no adminMerge: and what to do" "Have it approved, or run the same command again once sleep mode is off." "$out"
-check_eq "#3534 asleep, merge only with no adminMerge: only the plain merge was sent" "1" "$(count gh-calls '^pr merge')"
+by_refused "asleep, where a merge deploys" "$rc" "$out"
+check "#3534 asleep, where a merge deploys: it says sleep mode does not allow it there, in sleep mode's words" "$BY_SLEEP_NO, where a merge deploys, so it is never merged overnight)" "$out"
+check "#3534 asleep, where a merge deploys: and what to do" "Have it approved, or run the same command again once sleep mode is off." "$out"
+check_eq "#3534 asleep, where a merge deploys: only the plain merge was sent" "1" "$(count gh-calls '^pr merge')"
 
 # The same lists once the sleep has ended (its record still there, as it is until a session moves it
 # aside): sleep mode is off, so the bypass merge is sent as it was before this.
-by_state; by_night "$(by_lists "$BY_PLAIN")" 999999999
+by_state; by_night "$(by_lists "$BY_DEPLOYS")" 999999999
 out="$(by_asleep 7 --squash)"; rc=$?
 check_eq "#3534 a sleep that has ended is sleep mode off: the bypass merge merges" "0" "$rc"
 check "#3534 a sleep that has ended: as a bypass" "Merged #7 in acme/widget at ${OLD:0:7} $BY_AS" "$out"
@@ -501,11 +501,11 @@ check "#3534 sleep mode's judgement cannot be run: it says so, with what node an
 # A sleep that begins while the checks gate is asked about the bypass command, after bypass_judge
 # found this Mac awake. The gate reads GitHub under a budget of its own, so sleep mode is asked
 # again as the very last thing before the merge is sent, and the sleep is seen.
-by_state; by_night "$(by_lists "$BY_PLAIN")"; mv "$BY_REC" "$BY_SLEEP/next.json"
+by_state; by_night "$(by_lists "$BY_DEPLOYS")"; mv "$BY_REC" "$BY_SLEEP/next.json"
 printf 'cp "%s" "%s"' "$BY_SLEEP/next.json" "$BY_REC" > "$ST/on-red-gate-admin"
 out="$(by_asleep 7 --squash)"; rc=$?
 by_refused "a sleep that begins while the checks gate is asked" "$rc" "$out"
-check "#3534 a sleep that begins while the checks gate is asked: it says sleep mode does not allow it there" "$BY_SLEEP_NO, which does not allow admin merges overnight" "$out"
+check "#3534 a sleep that begins while the checks gate is asked: it says sleep mode does not allow it there" "$BY_SLEEP_NO, where a merge deploys, so it is never merged overnight" "$out"
 check_eq "#3534 a sleep that begins while the checks gate is asked: the gate had been asked about the bypass command, so the first ask found this Mac awake" "1" "$(grep -c -- ' --admin ' "$ST/red-gate-payloads")"
 
 # With no HOME there is nowhere to look for the record, which is not the same as there being none.
@@ -520,6 +520,8 @@ check "#3534 no HOME folder: it says so" "this run has no HOME folder to look fo
 by_night "$(by_lists "$BY_OPTED")"
 check_eq "#3534 sleep mode's answer: an entry with adminMerge green-pinned whose merge does not deploy" "allowed: " "$(by_verdict)"
 check_eq "#3534 sleep mode's answer: a record of another boot is not this sleep" "awake: other-boot" "$(by_verdict 99999999-2222-3333-4444-555555555555)"
+by_night "$(by_lists "$BY_PLAIN")"
+check_eq "#4583 sleep mode's answer: a merge only entry with no setting of its own" "allowed: " "$(by_verdict)"
 by_night "$(by_lists '{"repo":"acme/widget","mergeDeploys":true,"adminMerge":"green-pinned"}')"
 check_eq "#3534 sleep mode's answer: where a merge deploys" "refused: admin merge a PR in acme/widget, where a merge deploys, so it is never merged overnight" "$(by_verdict)"
 by_night "$(by_lists '{"repo":"acme/widget","mergeDeploys":true,"deployingMerge":"green-pinned","deployChecks":["Deploy app"]}')"
@@ -533,7 +535,7 @@ check_eq "#3534 sleep mode's answer: a repository closed for the night" "refused
 by_night "$(by_lists '{"repo":"acme/other","mergeDeploys":false,"adminMerge":"green-pinned"}')"
 check_eq "#3534 sleep mode's answer: a repository on neither list" "refused: admin merge a PR in acme/widget, and acme/widget is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys" "$(by_verdict)"
 by_night '{"mayDeploy": ["acme/widget"], "mergeOnly": [], "closed": []}'
-check "#3534 sleep mode's answer: a repository that may deploy is not one that allows an admin merge" "refused: admin merge a PR in acme/widget, which does not allow admin merges overnight" "$(by_verdict)"
+check_eq "#4583 sleep mode's answer: a repository that may deploy allows an admin merge" "allowed: " "$(by_verdict)"
 by_night '{"mayDeploy": [], "mergeOnly": "acme/widget"}'
 check_eq "#3534 sleep mode's answer: lists that are not the shape expected" "refused: admin merge a PR in acme/widget, and the sleep record carries no merge and deploy lists, so tonight it neither merges nor deploys" "$(by_verdict)"
 by_night null

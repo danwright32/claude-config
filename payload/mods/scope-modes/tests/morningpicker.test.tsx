@@ -60,8 +60,8 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
   await start($ as never, clock)
   for (const n of [4601, 4602, 4603, 4604, 4605, 4606]) expect(await call($ as never, bash(`gh pr merge ${n} --squash`, `m${n}`))).toMatch(/^Blocked overnight/)
   expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on/)
-  expect(await call($ as never, bash('gh pr close 44', 'b2'))).toMatch(/^Refused: sleep mode is on/)
-  expect(await call($ as never, bash('gh run rerun 9001', 'b3'))).toMatch(/^Refused: sleep mode is on/)
+  expect(await call($ as never, bash('gh pr close 44 --delete-branch', 'b2'))).toMatch(/^Refused: sleep mode is on/)
+  expect(await call($ as never, bash('gh workflow disable ci.yml', 'b3'))).toMatch(/^Refused: sleep mode is on/)
   await command($ as never, 'wake')
   await clock.settle()
   const m = morningOf(w)[0] as string
@@ -75,7 +75,7 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
   expect(m).not.toContain('3.9 ')
   // What a fact settled is said with the fact, and is no row to ask.
   expect(m).toContain('Rows a fact settled since they were noted, numbered 11.n in the block below')
-  for (const fact of ['PR #4540 changes what the push gate decides. Merge it once green?: not asked, since everything it names is closed or merged', 'not asked, since #4601 is closed or merged', 'not asked, since #4602 is closed or merged', 'run gh pr close: not asked, since #44 is closed or merged', 'GitHub was not checked at all: the gh login could not be read (error connecting to api.github.com): not asked, since GitHub answers now', 'not asked, since every one only read, ran when sent again, or had its work finished'])
+  for (const fact of ['PR #4540 changes what the push gate decides. Merge it once green?: not asked, since everything it names is closed or merged', 'not asked, since #4601 is closed or merged', 'not asked, since #4602 is closed or merged', 'delete the branch of a pull request closed without merging: not asked, since #44 is closed or merged', 'GitHub was not checked at all: the gh login could not be read (error connecting to api.github.com): not asked, since GitHub answers now', 'not asked, since every one only read, ran when sent again, or had its work finished'])
     expect(m).toContain(fact)
   expect(m).toContain('4.4 ')
   expect(m).not.toContain('4.5 ')
@@ -91,7 +91,7 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
     ...[1, 2, 3, 4].map(k => ({ n: `4.${k}`, kind: 'do', says: `Merge pull request ${4602 + k}, held overnight`, recommend: false })),
     { n: '7.1', kind: 'look', says: 'A milestone was touched overnight: look into it now', recommend: false },
     { n: '9.1', kind: 'do', says: 'Delete the branch replaced-fix', recommend: false },
-    { n: '9.2', kind: 'do', says: 'Rerun the failed check run', recommend: false },
+    { n: '9.2', kind: 'do', says: 'Turn off the ci.yml workflow', recommend: false },
   ]
   // A row left out is refused: nothing that needs Dan is dropped.
   expect((await tool4561($, { rows: rows.slice(1), beside: GUARD_BESIDE }, 'm0')).deny).toContain('every row that needs Dan is asked: 3.1 is missing')
