@@ -1,6 +1,8 @@
 import fcntl
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -296,6 +298,152 @@ class LineageTests(unittest.TestCase):
             t.join(30)
         self.assertFalse(t.is_alive())
         self.assertEqual(walks, [False, True])
+
+    def test_a_process_tied_while_a_listing_is_taken_stays_tied(self):
+        lineage = None
+
+        def listing():
+            before = dict(self.table.procs)
+            self.table.spawn(500, SUPERVISOR, "sh")
+            lineage.tie(500, "command", "stop")
+            return before
+
+        lineage = run_session.Lineage(self.rdir, table=listing, started=self.table.started, clock=lambda: NOW)
+        lineage.tie(SERVE, "run", "serve")
+        lineage.grow()
+        self.assertEqual(self.tied(lineage), [(SERVE, "run"), (500, "command")])
+        self.assertEqual(sorted(m["pid"] for m in self.on_disk()["members"]), [SERVE, 500])
+        self.table.spawn(501, 500)
+        lineage.grow()
+        self.assertEqual(self.tied(lineage), [(SERVE, "run"), (500, "command"), (501, "command")])
+
+    def test_a_root_named_unread_while_a_listing_is_taken_stays_named(self):
+        lineage = None
+
+        def listing():
+            before = dict(self.table.procs)
+            self.table.spawn(950, SUPERVISOR, "sh")
+            self.table.unreadable.add(950)
+            lineage.tie(950, "setup", "setup")
+            return before
+
+        lineage = run_session.Lineage(self.rdir, table=listing, started=self.table.started, clock=lambda: NOW)
+        lineage.tie(SERVE, "run", "serve")
+        lineage.grow()
+        self.assertEqual([e["pid"] for e in lineage.unread], [950])
+        self.assertEqual([e["pid"] for e in self.on_disk()["unread"]], [950])
+
+    def test_a_child_that_started_while_the_listing_was_taken_is_not_tied_by_it(self):
+        clock = [NOW]
+
+        def listing():
+            self.table.spawn(800, SERVE, started="%.6f" % (NOW + 0.5))
+            clock[0] = NOW + 1
+            return dict(self.table.procs)
+
+        lineage = run_session.Lineage(self.rdir, table=listing, started=self.table.started, clock=lambda: clock[0])
+        lineage.tie(SERVE, "run", "serve")
+        lineage.grow()
+        self.assertEqual(self.tied(lineage), [(SERVE, "run")])
+
+    def test_a_project_command_returns_only_once_its_last_walk_is_done(self):
+        walks = []
+
+        class Slow:
+            def tie(inner, pid, whose, process):
+                return True
+
+            def grow(inner):
+                threading.Event().wait(0.2)
+                walks.append(True)
+
+        rec = {"worktree": self.tmp.name}
+        with unittest.mock.patch.object(run_session, "lineage_of", lambda rdir: Slow()), \
+                unittest.mock.patch.object(run_session.egress, "no_sandbox_here", return_value="a stand in"), \
+                unittest.mock.patch.object(run_session, "tell_command", lambda *a: None):
+            code, _ = run_session.run_project_command(self.rdir, rec, "true", 30)
+            walked = len(walks)
+        self.assertEqual(code, 0)
+        self.assertGreaterEqual(walked, 2, "the command returned before its last walk was in the record")
+
+    def test_a_listing_of_parents_or_of_processes_is_given_a_time_limit(self):
+        asked = []
+
+        def ps(args, **kw):
+            asked.append(kw.get("timeout"))
+            return subprocess.CompletedProcess(args, 0, stdout="1 0 Ss launchd\n", stderr="")
+
+        with unittest.mock.patch.object(run_session.subprocess, "run", ps):
+            run_session.parent_table()
+            run_session.running_pids()
+        self.assertEqual(asked, [run_session.PS_MAX_S, run_session.PS_MAX_S])
+
+    def test_the_last_list_is_written_though_the_record_cannot_be_grown(self):
+        listing, release, done = threading.Event(), threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        self.addCleanup(done.set)
+
+        def hangs():
+            listing.set()
+            release.wait(60)
+            return dict(self.table.procs)
+
+        lineage = run_session.Lineage(self.rdir, table=hangs, started=self.table.started, clock=lambda: NOW)
+        lineage.tie(SERVE, "run", "serve")
+        with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: lineage}), \
+                unittest.mock.patch.object(run_session, "LIST_WRITE_S", 0.01):
+            keeper = threading.Thread(target=run_session.keep_list, args=(self.rdir, MonitorListingNothing(), done),
+                                      daemon=True)
+            keeper.start()
+            self.assertTrue(listing.wait(30))
+            written = os.path.exists(run_session.kept(self.rdir, run_session.LAST_LIST))
+            done.set()
+            release.set()
+            keeper.join(30)
+        self.assertTrue(written, "a listing that hung kept the last list from being written")
+
+    def test_a_stop_whose_monitor_cannot_list_names_what_the_record_could_not_pin(self):
+        class MonitorThatCannotList:
+            def still_running(inner):
+                raise run_session.egress.Unavailable("the process table could not be read: a stand in")
+
+        with open(run_session.kept(self.rdir, run_session.LINEAGE), "w") as f:
+            json.dump({"members": [], "at": None, "later": None, "unread": [
+                {"pid": SERVE, "process": "daemon", "whose": "run", "why": "a stand in", "seen": NOW}]}, f)
+        with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: self.lineage()}):
+            pinned, entries, unread, why, short, measured = run_session.list_started(self.rdir, MonitorThatCannotList())
+        self.assertEqual((pinned, why), ({}, None))
+        self.assertEqual([e["pid"] for e in unread], [SERVE])
+        self.assertIn("a stand in", short)
+
+    def test_a_tie_says_whether_the_record_on_disk_names_the_process(self):
+        self.table.spawn(950, SUPERVISOR, "sh")
+        self.table.unreadable.add(950)
+        lineage = self.lineage()
+        self.assertTrue(lineage.tie(SERVE, "run", "serve"))
+        self.assertTrue(lineage.tie(950, "setup", "setup"))
+        self.assertFalse(lineage.tie(4242, "setup", "setup"), "a process with no start time was said to be named")
+        shutil.rmtree(run_session.egress.kept_folder(self.rdir))
+        self.table.spawn(500, SUPERVISOR, "sh")
+        with unittest.mock.patch.object(run_session, "say"):
+            self.assertFalse(lineage.tie(500, "setup", "setup"), "a record that could not be written was said to name it")
+
+    def test_tying_a_root_says_whether_the_record_names_it(self):
+        class Refusing:
+            def tie(inner, pid, whose, process):
+                raise RuntimeError("a stand in")
+
+        class Unwritten:
+            def tie(inner, pid, whose, process):
+                return False
+
+        with unittest.mock.patch.object(run_session, "lineage_of", lambda rdir: Refusing()), \
+                unittest.mock.patch.object(run_session, "say"):
+            self.assertFalse(run_session.tie_root(self.rdir, 500, "setup", "setup"))
+        with unittest.mock.patch.object(run_session, "lineage_of", lambda rdir: Unwritten()):
+            self.assertFalse(run_session.tie_root(self.rdir, 500, "setup", "setup"))
+        with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: self.lineage()}):
+            self.assertTrue(run_session.tie_root(self.rdir, SERVE, "run", "serve"))
 
     def test_a_record_with_no_process_the_run_started_lists_nothing_without_a_listing(self):
         self.table.fails = "a listing nobody needed"

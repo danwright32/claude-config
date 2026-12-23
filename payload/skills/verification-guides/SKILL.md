@@ -142,7 +142,7 @@ by nothing and named in `stop_detail`. Where serve's group is one of them `stop`
 member under that number or cannot list the group, the receipt names it in `groups_unconfirmed` and
 `stop` exits 8 with `group-unconfirmed`; a supervisor with no start time recorded makes `stop` exit
 8 with `supervisor-unconfirmed`. Once the supervisor has removed that file, `stop` signals no group number from the record, because those numbers may
-by then be another program's (it still ends each process on the supervisor's last list, below): `stop_detail` names the groups it did not signal, and anything left
+by then be another program's (it still ends each process on the supervisor's last list, `started.json`, and in the record of which process started which, `lineage.json`, below): `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
 with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
 or not read, and for an ordinary stop whose `ps` failed or could not be started, which kills
@@ -182,8 +182,9 @@ before ending anything by hand. `left_running_unread` is `null` when the list wa
 otherwise says why it was not: no list could be made (on a run whose supervisor wrote none, or on a
 machine where the monitor could not start), the list was the last one the supervisor wrote before
 it was gone (a `recovered` run: `stop` ends what that list names, from `started.json` in the run's
-own folder, each only while it is still the process that started then, and anything started after
-the list was written is in no list; where the supervisor could not make a list after its last good
+own folder, and what the record of which process started which names, from `lineage.json` beside
+it, each only while it is still the process that started then, and anything in neither is in no
+list; where both say why they are not whole, this says both; where the supervisor could not make a list after its last good
 one, that list is kept and this says from when later ones failed), a later list could not be made
 or what was new in it could not be read, or the run was still starting processes at the last list it makes (`LIST_TURNS` in
 run_session.py sets how many). `left_running` then still names every process known to be running,

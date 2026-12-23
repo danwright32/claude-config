@@ -2626,6 +2626,52 @@ class CutOffTests(RunFixture):
         self.assertFalse(os.path.exists(ran), "setup ran its command though nothing recorded it")
         self.assertEqual(os.waitstatus_to_exitcode(status), 125)
 
+    def test_setup_does_not_run_its_command_when_the_record_of_parents_could_not_name_it(self):
+        rdir = self.a_run_on_disk()
+        ran = os.path.join(self.fake, "setup-ran")
+        doc = {"commands": {"setup": 'echo ran > "%s"' % ran}, "timeouts": {"setup_s": 30}}
+        with mock.patch.object(run_session, "tie_root", return_value=False):
+            why = run_session.run_setup(rdir, run_session.read_receipt(rdir), doc, None, lambda: False)
+        self.assertFalse(os.path.exists(ran), "setup ran its command though the record of parents did not name it")
+        self.assertIn("could not name it", str(why))
+
+    @NEEDS_START_TIMES
+    def test_a_cut_off_kills_what_the_monitor_listed_before_it_waits_on_the_record_of_parents(self):
+        helper = self.child()
+        rdir = self.a_run_on_disk()
+        listing, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def hangs():
+            listing.set()
+            release.wait(60)
+            return run_session.parent_table()
+
+        lineage = run_session.Lineage(rdir, table=hangs)
+        monitor = MonitorThatSawStarted(helper, seen=float(run_session.process_started(helper.pid)))
+        with mock.patch.dict(run_session.LINEAGES, {rdir: lineage}):
+            cut = threading.Thread(target=run_session.kill_started, args=(monitor, rdir), daemon=True)
+            cut.start()
+            self.assertTrue(listing.wait(30))
+            try:
+                code = helper.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                code = None
+            release.set()
+            cut.join(30)
+        self.assertEqual(code, -signal.SIGKILL, "the cut off waited on the record of parents before killing")
+
+    @NEEDS_START_TIMES
+    def test_a_recovered_stop_names_both_the_old_list_and_a_record_of_parents_it_could_not_read(self):
+        helper = self.child()
+        rdir = self.a_run_on_disk(recoverable=True)
+        self.last_list(rdir, (helper, "run", run_session.process_started(helper.pid)))
+        with open(run_session.kept(rdir, run_session.LINEAGE), "w") as f:
+            f.write('{"members": [{"pid": 3')
+        rec, raised = self.stop_from_another_process(rdir)
+        self.assertIn("2026-12-21T12:00:00Z", rec["left_running_unread"])
+        self.assertIn(run_session.LINEAGE, rec["left_running_unread"])
+
     def test_a_look_at_the_whole_process_table_is_taken_before_setups_group_is_ended(self):
         # What setup started is tied to it by its parent, and what is first seen once its parent
         # was killed has launchd for one.

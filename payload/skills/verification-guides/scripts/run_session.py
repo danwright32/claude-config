@@ -318,10 +318,13 @@ NOT_WATCHED = ("this stop had no monitor to ask: the list of what a run started 
                " runs, and that supervisor was gone or never had one, and wrote no list of it")
 LIST_UNREAD = "the list of what the run started that its supervisor kept, %s, could not be read: %s"
 LIST_UNMADE = "the supervisor could not list what the run started: %s"
-LIST_LAST = ("this stop had no monitor to ask, and went by the last list its supervisor wrote, at %s: what the run"
-             " started after that is in no list")
+LIST_LAST = ("this stop had no monitor to ask, and went by the last list its supervisor wrote (started.json), at %s,"
+             " and by the record of which process started which (lineage.json): what the run started that is in"
+             " neither was in no list")
 LIST_LATER = "; the supervisor could not make a list after that one, from %s on: %s"
 LINEAGE, LINEAGE_HELD, COMMAND_WALK_S = "lineage.json", "lineage.lock", 0.2
+PS_MAX_S = 20
+LAST_WALK_WAIT_S = PS_MAX_S + DISK_WAIT_S
 LINEAGES = {}
 LINEAGE_LOCK = threading.Lock()
 LINEAGE_UNREAD = "the record of which process started which, %s, could not be read: %s"
@@ -852,8 +855,8 @@ def leave_unended(rdir, leave=None):
                " ends by itself once this supervisor is gone. While that file is whole `run_session.py stop` ends"
                " serve by the number in the receipt, as it does for a supervisor that was killed outright. If the"
                " removal this supervisor asked for lands after all, `stop` signals no group number from the"
-               " receipt, ends only what the last list of processes this supervisor wrote names, exits 8 and"
-               " says so"
+               " receipt, ends only what the last list of processes this supervisor wrote (started.json) or the"
+               " record of which process started which (lineage.json) names, exits 8 and says so"
                % recover_path(rdir))
     (leave or leave_now)()
     return None
@@ -1183,7 +1186,8 @@ def still_there(pinned):
 
 
 def running_pids():
-    out = subprocess.run(["ps", "-A", "-o", "pid=,stat="], capture_output=True, text=True, errors="replace")
+    out = subprocess.run(["ps", "-A", "-o", "pid=,stat="], capture_output=True, text=True, errors="replace",
+                         timeout=PS_MAX_S)
     if out.returncode != 0:
         v.fail("ps-failed", "ps could not list processes: %s" % out.stderr.strip())
     running = set()
@@ -1196,7 +1200,7 @@ def running_pids():
 
 def parent_table():
     out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,comm="], capture_output=True, text=True,
-                         errors="replace")
+                         errors="replace", timeout=PS_MAX_S)
     if out.returncode != 0:
         raise OSError("ps could not list processes: %s" % out.stderr.strip())
     table = {}
@@ -1379,20 +1383,28 @@ class Lineage:
 
     def tie(self, pid, whose, process):
         with self.lock:
+            named = False
             try:
                 started = self.started(pid)
             except (OSError, ValueError) as e:
                 self.unread = [u for u in self.unread if u["pid"] != pid] + [
                     {"pid": pid, "process": process, "whose": whose, "why": NO_START % e, "seen": self.clock()}]
+                named = True
             else:
                 if started is not None and pid > 1:
                     self.members[pid] = {"pid": pid, "process": process, "started": started, "whose": whose}
-            self._write()
+                    named = True
+            return self._write() and named
 
-    def _still_unread(self, table):
+    def _still_unread(self, table, judged):
         there = []
         for u in self.unread:
-            if u["pid"] not in table or u["pid"] in self.members:
+            if u["pid"] in self.members:
+                continue
+            if (u["pid"], u.get("seen")) not in judged:
+                there.append(u)
+                continue
+            if u["pid"] not in table:
                 continue
             try:
                 now = self.started(u["pid"])
@@ -1413,9 +1425,11 @@ class Lineage:
                     self.members[member["pid"]] = member
             if not self.members and not self.unread:
                 return
+            judged = {pid: member["started"] for pid, member in self.members.items()}
+            judged_unread = {(u["pid"], u.get("seen")) for u in self.unread}
+            at = self.clock()
         try:
             table = self.table()
-            at = self.clock()
         except Exception as e:
             with self.lock:
                 self.later = LINEAGE_FAILED % ("%s: %s" % (type(e).__name__, e))
@@ -1428,15 +1442,15 @@ class Lineage:
                     now = self.started(pid) if pid in table else None
                 except (OSError, ValueError):
                     continue
-                if now != member["started"]:
+                if now == member["started"]:
+                    anchors.append(pid)
+                elif judged.get(pid) == member["started"]:
                     self.dropped.add((pid, member["started"]))
                     del self.members[pid]
-                else:
-                    anchors.append(pid)
             below = {}
             for pid, (parent, _) in table.items():
                 below.setdefault(parent, []).append(pid)
-            unread = self._still_unread(table)
+            unread = self._still_unread(table, judged_unread)
             while anchors:
                 parent = anchors.pop()
                 for pid in below.get(parent, ()):
@@ -1472,7 +1486,7 @@ class Lineage:
             fd = os.open(kept(self.rdir, LINEAGE_HELD), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         except OSError as e:
             self._unwritten(e)
-            return
+            return False
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             self._reread()
@@ -1480,8 +1494,10 @@ class Lineage:
             if said != self.written:
                 write_whole(self.path, json.dumps(said) + "\n", 0o600)
                 self.written = said
+            return True
         except OSError as e:
             self._unwritten(e)
+            return False
         finally:
             os.close(fd)
 
@@ -1495,10 +1511,11 @@ def lineage_of(rdir):
 
 def tie_root(rdir, pid, whose, process):
     try:
-        lineage_of(rdir).tie(pid, whose, process)
+        return lineage_of(rdir).tie(pid, whose, process)
     except Exception as e:
         say("verification: %s (process %s) could not be put in the record of which process started which: %s: %s"
             % (process, pid, type(e).__name__, e))
+        return False
 
 
 def list_started(rdir, monitor):
@@ -1507,7 +1524,7 @@ def list_started(rdir, monitor):
     lineage = lineage_of(rdir)
     lineage.grow([(entries[pid], pinned[pid]) for pid in pinned] if pinned else ())
     members = lineage.listed()
-    if pinned is None and not members:
+    if pinned is None and not members and not lineage.unread:
         return None, None, None, why, None, None
     short = why if pinned is None else lineage.failure()
     pinned, entries, unread = dict(pinned or {}), dict(entries or {}), list(unread or [])
@@ -1521,12 +1538,12 @@ def list_started(rdir, monitor):
 
 
 def keep_list(rdir, monitor, done):
-    last, good, failed = None, None, False
+    last, good, failed, unkept = None, None, False, False
     lineage = lineage_of(rdir)
     while not done.wait(LIST_WRITE_S):
+        pinned, entries = None, None
         try:
             pinned, entries, unread, why = pin_started(monitor)
-            lineage.grow([(entries[pid], pinned[pid]) for pid in pinned] if pinned else ())
             if pinned is None and good is not None:
                 said, made = dict(good, later=why), good["at"]
             elif pinned is None:
@@ -1549,14 +1566,24 @@ def keep_list(rdir, monitor, done):
                 say("verification: the list of what the run started could not be kept for a later stop: %s: %s"
                     % (type(e).__name__, e))
             failed = True
+        try:
+            lineage.grow([(entries[pid], pinned[pid]) for pid in pinned] if pinned else ())
+        except Exception as e:
+            if not unkept:
+                say("verification: the record of which process started which could not be kept while the run"
+                    " went on: %s: %s" % (type(e).__name__, e))
+            unkept = True
 
 
 def kill_started(monitor, rdir=None):
-    """SIGKILL each process the run started outside its groups, waiting for none of them and
-    recording nothing: for a supervisor on its way out with no time left."""
-    pinned = pin_started(monitor)[0] if rdir is None else list_started(rdir, monitor)[0]
-    for pid, started in (pinned or {}).items():
+    listed = pin_started(monitor)[0] or {}
+    for pid, started in listed.items():
         signal_started(pid, started, signal.SIGKILL)
+    if rdir is None:
+        return
+    for pid, started in (list_started(rdir, monitor)[0] or {}).items():
+        if listed.get(pid) != started:
+            signal_started(pid, started, signal.SIGKILL)
 
 
 def end_started(rdir, monitor, grace_s, kill_only=False):
@@ -1597,7 +1624,7 @@ def end_listed(rdir, monitor, grace_s, kill_only, measured):
         if pinned is None:
             return not_whole(why if turn == 0 else "what the run started could not be listed again once the stop had"
                              " ended what it first listed: %s" % why)
-        partial = short or getattr(monitor, "partial", None)
+        partial = "; ".join(said for said in (getattr(monitor, "partial", None), short) if said) or None
         left.extend(e for e in unread if e["pid"] not in [known["pid"] for known in left])
         new = {pid: started for pid, started in pinned.items() if (pid, started) not in dealt}
         dealt.update(new.items())
@@ -1678,7 +1705,8 @@ def run_project_command(rdir, rec, cmd, timeout_s):
         tell_command(rdir, rec, p.pid)
         tie_root(rdir, p.pid, "command", "a project command")
         done = threading.Event()
-        threading.Thread(target=keep_lineage, args=(rdir, done), daemon=True).start()
+        walker = threading.Thread(target=keep_lineage, args=(rdir, done), daemon=True)
+        walker.start()
         try:
             out, err = p.communicate(timeout=timeout_s)
         except subprocess.TimeoutExpired:
@@ -1690,6 +1718,11 @@ def run_project_command(rdir, rec, cmd, timeout_s):
             raise
         finally:
             done.set()
+            walker.join(LAST_WALK_WAIT_S)
+            if walker.is_alive():
+                say("verification: the last walk of the record of which process started which, after a project"
+                    " command, had not finished %ss after the command ended, so what the command started last may"
+                    " be in no record" % LAST_WALK_WAIT_S)
     return p.returncode, (out + err).strip()[-400:]
 
 
@@ -1894,46 +1927,6 @@ def record_ending(rdir, **fields):
 
 def do_stop(rdir, reason, proc=None, detail=None, monitor=None, egress_why=None, by_itself=False, by_receipt=False,
             leave=None):
-    """Stop serve, run the project's stop command, settle egress, remove the worktree, record it all.
-
-    Serve gets stop_s to end once it is asked to, and KILLED_WAIT_S
-    to go once it is killed. A serve that still has not gone ends the stop there and the run is cut
-    off (see cut_off): a wait with no limit at that point is a stop that never returns, which is the
-    state a supervisor was found in on 2026-11-26 (claude-config#3820).
-
-    A supervisor passes `proc`, the serve it started, and serve is COLLECTED LAST: it is watched
-    until it has gone without being collected, what is left of its group is signalled and waited
-    for while it still pins the group's number, and only then is it collected (see held), whether
-    or not the group was empty by then. `by_itself` says serve had gone before any stop, and the
-    detail then says what it exited with. A supervisor's first act here is forbid_recovery: before
-    it reads the receipt, before the project's stop command (which is often what ends the app, and
-    can take stop_s), and before any signal of its own or of its monitor. From then on a later
-    `stop` signals no group number from this run's record. A supervisor that holds a child and cannot confirm the
-    file is gone does none of the rest: it leaves (see leave_unended), and this returns None, which
-    only a stand in for `leave` lets it do.
-
-    A stop that cannot read what is left of serve's group, because ps failed or could not be
-    started, kills the group while serve still pins it, records serve_survivors as None with the
-    reason in the detail, and never records a monitor's "clean": the egress verdict is then
-    unmeasured (see EGRESS_UNREAD), as it was on main, where that stop left no ending at all. The
-    rule is wider than ps: serve_survivors None, for any reason, is never recorded beside "clean",
-    and the check is made on the value the receipt is about to hold (the sixth #3807 review).
-
-    `stop`, finding the supervisor gone with no ending, has no child to hold. While recovery_allowed
-    it passes by_receipt, and it alone then signals the group numbers the run's record holds, each
-    only while its leader started when the record says (end_pinned_group), and names in the detail
-    each it did not signal and why. Otherwise it passes neither, no group is signaled, and serve_survivors is None
-    where the receipt has a serve group: what ps shows under that number may be a stranger's. It
-    holds no child, so it never leaves.
-
-    Once serve and its group are dealt with, and before the monitor is settled, what the run
-    started outside its process groups is ended (end_started; claude-config#5444). The ending
-    names each process ended that way in also_ended and each one known to be still running in
-    left_running. Where the list was not a whole one, left_running_unread says why (a stop
-    without the supervisor's monitor has only the last list the supervisor wrote, LastList, or
-    none), and left_running is None unless a
-    process is known to be still running. Neither a process left running nor a list that was not
-    whole is ever recorded beside "clean" (see EGRESS_LEFT_RUNNING)."""
     if not by_receipt and not forbid_recovery(rdir) and holds_a_child(proc, monitor):
         return leave_unended(rdir, leave)
     rec = read_receipt(rdir)
@@ -2161,42 +2154,6 @@ def leave_now():
 
 
 def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, leave=None):
-    """cut_off from a thread other than the supervisor's main one, and then the end of the process:
-    the main thread is stuck in the stop, so nothing else would ever end it.
-
-    The cut off has a limit of its own, limit_s (the project's stop_s and CUT_OFF_ROOM_S when not
-    given), because it writes the receipt and runs ps and git, any of which can block. At the limit
-    the process leaves anyway with no ending recorded, and a later `stop` finds the supervisor gone
-    and records the run as recovered, which is unmeasured too.
-
-    Whatever fails here, a log that cannot be written and a limit that cannot be set included, this
-    ends in `leave`, and the children the supervisor still holds are killed before it does: once it
-    has left, nothing else would ever end them (the second and third #3807 reviews). The one case
-    where they are NOT killed is a file the system has never told this process is gone: nothing of
-    the run has been signalled by it then, it leaves that way, and while the file is whole a later
-    `stop` ends them by number (see leave_unended). A removal the supervisor's own stop had
-    confirmed is remembered, so a disk that hangs afterwards does not turn this into that case (the
-    fifth #3807 review). On such a disk it is `out` below that kills, at the limit, and no ending is
-    recorded: cut_off itself is still waiting on its first read of the receipt (the sixth).
-
-    NOTHING ON THE WAY OUT WAITS ON A FILE WITHOUT A LIMIT (the fourth #3807 review). The limit is
-    set after one read given DISK_WAIT_S (stop_s, the default when the read has not answered), and
-    `out` is the removal, at most two log lines and the flush in `leave`, each given DISK_WAIT_S,
-    and signals, which touch no file. So at most four such waits follow the limit, and a disk that
-    hangs delays the end by seconds and cannot prevent it. One more wait of DISK_WAIT_S follows
-    them: the kill of what the run started outside its process groups (kill_started), which asks
-    the monitor for its list, which reads the ledger of test connections from disk, and reads the
-    process table. Up to six more come BEFORE the limit is
-    set, on the lifeline's thread: three before the stop is even asked for (a log line, the write
-    of the reason, and a second line when that write failed), two before the cut off (the read of
-    the reason and a line when it cannot be read), and the read of stop_s here; one more line each
-    if waking the main thread or unblocking the stop signals fails. One thing in this
-    function is not bounded by a wait of its own: when the cut off raises, the text of the error is
-    worked out on this thread before the bounded log line, and that can read source lines from the
-    disk. The timer bounds it, unless starting the timer was what failed. What no code here can
-    outwait is the system itself refusing to end a process that is stuck inside it: that was not
-    produced, and a stand in cannot show it."""
-
     leave = leave or leave_now
 
     def out():
@@ -2347,8 +2304,10 @@ def run_setup(rdir, rec, doc, monitor, asked):
         if monitor is not None:
             monitor.setup_started(child.pid)
         update_receipt(rdir, setup_pid=child.pid, setup_pgid=child.pid, setup_started=pinned_start(child.pid))
-        tie_root(rdir, child.pid, "setup", "setup's command")
-        release(child)
+        if tie_root(rdir, child.pid, "setup", "setup's command"):
+            release(child)
+        else:
+            why = "setup was not run: the record of which process started which could not name it"
         if monitor is not None:
             monitor.beat_now()
         deadline = time.monotonic() + limit_s
