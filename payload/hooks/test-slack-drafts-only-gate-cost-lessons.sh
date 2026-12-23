@@ -63,11 +63,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-. "$DIR/lib/slack-drafts-gate-cost-folder.sh" || {
-  echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-folder.sh is missing. Refusing to run."
-  printf 'SUITE-RESULT passed=0 failed=1\n'
-  exit 1
-}
 
 # The helpers every case is driven through, copied as they are into each of the six suites: the
 # gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
@@ -166,7 +161,7 @@ check "every other cost case is divided by the least yardstick sample on each pl
   "$(for c in one-lesson short-budget own-suite own-suite-folder; do [ "$(unit_pair "$c")" = least/least ] || printf '%s divides by %s; ' "$c" "$(unit_pair "$c")"; done | sed 's/; $//' | grep . || echo ok)"
 check "a cost case with no unit of its own is refused rather than given one (#3406)" \
   "$(if got="$(cost_unit no-such-case Linux 2>/dev/null)"; then echo "it was given '$got'"; else echo ok; fi)"
-check "the command that starts this suite is held to 17 units on macOS and 18 on Linux (#3255)" "$(limit_is own-suite 17/18)"
+check "the line that starts test-slack-drafts-only-gate.sh and its cost suites is held to 17 units on macOS and 18 on Linux (#3255)" "$(limit_is own-suite 17/18)"
 check "judged from the repository folder it is read against 75 units on each, failing no run (#4991)" "$(limit_is own-suite-folder 75/75)"
 check "a cost case's limit, asked for with no platform, is this machine's (#3170)" \
   "$(limit_default one-lesson)"
@@ -634,6 +629,7 @@ PY
     check "the one lesson cost check recorded its measurement in the cost log (#2918)" "$(cat "$T/cost.log" 2>&1)"
   fi
 fi
+cost_doctors="one-lesson"
 . "$DIR/lib/slack-drafts-gate-cost-notes.sh" || {
   echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-notes.sh is missing, so this suite's cost readings cannot be printed or checked. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'

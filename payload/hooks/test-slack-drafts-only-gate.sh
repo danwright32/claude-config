@@ -58,16 +58,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-. "$DIR/lib/slack-drafts-gate-cost-reads.sh" || {
-  echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-reads.sh is missing, so what the cost cases judged cannot be read. Refusing to run."
-  printf 'SUITE-RESULT passed=0 failed=1\n'
-  exit 1
-}
-. "$DIR/lib/slack-drafts-gate-cost-folder.sh" || {
-  echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-folder.sh is missing. Refusing to run."
-  printf 'SUITE-RESULT passed=0 failed=1\n'
-  exit 1
-}
 
 # The helpers every case is driven through, copied as they are into each of the six suites: the
 # gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,

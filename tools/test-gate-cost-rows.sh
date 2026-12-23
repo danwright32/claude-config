@@ -95,8 +95,18 @@ check "check passes the record of a cached case whose cache was never filled" "$
 cat "$WORK/local.txt" "$WORK/ci.txt" > "$WORK/both.txt"
 printf 'cost measured (#2918): %s\n' "$SC" >> "$WORK/both.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/both.txt" 2>&1)"
-n="$(printf '%s\n' "$out" | grep -c '^both.txt' || true)"
-check "a file holding cost lines and notes gives each case once, from the cost lines" "$([ "$n" = 2 ] && echo ok || echo "$n rows: $out")"
+got="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "both.txt" { print $2 }' | sort | paste -s -d ' ' -)"
+check "a file holding cost lines and notes gives each case once, the note's short-budget beside the two lines" "$([ "$got" = "one-lesson short-budget suite-cold" ] && echo ok || echo "rows for '$got': $out")"
+# #5659: the cost cases are dealt across three suites, so a red run's log holds the cost lines of a
+# suite that failed beside the notes of one that passed. The cases only the notes carry are rows too.
+{
+  printf 'cost measured (#2918): %s\n' "$GOOD"
+  printf '  ok    payload/hooks/test-slack-drafts-only-gate-cost-startup.sh   20 passed   40s\n'
+  printf '          note: drafts gate costs on Linux, in units of the yardstick, each case read from an empty cache unless named warm: own-suite 9.0 (%s) (#3170)\n' "$BODY"
+} > "$WORK/split.txt"
+out="$(python3 -B "$TOOL" rows "$WORK/split.txt" 2>&1)"
+got="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "split.txt" { print $2 }' | sort | paste -s -d ' ' -)"
+check "#5659 cost lines of one suite and the note of another give a row for each case" "$([ "$got" = "one-lesson own-suite" ] && echo ok || echo "rows for '$got': $out")"
 
 # 4. A line from before 2026-11-21, without the new figures: still a row, the missing figures as "-".
 printf 'cost measured (#2918): three-lessons LINE: 55.0 (4.40 s of processor time, unit 0.080 s, ceiling 66.0, samples 55.0)\n' > "$WORK/old.txt"

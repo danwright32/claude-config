@@ -155,7 +155,7 @@ ROWS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-cost-rows.py"
 # How the suite's line for this case starts, after run-all-tests takes the SUITE-PART-UNMEASURED
 # off it, and the suite it is recorded under. tools/test-ci-cold-cost-streak.sh holds both equal to
 # what payload/hooks/test-slack-drafts-only-gate.sh prints.
-SUITE="test-slack-drafts-only-gate.sh"
+SUITE="test-slack-drafts-only-gate-cost-sync-suite.sh"
 MARKER="#3406: bash tests/test-claude-sync.sh is judged within"
 
 gh="${STREAK_GH:-gh}"

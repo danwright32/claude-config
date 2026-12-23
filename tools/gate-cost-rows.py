@@ -360,7 +360,8 @@ def run_records(text):
     """A run's records: the main suite's cost lines in place of its two notes where the log shows
     them (they carry the same readings), and every other suite's note either way."""
     lines, notes, others = records(text)
-    return (lines or notes) + others
+    shown = {r["case"] for r in lines}
+    return lines + [r for r in notes if r["case"] not in shown] + others
 
 
 def kept(text):

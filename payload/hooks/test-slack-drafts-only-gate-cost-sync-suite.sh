@@ -63,11 +63,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-. "$DIR/lib/slack-drafts-gate-cost-folder.sh" || {
-  echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-folder.sh is missing. Refusing to run."
-  printf 'SUITE-RESULT passed=0 failed=1\n'
-  exit 1
-}
 
 # The helpers every case is driven through, copied as they are into each of the six suites: the
 # gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
@@ -748,6 +743,7 @@ else
   # L411: installed in ~/.claude there is no checkout, so no suite to judge.
   echo "SUITE-PART-UNMEASURED #2918: no claude-config checkout with tests/test-claude-sync.sh beside this suite, so the time to judge it was not measured"
 fi
+cost_doctors="suite-cold"
 . "$DIR/lib/slack-drafts-gate-cost-notes.sh" || {
   echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-notes.sh is missing, so this suite's cost readings cannot be printed or checked. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'

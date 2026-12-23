@@ -109,9 +109,20 @@ says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not s
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-echo "slack drafts only: the command that starts test-slack-drafts-only-gate.sh is judged inside the gate's time (claude-config#3255)"
+echo "slack drafts only: the line that starts test-slack-drafts-only-gate.sh and its cost suites is judged inside the gate's time (claude-config#3255)"
 check "a copy of the gate that holds no reading is made for the checks of #3255 to be seen to fail on" \
   "$(if grep -q '^ONCE = False$' "$unheld_made/slack_drafts_only_gate.py" 2>/dev/null && ! grep -q '^ONCE = True$' "$unheld_made/slack_drafts_only_gate.py"; then echo ok; else echo "slack_drafts_only_gate.py has no line 'ONCE = True' to turn, so the copy at $unheld_made is not a gate that holds nothing"; fi)"
+own_line=""
+for own_suite in "$DIR/test-slack-drafts-only-gate.sh" "$DIR"/test-slack-drafts-only-gate-cost-*.sh; do
+  [ -f "$own_suite" ] && own_line="$own_line${own_line:+ ; }bash $own_suite"
+done
+own_line_whole() {
+  case " $own_line ; " in
+    *" bash $DIR/test-slack-drafts-only-gate.sh ; "*" bash $DIR/$(basename "$0") ; "*) echo ok ;;
+    *) echo "it is '$own_line'" ;;
+  esac
+}
+check "the line judged is every suite the drafts gate's cost cases were dealt from, this one among them (#5659)" "$(own_line_whole)"
 if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; then
   cost_folder_probe
   # The command that starts this suite (#3255). On 2026-11-20 the installed gate ran out of its 11
@@ -154,8 +165,8 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # three readings held to the limit is a reading of the cache. Measured 2026-11-21 on the personal
   # MacBook: 20.0, 20.4 and 20.0 units, and then 1.9 for the warm check.
   own_warm="$(mktemp -d "$T/warm.XXXXXX")"
-  cost="$(SLACK_GATE_COST_LABEL=own-suite SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$own_warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$own_ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
-  check "the command that starts this suite is judged within $own_ceiling units of the yardstick on $(uname -s) (#3255)" "$cost"
+  cost="$(SLACK_GATE_COST_LABEL=own-suite SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$own_warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$own_ceiling" --line "$own_line" 2>&1)"
+  check "the line that starts test-slack-drafts-only-gate.sh and its cost suites is judged within $own_ceiling units of the yardstick on $(uname -s) (#3255)" "$cost"
   # Judged a second time with nothing changed, it is answered from the judgement cache, as the
   # claude-sync suite's command is above and inside the same 6 units (#3255). Until 2026-11-21 it
   # never was: the first of the three cold judgements above, the one made in this cache, was not
@@ -163,26 +174,27 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # every asking cost the whole judgement.
   # Measured that day on the personal MacBook with a unit at 0.097 s, one cache for every reading:
   # 19.4 to 20.1 units each time before (5 readings), and 20.2 then 1.8, 1.8, 1.8, 1.8 after.
-  cost="$(SLACK_GATE_COST_LABEL=own-suite-warm SLACK_GATE_CACHE_DIR="$own_warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
-  cost_case "judged a second time, the command that starts this suite takes at most 6 units of the yardstick, from the cache (#3255)" "$cost"
+  cost="$(SLACK_GATE_COST_LABEL=own-suite-warm SLACK_GATE_CACHE_DIR="$own_warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "$own_line" 2>&1)"
+  cost_case "judged a second time, the line that starts test-slack-drafts-only-gate.sh and its cost suites takes at most 6 units of the yardstick, from the cache (#3255)" "$cost"
   cost_folder_case
   check "judged from the repository folder, it is recorded with every other cost reading (#4991)" "$(grep -q '^own-suite-folder ' "$T/cost.log" && echo ok || echo "the cost log holds no own-suite-folder record")"
   # Its readings are printed with every other cost case's, in the one note at the end of this part
   # (#3170), which took the place of a note of its own when the note cap was full.
   if [ -f "$unheld_made/slack-drafts-only-gate.sh" ]; then
-    cost="$(SLACK_GATE_COST_LABEL=own-suite-unheld SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$unheld_made/slack-drafts-only-gate.sh" "$CS" "$own_ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=own-suite-unheld SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$unheld_made/slack-drafts-only-gate.sh" "$CS" "$own_ceiling" --line "$own_line" 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="the gate that holds no reading read within $own_ceiling, so this limit passes the gate as it was before #3255: $(grep '^own-suite-unheld' "$T/cost.log")" ;;
     esac
-    check "a gate that holds no reading is past the $own_ceiling unit limit for the command that starts this suite on $(uname -s) (#3255)" "$cost"
+    check "a gate that holds no reading is past the $own_ceiling unit limit for the line that starts test-slack-drafts-only-gate.sh and its cost suites on $(uname -s) (#3255)" "$cost"
   else
-    check "a gate that holds no reading is past the $own_ceiling unit limit for the command that starts this suite on $(uname -s) (#3255)" "the copy that holds no reading was not made at $unheld_made, so this limit was not seen to fail"
+    check "a gate that holds no reading is past the $own_ceiling unit limit for the line that starts test-slack-drafts-only-gate.sh and its cost suites on $(uname -s) (#3255)" "the copy that holds no reading was not made at $unheld_made, so this limit was not seen to fail"
   fi
 else
   # L411: installed in ~/.claude there is no checkout, so no suite to judge.
   echo "SUITE-PART-UNMEASURED #2918: no claude-config checkout with tests/test-claude-sync.sh beside this suite, so the time to judge it was not measured"
 fi
+cost_doctors=""
 . "$DIR/lib/slack-drafts-gate-cost-notes.sh" || {
   echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-notes.sh is missing, so this suite's cost readings cannot be printed or checked. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'

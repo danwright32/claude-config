@@ -79,19 +79,22 @@ print("; ".join(wrong) if wrong else ("ok" if seen else "no record in the cost l
 PY
     }
     check "each cost case's record names the yardstick sample cost_unit gives it on $(uname -s) (#3406)" "$(units_named "$T/cost.log")"
-    if [ "$(cost_unit suite-cold)" = median ]; then
-      sed '/^suite-cold /s/ median of \([0-9]\)/ from \1/g' "$T/cost.log" > "$T/cost-units-doctored.log"
-    else
-      sed '/^suite-cold /s/ from \([0-9]\)/ median of \1/g' "$T/cost.log" > "$T/cost-units-doctored.log"
+    if [[ " ${cost_doctors:-} " == *" suite-cold "* ]]; then
+      if [ "$(cost_unit suite-cold)" = median ]; then
+        sed '/^suite-cold /s/ median of \([0-9]\)/ from \1/g' "$T/cost.log" > "$T/cost-units-doctored.log"
+      else
+        sed '/^suite-cold /s/ from \([0-9]\)/ median of \1/g' "$T/cost.log" > "$T/cost-units-doctored.log"
+      fi
+      case "$(units_named "$T/cost-units-doctored.log")" in
+        *"suite-cold is divided by the"*) units_doctored=ok ;;
+        *) units_doctored="the cold record with its unit word swapped passed: $(units_named "$T/cost-units-doctored.log")" ;;
+      esac
+      check "a cold record naming the other yardstick sample fails that check (#3406)" "$units_doctored"
     fi
-    case "$(units_named "$T/cost-units-doctored.log")" in
-      *"suite-cold is divided by the"*) units_doctored=ok ;;
-      *) units_doctored="the cold record with its unit word swapped passed: $(units_named "$T/cost-units-doctored.log")" ;;
-    esac
-    check "a cold record naming the other yardstick sample fails that check (#3406)" "$units_doctored"
     # And that check is seen to fail on this run's own one lesson record, its last reading divided
     # by the greatest yardstick sample instead (L1).
-    python3 -B - "$T/cost.log" > "$T/cost-doctored.log" 2>&1 <<'PY'
+    if [[ " ${cost_doctors:-} " == *" one-lesson "* ]]; then
+      python3 -B - "$T/cost.log" > "$T/cost-doctored.log" 2>&1 <<'PY'
 import re, sys
 line = next(l for l in open(sys.argv[1]) if l.startswith("one-lesson "))
 greatest = re.search(r"greatest ([0-9.]+)[;)]", line).group(1)
@@ -101,15 +104,16 @@ if per[-1].split(" ")[0] == greatest:
 per[-1] = re.sub(r"^[0-9.]+", greatest, per[-1])
 print(re.sub(r"yardstick per reading .*?; yardstick ([0-9]+) samples", lambda m: "yardstick per reading %s; yardstick %s samples" % (", ".join(per), m.group(1)), line).rstrip("\n"))
 PY
-    doctored="$(python3 -B "$REPO/tools/gate-cost-rows.py" check "$T/cost-doctored.log" 2>&1)"
-    if ! grep -q '^one-lesson ' "$T/cost-doctored.log"; then
-      echo "SUITE-PART-UNMEASURED #3170: the one lesson record could not be doctored ($(head -c 200 "$T/cost-doctored.log")), so the check of printed only figures was not seen to fail"
-    else
-      case "$doctored" in
-        *"was divided by"*"but the least of the first"*) doctored=ok ;;
-        *) doctored="a reading divided by the greatest yardstick sample passed: $doctored" ;;
-      esac
-      check "a reading divided by a printed only figure, the greatest yardstick sample, fails that check (#3170)" "$doctored"
+      doctored="$(python3 -B "$REPO/tools/gate-cost-rows.py" check "$T/cost-doctored.log" 2>&1)"
+      if ! grep -q '^one-lesson ' "$T/cost-doctored.log"; then
+        echo "SUITE-PART-UNMEASURED #3170: the one lesson record could not be doctored ($(head -c 200 "$T/cost-doctored.log")), so the check of printed only figures was not seen to fail"
+      else
+        case "$doctored" in
+          *"was divided by"*"but the least of the first"*) doctored=ok ;;
+          *) doctored="a reading divided by the greatest yardstick sample passed: $doctored" ;;
+        esac
+        check "a reading divided by a printed only figure, the greatest yardstick sample, fails that check (#3170)" "$doctored"
+      fi
     fi
   else
     echo "SUITE-PART-UNMEASURED #3170: no tools/gate-cost-rows.py in a checkout beside this suite, so the printed only cost figures were not checked against the verdicts"
