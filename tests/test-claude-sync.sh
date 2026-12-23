@@ -539,28 +539,6 @@ section_title(){   # $1 = a `section "..."` line -> the heading text
 
 SUITE_PRELUDE_END="sync (two-way) over a local fake remote"
 
-# ---- parts (claude-config#3594, #3680) ----
-# The sections after the prelude are several suites to the runner: part 1 is this file, and part
-# k, from the heading SUITE_PARTS_FROM names for it up to the next one named, is
-# tests/test-claude-sync-part<k>.sh, which runs this file with SUITE_PART=<k>. One file, so the
-# harness, the prelude and every helper stay in one place; several suites, so each is budgeted,
-# timed and dealt by its own cost. The section time budget further down holds the work of ONE run.
-#
-# #3594 made it two halves, when the whole suite sat at that budget on CI. #3680 made it five,
-# when on 2026-11-25 the first half read 453s on a runner against the 600s line run-all-tests.sh
-# holds every suite to on CI (#3575), and the same half had read 240s that day. The cuts were put by
-# measured seconds, never by count: the median of each section's CI readings (the timing records
-# of run 45730080306, up to ten readings a section), dealt so the parts carry as near equal
-# section time as contiguous runs of sections allow, about 265s each of 1320s. That run read its
-# first half at 1.34 times those medians, and a part runs as two shards there, so a part of 270s
-# reads about 190s of wall clock on a run that slow. A section that declares it needs another stays
-# in that one's part.
-#
-# Named by heading TEXT, like the prelude's boundary, so inserting a section cannot move a cut,
-# and each is asserted to match exactly one heading, in this order, wherever it is used. A section
-# added anywhere lands in the part whose range it falls in, so none is ever left out of every part.
-# Only a run that deals shards reads these, and every top level run does (the fan out below), so
-# no part's sections run in another.
 SUITE_PARTS_FROM=(
   "a broken pulled script must not be handed control, and must not restart the daemon (#10)"
   "a pull says what .syncbak copies it left behind (#158)"
