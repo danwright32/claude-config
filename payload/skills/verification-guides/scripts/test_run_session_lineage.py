@@ -445,6 +445,110 @@ class LineageTests(unittest.TestCase):
         with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: self.lineage()}):
             self.assertTrue(run_session.tie_root(self.rdir, SERVE, "run", "serve"))
 
+    def ps_of(self, slow):
+        def ps(args, **kw):
+            if slow[0] and "timeout" in kw:
+                raise subprocess.TimeoutExpired(args, kw["timeout"])
+            if slow[0]:
+                return subprocess.CompletedProcess(args, 0, stdout="1 0 Ss launchd\n1 Ss\n", stderr="")
+            if "ppid=" in " ".join(args):
+                said = "".join("%d %d S %s\n" % (pid, parent, name) for pid, (parent, name) in self.table.procs.items())
+            else:
+                said = "".join("%d S\n" % pid for pid in self.table.procs)
+            return subprocess.CompletedProcess(args, 0, stdout=said, stderr="")
+        return ps
+
+    def test_a_ps_that_runs_out_of_time_is_a_failed_walk_that_keeps_the_last_good_record(self):
+        slow = [False]
+        lineage = run_session.Lineage(self.rdir, started=self.table.started, clock=lambda: NOW)
+        self.table.spawn(300, SERVE)
+        with unittest.mock.patch.object(run_session.subprocess, "run", self.ps_of(slow)):
+            lineage.tie(SERVE, "run", "serve")
+            lineage.grow()
+            slow[0] = True
+            lineage.grow()
+        self.assertEqual(self.tied(lineage), [(SERVE, "run"), (300, "run")])
+        self.assertIn("TimeoutExpired", lineage.failure())
+        said = self.on_disk()
+        self.assertEqual(sorted(m["pid"] for m in said["members"]), [SERVE, 300])
+        self.assertIn("TimeoutExpired", said["later"])
+
+    def test_a_ps_that_runs_out_of_time_leaves_an_unpinned_process_named_and_says_so(self):
+        entries = [{"pid": 4321, "process": "sleep", "why": "a stand in"}]
+        with unittest.mock.patch.object(run_session.subprocess, "run", self.ps_of([True])):
+            still = run_session.still_unread(entries)
+        self.assertEqual([e["pid"] for e in still], [4321])
+        self.assertIn("timed out", still[0]["why"])
+
+    def test_an_unpinned_process_whose_number_a_later_process_holds_is_no_longer_named(self):
+        me = os.getpid()
+        started = float(run_session.process_started(me))
+        before = {"pid": me, "process": "sleep", "why": "a stand in", "seen": started - 100}
+        after = {"pid": me, "process": "sleep", "why": "a stand in", "seen": started + 1}
+        self.assertEqual(run_session.still_unread([before]), [])
+        self.assertEqual(run_session.still_unread([after]), [after])
+
+    def test_an_entry_whose_start_cannot_be_read_is_kept_with_when_it_was_written(self):
+        with unittest.mock.patch.object(run_session, "process_started", side_effect=OSError("sysctl said no")), \
+                unittest.mock.patch.object(run_session.time, "time", return_value=NOW):
+            said = run_session.with_starts([{"pid": 4321, "process": "sleep", "why": "a stand in"}])
+        self.assertEqual(said, [{"pid": 4321, "process": "sleep", "why": "a stand in", "seen": NOW}])
+
+    def test_a_record_on_disk_that_cannot_be_read_is_never_written_over(self):
+        garbage = '{"members": [{"pid": 3'
+        with open(run_session.kept(self.rdir, run_session.LINEAGE), "w") as f:
+            f.write(garbage)
+        lineage = self.lineage()
+        self.assertFalse(lineage.tie(SERVE, "run", "serve"))
+        lineage.grow()
+        with open(run_session.kept(self.rdir, run_session.LINEAGE)) as f:
+            self.assertEqual(f.read(), garbage)
+        self.assertIn(run_session.LINEAGE, lineage.failure())
+
+    def test_a_record_the_other_writer_left_unreadable_is_kept_and_named_as_not_whole(self):
+        lineage = self.lineage()
+        lineage.tie(SERVE, "run", "serve")
+        garbage = '{"members": "not a list"}'
+        with open(run_session.kept(self.rdir, run_session.LINEAGE), "w") as f:
+            f.write(garbage)
+        lineage.grow()
+        with open(run_session.kept(self.rdir, run_session.LINEAGE)) as f:
+            self.assertEqual(f.read(), garbage)
+        self.assertIn(run_session.LINEAGE, lineage.failure())
+        self.table.spawn(500, SUPERVISOR, "sh")
+        other = {"pid": 500, "process": "ready", "started": self.table.starts[500], "whose": "command"}
+        with open(run_session.kept(self.rdir, run_session.LINEAGE), "w") as f:
+            json.dump({"members": [other], "unread": [], "at": None, "later": None}, f)
+        lineage.grow()
+        self.assertIsNone(lineage.failure())
+        self.assertEqual(sorted(m["pid"] for m in self.on_disk()["members"]), [SERVE, 500])
+
+    def test_a_stop_whose_monitor_cannot_list_says_the_record_could_not_be_read_too(self):
+        class MonitorThatCannotList:
+            def still_running(inner):
+                raise run_session.egress.Unavailable("the process table could not be read: a stand in")
+
+        with open(run_session.kept(self.rdir, run_session.LINEAGE), "w") as f:
+            f.write('{"members": [{"pid": 3')
+        with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: self.lineage()}):
+            said = run_session.list_started(self.rdir, MonitorThatCannotList())
+        self.assertIsNone(said[0])
+        self.assertIn("a stand in", said[3])
+        self.assertIn(run_session.LINEAGE, said[3])
+
+    def test_a_stop_whose_monitor_cannot_list_says_the_record_could_not_be_kept_too(self):
+        class MonitorThatCannotList:
+            def still_running(inner):
+                raise run_session.egress.Unavailable("the process table could not be read: a stand in")
+
+        lineage = self.lineage()
+        lineage.tie(SERVE, "run", "serve")
+        self.table.fails = "a listing that failed"
+        with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: lineage}):
+            short = run_session.list_started(self.rdir, MonitorThatCannotList())[4]
+        self.assertIn("a stand in", short)
+        self.assertIn("a listing that failed", short)
+
     def test_a_record_with_no_process_the_run_started_lists_nothing_without_a_listing(self):
         self.table.fails = "a listing nobody needed"
         lineage = self.lineage()

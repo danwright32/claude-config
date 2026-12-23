@@ -1298,6 +1298,13 @@ def still_unread(entries):
                 now = e["started"]
             if now != e["started"]:
                 continue
+        elif isinstance(e.get("seen"), (int, float)) and type(e["seen"]) is not bool:
+            try:
+                now = process_started(e["pid"])
+            except (OSError, ValueError):
+                now = None
+            if now is not None and float(now) > e["seen"] + egress.TIE_EARLY_S:
+                continue
         there.append(e)
     return there
 
@@ -1312,6 +1319,8 @@ def with_starts(entries):
                 started = None
             if started is not None:
                 e = dict(e, started=started)
+            elif "seen" not in e:
+                e = dict(e, seen=time.time())
         out.append(e)
     return out
 
@@ -1340,6 +1349,8 @@ class Lineage:
         members = said["members"]
         if not isinstance(members, list) or not all(a_member(m) for m in members):
             raise ValueError("an entry that is not a process the run started")
+        for m in members:
+            float(m["started"])
         unread = said.get("unread")
         return said, members, [u for u in unread if isinstance(u, dict) and type(u.get("pid")) is int] \
             if isinstance(unread, list) else []
@@ -1358,9 +1369,15 @@ class Lineage:
     def _reread(self):
         try:
             _, members, unread = self._on_disk()
-        except (OSError, ValueError, KeyError, TypeError):
-            return
+        except FileNotFoundError:
+            self.why = None
+            return True
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self.why = LINEAGE_UNREAD % (self.path, "%s: %s" % (type(e).__name__, e))
+            return False
+        self.why = None
         self._merge(members, unread)
+        return True
 
     def _merge(self, members, unread):
         for m in members:
@@ -1489,7 +1506,11 @@ class Lineage:
             return False
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            self._reread()
+            if not self._reread():
+                if not self.write_failed:
+                    say("verification: %s, so it was left as it is and not written over" % self.why)
+                self.write_failed = True
+                return False
             said = {"members": self.listed(), "unread": self.unread, "at": self.at, "later": self.later}
             if said != self.written:
                 write_whole(self.path, json.dumps(said) + "\n", 0o600)
@@ -1524,9 +1545,9 @@ def list_started(rdir, monitor):
     lineage = lineage_of(rdir)
     lineage.grow([(entries[pid], pinned[pid]) for pid in pinned] if pinned else ())
     members = lineage.listed()
+    short = "; ".join(said for said in ((why if pinned is None else None), lineage.failure()) if said) or None
     if pinned is None and not members and not lineage.unread:
-        return None, None, None, why, None, None
-    short = why if pinned is None else lineage.failure()
+        return None, None, None, short, None, None
     pinned, entries, unread = dict(pinned or {}), dict(entries or {}), list(unread or [])
     for m in members:
         if m["pid"] not in pinned:
@@ -1754,8 +1775,10 @@ def tell_command(rdir, rec, pid):
     except ValueError as e:
         why = str(e)
     if why:
-        say("verification: which process the project's command runs in (%s) could not be recorded, so what it starts"
-            " is tied to the run only where it is first seen once its parent has gone, by the run's mark: %s"
+        say("verification: which process the project's command runs in (%s) could not be recorded for the monitor,"
+            " so the monitor does not tie what it starts by its parent: what it starts is tied to the run by the"
+            " record of which process started which (lineage.json) where a walk of it sees that process, and"
+            " otherwise only where it is first seen once its parent has gone, by the run's mark: %s"
             % (pid, why))
 
 
