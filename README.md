@@ -4660,7 +4660,84 @@ a here string, or from a process substitution (`cat land.sh | bash`, `bash <(cat
 xargs bash`); commands taken out of a file by a substitution and handed to eval or a shell (`eval
 "$(cat land.sh)"`, `bash -c "$(< land.sh)"`, `source <(cat land.sh)`); a shell run on a file that
 find or xargs names only as it runs (`find . -exec bash {} \;`); and a script file run beneath
-five others, which is as deep as scripts are read (`MAX_DEPTH` in `lib/shell-words.py`). Counted
+five others, which is as deep as scripts are read (`MAX_DEPTH` in `lib/shell-words.py`). Since
+#5403 a word zsh fills with a file's name is refused the same way: zsh runs the commands inside a
+word written `=(...)` at the start of a word, writes what they print to a file, and puts that
+file's name in the word's place, so a shell handed the word as its script file or on its input,
+and a `source` of it, run commands that are in no file a gate can read (`bash =(echo git push
+origin HEAD:main)`, `source =(cat land.sh)`, `bash < =(cat land.sh)`, and the word glued to the
+redirection, `bash <=(cat land.sh)`). zsh fills the word in as well where it is the word of a
+parameter expansion outside quotes (`bash ${:-=(cat land.sh)}`, `${x:+=(...)}`, `${x/a/=(...)}`,
+`${(f):-=(...)}`, measured on zsh 5.9) and where it is the value an assignment gives a name
+(`x==(...)`, measured too), so a `${...}` outside quotes that holds `=(` is read as one such word.
+Where a substitution written inside a `${...}` ends is not the same in every shell: bash runs a
+`<(...)` or `>(...)` there and zsh does not, zsh runs a `=(...)` there and bash does not, and a
+closing brace inside the parentheses ends the expansion in the one reading and is a word of the
+command in the other. So the shared reader (`lib/shell-words.py`) keeps the reading it always
+gave, which no gate loses a command of, and reads the line again with each such substitution
+taken the other way, and
+the gates are given each command a reading holds that the first does not, whatever program is
+handed the word: `cat ${:-=(git push origin HEAD:main)}` is the push, and so is the push in `( :
+${x:-<(echo a } ); git push origin HEAD:main # } )`, which every merge gate passed before #5403
+because the first reading takes it for text of the expansion. The other readings are made where
+the first cannot be read as well (`( : ${x:-<(echo a } ); echo git push origin HEAD:main | bash
+# }`, where the reading that runs the `<(` finds no end). Two of them are the readings a shell
+may make, zsh's (`=(` run, `<(` and `>(` text) and the one with none run, and each text gets
+those two whatever its length and whatever else was read. In those two, such a word nested more
+than five deep inside others (`PLACES_READ_INSIDE_ONE_ANOTHER`) is taken out of the text that
+holds it, which keeps an empty `=()` in its place, and what it holds is read as a text of its
+own. So a reading gives no command's text more than six times however deep the words nest, and
+nothing they hold is left out: 1,000 such words nested one inside the next read in about 0.6 s, where
+giving every level the whole of what it holds took 17 s. Every other combination is one of 32
+more ways (`WAYS_READ_AT_MOST`), counted over the whole command: the line, each string, heredoc
+and script file it hands a shell, at every depth. Those other ways together read at most 400,000
+characters again (`CHARACTERS_READ_AGAIN_AT_MOST`, each way charged four readings of its text and
+four more of any text its commands repeat), and what a string holds is read once, not once for
+each way its line is read. A reading of a text gives only the commands no earlier reading of that
+text gave. The reading with its line joins taken out and its escaped dollars bare is a text of
+its own, read once and kept, and of its first reading it too gives only what the text's earlier
+readings did not. On the lines `test-merge-file-word.sh` builds, a command costs at most nine
+more readings of each of its texts and those 400,000 characters, and its records hold at most
+six times the characters of its first reading's records and its own text together: a 220 KB
+command of 20,000 short commands that holds five such words reads in about 2 s where it read in
+0.65 s (measured 2026-12-22 on a loaded machine). That is measured on those lines, not proved of every line. The worst known is
+`eval` five strings deep with an escaped dollar in each: every level reads differently with its
+dollar bare, so what the innermost string holds is given once a level, five times, and at 220 KB
+the command reads in about 5 s where it read in 1.25 s. Nesting `$(` is no part of this and
+costs what it did. A text left with ways untried is read by the crude cut too and said to be
+read crudely. A command only an untried way shows is then in no record, and the crude cut does
+not follow a pipe into a shell that stands before a comment, so the merge gates refuse a typed
+command left with ways untried as one that cannot be read, whatever it holds
+(`mt__ways_untried_route`, asked after the routes that name what they found, so a merge or a
+push that was read keeps its own sentence). That is a command whose such words make more than
+the 32 ways: six or more in one line or string, side by side or nested (five are read every
+way, and so are three in each of two strings), or five in the line and more in a string it
+hands a shell; or one so long or so deeply nested that the ways cost more than the 400,000
+characters. An assignment of such a word (`x==(...)`) counts as one. The route is asked of any
+command that holds a dollar, a brace, one of `=`, `<` and `>`, and a parenthesis in that
+order, or an equals sign, one of `=`, `<` and `>`, and a parenthesis in that order, since
+quotes, backslashes and line joins between those marks do not hide such a word from the
+reader (`$''{a:-=''(a)}` or `v==''(true)` in a string a shell is handed). The
+reader says so in its `ways-untried` mode, and a gate that gets no answer from it (python3 or
+the reader missing, failed, or older than the gate) refuses too. A script file the command runs
+is refused the same way where its own text is left with ways untried, by the script route,
+after the merges and pushes that were read in the scripts. The same
+holds behind an escaped
+dollar, since a double quoted string a shell is handed holds `\${` as `${` when it is read again
+(`eval "bash \${:-=(cat land.sh)}"`), and where a backslash at a line's end joins two lines
+inside the `${` or between the `=` and its parenthesis. Not
+read: a name in a variable (`x==(cat land.sh) eval 'bash $x'`), as a script file named by a
+variable is not. A script file or a string that stands behind such a word in the same command is
+read as well (`bash --rcfile =(echo true) land.sh`). The word is refused whatever it would run,
+as the same command written with `<(...)` is, and its text is never read, even where it is an
+`echo`: zsh's own `echo` rewrites backslash escapes, so the text written is not always the script
+that runs. Where no shell runs the word (`cat =(...)`, `diff =(...) =(...)`, a script's argument,
+the word in quotes) the command is not refused for it: of 58 everyday commands
+`test-merge-file-word.sh` asks of the reader, the forms with `=(...)` and `<(...)` among them,
+none is refused. Three of those commands name `git ls-files`, which is all the push gate selects that suite by:
+it scans no tree and took 206 seconds at the opening check and 295 alone at load 27 (2026-12-23),
+so it carries `OPENING_CHECK_ONLY`, the floor names it `AT-OPENING`, and it runs at the opening
+check and never at a push. Not read: the word inside a script file, as with the other refused forms. Counted
 on 2026-12-02 over the 188,331 Bash calls the personal MacBook's session records hold: 42 calls
 feed a shell a file with `<`, 11 pipe a file into a shell, 2 hand a shell a process substitution,
 3 hand eval or a shell `$(cat <file>)`, 9 feed a shell a here document, 13 run a shell or a
