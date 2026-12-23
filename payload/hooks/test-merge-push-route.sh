@@ -16,7 +16,8 @@
 # 752 s on GitHub's runners (725 s on this Mac), past the 600 s line the suite cost guard draws at
 # half of run-all-tests.sh's 1,200 second wall limit (claude-config#3575, L315). Its sections are now
 # six suites, dealt by their measured cost: test-merge-push-route.sh itself (the reader's answers),
-# -gates and -gates-front (the rows of every merge gate the hooks block registers), and -zsh,
+# -gates and -gates-front (the rows of every merge gate the hooks block registers, -gates-front
+# dealt again into -gates-front, -gates-pipe and -gates-undone in claude-config#5662), and -zsh,
 # -zsh-gates and -zsh-gates-push (a word only zsh reads in front of a command; the last two hand
 # every merge gate each form of it). Every check is as it was, and a comment saying "above" or
 # "below" means in whichever of the six holds it. The world they all run in, the throwaway

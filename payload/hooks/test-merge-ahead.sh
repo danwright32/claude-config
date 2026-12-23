@@ -732,7 +732,7 @@ check_eq "#4839 a merge already recorded removes them too" \
 # =================================================================================================
 # 9. The sweep (claude-config#4770, #4772): the branches under merge-line/ the repository holds on
 #    GitHub, in one call, and nothing more when there are none and the ledger is empty. What it
-#    deletes, and when, is tested in test-merge-ahead-line.sh, section 7.
+#    deletes, and when, is tested in test-merge-ahead-line-turn.sh, section 7.
 # =================================================================================================
 REFS="repos/$R/git/matching-refs/heads/merge-line/?per_page=100"
 sweep(){ bash "$MA" sweep --repo "$R" --now 1000 --orphan-age 100 --retention 100 2>"$WORKDIR/stderr"; }

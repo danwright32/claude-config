@@ -4711,7 +4711,9 @@ in full, so a merging script or push is still refused; with python3 or jq missin
 command naming no merge leaves, as the filter would have had it leave. `pr-review-gate.sh` also
 refuses a command naming one of its records while the filter is missing.
 `test-merge-script-route.sh` holds the cases, with a row for every merge gate the hooks block
-registers.
+registers, and `test-merge-script-route-cost.sh` and `-records.sh` what a long script costs to
+read, counted as work; the three run on `lib/merge-script-route-harness.sh` and were one suite until
+this Mac recorded it at 904 s (#5662).
 
 The merge gates of one tool call read its script files once between them
 (claude-config#4337). Each gate is a process of its own, and each used to walk every command of
@@ -4843,7 +4845,8 @@ and 11 for what stands behind a piped push and is in neither table: 8 a `gh` com
 whose words hold a variable, a substitution, a brace or a glob, and 1 a name set there. None is
 a pipe into `cut` or `wc`. With every pipe refused, before any reader was allowed, the rule
 refused 183 of the 1,536 commands recorded then. The forms measured are the rows of
-`test-merge-push-route.sh` and `test-merge-push-route-gates-front.sh`; nothing
+`test-merge-push-route.sh`, `test-merge-push-route-gates-front.sh` and
+`test-merge-push-route-gates-pipe.sh`; nothing
 beyond these was measured. Not read: a setting or an alias the repository already holds from an
 earlier command, a push with no refspec under a push setting that sends other branches, and a
 branch made in an earlier command under a name that resolves to one of the default branch's
@@ -5289,11 +5292,12 @@ pair to `bp_holds_pair`, it also hands every hook the block registers on a Bash 
 everyday command with a range and the same command with the words written out, and holds the
 two answers equal.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
-`test-merge-push-route-gates.sh`, `-gates-front.sh`, `-zsh.sh`, `-zsh-gates.sh` and
-`-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
-it took 752 s on GitHub's runners, past the suite cost guard's 600 s line, so its sections were
-dealt by measured cost into the six, which run in one world, `lib/merge-push-route-harness.sh`,
-with every check as it was (#3772). Each suite sourcing that harness fails, naming the line, when a
+`test-merge-push-route-gates.sh`, `-gates-front.sh`, `-gates-pipe.sh`, `-gates-undone.sh`,
+`-zsh.sh`, `-zsh-gates.sh` and `-zsh-gates-push.sh` a row for every merge gate the hooks block
+registers. They were one suite until it took 752 s on GitHub's runners, past the suite cost guard's
+600 s line, so its sections were dealt by measured cost into six, which run in one world,
+`lib/merge-push-route-harness.sh`, with every check as it was (#3772); `-gates-front.sh` was dealt
+again into three when this Mac recorded it at 736 s (#5662). Each suite sourcing that harness fails, naming the line, when a
 row line of its own file never ran: a row bash could not run (a row name glued to a path), a row
 in a loop over an empty list, a row after the suite ended early with success. A row that does not
 run on some machine is marked `# row-may-skip: <why>` at the end of its line (#5120,
@@ -7064,7 +7068,8 @@ and with the line's whole reason, so a run that met the queue and then the appro
 both. A version 2 record's bare `declined:ineligible` is still read as a decline, its clause not
 recorded. The gap report's `declines` line counts, per window, the runs that met each reason, merged
 or not, and says once how many records hold an ineligible decline with no clause. Suites:
-`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
+`hooks/test-merge-ahead-line.sh`, `-turn.sh` and `-kills.sh` for the script, on
+`hooks/lib/merge-ahead-line-harness.sh` (#5662), section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
 This repository's own switch is `.claude/merge-ahead.json` (claude-config#5018), and it is in the
