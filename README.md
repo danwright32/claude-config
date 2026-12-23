@@ -10963,12 +10963,7 @@ reach), `-written-files` (data files, program options, files copied or written a
 `-file-arguments` (a file handed to code, redirects, code read on input),
 `test-slack-drafts-only-gate.sh` itself (`/nudge`, an unreadable payload, the time budget, a crash,
 the wiring and the cost checks), `-runners` (module runners, builds, git writes, package specs) and
-`-tools-cache` (native tools, written modules, the judgement cache and the misreads). Since
-claude-config#5659 there are seven: `test-slack-drafts-only-gate.sh` ran 686 seconds on a loaded Mac,
-past the 600 second suite cost ceiling, so its sections before the cost checks (`/nudge`, an
-unreadable payload, the time budget, a crash, the wiring and the merge helper's line) are
-`-whole`, and the main suite keeps the cost checks, whose output the CI cost tools read by its
-name. All seven run
+`-tools-cache` (native tools, written modules, the judgement cache and the misreads). All six run
 the gate in one shared world, `hooks/lib/slack-drafts-gate-harness.sh` (the gate, the throwaway
 folder and its cache, the result line and the fixtures one suite reads from another's sections).
 Each keeps its own copy of the helper functions a case is driven through, because the gate knows
@@ -12276,7 +12271,7 @@ or `bin/x`, 72 ms on `python3` running `nudge.py`, 130 ms on `bash` running a su
 ms on `run-all-tests.sh`. An earlier reading of 21 ms for a skipped call, 20 calls by a timer
 around the gate, was not reproduced by these and is replaced by them. Following imports (2026-11-06,
 median of 10 at load average about 21): `npm run digest` in repo-digest 0.069 s against 0.063 s
-before; a plain push still takes the quick exit, whose code this did not change. Suite: `test-slack-drafts-only-gate-whole.sh`.
+before; a plain push still takes the quick exit, whose code this did not change. Suite: `test-slack-drafts-only-gate.sh`.
 
 The gate stops itself after 11 seconds (`BUDGET_SECONDS`), inside the 15 its registration declares,
 and refuses saying it ran out of time and which file it was about to read or whose commands it was
