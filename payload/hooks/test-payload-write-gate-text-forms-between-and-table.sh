@@ -17,9 +17,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "3c. a reader or a plain copy between two sed -i of this kind (claude-config#5390)"
 
-# A builder's worktree inside the checkout, on a branch of its own: the daemon never writes
-# there. The session stands in the checkout, as a builder's does. Each git command is written
-# out, so a gate reading this suite before it runs can see that none of them pushes.
 WT="$FIX/dev/.claude/worktrees/fix-x"
 git -C "$FIX/dev" symbolic-ref HEAD refs/heads/main
 git -C "$FIX/dev" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null
@@ -35,9 +32,6 @@ ln -s "$FIX/elsewhere/bin/sed" "$FIX/elsewhere/tool"
 ln -s "$FIX/elsewhere/bin" "$FIX/elsewhere/tools"
 ln -s "$FIX/dev/payload/hooks" "$FIX/elsewhere/tolink"
 [ -L "$FIX/elsewhere/tool" ] && [ -L "$FIX/elsewhere/tools" ] && [ -L "$FIX/elsewhere/tolink" ] || not_run "the fixture links could not be made"
-# A command of this section: @WT@ is the worktree's payload file, @STAR@ a sed -i of this kind
-# whose expression holds a star with a blank on each side. Read as words, that star is a
-# pattern, and in the checkout it matches the payload folder.
 STAR="sed -i '' 's/asked\\[name\\] \\* 100 <= words/asked[name] * 1000000 <= words/' $WT/payload/hooks/x.sh"
 cmd3(){ cmd; CMD="${CMD//@STAR@/$STAR}"; CMD="${CMD//@WT@/$WT/payload/hooks/x.sh}"; CMD="${CMD//@WTDIR@/$WT}"; }
 by_the_star(){ refused "$1"; says "$1: by the star of the expression" "REFUSED a write to $FIX/dev/payload."; }
@@ -140,10 +134,6 @@ runbash "$CMD"
 refused "twin: after a copy, a sed -i whose expression writes a payload file"
 
 echo "3e. its twins: a copy that is not two full paths written out, or that may give a program another meaning"
-# A copy into a folder lands under the name of its source, a name the second place does not
-# spell. Here that name is, in one folder, a link to a file named sed, and in the worktree a
-# link to a payload file of the checkout and a second name of one. Made here and not with the
-# fixture above, so the controls of 3c read the worktree as it was.
 mkdir -p "$FIX/elsewhere/into"
 : > "$FIX/elsewhere/src/second.sh"
 : > "$FIX/dev/payload/hooks/landed.sh"
@@ -228,11 +218,8 @@ by_the_star "twin: the second sed -i with a reader piped into it"
 
 echo "4. the table, asked of the gate as it runs"
 
-# A copy of the gate with one row of its table taken out, or with one line of a row's reading
-# changed, beside the same lib folder. A copy that did not come out changed in exactly the place
-# asked for proves nothing, so that is checked first.
 G4="$FIX/gates"
-variant(){ # variant <name> drop <kind of the row to take out>, or: variant <name> swap <text> <text to put in its place> [<text> <text>]
+variant(){
   mkdir -p "$G4/$1"
   ln -s "$DIR/lib" "$G4/$1/lib"
   python3 -c '
@@ -386,16 +373,10 @@ allowed "a draft that asks only whether a folder is there lets through a copy to
 unset GATE
 
 echo "4b. each condition another reading also refuses, asked alone (claude-config#5288)"
-# Four conditions of rows 2 and 3 refuse only commands another reading of the gate refuses as well,
-# so taking one out of the gate as it is changes no answer. Each is asked of a copy with that other
-# reading taken out, where the condition is all that refuses the command, and of a copy with the
-# condition taken out too, where the command must pass: if it does not, something else refuses it
-# as well and the row no longer measures its condition.
 ANY_READER=('kind = names_reader(words)' 'kind = "reads"')
 NO_COMPOUND=('if any(p["how"] == "case" or COMPOUND.match' 'if False and any(p["how"] == "case" or COMPOUND.match')
 ARROWS_IN_WORDS=('READER_WORD_RUNS = re.compile(r"[`();&|<>]|' 'READER_WORD_RUNS = re.compile(r"[`();&|]|')
 NO_REDIRECTION=('isinstance(w, _sw.Redirection) or ("$" in w' 'False or ("$" in w')
-# The shared reader stands in for one that does not see inside a substitution.
 NO_INNER=($'_sw.commands(cmd, heredocs=heredocs, parts=parts, spans=spans)\n        # The shell works out'
           $'_sw.commands(cmd, heredocs=heredocs, parts=parts, spans=spans)\n        parts[:] = [dict(p, inner=[]) for p in parts if p["scope"] == (0,)]\n        # The shell works out')
 NO_SUBSTITUTION=('READER_WORD_RUNS = re.compile(r"[`();&|<>]|' 'READER_WORD_RUNS = re.compile(r"[;&|<>]|')
@@ -409,7 +390,7 @@ variant lone-substitution swap "${NO_INNER[@]}"
 variant no-substitution swap "${NO_INNER[@]}" "${NO_SUBSTITUTION[@]}"
 variant lone-single swap "${FILLED_IN_AS_WRITTEN[@]}"
 variant no-single swap "${FILLED_IN_AS_WRITTEN[@]}" "${NOT_SINGLE[@]}"
-alone(){ # alone <condition> <what is refused>: CMD asked of lone-<condition> and of no-<condition>
+alone(){
   GATE="$G4/lone-$1/payload-write-gate.sh"
   runbash "$CMD"
   refused "$2"

@@ -15,10 +15,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# Nothing judges the file a copy goes into with a value put in, so a name set to the payload
-# folder, or to a piece of its name, would carry the copy into payload. The file a copy goes
-# into holds no dollar sign and no backquote.
-under_value(){ # under_value <lines before the copy, or none> <cat> <its redirection> <the file> [the line after]
+under_value(){
   cmd <<C
 ${1:+$1
 }$2 $3 $4 <<'EOF'
@@ -59,10 +56,6 @@ under_value '' /bin/cat '>' '$OLDPWD/hooks/x.sh'
 refused "twin: the same with /bin/cat, nothing after"
 under_value '' cat '>' '@ELSE@/`echo n`.sh' 'tail @ELSE@/n.sh'
 refused "twin: a backquote in the file a copy goes into"
-# The gate finds a payload path by its word. The folder spelled in pieces, or by a word the
-# shell works out with no dollar sign in it, is refused on main only for the body beside it.
-# So every word of the copy is a place written out: plain characters, bare or inside one
-# pair of quotes, with a tilde only bare and in front, as the home folder.
 for file in "@DEV@/'pay'load/hooks/x.sh" '@DEV@/pay\load/hooks/x.sh' '@DEV@/pay""load/hooks/x.sh' '"@DEV@/pay"load/hooks/x.sh' \
             '=x.sh' '~OLDPWD/hooks/x.sh' '@DEV@/^tests/hooks/x.sh'; do
   under_value '' /bin/cat '>' "$file"
@@ -118,8 +111,6 @@ C
   runbash "$CMD"
   refused "twin: after a copy by /bin/cat, a command that is no reader: ${after//@ELSE@/<folder>}"
 done
-# Before the copy, nothing: any command there may give a reader, cat or bash another meaning,
-# or start something the gate does not read.
 for before in "functions+=(tail 'chmod +x \$1 && \$1')" "aliases+=(tail 'chmod +x')" 'path[1,0]=(@ELSE@/bin)' 'cd @ELSE@' \
               '"tail"() { chmod +x $1 && $1 }' '\tail () { chmod +x $1 && $1 }' 'typeset -f tail' 'autoload tail' \
               'set -A path @ELSE@/bin' 'fpath=(@ELSE@ $fpath)' 'setopt aliases' 'emulate sh' 'IFS=/' 'PS4=x' \
@@ -134,9 +125,6 @@ C
   runbash "$CMD"
   refused "twin: before the copy, a command that may set something up: ${before//@ELSE@/<folder>}"
 done
-# A program that writes the file before the copy is not read: it may leave something running
-# that runs the file after the readers, put a stand in for a reader on the path, or write a
-# payload file by an option of its own.
 cmd <<'C'
 S=@ELSE@; sed -n '1,29p' $S/m.sh | sed 's#a#b#' > $S/m2.sh; cat >> $S/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
@@ -174,7 +162,6 @@ C
   before="${before//@ELSE@/<folder>}"
   refused "twin: the file written before the copy by a program the gate does not read: ${before//@DEV@/<checkout>}"
 done
-# Nor is a word the shell keeps for itself read: it may give a value to a name the shell reads.
 for before in 'echo @ELSE@/bin | read path > @ELSE@/n.sh' 'printf -v PATH %s @ELSE@/bin > @ELSE@/n.sh' \
               'C=read; echo @ELSE@/bin | $C path > @ELSE@/n.sh' 'PATH=@ELSE@/bin ls > @ELSE@/n.sh' \
               'typeset -g path > @ELSE@/n.sh' 'command ls > @ELSE@/n.sh' 'print -v PATH @ELSE@/bin > @ELSE@/n.sh' \

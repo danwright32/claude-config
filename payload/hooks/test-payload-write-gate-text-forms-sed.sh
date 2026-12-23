@@ -108,9 +108,6 @@ C
 runbash "$CMD"
 refused "twin: an expression that is also the name of a file under the checkout's payload"
 says "twin: by the file that name is" "$FIX/dev/payload/hooks/x.sh#"
-# A file of the sed is judged by the word payload in it, so the folder spelled in pieces is
-# found only while the expression beside it is read. Every file, and the folder of a cd, is
-# plain characters, bare or inside one pair of quotes.
 for file in "@DEV@/'pay'load/hooks/x.sh" '@DEV@/pay""load/hooks/x.sh' '"@DEV@/pay"load/hooks/x.sh' '=x.sh' '@DEV@/^tests/hooks/x.sh'; do
   cmd <<C
 sed -i '' 's#^src="\$W/payload/hooks/t.sh"#src="x"#' $file
@@ -141,8 +138,6 @@ for expr in 'w payload/hooks/x.sh' 's#a#b#w payload/hooks/x.sh' 's#a#b#;w payloa
   runbash "sed -i '' '$expr' $FIX/dev/tests/a.sh"
   refused "twin: the expression $expr"
 done
-# A delimiter of more than one byte is several characters to a sed that reads bytes, so where
-# the s command ends is then not known.
 D1=$'\xc2\xa7'; D2=$'\xc2\xa9'
 runbash "sed -i '' 's${D1}a${D2}b${D2}w $FIX/dev/payload/hooks/x.sh${D1}c${D1}' $FIX/dev/tests/a.sh"
 refused "twin: an s command whose delimiter is a character of two bytes, with a w and a payload file behind another such character"
@@ -213,8 +208,6 @@ C
   runbash "$CMD"
   refused "twin: a sed that may be something else: ${defined//@ELSE@/<folder>}"
 done
-# Before the sed, nothing but a cd and another sed -i of this kind: any other command may give
-# sed another meaning, in a spelling no list of them would hold.
 for before in "functions+=(sed 'p=\${3#*,*,}; echo hi > \${p%,}')" '"sed"() { p=${3#*,*,}; echo hi > ${p%,} }' \
               '\sed () { p=${3#*,*,}; echo hi > ${p%,} }' 'aliases+=(sed @ELSE@/bin/mysed)' 'path[1,0]=(@ELSE@/bin)' \
               'typeset -f sed' 'autoload sed' 'set -A path @ELSE@/bin' 'fpath=(@ELSE@ $fpath)' 'W=@ELSE@' 'echo x' \
@@ -230,8 +223,6 @@ for joined in 'echo x &&' 'echo x ;' 'echo x ||' 'true &'; do
   runbash "$joined sed -i '' 's#a#\"\$W/payload/b\"#' $FIX/dev/tests/a.sh"
   refused "twin: sed -i with $joined in front of it keeps the old reading"
 done
-# After the sed, nothing but a reader, a plain copy and another sed -i of this kind: a write the
-# gate does not read when it stands alone was refused beside the expression, and stays refused.
 for after in 'sort -o @DEV@/payload/hooks/x.sh @DEV@/tests/a.sh' 'curl -s -o @DEV@/payload/hooks/x.sh file:///etc/hosts' \
              "sed -n 'w @DEV@/payload/hooks/x.sh' @DEV@/tests/a.sh" 'tar -xf @ELSE@/x.tar -C @DEV@/payload' \
              'unzip -o @ELSE@/x.zip -d @DEV@/payload' 'xargs touch < @ELSE@/list.txt' 'sed -n 2p @DEV@/tests/a.sh' \

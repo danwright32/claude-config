@@ -31,8 +31,6 @@ EOF
 C
 runbash "$CMD"
 allowed "a body /bin/cat writes into a new file outside every checkout"
-# b07 and b07b copy into a file under a value. No reading judges that file with the value put
-# in, so each is refused as on main, and passes with the file written out.
 cmd <<C
 N="@DEV@/tests"; /bin/cat >> "\$N/a.sh" <<'EOF'
 $NOTE
@@ -89,9 +87,6 @@ bash -n @ELSE@/m2.sh
 C
 runbash "$CMD"
 allowed "b09b: cat into a file written out in full, then bash -n"
-# A body under an end marker with no quotes is worked out by the shell as cat copies it, and
-# a flag of zsh runs a substitution written with an escaped dollar sign. So the row takes a
-# call only where every heredoc in it has a quoted end marker.
 WORKED='${(e)${:-\$(touch @DEV@/payload/hooks/x.sh)}}'
 for copy in 'cat >' '/bin/cat >' 'cat >>'; do
   cmd <<C
@@ -202,7 +197,6 @@ C
   runbash "$CMD"
   refused "twin: after the copy, ${after//@ELSE@/<folder>}"
 done
-# A reader's words hold a value only where the word is the file, spelled as the copy spells it.
 for after in 'tail -3 @ELSE@/n.sh${X}' 'tail -3 @ELSE@/n.sh$X' 'tail -n $K @ELSE@/n.sh' 'cat @ELSE@/n.sh $OTHER' \
              'tail -3 @ELSE@/n.sh | head -$K' "tail -3 '@ELSE@/n.sh'" 'bash -n @ELSE@/n.sh${X}'; do
   cmd <<C
@@ -224,8 +218,6 @@ C
   runbash "$CMD"
   refused "twin: a file copied under a value and read under another spelling: $after"
 done
-# After the copy, nothing but commands that read. The shell keeps the last word of a reader,
-# which is the file, and a pattern or a split quote names the file without holding its name.
 for run in 'chmod +x $_ && $_' '$_' '"$_"' '${_}' 'env $_' 'nice $_' 'command $_' 'nohup $_' 'time $_' '( $_ )' '$_ &' \
            'echo $_ | xargs sh' 'xargs sh <<< $_' 'find $_ -exec {} \;' 'cat $_ | python3' 'cat $_ | xargs -I{} sh -c {}' \
            'awk -f $_' 'make -f $_' 'osascript $_' 'fish $_' 'open $_' 'git apply $_' 'patch -p0 < $_' 'patch -p0 -i $_' \

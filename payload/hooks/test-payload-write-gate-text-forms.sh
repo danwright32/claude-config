@@ -1,21 +1,4 @@
 #!/usr/bin/env bash
-# Tests for three more kinds of text in the payload write gate's table of text kinds
-# (claude-config#5149, phase 3 of #5081).
-#
-# Each kind is the text form of a refusal on record, and each stands beside twins that stay refused:
-#   1. the inside of a longer string of a Python file that cat writes and python3 then runs, on
-#      the terms the script string row already holds an inline script to;
-#   2. a heredoc body cat or tee copies to a file, where cat is named by its full path, or where
-#      the file is afterwards only read (tail, head, cut, grep, cat, wc, bash -n);
-#   3. the expression of sed -i, with every file it edits still judged, and the expression itself
-#      still judged as the file a sed that takes it for one would open. A reader or a plain copy
-#      may stand between two such sed -i (claude-config#5390), with every write of the call
-#      still judged.
-# Then the table itself, asked of the gate as it runs: with a row taken out the text of that row is
-# read again, and a draft of a row that asks less than the row does lets a twin through.
-#
-# Every file here is a stand in under a temporary folder. The watcher is a real process with a
-# real command line, for the reason test-payload-write-gate.sh gives.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
