@@ -14656,7 +14656,7 @@ send_suites_covering(){   # $1 = a hook's basename -> the suites naming it, one 
       [ -n "$f" ] || continue
       reach+=("$f"); fresh+=("$f"); seen="$seen$f$nl"
     done <<REACH
-$(grep -lE "$pat" "${libs[@]}" 2>/dev/null || true)
+$(grep -lE "$(send_drives_pattern "$1")" "${libs[@]}" 2>/dev/null || true)
 REACH
     while [ "${#fresh[@]}" -gt 0 ]; do
       grown=()
@@ -14672,7 +14672,10 @@ SOURCED
       fresh=(${grown[@]+"${grown[@]}"})
     done
     for r in ${reach[@]+"${reach[@]}"}; do
-      grep -lE "$(send_source_pattern "$(basename "$r")")" "${suites[@]}" 2>/dev/null || true
+      lib="$(grep -lE "$(send_source_pattern "$(basename "$r")")" "${suites[@]}" 2>/dev/null || true)"
+      [ -n "$lib" ] || continue
+      [ "$(printf '%s\n' "$lib" | grep -c .)" -lt "${#suites[@]}" ] || continue
+      printf '%s\n' "$lib"
     done
   } | awk '!seen[$0]++'
 }
@@ -14681,6 +14684,12 @@ send_source_pattern(){
   local esc
   esc="$(printf '%s' "$1" | sed 's/[][^$.*+?(){}|\\]/\\&/g')"
   printf '^[^#]*(^|[;&|{( ]|then |do )(\\.|source)[[:space:]][^#]*(^|[^A-Za-z0-9_.-])%s([^A-Za-z0-9_.-]|$)' "$esc"
+}
+
+send_drives_pattern(){
+  local esc
+  esc="$(printf '%s' "$1" | sed 's/[][^$.*+?(){}|\\]/\\&/g')"
+  printf '^[[:space:]]*([^[:space:]#].*)?[$]([{][^}]*[}]|[A-Za-z_][A-Za-z0-9_]*)[.]?(/[A-Za-z0-9_.-]+)*/%s([^A-Za-z0-9_.-]|$)' "$esc"
 }
 
 # A digest of the hook set this send is about to publish, taken from the INDEX so it is the bytes
