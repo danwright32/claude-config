@@ -643,6 +643,34 @@ class WallClockApartFromTheKernelsTests(unittest.TestCase):
                 with unittest.mock.patch.object(run_session, "process_started", lambda pid: "%.6f" % (kernel - 10)):
                     self.assertEqual(run_session.still_unread([entry]), [], "a later process holds the number")
 
+    def kernel_unreadable(self):
+        return unittest.mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "not a time"})
+
+    def test_a_child_is_named_and_never_tied_where_the_systems_clock_cannot_be_read(self):
+        with self.kernel_unreadable():
+            rdir, table = self.a_run()
+            lineage = run_session.Lineage(rdir, table=table.listing, started=table.started, clock=lambda: NOW)
+            lineage.tie(SERVE, "run", "serve")
+            table.spawn(300, SERVE)
+            lineage.grow()
+            self.assertEqual(self.tied(lineage), [(SERVE, "run")])
+            self.assertEqual([u["pid"] for u in lineage.unread], [300])
+
+    def test_a_root_named_unread_stays_named_where_the_systems_clock_cannot_be_read(self):
+        with self.kernel_at(NOW):
+            table, lineage = self.a_root_named_unread(0.0)
+        table.starts[950] = "%.6f" % (NOW + 30)
+        with self.kernel_unreadable():
+            lineage.grow()
+            self.assertEqual([u["pid"] for u in lineage.unread], [950])
+
+    def test_an_unpinned_process_at_a_later_stop_stays_named_where_the_systems_clock_cannot_be_read(self):
+        wall = run_session.time.time()
+        entry = {"pid": os.getpid(), "process": "a stand in", "why": "a stand in", "seen": wall - 100}
+        with self.kernel_unreadable(), \
+                unittest.mock.patch.object(run_session, "process_started", lambda pid: "%.6f" % (wall - 10)):
+            self.assertEqual(run_session.still_unread([entry]), [entry])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -834,6 +834,14 @@ class SetupStep(unittest.TestCase):
             with self.subTest(wall_clock=words):
                 self.assertEqual(self.placed_with_the_wall_clock(ahead, 1012.5), [("setup", "after")])
 
+    def test_a_report_is_given_no_time_and_is_never_clean_where_the_systems_clock_cannot_be_read(self):
+        self.now[0] = 1000.0
+        m = self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "not a time"}):
+            out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}, m=m).judge()
+        self.assertEqual([(d["by"], d["when"]) for d in out["destinations"]], [("setup", "unknown")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+
     def test_a_connection_made_as_setup_ended_is_still_setups(self):
         out = self.set_up([report(300, 443, self.m.setup_tag, at=1010.0)], {300: [REGISTRY]}).judge()
         self.assertEqual((out["verdict"], [d["when"] for d in out["destinations"]]), ("clean", ["during"]), out)
@@ -4470,6 +4478,17 @@ class KernelStampsWithTheWallClockApart:
                            "timestamp": stamp}).encode() + b"\n"
         with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "%.6f" % self.now[0]}):
             out = self.judged(self.withheld() + [line])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([k["process"] for k in out["kernel"]["unreported"]], ["curl"])
+
+    def test_a_line_is_timed_as_read_now_where_the_systems_clock_cannot_be_read(self):
+        self.spawn(270, SERVE, name="curl")
+        stamp = datetime.datetime.fromtimestamp(self.now[0], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        line = json.dumps({"eventMessage": kernel_connect(270, 443, process="curl", protocol="tcp"),
+                           "timestamp": stamp}).encode() + b"\n"
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "not a time"}):
+            out = self.judged(self.withheld() + [line])
+        self.assertNotIn("could not be handled", json.dumps(out))
         self.assertEqual(out["verdict"], "not-clean", out)
         self.assertEqual([k["process"] for k in out["kernel"]["unreported"]], ["curl"])
 
