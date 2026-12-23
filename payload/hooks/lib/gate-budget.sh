@@ -40,10 +40,6 @@
 # it ends the run exactly as the stop would and then ends itself. A run left going would otherwise
 # poll on to the end of its own waits with nothing left to hear its answer.
 #
-# The wait and the stop are builtins, so a Mac too busy to start a process still gets the refusal
-# out. Setting the stop up takes mktemp, date and perl, once. Without one of them the run is not
-# supervised, which is said on standard error, and Claude Code's limit is then all that bounds it.
-#
 # gb_supervise sets traps on EXIT, USR1, TERM, HUP and INT in the shell that calls it, and never
 # returns. A gate with a trap of its own on one of those sets it inside the function it hands over.
 #
@@ -77,6 +73,9 @@
 GB_DIR=""; GB_STOP_WHEN=""; GB_LEFT=0
 GB_SAID=""; GB_PHASE=""; GB_WAITED=""; GB_NO_CODE=""
 GB_ON_SIGNAL=""
+GB__BODY=""
+case "${BASH_SOURCE[0]}" in */*) GB__LIB_DIR="${BASH_SOURCE[0]%/*}" ;; *) GB__LIB_DIR=. ;; esac
+. "$GB__LIB_DIR/own-group.sh" 2>/dev/null
 
 gb_test_settings() {   # $1 = the gate's prefix for its settings
   local name value
@@ -133,14 +132,16 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   GB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gate-budget.XXXXXXXX" 2>/dev/null)" || GB_DIR=""
   now="$(date +%s 2>/dev/null)" || now=""
   case "$now" in ''|*[!0-9]*) now="" ;; esac
-  if [ -z "$GB_DIR" ] || [ ! -d "$GB_DIR" ] || [ -z "$now" ] || ! command -v perl >/dev/null 2>&1; then
+  if [ -z "$GB_DIR" ] || [ ! -d "$GB_DIR" ] || [ -z "$now" ] || ! command -v perl >/dev/null 2>&1 \
+    || ! declare -F og_start og_wait og_said og_restore >/dev/null 2>&1; then
     [ -n "$GB_DIR" ] && [ -d "$GB_DIR" ] && rm -rf "$GB_DIR"
     GB_DIR=""
-    printf '%s: its own stop could not be set up (no temporary folder, no date or no perl), so this run is bounded only by the %ss Claude Code gives it (claude-config#4715).\n' "$GB_NAME" "$GB_LIMIT" >&2
+    printf '%s: its own stop could not be set up (no temporary folder, no date, no perl or no lib/own-group.sh beside it), so this run is bounded only by the %ss Claude Code gives it (claude-config#4715).\n' "$GB_NAME" "$GB_LIMIT" >&2
     "$run"
     exit $?
   fi
-  trap 'rm -rf "$GB_DIR"' EXIT
+  GB__BODY=""
+  trap 'og_restore; og_said "$GB_DIR/start" "$GB__BODY"; rm -rf "$GB_DIR"' EXIT
   printf '%s\n' "starting its run" > "$GB_DIR/phase"
   # A stop already asked for is answered here, before the run's first step. Left to the timer, a
   # run quicker than the timer's own start would answer first, and the stop would not come.
@@ -152,12 +153,13 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   fi
   GB__STOPPED=""
   trap 'GB__STOPPED=1' USR1
-  # Job control for the length of this one start makes the run's shell the leader of a process
-  # group of its own. The run switches it off again, so what it starts stays in that group.
-  set -m
-  ( set +m; "$run" ) </dev/null > "$GB_DIR/out" 2> "$GB_DIR/err" &
-  body=$!
-  set +m
+  if ! og_start "$GB_DIR/start" /dev/null "$GB_DIR/out" "$GB_DIR/err" "$run"; then
+    trap - USR1
+    printf '%s: its run could not be started in a process group of its own (the file for what bash says as it starts one could not be written), so this run is bounded only by the %ss Claude Code gives it (claude-config#5163).\n' "$GB_NAME" "$GB_LIMIT" >&2
+    "$run"
+    exit $?
+  fi
+  body="$OG_PID"; GB__BODY="$body"
   # A polite stop of this shell ends the run and the timer with it: a timer left going would
   # later signal a process id that may by then be another process's.
   trap 'gb__end_run "$body"; kill -KILL "$timer" 2>/dev/null; [ -z "$GB_ON_SIGNAL" ] || "$GB_ON_SIGNAL"; exit 2' TERM HUP INT
@@ -181,22 +183,21 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
     while (1) { gate_gone(); last unless kill("USR1", $pid); sleep 1 }' \
     "$end" "$$" "$GB_STOP_WHEN" "$body" </dev/null >/dev/null 2>&1 &
   timer=$!
-  # Standard error is closed on each wait: bash reports a job it reaps after a kill on its own
-  # standard error, which is where this gate's refusal goes.
-  wait "$body" 2>/dev/null; rc=$?
+  og_wait "$body"; rc=$?
   if [ -n "$GB__STOPPED" ]; then
     # The signal is ignored from here, never put back to its default, under which one already on
     # its way would end this shell before it had refused.
     trap '' USR1
     kill -KILL "$timer" 2>/dev/null
     gb__end_run "$body"
-    wait "$body" 2>/dev/null; rc=$?
+    og_wait "$body"; rc=$?
     wait "$timer" 2>/dev/null
   else
     kill -KILL "$timer" 2>/dev/null; wait "$timer" 2>/dev/null
     trap '' USR1
   fi
   trap - TERM HUP INT
+  og_said "$GB_DIR/start" "$body"; rm -f "$GB_DIR/start"
   # At the stop, the run's own answer stands only where bash hands over an exit code that can be
   # one: 0 to 126, from a run that ended by itself in the same moment. 137 is the kill above.
   # Anything else is bash having no code of the run's to give (it gives -1 or 127 for a child it
