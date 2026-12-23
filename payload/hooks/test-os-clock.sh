@@ -88,13 +88,25 @@ out="$(OS_CLOCK_NOW=1000 sh_says os_clock_on_wall 900 later)"; rc=$?
 is "os_clock_on_wall: a wall clock that is not a number returns 1" "$rc:$out" "1:"
 
 echo "with no word on the system's clock, both clocks are read live and a clock a caller pinned is not set against either"
-is "ahead: Python reads the same gap whatever wall clock it is handed" "$(unseamed python3 -B "$PY" ahead 31537000)" "$(unseamed python3 -B "$PY" ahead)"
-is "os_clock_ahead: and so does the shell" "$(unseamed os_clock_ahead 31537000)" "$(unseamed os_clock_ahead)"
+py_ahead_handed() { python3 -B "$PY" ahead 31537000; }
+py_ahead() { python3 -B "$PY" ahead; }
+py_now() { python3 -B "$PY" now; }
+sh_ahead_handed() { os_clock_ahead 31537000; }
+sh_ahead() { os_clock_ahead; }
+agree() {
+  local row="$1" under="$2" began first second took off
+  began="$(date +%s)"
+  first="$("$under" "$3")"; second="$("$under" "$4")"
+  took=$(( $(date +%s) - began ))
+  off=$(( ${first%%.*} - ${second%%.*} ))
+  if [ -n "$first" ] && [ -n "$second" ] && [ "${off#-}" -le $(( took + 1 )) ]; then check "$row" ok
+  else check "$row" "got '$first' and then '$second', which are further apart than the $took s between the two readings"; fi
+}
+agree "ahead: Python reads the same gap whatever wall clock it is handed" unseamed py_ahead_handed py_ahead
+agree "os_clock_ahead: and so does the shell" unseamed sh_ahead_handed sh_ahead
 if [ -r /proc/uptime ] && [ -r /proc/stat ]; then
   echo "SUITE-PART-UNMEASURED a machine where the system's clock cannot be read apart from the wall clock, because this one keeps its clock in /proc and the helper reads it there"
-  a="$(unseamed python3 -B "$PY" now)"; b="$(unseamed os_clock_now)"
-  apart=$(( ${a%%.*} - b )); [ "${apart#-}" -le 5 ] && check "now: Python and the shell read the same clock from /proc" ok \
-    || check "now: Python and the shell read the same clock from /proc" "python $a, shell $b"
+  agree "now: Python and the shell read the same clock from /proc" unseamed py_now os_clock_now
 else
   is "on-wall: Python hands the moment back unchanged" "$(unseamed python3 -B "$PY" on-wall 900 31537000)" "900.000000"
   is "ahead: Python says none" "$(unseamed python3 -B "$PY" ahead 31537000)" "0.000000"
@@ -144,6 +156,10 @@ for case in "a day ahead of the system's:86400" "a year ahead of it:31536000" "a
 done
 as_one "ahead: Python reads the clocks of a machine that agrees with itself as one, to the second" "0.000000" py ahead
 as_one "os_clock_ahead: and so does the shell" "0" sh_says os_clock_ahead
+kept() { ( unset OS_CLOCK_NOW; OS_CLOCK_PROC="$WORK/kept" "$@" ); }
+printf 'cpu  1 2 3\nbtime %s\nprocesses 5\n' "$(( $(date +%s) + 86400 - 5000 ))" > "$WORK/kept/stat"
+agree "ahead: Python reads the same gap whatever wall clock it is handed, a day apart and read live as the night's preload leaves them" kept py_ahead_handed py_ahead
+agree "os_clock_ahead: and so does the shell" kept sh_ahead_handed sh_ahead
 printf 'cpu  1 2 3\nprocesses 5\n' > "$WORK/kept/stat"
 out="$(OS_CLOCK_PROC="$WORK/kept" py ahead 2>&1)"; rc=$?
 is "ahead: Python refuses a folder whose boot time cannot be read, never reading it as no gap" "$rc" "1"
