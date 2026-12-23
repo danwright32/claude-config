@@ -2,8 +2,14 @@ import { asTyped } from './inlinecode.ts'
 
 export type WebRequest = { cmd: string; method: string; writes: boolean; addresses: string[]; body: string | undefined; unreadBody: boolean }
 
-const VALUED_LONG =
-  /^--(?:data(?:-\w+)?|json|form(?:-string)?|upload-file|post-data|post-file|body-data|body-file|request|method|url|header|user|output|output-document|user-agent|referer|cookie|cookie-jar|write-out|max-time|connect-timeout|timeout|tries|retry|retry-delay|retry-max-time|proxy|cacert|capath|cert|key|config|resolve|connect-to|interface|range|limit-rate|oauth2-bearer|aws-sigv4|unix-socket|password|input-file|directory-prefix)$/
+const VALUED_LONG: ReadonlySet<string> = new Set([
+  '--data', '--data-ascii', '--data-binary', '--data-raw', '--data-urlencode', '--json', '--form', '--form-string', '--upload-file',
+  '--post-data', '--post-file', '--body-data', '--body-file', '--request', '--method', '--url', '--header', '--user', '--output',
+  '--output-document', '--user-agent', '--referer', '--cookie', '--cookie-jar', '--write-out', '--max-time', '--connect-timeout',
+  '--timeout', '--tries', '--retry', '--retry-delay', '--retry-max-time', '--proxy', '--cacert', '--capath', '--cert', '--key', '--config',
+  '--resolve', '--connect-to', '--interface', '--range', '--limit-rate', '--oauth2-bearer', '--aws-sigv4', '--unix-socket', '--password',
+  '--input-file', '--directory-prefix',
+])
 const VALUED_SHORT: Record<string, string> = { curl: 'dHuoFAebcwXTmKxCDEtrYyzQPU', wget: 'oaeBtOTwQPUDARIXil' }
 const BODY_TEXT: Record<string, RegExp> = { curl: /^(?:-d|--data(?:-\w+)?|--json)$/, wget: /^--(?:post-data|body-data)$/ }
 const BODY_UNREAD: Record<string, RegExp> = { curl: /^(?:-[FT]|--form(?:-string)?|--upload-file)$/, wget: /^--(?:post-file|body-file)$/ }
@@ -17,7 +23,7 @@ const readArgs = (cmd: string, args: readonly string[]): { flags: Flag[]; addres
     if (word.startsWith('--')) {
       const at = word.indexOf('=')
       const name = at < 0 ? word : word.slice(0, at)
-      if (VALUED_LONG.test(name)) flags.push({ name, value: at < 0 ? (args[++i] ?? '') : word.slice(at + 1) })
+      if (VALUED_LONG.has(name)) flags.push({ name, value: at < 0 ? (args[++i] ?? '') : word.slice(at + 1) })
       else flags.push({ name })
     } else if (word.startsWith('-')) {
       for (let j = 1; j < word.length; j++) {
@@ -66,8 +72,11 @@ const fieldsOf = (r: WebRequest): string[] => {
   return Object.entries(sent).flatMap(([key, value]) => ['-f', `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`])
 }
 
+const ghApiText = (r: WebRequest, address: string): string =>
+  ['gh', 'api', '-X', r.method, address.replace(GITHUB_API, ''), ...fieldsOf(r)].map(asTyped).join(' ')
+
 export const asGhApi = (r: WebRequest): string | undefined => {
   if (!r.writes) return undefined
-  const calls = r.addresses.filter(isGithubApi).map(address => ['gh', 'api', '-X', r.method, address.replace(GITHUB_API, ''), ...fieldsOf(r)].map(asTyped).join(' '))
+  const calls = r.addresses.filter(isGithubApi).map(address => ghApiText(r, address))
   return calls.length ? calls.join('\n') : undefined
 }
