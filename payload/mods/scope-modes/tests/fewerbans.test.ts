@@ -1,6 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { overnightRefusal, type Look } from '../hooks/overnight.ts'
+import { overnightRefusal, type BranchPlace, type Look } from '../hooks/overnight.ts'
+import { dirsOf, judgeNight, nightRepos, readRepoLists, type Place } from '../hooks/mergedeploy.ts'
+import { connectorBan, expandCommands } from '../hooks/nightbans.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { readCommands } from './read.ts'
 
@@ -12,10 +14,14 @@ const OTHER = `${HOME}/theirs`
 const MERGED = new Set(['shipped', 'also-shipped'])
 const UNKNOWN = new Set(['unreadable'])
 
+const places: BranchPlace[] = []
 const look: Look = {
   repoOf: async dir => (dir === OTHER ? 'other/x' : dir === REPO || dir === WORKTREE ? 'o/r' : null),
   isPrimary: async dir => (dir === WORKTREE ? false : dir === REPO || dir === OTHER ? true : null),
-  branchMerged: async (_at, branch) => (UNKNOWN.has(branch) ? null : MERGED.has(branch)),
+  branchMerged: async (at, branch) => {
+    places.push(at)
+    return UNKNOWN.has(branch) ? null : MERGED.has(branch)
+  },
 }
 
 const read = async (text: string) => readCommands(text)
@@ -202,6 +208,40 @@ describe('a merge stays held to what the night allows (#4583)', () => {
     expect(await merge('gh pr merge 5 --squash', { ghHost: 'git.example.com' })).toMatch(/GH_HOST set to git\.example\.com/)
     expect(await merge('gh pr merge 5 --squash', { ghRepo: 'x/y' })).toMatch(/GH_REPO names another repository/)
   })
+  test('a branch named as a redirect sign never hides the --admin after it (#5567)', async () => {
+    for (const c of ['gh pr merge ">" --admin --squash', "gh pr merge '2>' --admin --squash", 'gh pr merge "<" --admin --squash']) {
+      expect({ c, r: await bash(c) }).toEqual({ c, r: UNHELD })
+      expect({ c, r: await merge(c, { says: 'admin merge it red' }) }).toEqual({ c, r: 'admin merge it red' })
+    }
+  })
+  test('a merge with GH_REPO, GH_HOST or a token written in front of gh, by = or +=, is one whose repository cannot be told (#4873)', async () => {
+    const hides = (name: string) => `merge a pull request in a line where gh may go somewhere its words do not show (${name} is set in the line)`
+    for (const [c, name] of [
+      ['GH_REPO=x/y gh pr merge 5 --squash', 'GH_REPO'],
+      ['GH_HOST=git.example.com gh pr merge 5 --squash', 'GH_HOST'],
+      ['GH_HOST+=x gh pr merge 5 --admin --squash', 'GH_HOST'],
+      ['GH_TOKEN+=abc gh pr merge 5 --squash', 'GH_TOKEN'],
+      ['GITHUB_TOKEN+=abc rtk gh pr merge 5 --squash', 'GITHUB_TOKEN'],
+      ['GH_CONFIG_DIR=/tmp/other gh pr merge 5 --squash', 'GH_CONFIG_DIR'],
+      ['GH_REPO=x/y noglob gh pr merge 5 --admin --squash', 'GH_REPO'],
+    ] as [string, string][])
+      expect({ c, r: await merge(c) }).toEqual({ c, r: hides(name) })
+    expect(await merge('NOTE+=x gh pr merge 5 --squash')).toBeUndefined()
+  })
+  test('a merge run by a wrapper the reader does not know is the merge it runs, by any path to gh (#834)', async () => {
+    judged.length = 0
+    for (const c of [
+      'chronic /opt/homebrew/bin/gh pr merge 5 --admin --squash',
+      'frobwrap --quiet gh pr merge 5 --admin --squash',
+      'frobwrap 5 gh pr merge 5 --admin --squash',
+      'chronic gh --repo o/r pr merge 5 --admin --squash',
+      'frobwrap gh -R other/x pr merge 5 --admin --squash',
+    ])
+      expect({ c, r: await merge(c, { says: 'admin merge it red' }) }).toEqual({ c, r: 'admin merge it red' })
+    expect(judged).toEqual(['o/r', 'o/r', 'o/r', 'o/r', 'other/x'])
+    expect(await merge('frobwrap gh pr merge 5 --squash', { cwd: HOME })).toMatch(/names no one GitHub repository/)
+    expect(await merge('frobwrap gh pr view 5')).toBeUndefined()
+  })
   test('a merge through the API, or a document that could hold one, is refused; so is loosening the checks a merge waits on', async () => {
     expect(await merge('gh api -X PUT repos/o/r/pulls/5/merge')).toMatch(/not held to green checks/)
     expect(await merge(`gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'`)).toBeDefined()
@@ -209,4 +249,276 @@ describe('a merge stays held to what the night allows (#4583)', () => {
     expect(await merge('gh api -X POST repos/o/r/statuses/abc -f state=success')).toMatch(/which green checks rest on/)
     expect(await merge('gh api -X PUT repos/o/r/branches/main/protection')).toMatch(/which green checks rest on/)
   })
+})
+
+const SYNC = `${HOME}/claude-config-sync`
+const night = (lists: object, closed: { repo: string; why: string }[] = []) => nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [], mayDeploy: [], ...lists })), closed)
+const CLOSED = night({}, [{ repo: 'o/r', why: 'o/r is closed tonight' }])
+const OPEN = night({ mayDeploy: ['o/r', 'o/config'] })
+const held = async (command: string, tonight: unknown = CLOSED, cwd = WORKTREE) => {
+  const commands = await expandCommands(readCommands(command), read)
+  const at = dirsOf(commands, cwd, HOME, command).map((d): Place | null => (d === null ? null : { defaultBranch: 'main', currentBranch: 'feat', scripts: null, own: d === SYNC ? 'o/config' : d === OTHER ? 'other/x' : 'o/r' }))
+  return judgeNight(tonight, commands, at, HOME, command)?.what
+}
+const judged: string[] = []
+const admin = (command: string, cwd = WORKTREE) =>
+  overnightRefusal(
+    {
+      tool: 'Bash', input: { command }, raw: command, commands: readCommands(command), writes: commandWrites(command, cwd, HOME), cwd, home: HOME, read,
+      adminMerge: async (_gh, repo) => {
+        judged.push(repo)
+        return undefined
+      },
+    },
+    look,
+  )
+const UNHELD = 'run gh pr merge with --admin, which nothing here could hold to green checks'
+const WRAPPERS = ['noglob', 'chronic', 'unbuffer', 'script -q /dev/null', 'op run --', 'mise exec --', 'doppler run --', 'builtin command']
+
+describe('a merge, a deploy or a push to the default branch is judged wherever it is written (review of #4583)', () => {
+  test('written in inline code, it is held to the repository lists', async () => {
+    const mergesOrDeploys = [
+      `python3 -c 'import subprocess; subprocess.run(["gh", "pr", "merge", "5", "--squash"])'`,
+      `node -e 'require("child_process").execSync("gh pr merge 5 --squash")'`,
+      `python3 -c 'import subprocess; subprocess.run(["gh", "workflow", "run", "deploy.yml"])'`,
+    ]
+    for (const c of mergesOrDeploys) {
+      expect({ c, held: (await held(c)) !== undefined }).toEqual({ c, held: true })
+      expect({ c, open: await held(c, OPEN) }).toEqual({ c, open: undefined })
+      expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
+    }
+    expect(await held(`python3 -c 'import os; os.system("git push origin main")'`, OPEN)).toBe('push main straight to GitHub')
+    expect(await held(`python3 -c 'import os; os.system("${SYNC}/claude-sync pull")'`)).toMatch(/claude-sync pull/)
+  })
+  test('an admin merge written in inline code reaches the admin judge, and a cd in the code moves nothing after it', async () => {
+    judged.length = 0
+    expect(await admin(`python3 -c 'import subprocess; subprocess.run(["gh", "pr", "merge", "5", "--admin", "--squash"])'`)).toBeUndefined()
+    expect(await admin(`python3 -c 'import os; os.system("cd ${OTHER} && git status")'; gh pr merge 5 --admin --squash`)).toBeUndefined()
+    expect(judged).toEqual(['o/r', 'o/r'])
+    expect(await held(`python3 -c 'import os; os.system("cd ${OTHER} && git status")'; gh pr merge 5 --squash`, night({ mayDeploy: ['other/x'] }, [{ repo: 'o/r', why: 'o/r is closed tonight' }]))).toBe('merge a PR')
+  })
+  test('behind a wrapper the reader does not look past, the bans, the admin judge and the lists all still see it', async () => {
+    for (const w of WRAPPERS) {
+      judged.length = 0
+      expect({ w, r: await admin(`${w} gh pr merge 5 --admin --squash`) }).toEqual({ w, r: undefined })
+      expect({ w, judged: [...judged] }).toEqual({ w, judged: ['o/r'] })
+      expect({ w, r: await bash(`${w} gh pr merge 5 --admin --squash`) }).toEqual({ w, r: UNHELD })
+      expect({ w, held: await held(`${w} gh pr merge 5 --squash`) }).toEqual({ w, held: 'merge a PR' })
+      expect({ w, open: await held(`${w} gh pr merge 5 --squash`, OPEN) }).toEqual({ w, open: undefined })
+      expect({ w, held: await held(`${w} gh workflow run deploy.yml`) }).toEqual({ w, held: 'run a workflow (gh workflow run)' })
+      expect({ w, held: await held(`${w} git push origin main`, OPEN) }).toEqual({ w, held: 'push main straight to GitHub' })
+      expect({ w, r: await bash(`${w} git push --force origin x`) }).toEqual({ w, r: 'force push' })
+      expect({ w, r: await bash(`${w} wrangler delete`) }).toEqual({ w, r: 'delete with wrangler delete' })
+      expect({ w, r: await bash(`${w} wrangler secret put NAME`) }).toEqual({ w, r: 'change a secret with wrangler secret put' })
+    }
+    expect(await held('noglob bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --squash')).toMatch(/merge-when-ready\.sh/)
+    expect(await held(`noglob python3 -c 'import subprocess; subprocess.run(["gh", "pr", "merge", "5", "--squash"])'`)).toBe('merge a PR')
+    expect(await bash(`python3 -c 'import os; os.system("pnpm exec wrangler delete")'`)).toBe('delete with wrangler delete')
+    expect(await bash(`chronic node -e 'require("child_process").execSync("npx wrangler@4 secret put NAME")'`)).toBe('change a secret with wrangler secret put')
+    expect(await held('GH_REPO=o/r noglob gh pr merge 5 --squash', CLOSED, HOME)).toBe('merge a PR')
+  })
+  test('nothing is refused merely for being wrapped, and a word that only names a tool runs nothing', async () => {
+    const harmless = [
+      'chronic gh pr view 5',
+      'noglob git status',
+      'op run -- wrangler whoami',
+      'mise exec -- gh run rerun 5',
+      'doppler run -- supabase status',
+      'unbuffer git push -u origin feat',
+      'script -q /dev/null gh pr create --title x --body y',
+      'echo gh pr merge 5 --admin --squash',
+      'printf "%s\\n" git push --force',
+      'grep -rn gh pr merge src',
+      'man git push',
+      'which gh git wrangler',
+      'command -v gh',
+      'for t in gh git wrangler; do which $t; done',
+      'brew install gh git',
+      'npm install -g wrangler',
+      'pnpm remove wrangler',
+      'pnpm add -D wrangler vercel',
+      'npm ls wrangler',
+      'yarn add supabase',
+      'mise use -g gh',
+      'find . -name wrangler -exec rm {} +',
+      'unbuffer tail -n 5 node_modules/wrangler/package.json',
+      'chronic du -sh node_modules/vercel',
+      'curl -sL -o /tmp/x.tgz https://example.com/vercel/vercel',
+      'python3 tool.py vercel',
+      'noglob python3 -c "print(1)"',
+      'cat ./gh && ls bin/gh && chmod +x scripts/gh',
+      'ls supabase functions',
+    ]
+    await passes(harmless)
+    for (const c of harmless) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+  })
+  test('a write to the default branch through the contents API is a push to it', async () => {
+    const file = 'gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA=='
+    for (const c of [`${file} -f branch=main`, file, 'gh api -X DELETE repos/o/r/contents/README.md -f message=x -f sha=abc', 'gh api -X PUT repos/o/r/contents/README.md --input body.json', `${file} -f branch="$B"`]) {
+      expect({ c, held: (await held(c)) !== undefined }).toEqual({ c, held: true })
+      expect({ c, open: (await held(c, OPEN)) !== undefined }).toEqual({ c, open: true })
+    }
+    const elsewhere = [`${file} -f branch=feat`, 'gh api -X DELETE repos/o/r/contents/README.md -f message=x -f sha=abc -f branch=feat', 'gh api repos/o/r/contents/README.md']
+    for (const c of elsewhere) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+    await passes(elsewhere)
+  })
+  test("claude-sync's installing and sending subcommands are deploys by the lists, as pull is, by any path to it", async () => {
+    for (const sub of ['sync', 'apply-only', 'install-autosync', 'install-schedule', 'send', 'push'])
+      for (const c of [
+        `~/claude-config-sync/claude-sync ${sub}`,
+        `bash ~/claude-config-sync/claude-sync ${sub}`,
+        `cd ~/claude-config-sync && ./claude-sync ${sub}`,
+        `claude-sync ${sub}`,
+        `noglob ~/claude-config-sync/claude-sync ${sub}`,
+        `bash -x ~/claude-config-sync/claude-sync ${sub}`,
+        `zsh -e -o pipefail ~/claude-config-sync/claude-sync ${sub}`,
+        `bash --norc -- ~/claude-config-sync/claude-sync ${sub}`,
+      ])
+        expect({ c, held: await held(c) }).toEqual({ c, held: `run claude-sync ${sub}, which installs or sends the config` })
+    expect(await held('~/claude-config-sync/claude-sync sync', OPEN)).toBeUndefined()
+    expect(await held('claude-sync sync', OPEN)).toBe('run claude-sync sync, which installs or sends the config')
+    for (const c of ['~/claude-config-sync/claude-sync status', '~/claude-config-sync/claude-sync lesson L174', '~/claude-config-sync/claude-sync verify']) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+    await passes(['~/claude-config-sync/claude-sync sync', '~/claude-config-sync/claude-sync send'])
+  })
+})
+
+describe('gaps in the four bans an independent review found (#4583)', () => {
+  const gone = (t: string) => `use ${t}, which deletes or pauses something in an outside service`
+  const secret = (t: string) => `use ${t}, which changes a password or a key`
+  const CLOUDFLARE = 'mcp__plugin_cloudflare_cloudflare-api__execute'
+  test('1. a post to a webhook kept in a variable, and a patch sent by mail', async () => {
+    await refused([
+      [`curl -X POST -H 'Content-type: application/json' --data '{"text":"hi"}' "$SLACK_WEBHOOK_URL"`, 'send a message with curl'],
+      ['curl -d @body.json "${DISCORD_WEBHOOK}"', 'send a message with curl'],
+      ['git send-email --to a@example.com 0001.patch', 'send a message with git send-email'],
+    ])
+    await passes(['curl -s -H "X-Hook: $WEBHOOK_SECRET" http://localhost:8787/hook -d @body.json', 'curl -s "$WEBHOOK_URL/health"', 'git send-email --dry-run --to a@example.com 0001.patch', 'git format-patch -1'])
+  })
+  test('2. a force push made by gh', async () => {
+    await refused([
+      ['gh pr update-branch 5 --rebase', /^force push/],
+      ['gh repo sync o/fork --force', /^force push/],
+    ])
+    await passes(['gh pr update-branch 5', 'gh repo sync o/fork'])
+  })
+  test('2. a branch delete names the remote it is pushed to, and a tag is no branch', async () => {
+    places.length = 0
+    await bash('git push https://github.com/o/other.git --delete wip')
+    await bash('git push upstream :wip')
+    expect(places.map(p => p.to)).toEqual(['https://github.com/o/other.git', 'upstream'])
+    await passes(['git push origin :refs/tags/v1', 'git push origin --delete refs/tags/v1'])
+    await refused([['git push origin :refs/tags/v1 :wip', 'delete the branch wip, whose work is not merged']])
+  })
+  test('3. a secret written through a package runner, kubectl, a parameter store or code', async () => {
+    await refused([
+      ['npx wrangler@4 secret put NAME', 'change a secret with wrangler secret put'],
+      ['pnpm exec wrangler secret put NAME', 'change a secret with wrangler secret put'],
+      ['yarn wrangler secret bulk f.json', 'change a secret with wrangler secret bulk'],
+      ['kubectl create secret generic x --from-literal=a=b', 'change a secret with kubectl create secret'],
+      ['aws ssm put-parameter --name x --value y --type SecureString', 'change a secret with aws ssm put-parameter'],
+      ['firebase functions:secrets:set X', 'change a secret with firebase functions:secrets:set'],
+    ])
+    expect(await tool(CLOUDFLARE, { code: 'await api.put("/accounts/a/workers/scripts/s/secrets", body)' })).toBe(secret(CLOUDFLARE))
+    expect(await tool(CLOUDFLARE, { code: 'await api.put("/accounts/a/workers/scripts/s/settings", body)' })).toBeUndefined()
+    await passes(['aws ssm put-parameter --name x --value y --type String', 'kubectl get secret x', 'kubectl create configmap x --from-literal=a=b', 'firebase functions:secrets:access X'])
+  })
+  test('4. a merge sent to the GitHub API by curl or wget', async () => {
+    await refused([
+      ['curl -X PUT -H "Authorization: Bearer $GH_BEARER" https://api.github.com/repos/o/r/pulls/5/merge', /not held to green checks/],
+      [`curl -X POST https://api.github.com/repos/o/r/merges -d '{"base":"main","head":"feat"}'`, /not held to green checks/],
+      ['wget --method=PUT https://api.github.com/repos/o/r/pulls/5/merge', /not held to green checks/],
+    ])
+    await passes(['curl -s https://api.github.com/repos/o/r/pulls/5/merge', 'curl -s https://api.github.com/repos/o/r/pulls/5'])
+  })
+  test("4. a pause carried in a connector tool's input, and a delete written as a call in code", async () => {
+    for (const [t, input] of [
+      ['mcp__betterstack__update_monitor', { id: '1', paused: true }],
+      ['mcp__betterstack__update_heartbeat', { id: '1', paused: 'true' }],
+      ['mcp__monitors__update_check', { id: '1', check: { is_paused: true } }],
+      ['mcp__claude_ai_Supabase__update_project', { id: 'p', archived: true }],
+      [CLOUDFLARE, { code: 'await api.delete("/zones/z/dns_records/r")' }],
+    ] as [string, Record<string, unknown>][])
+      expect({ t, r: await tool(t, input) }).toEqual({ t, r: gone(t) })
+    for (const [t, input] of [
+      ['mcp__betterstack__update_monitor', { id: '1', paused: false }],
+      ['mcp__betterstack__update_monitor', { id: '1', name: 'paused' }],
+      [CLOUDFLARE, { code: 'const seen = new Map(); seen.delete("a"); return await api.get("/zones")' }],
+    ] as [string, Record<string, unknown>][])
+      expect({ t, r: await tool(t, input) }).toEqual({ t, r: undefined })
+    expect(connectorBan('mcp__betterstack__monitors', { paused: true })).toBeUndefined()
+  })
+  test('4. a service tool run by a package runner, and the verbs that stop or empty a service', async () => {
+    await refused([
+      ['npx wrangler@latest delete', 'delete with wrangler delete'],
+      ['pnpm wrangler delete', 'delete with wrangler delete'],
+      ['pnpm dlx wrangler delete', 'delete with wrangler delete'],
+      ['pnpm exec wrangler delete', 'delete with wrangler delete'],
+      ['yarn wrangler delete', 'delete with wrangler delete'],
+      ['npm exec -- wrangler delete', 'delete with wrangler delete'],
+      ['pnpm --filter web exec wrangler delete', 'delete with wrangler delete'],
+      ['aws ec2 terminate-instances --instance-ids i-1', 'delete with aws ec2 terminate-instances'],
+      ['aws rds stop-db-instance --db-instance-identifier x', 'pause with aws rds stop-db-instance'],
+      ['aws s3 sync . s3://b --delete', 'delete with aws s3 sync --delete'],
+      ['gcloud compute instances stop x', 'pause with gcloud compute instances stop'],
+      ['az vm deallocate -n x', 'pause with az vm deallocate'],
+      ['fly scale count 0', 'pause with fly scale count 0'],
+      ['fly machine stop abc', 'pause with fly machine stop'],
+      ['heroku ps:scale web=0', 'pause with heroku ps:scale'],
+      ['heroku maintenance:on', 'pause with heroku maintenance:on'],
+      ['kubectl scale deploy x --replicas=0', 'pause with kubectl scale --replicas=0'],
+      ['terraform apply -destroy -auto-approve', 'delete with terraform apply -destroy'],
+      ['pulumi down --yes', 'delete with pulumi down'],
+      ['firebase hosting:disable', 'pause with firebase hosting:disable'],
+      ['railway down', 'delete with railway down'],
+      ['curl -X POST https://api.vercel.com/v1/projects/x/pause', 'pause with curl'],
+    ])
+    await passes([
+      'npx wrangler@latest deploy --dry-run',
+      'aws ec2 describe-instances',
+      'aws s3 sync . s3://b',
+      'gcloud compute instances list',
+      'fly scale count 2',
+      'fly machine list',
+      'heroku ps:scale web=2',
+      'heroku maintenance:off',
+      'kubectl scale deploy x --replicas=3',
+      'terraform apply -auto-approve',
+      'terraform plan -destroy',
+      'pulumi up --yes',
+      'railway up',
+      'curl https://api.vercel.com/v1/projects/x/pause',
+    ])
+  })
+})
+
+describe('false refusals the review found, now let through (#4583)', () => {
+  test('settings kept on this Mac, a rerun, a tag, reads of a message service, this Mac itself and a database row', () =>
+    passes([
+      'wrangler kv key put K v --binding B',
+      'gcloud config set project p',
+      'sf config set target-org x',
+      'sfdx config:set defaultusername=x',
+      'kubectl config delete-context x',
+      'gh api -X POST repos/o/r/check-suites/5/rerequest',
+      'gh api -X POST repos/o/r/check-runs/5/rerequest',
+      'curl -s "https://slack.com/api/conversations.history?channel=C" -H "Authorization: Bearer $T"',
+      'curl -s https://slack.com/api/conversations.list -H "Authorization: Bearer $T"',
+      'curl -s https://api.resend.com/emails/abc -H "Authorization: Bearer $K"',
+      'wget -T 10 -q -O - https://api.resend.com/emails/abc',
+      'curl -s -G -d limit=5 https://api.mailgun.net/v3/example.com/events',
+      'curl -X DELETE http://0.0.0.0:8787/x',
+      'gh auth setup-git',
+      'curl -X DELETE "https://abc.supabase.co/rest/v1/t?id=eq.1" -H "apikey: $KEY"',
+    ]))
+  test('what stands beside each of them is still refused', () =>
+    refused([
+      ['wrangler kv key delete K --binding B', 'delete with wrangler kv key delete'],
+      ['gcloud secrets create x --data-file=-', 'change a secret with gcloud secrets create'],
+      ['kubectl delete pod x', 'delete with kubectl delete'],
+      ['gh api -X PATCH repos/o/r/check-runs/5 -f conclusion=success', /which green checks rest on/],
+      ['curl -X POST https://slack.com/api/chat.postMessage -d text=hi', 'send a message with curl'],
+      ['curl -X POST https://api.resend.com/emails -d @mail.json', 'send a message with curl'],
+      ['curl -X DELETE https://abc.supabase.co/auth/v1/admin/users/1', 'delete with curl'],
+      ['gh auth login', 'change a secret with gh auth login'],
+    ]))
 })

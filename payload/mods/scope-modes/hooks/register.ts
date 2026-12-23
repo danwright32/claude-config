@@ -52,6 +52,7 @@ import {
 import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
 import { branchMergedBy } from './branchmerged.ts'
+import { expandCommands } from './nightbans.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
 import {
@@ -1592,6 +1593,7 @@ const lookOf = ($: EngineInterface): Look => ({
     run: argv => run($, argv),
     api: ghApiOf(argv => run($, argv)),
     repoOf: dir => folderRepo($, dir),
+    github: githubOf($),
     defaultBranchOf: async dir => {
       const b = await $.modkit.branch({ path: dir }).catch(() => null)
       return b && 'defaultBranch' in b ? b.defaultBranch : null
@@ -6889,7 +6891,7 @@ export const register: Register = on => {
     if (sleeping.state === 'asleep' && raw) {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
-        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await readCommands($, raw), raw))
+        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await expandCommands(await readCommands($, raw), text => readCommands($, text)), raw))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is

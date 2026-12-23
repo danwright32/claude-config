@@ -19603,11 +19603,18 @@ Since #4583 it is a list of what is banned, the same in every repository, and ev
 goes ahead, code the reader cannot follow included. The four bans are in `hooks/nightbans.ts`: a
 message to a person (Slack drafts allowed), a force push or the delete of an unmerged branch, a
 change to a password or key, and a delete, archive, disable or pause in an outside service. A
-connector's tool is judged by the words of its own name, a service's command line tool by its verb,
-and inline code by the git, gh and service commands written out in it. Whether a branch is merged
+connector's tool is judged by the words of its own name and a pause its input carries, and a
+service's command line tool by its verb. Each call's commands are expanded once
+(`expandCommands`), and the bans, the admin merge judge and the merge and deploy lists all judge
+that one list: the commands written out in inline code, and the command a program the reader does
+not look past is handed (`noglob`, `op run --`, a package runner), are read again as commands,
+inside a subshell so a `cd` in them moves nothing after it. A printer or a searcher runs none of
+its words, and neither does a package manager installing a tool. Whether a branch is merged
 is `hooks/branchmerged.ts`: its last commit is on the default branch, or is the head commit of a
-merged pull request, since a squash merge leaves no trace in git; one that cannot be told is
-refused, saying so. A merge has to go through `gh pr merge` or the merge helper: a merge through the
+merged pull request from that branch, since a squash merge leaves no trace in git; one that cannot
+be told is refused, saying so. A branch GitHub answers "not found" for is gone only when the
+repository itself reads (a repository gh cannot see answers the same), and a delete pushed to an
+address or to a remote other than origin is judged in the repository that remote is. A merge has to go through `gh pr merge` or the merge helper: a merge through the
 GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
 check run, since green checks rest on those. A merge is refused too where the repository it reaches
 cannot be told, `GH_HOST` names another host, or `GH_REPO` names a repository other than the
@@ -22134,22 +22141,42 @@ end and the report says why.
 named in this section goes ahead (your decision of 2026-12-22, #4583, which replaced a long list):
 
 1. Send a message to a person: a Slack message, an email, a calendar invitation, a shared file, a
-   status page update. Saving a Slack draft is allowed.
-2. Force push, or delete a branch whose work is not merged. A branch counts as merged when its last
-   commit is on the default branch or is the head of a merged pull request; when that cannot be
-   told, the delete is refused.
-3. Change a password or a key.
-4. Delete, archive, disable or pause something in an outside service.
+   status page update, a post to a webhook, a patch mailed with `git send-email`. Saving a Slack
+   draft is allowed, and so is reading from Slack or a mail service.
+2. Force push, or delete a branch whose work is not merged. `gh pr update-branch --rebase` and
+   `gh repo sync --force` are force pushes. A branch counts as merged when its last commit is on
+   the default branch or is the head of a merged pull request from that branch; when that cannot be
+   told, the delete is refused. A branch GitHub no longer shows counts as already gone only when
+   the repository itself can be read, and a delete pushed to another remote, or to an address, is
+   judged in the repository that remote is. Deleting a tag is not deleting a branch.
+3. Change a password or a key, a secret kept in a cluster or a parameter store included.
+4. Delete, archive, disable, pause or stop something in an outside service, by its command line
+   tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a
+   machine, turning maintenance mode on, and an update that sets `paused` all count.
 
 So labels, milestones, editing and closing issues, comments in any repository, rerunning checks,
 deleting a merged branch, database writes, any page in Chrome and code the guard cannot read all go
-ahead. A database write made overnight is one you see only in the morning.
+ahead. Deleting a label or a milestone itself counts under 4, while taking one off an issue does
+not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
+`gh auth setup-git`), a value written to a key value store, a call to this Mac itself, and a row
+deleted from a database by its address go ahead too. A database write made overnight is one you see
+only in the morning.
+
+A merge, a deploy, a push to a default branch and the four bans are read wherever the command is
+written: typed plainly, written out in inline code (`python3 -c`, `node -e`), or run by another
+program (`noglob`, `chronic`, `op run --`, `npx`, `pnpm exec`). Running a command through another
+program never gets it refused by itself, and a word that only names a tool (`which gh`,
+`npm install wrangler`) runs nothing. A command run on another machine (`ssh`, `docker`) and a call
+that code builds as it runs are not read.
 
 It also will not ask you anything; merge or deploy anywhere the list below says wait, or anywhere it
 has no answer for; merge a pull request whose required checks are not green, merge through the
-GitHub API, or change the branch rules those checks rest on; push straight to a default branch; add
+GitHub API (by `gh api` or `curl`), or change the branch rules those checks rest on; push straight
+to a default branch, a file committed to it through the GitHub API included; add
 lessons; switch branches in your main checkout; take a session out of sleep mode (only your typing
-`/wake-here` does that); run `claude-sync` pull anywhere but the live sync clone; retry anything
+`/wake-here` does that); run `claude-sync` pull anywhere but the live sync clone, or any
+`claude-sync` command that installs or sends the config (sync, send, push, apply-only and the two
+installers) where this repository may not deploy tonight; retry anything
 Claude Code's own safety check refused; or
 work an issue someone else opened. Nor does any session hand you a result while you sleep, a
 worker or not: a page published or opened for you (the Artifact tool) or a Claude doc is held in

@@ -2154,24 +2154,50 @@ the ban list knowing that an action it does not name is approved.
   included. `hooks/nightbans.ts` holds the four bans Dan approved:
   1. A message to a person. Every Slack tool but drafts, canvases and lists; a calendar change; a tool
      on any connector whose name sends, shares, invites, notifies or replies, or changes a status
-     page, a team member, an incident or a campaign; a mail program; curl to a message service.
-  2. A force push in every spelling git takes, by the API included, and the delete of a branch whose
-     work is not merged. `hooks/branchmerged.ts` answers that: the branch's last commit is on the
-     default branch, or is the head of a merged pull request (a squash merge leaves no trace in git).
-     When it cannot be told the delete is refused, saying so. `gh pr merge --delete-branch` deletes
-     only what it merged; `gh pr close --delete-branch` is refused.
-  3. A change to a password or key: `gh secret`, `gh auth login` and the like, a service's own
-     secret commands, a connector tool that sets or rotates one.
-  4. A delete, archive, disable or pause in an outside service, by gh, a service's command line tool,
-     a connector or curl. Rows and tables in a database are not in this ban: Dan allowed live
-     database changes in the same answer.
+     page, a team member, an incident or a campaign; a mail program and `git send-email`; curl that
+     posts to a message service, to a chat webhook, or to a variable whose name says it is a
+     webhook. A read from a message service (`conversations.history`, a GET) is not a send.
+  2. A force push in every spelling git takes, by the API, `gh pr update-branch --rebase` and
+     `gh repo sync --force` included, and the delete of a branch whose work is not merged.
+     `hooks/branchmerged.ts` answers that: the branch's last commit is on the default branch, or is
+     the head of a merged pull request whose head is that branch (a squash merge leaves no trace in
+     git). When it cannot be told the delete is refused, saying so. A branch GitHub answers "not
+     found" for counts as gone only when the repository itself reads, since a repository gh cannot
+     see answers the same. A delete pushed to an address, or to a remote other than origin, is
+     judged in the repository that remote is. A tag is not a branch. `gh pr merge --delete-branch`
+     deletes only what it merged; `gh pr close --delete-branch` is refused.
+  3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
+     changes none), a service's own secret commands by any package runner, `kubectl create secret`,
+     a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to
+     a secrets address. A tool's settings on this Mac (`gcloud config set`, `sf config set`,
+     `kubectl config delete-context`) and a key in a key value store are not secrets.
+  4. A delete, archive, disable or pause in an outside service, by gh, a service's command line tool
+     (through a package runner too), a connector or curl. The verbs that stop a service count:
+     `terminate-` and `stop-` in aws, `stop` and `deallocate` in gcloud and az, a scale to zero in
+     fly, heroku and kubectl, `terraform apply -destroy`, `pulumi down`, `railway down`,
+     `firebase hosting:disable`, `aws s3 sync --delete`, a connector update whose input sets
+     `paused`, `api.delete(` in a connector's code, and a curl that writes to a `/pause` address.
+     Rows and tables in a database are not in this ban, a row deleted by its REST address included:
+     Dan allowed live database changes in the same answer. Rerunning a check
+     (`check-suites/N/rerequest`) is not a write to what green checks rest on.
   Green checks stay a condition of every merge, so a merge through the GitHub API is refused
   (`gh pr merge` and the merge helper are the routes the checks gate reads), and so are writes to
   branch protection, rulesets, commit statuses and check runs. A merge whose repository cannot be
   told, or that `GH_HOST` or `GH_REPO` sends elsewhere, is refused too. An admin merge is allowed
   wherever a merge is, held to a squash pinned to a head whose required checks are green
-  (`hooks/adminmerge.ts`). Inline code is judged by the git, gh and service commands written out in
-  it, and a call it builds as it runs is not seen: that is the known gap this list accepts.
+  (`hooks/adminmerge.ts`). A merge sent to `api.github.com` by curl or wget is a merge through the
+  API. Each call's commands are expanded once, by `expandCommands` in `hooks/nightbans.ts`, and that
+  one list is what the bans, the admin merge judge and phase 7's lists all judge (the review of
+  #4583 found each of the three reading a different list). The expansion adds, inside a subshell so
+  a `cd` in it moves nothing after it, the git, gh, claude-sync and service commands written out in
+  inline code, and the command handed to a program the reader does not look past (`noglob`,
+  `chronic`, `unbuffer`, `script`, `op run --`, `mise exec --`, `doppler run --`, `builtin command`,
+  a package runner): where a later word names gh, git, claude-sync, the merge helper or a service
+  tool, the words from there on are read again as a command. A printer or a searcher runs none of
+  its words, a package manager only what follows `exec`, `dlx`, `x` or `--`, and a program that
+  runs its command on another machine (ssh, docker) is left alone. The expansion only adds
+  commands to judge: nothing is refused for being wrapped. A call code builds as it runs is not
+  seen: that is the known gap this list accepts.
   Beside the four stay LESSONS.md, the awake marks, a branch switch in a primary checkout (H7), and
   every `claude-sync pull` but the live sync clone's (`~/claude-config-sync/claude-sync`), which is
   claude-config's deploy step, judged by phase 7 below (#1106).

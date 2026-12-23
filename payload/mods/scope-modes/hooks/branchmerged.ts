@@ -6,6 +6,7 @@ export type MergedReads = {
   api: GhJson
   repoOf: (dir: string) => Promise<string | null>
   defaultBranchOf: (dir: string) => Promise<string | null>
+  github: (address: string) => Promise<string | null>
 }
 
 const SHA = /^[0-9a-f]{40}$/i
@@ -24,7 +25,11 @@ const localTip = async (reads: MergedReads, dir: string, branch: string): Promis
 
 const remoteTip = async (reads: MergedReads, repo: string, branch: string): Promise<string | 'gone' | null> => {
   const r = await reads.api(`repos/${repo}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`)
-  if ('why' in r) return GONE.test(r.why) ? 'gone' : null
+  if ('why' in r) {
+    if (!GONE.test(r.why)) return null
+    const repository = await reads.api(`repos/${repo}`)
+    return 'why' in repository || record(repository.json) === null ? null : 'gone'
+  }
   const sha = record(record(r.json)?.object)?.sha
   return typeof sha === 'string' && SHA.test(sha) ? sha.toLowerCase() : null
 }
@@ -36,22 +41,34 @@ const mergedHeads = async (reads: MergedReads, repo: string, branch: string): Pr
   const heads: string[] = []
   for (const pull of r.json) {
     const p = record(pull)
-    const sha = record(p?.head)?.sha
-    if (!p || typeof sha !== 'string') return null
-    if (typeof p.merged_at === 'string') heads.push(sha.toLowerCase())
+    const head = record(p?.head)
+    if (!p || typeof head?.sha !== 'string' || typeof head.ref !== 'string') return null
+    if (typeof p.merged_at === 'string' && head.ref === branch) heads.push(head.sha.toLowerCase())
   }
   return heads
+}
+
+const githubOf = async (reads: MergedReads, address: string): Promise<string | null> => (await reads.github(address).catch(() => null))?.toLowerCase() ?? null
+
+const pushedTo = async (reads: MergedReads, dir: string | null, to: string): Promise<string | null> => {
+  const named = dir === null ? undefined : await reads.run(['git', '-C', dir, 'remote', 'get-url', '--push', '--all', to])
+  const listed = named?.exitCode === 0 ? named.stdout.split('\n').map(line => line.trim()).filter(Boolean) : []
+  const repos = new Set<string | null>()
+  for (const address of listed.length ? listed : [to]) repos.add(await githubOf(reads, address))
+  return repos.size === 1 ? ([...repos][0] ?? null) : null
 }
 
 export const branchMergedBy =
   (reads: MergedReads) =>
   async (at: BranchPlace, branch: string): Promise<boolean | null> => {
     if (at.repo === null || (!at.remote && at.dir === null)) return null
-    const repo = at.repo ?? (at.dir === null ? null : await reads.repoOf(at.dir))
+    const own = at.dir === null ? null : ((await reads.repoOf(at.dir))?.toLowerCase() ?? null)
+    const repo = at.repo ?? (at.to === undefined ? own : await pushedTo(reads, at.dir, at.to))
     const tip = at.remote ? (repo === null ? null : await remoteTip(reads, repo, branch)) : await localTip(reads, at.dir as string, branch)
     if (tip === null) return null
     if (tip === 'gone') return true
-    const inCheckout = at.dir !== null && at.repo === undefined ? at.dir : null
+    const ownCheckout = at.to === undefined || at.to === 'origin' || (repo !== null && repo === own)
+    const inCheckout = at.dir !== null && at.repo === undefined && ownCheckout ? at.dir : null
     const main = inCheckout === null ? null : await reads.defaultBranchOf(inCheckout)
     if (inCheckout !== null && main !== null && (await within(reads, inCheckout, tip, `refs/remotes/origin/${main}`))) return true
     if (repo === null) return null

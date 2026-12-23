@@ -3,6 +3,7 @@ import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/
 import { plainHelperLine } from './mod-kit/helperline.ts'
 import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, syncCall } from './overnight.ts'
+import { FILE_COMMIT } from './nightbans.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
 // Sleep mode phase 7 (#843): what may merge and deploy overnight, per repository.
@@ -264,6 +265,8 @@ const bodyDeploys = (body: Cmd[]): string | undefined => {
   return undefined
 }
 
+const SYNC_INSTALLS_OR_SENDS: ReadonlySet<string> = new Set(['sync', 'apply-only', 'install-autosync', 'install-schedule', 'send', 'push'])
+
 const DEFAULTS = ['main', 'master']
 const strip = (ref: string) => ref.replace(/^\+/, '').replace(/^refs\/heads\//, '')
 // The default branch where a command runs: the one read, or main and master when none is named.
@@ -394,13 +397,18 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
         const unread = unreadDefault(where)
         if (ref && defaultsOf(where).includes(ref)) out.push({ kind: 'push-default', what: `move ${ref} through the GitHub API`, repo: at })
         else if (ref && unread !== undefined) out.push({ kind: 'push-default', what: `move ${ref} through the GitHub API from a checkout whose default branch could not be read (${unread})`, repo: at })
+        if ((method === 'PUT' || method === 'DELETE') && FILE_COMMIT.test(endpoint)) {
+          const branch = a.api.input ? undefined : (a.api.fields.filter(f => f.startsWith('branch=')).pop()?.slice('branch='.length) ?? '')
+          if (branch === undefined || /[$`]|^@/.test(branch)) out.push({ kind: 'push-default', what: 'commit a file through the GitHub API to a branch that could not be read, which can be the default branch', repo: at })
+          else if (branch === '' || defaultsOf(where).includes(strip(branch))) out.push({ kind: 'push-default', what: `commit a file to ${branch ? strip(branch) : 'the default branch'} through the GitHub API`, repo: at })
+          else if (unread !== undefined) out.push({ kind: 'push-default', what: `commit a file to ${branch} through the GitHub API from a checkout whose default branch could not be read (${unread})`, repo: at })
+        }
       }
     }
   }
-  // The config repository's deploy step (#1106): the install that makes a merge live, judged in the
-  // repository the clone it runs from is (dirsOf), as any deploy is. Phase 3 refuses a pull from any
-  // copy but the live sync clone, and every other claude-sync write.
-  if (syncCall(words)?.sub === 'pull') out.push({ kind: 'deploy', what: 'run claude-sync pull, which installs the config' })
+  const synced = syncCall(words)?.sub
+  if (synced === 'pull') out.push({ kind: 'deploy', what: 'run claude-sync pull, which installs the config' })
+  else if (synced !== undefined && SYNC_INSTALLS_OR_SENDS.has(synced)) out.push({ kind: 'deploy', what: `run claude-sync ${synced}, which installs or sends the config` })
   const deploys = deployWith(words)
   if (deploys) out.push({ kind: 'deploy', what: deploys })
   else {

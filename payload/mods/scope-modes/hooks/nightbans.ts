@@ -1,6 +1,6 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { apiMerges, graphqlCall, graphqlWords, operations } from './mod-kit/apimerge.ts'
-import { hasFlag } from './nobuild.ts'
+import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
+import { hasFlag, type Cmd } from './nobuild.ts'
 
 export type GhBan = { refuse: string } | { deletes: { branch: string; repo: string | null | undefined } } | undefined
 
@@ -21,8 +21,16 @@ const toolParts = (tool: string): { server: string; words: string[] } => {
   return { server, words: words.length > 1 && server.includes(words[0] as string) ? words.slice(1) : words }
 }
 
-const CODE_DELETES = /method\s*:\s*['"`]DELETE['"`]/i
-const CODE_WRITES_SECRET = /secrets?\b[\s\S]*method\s*:\s*['"`](?:PUT|POST|PATCH)|method\s*:\s*['"`](?:PUT|POST|PATCH)[\s\S]*\/secrets?\b/i
+const CODE_DELETES = /method\s*:\s*['"`]DELETE['"`]|\bapi\s*\.\s*delete\s*\(/i
+const CODE_WRITES_SECRET =
+  /secrets?\b[\s\S]*method\s*:\s*['"`](?:PUT|POST|PATCH)|method\s*:\s*['"`](?:PUT|POST|PATCH)[\s\S]*\/secrets?\b|\bapi\s*\.\s*(?:put|post|patch)\s*\(\s*['"`][^'"`]*\/secrets?\b/i
+const PAUSE_KEY = /^(?:is_?)?(?:paused?|suspended?|archived?|disabled?)$/i
+const PAUSE_DEPTH = 3
+
+const carriesPause = (value: unknown, depth = 0): boolean => {
+  if (value === null || typeof value !== 'object' || depth > PAUSE_DEPTH) return false
+  return Object.entries(value).some(([key, held]) => (PAUSE_KEY.test(key) && (held === true || held === 'true')) || carriesPause(held, depth + 1))
+}
 
 export const connectorBan = (tool: string, input: Record<string, unknown>): string | undefined => {
   if (!tool.startsWith('mcp__') || tool.startsWith('mcp__claude-in-chrome__')) return undefined
@@ -39,18 +47,20 @@ export const connectorBan = (tool: string, input: Record<string, unknown>): stri
   }
   if (server.includes('slack')) return SLACK_QUIET.test(own) ? undefined : people
   if (first === 'rotate' || (CHANGES_FIRST.test(first) && SECRET_NAME.test(own))) return secret
-  if (TAKES_AWAY.test(own) || own === 'reset_branch' || own === 'stop_server') return gone
+  if (TAKES_AWAY.test(own) || own === 'reset_branch' || own === 'stop_server' || (CHANGES_FIRST.test(first) && carriesPause(input))) return gone
   if (server.includes('calendar') && !own.startsWith('suggest')) return people
   if (REACHES.test(own) || (CHANGES_FIRST.test(first) && REACHES_WHEN_CHANGED.test(own))) return people
   return undefined
 }
 
 const GH_CREDENTIALS = new Set(['secret', 'ssh-key', 'gpg-key'])
-const GH_AUTH_CHANGES = new Set(['login', 'logout', 'switch', 'refresh', 'setup-git'])
+const GH_AUTH_CHANGES = new Set(['login', 'logout', 'switch', 'refresh'])
 const GH_TAKES_AWAY = /(?:^|-)(?:delete|archive|disable)(?:-|$)/
 const HOLDS_GREEN_CHECKS = /\/(?:rulesets|statuses|check-runs|check-suites)(?:\/|$)|\/branches\/[^/]+\/protection/
 const HOLDS_GREEN_CHECKS_MUTATION = /BranchProtection|RepositoryRuleset|CheckRun|CheckSuite/
+const RERUNS_A_CHECK = /\/check-(?:runs|suites)\/[^/]+\/rerequest\/?$/
 const ISSUE_PART = /\/issues\/\d+\/(?:labels|assignees|sub_issue|dependencies)(?:\/|$)/
+export const FILE_COMMIT = /(?:^|\/)repos\/[^/]+\/[^/]+\/contents\//
 const MUTATION_TAKES_AWAY = /^(?:delete|archive|disable)/
 const HEADS = /^\/?repos\/([^/]+\/[^/]+)\/git\/refs\/heads\/(.+?)\/?$/
 const API_MERGE = 'merge through the GitHub API, which is not held to green checks (use gh pr merge)'
@@ -80,11 +90,11 @@ const apiBan = (a: ModKitGh): GhBan => {
   }
   if (method === 'GET') return undefined
   if (/\/secrets(?:\/|$)|\/keys(?:\/|$)/.test(path)) return { refuse: 'change a secret through the GitHub API' }
-  if (HOLDS_GREEN_CHECKS.test(path)) return { refuse: `call the GitHub API to ${method} ${path}, which green checks rest on` }
+  if (HOLDS_GREEN_CHECKS.test(path) && !RERUNS_A_CHECK.test(path)) return { refuse: `call the GitHub API to ${method} ${path}, which green checks rest on` }
   const head = HEADS.exec(path)
   if (head && method === 'DELETE') return { deletes: { branch: head[2] as string, repo: a.api.repo } }
   if (/\/git\/refs(?:\/|$)/.test(path) && fields.some(f => /^force=(?:true|1)$/i.test(f))) return { refuse: 'force push' }
-  if ((method === 'DELETE' && !ISSUE_PART.test(path)) || /\/disable\/?$/.test(path) || fields.some(f => /^archived=(?:true|1)$/i.test(f)))
+  if ((method === 'DELETE' && !ISSUE_PART.test(path) && !FILE_COMMIT.test(path)) || /\/disable\/?$/.test(path) || fields.some(f => /^archived=(?:true|1)$/i.test(f)))
     return { refuse: `call the GitHub API to ${method} ${path}` }
   return undefined
 }
@@ -96,6 +106,8 @@ export const ghBan = (a: ModKitGh | undefined): GhBan => {
   if (GH_CREDENTIALS.has(sub) && act && act !== 'list') return { refuse: `change a secret with gh ${sub} ${act}` }
   if (sub === 'auth' && GH_AUTH_CHANGES.has(act)) return { refuse: `change a secret with gh auth ${act}` }
   if (GH_TAKES_AWAY.test(act)) return { refuse: `run gh ${sub} ${act}` }
+  if (sub === 'pr' && act === 'update-branch' && hasFlag(a, '--rebase')) return { refuse: 'force push the branch of a pull request with gh pr update-branch --rebase' }
+  if (sub === 'repo' && act === 'sync' && hasFlag(a, '--force')) return { refuse: 'force push with gh repo sync --force' }
   if (act === 'comment' && hasFlag(a, '--delete-last')) return { refuse: 'delete a comment' }
   if (sub === 'pr' && act === 'close' && hasFlag(a, '-d', '--delete-branch')) return { refuse: 'delete the branch of a pull request closed without merging' }
   return undefined
@@ -105,33 +117,97 @@ const SERVICE_CLIS = new Set([
   'wrangler', 'cf', 'supabase', 'vercel', 'netlify', 'fly', 'flyctl', 'heroku', 'firebase', 'railway', 'neonctl', 'terraform', 'pulumi',
   'kubectl', 'helm', 'cdk', 'serverless', 'sls', 'aws', 'gcloud', 'az', 'doctl', 'sf', 'sfdx', 'stripe', 'eas',
 ])
+const OWN_SETTINGS = new Set(['gcloud', 'sf', 'sfdx', 'az', 'kubectl'])
 const NOUN_SECRET = /^(?:secrets?|env|envs|config|tokens?|keys?|ssh-keys?)$/
 const VERB_CHANGES = /^(?:put|set|unset|add|update|edit|bulk|import|rotate|create|delete|rm|remove|revoke)$/
-const JOINED_SECRET = /^(?:secrets?|env|config|tokens?|keys?):(?:set|unset|import|add|remove|create|rotate)$|^(?:put|create|update|delete|rotate|reset)-.*(?:secret|password|access-key|login-profile)/
+const JOINED_SECRET =
+  /^(?:secrets?|env|config|tokens?|keys?):(?:set|unset|import|add|remove|create|rotate)$|:secrets?:(?:set|unset|import|add|remove|create|rotate|destroy|prune)$|^(?:put|create|update|delete|rotate|reset)-.*(?:secret|password|access-key|login-profile)/
 const VERB_TAKES_AWAY = /^(?:delete|destroy|remove|rm|pause|purge|archive|uninstall)(?:[-:].+)?$|:(?:delete|destroy|remove|rm)$/
 const DEPTH = 5
 
+type Shape = (plain: readonly string[], args: readonly string[]) => string | undefined
+const flagIs = (args: readonly string[], flag: string, value: string) => args.some((w, i) => w === `${flag}=${value}` || (w === flag && args[i + 1] === value))
+const stopsVirtualMachine =
+  (cmd: string): Shape =>
+  plain => {
+    const at = plain.findIndex(w => w === 'stop' || w === 'deallocate')
+    return at < 0 ? undefined : `pause with ${[cmd, ...plain.slice(0, at + 1)].join(' ')}`
+  }
+const fly: Shape = plain => {
+  if (plain[0] === 'scale' && plain[1] === 'count' && plain.slice(2).some(w => /^(?:\w+=)?0$/.test(w))) return 'pause with fly scale count 0'
+  return /^(?:machines?|m)$/.test(plain[0] ?? '') && plain[1] === 'stop' ? 'pause with fly machine stop' : undefined
+}
+const SHAPES: Record<string, Shape> = {
+  aws: (plain, args) => {
+    const ends = plain.findIndex(w => /^(?:terminate|stop)-./.test(w))
+    if (ends >= 0) return `${(plain[ends] as string).startsWith('stop') ? 'pause' : 'delete'} with ${['aws', ...plain.slice(0, ends + 1)].join(' ')}`
+    if (plain[0] === 's3' && plain[1] === 'sync' && args.includes('--delete')) return 'delete with aws s3 sync --delete'
+    return plain.includes('put-parameter') && args.some(w => /^(?:--type=)?SecureString$/i.test(w)) ? 'change a secret with aws ssm put-parameter' : undefined
+  },
+  gcloud: stopsVirtualMachine('gcloud'),
+  az: stopsVirtualMachine('az'),
+  fly,
+  flyctl: fly,
+  heroku: plain => {
+    if (plain.includes('ps:scale') && plain.some(w => /=0$/.test(w))) return 'pause with heroku ps:scale'
+    return plain.includes('maintenance:on') ? 'pause with heroku maintenance:on' : undefined
+  },
+  kubectl: (plain, args) => {
+    if (['create', 'edit', 'patch', 'replace'].includes(plain[0] ?? '') && /^secrets?$/.test(plain[1] ?? '')) return `change a secret with kubectl ${plain[0]} secret`
+    return plain[0] === 'scale' && flagIs(args, '--replicas', '0') ? 'pause with kubectl scale --replicas=0' : undefined
+  },
+  terraform: (plain, args) => (plain[0] === 'apply' && args.some(w => /^--?destroy$/.test(w)) ? 'delete with terraform apply -destroy' : undefined),
+  pulumi: plain => (plain[0] === 'down' ? 'delete with pulumi down' : undefined),
+  railway: plain => (plain[0] === 'down' ? 'delete with railway down' : undefined),
+}
+
+const toolOf = (word: string | undefined): string => ((word ?? '').split('/').pop() ?? '').replace(/@[^/]*$/, '')
+
 export const serviceBan = (words: readonly string[]): string | undefined => {
-  const cmd = (words[0] ?? '').split('/').pop() ?? ''
+  const cmd = toolOf(words[0])
   if (!SERVICE_CLIS.has(cmd)) return undefined
   const args = words.slice(1)
   if (args.some(w => w === '--help' || w === '-h' || w === '--local' || w === '--dry-run')) return undefined
   const plain = args.filter(w => !w.startsWith('-')).slice(0, DEPTH)
+  if (OWN_SETTINGS.has(cmd) && /^config(?::|$)/.test(plain[0] ?? '')) return undefined
   const upTo = (i: number) => [cmd, ...plain.slice(0, i + 1)].join(' ')
   const joined = plain.findIndex(w => JOINED_SECRET.test(w))
   if (joined >= 0) return `change a secret with ${upTo(joined)}`
-  const noun = plain.findIndex(w => NOUN_SECRET.test(w))
+  const noun = plain.findIndex((w, i) => NOUN_SECRET.test(w) && plain[i - 1] !== 'kv')
   const change = noun < 0 ? -1 : plain.findIndex((w, i) => i > noun && VERB_CHANGES.test(w))
   if (change >= 0 && cmd !== 'terraform' && cmd !== 'kubectl') return `change a secret with ${upTo(change)}`
+  const shaped = SHAPES[cmd]?.(plain, args)
+  if (shaped) return shaped
   const gone = plain.findIndex(w => VERB_TAKES_AWAY.test(w))
   if (gone >= 0) return `delete with ${upTo(gone)}`
+  const disabled = plain.findIndex(w => /:disable$/.test(w))
+  if (disabled >= 0) return `pause with ${upTo(disabled)}`
   if (cmd === 'supabase' && plain[0] === 'db' && plain[1] === 'reset' && args.some(w => w === '--linked' || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
   return undefined
 }
 
 const MAILERS = new Set(['mail', 'mailx', 'sendmail', 'msmtp', 'mutt'])
-const MESSAGE_HOST = /hooks\.slack\.com|slack\.com\/api\/(?:chat|files|conversations)|api\.(?:sendgrid|twilio|postmarkapp|resend|mailgun|telegram)\.|discord(?:app)?\.com\/api\/webhooks/i
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+const ALWAYS_A_MESSAGE =
+  /hooks\.slack\.com|discord(?:app)?\.com\/api\/webhooks|slack\.com\/api\/(?:chat|files|conversations)\.(?!(?:history|list|info|members|replies|getPermalink|scheduledMessages\.list)\b)|api\.telegram\.org\/\S*\/(?:send|forward|copy)\w+/i
+const MESSAGE_WHEN_WRITTEN = /api\.(?:sendgrid|twilio|postmarkapp|resend|mailgun|telegram)\./i
+const WEBHOOK_NAMED = /^\$\{?\w*webhook\w*\}?/i
+const PAUSE_ADDRESS = /\/pause(?:[/?#]|$)/i
+const DATABASE_ROWS = /\.supabase\.(?:co|in)\/rest\/v1\//i
+const CARRIES_A_BODY: Record<string, RegExp> = {
+  curl: /^(?:--data(?:-\w+)?|--json|--form(?:-string)?|--upload-file)(?:=|$)|^-[A-Za-z]*[dFT]$|^-[dFT]./,
+  wget: /^--(?:post-data|post-file|body-data|body-file)(?:=|$)/,
+}
+const SENDS_ITS_BODY_AS_A_QUERY = /^(?:--get|-[A-Za-z]*G[A-Za-z]*)$/
+const TAKES_A_VALUE = /^(?:-d|--data(?:-\w+)?|--json|-H|--header|-u|--user|-o|--output|-F|--form(?:-string)?|-A|--user-agent|-e|--referer|-b|--cookie|-w|--write-out)$/
+const methodOf = (args: readonly string[]): string | undefined => {
+  for (let i = 0; i < args.length; i++) {
+    const joined = /^(?:-X|--request=|--method=)(\w+)$/.exec(args[i] as string)
+    if (joined) return (joined[1] as string).toUpperCase()
+    if (/^(?:-X|--request|--method)$/.test(args[i] as string) && args[i + 1]) return (args[i + 1] as string).toUpperCase()
+  }
+  return undefined
+}
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '[::1]'])
 const isLocalAddress = (word: string): boolean => {
   try {
     const { hostname } = new URL(word.includes('://') ? word : `http://${word}`)
@@ -150,15 +226,86 @@ export const sendBan = (words: readonly string[]): string | undefined => {
   const cmd = (words[0] ?? '').split('/').pop() ?? ''
   if (MAILERS.has(cmd)) return `send a message with ${cmd}`
   if (cmd !== 'curl' && cmd !== 'wget') return undefined
-  if (words.some(w => MESSAGE_HOST.test(w))) return `send a message with ${cmd}`
-  const deletes = words.some((w, i) => /^(?:-X|--request=|--method=)DELETE$/i.test(w) || (/^(?:-X|--request|--method)$/.test(w) && /^DELETE$/i.test(words[i + 1] ?? '')))
-  return deletes && !staysHere(words.slice(1)) ? `delete with ${cmd}` : undefined
+  const args = words.slice(1)
+  const method = methodOf(args)
+  const carries = CARRIES_A_BODY[cmd] as RegExp
+  const writes = method === undefined ? args.some(w => carries.test(w)) && !args.some(w => SENDS_ITS_BODY_AS_A_QUERY.test(w)) : method !== 'GET' && method !== 'HEAD'
+  const toWebhook = args.some((w, i) => WEBHOOK_NAMED.test(w) && !TAKES_A_VALUE.test(args[i - 1] ?? ''))
+  if (args.some(w => ALWAYS_A_MESSAGE.test(w)) || (writes && (toWebhook || args.some(w => MESSAGE_WHEN_WRITTEN.test(w))))) return `send a message with ${cmd}`
+  if (staysHere(args)) return undefined
+  if (writes && namesApiMerge(args.join(' '))) return API_MERGE
+  if (method === 'DELETE') return args.some(w => DATABASE_ROWS.test(w)) ? undefined : `delete with ${cmd}`
+  return writes && args.some(w => PAUSE_ADDRESS.test(w)) ? `pause with ${cmd}` : undefined
 }
 
-const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|curl|wget|cd|env|sudo|bash|sh|zsh|npx|bunx|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)
+const SCRIPTS = new Set(['claude-sync'])
+const TOOLS: ReadonlySet<string> = new Set(['gh', 'git', ...SCRIPTS, ...SERVICE_CLIS])
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
+const RUNS_NONE_OF_ITS_WORDS = new Set([
+  'echo', 'printf', 'print', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'sed', 'awk', 'gawk', 'cat', 'bat', 'less', 'more', 'head', 'tail', 'man', 'tldr',
+  'which', 'whereis', 'whence', 'where', 'type', 'hash', 'for', 'select', 'case', 'function', 'alias', 'export', 'declare', 'typeset', 'local', 'readonly', 'unset',
+  'test', '[', '[[', 'ls', 'cd', 'pushd', 'rm', 'cp', 'mv', 'mkdir', 'touch', 'ln', 'chmod', 'chown', 'stat', 'wc', 'diff', 'open',
+  'kill', 'pkill', 'pgrep', 'killall', 'curl', 'wget', 'find', 'locate', 'jq', 'yq', 'sort', 'uniq', 'cut', 'tr', 'file', 'du', 'tree',
+  'code', 'vim', 'vi', 'nano', 'tar', 'zip', 'unzip', 'rsync', 'scp',
+])
+const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'npx', 'bunx', 'mise', 'asdf', 'volta', 'brew', 'apt', 'apt-get', 'pip', 'pip3', 'pipx', 'uv', 'uvx', 'cargo', 'gem', 'go', 'nix'])
+const RUNS_THE_NEXT_WORD = new Set(['exec', 'dlx', 'x'])
+const RUNS_ON_ANOTHER_MACHINE = new Set(['ssh', 'mosh', 'docker', 'podman', 'docker-compose'])
+const INTERPRETERS = new Set(['python', 'python3', 'node', 'deno', 'tsx', 'ts-node', 'ruby', 'perl', 'php', ...SHELLS])
+const BIN_PATH = /(?:^|\/)\.?bin\/[^/]+$/
+const INLINE_CODE_FLAG = /^-\w*[ce]$/
+const SHELL_SCRIPT = /[^/]\.sh$/
+const NESTING = 3
+
+const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|curl|wget|cd|env|sudo|bash|sh|zsh|npx|bunx|pnpm|yarn|npm|claude-sync|[^\\s/]+\\.sh|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)
 
 export const codeLines = (code: string): string[] =>
   code
     .split(/[\n;()]+/)
     .map(piece => piece.replace(/["'`]\s*,\s*["'`]/g, ' ').replace(/^[\s["'`f]+|[\s\]"'`,]+$/g, '').trim())
     .filter(piece => RUNS.test(piece))
+
+const PLAIN_WORD = /^[\w@%+=:,./~-]+$/
+const asTyped = (word: string): string => (PLAIN_WORD.test(word) ? word : /[$`]/.test(word) ? `"${word.replace(/(["\\])/g, '\\$1')}"` : `'${word.replace(/'/g, `'\\''`)}'`)
+const settingAsTyped = (setting: string): string => {
+  const at = setting.indexOf('=')
+  return `${setting.slice(0, at + 1)}${asTyped(setting.slice(at + 1))}`
+}
+
+const namesATool = (word: string): boolean => {
+  const tool = toolOf(word)
+  return SHELL_SCRIPT.test(word) || (TOOLS.has(tool) && (!word.includes('/') || SCRIPTS.has(tool) || BIN_PATH.test(word)))
+}
+const startsACommand = (words: readonly string[], i: number): boolean =>
+  namesATool(words[i] as string) || (INTERPRETERS.has(toolOf(words[i])) && INLINE_CODE_FLAG.test(words[i + 1] ?? ''))
+
+const wrappedCommand = (c: Cmd): string | undefined => {
+  const program = toolOf(c.words[0])
+  if (TOOLS.has(program) || RUNS_NONE_OF_ITS_WORDS.has(program) || RUNS_ON_ANOTHER_MACHINE.has(program) || INTERPRETERS.has(program)) return undefined
+  const from = c.words.findIndex((_, i) => i > 0 && startsACommand(c.words, i))
+  if (from <= 0) return undefined
+  if (PACKAGE_MANAGERS.has(program)) {
+    const before = c.words.slice(1, from)
+    const verb = before.filter(w => !w.startsWith('-')).pop()
+    if (!before.includes('--') && verb !== undefined && !RUNS_THE_NEXT_WORD.has(verb)) return undefined
+  }
+  return [...(c.env ?? []).map(settingAsTyped), ...c.words.slice(from).map(asTyped)].join(' ')
+}
+
+const OPENS: Cmd = { words: ['('] }
+const CLOSES: Cmd = { words: [')'] }
+
+export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<Cmd[]>, depth = 0): Promise<Cmd[]> => {
+  const out: Cmd[] = []
+  for (const c of commands) {
+    out.push(c)
+    if (depth >= NESTING) continue
+    const texts = c.program && 'text' in c.program && c.verdict?.does === 'run a process' ? codeLines(c.program.text) : []
+    const wrapped = wrappedCommand(c)
+    if (wrapped !== undefined) texts.push(wrapped)
+    const inside: Cmd[] = []
+    for (const text of texts) inside.push(...(await expandCommands(await read(text), read, depth + 1)))
+    if (inside.length) out.push(OPENS, ...inside, CLOSES)
+  }
+  return out
+}

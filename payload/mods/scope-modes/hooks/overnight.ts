@@ -1,7 +1,7 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { EDITORS, hasFlag, type Cmd } from './nobuild.ts'
 import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
-import { codeLines, connectorBan, ghBan, sendBan, serviceBan } from './nightbans.ts'
+import { connectorBan, expandCommands, ghBan, sendBan, serviceBan } from './nightbans.ts'
 import { awakeDirOf, sleepDir } from './sleep.ts'
 
 /** The questions only the disk can answer. Null when it cannot be said, which refuses. */
@@ -13,7 +13,7 @@ export type Look = {
   branchMerged: (at: BranchPlace, branch: string) => Promise<boolean | null>
 }
 
-export type BranchPlace = { dir: string | null; repo?: string | null; remote: boolean }
+export type BranchPlace = { dir: string | null; repo?: string | null; remote: boolean; to?: string }
 
 /**
  * One call as the mod reads it. `raw` is the Bash command as written; `ghRepo` the session's GH_REPO
@@ -260,14 +260,18 @@ const FORCES = ['--force', '--force-with-lease', '--force-if-includes', '--mirro
 const DELETES = ['--delete', '--prune']
 type Deletes = { branches: string[] }
 const branchName = (ref: string) => ref.replace(/^\+?:?/, '').replace(/^refs\/heads\//, '')
+const branchesAmong = (refs: readonly string[]): Deletes | undefined => {
+  const branches = refs.map(branchName).filter(ref => !ref.startsWith('refs/tags/'))
+  return refs.length && !branches.length ? undefined : { branches }
+}
 const pushRefusal = (args: readonly string[]): string | Deletes | undefined => {
   const short = shortFlags(args)
   if (args.some(a => spells(a, FORCES)) || short.includes('f')) return 'force push'
   const refs = positionalsOf(args).slice(1)
   if (refs.some(a => a.split(':').some(side => side.startsWith('+')))) return 'force push'
-  if (args.some(a => spells(a, DELETES)) || short.includes('d')) return { branches: refs.map(branchName) }
+  if (args.some(a => spells(a, DELETES)) || short.includes('d')) return branchesAmong(refs)
   const gone = args.filter(a => a.startsWith(':'))
-  return gone.length ? { branches: gone.map(branchName) } : undefined
+  return gone.length ? branchesAmong(gone) : undefined
 }
 const positionalsOf = (args: readonly string[]): string[] => args.filter((a, i) => !a.startsWith('-') && !PUSH_VALUED.has(args[i - 1] ?? ''))
 const UNSPELLED_BRANCH = /[$`*?[\](){}]/
@@ -298,6 +302,7 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
   const sub = g.sub ?? ''
   const args = g.args
   if (GIT_PUTS_BACK.has(sub) && args.some(isLessons)) return 'write to LESSONS.md'
+  if (sub === 'send-email' && !args.includes('--dry-run')) return 'send a message with git send-email'
   // Where the command acts, from mod-kit's one reading of it (gitplace.ts, #3398).
   const place = gitPlace(g, dir, (w, from) => resolveIn(w, from, home, t.temp), t.envNamed)
   // The folder the last -C alone names, and whether it is a throwaway repository under the temp
@@ -320,7 +325,8 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
   if (sub === 'push') {
     const why = pushRefusal(args)
     if (!why || (!t.elsewhere && pushesToTemp(args, where, home, t.temp))) return undefined
-    return typeof why === 'string' ? why : deleteRefusal(why.branches, { dir: place.apart ? null : place.runs, remote: true }, look)
+    const to = positionalsOf(args)[0]
+    return typeof why === 'string' ? why : deleteRefusal(why.branches, { dir: place.apart ? null : place.runs, remote: true, ...(to !== undefined ? { to } : {}) }, look)
   }
   const here: BranchPlace = { dir: place.apart ? null : place.runs, remote: false }
   if (sub === 'branch') {
@@ -556,14 +562,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
       dir = null
       continue
     }
-    if (c.program && 'text' in c.program && c.verdict) {
-      if (/lessons\.md/i.test(c.program.text)) return 'write to LESSONS.md'
-      if (c.verdict.does === 'run a process')
-        for (const line of codeLines(c.program.text)) {
-          const why = await commandsRefusal(await call.read(line), dir, call, look)
-          if (why) return why
-        }
-    }
+    if (c.program && 'text' in c.program && c.verdict && /lessons\.md/i.test(c.program.text)) return 'write to LESSONS.md'
     if (c.git) {
       const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed })
       if (why) return why
@@ -591,5 +590,5 @@ export const overnightRefusal = async (call: OvernightCall, look: Look): Promise
   if (tool !== 'Bash') return connectorBan(tool, input)
   if (!call.raw.trim()) return 'run a Bash call with no command'
   if (lessonsWritten(call.writes)) return 'write to LESSONS.md'
-  return awakeMarkRefusal(call) ?? commandsRefusal(call.commands, call.cwd, call, look)
+  return awakeMarkRefusal(call) ?? commandsRefusal(await expandCommands(call.commands, call.read), call.cwd, call, look)
 }
