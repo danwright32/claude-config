@@ -302,7 +302,7 @@ bash -c '. "$1/lib/pid-lock.sh" && take_pid_lock "$2" 1' _ "$DIR" "$PLDIR/live.l
 wall_within 15; _took_rc=$?
 [ "$_plrc" -eq 1 ] && [ "$(cat "$PLDIR/live.lock" 2>/dev/null)" = "$$" ] && [ "$_took_rc" = 0 ] \
   && check "#1897 pid-lock.sh leaves a live holder's lock alone and gives up at its deadline" ok \
-  || check "#1897 pid-lock.sh leaves a live holder's lock alone and gives up at its deadline" "rc=$_plrc took ${_took}s lock holds $(cat "$PLDIR/live.lock" 2>/dev/null)"
+  || check "#1897 pid-lock.sh leaves a live holder's lock alone and gives up at its deadline" "rc=$_plrc, $WALL_SAID, lock holds $(cat "$PLDIR/live.lock" 2>/dev/null)"
 
 R1881f="$(mkrepo bgfail)"; HOLD1881f="$TMPROOT/hold-1881f"; : > "$HOLD1881f"
 add_held_scanner "$R1881f" sigma "$HOLD1881f" 1; commit_all "$R1881f"
