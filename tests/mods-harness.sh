@@ -12,11 +12,6 @@
 #   tests/test-mods-fixtures.sh      sections 1 to 7c and 10 to 13, 15, then 14, which holds the
 #                                    pieces together
 #
-# Case 8 alone then read 490 and 667 s on a runner, so the real tree is itself in parts (#3622, second
-# part): tests/test-mods.sh and tests/test-mods-real-tree-2.sh and -3.sh each check the mods dealt to
-# them (mods_real_deal below), with the code they share in tests/mods-real-tree.sh. Measured on the work
-# MacBook on 2026-11-25: 67, 64 and 60 s, against 168 s for the one run they replace.
-#
 # Every one of them runs check-mods.sh in the same world, so that world is here, once, and no suite
 # holds a copy of it (L613): the throwaway folder, the stub claude and the stub compiler, the records
 # every fixture is kept out of, the pinned compiler, and the result line. It is the opening of

@@ -6,9 +6,7 @@
 #
 # This is part 1 of the real tree (case 8, tests/mods-real-tree.sh): the mods dealt to it are run
 # with the real binary where there is one, and it says UNMEASURED where there is not (CI's Linux
-# runner without MODS_CLAUDE), rather than passing (L411). Its siblings test-mods-real-tree-2.sh and
-# test-mods-real-tree-3.sh hold the other parts; together they check every mod, and one run's parts
-# together record the build the mods last passed on.
+# runner without MODS_CLAUDE), rather than passing (L411).
 #
 # This file held every check of the mods gate, 516 of them, until it read up to 777 seconds on
 # GitHub's runners (six runs on 2026-11-24 and 25 read 498 to 777), past half of run-all-tests.sh's

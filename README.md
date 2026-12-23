@@ -21625,7 +21625,7 @@ refuses to run without the harness, and only the real tree's parts can reach the
 
 The run over the real tree then read 490 and 667 seconds by itself on a runner, nearly all of it the
 engine running each mod's own tests one after another, so it is in parts too (#3622):
-`tests/test-mods.sh`, `tests/test-mods-real-tree-2.sh` and `tests/test-mods-real-tree-3.sh`, with
+`tests/test-mods.sh` and `tests/test-mods-real-tree-2.sh` to `tests/test-mods-real-tree-7.sh`, with
 the code they share in `tests/mods-real-tree.sh`, the one place the real claude is found. Each hands
 `check-mods.sh` the names of the mods dealt to it (`bash tools/check-mods.sh payload/mods <mod> ...`
 checks those mods of the folder, each exactly as in a whole run, and refuses a name that is not a
@@ -21634,6 +21634,17 @@ far, by the measured seconds in `tests/mods-real-tree-seconds.tsv` (a mod it doe
 5). Measured on the work MacBook on 2026-11-25: 67, 64 and 60 seconds, against 168 for one run.
 `scope-modes` alone takes about 50 of part 1's, the engine building its hooks module afresh for each
 of its 559 register tests, and no part can be cheaper than that one mod's `claude plugin test`.
+
+The mods' tests grew, and by 2026-12-22 parts 2 and 3 were recorded at 907 and 966 seconds in a full
+run on the work MacBook, past the 600 second ceiling (#5661). So there are seven parts, and the
+seconds file was measured again (2026-12-23, Claude Code 2.1.357): `manual-steps` and
+`bigger-is-better` now take a part each, and parts 4 to 7 about 35 seconds of the rest each. Run
+alone at a load average of 28 to 45, parts 2 and 3 took 152 and 146 seconds before and parts 2 to 7
+took 78 to 117 seconds after. Two things set the floor. `manual-steps`' own `claude plugin test`
+(51 and 87 s in two timings) is all of part 2. And every part pays once for `check-mods.sh`'s search
+of the claude binary for its security default routes, about 27 seconds at a load average of 44, so
+a part never gets much cheaper than that search. Five parts, which would pay it twice fewer, were
+tried the same morning and dropped: parts 3 to 5 then took 112, 127 and 189 seconds.
 
 In the pull request checks neither is UNMEASURED: the runner has no `claude` on its PATH, and the
 version in `.github/claude-code-version`, installed by `tools/install-claude-code.sh` from the
