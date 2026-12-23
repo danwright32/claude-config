@@ -219,6 +219,11 @@ def age(pid, process_started):
     started = process_started(pid)
     since = float(started)
     return time.time() - since
+
+
+def age_by_a_name(pid, process_started):
+    now = time.time()
+    return abs(now - float(process_started(pid)))
 EOS
 printf '#!/usr/bin/env bash\nup=$(( $(%s) - $(sysctl -n %s | sed -n "s/^[{] sec = \\([0-9]*\\).*/\\1/p") ))\n' "$WALL_NOW" "$BOOT_KEY" > "$P/tools/uptime.sh"
 printf 'jobs:\n  a:\n    steps:\n      - run: echo $(( $(%s) - $(awk "/^btime/ { print \\$2 }" /proc/stat) ))\n' "$WALL_NOW" > "$P/.github/workflows/up.yml"
@@ -227,6 +232,15 @@ def still_the_one(pid, started, process_started):
     now = process_started(pid)
     earlier = "%d.%06d" % (int(float(now)) - 60, 0)
     return now == started and earlier != started
+
+
+def after_it_began(stamp, text, os_clock):
+    began = os_clock.on_wall(os_clock.lstart(text))
+    return stamp >= began and time.time() - began < 60
+
+
+def how_long_on_the_systems_clock(text, os_clock):
+    return os_clock.now() - os_clock.lstart(text)
 EOS
 printf '#!/usr/bin/env bash\n# %s is set against %s nowhere in this file\nboot="$(sysctl -n %s)"\nnow="$(%s)"\n[ "$lstart_epoch" -lt "$boot_epoch" ] && echo before the boot\n' "$BOOT_KEY" "$WALL_NOW" "$BOOT_KEY" "$WALL_NOW" > "$P/tools/apart.sh"
 printf 'not code: sysctl -n %s\n' "$WAKE_KEY" > "$P/tools/notes.txt"
@@ -235,8 +249,8 @@ is "a tree holding the mixes exits 1" "$rc" "1"
 found="$(sed -n -E 's/^([^:]+):[0-9]+: ([a-z-]+): .*/\1 \2/p' <<< "$out" | sort -u | tr '\n' ';')"
 is "each planted mix is named by its file and rule, and nothing else is" "$found" \
   ".github/workflows/up.yml one-line;payload/hooks/lib/parse.py lstart-parse;payload/hooks/lib/pin.py start-order;tools/uptime.sh one-line;tools/wake.sh wake-time;"
-is "both of the old cutoff's shapes are found: the ordering and the subtraction from the wall clock" \
-  "$(grep -c '^payload/hooks/lib/pin.py:[0-9]*: start-order' <<< "$out")" "2"
+is "the old cutoff's shapes are found: the ordering, the subtraction from the wall clock, and from a name that holds it" \
+  "$(grep -c '^payload/hooks/lib/pin.py:[0-9]*: start-order' <<< "$out")" "3"
 is "it counts what it read" "$(sed -n 's/^FILES \([0-9][0-9]*\)$/\1/p' <<< "$out")" "7"
 
 mkdir -p "$WORK/helper/payload/hooks/lib" "$WORK/helper/tools"

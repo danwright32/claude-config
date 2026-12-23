@@ -16,8 +16,10 @@ The helper is hooks/lib/os_clock.py and hooks/lib/os-clock.sh (claude-config#562
                 A start that stays text can only be compared for being the same; one parsed to a
                 number is on the system's clock and goes through os_clock.lstart and os_clock.on_wall.
   start-order   Python orders (<, <=, >, >=) a value read by a start time reader in the same
-                function, or subtracts it from or against a reading of the wall clock. A start time
-                is set against another start time for being equal, and nothing else.
+                function, or subtracts it from or against a reading of the wall clock or a name the
+                function gave one to. A start time is set against another start time for being
+                equal, and nothing else; one brought across by os_clock.on_wall() is on the wall
+                clock and is not judged.
   one-line      one line holds both a boot time, wake time or start time read as a number and a
                 reading of the wall clock.
 
@@ -45,6 +47,7 @@ START_READERS = {"process_started", "linux_process_started", "started", "parse_s
                  "pinned_start", "stream_started"}
 WALL_CALLS = {("time", "time"), ("time", "time_ns"), ("datetime", "now"), ("datetime", "utcnow")}
 ORDERING = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
+ON_WALL = {"on_wall"}
 
 
 def called(node):
@@ -54,9 +57,25 @@ def called(node):
     return f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
 
 
-def reads_wall(node):
-    for n in ast.walk(node):
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+def below(node):
+    todo = [node]
+    while todo:
+        n = todo.pop()
+        if called(n) in ON_WALL:
+            continue
+        yield n
+        todo.extend(ast.iter_child_nodes(n))
+
+
+def reads_wall(node, held=()):
+    for n in below(node):
+        if isinstance(n, ast.Name) and n.id in held:
+            return True
+        if not isinstance(n, ast.Call):
+            continue
+        if isinstance(n.func, ast.Name) and n.func.id == "now":
+            return True
+        if isinstance(n.func, ast.Attribute):
             owner = n.func.value
             name = owner.attr if isinstance(owner, ast.Attribute) else owner.id if isinstance(owner, ast.Name) else None
             if (name, n.func.attr) in WALL_CALLS:
@@ -64,11 +83,11 @@ def reads_wall(node):
     return False
 
 
-def holds_start(node, tainted):
-    for n in ast.walk(node):
+def holds_start(node, held=()):
+    for n in below(node):
         if called(n) in START_READERS:
             return True
-        if isinstance(n, ast.Name) and n.id in tainted:
+        if isinstance(n, ast.Name) and n.id in held:
             return True
     return False
 
@@ -89,6 +108,21 @@ def own_nodes(scope):
             todo.extend(ast.iter_child_nodes(n))
 
 
+def names_given(nodes, holds):
+    held, grew = set(), True
+    while grew:
+        grew = False
+        for n in nodes:
+            if isinstance(n, ast.Assign) and holds(n.value, held):
+                for target in n.targets:
+                    for name in ([target] if isinstance(target, ast.Name) else
+                                 [e for e in getattr(target, "elts", ()) if isinstance(e, ast.Name)]):
+                        if name.id not in held:
+                            held.add(name.id)
+                            grew = True
+    return held
+
+
 def start_order(source):
     try:
         tree = ast.parse(source)
@@ -97,25 +131,16 @@ def start_order(source):
     found = set()
     for scope in scopes(tree):
         nodes = list(own_nodes(scope))
-        tainted, grew = set(), True
-        while grew:
-            grew = False
-            for n in nodes:
-                if isinstance(n, ast.Assign) and holds_start(n.value, tainted):
-                    for target in n.targets:
-                        for name in ([target] if isinstance(target, ast.Name) else
-                                     [e for e in getattr(target, "elts", ()) if isinstance(e, ast.Name)]):
-                            if name.id not in tainted:
-                                tainted.add(name.id)
-                                grew = True
+        starts, walls = names_given(nodes, holds_start), names_given(nodes, reads_wall)
         for n in nodes:
             if isinstance(n, ast.Compare):
                 sides = [n.left] + list(n.comparators)
                 for i, op in enumerate(n.ops):
-                    if isinstance(op, ORDERING) and (holds_start(sides[i], tainted) or holds_start(sides[i + 1], tainted)):
+                    if isinstance(op, ORDERING) and (holds_start(sides[i], starts) or holds_start(sides[i + 1], starts)):
                         found.add(n.lineno)
             elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Sub):
-                if (holds_start(n.left, tainted) and reads_wall(n.right)) or (holds_start(n.right, tainted) and reads_wall(n.left)):
+                if (holds_start(n.left, starts) and reads_wall(n.right, walls)) \
+                        or (holds_start(n.right, starts) and reads_wall(n.left, walls)):
                     found.add(n.lineno)
     return found
 
