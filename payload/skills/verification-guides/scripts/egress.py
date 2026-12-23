@@ -1572,19 +1572,24 @@ def linux_process_started(pid, proc="/proc"):
     return "%d.%06d" % (boot + ticks // hz, (ticks % hz) * 1000000 // hz)
 
 
-def process_started(pid):
+def process_started(pid, libc=None):
     """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
     process has that pid. A pid with its start time names one process for good: the system hands
     a freed number to a new process with a later start time. Raises OSError when it cannot be read,
     and on Linux ValueError for a /proc line it cannot parse.
 
+    The time is on the kernel's clock, which a wall clock set ahead or behind does not move, so it
+    is only ever set against another reading of itself, never against time.time() (#5625).
+
     On Linux it is read from /proc, to the clock tick, so that a run there pins its numbers too:
-    every signal to a number the run recorded waits on this reading (run_session.why_unpinned)."""
+    every signal to a number the run recorded waits on this reading (run_session.why_unpinned).
+    `libc` is the C library already loaded, for a caller that reads many."""
     if sys.platform.startswith("linux"):
         return linux_process_started(pid)
     if sys.platform != "darwin":
         raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS and Linux")
-    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    if libc is None:
+        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
     mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
     info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
     size = ctypes.c_size_t(len(info))
@@ -1642,7 +1647,7 @@ class ProcessTable:
 
     def started(self, pid):
         """When the process `pid` started (process_started), or None when no process has it."""
-        return process_started(pid)
+        return process_started(pid, self.libc)
 
     def mark(self, pid):
         mib = (ctypes.c_int * 3)(*KERN_PROCARGS2, pid)
@@ -1677,8 +1682,11 @@ class ProcessTable:
 class Processes:
     """Who held which pid, and when: the process table looked at every PROCESS_POLL_S, so a process
     that has exited by the time its line is read can still be tied to its parent. A record is the
-    pid, its parent and group as first seen, when it was first seen, when it was found gone, and
-    whether it was there at the first look. Never raises: a table that cannot be read is `failure`."""
+    pid, its parent and group as first seen, when it was first seen, when it was found gone,
+    whether it was there at the first look, and `started`, when the kernel says its process
+    started, read as the record is made and left out where that read failed. `seen` and `gone` are
+    on this reader's clock and `started` on the kernel's, so neither is ever set against the other
+    (#5625). Never raises: a table that cannot be read is `failure`."""
 
     def __init__(self, table, clock=time.time):
         self.table, self.clock = table, clock
@@ -1735,6 +1743,13 @@ class Processes:
         rec = {"pid": pid, "parent": info[0], "group": info[1], "name": info[2], "seen": at, "gone": None, "pre": pre}
         if pid in self.pinned:
             rec["started"] = self.table.started(pid)
+        else:
+            try:
+                started = self.table.started(pid)
+            except (OSError, ValueError):
+                started = None
+            if started is not None:
+                rec["started"] = started
         self.recs.setdefault(pid, []).append(rec)
         self.live.add(pid)
         self.count += 1

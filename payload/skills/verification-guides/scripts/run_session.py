@@ -1196,8 +1196,12 @@ def pin_started(monitor):
     the time it started. Returns (start time by pid, record entry by pid, the entries of those
     whose start could not be read, None), or (None, None, None, why) when no list could be made.
 
-    A number whose process started after the table first showed it is another program's by now,
-    and is left out, as is one no process has any longer."""
+    A number is pinned only while the process under it started when the kernel said it had as the
+    table first showed the number: one whose process started at any other time is another
+    program's by now and is left out, as is one no process has any longer. Both readings are the
+    kernel's, and the wall clock is set against neither (claude-config#5625). A number the table
+    recorded no start time for pins nothing: it is not signalled, and it is named among those whose
+    start could not be read."""
     lister = getattr(monitor, "still_running", None)
     if lister is None:
         return None, None, None, NOT_WATCHED
@@ -1215,7 +1219,13 @@ def pin_started(monitor):
             unread.append(dict(entry, why="when it started could not be read, so nothing pinned its number and it"
                                           " was not signalled: %s" % e))
             continue
-        if started is None or float(started) > rec["seen"] + egress.TIE_EARLY_S or rec.get("started", started) != started:
+        if started is None:
+            continue
+        if rec.get("started") is None:
+            unread.append(dict(entry, why="when it started was not read as the process table first showed it, so"
+                                          " nothing pinned its number and it was not signalled"))
+            continue
+        if rec["started"] != started:
             continue
         pinned[pid], entries[pid] = started, entry
     return pinned, entries, unread, None
@@ -1237,8 +1247,8 @@ class LastList:
         if why:
             raise egress.Unavailable(LIST_UNMADE % why)
         try:
-            listed = [({"pid": e["pid"], "name": e["process"], "seen": float(e["started"]), "started": e["started"]},
-                       e["whose"]) for e in said["processes"]]
+            listed = [({"pid": e["pid"], "name": e["process"], "started": e["started"]}, e["whose"])
+                      for e in said["processes"]]
             if not all(isinstance(rec["pid"], int) and rec["pid"] > 1 and isinstance(rec["name"], str)
                        and isinstance(rec["started"], str) and whose in egress.MARK_PARTS for rec, whose in listed):
                 raise ValueError("an entry that is not a process the run started")
