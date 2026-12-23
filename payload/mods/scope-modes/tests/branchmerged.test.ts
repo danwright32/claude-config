@@ -17,6 +17,7 @@ type World = {
   repository?: unknown
   urls?: Record<string, string>
   asked?: string[]
+  compare?: unknown
 }
 const reader = (w: World) =>
   branchMergedBy({
@@ -30,7 +31,7 @@ const reader = (w: World) =>
     },
     api: async endpoint => {
       w.asked?.push(endpoint)
-      const answer = endpoint.includes('/git/ref/heads/') ? w.remote : endpoint.includes('/pulls?') ? w.pulls : w.repository === undefined ? { full_name: 'o/r' } : w.repository
+      const answer = endpoint.includes('/compare/') ? (w.compare ?? { status: 'diverged' }) : endpoint.includes('/git/ref/heads/') ? w.remote : endpoint.includes('/pulls?') ? w.pulls : w.repository === undefined ? { full_name: 'o/r', default_branch: 'main' } : w.repository
       if (typeof answer === 'string') return { why: answer }
       return { json: answer }
     },
@@ -91,6 +92,19 @@ describe('whether the work on a branch is merged', () => {
     expect(await reader(there)({ ...remote, to: 'nowhere' }, 'wip')).toBe(null)
     expect(await reader(there)({ ...remote, to: '/srv/git/bare.git' }, 'wip')).toBe(null)
     expect(await reader({ ...there, repo: null })({ ...remote, to: 'origin' }, 'wip')).toBe(true)
+  })
+
+  test('a branch already in the default branch holds nothing unmerged where the repository is named, with a checkout to ask or without', async () => {
+    const tip = { remote: { object: { sha: TIP } }, pulls: [] }
+    expect(await reader({ ...tip, inside: { 'refs/remotes/origin/main': 0 } })({ dir: '/w', repo: 'o/r', remote: true }, 'x')).toBe(true)
+    const asked: string[] = []
+    const elsewhere = { dir: '/w', repo: 'o/other', remote: true }
+    expect(await reader({ ...tip, compare: { status: 'behind' }, asked })(elsewhere, 'x')).toBe(true)
+    expect(asked).toContain(`repos/o/other/compare/main...${TIP}`)
+    expect(await reader({ ...tip, compare: { status: 'identical' } })(elsewhere, 'x')).toBe(true)
+    expect(await reader({ ...tip, compare: { status: 'ahead' } })(elsewhere, 'x')).toBe(false)
+    expect(await reader({ ...tip, compare: 'HTTP 500' })(elsewhere, 'x')).toBe(null)
+    expect(await reader({ ...tip, pulls: [pull(TIP, true)], compare: 'HTTP 500' })(elsewhere, 'x')).toBe(true)
   })
 
   test('a merged pull request counts only when its head is the branch asked about (review of #4583)', async () => {

@@ -5,6 +5,7 @@ import { dirsOf, judgeNight, nightRepos, readRepoLists, type Place } from '../ho
 import { connectorBan, expandCommands } from '../hooks/nightbans.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { readCommands } from './read.ts'
+import { MAYBE_ADDRESSES, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 
 const HOME = `${'/Users'}/x`
 const REPO = `${HOME}/repo`
@@ -181,6 +182,56 @@ describe('the four things still refused overnight (#4583)', () => {
     ]))
 })
 
+describe('a command is read past its flags, redirects and encodings (review of #4583)', () => {
+  test('a curl method written in a cluster of short flags', async () => {
+    await refused([
+      ['curl -sX DELETE https://api.example.com/things/5', 'delete with curl'],
+      ['curl -sXDELETE https://api.example.com/things/5', 'delete with curl'],
+      ['curl -sX PUT https://api.github.com/repos/o/r/pulls/5/merge', /GitHub API/],
+    ])
+    await passes(['curl -sX GET https://api.example.com/things/5', 'curl -sXPOST https://api.example.com/things'])
+  })
+  test('a service command whose global flag takes a value', async () => {
+    await refused([
+      ['kubectl -n prod create secret generic x', 'change a secret with kubectl create secret'],
+      ['kubectl -n prod scale deploy x --replicas=0', 'pause with kubectl scale --replicas=0'],
+      ['aws --profile p s3 sync . s3://b --delete', 'delete with aws s3 sync --delete'],
+      ['fly -a app scale count 0', 'pause with fly scale count 0'],
+      ['wrangler --env production secret put NAME', 'change a secret with wrangler secret put'],
+    ])
+    await passes(['gcloud --project p config set compute/zone z', 'kubectl -n delete get pods', 'wrangler --env production deploy'])
+  })
+  test('the text eval runs is read as the command it is', async () => {
+    await refused([[`eval "git push --force"`, /^force push$/], ['eval wrangler delete', 'delete with wrangler delete']])
+    await passes(['eval "$CMD"', 'eval "$(ssh-agent -s)"', 'eval'])
+  })
+  test('a redirect is no branch', async () => {
+    await passes(['git branch -D shipped 2>&1', 'git branch -D shipped > /tmp/out', 'git push origin --delete shipped 2>&1', 'git push origin --delete shipped &> /tmp/out'])
+    await refused([['git branch -D wip 2>&1', 'delete the branch wip, whose work is not merged']])
+  })
+  test('a branch named in an API path is read as GitHub reads it', async () => {
+    places.length = 0
+    expect(await bash('gh api -X DELETE repos/o/r/git/refs/heads/feature%2Fx')).toBe('delete the branch feature/x, whose work is not merged')
+    expect(await bash('gh api -X DELETE repos/o/r/git/refs/heads/a%zz')).toMatch(/could not be told/)
+  })
+  test('a merge whose words do not show where gh goes', () =>
+    refused([
+      ['echo 5 | xargs gh pr merge', /xargs feeds gh its words/],
+      [`env -S 'gh pr merge 5'`, /env splits a string into a command/],
+      [`eval "gh pr merge 5"`, /eval runs text naming gh/],
+      ['gh pr merge 5 -R "$REPO"', /could not be read from the command/],
+    ]))
+  test('a banned mutation at every address that is or may be GraphQL, and a read at none', async () => {
+    const send = (a: string, document: string) => bash(`gh api '${a}' -f query='${document}'`)
+    const GONE = 'mutation { deleteIssue(input: {issueId: "x"}) { clientMutationId } }'
+    const got = async (list: string[], document: string) => Promise.all(list.map(async a => ({ a, r: await send(a, document) })))
+    expect((await got(SURE_ADDRESSES, GONE)).filter(x => x.r !== 'call the GitHub API to run deleteIssue')).toEqual([])
+    expect((await got(MAYBE_ADDRESSES, GONE)).filter(x => !/deleteIssue/.test(x.r ?? ''))).toEqual([])
+    expect((await got(NEVER_ADDRESSES, GONE)).filter(x => /deleteIssue/.test(x.r ?? ''))).toEqual([])
+    expect((await got([...SURE_ADDRESSES, ...MAYBE_ADDRESSES], READ_DOCUMENT)).filter(x => x.r !== undefined)).toEqual([])
+  })
+})
+
 describe('kept beside the four, because each protects something else', () => {
   test('LESSONS.md and another session\'s checkout', async () => {
     expect(await bash('echo x >> payload/LESSONS.md')).toBe('write to LESSONS.md')
@@ -353,6 +404,43 @@ describe('a merge, a deploy or a push to the default branch is judged wherever i
     places.length = 0
     expect(await bash(remove, WORKTREE, { ghRepo: 'x/y' })).toBeUndefined()
     expect(places.map(at => at.repo)).toEqual(['x/y'])
+  })
+  test('inline code is read string by string, whatever follows the command, as one string or as a list', async () => {
+    const py = (code: string) => `python3 -c '${code}'`
+    const js = (code: string) => `node -e '${code}'`
+    for (const c of [
+      py('import subprocess; subprocess.run(["git", "push", "--force"], check=True)'),
+      py('import subprocess; subprocess.run(["git", "push", "origin", branch, "--force"], cwd="x")'),
+      py('import subprocess; subprocess.run("git push --force", shell=True)'),
+      py('import subprocess; subprocess.run("git push --force origin x".split(), check=True)'),
+      py('import os; os.system("make && git push -f")'),
+      py('import os; os.system("rtk git push -f")'),
+      py('import os; os.system("""\ncd x\ngit push -f\n""")'),
+      js('require("child_process").execSync("git push --force", {stdio: "inherit"})'),
+      js('require("child_process").spawnSync("git", ["push", "--force"], {stdio: "inherit"})'),
+      js('require("child_process").execFileSync("git", ["push", "--force"])'),
+      js('require("child_process").execSync(`git push --force`, {stdio: "inherit"})'),
+    ])
+      expect({ c, r: await bash(c) }).toEqual({ c, r: 'force push' })
+    expect(await bash(py('import subprocess; subprocess.run("wrangler delete", shell=True)'))).toBe('delete with wrangler delete')
+    expect(await bash(py('import os; os.system("FOO=1 wrangler delete")'))).toBe('delete with wrangler delete')
+    expect(await held(py('import os; os.system("timeout 60 gh pr merge 5")'))).toBe('merge a PR')
+    expect(await held(js('require("child_process").execFileSync("gh", ["pr", "merge", "5"])'))).toBe('merge a PR')
+    expect(await bash(py('import subprocess; subprocess.run(["gh", "pr", "merge", "5", "--squash", "--admin"], check=True)'))).toBe(UNHELD)
+    await passes([
+      py('import subprocess; print("never git push --force here"); subprocess.run(["git", "status"], check=True)'),
+      py('import subprocess; subprocess.run(["echo", "git", "push", "--force"])'),
+      js('require("child_process").execFileSync("git", ["push", "-u", "origin", "feat"], {stdio: "inherit"})'),
+    ])
+  })
+  test('a program run by a package manager is read, past the value of a flag', async () => {
+    await refused([
+      ['bun run wrangler delete', 'delete with wrangler delete'],
+      ['uv run gh repo delete o/r --yes', 'run gh repo delete'],
+      ['pnpm --filter web wrangler secret put X', 'change a secret with wrangler secret put'],
+      ['yarn workspace web wrangler delete', 'delete with wrangler delete'],
+    ])
+    await passes(['npm run build', 'pnpm --filter web add wrangler', 'npm install wrangler'])
   })
   test('a gh call sent through the shared allowance helper is judged as that gh call', async () => {
     const through = (rest: string) => `bash -c 'source ~/.claude/hooks/lib/gh-allowance.sh && gha_gh ${rest}'`

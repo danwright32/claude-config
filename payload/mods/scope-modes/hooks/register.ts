@@ -1634,12 +1634,8 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
   const raw = tool === 'Bash' ? String(input.command ?? '') : ''
   const cwd = await $.session.cwd()
   const home = (await $.env.get('HOME')) ?? ''
-  // GH_REPO as gh reads it, through mod-kit's one reader (#961); a reader that fails is a repository
-  // that cannot be read, which refuses every write naming none itself (L42).
   const spelling = (await $.env.get('GH_REPO')) || undefined
   const ghRepo = spelling === undefined ? undefined : await $.modkit.ghRepo({ spelling }).catch(() => null)
-  // GH_HOST as the session's own environment sets it (#4382): gh sends every call naming no host
-  // there, so the rules refuse a write while it names another host than github.com.
   const ghHost = (await $.env.get('GH_HOST')) || undefined
   // An admin merge (#2125) is judged by the lists the sleep record carries (none when it is not
   // asleep or cannot be read, which refuses) and GitHub's answers, all in adminmerge.ts.

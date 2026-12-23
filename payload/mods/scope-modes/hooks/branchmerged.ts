@@ -34,6 +34,15 @@ const remoteTip = async (reads: MergedReads, repo: string, branch: string): Prom
   return typeof sha === 'string' && SHA.test(sha) ? sha.toLowerCase() : null
 }
 
+const inDefaultBranch = async (reads: MergedReads, repo: string, tip: string): Promise<boolean | null> => {
+  const repository = await reads.api(`repos/${repo}`)
+  const main = 'why' in repository ? undefined : record(repository.json)?.default_branch
+  if (typeof main !== 'string') return null
+  const compared = await reads.api(`repos/${repo}/compare/${encodeURIComponent(main)}...${tip}`)
+  const status = 'why' in compared ? undefined : record(compared.json)?.status
+  return typeof status === 'string' ? status === 'behind' || status === 'identical' : null
+}
+
 const mergedHeads = async (reads: MergedReads, repo: string, branch: string): Promise<string[] | null> => {
   const owner = repo.split('/')[0] as string
   const r = await reads.api(`repos/${repo}/pulls?state=closed&per_page=100&head=${encodeURIComponent(`${owner}:${branch}`)}`)
@@ -67,16 +76,17 @@ export const branchMergedBy =
     const tip = at.remote ? (repo === null ? null : await remoteTip(reads, repo, branch)) : await localTip(reads, at.dir as string, branch)
     if (tip === null) return null
     if (tip === 'gone') return true
-    const ownCheckout = at.to === undefined || at.to === 'origin' || (repo !== null && repo === own)
-    const inCheckout = at.dir !== null && at.repo === undefined && ownCheckout ? at.dir : null
+    const sameRepo = repo !== null && repo === own
+    const ownCheckout = sameRepo || (at.repo === undefined && (at.to === undefined || at.to === 'origin'))
+    const inCheckout = at.dir !== null && ownCheckout ? at.dir : null
     const main = inCheckout === null ? null : await reads.defaultBranchOf(inCheckout)
     if (inCheckout !== null && main !== null && (await within(reads, inCheckout, tip, `refs/remotes/origin/${main}`))) return true
     if (repo === null) return null
     const heads = await mergedHeads(reads, repo, branch)
     if (heads === null) return null
     if (heads.includes(tip)) return true
+    if (inCheckout === null) return inDefaultBranch(reads, repo, tip)
     if (!heads.length) return false
-    if (inCheckout === null) return false
     let unsure = false
     for (const head of heads) {
       const inside = await within(reads, inCheckout, tip, head)

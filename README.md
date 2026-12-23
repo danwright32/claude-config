@@ -6804,9 +6804,9 @@ line saying why it may be names the login that opened the pull request.
 Sleep mode outranks that bypass (Dan, 2026-11-24: "Respect sleep mode first"). The bypass merge is
 sent inside the helper, where no hook sees it, so sleep mode's rule for a typed `gh pr merge
 --admin` would never have judged it. While this Mac is asleep the helper therefore sends it only
-in a repository where sleep mode would allow an admin merge tonight: its entry in the night's
-lists, as settled at bedtime, is merge only and either says a merge does not deploy and `adminMerge:
-green-pinned`, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it
+in a repository where sleep mode would allow an admin merge tonight: by the night's lists, as
+settled at bedtime, it may deploy, or it is merge only and its entry either says a merge does not
+deploy, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it
 stops with exit 1, saying sleep mode does not allow a merge past that review in that repository
 tonight, in sleep mode's own words for why. It never asks when the
 run starts, because a run started before bedtime can still be running after it. It asks twice:
@@ -13584,9 +13584,8 @@ call, as `db-write-ask.sh` does for database writes. The rule is `hooks/lib/conn
 - The question names the connector, the tool, what it does by its name, and what it was called
   with (the first 300 characters).
 - While sleep mode is on the call is refused, with the reason, and nothing is asked. An ask
-  alone would not hold at night: sleep mode refuses a claude.ai connector's write tools itself, but
-  answers an enrolled session's own permission prompt yes for any other server, which is where a
-  plugin's server sits (read in `mods/scope-modes/hooks` on 2026-11-26).
+  alone would not hold at night: sleep mode refuses only the connector calls in its four bans, and
+  answers an enrolled session's own permission prompt yes for every other one (#4583).
 - What it cannot read it asks about, or refuses at night: a name on one of these servers with no
   tool after it; a payload that is not a tool call whose text names a tool the rule asks about, or
   names one of the three connectors anywhere but in a tool name it holds whole, since a whole name
@@ -17546,8 +17545,9 @@ down counts, and the design round guard and the collision guard judge since #113
 saving does not; and, apart in `stdout`, the files a redirect sends standard output to (`> log`, `&>
 log`, never a tee, a copy or `2> err.log` alone), which the job watcher reads, #1976; and, apart in
 `unread` since #3021, each command `pipeline` marks unread, with its words, why and the folder it
-runs in, since what it changes is unknown, never nothing: sleep mode refuses it overnight, the
-design round guard judges it by the look files its words name, ask before saving asks about the
+runs in, since what it changes is unknown, never nothing: sleep mode refuses it overnight only when
+the call names the folder of the awake marks, the design round guard judges it by the look files
+its words name, ask before saving asks about the
 lasting memory its words name, and the collision guard puts it to its judge), of whether a
 prompt is Dan's own words (`$.modkit.isDans({ origin })`, #1135: only what he types, at the Mac or
 from his phone through Remote Control, never a handoff's opening prompt or any other plugin's, asked
@@ -19688,10 +19688,10 @@ lists `mergeOnly` (never deploy; a merge runs only where `mergeDeploys` is false
 leaves the green PR open, but for an entry that says `deployingMerge`, below) and `mayDeploy`, and
 `waitOwners` names owners every repository of which waits (no merge, no deploy), listed or not, in
 any case and ahead of both lists. A `mergeOnly`
-entry may also say `"adminMerge": "green-pinned"` (#2125; no entry says it unless Dan writes it),
-and only there is a `gh pr merge --admin` allowed overnight, judged in `hooks/adminmerge.ts`: a
-squash pinned by `--match-head-commit` to the full sha of an open, non draft PR's head, on the
-checkout's own repository, once GitHub shows every check the base branch requires (its rulesets and
+entry may still say `"adminMerge": "green-pinned"` (#2125), which changes nothing since #4583. A
+`gh pr merge --admin` is allowed wherever a merge is, judged in `hooks/adminmerge.ts`: a
+squash pinned by `--match-head-commit` to the full sha of an open, non draft PR's head, once GitHub
+shows every check the base branch requires (its rulesets and
 its branch protection) as success on that commit, with no other check run failed or unfinished and
 no status pending or failed. Anything GitHub does not answer, a base branch requiring no checks at
 all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys
@@ -19701,7 +19701,7 @@ file unreadable. A `mergeOnly` entry that says
 unless Dan writes it). There a merge that deploys runs overnight, and only in two forms, each held
 to a pinned head commit and its checks by something else: the merge helper installed in `~/.claude`
 (`hooks/lib/merge-when-ready.sh`, never a checkout's copy), and a typed `gh pr merge --admin`, which
-is judged as above with no `adminMerge` needed beside it. The helper counts only where the whole
+is judged as above. The helper counts only where the whole
 line, as written, has one shape: at most one `cd` to a folder written out, joined by `&&`, then
 the installed helper run by itself or handed to `bash` (with at most rtk in front), then the pull
 request's number and the helper's flags but `--log`, which names a file it writes, then at most

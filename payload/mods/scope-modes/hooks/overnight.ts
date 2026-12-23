@@ -18,9 +18,8 @@ export type BranchPlace = { dir: string | null; repo?: string | null; remote: bo
 /**
  * One call as the mod reads it. `raw` is the Bash command as written; `ghRepo` the session's GH_REPO
  * as gh reads it (mod-kit's $.modkit.ghRepo, #961): absent when it is not set, null when it is set
- * but names no repository that can be read, which refuses every write that names none itself.
- * `ghHost` is the session's own GH_HOST as it is set, absent when it is not: gh sends every call
- * that names no host of its own there, so any but github.com refuses every write (#4382).
+ * but names no repository that can be read. `ghHost` is the session's own GH_HOST, absent when it is
+ * not set. Both decide where a merge and a branch deleted through the API go, and nothing else.
  */
 export type OvernightCall = {
   tool: string
@@ -294,9 +293,20 @@ const GIT_PUTS_BACK = new Set(['checkout', 'restore', 'rm', 'mv', 'apply', 'am']
 // any git in the line adds or moves a worktree, which can put a real repository's branches there;
 // `envNamed`, whether the call names GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR anywhere (#3398).
 type TempReading = { temp: (w: string) => string; elsewhere: boolean; worktrees: boolean; envNamed: boolean }
+const REDIRECT = /^(?:\d*|&)(?:>&|>>?\|?|<{1,3})(.*)$/
+const withoutRedirects = (args: readonly string[]): string[] => {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const redirect = REDIRECT.exec(args[i] as string)
+    if (!redirect) out.push(args[i] as string)
+    else if (!redirect[1]) i++
+  }
+  return out
+}
+
 const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading): Promise<string | undefined> => {
   const sub = g.sub ?? ''
-  const args = g.args
+  const args = withoutRedirects(g.args)
   if (GIT_PUTS_BACK.has(sub) && args.some(isLessons)) return 'write to LESSONS.md'
   if (sub === 'send-email' && !args.includes('--dry-run')) return 'send a message with git send-email'
   // Where the command acts, from mod-kit's one reading of it (gitplace.ts, #3398).
@@ -399,7 +409,7 @@ const mergeTarget = async (a: ModKitGh, dir: string | null, call: OvernightCall,
  * options before its script (`bash -x`, `zsh -o pipefail`, `--`) are read past, an option known to
  * take a value with its value. A claude-sync the shell names anywhere else (after an option this
  * does not know, which may take a value, or a script of its own) is `unread`: where it runs, and
- * whether it runs at all, cannot be said, so phase 3 refuses it whatever its subcommand.
+ * whether it runs at all, cannot be said.
  */
 export const syncCall = (words: readonly string[]): { script: string; sub: string | undefined; unread?: true } | undefined => {
   if (name(words[0]) === 'claude-sync') return { script: words[0] as string, sub: words[1] }

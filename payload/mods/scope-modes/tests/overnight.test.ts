@@ -2,7 +2,7 @@ import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { NEVER_ASKED, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type Look } from '../hooks/overnight.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
-import { ghRepo, githubRepo } from './mod-kit/hooks/repo.ts'
+import { githubRepo } from './mod-kit/hooks/repo.ts'
 import { readCommands } from './read.ts'
 import { REPO_FIXTURES } from './mod-kit/tests/repo-fixtures.ts'
 
@@ -27,15 +27,13 @@ const look: Look = {
 
 // A word read as a command line of its own, by the same reader (#1132).
 const read = async (text: string) => readCommands(text)
-type BashOptions = { cwd?: string; ghRepo?: string; ghHost?: string; look?: Look }
+type BashOptions = { cwd?: string }
 const bash = (command: string, o: BashOptions = {}) =>
   overnightRefusal(
     {
       tool: 'Bash', input: { command }, raw: command, commands: readCommands(command), writes: commandWrites(command, o.cwd ?? CWD, HOME), cwd: o.cwd ?? CWD, home: HOME, read,
-      ...(o.ghRepo ? { ghRepo: ghRepo(o.ghRepo) } : {}),
-      ...(o.ghHost !== undefined ? { ghHost: o.ghHost } : {}),
     },
-    o.look ?? look,
+    look,
   )
 const NONE = { files: [], changes: [], unnamed: [] }
 const tool = (name: string, input: Record<string, unknown>) => overnightRefusal({ tool: name, input, raw: '', commands: [], writes: NONE, cwd: CWD, home: HOME, read }, look)

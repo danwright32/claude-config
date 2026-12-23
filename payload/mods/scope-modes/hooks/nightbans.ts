@@ -1,6 +1,7 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
 import { hasFlag, type Cmd } from './nobuild.ts'
+import { asTyped, codeLines } from './inlinecode.ts'
 
 export type GhBan = { refuse: string } | { deletes: { branch: string; repo: string | null | undefined } } | undefined
 
@@ -77,6 +78,13 @@ const graphqlBan = (query: string | null, said: (what: string) => string): strin
   return undefined
 }
 
+const decoded = (part: string): string | undefined => {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return undefined
+  }
+}
 const apiBan = (a: ModKitGh): GhBan => {
   if (!a.api) return undefined
   const { method, endpoint, fields, query } = a.api
@@ -92,7 +100,10 @@ const apiBan = (a: ModKitGh): GhBan => {
   if (/\/secrets(?:\/|$)|\/keys(?:\/|$)/.test(path)) return { refuse: 'change a secret through the GitHub API' }
   if (HOLDS_GREEN_CHECKS.test(path) && !RERUNS_A_CHECK.test(path)) return { refuse: `call the GitHub API to ${method} ${path}, which green checks rest on` }
   const head = HEADS.exec(path)
-  if (head && method === 'DELETE') return { deletes: { branch: head[2] as string, repo: a.api.repo } }
+  if (head && method === 'DELETE') {
+    const branch = decoded(head[2] as string)
+    return { deletes: { branch: branch ?? (head[2] as string), repo: branch === undefined ? null : a.api.repo } }
+  }
   if (/\/git\/refs(?:\/|$)/.test(path) && fields.some(f => /^force=(?:true|1)$/i.test(f))) return { refuse: 'force push' }
   if ((method === 'DELETE' && !ISSUE_PART.test(path) && !FILE_COMMIT.test(path)) || /\/disable\/?$/.test(path) || fields.some(f => /^archived=(?:true|1)$/i.test(f)))
     return { refuse: `call the GitHub API to ${method} ${path}` }
@@ -163,12 +174,41 @@ const SHAPES: Record<string, Shape> = {
 
 const toolOf = (word: string | undefined): string => ((word ?? '').split('/').pop() ?? '').replace(/@[^/]*$/, '')
 
+const VALUED_FLAG =
+  /^--(?:access-token|account|api-key|app|as|auth|aws-profile|cluster|config|configuration|context|cwd|dns-resolver|endpoint-url|env|env-file|environment|filename|filter|format|impersonate-service-account|kube-context|kubeconfig|name|namespace|org|output|profile|project|project-id|project-name|project-ref|query|region|remote|request-timeout|resource-group|scope|selector|server|service|site|stack|stage|subscription|target-org|token|user|verbosity|workdir|zone)$/
+const VALUED_SHORT: Record<string, RegExp> = {
+  kubectl: /^-[nslfo]$/,
+  helm: /^-n$/,
+  fly: /^-[acotrg]$/,
+  flyctl: /^-[acotrg]$/,
+  az: /^-[ogn]$/,
+  heroku: /^-[ar]$/,
+  wrangler: /^-[ce]$/,
+  cf: /^-[ce]$/,
+  vercel: /^-[St]$/,
+  netlify: /^-[sf]$/,
+  doctl: /^-[tco]$/,
+  sf: /^-o$/,
+  sfdx: /^-o$/,
+  firebase: /^-P$/,
+  pulumi: /^-[sC]$/,
+  cdk: /^-[ac]$/,
+  serverless: /^-[sr]$/,
+  sls: /^-[sr]$/,
+  railway: /^-[sep]$/,
+  supabase: /^-o$/,
+}
+const wordsPastFlags = (args: readonly string[], takesValue: (flag: string) => boolean): string[] =>
+  args.filter((w, i) => !w.startsWith('-') && !takesValue(args[i - 1] ?? ''))
+const subcommandWords = (cmd: string, args: readonly string[]): string[] =>
+  wordsPastFlags(args, flag => VALUED_FLAG.test(flag) || VALUED_SHORT[cmd]?.test(flag) === true)
+
 export const serviceBan = (words: readonly string[]): string | undefined => {
   const cmd = toolOf(words[0])
   if (!SERVICE_CLIS.has(cmd)) return undefined
   const args = words.slice(1)
   if (args.some(w => w === '--help' || w === '-h' || w === '--local' || w === '--dry-run')) return undefined
-  const plain = args.filter(w => !w.startsWith('-')).slice(0, DEPTH)
+  const plain = subcommandWords(cmd, args).slice(0, DEPTH)
   if (OWN_SETTINGS.has(cmd) && /^config(?::|$)/.test(plain[0] ?? '')) return undefined
   const upTo = (i: number) => [cmd, ...plain.slice(0, i + 1)].join(' ')
   const joined = plain.findIndex(w => JOINED_SECRET.test(w))
@@ -201,9 +241,9 @@ const SENDS_ITS_BODY_AS_A_QUERY = /^(?:--get|-[A-Za-z]*G[A-Za-z]*)$/
 const TAKES_A_VALUE = /^(?:-d|--data(?:-\w+)?|--json|-H|--header|-u|--user|-o|--output|-F|--form(?:-string)?|-A|--user-agent|-e|--referer|-b|--cookie|-w|--write-out)$/
 const methodOf = (args: readonly string[]): string | undefined => {
   for (let i = 0; i < args.length; i++) {
-    const joined = /^(?:-X|--request=|--method=)(\w+)$/.exec(args[i] as string)
+    const joined = /^(?:-[A-Za-z]*?X=?|--request=|--method=)(\w+)$/.exec(args[i] as string)
     if (joined) return (joined[1] as string).toUpperCase()
-    if (/^(?:-X|--request|--method)$/.test(args[i] as string) && args[i + 1]) return (args[i + 1] as string).toUpperCase()
+    if (/^(?:-[A-Za-z]*X|--request|--method)$/.test(args[i] as string) && args[i + 1]) return (args[i + 1] as string).toUpperCase()
   }
   return undefined
 }
@@ -250,24 +290,18 @@ const RUNS_NONE_OF_ITS_WORDS = new Set([
   'code', 'vim', 'vi', 'nano', 'tar', 'zip', 'unzip', 'rsync', 'scp',
 ])
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'npx', 'bunx', 'mise', 'asdf', 'volta', 'brew', 'apt', 'apt-get', 'pip', 'pip3', 'pipx', 'uv', 'uvx', 'cargo', 'gem', 'go', 'nix'])
-const RUNS_THE_NEXT_WORD = new Set(['exec', 'dlx', 'x'])
+const RUNS_THE_NEXT_WORD = new Set(['exec', 'dlx', 'x', 'run'])
+const MANAGER_VALUED_FLAG = /^(?:--(?:filter|dir|prefix|cwd|package|with|python|workspace)|-[FCpw])$/
 const RUNS_ON_ANOTHER_MACHINE = new Set(['ssh', 'mosh', 'docker', 'podman', 'docker-compose'])
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'deno', 'tsx', 'ts-node', 'ruby', 'perl', 'php', ...SHELLS])
 const BIN_PATH = /(?:^|\/)\.?bin\/[^/]+$/
 const INLINE_CODE_FLAG = /^-\w*[ce]$/
 const SHELL_SCRIPT = /[^/]\.sh$/
 const NESTING = 3
+const RUNS_ANOTHER = ['rtk', 'timeout', 'nohup', 'nice', 'time', 'command', 'builtin', 'exec', 'eval', 'noglob', 'nocorrect', 'chronic', 'unbuffer', 'stdbuf', 'caffeinate', 'script', 'xargs', 'find', 'op', 'mise', 'doppler', 'bun', 'uv', 'python3?', 'node']
 
-const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|${GH_THROUGH_ALLOWANCE}|curl|wget|cd|env|sudo|bash|sh|zsh|npx|bunx|pnpm|yarn|npm|claude-sync|[^\\s/]+\\.sh|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)
+const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|${GH_THROUGH_ALLOWANCE}|curl|wget|cd|env|sudo|${RUNS_ANOTHER.join('|')}|bash|sh|zsh|npx|bunx|pnpm|yarn|npm|claude-sync|[^\\s/]+\\.sh|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)
 
-export const codeLines = (code: string): string[] =>
-  code
-    .split(/[\n;()]+/)
-    .map(piece => piece.replace(/["'`]\s*,\s*["'`]/g, ' ').replace(/^(?:[\s["'`]|f(?=["'`]))+|[\s\]"'`,]+$/g, '').trim())
-    .filter(piece => RUNS.test(piece))
-
-const PLAIN_WORD = /^[\w@%+=:,./~-]+$/
-const asTyped = (word: string): string => (PLAIN_WORD.test(word) ? word : /[$`]/.test(word) ? `"${word.replace(/(["\\])/g, '\\$1')}"` : `'${word.replace(/'/g, `'\\''`)}'`)
 const settingAsTyped = (setting: string): string => {
   const at = setting.indexOf('=')
   return `${setting.slice(0, at + 1)}${asTyped(setting.slice(at + 1))}`
@@ -284,12 +318,14 @@ const wrappedCommand = (c: Cmd): string | undefined => {
   const program = toolOf(c.words[0])
   const typed = (words: readonly string[]) => [...(c.env ?? []).map(settingAsTyped), ...words.map(asTyped)].join(' ')
   if (program === GH_THROUGH_ALLOWANCE) return typed(['gh', ...c.words.slice(1)])
+  if (program === 'eval') return c.words.slice(1).join(' ') || undefined
   if (TOOLS.has(program) || RUNS_NONE_OF_ITS_WORDS.has(program) || RUNS_ON_ANOTHER_MACHINE.has(program) || INTERPRETERS.has(program)) return undefined
   const from = c.words.findIndex((_, i) => i > 0 && startsACommand(c.words, i))
   if (from <= 0) return undefined
   if (PACKAGE_MANAGERS.has(program)) {
     const before = c.words.slice(1, from)
-    const verb = before.filter(w => !w.startsWith('-')).pop()
+    const plain = wordsPastFlags(before, flag => MANAGER_VALUED_FLAG.test(flag))
+    const verb = (plain[0] === 'workspace' ? plain.slice(2) : plain).pop()
     if (!before.includes('--') && verb !== undefined && !RUNS_THE_NEXT_WORD.has(verb)) return undefined
   }
   return typed(c.words.slice(from))
@@ -303,7 +339,7 @@ export const expandCommands = async (commands: readonly Cmd[], read: (text: stri
   for (const c of commands) {
     out.push(c)
     if (depth >= NESTING) continue
-    const texts = c.program && 'text' in c.program && c.verdict?.does === 'run a process' ? codeLines(c.program.text) : []
+    const texts = c.program && 'text' in c.program && c.verdict?.does === 'run a process' ? codeLines(c.program.text, RUNS) : []
     const wrapped = wrappedCommand(c)
     if (wrapped !== undefined) texts.push(wrapped)
     const inside: Cmd[] = []

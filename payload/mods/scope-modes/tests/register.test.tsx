@@ -1087,14 +1087,6 @@ test("asleep, a merge is refused while GH_HOST in the session's own environment 
   expect(await call($ as never, bash('gh pr merge 5 -R o/r --squash'))).toBe('ran')
 })
 
-test('/sleep from a checkout says nothing about a session in no checkout (#4382)', withDeps, async ($, on) => {
-  const { clock } = world(on, { files: { [LISTS_PATH]: listsFile([], ['o/r']) }, githubRepos: { default: ['o/r'] } })
-  await start($ as never, clock)
-  const r = await command($ as never, 'sleep')
-  expect(r.text).toMatch(/^Sleep mode is on until /)
-  expect(r.text).not.toMatch(/In no checkout tonight/)
-})
-
 // #961: the deploy verdict is asked for under the repository the PR's link names, read by mod-kit's
 // link reader, as is it live keys its cards; a link it cannot read is said, never taken as live.
 // A merged PR is read from GitHub once (#1037), so each link is its own session here.
@@ -4503,7 +4495,7 @@ test('an entry GitHub does not know under any account is closed for the night', 
 // #2125: an admin merge overnight is judged by the night's lists and by GitHub, read through gh api.
 const ADMIN_SHA = 'a'.repeat(40)
 const ADMIN_MERGE_CMD = `gh pr merge 7 --admin --squash --match-head-commit ${ADMIN_SHA}`
-const OPTED_NIGHT = { mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: false, adminMerge: 'green-pinned' }], closed: [] }
+const MERGE_ONLY_NIGHT = { mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], closed: [] }
 const adminGithub = (conclusion: string): Record<string, string> => ({
   'gh api repos/o/r/pulls/7': JSON.stringify({ state: 'open', draft: false, head: { sha: ADMIN_SHA }, base: { ref: 'main' } }),
   'gh api repos/o/r/rules/branches/main?per_page=100': JSON.stringify([{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'test' }] } }]),
@@ -4512,15 +4504,15 @@ const adminGithub = (conclusion: string): Record<string, string> => ({
   [`gh api repos/o/r/commits/${ADMIN_SHA}/status?per_page=100`]: JSON.stringify({ state: 'pending', total_count: 0, statuses: [] }),
 })
 
-test('an admin merge overnight runs where the night opts in and GitHub shows its pinned commit green (#2125)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...night(OPTED_NIGHT), night: adminGithub('success') })
+test('an admin merge overnight runs when GitHub shows its pinned commit green (#2125)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: adminGithub('success') })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
   expect(w.runs.filter(r => r[0] === 'gh' && r[1] === 'api' && r[2]?.startsWith('repos/o/r/')).map(r => r[2])).toEqual(adminEndpoints('o/r', 7, ADMIN_SHA, 'main'))
 })
 
 test('an admin merge overnight is refused when its required check failed on the pinned commit (#2125)', withDeps, async ($, on) => {
-  const { clock } = world(on, { ...night(OPTED_NIGHT), night: adminGithub('failure') })
+  const { clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: adminGithub('failure') })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toMatch(asRegExp('Refused: sleep mode is on and Dan bans this while he sleeps, so this did not admin merge PR #7 in o/r, whose required check test is failure on its head commit.'))
 })
@@ -4709,7 +4701,7 @@ test('/sleep says so when an entry in the lists file says deployingMerge and lis
 })
 
 test('asleep, a repository whose entry does not say deployingMerge is judged as before: the record of tonight\'s deploys is neither read nor written (#4920)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { ...night(OPTED_NIGHT).files, ...earlierEntry(5) }, night: { ...adminGithub('success'), ...earlierDeploy('failure') } })
+  const { w, clock } = world(on, { files: { ...night(MERGE_ONLY_NIGHT).files, ...earlierEntry(5) }, night: { ...adminGithub('success'), ...earlierDeploy('failure') } })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
   expect(w.runs.some(r => r.join(' ') === 'gh api repos/o/r/pulls/5')).toBe(false)
@@ -4760,7 +4752,7 @@ test('asleep, where a merge deploys and its entry lets one run overnight, an adm
 })
 
 test('asleep, labels, milestones, issue edits, reruns and any page in the browser go ahead, in the repository of the checkout or any other (#4583)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, night(OPTED_NIGHT))
+  const { w, clock } = world(on, night(MERGE_ONLY_NIGHT))
   await start($ as never, clock)
   for (const [n, c] of ['gh pr edit 31 --add-label bug --milestone Next', 'gh issue close 5', 'gh run rerun 9 --failed', 'gh issue edit 5 --repo x/y --add-label bug'].entries())
     expect({ c, said: await call($ as never, bash(c, `l${n}`)) }).toEqual({ c, said: 'ran' })
