@@ -20120,6 +20120,49 @@ SYNC_NO_SEND_TESTS=1
 SYNC_NO_HOOK_TESTS=1
 
 
+section "== a send runs the suites that reach a changed hook through a library they source (#5659) =="
+SYNC_NO_SEND_TESTS=0
+SYNC_NO_HOOK_TESTS=0
+SLB="$WORK/sendlib-bare.git"; git init -q --bare "$SLB"
+SLR="$WORK/sendlib-repo"; git clone -q "$SLB" "$SLR"
+SLH="$WORK/sendlib-home"; mkdir -p "$SLH/hooks/lib"
+echo '{"hooks":{}}' > "$SLH/settings.json"
+printf '# rules\n' > "$SLH/CLAUDE.md"
+SL_RUNS="$WORK/sendlib-runs"; : > "$SL_RUNS"
+sl_runs(){ grep -cxF "$1" "$SL_RUNS" 2>/dev/null || true; }
+printf '#!/usr/bin/env bash\necho gated\n' > "$SLH/hooks/gated.sh"
+printf '#!/usr/bin/env bash\nHOOK="$DIR/gated.sh"\n' > "$SLH/hooks/lib/gated-harness.sh"
+printf '#!/usr/bin/env bash\n. "${BASH_SOURCE[0]%%/*}/gated-harness.sh"\n' > "$SLH/hooks/lib/gated-outer.sh"
+sl_suite(){
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+    printf '%s\n' "$2"
+    printf 'printf "%%s\\n" %s >> "%s"\n' "$1" "$SL_RUNS"
+    printf 'echo "SUITE-RESULT passed=1 failed=0"\n'
+  } > "$SLH/hooks/test-$1.sh"
+}
+sl_suite direct 'bash "$DIR/gated.sh" >/dev/null'
+sl_suite harness '. "$DIR/lib/gated-harness.sh"'
+sl_suite outer 'source "$DIR/lib/gated-outer.sh"'
+sl_suite mention 'echo "lib/gated-harness.sh is not sourced here"'
+sl_send(){ CLAUDE_HOME="$SLH" SYNC_REPO="$SLR" SYNC_NO_NOTIFY=1 bash "$SCRIPT" send 2>&1; }
+out_5659a="$(sl_send)"
+dbg "#5659 first send: $out_5659a"
+check "#5659 the fixture is published" "[ -f '$SLR/payload/hooks/gated.sh' ] && [ -f '$SLR/payload/hooks/lib/gated-outer.sh' ]"
+: > "$SL_RUNS"
+printf '#!/usr/bin/env bash\necho gated changed\n' > "$SLH/hooks/gated.sh"
+out_5659b="$(sl_send)"
+dbg "#5659 send of the changed hook: $out_5659b"
+check "#5659 control: the suite naming the hook runs" "[ \"\$(sl_runs direct)\" -ge 1 ]"
+check "#5659 a suite that names the hook only through a library it sources runs" "[ \"\$(sl_runs harness)\" -ge 1 ]"
+check "#5659 and one that reaches it through a library sourced by another library" "[ \"\$(sl_runs outer)\" -ge 1 ]"
+check "#5659 a suite that names the library without sourcing it does not run" "[ \"\$(sl_runs mention)\" -eq 0 ]"
+check "#5659 and the changed hook is published" "grep -q 'gated changed' '$SLR/payload/hooks/gated.sh'"
+SYNC_NO_SEND_TESTS=1
+SYNC_NO_HOOK_TESTS=1
+
+
 section "== a red suite holds back the hooks it covers, not the whole send (#269) =="
 # #244 made a send run the suites covering the hooks it is about to publish, and refuse to COMMIT
 # when one fails. The refusal was total for that send, so an unrelated red suite stopped rule
