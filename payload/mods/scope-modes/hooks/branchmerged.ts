@@ -5,6 +5,7 @@ export type MergedReads = {
   run: (argv: string[]) => Promise<Ran>
   api: GhJson
   repoOf: (dir: string) => Promise<string | null>
+  defaultBranchOf: (dir: string) => Promise<string | null>
 }
 
 const SHA = /^[0-9a-f]{40}$/i
@@ -51,7 +52,8 @@ export const branchMergedBy =
     if (tip === null) return null
     if (tip === 'gone') return true
     const inCheckout = at.dir !== null && at.repo === undefined ? at.dir : null
-    if (inCheckout !== null && (await within(reads, inCheckout, tip, 'refs/remotes/origin/HEAD'))) return true
+    const main = inCheckout === null ? null : await reads.defaultBranchOf(inCheckout)
+    if (inCheckout !== null && main !== null && (await within(reads, inCheckout, tip, `refs/remotes/origin/${main}`))) return true
     if (repo === null) return null
     const heads = await mergedHeads(reads, repo, branch)
     if (heads === null) return null

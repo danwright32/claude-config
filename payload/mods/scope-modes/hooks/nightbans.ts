@@ -131,7 +131,20 @@ export const serviceBan = (words: readonly string[]): string | undefined => {
 
 const MAILERS = new Set(['mail', 'mailx', 'sendmail', 'msmtp', 'mutt'])
 const MESSAGE_HOST = /hooks\.slack\.com|slack\.com\/api\/(?:chat|files|conversations)|api\.(?:sendgrid|twilio|postmarkapp|resend|mailgun|telegram)\.|discord(?:app)?\.com\/api\/webhooks/i
-const LOCAL_URL = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|[\w.-]+\.(?:localhost|test))(?:[:/]|$)/i
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+const isLocalAddress = (word: string): boolean => {
+  try {
+    const { hostname } = new URL(word.includes('://') ? word : `http://${word}`)
+    return LOCAL_HOSTS.has(hostname) || hostname.endsWith('.localhost') || hostname.endsWith('.test')
+  } catch {
+    return false
+  }
+}
+
+const staysHere = (words: readonly string[]): boolean => {
+  const full = words.filter(w => w.includes('://'))
+  return full.length ? full.every(isLocalAddress) : words.some(isLocalAddress)
+}
 
 export const sendBan = (words: readonly string[]): string | undefined => {
   const cmd = (words[0] ?? '').split('/').pop() ?? ''
@@ -139,7 +152,7 @@ export const sendBan = (words: readonly string[]): string | undefined => {
   if (cmd !== 'curl' && cmd !== 'wget') return undefined
   if (words.some(w => MESSAGE_HOST.test(w))) return `send a message with ${cmd}`
   const deletes = words.some((w, i) => /^(?:-X|--request=|--method=)DELETE$/i.test(w) || (/^(?:-X|--request|--method)$/.test(w) && /^DELETE$/i.test(words[i + 1] ?? '')))
-  return deletes && !words.some(w => LOCAL_URL.test(w)) ? `delete with ${cmd}` : undefined
+  return deletes && !staysHere(words.slice(1)) ? `delete with ${cmd}` : undefined
 }
 
 const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|curl|wget|cd|env|sudo|bash|sh|zsh|npx|bunx|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)

@@ -13,6 +13,7 @@ type World = {
   pulls?: unknown
   inside?: Record<string, number>
   repo?: string | null
+  main?: string | null
 }
 const reader = (w: World) =>
   branchMergedBy({
@@ -26,6 +27,7 @@ const reader = (w: World) =>
       return { json: answer }
     },
     repoOf: async () => (w.repo === undefined ? 'o/r' : w.repo),
+    defaultBranchOf: async () => (w.main === undefined ? 'main' : w.main),
   })
 const local = { dir: '/w', remote: false }
 const remote = { dir: '/w', remote: true }
@@ -44,7 +46,9 @@ describe('whether the work on a branch is merged', () => {
 
   test('a local branch behind the merged head, or already in the default branch, holds nothing unmerged', async () => {
     expect(await reader({ pulls: [pull(HEAD, true)], inside: { [HEAD]: 0 } })(local, 'x')).toBe(true)
-    expect(await reader({ pulls: 'HTTP 500', inside: { 'refs/remotes/origin/HEAD': 0 } })(local, 'x')).toBe(true)
+    expect(await reader({ pulls: 'HTTP 500', inside: { 'refs/remotes/origin/main': 0 } })(local, 'x')).toBe(true)
+    expect(await reader({ main: 'trunk', pulls: 'HTTP 500', inside: { 'refs/remotes/origin/trunk': 0 } })(local, 'x')).toBe(true)
+    expect(await reader({ main: null, pulls: 'HTTP 500', inside: { 'refs/remotes/origin/main': 0 } })(local, 'x')).toBe(null)
   })
 
   test('a branch on GitHub is judged by its tip there, and one already gone loses nothing', async () => {

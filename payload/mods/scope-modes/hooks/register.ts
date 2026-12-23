@@ -1588,7 +1588,15 @@ const overnightCheck = async ($: EngineInterface, record: SleepRecord | null, re
 
 const lookOf = ($: EngineInterface): Look => ({
   repoOf: dir => folderRepo($, dir),
-  branchMerged: branchMergedBy({ run: argv => run($, argv), api: ghApiOf(argv => run($, argv)), repoOf: dir => folderRepo($, dir) }),
+  branchMerged: branchMergedBy({
+    run: argv => run($, argv),
+    api: ghApiOf(argv => run($, argv)),
+    repoOf: dir => folderRepo($, dir),
+    defaultBranchOf: async dir => {
+      const b = await $.modkit.branch({ path: dir }).catch(() => null)
+      return b && 'defaultBranch' in b ? b.defaultBranch : null
+    },
+  }),
   isPrimary: async dir => {
     const r = await run($, ['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])
     return r.exitCode === 0 ? primaryFrom(r.stdout) : null

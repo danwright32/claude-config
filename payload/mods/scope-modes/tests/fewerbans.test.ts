@@ -148,6 +148,14 @@ describe('the four things still refused overnight (#4583)', () => {
     for (const t of ['mcp__claude_ai_Supabase__pause_project', 'mcp__claude_ai_Supabase__delete_branch', 'mcp__betterstack__remove_monitor', 'mcp__claude_ai_Google_Drive__trash_file'])
       expect({ t, r: await tool(t) }).toEqual({ t, r: `use ${t}, which deletes or pauses something in an outside service` })
   })
+  test('4. a delete sent by curl, except to this Mac itself', async () => {
+    await refused([
+      ['curl -X DELETE https://api.example.com/v1/things/5', 'delete with curl'],
+      ['curl --request=DELETE https://api.example.com/v1/things/5 -o out.test', 'delete with curl'],
+      ['curl -X DELETE https://localhost.example.com/things/5', 'delete with curl'],
+    ])
+    await passes(['curl -X DELETE http://localhost:3000/api/things/5', 'curl -X DELETE localhost:3000/api/things/5', 'curl -X DELETE http://[::1]:8787/x', 'curl -X DELETE https://app.test/x', 'curl https://api.example.com/v1/things'])
+  })
   test('a banned command inside a loop, a shell string or readable code is still found', () =>
     refused([
       [`for sh in /bin/bash /bin/zsh; do $sh -c 'git push --force origin x'; done`, /^force push$/],
