@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, noCheckoutSaid, openTonight, pinnedFormOf, policyOf, postRefusal, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
+import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, pinnedFormOf, policyOf, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { Cmd } from '../hooks/nobuild.ts'
 import { API_MERGE_CASES } from './api-merge-cases.ts'
@@ -424,38 +424,19 @@ describe('a post from a folder that is no checkout, by the night\'s lists (#4382
     mayDeploy: ['o/deploys', 'Studio-Partner/listed', 'o/twice', 'o/unanswered'],
   })
   const night = nightRepos(readRepoLists(OWNED), [{ repo: 'o/unanswered', why: 'the before bed question about o/unanswered was not answered' }])
-  test('a night worker may post where the repository may deploy or only merge, whatever a merge there does', () => {
-    for (const repo of ['o/deploys', 'O/Deploys', 'o/merges-quietly', 'acme-corp/storefront']) expect({ repo, why: postRefusal(night, true, repo) }).toEqual({ repo, why: undefined })
-  })
-  test('every way the night closes a repository refuses the post, with the lists\' own reason', () => {
-    expect(postRefusal(night, true, 'o/new')).toBe('o/new is on neither list in mods/sleep-repos.local.json')
-    expect(postRefusal(night, true, 'o/unanswered')).toBe('the before bed question about o/unanswered was not answered')
-    expect(postRefusal(night, true, 'o/twice')).toBe('o/twice is on both lists in mods/sleep-repos.local.json')
-    expect(postRefusal(night, true, 'studio-partner/listed')).toBe('every repository owned by Studio-Partner waits overnight (waitOwners in mods/sleep-repos.local.json)')
-    expect(postRefusal(nightRepos(readRepoLists('{'), []), true, 'o/deploys')).toBe('mods/sleep-repos.local.json is not JSON')
-    expect(postRefusal(undefined, true, 'o/deploys')).toBe('the sleep record carries no merge and deploy lists')
-  })
-  test('a session that is not one of the night\'s workers is refused in every repository', () => {
-    expect(postRefusal(night, false, 'o/deploys')).toBe("this session is not one of the night's workers")
-    expect(postRefusal(night, false, 'o/new')).toBe("this session is not one of the night's workers")
-  })
-  test('the repositories open tonight are the two lists less every one the night closes', () => {
-    expect(openTonight(night)).toEqual(['o/deploys', 'Acme-Corp/storefront', 'o/merges-quietly'])
-    expect(openTonight(nightRepos(readRepoLists('{'), []))).toEqual([])
-    expect(openTonight(undefined)).toEqual([])
-    // Every one it names is one a post is allowed in, and no other listed repository is.
-    for (const repo of ['o/deploys', 'Acme-Corp/storefront', 'o/merges-quietly', 'Studio-Partner/listed', 'o/twice', 'o/unanswered'])
-      expect({ repo, open: postRefusal(night, true, repo) === undefined }).toEqual({ repo, open: openTonight(night).includes(repo) })
-  })
-  test('bedtime says in one line where a worker in no checkout can post, or that it cannot, and nothing for a night with none', () => {
-    expect(noCheckoutSaid(['this session'], night)).toBe(
-      ' In no checkout tonight: this session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/deploys, Acme-Corp/storefront, o/merges-quietly.',
-    )
-    expect(noCheckoutSaid(['this session', 'another session ("count the reads")'], { mayDeploy: ['o/deploys'], mergeOnly: [], closed: [] })).toBe(
-      ' In no checkout tonight: this session; another session ("count the reads"). The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/deploys.',
-    )
-    expect(noCheckoutSaid(['this session'], nightRepos(readRepoLists('{'), []))).toBe(' In no checkout tonight: this session. No repository is open tonight, so nothing can be written to GitHub from there.')
-    expect(noCheckoutSaid([], night)).toBe('')
+  test("every way the night closes a repository gives the lists' own reason", () => {
+    const why = (n: unknown, repo: string) => {
+      const p = policyOf(n, repo)
+      return p.kind === 'closed' ? p.why : 'open'
+    }
+    expect(why(night, 'o/deploys')).toBe('open')
+    expect(why(night, 'acme-corp/storefront')).toBe('open')
+    expect(why(night, 'o/new')).toBe('o/new is on neither list in mods/sleep-repos.local.json')
+    expect(why(night, 'o/unanswered')).toBe('the before bed question about o/unanswered was not answered')
+    expect(why(night, 'o/twice')).toBe('o/twice is on both lists in mods/sleep-repos.local.json')
+    expect(why(night, 'studio-partner/listed')).toBe('every repository owned by Studio-Partner waits overnight (waitOwners in mods/sleep-repos.local.json)')
+    expect(why(nightRepos(readRepoLists('{'), []), 'o/deploys')).toBe('mods/sleep-repos.local.json is not JSON')
+    expect(why(undefined, 'o/deploys')).toBe('the sleep record carries no merge and deploy lists')
   })
 })
 

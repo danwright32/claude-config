@@ -68,13 +68,9 @@ describe('what the command must pin', () => {
   })
 })
 
-describe('the repository must opt in, and its night must let it merge', () => {
-  test('refused, and GitHub never asked, without adminMerge on its entry, on mayDeploy, closed, or where a merge is held', async () => {
+describe('the night must let the repository merge', () => {
+  test('refused, and GitHub never asked, where the repository is closed or a merge is held', async () => {
     const asked: string[] = []
-    const off = 'admin merge a PR in o/r, which does not allow admin merges overnight (adminMerge on its mergeOnly entry in mods/sleep-repos.local.json)'
-    expect(await judge(PINNED, green(), nightWith({ repo: 'o/r', mergeDeploys: false }), asked)).toBe(off)
-    expect(await judge(PINNED, green(), { mayDeploy: ['o/r'], mergeOnly: [], closed: [] }, asked)).toBe(off)
-    expect(await judge(PINNED, green(), nightWith({ repo: 'o/r', mergeDeploys: false, adminMerge: 'always' }), asked)).toBe(off)
     expect(await judge(PINNED, green(), nightWith(OPTED, { waitOwners: ['O'] }), asked)).toMatch(/^admin merge a PR in o\/r, and every repository owned by O waits overnight/)
     // null, not undefined, which would take the helper's default night.
     expect(await judge(PINNED, green(), null, asked)).toMatch(/^admin merge a PR in o\/r, and the sleep record carries no merge and deploy lists/)
@@ -88,8 +84,6 @@ describe('the repository must opt in, and its night must let it merge', () => {
     expect(adminMergeNightRefusal(NIGHT, 'o/r')).toBeUndefined()
     expect(adminMergeNightRefusal(NIGHT, 'O/R')).toBeUndefined()
     const nights: unknown[] = [
-      nightWith({ repo: 'o/r', mergeDeploys: false }),
-      { mayDeploy: ['o/r'], mergeOnly: [], closed: [] },
       nightWith(OPTED, { waitOwners: ['O'] }),
       nightWith(OPTED, { closed: [{ repo: 'o/r', why: 'the question about o/r was left unanswered at bedtime' }] }),
       nightWith({ repo: 'x/y', mergeDeploys: false, adminMerge: 'green-pinned' }),
@@ -105,6 +99,14 @@ describe('the repository must opt in, and its night must let it merge', () => {
       const asked: string[] = []
       expect(await judgeAdminMerge(night, gh(PINNED), 'o/r', apiOf(green(), asked), linkRepoOf)).toBe(no)
       expect(asked).toEqual([])
+    }
+  })
+  test('any repository open to merging may admin merge, with no setting of its own, and its green checks still decide (#4583)', async () => {
+    const red = green()
+    red[`repos/o/r/commits/${SHA}/check-runs?per_page=100`] = { total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: 'failure' }] }
+    for (const night of [nightWith({ repo: 'o/r', mergeDeploys: false }), { mayDeploy: ['o/r'], mergeOnly: [], closed: [] }]) {
+      expect(await judge(PINNED, green(), night)).toBeUndefined()
+      expect(await judge(PINNED, red, night)).toMatch(/whose required check .+ (?:is failure|has not reported)/)
     }
   })
   test('where a merge deploys and the entry says deployingMerge, the lists allow it and GitHub decides: green merges, one check still running does not (#4920)', async () => {

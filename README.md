@@ -19596,80 +19596,32 @@ hook's request beneath it to run the call again (whether the session itself may 
 is "One unchanged resend after no verdict" in `payload/CLAUDE.md`, that rule's one home, #3224, and
 a call the check gave no verdict on that is sent again and runs is noted `redone`); and in every
 session the ban
-list in `hooks/overnight.ts` is refused by effect (issue, label and milestone writes, with one label
-on a PR excepted since #3439, below; every gh write
-but a comment, opening, readying, retitling or merging a PR on the checkout's own repository, any
-write whose repository cannot be told, each refused in the words of its own cause (#4382: a `GH_`
-variable set in the line, a sourced file, a flag gh's reader does not know, a folder the line does
-not spell out, a checkout whose remotes name no one repository, and so on, where one sentence, "the
-repository it reaches could not be resolved", used to stand for all of them), every write while
-`GH_HOST` in the session's own environment names another host than github.com, since gh sends
-`-R owner/name` there, and from a folder that is no checkout every write but a comment or a new
-issue, which a night worker may post to the repository the command itself names (`--repo`, a link
-or the endpoint, never `GH_REPO` alone) where the night's lists hold that repository open, since a
-session started in the home folder for a read only job could otherwise post nothing all night,
-whatever `rtk proxy` runs judged as the same command
-written plainly (mod-kit's reader reads it so for every mod since #2983, and a single word the shell
-expands, which rtk splits into a command, is refused as unread), since #3021 every other command
-mod-kit marks unread, refused with its reason (`eval`, a command a value names such as `"$@"` or
-`$cmd`, an alias being set, `ssh`, a trap whose text the shell expands; since #3272 a program that
-is the variable of a loop over words written out, `for sh in /bin/bash /bin/zsh; do $sh -c '...';
-done`, is read as each of those programs running that string and judged as if typed so, after a
-loop of that shape that merged nothing was held on 2026-11-19 as one that may run the merge helper,
-and where a value still names the program the hold names the word, `$sh`, and says to write the
-command out where it stands and send it again; since #4329 a shell in such a loop's body is read
-once for each word as well, so a loop of test suites, `for t in tests/a.sh tests/b.sh; do bash $t;
-done`, or of commands handed to a shell, `for c in "make test" "npm test"; do sh -c "$c"; done`, is
-judged by what each word runs and no longer held as one that may run the merge helper, while a
-word that is the merge helper, a `gh pr merge`, a deploy or a push to the default branch is judged
-as that, and a list the line does not write out, a value holding a space written bare, a loop
-variable in all capitals or in all small letters of two or more (a name a shell may keep for
-itself, as `PATH`), text the shell of the line may run (`eval`, `source`, zsh's `emulate`, a `.`
-with a file after it anywhere in a command, or quoted text a builtin may keep and run later), the
-variable set again in the body or any other value the shell fills in on the line still holds it),
-code the reader cannot read (inline code that uses
-exec, eval or the like, or a program piped in), which since #3287 is refused saying what was seen
-("inline python that uses exec") and the one way to write it so that it is read, the code in the
-command itself with nothing built or loaded as it runs, never a file run by name, which no reader
-opens, while everything else on the list keeps "Do not look for another way", and a write through
-`&>`, which was cut off before the write check and ran, and a line running gh that way
-writing files only into the session notes folder or the scratchpad (#2937), LESSONS.md (a script
-file handed it as its argument included, #1592), write tools under claude.ai and PostHog, since
-#3740 a tool on any other MCP server (a plugin's own, one added by hand) whose own name holds
-delet, remov or paus in any case, since the list named only those two families and a worker's
-prompt for a delete on any other server was answered yes (reproduced in the mod's tests on
-2026-11-26, never seen on a real night; a read whose name holds one of the three is refused too,
-on every server, and every other tool on a server outside the two families still goes ahead), any
-Chrome call outside a tab the session created (recorded from its tabs_create_mcp result; since
-#3099 it may also close, and only close, a tab first listed in its tab group after its own click,
-typing, form fill or script in a tab it created, since a clicked link can open one, and never a tab
-that was in the group before or that appears with no such action behind it) or on a
-page off a test host (localhost,
-127.0.0.1, [::1], a name ending .localhost or .test, or a host the default branch's copy of the
-project's CLAUDE.md lists on its `Sleep mode test hosts:` line, each with a test label such as
-staging or qa before its last label), the page readers included, every action in a browser_batch
-after a click until a navigate re-reads the tab's host (except, since #3107, closing that tab,
-which reaches no host and is judged as a close alone is; since #3121 a tab a batch closed is no
-longer the session's once the batch's result lists its tab group without it, as after a close
-alone; since #3132 so is a created tab that left the group any other way, closed by hand or lost
-to a restart of Chrome, at the first result listing the group without it, and its number listed
-again later does not bring it back), and every Chrome tool reaching past those
-tabs (recordings to disk, local file uploads, saved workflows, another browser), judged in
-`hooks/browser.ts` (#2064), Supabase and psql writes, a branch switch in a primary checkout (since
-#3398 the checkout every `-C` leads to, each read from the one before it, and refused as one that
-cannot be told where the command names its repository or working folder apart by `--git-dir`,
-`--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`; the merge and deploy rules, the notes winding down
-keeps and its agreed cleanup branch place a git command from the same reading,
-`hooks/gitplace.ts`, set out in docs/mods-design.md under "What #3398 changed"), force pushes,
-branch deletes, and `claude-sync` send, sync,
-apply-only and install, and a pull from anywhere but the live sync clone `~/claude-config-sync` or
-with its environment changed; since #1106 that clone's pull is claude-config's deploy step, so it
-runs overnight exactly when the night lets claude-config deploy (`mayDeploy`) and waits for the
-morning otherwise); git in a throwaway repository under the temp folder (a path there, or one
-`mktemp` makes in the same line) and a force push to another temp path go ahead, and inline code is
-refused for git only where it would run git, never for the word in prose (#1124), and goes ahead
-when every git call in it is a local read (show, cat-file, log, diff and the like) with its
-subcommand written out, read through mod-kit's git reading (#2939). At wake, the
+list in `hooks/overnight.ts` is refused by effect. Until 2026-12-22 that was a list of what was
+allowed, and everything else was refused; about 300 calls were refused in 30 days, mostly harmless
+(37 branch deletes, 31 labels or milestones, 24 reruns of a check, 16 downloads of test results).
+Since #4583 it is a list of what is banned, the same in every repository, and everything not on it
+goes ahead, code the reader cannot follow included. The four bans are in `hooks/nightbans.ts`: a
+message to a person (Slack drafts allowed), a force push or the delete of an unmerged branch, a
+change to a password or key, and a delete, archive, disable or pause in an outside service. A
+connector's tool is judged by the words of its own name, a service's command line tool by its verb,
+and inline code by the git, gh and service commands written out in it. Whether a branch is merged
+is `hooks/branchmerged.ts`: its last commit is on the default branch, or is the head commit of a
+merged pull request, since a squash merge leaves no trace in git; one that cannot be told is
+refused, saying so. A merge has to go through `gh pr merge` or the merge helper: a merge through the
+GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
+check run, since green checks rest on those. A merge is refused too where the repository it reaches
+cannot be told, `GH_HOST` names another host, or `GH_REPO` names a repository other than the
+checkout's. Beside the four stay LESSONS.md, the marks `/wake-here` writes, a branch switch in a
+primary checkout (since #3398 the checkout every `-C` leads to, each read from the one before it, and
+refused as one that cannot be told where the command names its repository or working folder apart by
+`--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`; the merge and deploy rules, the notes
+winding down keeps and its agreed cleanup branch place a git command from the same reading,
+`hooks/gitplace.ts`, set out in docs/mods-design.md under "What #3398 changed"), and a `claude-sync`
+pull from anywhere but the live sync clone `~/claude-config-sync` or with its environment changed;
+since #1106 that clone's pull is claude-config's deploy step, so it runs overnight exactly when the
+night lets claude-config deploy (`mayDeploy`) and waits for the morning otherwise. Git in a throwaway
+repository under the temp folder (a path there, or one `mktemp` makes in the same line) goes ahead,
+force pushes and branch deletes included (#1124). At wake, the
 overnight check reads GitHub and the disk for issues created, milestones touched, LESSONS.md changes
 and deploy runs since sleep began, and notes each one that needs Dan for the top of the report
 (a complete issue filed overnight is not one, and is said under Done, as below). It lists only what
@@ -19798,35 +19750,10 @@ says why, while another repository is judged from its own files; `docs/mods-desi
 whole rule. Dan's list,
 confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
 below, without naming the
-repositories (#2112). One label may be set on a PR overnight (#3439, judged in
-`hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
-on PR labels refused `gh pr create ... --label changelog/technical` in a project where
-`require-changelog-tag.sh` refuses a merge without one changelog label, so the PR was opened without
-it, went green and waited ten and a half hours for the morning. Allowed now, on the checkout's own
-repository only: `gh pr create` with `--label` or `-l`, and `gh pr edit <number or the PR's own
-link> --add-label` on a PR the session's own record says it opened (the `opened` list winding down
-keeps, written from the link each `gh pr create` printed; GitHub's author is the same account for
-every session, so it cannot tell them apart), each naming exactly one label. Which labels is the
-gate's answer, never a list in the mod: the mod runs `node ~/.claude/hooks/lib/changelog-entry.js
-required-labels <owner/name> --needs-dan`, which answers `required` with every label the gate takes
-in that repository and whether each needs a sentence in the description, `not-required` for a
-repository nobody gated, or `unknown` with why (a registry missing or unreadable, a repository
-listed with no start date or a bad one, or with an announcements channel that is not a channel id).
-The flag says the mod understands a label whose wording is Dan's to approve (#3665): the gate lists
-`changelog/announce`, with `needsAnnouncement` and `needsDan`, only to a caller passing it and only
-for a repository whose registry entry names an `announceChannel`, so a session still running the
-mod as it was is never handed that label, and until an entry names a channel no session is. A
-label the gate says needs a sentence a manager reads (`changelog/visible`) may be set like the
-others (Dan, 2026-11-22, by picker: "Also allow changelog/visible"), so a session can merge
-overnight a PR whose changelog sentence he has not read. The gate still refuses that merge while
-the description has no such sentence, and the result of the call that sets the label says so, to
-the session or the agent that made it. Still refused, in the words it always was (`set labels
-or a milestone on a PR`), with the reason in brackets wherever the judge was reached: any other
-label, a second label beside it, `--remove-label`, a milestone, a PR the session did not open or
-does not name by number, a repository whose gate requires no label, a gate or a record that cannot
-be read, and every label write through `gh issue edit`, `gh label` or `gh api`. Both sides are
-held to one committed set of cases, `tests/gate-label-fixtures.ts`, read by the gate's suite and
-the mod's. At
+repositories (#2112). Labels are not judged
+overnight since #4583. `node ~/.claude/hooks/lib/changelog-entry.js required-labels <owner/name>
+--needs-dan` still answers which label a repository's merge gate requires, for a session running the
+mod as it was before; its cases are `tests/gate-label-fixtures.ts`. At
 `/sleep` each repository a worker with a goal is in that the file does not decide is asked about
 (each question waits ten minutes, a chosen limit, not a measurement; the answer written into this
 Mac's own file, so it is asked once on each Mac; "Go to sleep, no more questions" asks nothing
@@ -22203,16 +22130,27 @@ measurements. Work stops when the weekly usage
 reaches 95 percent; if it is already there when sleep starts, each session stops at its first turn
 end and the report says why.
 
-**What it will not do overnight.** Ask you anything; file or edit issues, labels or milestones
-(a comment is allowed, and so is the one label a project's own merge gate requires on a pull
-request the session opened, such as `changelog/technical` or `changelog/visible` where a merge is
-refused without a changelog label; a pull request labelled `changelog/visible` can then merge
-overnight with a changelog sentence you have not read, as you chose on 2026-11-22); add lessons;
-merge or deploy anywhere the list below says wait, or anywhere it has no
-answer for; push straight to a default branch; force push or delete branches; switch branches in
-your main checkout; write to a database (Supabase, psql); use claude.ai, Chrome or PostHog tools that
-write; use a tool on any other connector whose name says it deletes, removes or pauses (#3740);
-run `claude-sync` pull or install; retry anything Claude Code's own safety check refused; or
+**What it will not do overnight.** Four things are banned in every repository, and anything not
+named in this section goes ahead (your decision of 2026-12-22, #4583, which replaced a long list):
+
+1. Send a message to a person: a Slack message, an email, a calendar invitation, a shared file, a
+   status page update. Saving a Slack draft is allowed.
+2. Force push, or delete a branch whose work is not merged. A branch counts as merged when its last
+   commit is on the default branch or is the head of a merged pull request; when that cannot be
+   told, the delete is refused.
+3. Change a password or a key.
+4. Delete, archive, disable or pause something in an outside service.
+
+So labels, milestones, editing and closing issues, comments in any repository, rerunning checks,
+deleting a merged branch, database writes, any page in Chrome and code the guard cannot read all go
+ahead. A database write made overnight is one you see only in the morning.
+
+It also will not ask you anything; merge or deploy anywhere the list below says wait, or anywhere it
+has no answer for; merge a pull request whose required checks are not green, merge through the
+GitHub API, or change the branch rules those checks rest on; push straight to a default branch; add
+lessons; switch branches in your main checkout; take a session out of sleep mode (only your typing
+`/wake-here` does that); run `claude-sync` pull anywhere but the live sync clone; retry anything
+Claude Code's own safety check refused; or
 work an issue someone else opened. Nor does any session hand you a result while you sleep, a
 worker or not: a page published or opened for you (the Artifact tool) or a Claude doc is held in
 that session, and when sleep mode ends, by any route, the noon end included, every session that
@@ -22245,10 +22183,9 @@ whether a merge there deploys by itself, and only `false` lets the merge run, un
 says `deployingMerge`, below) and `mayDeploy`. A
 repository on both lists, or one GitHub cannot confirm at bedtime, waits.
 
-A `mergeOnly` entry can opt in to admin merges of green pull requests overnight by adding
-`"adminMerge": "green-pinned"`, as in `{ "repo": "owner/name", "mergeDeploys": false, "adminMerge":
-"green-pinned" }`. No repository is opted in until you add that yourself. An admin merge there then
-goes ahead only as a squash pinned to the exact commit GitHub shows at the head of an open pull
+An admin merge, which skips a required review, is allowed overnight wherever a merge is (#4583), with
+nothing to add to the file; an `"adminMerge": "green-pinned"` left on an entry from before changes
+nothing. It goes ahead only as a squash pinned to the exact commit GitHub shows at the head of an open pull
 request, and only when GitHub shows every check the base branch requires passing on that commit and
 nothing else failing or still running. If GitHub cannot be read, the branch requires no checks, or
 anything else is unclear, the merge is refused and waits for the morning. Any other `adminMerge`
