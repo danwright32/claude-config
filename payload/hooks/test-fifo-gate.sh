@@ -25,6 +25,7 @@ suite_deadline_arm || exit $?
 }
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 SCAN="$DIR/lib/fifo-gate-scan.py"
 ROOT="${FIFO_GATE_ROOT:-$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)}"
 
@@ -89,10 +90,10 @@ fifo_gate_hold 5 "$WORKDIR/never" "holding the unanswered pipe"
 out="$(HANG_S=1 fifo_gate_wait 5 "the count of arrivals" 2>&1)"; rc=$?
 check_eq "#5000 a wait on a held pipe nobody writes fails too, naming its step" "1|fifo gate: the count of arrivals: nothing came through descriptor 5 within 1s, so the side that was to let it go never did" "$rc|$out"
 fifo_gate_drop 5
-out="$( { HANG_S=2 fifo_gate_wait "$WORKDIR/never" "the first gate" 2>/dev/null; s=$SECONDS; HANG_S=30 fifo_gate_wait "$WORKDIR/never" "the second gate"; echo "took $((SECONDS - s))"; } 2>&1)"
+out="$( { HANG_S=2 fifo_gate_wait "$WORKDIR/never" "the first gate" 2>/dev/null; wall_begin fifo-second-gate; HANG_S=30 fifo_gate_wait "$WORKDIR/never" "the second gate"; wall_within 3 30 2>&3; echo "took $? $WALL_SAID"; } 3>&2 2>&1)"
 check "#5000 a wait after a failed one gets one second, not the ceiling, and names the gate that failed" "the second gate: nothing came through '$WORKDIR/never' within 1s, the wait given once an earlier gate (the first gate) had failed" "$out"
 took="${out##*took }"
-check_eq "#5000 and it ends within a few seconds, far short of its own 30 s ceiling" "yes" "$([ "$took" -le 3 ] 2>/dev/null && echo yes || echo "no, took '$took'")"
+check_eq "#5000 and it ends within a few seconds, far short of its own 30 s ceiling" "yes" "$([ "${took%% *}" = 0 ] && echo yes || echo "no, ${took#* }")"
 check_eq "#5000 a ceiling that is not a whole number of seconds above zero is the default, never no ceiling at all" "300|300|300|7" \
   "$(HANG_S=soon _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")|$(HANG_S=0 _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")|$(HANG_S=00 _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")|$(HANG_S=007 _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")"
 out="$(env -u HANG_S bash -c '. "$1"; echo "loaded $?"' _ "$DIR/lib/fifo-gate.sh" 2>&1 | paste -sd '|' -)"

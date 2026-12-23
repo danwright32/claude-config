@@ -13,6 +13,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 . "$DIR/lib/command-screen.sh"
 
 pass=0
@@ -62,10 +63,10 @@ if [ "$got" = yes ]; then pass=$((pass + 1)); else
 # line must be read in a few seconds, never minutes.
 big="$(i=0; while [ "$i" -lt 8000 ]; do printf "echo 'line %s of a long message here, quoted'\n" "$i"; i=$((i + 1)); done)"
 [ "${#big}" -gt 300000 ] || { fail=$((fail + 1)); echo "FAIL: the long command is only ${#big} bytes"; }
-start=$SECONDS
+wall_begin screen-300kb
 may "a 300 KB quoted command naming neither is a no" no "$big" "$PR" "$COMMIT"
-if [ $((SECONDS - start)) -le 5 ]; then pass=$((pass + 1)); else
-  fail=$((fail + 1)); echo "FAIL: the 300 KB command took $((SECONDS - start)) s to screen"; fi
+if wall_within 5; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: the 300 KB command $WALL_SAID to screen"; fi
 may "the same command with a commit at its end is a yes" yes "$big"$'\ngit commit -m x' "$PR" "$COMMIT"
 
 # cs_cut takes the command from a parsed payload, everything before the first unit separator, as

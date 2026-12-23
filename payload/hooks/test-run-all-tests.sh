@@ -17,6 +17,7 @@
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 RUNNER="$DIR/run-all-tests.sh"
 
 # Its own wall clock, however it was started (claude-config#444). Agents run this file directly, with
@@ -308,9 +309,9 @@ mk_slow_suite "$P" aaa 3 0 0     # first alphabetically, finishes LAST
 mk_slow_suite "$P" bbb 1 0 0
 mk_slow_suite "$P" ccc 0 0 0     # last alphabetically, finishes FIRST
 
-par_start="$(date +%s)"
+wall_begin staggered-parallel-run
 out_par="$(HOOK_TESTS_JOBS=4 bash "$RUNNER" "$P" 2>&1)"; code_par=$?
-par_elapsed=$(( $(date +%s) - par_start ))
+wall_at_least 3; par_rc=$?; par_elapsed="$WALL_TOOK"
 
 [ "$code_par" -eq 0 ] \
   && check "three suites run at once all pass" ok \
@@ -332,7 +333,7 @@ order="$(printf '%s\n' "$out_par" | grep -E '^ +(ok|FAIL) +test-' | grep -oE 'te
   || check "and they are reported in a stable order, not in the order they finished" "order was: $order"
 # The control for the fixture: the sleeps really do make them finish in the opposite order, so the
 # ordering check is not satisfied by three suites that all finished instantly (L159).
-[ "$par_elapsed" -ge 3 ] \
+[ "$par_rc" = 0 ] \
   && check "the fixture really did stagger their finishing times" ok \
   || check "the fixture really did stagger their finishing times" "the whole run took ${par_elapsed}s, so nothing was staggered"
 # And they really did run AT THE SAME TIME. Asked as an overlap of the intervals they recorded for

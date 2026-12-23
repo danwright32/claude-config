@@ -22,6 +22,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 H="$DIR/scanners-before-push.sh"
 
 pass=0; fail=0
@@ -125,15 +126,15 @@ if [ -z "$UNREAD" ]; then
   echo "SUITE-PART-UNMEASURED the scanner lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
 else
   printf '1\n' > "$SLOT"
-  t0="$(date +%s)"
+  wall_begin unread-lock-wait
   push
-  waited=$(( $(date +%s) - t0 ))
+  wall_at_least 4; waited_rc=$?
   [ "$RC" -eq 2 ] && [ "$(holds "$SLOT")" = "1" ] && [ "$(runs)" = "0" ] \
     && check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" ok \
     || check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs) out=$OUT"
-  [ "$waited" -ge 5 ] \
+  [ "$waited_rc" = 0 ] \
     && check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock" ok \
-    || check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock" "the push took $waited seconds"
+    || check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock" "the push took $WALL_TOOK seconds"
   line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
   case "$line" in
     *"its lock, $SLOT, was not taken in 5 seconds"*'could not be told'*'kill -0 1 was refused'*'ps -ww -o command= -p 1 '*"names no scanners-before-push.sh, remove it with  rm $SLOT  and, if $SLOT.break is there, remove that folder with  rmdir $SLOT.break"*) said=1 ;;

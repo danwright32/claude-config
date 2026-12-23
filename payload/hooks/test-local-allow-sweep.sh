@@ -886,13 +886,17 @@ def stuck(path):
     time.sleep(8)
     return True
 os.path.lexists = stuck
-began = time.monotonic()
+sys.path.insert(0, sys.argv[2])
+import wall_yardstick as wy
+began = wy.begin("hung-lookup")
 with lar.Lookups(0.2) as look:
     first, second = look("/a"), look("/b")
-took = time.monotonic() - began
-print("first=%s second=%s gave_up=%s quick=%s" % (first, second, look.gave_up, took < 4))
+with open(sys.argv[3], "a") as note:
+    quick, said = wy.within(began, 4, fault=8, what="#4608 a hung lookup broken off at its limit", err=note)
+print("first=%s second=%s gave_up=%s quick=%s" % (first, second, look.gave_up, quick))
 PY
-OUT="$(python3 -B -c "$prog" "$LIB" </dev/null 2>&1)"
+OUT="$(python3 -B -c "$prog" "$LIB" "$DIR/lib" "$W/hung-lookup.note" </dev/null 2>&1)"
+cat "$W/hung-lookup.note" >&2 2>/dev/null
 check "#4608 a lookup that hangs is broken off, and nothing is looked up after it" "$([ "$OUT" = "first=False second=False gave_up=True quick=True" ] && echo ok || echo "got: ${OUT:0:300}")"
 
 # The record is written whatever it holds: an entry UTF-8 cannot encode is written replaced, never

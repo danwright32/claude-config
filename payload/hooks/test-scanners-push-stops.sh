@@ -10,6 +10,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 H="$DIR/scanners-before-push.sh"
 . "$DIR/lib/scanners-suite-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/scanners-suite-harness.sh is missing, so there are no fixtures or gate calls to run the cases with. Refusing to run."
@@ -18,14 +19,14 @@ H="$DIR/scanners-before-push.sh"
 }
 
 R1889="$(mkrepo watchdogkill)"; add_scanner "$R1889" alpha 0; commit_all "$R1889"
-_t0="$(date +%s)"
+wall_begin watchdog-kill
 o1889="$( trap '' TERM
           SCANNERS_STATE_DIR="$TMPROOT/watchdog-state" SCANNERS_BUDGET_SECONDS=100 FIRE_DEADLINE=20 \
             fire "$R1889" "git push")"; c1889=$?
-_took=$(( $(date +%s) - _t0 ))
-[ "$c1889" -eq 0 ] && [ "$_took" -lt 15 ] \
+wall_within 15 20; _took_rc=$?
+[ "$c1889" -eq 0 ] && [ "$_took_rc" = 0 ] \
   && check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" ok \
-  || check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" "exit=$c1889 took ${_took}s out=$o1889"
+  || check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" "exit=$c1889 $WALL_SAID out=$o1889"
 
 HANGHOOKS="$TMPROOT/hanghooks"; mkdir -p "$HANGHOOKS"
 cat > "$HANGHOOKS/scanners-before-push.sh" <<EOF
@@ -37,13 +38,13 @@ echo \$! > "$TMPROOT/hang-child.pid"
 wait
 EOF
 chmod +x "$HANGHOOKS/scanners-before-push.sh"
-_t0="$(date +%s)"
+wall_begin hung-gate-deadline
 oHang="$(H="$HANGHOOKS/scanners-before-push.sh" FIRE_DEADLINE=2 FIRE_DEADLINE_LOG="$TMPROOT/selftest-deadlines" \
          fire "$R1889" "git push")"; cHang=$?
-_took=$(( $(date +%s) - _t0 ))
-[ "$cHang" -eq 124 ] && grep -q 'FIRE-DEADLINE: the gate did not return within 2 seconds' <<< "$oHang" && [ "$_took" -lt 15 ] \
+wall_within 15; _took_rc=$?
+[ "$cHang" -eq 124 ] && grep -q 'FIRE-DEADLINE: the gate did not return within 2 seconds' <<< "$oHang" && [ "$_took_rc" = 0 ] \
   && check "#1889 a gate call that hangs is stopped at its own deadline and says so" ok \
-  || check "#1889 a gate call that hangs is stopped at its own deadline and says so" "exit=$cHang took ${_took}s out=$oHang"
+  || check "#1889 a gate call that hangs is stopped at its own deadline and says so" "exit=$cHang $WALL_SAID out=$oHang"
 grep -q '^watchdogkill: git push$' "$TMPROOT/selftest-deadlines" 2>/dev/null \
   && check "#1889 and the call is recorded by fixture and command, for the check at the end" ok \
   || check "#1889 and the call is recorded by fixture and command, for the check at the end" "log=$(cat "$TMPROOT/selftest-deadlines" 2>/dev/null)"
@@ -65,15 +66,15 @@ sleep 120
 EOF
 chmod +x "$SLOWBIN/shasum"
 R3357="$(mkrepo hardstop)"; add_scanner "$R3357" alpha 0; commit_all "$R3357"
-_t0="$(date +%s)"
+wall_begin hardstop-key
 o3357="$(PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=2 \
           SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE=40 FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
           fire "$R3357" "git push")"; c3357=$?
-_took3357=$(( $(date +%s) - _t0 ))
-echo "MEASURED #3357: a gate stuck working out its key, with a stop at 4 seconds, returned in ${_took3357}s (exit $c3357)"
-[ "$c3357" -eq 2 ] && [ "$_took3357" -lt 30 ] \
+wall_within 30 40; _took3357_rc=$?
+echo "MEASURED #3357: a gate stuck working out its key, with a stop at 4 seconds, $WALL_SAID (exit $c3357)"
+[ "$c3357" -eq 2 ] && [ "$_took3357_rc" = 0 ] \
   && check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" ok \
-  || check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" "exit=$c3357 took ${_took3357}s out=$o3357"
+  || check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" "exit=$c3357 $WALL_SAID out=$o3357"
 grep -q 'PUSH BLOCKED' <<< "$o3357" && grep -q 'not scanned' <<< "$o3357" \
   && check "#3357 and says the push was not scanned, so nothing went out unscanned" ok \
   || check "#3357 and says the push was not scanned, so nothing went out unscanned" "out=$o3357"

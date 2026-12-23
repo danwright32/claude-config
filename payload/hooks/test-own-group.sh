@@ -38,8 +38,8 @@ group_of(){ ps -o pgid= -p "$1" 2>/dev/null | tr -d ' '; }
 
 held() {
   /bin/bash -c 'echo $$ > "$1/grandchild.new"; mv "$1/grandchild.new" "$1/grandchild.pid"
-    t0=$SECONDS
-    while [ -e "$1/hold" ] && [ $((SECONDS - t0)) -lt "$2" ]; do /bin/sleep 0.1; done' held "$WORK" "$((HANG_S * 2))"
+    t0=$SECONDS; FAKE_HANG_S="$2"
+    while [ -e "$1/hold" ] && [ $((SECONDS - t0)) -lt "$FAKE_HANG_S" ]; do /bin/sleep 0.1; done' held "$WORK" "$((HANG_S * 2))"
 }
 speaks() { echo "to out"; echo "to err" >&2; read -r line; echo "read $line"; return 3; }
 

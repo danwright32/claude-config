@@ -9,6 +9,7 @@ suite_deadline_arm || exit $?
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$HOOK_DIR/lib/shared-turn.sh"
+. "$HOOK_DIR/lib/wall-yardstick.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/shared-turn-test.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
@@ -204,14 +205,14 @@ check_has "R5: a renewal that cannot be written is a failure to write, not a los
 case "$out" in *"rc=2 "????????????????????????????????????????) pass ;; *) fail "R5: and the holder still believes the turn is its own ($out)" ;; esac
 mv "$REMOTE.away" "$REMOTE"
 printf '#!/bin/sh\nsleep 20\n' > "$WORK/hang.sh"; chmod +x "$WORK/hang.sh"
-start=$(date +%s)
+wall_begin shared-turn-hung-remote
 out="$( . "$LIB"; SHARED_TURN_GIT_SECONDS=1; ST_GIT_SECONDS=1
   st_open acme/widget "ext::$WORK/hang.sh" "$WORK/mac-a" >/dev/null
   export GIT_CONFIG_PARAMETERS="'protocol.ext.allow=always'"; st_read 1000 0; echo "rc=$? $ST_ERR"; st_close )"
-took=$(( $(date +%s) - start ))
+wall_within 10 20; took_rc=$?
 check_has "R5: a remote that does not answer is unread" "rc=2" "$out"
 check_has "R5: and names the bound" "did not answer within 1s" "$out"
-if [ "$took" -lt 10 ]; then pass; else fail "R5: the read was not stopped at its bound (took ${took}s)"; fi
+if [ "$took_rc" = 0 ]; then pass; else fail "R5: the read was not stopped at its bound ($WALL_SAID)"; fi
 
 echo "the times said are US Eastern"
 out="$( . "$LIB"; st_et 1766422800 )"

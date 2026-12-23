@@ -23,6 +23,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 # The one pipe here (the far HEAD of the fetch that hangs) is made by lib/fifo-gate.sh, whose keeper
 # ends any wait left at it by the hang ceiling lib/hang-wait.sh gives.
 . "$DIR/lib/hang-wait.sh" || {
@@ -270,11 +271,11 @@ check_has "saying so" "took longer than 1s and was stopped" "$out"
 check_eq "after it ran, and it is stopped" "ran stopped" "$(ran_and_stopped "$WORK/slow")"
 check_eq "well inside its hang" yes "$(inside_hang "$WORK/slow" "$t1")"
 # A command that finishes without ever writing the file is not held for it.
-t0=$(date +%s)
+wall_begin deadline-file-never-written
 out="$(SLEEP_DEADLINE_FROM="$WORK/never-written" _sq_deadline 30 sh -c 'exit 5' 2>&1)"; rc=$?
-t1=$(date +%s)
+wall_within 10 30; held_rc=$?
 check_eq "a command ending before it writes the file keeps its own exit" 5 "$rc"
-check_eq "and is not held for the file" yes "$([ $((t1 - t0)) -lt 10 ] && echo yes || echo "no, $((t1 - t0))s")"
+check_eq "and is not held for the file" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 # One that hangs and never writes it still meets a deadline, armed once the wait for the start ends
 # (SLEEP_DEADLINE_FROM_WAIT, 20s unless set, a setting and not measured), and says why it counted
 # from then (L110, L11).
@@ -450,11 +451,11 @@ check_eq "the control's claimers all met at the barrier too" "8 in-time" "$(met 
 # writes, so a night with the variable set to anything else never waits (#944).
 mkdir -p "$WORK/not-a-barrier"
 session s0 "$((NOW - 1000))" null
-t0=$(date +%s)
+wall_begin no-parties-barrier
 out="$(SLEEP_CLAIM_BARRIER="$WORK/not-a-barrier" sleep_claim "$ROOT" 42 s0)"
-t1=$(date +%s)
+wall_within 5; held_rc=$?
 check_has "a folder with no parties file is no barrier, and the claim goes ahead" "$(printf 'claimed\t42\t')" "$out"
-check_eq "without waiting" yes "$([ $((t1 - t0)) -lt 5 ] && echo yes || echo "no, $((t1 - t0))s")"
+check_eq "without waiting" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 check_eq "and nothing is written into that folder" "" "$(ls -A "$WORK/not-a-barrier")"
 b="$(barrier 43 x)"
 out="$(SLEEP_CLAIM_BARRIER="$b" sleep_claim "$ROOT" 43 s0)"
@@ -463,11 +464,11 @@ check_eq "and it records no arrival" "0 in-time" "$(met 43)"
 # A claimer waiting for parties that never come carries on at the barrier's deadline (L110) and
 # leaves a mark the race's met check fails on, so a broken barrier is a red, never a hang.
 b="$(barrier 44 2)"; printf '1\n' > "$b/deadline"
-t0=$(date +%s)
+wall_begin barrier-short-of-parties
 out="$(SLEEP_CLAIM_BARRIER="$b" sleep_claim "$ROOT" 44 s0)"
-t1=$(date +%s)
+wall_within 10; held_rc=$?
 check_has "a barrier short of parties lets its claimer go at the deadline" "$(printf 'claimed\t44\t')" "$out"
-check_eq "within a few seconds of it" yes "$([ $((t1 - t0)) -lt 10 ] && echo yes || echo "no, $((t1 - t0))s")"
+check_eq "within a few seconds of it" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 check_eq "and says it timed out" "1 timed-out" "$(met 44)"
 
 out="$(sleep_claim "$ROOT" 9 s1)"; rc=$?

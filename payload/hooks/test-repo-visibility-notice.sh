@@ -20,6 +20,7 @@
 # gh is a stand in on the PATH, never the network. Every name here is invented.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/lib/wall-yardstick.sh"
 HOOK="$HERE/repo-visibility-notice.sh"
 . "$HERE/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
@@ -182,10 +183,11 @@ start "$R"
 cannot "an empty answer"
 answer PUBLIC
 echo 30 > "$ANSWER.sleep"
-started=$SECONDS
+wall_begin visibility-gh-bound
 BOUND=1 start "$R"
+wall_within 15 30; bound_rc=$?
 cannot "gh outlasts its bound"
-check "gh outlasts its bound: the hook ended near the bound, not at gh's end: $((SECONDS - started))s" [ "$((SECONDS - started))" -lt 15 ]
+check "gh outlasts its bound: the hook ended near the bound, not at gh's end: $WALL_SAID" [ "$bound_rc" -eq 0 ]
 answer PUBLIC
 repo odd "https://github.com/danwright-test/odd.git" "sometimes"
 start "$R"
