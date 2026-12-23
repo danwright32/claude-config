@@ -14714,6 +14714,24 @@ drop the variable, so `test-lib-bytecode-importers.sh` still asks for `-B` on an
 from lib, following a shell variable to the path it was assigned. A suite whose check is about
 bytecode unsets it after arming, so the check can still see a writer.
 
+It also takes git's own repository settings out of every suite, from the runner (before the run's
+first git call) and from arming alike: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_PREFIX`,
+`GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_QUARANTINE_PATH`,
+`GIT_NAMESPACE`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG`, `GIT_SHALLOW_FILE`,
+`GIT_GRAFT_FILE`, `GIT_IMPLICIT_WORK_TREE`, `GIT_NO_REPLACE_OBJECTS` and `GIT_REPLACE_REF_BASE`, which
+is every name `git rev-parse --local-env-vars` prints plus two a receiving hook is handed
+(claude-config#5058). Git hands these
+to every hook it runs, and a `GIT_DIR` outranks every `git -C`, so a suite started from a hook made
+its fixture checkouts' commits, branches and worktrees in the hook's repository, and the runner
+listed that repository's folders as the ones holding suites. `GIT_ALLOW_PROTOCOL` is kept: it only
+narrows what git may fetch. A suite about these settings sets its own after arming.
+`suite_git_before_arm` (`hooks/lib/suite-arms-check.sh`) reads each suite's own lines for git run
+before it arms: git by name, quoted, by an absolute path or through a variable the file sets to git,
+or a call to one of the suite's functions that does (a function's lines count where it is called,
+and a function that arms arms the suite there). `test-suite-deadline.sh` refuses such a suite in the
+full suite, and `scanners-before-push.sh` refuses a push that adds or changes one. It does not read a
+file the suite sources, or a function called from inside another function.
+
 A record with no variable is not covered by the list, and this finds one:
 
 ```bash
