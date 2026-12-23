@@ -4910,6 +4910,23 @@ test('asleep, a merge that deploys is written to the record of tonight\'s deploy
   expect(deployFiles(w)).toEqual([deployFile(7), deployFile(8), deployFile(9)])
 })
 
+test('asleep, a merge that deploys whose line ends in 2>&1 is let through and recorded by its number, in both pinned forms (#5567)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(DEPLOY_NIGHT), night: { ...adminGithub('success'), ...openPull(7), ...openPull(8) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(`${ADMIN_MERGE_CMD} 2>&1`))).toBe('ran')
+  await clock.advance(5 * MIN)
+  expect(await call($ as never, bash(`${HELPER_MERGE(8)} 2>&1`, 'c2'))).toBe('ran')
+  expect(deployFiles(w)).toEqual([deployFile(7), deployFile(8)])
+})
+
+test('asleep, a merge with a redirect in front of its pr merge is still seen as a merge, and refused as one (#5567)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(DEPLOY_NIGHT), night: { ...adminGithub('success'), ...openPull(7) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh 2>&1 pr merge 7 --squash'))).toMatch(/^Blocked overnight: this would merge a PR, and a merge in o\/r deploys/)
+  expect(await call($ as never, bash('gh pr > /tmp/out merge 7 --squash', 'c2'))).toMatch(/^Blocked overnight/)
+  expect(deployFiles(w)).toEqual([])
+})
+
 test('asleep, a merge sent moments after another pull request was let through there, which GitHub does not show merged yet, is refused until it is, in either form (#4920)', withDeps, async ($, on) => {
   const github: Record<string, string> = { ...adminGithub('success'), ...openPull(7), ...openPull(8) }
   const { w, clock } = world(on, { ...night(DEPLOY_NIGHT), night: github })
