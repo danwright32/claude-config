@@ -72,16 +72,11 @@ is "os_clock_lstart: text that is no start time prints nothing" "$out" ""
 is "os_clock_lstart: and returns 1" "$rc" "1"
 out="$(sh_says os_clock_lstart "" 2>&1)"; rc=$?
 is "os_clock_lstart: no text at all, as ps gives for a process that is gone, returns 1 and says nothing, in a shell that refuses an unset name" "$rc:$out" "1:"
-every_locale=$'\n'"$(locale -a 2>/dev/null || true)"$'\n'
-foreign=""
-for l in fr_FR.UTF-8 de_DE.UTF-8 es_ES.UTF-8; do
-  case "$every_locale" in *$'\n'"$l"$'\n'*) foreign="$l"; break ;; esac
-done
-if [ -z "$foreign" ]; then
-  echo "SUITE-PART-UNMEASURED a start read where the caller's dates are not in English, because this machine has none of the French, German or Spanish locales"
-else
-  is "os_clock_lstart: the shell reads the layout ps prints under LC_ALL=C whatever language the caller's dates are in ($foreign)" "$(TZ=UTC LC_ALL="$foreign" sh_says os_clock_lstart "Wed Nov 25 10:18:10 2026")" "1795601890"
-fi
+mkdir -p "$WORK/datebin"
+printf '#!/usr/bin/env bash\n[ "${LC_ALL:-}" = "C" ] || exit 1\nexec %q "$@"\n' "$(command -v date)" > "$WORK/datebin/date"
+chmod +x "$WORK/datebin/date"
+is "os_clock_lstart: the shell parses the layout ps prints under LC_ALL=C, by a date that reads it under no other setting, whatever language the caller's dates are in" \
+  "$(TZ=UTC LC_ALL=fr_FR.UTF-8 PATH="$WORK/datebin:$PATH" sh_says os_clock_lstart "Wed Nov 25 10:18:10 2026")" "1795601890"
 
 echo "the shell helper, with the system's clock said by the seam"
 is "os_clock_now: the seam" "$(OS_CLOCK_NOW=1000 sh_says os_clock_now)" "1000"
