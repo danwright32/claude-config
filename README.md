@@ -4738,7 +4738,10 @@ escapes, so the text written is not always the script that runs. Where no shell 
 (`cat =(...)`, `diff =(...) =(...)`, a script's argument, the word in quotes) the command is
 answered as before, and of 58 everyday commands `test-merge-file-word.sh` asks of the reader, the
 forms with `=(...)` and `<(...)` among them, none was refused before the change and none is after
-it. Not read: the word inside a script file, as with the other refused forms. Counted
+it. Three of those commands name `git ls-files`, which is all the push gate selects that suite by:
+it scans no tree and took 206 seconds at the opening check and 295 alone at load 27 (2026-12-23),
+so it carries `OPENING_CHECK_ONLY`, the floor names it `AT-OPENING`, and it runs at the opening
+check and never at a push. Not read: the word inside a script file, as with the other refused forms. Counted
 on 2026-12-02 over the 188,331 Bash calls the personal MacBook's session records hold: 42 calls
 feed a shell a file with `<`, 11 pipe a file into a shell, 2 hand a shell a process substitution,
 3 hand eval or a shell `$(cat <file>)`, 9 feed a shell a here document, 13 run a shell or a

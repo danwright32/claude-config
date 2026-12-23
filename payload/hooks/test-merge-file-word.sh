@@ -7,6 +7,8 @@ export GIT_ALLOW_PROTOCOL=file
 }
 suite_deadline_arm || exit $?
 
+OPENING_CHECK_ONLY="206 seconds at the opening check of eee259fa3 and 295 alone at load 27 (2026-12-23), against the 10 a guard may add to every push; it scans no tree, and the push gate selects it only for the everyday commands it reads that list the repository's files"
+
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HOOK_DIR/lib/merge-push-route-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/merge-push-route-harness.sh is missing, so there are no throwaway repositories and no reader to ask. Refusing to run."

@@ -13,6 +13,11 @@ hook that slow is killed and the command goes unscreened.
       every simple command the shell would run, each as "<dir>" 0x1f "<text>" 0x1e, where <dir>
       is the directory the cd commands before it have moved its shell to (empty for none). The
       reader behind lib/push-scope.sh's questions about a push (claude-config#1017); see commands().
+  shell-words.py ways-untried ['<folder>']   stdin: a whole command
+      `untried` where the command, read from that folder, holds more words that read two ways (a
+      zsh `=(...)`, `<(...)` or `>(...)` inside a `${...}` word or as an assignment's value) than
+      every reading of them is made for, so a reading of it was left out, else `tried`, exit 0
+      either way (claude-config#5403); see every_command() and _read_the_other_ways().
   shell-words.py read       stdin: a whole command
       the commands reading with everything the hooks ask of each command beside it, so one python
       start answers them all (claude-config#1040). Each record is "<dir>" 0x1c "<text>" 0x1c
