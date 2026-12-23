@@ -144,7 +144,7 @@ if not ok and tool.startswith("mcp__"):
         reads = load("connector_reads_shared", "connector-reads.py")
     except Exception as e:
         print("nolib\tconnector-reads.py, " + type(e).__name__); sys.exit()
-    if reads.is_read(tool, d.get("tool_input")):
+    if reads.is_read(tool, d.get("tool_input"), ro.judge):
         ok, why = True, "by its name this connector tool only reads"
 print(("allow\t" if ok else "leave\t") + why)
 ' "$HOOK_DIR" 2>&1)"

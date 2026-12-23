@@ -58,6 +58,7 @@ expect_bash "a lone supabase db push is not asked about, and stays with auto mod
 expect_bash "a database reset is not asked about, and stays with auto mode's check" none "supabase db reset --linked"
 expect_bash "a lone supabase db query write is approved" allow "supabase db query --linked --yes 'delete from runs'"
 expect_bash "a lone supabase migration repair is approved" allow "supabase migration repair --status applied 001"
+expect_bash "taking migrations back is not asked about, and stays with auto mode's check" none "supabase migration down --linked --last 5 --yes"
 expect_bash "a write to another database by its address is still asked about" ask "supabase db query --db-url postgresql://u:p@db.other-host.example/app 'delete from runs'"
 expect_bash "a push to another database by its address is still asked about" ask "supabase db push --db-url=postgresql://u:p@db.other-host.example/app"
 expect_bash "a write to an address in a variable is still asked about" ask 'supabase db query --db-url "$OTHER" "delete from runs"'
@@ -81,6 +82,8 @@ expect_bash "deleting a project in a shell is not asked about, and stays with au
 
 expect "a new Supabase project, which can add to the bill, is still asked about" ask mcp__claude_ai_Supabase__create_project '{"name": "x", "organization_id": "o1"}'
 expect "a new Supabase branch, which is billed, is still asked about" ask mcp__claude_ai_Supabase__create_branch '{"name": "x", "project_id": "exampleproject"}'
+expect "a project brought back into service, which goes back on the bill, is still asked about" ask mcp__claude_ai_Supabase__restore_project '{"project_id": "exampleproject"}'
+expect_bash "a branch brought back into service in a shell is still asked about" ask "supabase branches unpause preview-1"
 expect_bash "a new project made in a shell is still asked about" ask "supabase projects create x --org-id o1"
 
 expect "a function published with its sign in check off is still asked about" ask mcp__claude_ai_Supabase__deploy_edge_function '{"project_id": "exampleproject", "name": "f", "verify_jwt": false}'
@@ -90,6 +93,10 @@ expect_bash "a function deploy in a command that cannot be read is still asked a
 
 expect_bash "a psql write is still asked about" ask "psql -c 'update t set a = 1'"
 expect_bash "a psql write beside a supabase one is still asked about" ask "supabase db push && psql -c 'update t set a = 1'"
+python3 -c 'import json, sys; print(json.dumps({"session_id": "s1", "hook_event_name": "PreToolUse", "cwd": sys.argv[1], "tool_name": "Bash", "tool_input": {"command": sys.argv[2]}}))' "$WORK/project" "supabase db reset --linked && psql -c 'update t set a = 1'" > "$WORK/both.json"
+asked="$(cd "$WORK" && env -u CLAUDE_HOME -u DB_STANDING_OFF HOME="$WORK/home" bash "$HOOK" < "$WORK/both.json" 2>/dev/null)"
+case "$asked" in *psql*"supabase db reset"*) named=ok ;; *) named="$(printf '%s' "$asked" | cut -c1-400)" ;; esac
+check "a question names every write in the command, the covered ones too" "$named"
 expect "a write to another database's connector is still asked about" ask mcp__acme_warehouse__run_sql '{"sql": "update t set a = 1"}'
 
 got="$(decide "$HOOK" "$SQL" "$UPDATE" DB_STANDING_OFF=1)"

@@ -87,6 +87,14 @@ for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "delete from t"
                    ("mcp__acme_warehouse__query_data", {"query": "delete/**/from t"}),
                    ("mcp__acme_warehouse__query_data", {"query": "select 1; drop table t"}),
                    ("mcp__acme_warehouse__query_data", {"query": "truncate t"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "create or replace table t (a int)"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "insert or replace into t values (1)"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "insert or ignore into t values (1)"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "update or replace t set a = 1"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "create or alter view v as select 1"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select delete_all_rows()"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select pg_terminate_backend(1)"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "with x as (select delete_all_rows()) select * from x"}),
                    ("mcp__acme__query_graph",{"query": "mutation { issueDelete(id: 1) { success } }"}),
                    ("mcp__acme__search_graphql", {"query": "mutation { issueDelete(id: 1) { success } }"}),
                    ("mcp__http__fetch_url", {"url": "https://example.com", "method": "POST"}),
@@ -106,6 +114,8 @@ for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "delete from t"
     got = decide(tool, sent)
     check("a read by name whose input can change something is left to the usual check: " + tool + " " + json.dumps(sent)[:90], got == "none", got)
 for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "select 1"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select count(*) from t"}),
+                   ("mcp__acme__search_docs", {"query": "create or replace a journey"}),
                    ("mcp__acme__fetch_thing", {"method": "GET", "id": "1"}),
                    ("mcp__acme__search_docs", {"query": "how to delete a user"}),
                    ("mcp__RegalMCP__query-regal-kb", {"query": "do not call list"}),
@@ -134,8 +144,8 @@ if reads is not None:
                 listed.append(line.strip())
     writes = re.compile(r"__(?:create|delete|update|edit|save|set|start|restore|invoke|add|assign|book|call|cancel|confirm|"
                         r"decline|dismiss|duplicate|invite|mark|record|remove|reschedule|unassign)[-_]")
-    both = [t for t in listed if reads.is_read(t, {}) and (changes.judge(t) or writes.search(t))]
-    missed = [t for t in listed if not reads.is_read(t, {}) and not writes.search(t)]
+    both = [t for t in listed if reads.is_read(t, {}, lambda statement: "unjudged") and (changes.judge(t) or writes.search(t))]
+    missed = [t for t in listed if not reads.is_read(t, {}, lambda statement: "unjudged") and not writes.search(t)]
     check("no recorded Regal or Cal change is taken for a read", listed and not both, ", ".join(both) or "no tool was read")
     print("recorded tools that neither read nor write by name: " + (", ".join(missed) or "none"))
 

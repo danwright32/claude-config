@@ -585,12 +585,11 @@ SUPABASE_DEPLOY_VALUED = {"--import-map", "-j", "--jobs"}
 SUPABASE_FUNCTIONS_OTHER = {"serve", "new", "list", "delete", "download"}
 REDIRECT = re.compile(r"&>>?|<<<|<<-?|<>|[<>]&|>>|>\||<|>")
 
-BILLED_SUPABASE_TOOLS = {"create_branch", "create_project"}
-BILLED_SUPABASE_RUN = re.compile(r"supabase (?:branches|projects) create ")
-APPROVED_SUPABASE_RUNS = {("db", "query"), ("migration", "up"), ("migration", "down"), ("migration", "repair"),
-                          ("migration", "squash")}
+BILLED_SUPABASE_TOOLS = {"create_branch", "create_project", "restore_project"}
+BILLED_SUPABASE_RUN = re.compile(r"supabase (?:(?:branches|projects) create|branches unpause) ")
+APPROVED_SUPABASE_RUNS = {("db", "query"), ("migration", "up"), ("migration", "repair"), ("migration", "squash")}
 APPROVED_SUPABASE_FLAGS = {"--linked", "--remote", "--local", "--yes", "-f", "--file", "-o", "--output",
-                           "--output-format", "--workdir", "--debug", "--status", "--include-all", "--version", "--last"}
+                           "--output-format", "--workdir", "--debug", "--status", "--include-all", "--version"}
 OTHER_ADDRESS = re.compile(r"--db(?:-url|[^\s=]*\{)")
 QUOTED_SPAN = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.", re.S)
 SHELL_FILLS_IN = re.compile(r"[*?()\[\]{}^~#$!]")

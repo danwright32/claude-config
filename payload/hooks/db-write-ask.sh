@@ -843,8 +843,8 @@ if tool == "Bash":
     if not uncovered:
         whole = not SPLIT and calls.whole_supabase_write(command, found, sw, cwd if isinstance(cwd, str) else "")
         settle(calls.standing_run_database(found[0], command), whole)
-    found = uncovered
-    shown = [why + ("" if s is None else ". " + said(s)) for why, s in found[:FINDINGS_SHOWN]]
+    found = uncovered + [f for f in found if f not in uncovered]
+    shown =[why + ("" if s is None else ". " + said(s)) for why, s in found[:FINDINGS_SHOWN]]
     more = len(found) - len(shown)
     # An edge function deploy is not a database call, so the question says which of the two the
     # command holds, or both, and names the issue behind each (claude-config#2660).
