@@ -1213,7 +1213,7 @@ def pin_started(monitor):
             continue
         if rec.get("started") is None:
             unread.append(dict(entry, why="when it started was not read as the process table first showed it, so"
-                                          " nothing pinned its number and it was not signalled"))
+                                          " nothing pinned its number and it was not signaled"))
             continue
         if rec["started"] != started:
             continue

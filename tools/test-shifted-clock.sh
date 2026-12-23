@@ -115,6 +115,19 @@ reads="$(CLOCK_SHIFT_SECONDS=0 bash "$TOOL" read 2>/dev/null)"
 has "the reader reads node's file time as a core clock" "core node-file-time " "$reads"
 lacks "... and no longer as a known gap" "gap node-file-time" "$reads"
 
+ps_row="$(grep '^gap ps-lstart ' <<< "$reads" || true)"
+has "the reader reads a process's start time as ps prints it, as a known gap" "gap ps-lstart " "$ps_row"
+lacks "... and never as a clock the probe stands on" "core ps-lstart" "$reads"
+read -r _ _ ps_value ps_expected <<< "$ps_row"
+ps_off=unread
+case "${ps_value:-}:${ps_expected:-}" in *[!0-9:]*|:*|*:) ;; *) ps_off=$(( ps_value - ps_expected )); ps_off=${ps_off#-} ;; esac
+if [ "$ps_off" != unread ] && [ "$ps_off" -le 120 ]; then ok; else bad "... and with no shift it reads a process started just now as started just now" "the row was [$ps_row]"; fi
+judge "$ps_row"$'\n''core date 1828574212 1828574212'
+has "... which the judge calls closed where it moved" "shifted: ps-lstart read" "$out"
+judge 'gap ps-lstart 1797038212 1828574212'$'\n''core date 1828574212 1828574212'
+exits "a start time ps left where it was does not fail the probe" 0 "$rc" "$out"
+has "... and is named as a known gap" "not shifted, a known gap: ps-lstart" "$out"
+
 # ---- the run, with stand ins ----
 # A repository of three suites: one fails on any clock, one fails only when the clock is moved, and
 # one passes on both. The stand in runner reports the first two failed, as run-all-tests.sh does.
