@@ -84,9 +84,9 @@ Dan decided these three cases on 2026-12-02, and the guard carries each one out.
   asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
   every field from "Write the two versions". Where his standing answer settles the offer, claim it
   and build the version the tool names, and list it under "Decided for you". Where the offer still
-  waits on him, have the guard release the job, build the version asked for, and say in the report
-  Dan reads on his return that the bigger version waits as the guard's question. "While Dan is away" below has the steps. A session at the prompt in away
-  mode gets no release until #5019 lands (Dan, 2026-12-11): ask him the picker there.
+  waits on him, have the guard release the job, build the version asked for, and say in the
+  report Dan reads on his return that the bigger version waits as the guard's question. "While Dan
+  is away" below has the steps. A session at the prompt in away mode gets no release until #5019 lands (Dan, 2026-12-11): ask him the picker there.
 - **Agents** ("Agents propose, you pick"): an agent makes an offer with the tool only when its
   brief asks for one. It then starts work on neither version, and hands the offer's id back in its
   report with both versions: the tool says the same, and only the main session asks Dan. "When an
@@ -280,8 +280,8 @@ every problem at once. Put each right and send the whole offer again.
 
 ### Under his standing answer
 
-Dan gave a standing answer for choices that can be undone (2026-12-22, `versions` in
-`~/.claude/hooks/lib/standing-answers.json`). Where the version you recommend takes nothing away,
+Dan gave a standing answer for choices that can be undone (2026-12-22, kept with the
+guard's other standing answers). Where the version you recommend takes nothing away,
 deletes no file, adds no recurring cost and touches no safety control, and the job is neither a
 visual design nor a message to other people, the guard records it as chosen by that answer and shows him a line. The tool's answer then
 says which version to build and hands you no picker: claim it, build it, and list it under "Decided
@@ -632,7 +632,7 @@ record beside that promise before it merges, and the guard holds the merge until
    the answer you recommend, and, only after Dan typed at the question, `reply`, one line that
    answers what he typed. Write the why from the facts the question shows him, and keep it and the
    reply short: each shares one row of the dialog, and the tool refuses one that would be cut and
-   says how many characters fit. Under his standing answer (`results`, 2026-12-22) the tool records the
+   says how many characters fit. Under his standing answer (2026-12-22) the tool records the
    answer you recommend, shows him a line and tells you what follows: do that, and list it under
    "Decided for you". Where he typed at the question, or there is no standing answer, it hands back
    the question in the guard's own words: call AskUserQuestion with exactly that input and nothing
