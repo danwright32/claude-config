@@ -360,5 +360,32 @@ for apart in "the same as the system's:0" "a year ahead:31536000" "a day behind:
     || check "with the wall clock $words, a failure from before it started is not" "said: $said"
 done
 
+cat > "$TMPROOT/psbin/ps" <<'EOS'
+#!/usr/bin/env bash
+[ "$*" = "-o lstart= -p 7171" ] || exit 3
+if [ "${LC_ALL:-}" = "C" ]; then printf '%s\n' "$STAND_IN_LSTART"; else printf '%s\n' "$STAND_IN_LSTART_ELSEWHERE"; fi
+EOS
+TL="$TMPROOT/locale.jsonl"
+row "$TL" fail early-mod "$(as_a_row_stamps $((BEGAN - 3600)))"
+row "$TL" fail late-mod "$(as_a_row_stamps $((BEGAN + 3600)))"
+out="$(CLAUDE_MOD_RELOAD_PROCESS=7171 CLAUDE_MOD_RELOAD_PROCESS_START= PATH="$TMPROOT/psbin:$PATH" LC_ALL=fr_FR.UTF-8 \
+  STAND_IN_LSTART="$(as_ps_prints "$BEGAN")" STAND_IN_LSTART_ELSEWHERE="Dim  1 nov 00:00:00 2026" \
+  OS_CLOCK_NOW="$NOW0" CLAUDE_MOD_RELOAD_NOW="$NOW0" prompt locale "$TL")"
+said="$(field "$out" systemMessage)"
+[[ "$said" == *late-mod* ]] && check "where the person's dates are not in English, a failure after the process started is told" ok \
+  || check "where the person's dates are not in English, a failure after the process started is told" "said: $said"
+[[ "$said" != *early-mod* ]] && check "and a failure from before it started is not, since ps is asked for the layout the helper reads" ok \
+  || check "and a failure from before it started is not, since ps is asked for the layout the helper reads" "said: $said"
+TG="$TMPROOT/gone.jsonl"
+row "$TG" fail any-mod "$(as_a_row_stamps $((BEGAN + 3600)))"
+what_the_hook_writes_as_errors() {
+  python3 -c 'import json, sys; print(json.dumps({"session_id": sys.argv[1], "transcript_path": sys.argv[2], "hook_event_name": "UserPromptSubmit", "cwd": ".", "prompt": "carry on"}))' "$1" "$2" \
+    | bash "$HOOK" 2>&1 >/dev/null
+}
+err="$(CLAUDE_MOD_RELOAD_PROCESS=7171 CLAUDE_MOD_RELOAD_PROCESS_START= PATH="$TMPROOT/psbin:$PATH" LC_ALL=C \
+  STAND_IN_LSTART="" OS_CLOCK_NOW="$NOW0" CLAUDE_MOD_RELOAD_NOW="$NOW0" what_the_hook_writes_as_errors gone "$TG")"
+[[ "$err" != *"unbound variable"* && "$err" != *"os-clock.sh"* ]] && check "a process ps finds no start for costs the hook no error of its own" ok \
+  || check "a process ps finds no start for costs the hook no error of its own" "it wrote: $err"
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

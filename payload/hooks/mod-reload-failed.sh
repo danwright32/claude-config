@@ -67,7 +67,7 @@ PROC_START="${CLAUDE_MOD_RELOAD_PROCESS_START:-}"
 WALL_AHEAD=0
 # shellcheck source=lib/os-clock.sh
 if [ -z "$PROC_START" ] && . "$MRF_DIR/lib/os-clock.sh" 2>/dev/null; then
-  PROC_START="$(os_clock_lstart "$(ps -o lstart= -p "$PROC" 2>/dev/null || true)" || true)"
+  PROC_START="$(os_clock_lstart "$(LC_ALL=C ps -o lstart= -p "$PROC" 2>/dev/null || true)" || true)"
   WALL_AHEAD="$(os_clock_ahead "${CLAUDE_MOD_RELOAD_NOW:-}")" || WALL_AHEAD=0
 fi
 STATE_DIR="${CLAUDE_MOD_RELOAD_STATE_DIR:-${TMPDIR:-/tmp}}"

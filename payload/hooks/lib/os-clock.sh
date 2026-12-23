@@ -51,10 +51,10 @@ os_clock_on_wall(){
 
 os_clock_lstart(){
   local words text epoch
-  read -r -a words <<< "${1:-}"
+  [[ "${1:-}" == *[![:space:]]* ]] || return 1
+  read -r -a words <<< "$1"
   text="${words[*]}"
-  [ -n "$text" ] || return 1
-  epoch="$(date -j -f '%a %b %d %T %Y' "$text" +%s 2>/dev/null || date -d "$text" +%s 2>/dev/null)"
+  epoch="$(LC_ALL=C date -j -f '%a %b %d %T %Y' "$text" +%s 2>/dev/null || LC_ALL=C date -d "$text" +%s 2>/dev/null)"
   os_clock__whole "$epoch" || return 1
   printf '%s\n' "$epoch"
 }
