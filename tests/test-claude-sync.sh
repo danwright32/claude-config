@@ -11911,12 +11911,19 @@ fi
 # (the smallest number every count from two to eight divides) one of them always does.
 ST_BW_EMPTY="$WORK/bw-empty"; mkdir -p "$ST_BW_EMPTY"
 _bw_old=""; _bw_old_n=""
+_bw_part=1
+for _bw_from in ${SUITE_PARTS_FROM[@]+"${SUITE_PARTS_FROM[@]}"}; do
+  _bw_from_line="$(grep -n '^section "' "$SCRIPT_SELF" | grep -i -F -- "$_bw_from" | awk -F: 'NR == 1 { print $1 }')"
+  if [ -n "$_bw_from_line" ] && [ -n "$_bw_dep" ] && [ "$_bw_from_line" -lt "$_bw_dep" ]; then _bw_part=$(( _bw_part + 1 )); fi
+done
 for _bw_try in 2 3 4 5 6 7 8; do
-  _bw_old="$(SUITE_SHARD_NO_GROUPING=1 SUITE_SHARD="1/$_bw_try" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 \
+  _bw_old="$(SUITE_PART="$_bw_part" SUITE_SHARD_NO_GROUPING=1 SUITE_SHARD="1/$_bw_try" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 \
     SUITE_SECTION_TIMINGS="$ST_BW_EMPTY" \
     SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>&1)"
   if [ -n "$(_bw_borrowed "$_bw_old")" ]; then _bw_old_n="$_bw_try"; break; fi
 done
+check "#151 that deal is of the part holding the needs declaration (part $_bw_part)" \
+  "[ -n \"\$_bw_dep\" ] && printf '%s\\n' \"\$_bw_old\" | grep '^SUITE-SHARD-COVERAGE ' | awk 'NR == 1' | grep -q \" part=\$_bw_part\\\$\""
 check "#151 dealt out the old way, a section really is borrowed by a shard that does not own it (at ${_bw_old_n:-no} shards)" \
   "[ -n \"\$_bw_old_n\" ] && [ -n \"\$(_bw_borrowed \"\$_bw_old\")\" ]"
 # The deal really was the count based one, so the result above cannot have come from a timings
