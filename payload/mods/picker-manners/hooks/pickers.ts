@@ -81,5 +81,55 @@ export const refusal = (questions: readonly unknown[], ctx: { quiet: boolean; so
   return undefined
 }
 
+export const NEEDS = {
+  'cannot-be-undone': 'it deletes, overwrites or changes something that cannot be put back',
+  'message-to-people': 'it decides what other people are sent or shown',
+  security: 'it changes who or what is allowed in, or a check that protects something',
+  spending: 'it adds a new cost',
+  design: 'it settles how something looks or reads to the people who use it',
+  'which-issues': 'it settles which issues are filed, at what level, or worked next',
+  'other-database': 'it writes to a database he gave no standing answer for',
+  'only-dan-knows': 'it asks for a fact, a goal or a preference only he has',
+  plan: 'it approves the plan of a piece of work before its first change',
+  'he-asked': 'he asked in this session to choose this himself',
+} as const
+
+const HELD_CALL_SOURCES = ['area-check', 'ask-before-saving', 'bigger-is-better', 'bigger-is-better-owed', 'design-round-guard']
+
+const WORDED_SOURCES = [
+  'announce-discovery',
+  'changelog-announce',
+  'db-apply',
+  'db-test-project',
+  'design-rounds',
+  'design-rounds-slack',
+  'design-settled',
+  'durable-lesson',
+  'issue-review',
+  'lesson-merge',
+  'merge-quiz',
+  'next-issue',
+]
+
+const wordedElsewhere = (source: string): boolean => WORDED_SOURCES.includes(source) || HELD_CALL_SOURCES.some(guard => source.startsWith(`${guard}:`) && source.length > guard.length + 1)
+
+const NEEDS_LINE =/^Needs you: +(\S.*)$/m
+const NEEDS_WORDS_MIN = 4
+
+export const withoutNeeds = (question: string): string => question.replace(new RegExp(`\\n*${NEEDS_LINE.source}`, 'm'), '').trim()
+
+export const needsFault = (questions: readonly unknown[], metadata: unknown): string | undefined => {
+  const { source, needs } = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { source?: unknown; needs?: unknown }
+  if (typeof source === 'string' && wordedElsewhere(source)) return undefined
+  const question = String((questions[0] as { question?: unknown } | undefined)?.question ?? '')
+  const reason = NEEDS_LINE.exec(question)?.[1]?.trim() ?? ''
+  if (typeof needs === 'string' && Object.hasOwn(NEEDS, needs) && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) return undefined
+  const kinds = Object.entries(NEEDS).map(([kind, means]) => `"${kind}" (${means})`)
+  return (
+    'Nothing was asked: this question does not say why it needs Dan. Where the choice can be undone, take the one you recommend, go on, and list it under "Decided for you" in your reply with how to reverse it. ' +
+    `Where it needs him, ask again with metadata "needs" set to one of ${kinds.join(', ')}, and with a line of its own in the question that starts "Needs you: " and says why in ${NEEDS_WORDS_MIN} words or more. Pick the kind that is true: never one that only gets the question through.`
+  )
+}
+
 /** Dan asking for next issue offers to stop for the session (the spec's two phrases). */
 export const asksQuiet = (text: string): boolean => /\bno next issue\b|\bjust give me the list\b/i.test(text)

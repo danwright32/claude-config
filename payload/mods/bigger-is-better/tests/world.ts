@@ -105,6 +105,7 @@ export const HOME = `${'/Users'}/dan`
 export const DIR = `${HOME}/.claude-bigger-is-better`
 // Where the Mac's project list is kept.
 const PROJECTS = `${HOME}/${PROJECTS_FILE}`
+const STANDING = `${HOME}/.claude/hooks/lib/standing-answers.json`
 export const T0 = Date.UTC(2026, 11, 2, 15, 0, 0)
 /** The day T0 falls on where these tests can be measured, which is the day they name outright. */
 export const T0_DAY = '2026-12-02'
@@ -754,6 +755,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     reflogFirst?: Record<string, number | null | string>
     sshHosts?: Record<string, string | null>
     projects?: string
+    standing?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
   const isGone = (path: string) => (tctl.gone ?? []).some(g => path === g || path.startsWith(`${g}/`))
   const merged = (command: string): string | undefined => {
@@ -802,7 +804,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   on('fs.exists', ($, e) =>
     (tctl.existsFails?.includes(e.path)
       ? { deny: `EIO: i/o error, stat '${e.path}'` }
-      : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined || isOutside(e.path) || (e.path === PROJECTS && tctl.projects !== undefined)) }) as never,
+      : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined || isOutside(e.path) || (e.path === PROJECTS && tctl.projects !== undefined) || (e.path === STANDING && tctl.standing !== undefined)) }) as never,
   )
   on('fs.stat', ($, e) => {
     if (tctl.statFails?.includes(e.path)) return { deny: `EACCES: permission denied, stat '${e.path}'` } as never
@@ -810,6 +812,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     return { deny: `ENOENT: no such file or directory, stat '${e.path}'` } as never
   })
   on('fs.read', ($, e) => {
+    if (e.path === STANDING && tctl.standing !== undefined) return { value: tctl.standing } as never
     if (e.path === PROJECTS && tctl.projects !== undefined) return { value: tctl.projects } as never
     if (e.path.endsWith('/pairings.json')) {
       pairingReads.push(e.path)
