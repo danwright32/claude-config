@@ -1412,7 +1412,7 @@ const proxyRuns = (words: readonly string[], at: number): number | null => {
 }
 // How many words a redirect at `k` takes, its target included, or 0 when the word is none. Read on
 // words with their quotes removed, as operandsOf reads them.
-const redirectAt = (words: readonly string[], k: number): number => {
+export const redirectAt = (words: readonly string[], k: number): number => {
   const a = words[k] as string
   const o = OUTPUT_WORD.exec(a)
   const n = a.startsWith('<(') ? null : INPUT_WORD.exec(a)
