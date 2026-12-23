@@ -162,6 +162,17 @@ describe('the four things still refused overnight (#4583)', () => {
     ])
     await passes(['curl -X DELETE http://localhost:3000/api/things/5', 'curl -X DELETE localhost:3000/api/things/5', 'curl -X DELETE http://[::1]:8787/x', 'curl -X DELETE https://app.test/x', 'curl https://api.example.com/v1/things'])
   })
+  test('a banned command find runs on what it finds is still found, and a search that names a tool runs nothing', async () => {
+    await refused([
+      ['find . -name x -exec git push --force origin x \\;', /^force push$/],
+      ['find . -type d -execdir git push -f \\;', /^force push$/],
+      ['find . -exec echo {} \\; -exec gh secret delete NAME \\;', 'change a secret with gh secret delete'],
+      [`find . -exec bash -c 'gh issue delete 5 --yes' \\;`, 'run gh issue delete'],
+      ['find . -name x -ok gh repo delete o/r --yes \\;', 'run gh repo delete'],
+      ['find . -exec wrangler delete {} +', 'delete with wrangler delete'],
+    ])
+    await passes(['find . -name git -print', 'find . -name wrangler -delete', 'find . -exec grep -l force {} +', 'find . -exec git status \\;'])
+  })
   test('a banned command inside a loop, a shell string or readable code is still found', () =>
     refused([
       [`for sh in /bin/bash /bin/zsh; do $sh -c 'git push --force origin x'; done`, /^force push$/],
@@ -171,7 +182,7 @@ describe('the four things still refused overnight (#4583)', () => {
 })
 
 describe('kept beside the four, because each protects something else', () => {
-  test('LESSONS.md, the awake marks and another session\'s checkout', async () => {
+  test('LESSONS.md and another session\'s checkout', async () => {
     expect(await bash('echo x >> payload/LESSONS.md')).toBe('write to LESSONS.md')
     expect(await tool('Edit', { file_path: `${REPO}/payload/LESSONS.md` })).toBe('write to LESSONS.md')
     expect(await bash('git checkout main', REPO)).toBe('run git checkout in a primary checkout')

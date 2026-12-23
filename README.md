@@ -19631,21 +19631,22 @@ is `hooks/branchmerged.ts`: its last commit is on the default branch, or is the 
 merged pull request from that branch, since a squash merge leaves no trace in git; one that cannot
 be told is refused, saying so. A branch GitHub answers "not found" for is gone only when the
 repository itself reads (a repository gh cannot see answers the same), and a delete pushed to an
-address or to a remote other than origin is judged in the repository that remote is. A merge has to go through `gh pr merge` or the merge helper: a merge through the
+address or to a remote other than origin is judged in the repository that remote is. A merge has to
+go through `gh pr merge` or the merge helper: a merge through the
 GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
 check run, since green checks rest on those. A merge is refused too where the repository it reaches
 cannot be told, `GH_HOST` names another host, or `GH_REPO` names a repository other than the
 checkout's. Beside the four stay LESSONS.md, the marks `/wake-here` writes, a branch switch in a
-primary checkout (since #3398 the checkout every `-C` leads to, each read from the one before it, and
-refused as one that cannot be told where the command names its repository or working folder apart by
-`--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`; the merge and deploy rules, the notes
-winding down keeps and its agreed cleanup branch place a git command from the same reading,
+primary checkout (since #3398 the checkout every `-C` leads to, each read from the one before it,
+and refused as one that cannot be told where the command names its repository or working folder
+apart by `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`; the merge and deploy rules, the
+notes winding down keeps and its agreed cleanup branch place a git command from the same reading,
 `hooks/gitplace.ts`, set out in docs/mods-design.md under "What #3398 changed"), and a `claude-sync`
 pull from anywhere but the live sync clone `~/claude-config-sync` or with its environment changed;
 since #1106 that clone's pull is claude-config's deploy step, so it runs overnight exactly when the
-night lets claude-config deploy (`mayDeploy`) and waits for the morning otherwise. Git in a throwaway
-repository under the temp folder (a path there, or one `mktemp` makes in the same line) goes ahead,
-force pushes and branch deletes included (#1124). At wake, the
+night lets claude-config deploy (`mayDeploy`) and waits for the morning otherwise. Git in a
+throwaway repository under the temp folder (a path there, or one `mktemp` makes in the same line)
+goes ahead, force pushes and branch deletes included (#1124). At wake, the
 overnight check reads GitHub and the disk for issues created, milestones touched, LESSONS.md changes
 and deploy runs since sleep began, and notes each one that needs Dan for the top of the report
 (a complete issue filed overnight is not one, and is said under Done, as below). It lists only what
@@ -19775,9 +19776,9 @@ whole rule. Dan's list,
 confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
 below, without naming the
 repositories (#2112). Labels are not judged
-overnight since #4583. `node ~/.claude/hooks/lib/changelog-entry.js required-labels <owner/name>
---needs-dan` still answers which label a repository's merge gate requires, for a session running the
-mod as it was before; its cases are `tests/gate-label-fixtures.ts`. At
+overnight since #4583. `changelog-entry.js required-labels --needs-dan` still answers which label a
+repository's merge gate requires, for a session running the mod as it was before; its cases are
+`tests/gate-label-fixtures.ts`. At
 `/sleep` each repository a worker with a goal is in that the file does not decide is asked about
 (each question waits ten minutes, a chosen limit, not a measurement; the answer written into this
 Mac's own file, so it is asked once on each Mac; "Go to sleep, no more questions" asks nothing
@@ -22177,7 +22178,8 @@ ahead. Deleting a label or a milestone itself counts under 4, while taking one o
 not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
 `gh auth setup-git`), a value written to a key value store, a call to this Mac itself, and a row
 deleted from a database by its address go ahead too. A database write made overnight is one you see
-only in the morning.
+only in the morning. The one database command refused is `supabase db reset` aimed at a live
+database (`--linked` or `--db-url`), because it empties it.
 
 A merge, a deploy, a push to a default branch and the four bans are read wherever the command is
 written: typed plainly, written out in inline code (`python3 -c`, `node -e`), or run by another

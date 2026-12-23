@@ -2178,7 +2178,8 @@ the ban list knowing that an action it does not name is approved.
      `firebase hosting:disable`, `aws s3 sync --delete`, a connector update whose input sets
      `paused`, `api.delete(` in a connector's code, and a curl that writes to a `/pause` address.
      Rows and tables in a database are not in this ban, a row deleted by its REST address included:
-     Dan allowed live database changes in the same answer. Rerunning a check
+     Dan allowed live database changes in the same answer. The one exception is `supabase db reset`
+     with `--linked` or `--db-url`, which empties a live database. Rerunning a check
      (`check-suites/N/rerequest`) is not a write to what green checks rest on.
   Green checks stay a condition of every merge, so a merge through the GitHub API is refused
   (`gh pr merge` and the merge helper are the routes the checks gate reads), and so are writes to
@@ -2193,9 +2194,11 @@ the ban list knowing that an action it does not name is approved.
   inline code, and the command handed to a program the reader does not look past (`noglob`,
   `chronic`, `unbuffer`, `script`, `op run --`, `mise exec --`, `doppler run --`, `builtin command`,
   a package runner): where a later word names gh, git, claude-sync, the merge helper or a service
-  tool, the words from there on are read again as a command. A printer or a searcher runs none of
-  its words, a package manager only what follows `exec`, `dlx`, `x` or `--`, and a program that
-  runs its command on another machine (ssh, docker) is left alone. The expansion only adds
+  tool, the words from there on are read again as a command. What `find -exec` runs is read by
+  mod-kit's own reader; any other searcher or printer is taken to run none of its words, so a call
+  inside `awk 'BEGIN{system(...)}'` is not seen. Of a package manager's words only those after
+  `exec`, `dlx`, `x` or `--` are read, and a program that runs its command on another machine (ssh,
+  docker) is left alone. The expansion only adds
   commands to judge: nothing is refused for being wrapped. A call code builds as it runs is not
   seen: that is the known gap this list accepts.
   Beside the four stay LESSONS.md, the awake marks, a branch switch in a primary checkout (H7), and

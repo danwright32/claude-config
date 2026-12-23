@@ -17,19 +17,3 @@ export const GATE_LABEL_FIXTURES = [
   {"name": "a caller that understands needsDan, about a repository the registry does not list", "flags": ["--needs-dan"], "registry": {"repos": [{"name": "Board", "repo": "acme/board", "changelogFrom": "2026-09-01", "announceChannel": "C0000TEST01"}]}, "repo": "acme/other", "today": "2026-11-21", "answer": {"state": "not-required", "labels": []}},
   {"name": "a caller that understands needsDan, with a registry that could not be read", "flags": ["--needs-dan"], "registry": null, "repo": "acme/board", "today": "2026-11-21", "answer": {"state": "unknown", "labels": []}}
 ]
-
-type GateLabelCase = { name: string; flags?: readonly string[]; registry: unknown; repo: string; today: string; answer: { state: string; labels: readonly Record<string, unknown>[] } }
-const CASES: readonly GateLabelCase[] = GATE_LABEL_FIXTURES
-/** The cases asked the way sleep mode asks: passing the flag that says it understands `needsDan`. */
-export const ASKED_BY_THE_MOD: readonly GateLabelCase[] = CASES.filter(c => (c.flags ?? []).includes('--needs-dan'))
-/** The cases asked with no flag, as a session running the mod as it was before #3665 asks. */
-export const ASKED_WITHOUT_THE_FLAG: readonly GateLabelCase[] = CASES.filter(c => !(c.flags ?? []).length)
-const named = (name: string): GateLabelCase => {
-  const found = ASKED_BY_THE_MOD.find(c => c.name === name)
-  if (!found || found.answer.state !== 'required') throw new Error(`the shared fixtures no longer hold the case "${name}" as a gated repository`)
-  return found
-}
-/** A gated repository naming no announcements channel, as sleep mode is answered about it: three labels. */
-export const GATED = named('a caller that understands needsDan, where the repository names no announcements channel')
-/** A gated repository naming an announcements channel, as sleep mode is answered about it: the announce label too. The first case, by the rule above. */
-export const GATED_AND_ANNOUNCING = named('a caller that understands needsDan, where the repository names an announcements channel')

@@ -416,7 +416,7 @@ describe('an owner whose every repository waits overnight (waitOwners)', () => {
   })
 })
 
-describe('a post from a folder that is no checkout, by the night\'s lists (#4382)', () => {
+describe('the ways the night closes a repository (#4382)', () => {
   const OWNED = JSON.stringify({
     v: 1,
     waitOwners: ['Studio-Partner'],

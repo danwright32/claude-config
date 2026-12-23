@@ -4,17 +4,11 @@ import { NEVER_ASKED, overnightRefusal, primaryFrom, readableWay, repoFromRemote
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { ghRepo, githubRepo } from './mod-kit/hooks/repo.ts'
 import { readCommands } from './read.ts'
-import { GH_REPO_FIXTURES } from './mod-kit/tests/gh-fixtures.ts'
 import { REPO_FIXTURES } from './mod-kit/tests/repo-fixtures.ts'
 
 // mod-kit's reader of a remote, as $.modkit.repo answers it: its byte for byte copy (#951).
 const github = async (remote: string) => githubRepo(remote)
 
-// Sleep mode phase 3 (#834): what is refused overnight, by effect and by the repository a call
-// reaches. Commands are read by mod-kit's own reader (its byte for byte copy under tests/mod-kit),
-// as the mod reads them, so a quoted separator is read as it is in a session (#730). The disk's
-// answers (which repository a folder's remotes name, whether a folder is a primary checkout) come
-// from a stand in Look, so each case says what the disk holds.
 const HOME = `${'/Users'}/x`
 const CWD = `${'/Users'}/x/repo`
 const REPOS: Record<string, string> = { [`${'/Users'}/x/repo`]: 'o/r', [`${'/Users'}/x/wt`]: 'o/r', [`${'/Users'}/x/theirs`]: 'other/x' }

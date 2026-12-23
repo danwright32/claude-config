@@ -4864,10 +4864,6 @@ test('asleep, a loop over shells written out runs, what it merges is still held,
   expect(await call($ as never, bash(`for sh in /bin/bash /bin/zsh; do read sh < shells.txt; $sh -c 'f() ( echo A-sub ); f'; done`, 'l8'))).toMatch(named)
 })
 
-// #3287: at 12:43 AM ET on 2026-11-19 a builder's python measurement was refused as code the reader
-// cannot read, with words telling it to look for no other way. It runs part of a file through exec,
-// which nobody can read before it runs, so it is still refused; the refusal now says what was seen
-// and how the same measurement is written so that it is read.
 test('asleep, inline code the reader cannot read runs, and a ban keeps its words whatever language runs it (#3287, #4583)', withDeps, async ($, on) => {
   const { clock } = world(on, { ...night({ mayDeploy: [], mergeOnly: [], closed: [] }) })
   await start($ as never, clock)

@@ -308,11 +308,6 @@ const pushToDefault = (args: string[], where: Where): string | undefined => {
   return undefined
 }
 
-/**
- * The two ways a merge can be sent that something else holds to a pinned head commit and its
- * checks: the merge helper, which pins every merge it sends and sends a bypass merge only after its
- * own gates, and a typed admin merge, which the overnight write rule hands to judgeAdminMerge.
- */
 export type PinnedForm = 'helper' | 'admin'
 /**
  * Which pinned form a command is, or undefined for neither. The helper's own gates are what hold a

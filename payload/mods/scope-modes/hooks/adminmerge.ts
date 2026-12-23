@@ -165,8 +165,6 @@ export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string,
 
   const p = pinned(g)
   if ('refuse' in p) return p.refuse
-  // A link names its own repository, which must be the one judged (the write rule reads it too),
-  // and must be exactly that repository's link to the PR, nothing more under it.
   if (p.link !== undefined) {
     const linked = await linkRepo(p.link).catch(() => null)
     const exact = linked !== null && [`${LINKED}${linked}/pull/${p.pr}`, `${LINKED}${linked}/pull/${p.pr}/`].includes(p.link)

@@ -5,11 +5,6 @@ import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { readCommands } from './read.ts'
 import { linkRepo } from './mod-kit/hooks/repo.ts'
 
-// #2125: an admin merge overnight, allowed only in a repository whose mergeOnly entry opts in
-// ("adminMerge": "green-pinned"), only for the PR and head commit the command pins, only as a
-// squash, and only when GitHub shows every required check on that commit passed. Commands are read
-// by mod-kit's own reader (its byte for byte copy), as the mod reads them; GitHub's answers come from
-// a stand in, so each case says what GitHub holds.
 const SHA = 'a'.repeat(40)
 const OTHER = 'b'.repeat(40)
 const gh = (command: string): ModKitGh => {
@@ -190,7 +185,7 @@ describe('GitHub must show the pinned commit green', () => {
     const odd = { ...green(), [`repos/o/r/commits/${SHA}/check-runs?per_page=100`]: { total_count: 1, check_runs: [{ name: 'test', status: 'completed' }] } }
     expect(await judge(PINNED, odd)).toBe("admin merge PR #846 in o/r, whose head commit's checks could not be read")
   })
-  test('a link to another repository is refused, though the write rule reads the link too', async () => {
+  test('a link to another repository than the one judged is refused', async () => {
     expect(await judge(`gh pr merge https://github.com/x/y/pull/846 --admin --squash --match-head-commit ${SHA}`)).toBe('admin merge PR #846 through a link to x/y from a checkout of o/r')
     expect(await judge(`gh pr merge https://github.com/O/R/pull/846 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()
   })
