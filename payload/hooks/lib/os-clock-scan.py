@@ -87,7 +87,8 @@ SYSTEM_IN_SHELL = re.compile(SYSTEM_TEXT + r"|\blstart\b")
 WALL_READ = re.compile(r"\bdate\b[^|;&)]*\+['\"]?%s|time\.time(?:_ns)?\(\)|(?<![.\w])time\(\)|"
                        r"datetime\.(?:utc)?now\(|Date\.now\(\)|new Date\(\)|EPOCHSECONDS|EPOCHREALTIME|"
                        r"printf[^|;&)]*%\(%s\)T|timeIntervalSince1970|gettimeofday")
-COMMENT = re.compile(r"^\s*(?:#|//|\*|/\*)")
+SLASHED = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".swift")
+SLASHED_RUNNER = re.compile(rb"\b(?:node|deno|bun|swift)\b")
 ACROSS = re.compile(r"\bos_clock_(?:on_wall|awake_since)\b|\bon_wall(?:_by)?\(")
 ASSIGNED = re.compile(r"(?:^|[\s;(])(?:local\s+|declare\s+(?:-\w+\s+)*|readonly\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
 START_READERS = {"process_started", "linux_process_started", "started", "parse_started", "proc_start", "lstart",
@@ -349,10 +350,35 @@ def used(names):
     return re.compile(r"\$\{?(?:%s)\b|(?<![\w$.\-/])(?:%s)(?![\w=.\-/(])" % (said, said))
 
 
-def shell_lines(lines):
+def is_slashed(path, first):
+    return path.endswith(SLASHED) or (first.startswith(b"#!") and SLASHED_RUNNER.search(first) is not None)
+
+
+def comments(lines, slashed):
+    if not slashed:
+        return {number for number, line in enumerate(lines, 1) if line.lstrip().startswith("#")}
+    said, inside = set(), False
+    for number, line in enumerate(lines, 1):
+        text = line.strip()
+        if inside:
+            end = text.find("*/")
+            inside = end < 0
+            if inside or not text[end + 2:].strip():
+                said.add(number)
+        elif text.startswith("//"):
+            said.add(number)
+        elif text.startswith("/*"):
+            end = text.find("*/", 2)
+            inside = end < 0
+            if inside or not text[end + 2:].strip():
+                said.add(number)
+    return said
+
+
+def shell_lines(lines, said):
     systems, walls = set(), set()
-    for line in lines:
-        if COMMENT.match(line):
+    for number, line in enumerate(lines, 1):
+        if number in said:
             continue
         names = ASSIGNED.findall(line)
         if not names:
@@ -365,7 +391,7 @@ def shell_lines(lines):
     walls -= systems
     system_used, wall_used = used(systems), used(walls)
     for number, line in enumerate(lines, 1):
-        if COMMENT.match(line):
+        if number in said:
             continue
         for span in spans(left_to_judge(line)):
             system = SYSTEM_IN_SHELL.search(span) or (system_used is not None and system_used.search(span))
@@ -421,8 +447,9 @@ def scan(root, listed):
         lines = text.splitlines()
         first = raw.split(b"\n", 1)[0]
         shell = is_shell(rel, first)
+        said = comments(lines, is_slashed(rel, first))
         for number, line in enumerate(lines, 1):
-            if COMMENT.match(line):
+            if number in said:
                 continue
             if WAKE.search(line):
                 findings.append((rel, number, "wake-time", line))
@@ -432,9 +459,9 @@ def scan(root, listed):
             if (SYSTEM_NUMBER if shell else SYSTEM_ELSEWHERE).search(judged) and WALL_READ.search(judged):
                 findings.append((rel, number, "one-line", line))
         if shell:
-            said = {number for r, number, rule, _ in findings if r == rel and rule == "one-line"}
-            findings.extend((rel, number, "one-line", lines[number - 1]) for number in shell_lines(lines)
-                            if number not in said)
+            named = {number for r, number, rule, _ in findings if r == rel and rule == "one-line"}
+            findings.extend((rel, number, "one-line", lines[number - 1]) for number in shell_lines(lines, said)
+                            if number not in named)
         if is_python(rel, first):
             ordered = start_order(text)
             if ordered is None:

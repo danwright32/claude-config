@@ -100,15 +100,29 @@ py_ahead() { python3 -B "$PY" ahead; }
 py_now() { python3 -B "$PY" now; }
 sh_ahead_handed() { os_clock_ahead 31537000; }
 sh_ahead() { os_clock_ahead; }
+a_number() { [[ "$1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; }
 agree() {
   local row="$1" under="$2" began first second took off
   began="$(date +%s)"
   first="$("$under" "$3")"; second="$("$under" "$4")"
   took=$(( $(date +%s) - began ))
+  if ! a_number "$first" || ! a_number "$second"; then
+    check "$row" "got '$first' and then '$second', and a reading that is no number cannot be compared"
+    return
+  fi
   off=$(( ${first%%.*} - ${second%%.*} ))
-  if [ -n "$first" ] && [ -n "$second" ] && [ "${off#-}" -le $(( took + 1 )) ]; then check "$row" ok
+  if [ "${off#-}" -le $(( took + 1 )) ]; then check "$row" ok
   else check "$row" "got '$first' and then '$second', which are further apart than the $took s between the two readings"; fi
 }
+says_five() { echo 5; }
+says_nothing() { :; }
+says_words() { echo "Traceback (most recent call last)"; }
+for pair in "says_five says_nothing:the second reading is empty" "says_nothing says_five:the first is" "says_nothing says_nothing:both are" "says_five says_words:one is no number"; do
+  readers="${pair%%:*}"; words="${pair##*:}"
+  out="$( pass=0; fail=0; agree "a row of two readings" sh_says "${readers% *}" "${readers#* }" 2>&1; echo "counted:$pass:$fail" )"
+  [[ "$out" == "FAIL: a row of two readings ("*"counted:0:1" ]] && check "agree: where $words, the row fails by its name" ok \
+    || check "agree: where $words, the row fails by its name" "it said: $out"
+done
 agree "ahead: Python reads the same gap whatever wall clock it is handed" unseamed py_ahead_handed py_ahead
 agree "os_clock_ahead: and so does the shell" unseamed sh_ahead_handed sh_ahead
 if [ -r /proc/uptime ] && [ -r /proc/stat ]; then
@@ -136,8 +150,12 @@ within() {
   local row="$1" want="$2" behind="$3" off
   shift 3
   read_live "$behind" "$@"
+  if ! a_number "$got"; then
+    check "$row" "got '$got', wanted '$want', and a reading that is no number cannot be compared"
+    return
+  fi
   off=$(( ${got%%.*} - want ))
-  if [ -n "$got" ] && [ "$off" -ge -1 ] && [ "$off" -le $(( took + 1 )) ]; then check "$row" ok
+  if [ "$off" -ge -1 ] && [ "$off" -le $(( took + 1 )) ]; then check "$row" ok
   else check "$row" "got '$got', wanted '$want', or past it by no more than the $took s the reading took"; fi
 }
 as_one() {
@@ -150,6 +168,11 @@ as_one() {
   done
   echo "SUITE-PART-UNMEASURED $row, because each of 5 readings took 2 s or more, and a gap that long is not read as none"
 }
+for reader in says_words says_nothing; do
+  out="$( pass=0; fail=0; within "a row of one reading" 5 0 "$reader" 2>&1; echo "counted:$pass:$fail" )"
+  [[ "$out" == "FAIL: a row of one reading ("*"counted:0:1" ]] && check "within: where $reader, the row fails by its name" ok \
+    || check "within: where $reader, the row fails by its name" "it said: $out"
+done
 for case in "a day ahead of the system's:86400" "a year ahead of it:31536000" "a day behind it:-86400"; do
   words="${case%%:*}"; shift_s="${case##*:}"
   within "ahead: Python, the wall clock $words" "$shift_s" "$shift_s" py ahead
@@ -385,6 +408,9 @@ U="$WORK/uses"
 mkdir -p "$U/tools"
 printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_lstart "$(LC_ALL=C ps -o lstart= -p "$1")") ))\n' "$WALL_NOW" > "$U/tools/helper_parsed_start.sh"
 printf '#!/usr/bin/env bash\ngap=$(( $(%s) - $(os_clock_now) ))\n' "$WALL_NOW" > "$U/tools/helper_now.sh"
+printf '#!/usr/bin/env bash\ncase "$1" in\n  *) age=$(( $(%s) - $(os_clock_now) )) ;;\nesac\n  # gap=$(( $(%s) - $(os_clock_now) ))\n' "$WALL_NOW" "$WALL_NOW" > "$U/tools/case_arm.sh"
+printf '/**\n * bootMs is Date.now() - os.uptime() * 1000\n */\n// and Date.now() - os.uptime() here\nexport const one = 1\n' > "$U/tools/only_said.ts"
+printf 'import os from "node:os"\nconst boot = 1\n  * (Date.now() - os.uptime() * 1000)\n/* since boot */ const again = Date.now() - os.uptime() * 1000\n' > "$U/tools/times.ts"
 printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_on_wall "$(os_clock_lstart "$(LC_ALL=C ps -o lstart= -p "$1")")") ))\n' "$WALL_NOW" > "$U/tools/brought_across.sh"
 printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_on_wall "$1") - $(os_clock_now) ))\n' "$WALL_NOW" > "$U/tools/across_beside_a_mix.sh"
 cat > "$U/tools/gap_by_hand.py" <<'EOS'
@@ -429,8 +455,10 @@ EOS
 out="$(scan_listed "$U")"; rc=$?
 is "a tree holding those lines exits 1" "$rc" "1"
 found="$(sed -n -E 's/^([^:]+):[0-9]+: ([a-z-]+): .*/\1 \2/p' <<< "$out" | sort -u | tr '\n' ';')"
-is "a start the shell helper parsed and the system's clock it read are system times beside a clock reading, a gap worked out by hand and the later of a start and a clock reading are named, a clock that wraps the wall clock is named where it is handed to on_wall_by, and what the helper brought across is passed" "$found" \
-  "tools/across_beside_a_mix.sh one-line;tools/gap_by_hand.py start-order;tools/helper_now.sh one-line;tools/helper_parsed_start.sh one-line;tools/later_of_two.py start-order;tools/wrapped_clock.py wrapped-clock;"
+is "a start the shell helper parsed and the system's clock it read are system times beside a clock reading, a gap worked out by hand and the later of a start and a clock reading are named, a clock that wraps the wall clock is named where it is handed to on_wall_by, a mix in the last arm of a case or on a line that opens with a times sign is named, and what the helper brought across or a comment only says is passed" "$found" \
+  "tools/across_beside_a_mix.sh one-line;tools/case_arm.sh one-line;tools/gap_by_hand.py start-order;tools/helper_now.sh one-line;tools/helper_parsed_start.sh one-line;tools/later_of_two.py start-order;tools/times.ts one-line;tools/wrapped_clock.py wrapped-clock;"
+is "the case arm is named once: the line a shell comment holds beside it is not" "$(grep -c '^tools/case_arm.sh:' <<< "$out")" "1"
+is "a line of TypeScript that opens with a times sign, and code after a comment that closed, are both named" "$(grep -c '^tools/times.ts:' <<< "$out")" "2"
 
 mkdir -p "$WORK/helper/payload/hooks/lib" "$WORK/helper/tools" "$WORK/helper/carried"
 printf '#!/usr/bin/env bash\nsysctl -n %s %s\n' "$WAKE_KEY" "$BOOT_KEY" > "$WORK/helper/payload/hooks/lib/os-clock.sh"
