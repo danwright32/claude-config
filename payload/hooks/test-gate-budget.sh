@@ -41,7 +41,11 @@ if [ ! -f "$LIB" ]; then
   exit 1
 fi
 cp "$LIB" "$WORK/gate-budget.sh"
-cp "${LIB%/*}/own-group.sh" "$WORK/own-group.sh" 2>/dev/null
+if ! cp "${LIB%/*}/own-group.sh" "$WORK/own-group.sh"; then
+  echo "FAIL: ${LIB%/*}/own-group.sh could not be copied beside the library under test, so every case would run a gate with no stop of its own."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
 
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
@@ -49,6 +53,9 @@ bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
 check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:1200}"; fi; }
 check_not(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must not contain: $2"; echo "  actual: ${3:0:1200}"; fi; }
 check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
+
+bare_loaded="$(cd "$WORK" && PATH=/usr/bin:/bin /bin/bash -c '. gate-budget.sh; declare -F og_start og_wait og_said og_restore >/dev/null && echo loaded' 2>&1)"
+check_eq "#5163 sourced by a bare file name from its own folder, the library still loads lib/own-group.sh beside it" "loaded" "$bare_loaded"
 
 # The stand in for a gate. Its numbers, its clock and what its run does come from the
 # environment. W is the folder the run leaves its marks in: child.pid for the step it holds open,
