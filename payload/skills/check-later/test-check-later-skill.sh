@@ -3,7 +3,7 @@
 #
 # The skill writes rows to a Slack list by column KEY, so a key that drifts from the list's schema
 # writes nothing or the wrong column; a session may start it itself, as may Dan typing it or the end
-# of turn hook sending a session to it, but nothing is written before Dan picks; and the list's
+# of turn hook sending a session to it, and rows are written under his standing answer; and the list's
 # Reminder Saved box is Dan's own record that he set the reminder, so the skill must never tick it.
 # Nothing here reaches Slack. CHECK_LATER_SKILL points the suite at another copy, which is how a
 # broken copy is shown to fail.
@@ -32,7 +32,7 @@ front="$(awk 'NR==1 && $0=="---" {on=1; next} on && $0=="---" {exit} on {print}'
 check "its name is check-later" "$(grep -qx 'name: check-later' <<< "$front" && echo ok || echo "frontmatter: $front")"
 # #2532, Dan 2026-11-09: "there's no reason you shouldn't be able to start that yourself". A session
 # that knows a step is due at a later time starts the skill through the Skill tool, so the frontmatter
-# must not switch model invocation off; the guard that stays is step 6, nothing written before Dan picks.
+# must not switch model invocation off; step 6 writes rows under Dan's standing answer (2026-12-22).
 check "a session can start it through the Skill tool" \
   "$(grep -q '^disable-model-invocation:' <<< "$front" && echo "frontmatter still sets disable-model-invocation" || echo ok)"
 check "the description says a session starts it itself when work is due at a later time" \
@@ -44,8 +44,8 @@ check "that section says what a session may schedule" \
   "$(grep -qi 'A session may schedule' <<< "$self_section" && echo ok || echo "no 'A session may schedule'")"
 check "that section says what a session may not schedule" \
   "$(grep -qi 'A session may not' <<< "$self_section" && echo ok || echo "no 'A session may not'")"
-check "that section keeps Dan's pick before any row is written" \
-  "$(grep -qi 'Nothing is written before Dan picks' <<< "$self_section" && echo ok || echo "no approval rule in the section")"
+check "that section writes a row under Dan's standing answer and tells him of it" \
+  "$(grep -qi 'standing answer' <<< "$self_section" && grep -qF 'Decided for you' <<< "$self_section" && echo ok || echo "no standing answer, or no telling him, in the section")"
 check "the description says the end of turn hook starts it too" \
   "$(grep -qi 'end of turn' <<< "$front" && echo ok || echo "the description says nothing of the end of turn hook")"
 check "its trigger is /check-later" "$(grep -qx 'trigger: /check-later' <<< "$front" && echo ok || echo "no trigger line")"
@@ -60,8 +60,11 @@ check "it never ticks Reminder Saved itself" \
 check "it pins the reminder card" "$(grep -qF 'mcp__manual-steps__steps' "$SKILL" && echo ok || echo "no card tool")"
 check "the description is one line" "$(grep -qi 'ONE line with no line breaks' "$SKILL" && echo ok || echo "no one line rule")"
 check "it reads the list back after writing" "$(grep -qi 'read the list back' "$SKILL" && echo ok || echo "no read back")"
-check "it shows Dan each draft before writing" \
-  "$(grep -qi 'Nothing is written before Dan picks' "$SKILL" && echo ok || echo "no approval before write")"
+step6="$(awk '/^### 6\. /{on=1; next} /^### /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
+check "step 6 adds each row under the standing answer it names, with no question" \
+  "$(grep -qF 'standing-answers.json' <<< "$step6" && grep -qF '`reminders`' <<< "$step6" && grep -qi 'with no question' <<< "$step6" && echo ok || echo "no standing answer in step 6")"
+check "with no standing answer to read, step 6 shows Dan each draft and writes nothing he did not pick" \
+  "$(grep -qi 'does not read' <<< "$step6" && grep -qi 'show him each draft first' <<< "$step6" && grep -qi 'write nothing he did not pick' <<< "$step6" && echo ok || echo "no approval where the standing answer is missing")"
 check "it counts a wait from going live, not the merge" \
   "$(grep -qi 'A merge time is not a live time' "$SKILL" && echo ok || echo "no live time rule")"
 # #1487, Dan's decision of 2026-10-22 (picker answer "Keep the exact time"): a wait that ends on a
@@ -121,8 +124,8 @@ check "the section runs it before the reflection and the issue review" \
   "$(grep -qF 'before any SESSION REFLECTION or ISSUE REVIEW' <<< "$hook_section" && echo ok || echo "no ordering before the reflection and review")"
 check "an item step 5 matches is left out with no question" \
   "$(grep -qi 'step 5 matches is already on the list' <<< "$hook_section" && grep -qi 'no question and no line' <<< "$hook_section" && echo ok || echo "no rule leaving a step 5 match out silently")"
-check "the section keeps step 6 showing every row before anything is written" \
-  "$(grep -qi 'step 6 still shows' <<< "$hook_section" && grep -qi 'Nothing is written before Dan picks' <<< "$hook_section" && echo ok || echo "the section does not keep step 6's approval")"
+check "every other item goes through the same steps as when Dan types it" \
+  "$(grep -qi 'Everything else runs as when Dan types it' <<< "$hook_section" && echo ok || echo "the section does not send the rest through the steps")"
 check "the skill holds no long dash" \
   "$(perl -CSD -ne '$f = 1 if /[\x{2013}\x{2014}]/; END { exit($f ? 1 : 0) }' "$SKILL" && echo ok || echo "found one")"
 
