@@ -25,7 +25,8 @@ boot. The rules:
   start-order   Python orders (<, <=, >, >=) a system time against anything that is not one, or
                 subtracts one from or against a reading of the wall clock (time.time(), a time()
                 imported from time, datetime.now(), a file's stamp) or a name the function gave one
-                to. A system time is what a reader returns: one known by name (START_READERS), or a
+                to, or takes the min or max of one and such a reading. A system time is what a reader
+                returns: one known by name (START_READERS), the helper's own os_clock.now(), or a
                 function of the same file whose own code calls one or names ps's lstart or etime, the
                 boot or wake key, or /proc's uptime or boot time. It is followed through the names,
                 attributes and keys a function assigns it to and through a loop over it; of several
@@ -35,9 +36,22 @@ boot. The rules:
   one-line      one line holds both a system time read as a number and a reading of the wall clock.
                 In a shell, also: one arithmetic expression or one test holds a system time, or a
                 variable the file assigned one to, beside a reading of the wall clock or a variable
-                assigned one. A line that calls the shell helper (os_clock_) is not judged.
+                assigned one. What the shell helper parsed or read (os_clock_lstart, os_clock_now) is
+                a system time like any other. Only what the helper brought across is left out: a
+                call of os_clock_on_wall, os_clock_awake_since, on_wall( or on_wall_by( is cut from
+                the line with everything handed to it, and the rest of the line is judged.
+  wrapped-clock in Python that calls on_wall_by, a lambda or a function that only returns a reading of
+                the wall clock. on_wall_by brings a moment across only for time.time itself and
+                takes any other clock for a test's stand in, so a wrapper handed to it brings
+                nothing across and says nothing.
 
 What it cannot see:
+
+  - a wrapper of the wall clock that is made in another file, or does more than return the reading,
+    and is then handed to on_wall_by;
+  - on a line that brings one value across, a mix among what was handed to the helper, and in a
+    shell a helper call that is not the first word of its `$( )`, where the rest of the line after
+    its name goes unjudged;
 
   - a system time that arrives as a parameter, or in a record or a row another function or file
     made, or from a reader in another file whose name is not in START_READERS. A rule that went by
@@ -65,7 +79,7 @@ SHELL = (".sh", ".bash", ".zsh")
 WAKE = re.compile(r"kern\.waketime")
 LSTART_PARSE = re.compile(r"strptime\([^\n]*%a %b %[de] %(?:H:%M:%S|T) %Y")
 SYSTEM_TEXT = (r"kern\.boottime|kern\.waketime|\bbtime\b|/proc/uptime|p_starttime|pbi_start_tv|"
-               r"ri_proc_start_abstime|process_started\(|os_clock_lstart")
+               r"ri_proc_start_abstime|process_started\(|os_clock_lstart|os_clock_now\b")
 SYSTEM_NUMBER = re.compile(SYSTEM_TEXT)
 SYSTEM_ELSEWHERE = re.compile(SYSTEM_TEXT + r"|\bos\.uptime\(|process\.uptime\(|systemUptime|[Bb]oot_?[Tt]ime|"
                               r"create_time\(|boot_time\(")
@@ -74,7 +88,7 @@ WALL_READ = re.compile(r"\bdate\b[^|;&)]*\+['\"]?%s|time\.time(?:_ns)?\(\)|(?<![
                        r"datetime\.(?:utc)?now\(|Date\.now\(\)|new Date\(\)|EPOCHSECONDS|EPOCHREALTIME|"
                        r"printf[^|;&)]*%\(%s\)T|timeIntervalSince1970|gettimeofday")
 COMMENT = re.compile(r"^\s*(?:#|//|\*|/\*)")
-SHELL_HELPER = re.compile(r"\bos_clock_[a-z_]+\b")
+ACROSS = re.compile(r"\bos_clock_(?:on_wall|awake_since)\b|\bon_wall(?:_by)?\(")
 ASSIGNED = re.compile(r"(?:^|[\s;(])(?:local\s+|declare\s+(?:-\w+\s+)*|readonly\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
 START_READERS = {"process_started", "linux_process_started", "started", "parse_started", "proc_start", "lstart",
                  "pinned_start", "stream_started", "create_time", "boot_time", "linux_now"}
@@ -119,6 +133,39 @@ def brought_across(node):
     return any(called(n) in ON_WALL for n in ast.walk(node))
 
 
+def systems_now(node):
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) or node.func.attr != "now":
+        return False
+    owner = node.func.value
+    return (owner.attr if isinstance(owner, ast.Attribute) else owner.id if isinstance(owner, ast.Name) else None) \
+        == "os_clock"
+
+
+def closes_at(line, opened):
+    depth, end = 0, opened
+    while end < len(line):
+        depth += (line[end] == "(") - (line[end] == ")")
+        end += 1
+        if depth == 0:
+            break
+    return end
+
+
+def left_to_judge(line):
+    while True:
+        m = ACROSS.search(line)
+        if m is None:
+            return line
+        if m.group(0).endswith("("):
+            line = line[:m.start()] + line[closes_at(line, m.end() - 1):]
+            continue
+        opened = line.rfind("$(", 0, m.start())
+        if opened != -1 and not line[opened + 2:m.start()].strip():
+            line = line[:opened] + line[closes_at(line, opened + 1):]
+        else:
+            line = line[:m.start()]
+
+
 def key_of(node):
     if isinstance(node, ast.Name):
         return node.id
@@ -149,7 +196,7 @@ class File:
 
     def reads_system(self, definition):
         for n in ast.walk(definition):
-            if n is not definition and called(n) in self.readers:
+            if n is not definition and (called(n) in self.readers or systems_now(n)):
                 return True
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and SYSTEM_SAID.search(n.value):
                 return True
@@ -184,7 +231,7 @@ class File:
             n = todo.pop()
             if called(n) in OPAQUE:
                 continue
-            if called(n) in self.readers or key_of(n) in held:
+            if called(n) in self.readers or systems_now(n) or key_of(n) in held:
                 return True
             part = part_named(n)
             if part is not None and not TIME_NAMED.search(part) and key_of(n.value) in held:
@@ -265,7 +312,19 @@ def start_order(source):
                 if (f.holds_system(n.left, systems) and f.reads_wall(n.right, walls)) \
                         or (f.holds_system(n.right, systems) and f.reads_wall(n.left, walls)):
                     found.add(n.lineno)
-    return found
+            elif called(n) in ("min", "max"):
+                if any(f.holds_system(a, systems) for a in n.args) and \
+                        any(f.reads_wall(a, walls) and not f.holds_system(a, systems) for a in n.args):
+                    found.add(n.lineno)
+    wrapped = set()
+    if any(called(n) == "on_wall_by" for n in ast.walk(tree)):
+        for n in ast.walk(tree):
+            body = n.body if isinstance(n, ast.Lambda) else \
+                n.body[0].value if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and len(n.body) == 1 \
+                and isinstance(n.body[0], ast.Return) else None
+            if isinstance(body, ast.Call) and not body.args and f.reads_wall(body):
+                wrapped.add(n.lineno)
+    return found, wrapped
 
 
 def spans(line):
@@ -306,9 +365,9 @@ def shell_lines(lines):
     walls -= systems
     system_used, wall_used = used(systems), used(walls)
     for number, line in enumerate(lines, 1):
-        if COMMENT.match(line) or SHELL_HELPER.search(line):
+        if COMMENT.match(line):
             continue
-        for span in spans(line):
+        for span in spans(left_to_judge(line)):
             system = SYSTEM_IN_SHELL.search(span) or (system_used is not None and system_used.search(span))
             wall = WALL_READ.search(span) or (wall_used is not None and wall_used.search(span))
             if system and wall:
@@ -369,8 +428,8 @@ def scan(root, listed):
                 findings.append((rel, number, "wake-time", line))
             if LSTART_PARSE.search(line):
                 findings.append((rel, number, "lstart-parse", line))
-            if (SYSTEM_NUMBER if shell else SYSTEM_ELSEWHERE).search(line) and WALL_READ.search(line) \
-                    and not SHELL_HELPER.search(line):
+            judged = left_to_judge(line)
+            if (SYSTEM_NUMBER if shell else SYSTEM_ELSEWHERE).search(judged) and WALL_READ.search(judged):
                 findings.append((rel, number, "one-line", line))
         if shell:
             said = {number for r, number, rule, _ in findings if r == rel and rule == "one-line"}
@@ -381,8 +440,9 @@ def scan(root, listed):
             if ordered is None:
                 unparsed.append(rel)
             else:
-                findings.extend((rel, number, "start-order", lines[number - 1] if number <= len(lines) else "")
-                                for number in sorted(ordered))
+                for rule, numbers in zip(("start-order", "wrapped-clock"), ordered):
+                    findings.extend((rel, number, rule, lines[number - 1] if number <= len(lines) else "")
+                                    for number in sorted(numbers))
     return findings, read, unparsed
 
 

@@ -20,8 +20,11 @@ when they differ.
                        against a wall clock stamp (a file's time, a transcript's, time.time())
   on_wall_by(moment, clock)  the same for a caller that reads the wall clock through a function a
                        test may stand in for: with a stand in (anything but time.time) and no word on
-                       the system's clock, the moment comes back as the test wrote it
-  lstart(text)         `Wed Nov 25 10:18:10 2026`, a process's start as ps prints it under LC_ALL=C in
+                       the system's clock, the moment comes back as the test wrote it. So real
+                       code hands in time.time itself, never a function that wraps it: a wrapper
+                       is taken for a stand in and brings nothing across, and the scan names one
+                       (wrapped-clock) only where it is made in the file that hands it in
+  lstart(text)        `Wed Nov 25 10:18:10 2026`, a process's start as ps prints it under LC_ALL=C in
                        this machine's zone, in epoch seconds on the system's clock, or None
 
 Where the two are one clock (macOS, where the kernel stamps a start with the same clock a program

@@ -335,6 +335,58 @@ printf 'import time\n\n\ndef oldest(rows):\n    now = time.time()\n    return [p
 scan_listed "$WORK/unseen" >/dev/null; rc=$?
 is "KNOWN GAP, as the scan's own description says: a start time that arrives in rows another function made is not seen" "$rc" "0"
 
+echo "the scan judges a line that names the helper, and passes only what the helper brought across"
+U="$WORK/uses"
+mkdir -p "$U/tools"
+printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_lstart "$(LC_ALL=C ps -o lstart= -p "$1")") ))\n' "$WALL_NOW" > "$U/tools/helper_parsed_start.sh"
+printf '#!/usr/bin/env bash\ngap=$(( $(%s) - $(os_clock_now) ))\n' "$WALL_NOW" > "$U/tools/helper_now.sh"
+printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_on_wall "$(os_clock_lstart "$(LC_ALL=C ps -o lstart= -p "$1")")") ))\n' "$WALL_NOW" > "$U/tools/brought_across.sh"
+printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_on_wall "$1") - $(os_clock_now) ))\n' "$WALL_NOW" > "$U/tools/across_beside_a_mix.sh"
+cat > "$U/tools/gap_by_hand.py" <<'EOS'
+import time
+
+
+def gap(os_clock):
+    return time.time() - os_clock.now()
+EOS
+cat > "$U/tools/later_of_two.py" <<'EOS'
+import time
+
+
+def later(pid, process_started):
+    return max(float(process_started(pid)),
+               time.time())
+EOS
+cat > "$U/tools/wrapped_clock.py" <<'EOS'
+import time
+
+
+class Watch:
+    def __init__(self, os_clock):
+        self.os_clock = os_clock
+        self.clock = lambda: time.time()
+
+    def began(self, started):
+        return self.os_clock.on_wall_by(float(started), self.clock)
+EOS
+cat > "$U/tools/clock_handed_in.py" <<'EOS'
+import time
+
+
+class Watch:
+    def __init__(self, os_clock, clock=time.time):
+        self.os_clock = os_clock
+        self.clock = clock
+
+    def began(self, started):
+        return self.os_clock.on_wall_by(float(started), self.clock)
+EOS
+out="$(scan_listed "$U")"; rc=$?
+is "a tree holding those lines exits 1" "$rc" "1"
+found="$(sed -n -E 's/^([^:]+):[0-9]+: ([a-z-]+): .*/\1 \2/p' <<< "$out" | sort -u | tr '\n' ';')"
+is "a start the shell helper parsed and the system's clock it read are system times beside a clock reading, a gap worked out by hand and the later of a start and a clock reading are named, a clock that wraps the wall clock is named where it is handed to on_wall_by, and what the helper brought across is passed" "$found" \
+  "tools/across_beside_a_mix.sh one-line;tools/gap_by_hand.py start-order;tools/helper_now.sh one-line;tools/helper_parsed_start.sh one-line;tools/later_of_two.py start-order;tools/wrapped_clock.py wrapped-clock;"
+
 mkdir -p "$WORK/helper/payload/hooks/lib" "$WORK/helper/tools" "$WORK/helper/carried"
 printf '#!/usr/bin/env bash\nsysctl -n %s %s\n' "$WAKE_KEY" "$BOOT_KEY" > "$WORK/helper/payload/hooks/lib/os-clock.sh"
 printf 'import time\nLSTART = time.%s("Wed Nov 25 10:18:10 2026", "%%a %%b %%d %%H:%%M:%%S %%Y")\n' "$PARSE" > "$WORK/helper/payload/hooks/lib/os_clock.py"
@@ -352,10 +404,14 @@ printf '#!/usr/bin/env bash\necho a line more than the helper has\nsysctl -n %s 
 out="$(scan_listed "$WORK/helper")"; rc=$?
 is "the helper's lines in a file that is not the helper are scanned like any other file" "$rc" "1"
 [[ "$out" == *"tools/copied-helper.sh:"*"wake-time"* ]] && check "and the read of the wake time is found" ok || check "and the read of the wake time is found" "$out"
-if [ -n "$ROOT" ] && [ -d "$ROOT" ]; then
-  cmp -s "$PY" "$ROOT/payload/skills/verification-guides/scripts/os_clock.py" \
-    && check "the copy the verification skill carries for a run's own copy of its scripts is the helper byte for byte" ok \
-    || check "the copy the verification skill carries for a run's own copy of its scripts is the helper byte for byte" "payload/skills/verification-guides/scripts/os_clock.py differs from payload/hooks/lib/os_clock.py: change both together"
+CARRIED="$DIR/../skills/verification-guides/scripts/os_clock.py"
+carried_row="the copy the verification skill carries for a run's own copy of its scripts is the helper byte for byte"
+if [ ! -d "${CARRIED%/*}" ]; then
+  echo "SUITE-PART-UNMEASURED the helper against the copy the verification skill carries, because ${CARRIED%/*} is not a folder here"
+elif cmp -s "$PY" "$CARRIED"; then
+  check "$carried_row" ok
+else
+  check "$carried_row" "$CARRIED differs from $PY or is missing: change both together"
 fi
 
 mkdir -p "$WORK/empty"
