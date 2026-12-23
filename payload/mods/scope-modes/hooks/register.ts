@@ -1653,7 +1653,6 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
   )
 }
 // `kept`: the call is kept in this session's state and put to Dan when sleep mode ends (#1665).
-// Code the reader could not read is told how to be written so that it can be (#3287, readableWay).
 const overnightDeny = (what: string, kept = false) =>
   `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
 
@@ -2128,8 +2127,6 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   let s = `Sleep mode is on until ${endSaid(record.until, now)}.${unstarted ? ` ${unstarted}` : ''} Enrolled to work overnight: ${enrolled}.`
   if (e.left) s += ` Not enrolled: ${e.left} session${e.left === 1 ? '' : 's'} that ${e.left === 1 ? 'is' : 'are'} not interactive or ${e.left === 1 ? 'has' : 'have'} not said.`
   if (e.unknown) s += ` Other sessions may be missing: ${e.unknown}.`
-  // A worker with a goal that stands in no checkout (#4382) can write to GitHub only as the overnight
-  // rules let a post from there, so where it can is said before Dan sleeps.
   s += goals.said + startSaid + closedSentence(repos) + issues.said + unnoted + tookOver
   // This session's report, when it works tonight (#1287), is named before the start renders it, so
   // it exists from the first minute, header first, and a night that ends badly still has one (#835, L10).

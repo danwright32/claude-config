@@ -155,10 +155,6 @@ export const adminMergeNightRefusal = (night: unknown, repo: string): string | u
   return undefined
 }
 
-/**
- * Why an admin merge is refused tonight in `repo` (the repository the overnight write rule resolved
- * it to), or undefined when it may run. `night` is the sleep record's lists, as settled at bedtime.
- */
 export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string, api: GhJson, linkRepo: LinkRepo): Promise<string | undefined> => {
   const byLists = adminMergeNightRefusal(night, repo)
   if (byLists !== undefined) return byLists

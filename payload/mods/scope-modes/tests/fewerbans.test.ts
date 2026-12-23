@@ -20,13 +20,13 @@ const look: Look = {
   isPrimary: async dir => (dir === WORKTREE ? false : dir === REPO || dir === OTHER ? true : null),
   branchMerged: async (at, branch) => {
     places.push(at)
-    return UNKNOWN.has(branch) ? null : MERGED.has(branch)
+    return at.repo === null || UNKNOWN.has(branch) ? null : MERGED.has(branch)
   },
 }
 
 const read = async (text: string) => readCommands(text)
-const bash = (command: string, cwd = WORKTREE) =>
-  overnightRefusal({ tool: 'Bash', input: { command }, raw: command, commands: readCommands(command), writes: commandWrites(command, cwd, HOME), cwd, home: HOME, read }, look)
+const bash = (command: string, cwd = WORKTREE, set: { ghRepo?: string | null; ghHost?: string } = {}) =>
+  overnightRefusal({ tool: 'Bash', input: { command }, raw: command, commands: readCommands(command), writes: commandWrites(command, cwd, HOME), cwd, home: HOME, read, ...set }, look)
 const tool = (name: string, input: Record<string, unknown> = {}) =>
   overnightRefusal({ tool: name, input, raw: '', commands: [], writes: { files: [], changes: [], unnamed: [] }, cwd: WORKTREE, home: HOME, read }, look)
 
@@ -333,6 +333,26 @@ describe('a merge, a deploy or a push to the default branch is judged wherever i
     expect(await bash(c)).toBeUndefined()
     expect(await held(c)).toBeUndefined()
     expect(await bash(`${c}\ngit push --force origin x`)).toBe('force push')
+  })
+  test('a command whose name starts with f is still found in inline code, a Python f string included', async () => {
+    const code = (text: string) => `python3 -c 'import os; os.system(${text})'`
+    expect(await bash(code('"fly scale count 0"'))).toBe('pause with fly scale count 0')
+    expect(await bash(code('"flyctl apps destroy x"'))).toBe('delete with flyctl apps destroy')
+    expect(await bash(code('"firebase hosting:disable"'))).toBe('pause with firebase hosting:disable')
+    expect(await bash(code('f"wrangler delete {name}"'))).toBe('delete with wrangler delete')
+    expect(await bash(code('"gha_gh issue delete 5 --yes"'))).toBe('run gh issue delete')
+  })
+  test('a branch deleted through the API is judged in the repository gh will reach, or refused when that cannot be told', async () => {
+    const remove = 'gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/shipped'
+    const untold = 'delete the branch shipped, and whether its work is merged could not be told'
+    expect(await bash(remove)).toBeUndefined()
+    expect(await bash(`GH_REPO=x/y ${remove}`)).toBe(untold)
+    expect(await bash(remove, WORKTREE, { ghHost: 'git.example.com' })).toBe(untold)
+    expect(await bash(`${remove} --hostname git.example.com`)).toBe(untold)
+    expect(await bash(remove, WORKTREE, { ghRepo: null })).toBe(untold)
+    places.length = 0
+    expect(await bash(remove, WORKTREE, { ghRepo: 'x/y' })).toBeUndefined()
+    expect(places.map(at => at.repo)).toEqual(['x/y'])
   })
   test('a gh call sent through the shared allowance helper is judged as that gh call', async () => {
     const through = (rest: string) => `bash -c 'source ~/.claude/hooks/lib/gh-allowance.sh && gha_gh ${rest}'`

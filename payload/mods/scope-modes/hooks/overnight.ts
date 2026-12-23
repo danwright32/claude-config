@@ -34,10 +34,6 @@ export type OvernightCall = {
   ghHost?: string
   /** mod-kit's reader of a command line, for text the call hands a command as a word (#1132). */
   read: (text: string) => Promise<Cmd[]>
-  /**
-   * The judge of a `gh pr merge --admin` that passed the repository rule (adminmerge.ts, #2125): why
-   * it is refused, or undefined to allow it. Absent, every admin merge is refused.
-   */
   adminMerge?: (gh: ModKitGh, repo: string) => Promise<string | undefined>
 }
 
@@ -532,7 +528,9 @@ const ghRefusal = async (c: Cmd, dir: string | null, call: OvernightCall, look: 
   const ban = ghBan(c.gh)
   if (!ban) return undefined
   if ('refuse' in ban) return ban.refuse
-  return deleteRefusal([ban.deletes.branch], { dir, ...(ban.deletes.repo !== undefined ? { repo: ban.deletes.repo } : {}), remote: true }, look)
+  const elsewhere = hidden(call) !== undefined || otherHost(call) !== undefined || hasFlag(c.gh as ModKitGh, '--hostname')
+  const repo = elsewhere ? null : ban.deletes.repo === undefined ? call.ghRepo : ban.deletes.repo
+  return deleteRefusal([ban.deletes.branch], { dir, ...(repo !== undefined ? { repo } : {}), remote: true }, look)
 }
 
 const commandsRefusal = async (commands: readonly Cmd[], from: string | null, call: OvernightCall, look: Look): Promise<string | undefined> => {

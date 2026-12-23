@@ -258,12 +258,12 @@ const INLINE_CODE_FLAG = /^-\w*[ce]$/
 const SHELL_SCRIPT = /[^/]\.sh$/
 const NESTING = 3
 
-const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|curl|wget|cd|env|sudo|bash|sh|zsh|npx|bunx|pnpm|yarn|npm|claude-sync|[^\\s/]+\\.sh|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)
+const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|${GH_THROUGH_ALLOWANCE}|curl|wget|cd|env|sudo|bash|sh|zsh|npx|bunx|pnpm|yarn|npm|claude-sync|[^\\s/]+\\.sh|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)
 
 export const codeLines = (code: string): string[] =>
   code
     .split(/[\n;()]+/)
-    .map(piece => piece.replace(/["'`]\s*,\s*["'`]/g, ' ').replace(/^[\s["'`f]+|[\s\]"'`,]+$/g, '').trim())
+    .map(piece => piece.replace(/["'`]\s*,\s*["'`]/g, ' ').replace(/^(?:[\s["'`]|f(?=["'`]))+|[\s\]"'`,]+$/g, '').trim())
     .filter(piece => RUNS.test(piece))
 
 const PLAIN_WORD = /^[\w@%+=:,./~-]+$/
