@@ -671,6 +671,11 @@ describe('one rule for an act, whichever route sends it (review of #4583)', () =
       ['noglob gh issue comment 5 --body "$(gh secret set X)"', /^change a secret/],
     ])
   })
+  test('a list of separate commands in code is read one by one, whatever the first one is', () =>
+    refused([
+      [`python3 -c 'import os\nfor c in ["./build.sh", "wrangler delete"]: os.system(c)'`, /^delete with wrangler delete/],
+      [`python3 -c 'import os\nfor c in ["bash", "git push --force"]: os.system(c)'`, /^force push$/],
+    ]))
   test("wget's own short flags are not curl's", () =>
     passes(['wget -d https://api.mailgun.net/v3/x/events', `wget -d ${API}/graphql`, 'wget -F https://api.resend.com/emails/abc', 'wget -X /private https://api.example.com/things']))
   test('stopping something on this Mac is not pausing an outside service', async () => {

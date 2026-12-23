@@ -46,7 +46,7 @@ export const asTyped = (word: string): string => (PLAIN_WORD.test(word) ? word :
 const COMMAND_ENDS = /&&|\|\||[;|&\n(){}]/
 const SETTINGS = /^(?:\w+=\S*\s+)*/
 
-export const codeLines = (code: string, startsCommand: RegExp, python: boolean): string[] => {
+export const codeLines = (code: string, startsCommand: RegExp, takesText: (program: string) => boolean, python: boolean): string[] => {
   const runs: string[][] = []
   let before: Literal | undefined
   for (const literal of python ? pythonLiterals(code) : otherLiterals(code)) {
@@ -59,6 +59,7 @@ export const codeLines = (code: string, startsCommand: RegExp, python: boolean):
   const holdsCommand = (text: string): boolean => /\s/.test(text.trim()) && text.split(COMMAND_ENDS).some(starts)
   return runs.flatMap(run => {
     const joined = run.map(asTyped).join(' ')
-    return run.length > 1 && starts(joined) ? [joined] : run.filter(holdsCommand)
+    const whole = run.length > 1 && starts(joined) ? [joined] : []
+    return whole.length && takesText(run[0] as string) ? whole : [...whole, ...run.filter(holdsCommand)]
   })
 }

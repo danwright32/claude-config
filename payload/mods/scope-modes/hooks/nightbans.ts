@@ -335,6 +335,7 @@ const wrappedCommand = (c: Cmd): string | undefined => {
 }
 
 const PYTHON = /^python[\d.]*$/
+const takesText = (program: string): boolean => ['gh', GH_THROUGH_ALLOWANCE, 'git', 'curl', 'wget', ...SERVICE_CLIS, ...MAILERS].includes(toolOf(program))
 const OPENS: Cmd = { words: ['('] }
 const CLOSES: Cmd = { words: [')'] }
 
@@ -346,7 +347,7 @@ export const expandCommands = async (commands: readonly Cmd[], read: (text: stri
     const github = request && asGhApi(request)
     if (github !== undefined) out.push(OPENS, ...(await read(github)), CLOSES)
     if (depth >= NESTING) continue
-    const texts = c.program && 'text' in c.program && c.verdict?.does === 'run a process' ? codeLines(c.program.text, RUNS, c.words.some(w => PYTHON.test(toolOf(w)))) : []
+    const texts = c.program && 'text' in c.program && c.verdict?.does === 'run a process' ? codeLines(c.program.text, RUNS, takesText, c.words.some(w => PYTHON.test(toolOf(w)))) : []
     const wrapped = wrappedCommand(c)
     if (wrapped !== undefined) texts.push(wrapped)
     const inside: Cmd[] = []
