@@ -6843,11 +6843,12 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   limit pause, `lib/gh-allowance.sh` for the allowance floor, the check's own injected sleep and
   a clock seam for the waits (L524).
 
-Not verified before a live trial: that GitHub accepts the commit `opening` makes where the head
-holds the base's tip (`POST git/commits` with the permission that already makes the branch and
-the merge), and a branch made at it, in a repository whose rules ask for signed commits on every
-branch. Either refusal is said as unreadable and the opening is held by name, never passed. What
-the merges API does in that case no longer matters: it is not asked.
+The live trial of 2026-12-23 on this repository showed GitHub accepting the commit `opening`
+makes where the head holds the base's tip: the run it started (51324205175) is of a commit with
+two parents, main's tip then the head, and the head's own tree. Not verified: a branch made at
+such a commit, which is unsigned, in a repository whose rules ask for signed commits on every
+branch. A refusal there is said as unreadable and the opening is held by name, never passed.
+What the merges API does in that case no longer matters: it is not asked.
 
 Not built, from the bigger version Dan was offered: naming the hand started run so the work
 repositories' reuse proof lets the pull request's own run rest on it, checking the pull request's

@@ -1009,7 +1009,6 @@ load_reuse_re(){
   [ -n "${REUSE_OBSERVED_RE:-}" ] && [ -n "${REUSE_OFF_RE:-}" ] || die "$LIB_DIR/reuse-outcome.sh has no pattern for a repository whose reuse is switched off, so a run in full there cannot be told from a fault. Reinstall the hooks with claude-sync pull."
 }
 
-# THE LEDGER: one JSON file per ahead tree, <line dir>/ahead/<h>.json, each written whole by a rename.
 ledger=ahead
 unsaid_name=sweep-unsaid
 f_skip='[]'
@@ -1495,8 +1494,6 @@ cmd_tick(){
   advance "$repo" "$h"
 }
 
-# Takes an entry from the state it is in to a dispatched run, each step written down before the
-# write it records, and answers with where it got to. Every step is safe to run again.
 o_made=""
 opening_commit(){
   local tree
