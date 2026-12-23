@@ -417,6 +417,19 @@ check_eq "#3571 gh's active account switched before the send: it merges" "0" "$r
 check_eq "#3571 gh's active account switched before the send: the switch happened, so bob is active by then" "bob" "$(head -1 "$ST/accounts")"
 check_eq "#3571 gh's active account switched before the send: the bypass merge is made as the account whose login was compared" "alice" "$(tail -n 1 "$ST/merge-as")"
 check_eq "#3571 gh's active account switched before the send: which is the one GitHub was asked about" "alice" "$(cat "$ST/user-asked")"
+
+by_state; printf '%s' '{"enabled": true}' > "$ST/dut"
+cat > "$ST/steal.sh" <<EOS
+. "$DIR/lib/shared-turn.sh"; SHARED_TURN_HOST=other-mac
+st_open acme/widget "$WORKDIR/offline/acme/widget.git" "$WORKDIR/steal-mac" || exit 2
+st_read 1 0; ST_MY_HOLDER="#9 from the other Mac"; ST_MY_TTL=600; ST_MY_SINCE=1; ST_MY_KEY=stolen
+n="\$(st__commit 1)"; st__move "\$ST_SHA" "\$n"; st_close
+EOS
+printf 'bash "%s"' "$ST/steal.sh" > "$ST/on-red-gate-admin"
+out="$(MWR_MAX_POLLS=2 run 7 --squash)"; rc=$?
+check_eq "#5018 p4: a lease taken over while the bypass merge was asked about sends no bypass merge" "0" "$(by_admin)"
+check "#5018 p4: and says the renewal just before that merge found it taken over" "Did not merge #7: the turn both Macs share to merge in acme/widget is no longer its own" "$out"
+rm -f "$ST/dut" "$ST/steal.sh" "$ST/on-red-gate-admin"; rm -rf "$WORKDIR/steal-mac"
 BY_N=3534
 
 # SLEEP MODE OUTRANKS THE BYPASS (Dan, 2026-11-24: "Respect sleep mode first"). The bypass merge is made

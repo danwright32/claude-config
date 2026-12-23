@@ -1,5 +1,6 @@
 pr view 7 --repo acme/widget --json number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url,reviewDecision,author,isDraft
 repo view acme/widget --json viewerPermission,defaultBranchRef
+api repos/acme/widget/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw
 api repos/acme/widget/actions/runs?status=success&event=pull_request&per_page=50
 api repos/acme/widget/git/ref/heads/feat/x
 api repos/acme/widget/compare/main...1111111111111111111111111111111111111111?per_page=1
