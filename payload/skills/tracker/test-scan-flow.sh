@@ -50,7 +50,6 @@ REAL_HOME="$(cd "$HOME" && pwd -P)"
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig"
 printf '[init]\n\tdefaultBranch = main\n' > "$GIT_CONFIG_GLOBAL"
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export TRACKER_SNAPSHOT_DIR="$TMP/snapshots"
 
 SK="$TMP/skill"
