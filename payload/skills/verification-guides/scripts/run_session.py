@@ -1192,16 +1192,6 @@ def wait_ended(pinned, there, limit_s):
 
 
 def pin_started(monitor):
-    """What the monitor lists as started by the run and still in the process table, each pinned by
-    the time it started. Returns (start time by pid, record entry by pid, the entries of those
-    whose start could not be read, None), or (None, None, None, why) when no list could be made.
-
-    A number is pinned only while the process under it started when the kernel said it had as the
-    table first showed the number: one whose process started at any other time is another
-    program's by now and is left out, as is one no process has any longer. Both readings are the
-    kernel's, and the wall clock is set against neither (claude-config#5625). A number the table
-    recorded no start time for pins nothing: it is not signalled, and it is named among those whose
-    start could not be read."""
     lister = getattr(monitor, "still_running", None)
     if lister is None:
         return None, None, None, NOT_WATCHED

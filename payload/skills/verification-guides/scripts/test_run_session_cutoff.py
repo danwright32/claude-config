@@ -114,12 +114,6 @@ class MonitorThatSaysClean:
 
 
 class MonitorThatSawStarted(MonitorThatSaysClean):
-    """Stands in for the egress monitor of a run that started processes outside its process groups
-    (claude-config#5444): it lists each of `started`, as the process table would while the process
-    is there or has exited and nobody collected it. Each is listed with the start time the kernel
-    gave for it when it was first listed, as the table records one, unless a test says another in
-    `first`: the start of the process the table first showed under those numbers."""
-
     def __init__(self, *started, first=None):
         super().__init__()
         self.started, self.looked = started, 0
@@ -2239,8 +2233,6 @@ class CutOffTests(RunFixture):
 
     @NEEDS_START_TIMES
     def test_a_number_that_another_process_has_by_now_is_not_signalled(self):
-        # The process the table showed has gone and its number has come round: the process that
-        # has it now is not the one that had started when the table first showed the number.
         stranger = self.child()
         rdir = self.a_run_on_disk()
         an_hour_before = "%d.%06d" % (int(float(run_session.process_started(stranger.pid))) - 3600, 0)
@@ -2655,13 +2647,16 @@ WALL_CLOCKS = (("the same as the kernel's", 0.0), ("a year ahead", 365 * 86400.0
 
 class HandTable:
     def __init__(self):
-        self.starts, self.unread = {}, set()
+        self.starts, self.unread, self.as_info_is_read = {}, set(), None
 
     def pids(self):
         return set(self.starts)
 
     def info(self, pid):
-        return (1, pid, "a stand in") if pid in self.starts else None
+        info = (1, pid, "a stand in") if pid in self.starts else None
+        if self.as_info_is_read is not None:
+            self.as_info_is_read(self)
+        return info
 
     def started(self, pid):
         if pid in self.unread:
@@ -2670,7 +2665,7 @@ class HandTable:
 
 
 class WallClockApartFromTheKernelsTests(unittest.TestCase):
-    def pinned_at(self, shift_s, between_looks=None, unread_at_first=False):
+    def pinned_at(self, shift_s, between_looks=None, unread_at_first=False, as_first_seen=None):
         table = HandTable()
         procs = run_session.egress.Processes(table, clock=lambda: KERNEL_NOW + shift_s)
         procs.poll(first=True)
@@ -2678,7 +2673,9 @@ class WallClockApartFromTheKernelsTests(unittest.TestCase):
         table.starts[4242] = first
         if unread_at_first:
             table.unread.add(4242)
+        table.as_info_is_read = as_first_seen
         procs.poll()
+        table.as_info_is_read = None
         table.unread.discard(4242)
         if between_looks is not None:
             between_looks(table)
@@ -2717,6 +2714,18 @@ class WallClockApartFromTheKernelsTests(unittest.TestCase):
                 self.assertEqual((pinned, entries, why), ({}, {}, None))
                 self.assertEqual([(e["pid"], e["whose"]) for e in unread], [(4242, "run")])
                 self.assertIn("first showed", unread[0]["why"])
+
+    def test_a_number_that_changes_hands_as_its_record_is_made_is_named_and_never_pinned(self):
+        def number_comes_round(table):
+            table.starts[4242] = "%d.%06d" % (KERNEL_NOW, 40000)
+
+        for words, shift_s in WALL_CLOCKS:
+            with self.subTest(wall_clock=words):
+                _, (pinned, entries, unread, why) = self.pinned_at(shift_s, as_first_seen=number_comes_round)
+                self.assertEqual((pinned, entries, why), ({}, {}, None),
+                                 "a record of one process pinned the start time of the next under its number,"
+                                 " with the wall clock %s" % words)
+                self.assertEqual([(e["pid"], e["whose"]) for e in unread], [(4242, "run")])
 
     def test_a_record_with_no_start_time_pins_nothing_and_a_gone_process_is_not_named(self):
         class Monitor:
