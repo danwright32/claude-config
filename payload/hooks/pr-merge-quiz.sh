@@ -396,7 +396,8 @@ HOLDS
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
-. "$HOOK_DIR/lib/own-group.sh" 2>/dev/null
+og_loaded=1
+. "$HOOK_DIR/lib/own-group.sh" 2>/dev/null || og_loaded=0
 # Every systemMessage this prints is built by lib/hook-notice.sh, so it is valid JSON whatever the
 # text holds and with or without jq (#1906). release_held needs the object without the exit.
 # shellcheck source=lib/hook-notice.sh
@@ -430,6 +431,7 @@ did_not_run() {   # $1 = the library
   exit 0
 }
 [ "$ps_loaded" = 1 ] || did_not_run push-scope.sh
+[ "$og_loaded" = 1 ] && declare -F og_start og_said >/dev/null || did_not_run own-group.sh
 
 # `raw` because the shared matcher does its own splitting and has to see the heredocs intact to
 # strip them, and because quoting a command back at somebody with its newlines rewritten shows
@@ -769,8 +771,7 @@ quiz_gate() { quiz_is_owed; printf '%s %s\n' "$?" "$QUIZ_VERDICT" > "$gate_out";
 gate_pid=""
 if [ -z "$gate_out" ]; then
   :
-elif declare -F og_start og_said >/dev/null \
-  && og_start "$gate_out.said" /dev/null /dev/null /dev/null quiz_gate; then
+elif og_start "$gate_out.said" /dev/null /dev/null /dev/null quiz_gate; then
   gate_pid="$OG_PID"
 else
   set -m
@@ -800,7 +801,7 @@ if [ -n "$gate_pid" ]; then
     wait "$gate_pid" 2>/dev/null
     read -r gate_rc QUIZ_VERDICT < "$gate_out" 2>/dev/null || { gate_rc=0; QUIZ_VERDICT="unreadable"; }
   fi
-  ! declare -F og_said >/dev/null || og_said "$gate_out.said" "$gate_pid"
+  og_said "$gate_out.said" "$gate_pid"
   rm -f "$gate_out" "$gate_out.said" "$gate_out.said.led"
 else
   [ -z "$gate_out" ] || rm -f "$gate_out" "$gate_out.said" "$gate_out.said.led"
