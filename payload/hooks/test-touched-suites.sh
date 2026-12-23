@@ -122,6 +122,13 @@ lib/script-run-words.sh|test-merge-script-route.sh test-merge-script-route-lost.
 lib/merge-script-route-gates-harness.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
 lib/merge-gates.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
 lib/settings-file.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
+lib/merge-push-route-harness.sh|test-merge-push-route-zsh.sh test-merge-push-route-zsh-counts.sh test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-push-route-zsh-gates.sh test-merge-push-route-zsh-gates-push.sh
+lib/shell-words.py|test-merge-push-route-zsh.sh test-merge-push-route-zsh-counts.sh test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-push-route-zsh-gates.sh test-merge-push-route-zsh-gates-push.sh
+lib/merge-target.sh|test-merge-push-route-zsh.sh test-merge-push-route-zsh-counts.sh test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-push-route-zsh-gates.sh test-merge-push-route-zsh-gates-push.sh
+lib/script-run-words.sh|test-merge-push-route-zsh.sh test-merge-push-route-zsh-counts.sh
+lib/merge-gates.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-push-route-zsh-gates.sh test-merge-push-route-zsh-gates-push.sh
+lib/settings-file.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-push-route-zsh-gates.sh test-merge-push-route-zsh-gates-push.sh
+zsh_builtin_gate.py|test-merge-push-route-zsh-counts.sh
 PAIRS
 
 # 7. the merge helper reads its picking from this library, never a copy of its own

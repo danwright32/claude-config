@@ -5295,11 +5295,19 @@ everyday command with a range and the same command with the words written out, a
 two answers equal.
 `test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
 `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-gates-pipe.sh`, `-gates-undone.sh`,
-`-zsh.sh`, `-zsh-gates.sh` and `-zsh-gates-push.sh` a row for every merge gate the hooks block
-registers. They were one suite until it took 752 s on GitHub's runners, past the suite cost guard's
-600 s line, so its sections were dealt by measured cost into six, which run in one world,
-`lib/merge-push-route-harness.sh`, with every check as it was (#3772); `-gates-front.sh` was dealt
-again into three when this Mac recorded it at 736 s (#5662). Each suite sourcing that harness fails, naming the line, when a
+`-zsh.sh`, `-zsh-counts.sh`, `-zsh-gates.sh`, `-zsh-gates-push.sh`, `-zsh-gates-words.sh`,
+`-zsh-gates-quoted.sh`, `-zsh-gates-quoted-push.sh` and `-zsh-gates-untold.sh` a row for every
+merge gate the hooks block registers. They were one suite until it took 752 s on
+GitHub's runners, past the suite cost guard's 600 s line, so its sections were dealt by measured
+cost into six, which run in one world, `lib/merge-push-route-harness.sh`, with every check as it
+was (#3772); `-gates-front.sh` was dealt again into three when this Mac recorded it at 736 s, and
+`-zsh.sh` into six when it took 643 s at a load of about 100 (#5662): the forms zsh runs a
+command behind stay in `-zsh.sh`, the counts, braces, cds and the reader's own answers are
+`-zsh-counts.sh`, and the gate rows that were left in it are `-zsh-gates-words.sh` (what merges
+nothing, a cd in a group, a brace), `-zsh-gates-quoted.sh` and `-zsh-gates-quoted-push.sh` (a
+merge, then a merging script or a push, with a quoted word behind a count whose end cannot be told)
+and `-zsh-gates-untold.sh` (the same commands with no such word), 1123 checks before and after. Each piece names, with `mpr_tests_through`, the libraries it tests through the
+harness, so a change to one selects it. Each suite sourcing that harness fails, naming the line, when a
 row line of its own file never ran: a row bash could not run (a row name glued to a path), a row
 in a loop over an empty list, a row after the suite ended early with success. A row that does not
 run on some machine is marked `# row-may-skip: <why>` at the end of its line (#5120,
@@ -5523,7 +5531,7 @@ one list, `ZSH_MODIFIERS` in `lib/shell-words.py`: `zsh_builtin_gate.py` takes f
 it still finds zsh's builtin behind, so the two cannot drift, and its own answers are unchanged.
 The first filter (`lib/script-run-words.sh`) passes a script on behind the same words, and with
 no python3 the crude reading passes over the modifiers and `repeat`; test-merge-push-route-zsh.sh
-holds both to the list. A brace opens a group only where a command can start: one standing as a
+and -zsh-counts.sh hold both to the list. A brace opens a group only where a command can start: one standing as a
 word a command is handed (`echo { gh pr merge 7 }`, `git commit -m fix { gh pr merge 7 }`) opens
 nothing, and what follows it is no merge. It is read so only where that is known, with no group
 open and behind a command's own name; anywhere else a brace standing as a word starts a command,

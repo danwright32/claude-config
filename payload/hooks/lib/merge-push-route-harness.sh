@@ -16,7 +16,8 @@
 # them reads the world those rows always read. mpr_gates makes what a gate is run through: the
 # stand in gh, a scratch home, gate, gate_bare, refused, as_merge and merge_gates, the merge gates
 # listed from the hooks block. mpr_zsh_words, mpr_zsh_forms and mpr_write_quiet_script are lines
-# of test-merge-push-route-zsh.sh, for it, -zsh-gates and -zsh-gates-push. Bodies are not indented, which keeps each
+# of test-merge-push-route-zsh.sh, for it, -zsh-counts, -zsh-gates, -zsh-gates-push,
+# -zsh-gates-words, -zsh-gates-quoted, -zsh-gates-quoted-push and -zsh-gates-untold. Bodies are not indented, which keeps each
 # heredoc's end marker at the left margin, where bash looks for it.
 #
 # USE, in a suite:
@@ -583,6 +584,15 @@ script "$OWN/quiet.sh" <<'EOF'
 #!/usr/bin/env bash
 echo nothing lands
 EOF
+}
+mpr_tests_through() {
+  local lib
+  for lib in "$@"; do
+    [ -r "$lib" ] && continue
+    echo "FAIL: $(basename "$MPR_SUITE_SRC"): $lib is missing, and this suite tests it through its harness. Refusing to run."
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 1
+  done
 }
 
 # The row lines of the suite's own file, one to a line as "first last text": a code line where pass,
