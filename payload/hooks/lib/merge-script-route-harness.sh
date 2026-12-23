@@ -16,6 +16,15 @@ failed=0
 fail() { echo "  FAIL: $1"; failed=$((failed + 1)); }
 pass() { passed=$((passed + 1)); }
 holds() { case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac; }
+msr_tests_through() {
+  local lib
+  for lib in "$@"; do
+    [ -r "$lib" ] && continue
+    echo "FAIL: $(basename "$0"): $lib is missing, and this suite tests it through its harness. Refusing to run."
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 1
+  done
+}
 
 REPO="$WORK/repo"
 mkdir -p "$REPO/.git" "$REPO/scripts" "$REPO/sub" "$WORK/bin" "$WORK/elsewhere"
@@ -60,7 +69,7 @@ chmod +x "$LONG/bin/python3"
 msr_cost_world(){
 COST="$WORK/cost"
 mkdir -p "$COST/bin"
-cost_git="$(command -v git)"
+cost_git="$(command -v git 2>/dev/null)" || { fail "msr_cost_world: no git on the PATH, so there is no real git whose starts the cost rows count"; return 1; }
 printf '#!/bin/sh\necho "start $*" >> "%s"\nexec "%s" "$@"\n' "$COST/git-starts" "$cost_git" > "$COST/bin/git"
 chmod +x "$COST/bin/git"
 (

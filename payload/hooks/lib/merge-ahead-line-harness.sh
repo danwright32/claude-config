@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-MA="${MERGE_AHEAD_UNDER_TEST:-$DIR/lib/merge-ahead.sh}"
+[ -r "${MA:-}" ] || { echo "FAIL: $(basename "$0"): MA [${MA:-}] is no readable merge line helper; the suite names the helper it tests in MA before loading this harness."; return 1; }
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 

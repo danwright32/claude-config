@@ -98,6 +98,32 @@ touched_suites_pick "$P" "$P/root" "this pull" 2>/dev/null; rc=$?
 check "a list of suites that cannot be read returns 4" "[ $rc -eq 4 ]" "rc=$rc"
 mv "$P/paths.kept" "$P/paths"
 
+R="$WORK/real"; mkdir -p "$R"; : > "$R/deleted"
+( cd "$DIR" && find . -name __pycache__ -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$R/tree"
+while IFS='|' read -r lib suites; do
+  printf '%s\n' "$lib" > "$R/changed"
+  printf '%s\n' $suites > "$R/paths"
+  touched_suites_pick "$R" "$DIR" "this change"; rc=$?
+  for s in $suites; do
+    got="$(awk -F'\t' -v s="$s" -v why="names $lib" '$1 == s && $2 == why { print "chosen" }' "$R/chosen")"
+    check "#5662 a change to $lib selects $s, which tests it through its harness" \
+      "[ $rc -eq 0 ] && [ '$got' = chosen ]" "rc=$rc; chosen: $(tr '\t' ' ' < "$R/chosen")"
+  done
+done <<'PAIRS'
+lib/merge-ahead.sh|test-merge-ahead-line.sh test-merge-ahead-line-turn.sh test-merge-ahead-line-kills-record.sh test-merge-ahead-line-kills.sh test-merge-ahead-line-kills-sweep.sh
+lib/merge-ahead-line-harness.sh|test-merge-ahead-line.sh test-merge-ahead-line-turn.sh test-merge-ahead-line-kills-record.sh test-merge-ahead-line-kills.sh test-merge-ahead-line-kills-sweep.sh
+lib/merge-push-route-harness.sh|test-merge-push-route-gates-front.sh test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh
+lib/merge-script-route-harness.sh|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh
+lib/merge-target.sh|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh
+lib/push-scope.sh|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh
+lib/shell-words.py|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh
+lib/merge-first-words.sh|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh
+lib/script-run-words.sh|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh
+lib/merge-script-route-gates-harness.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
+lib/merge-gates.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
+lib/settings-file.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
+PAIRS
+
 # 7. the merge helper reads its picking from this library, never a copy of its own
 check "lib/merge-when-ready.sh sources this library" \
   "grep -q 'touched-suites.sh' '$DIR/lib/merge-when-ready.sh'"
