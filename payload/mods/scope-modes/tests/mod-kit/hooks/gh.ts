@@ -1,4 +1,4 @@
-import { pipeline, type Command } from './commands.ts'
+import { pipeline, redirectAt, type Command } from './commands.ts'
 import { SHELLS } from './program.ts'
 import { ghRepo, linkRepo } from './repo.ts'
 
@@ -68,6 +68,17 @@ const shortValuesFor = (sub: string, act: string): string => {
   return s[act] ?? s['*'] ?? (SHORT_VALUES['*'] as Record<string, string>)['*'] as string
 }
 
+const QUOTED_OUTPUT = /^(?:\d*|&)>>?\|?(?:[^>|&]|&[^\d-])/
+const TWO_DIGIT_DESCRIPTOR = /^\d{2,}[<>]/
+const certainRedirectAt = (words: readonly string[], k: number): number => {
+  const taken = redirectAt(words, k)
+  const word = words[k] as string
+  if (!taken || QUOTED_OUTPUT.test(word) || TWO_DIGIT_DESCRIPTOR.test(word)) return 0
+  if (taken === 1) return 1
+  const target = words[k + 1]
+  return target === undefined || target.startsWith('-') || redirectAt(words, k + 1) ? 0 : taken
+}
+
 /** A gh command's words, `gh` first (by name or path), read as gh reads them; undefined when the words are no gh command. */
 export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   if ((words[0] ?? '').split('/').pop() !== 'gh') return undefined
@@ -81,6 +92,11 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   let lead = 0
   for (; lead < rest.length; lead++) {
     const w = rest[lead] as string
+    const taken = certainRedirectAt(rest, lead)
+    if (taken) {
+      lead += taken - 1
+      continue
+    }
     if (!w.startsWith('-')) break
     // Each read here, once, as the global flag it is, never again by the subcommand's own table.
     if (w === '-R' || w === '--repo') flags.push({ name: w, value: (rest[++lead] as string | undefined) ?? true })
@@ -98,7 +114,9 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   let past = subAt + 1
   for (; subAt >= 0 && past < rest.length; past++) {
     const w = rest[past] as string
-    if (w === '-R' || w === '--repo') past++
+    const taken = certainRedirectAt(rest, past)
+    if (taken) past += taken - 1
+    else if (w === '-R' || w === '--repo') past++
     else if (!w.startsWith('--repo=') && !/^-R./.test(w)) break
   }
   const actAt = sub === 'api' || subAt < 0 ? -1 : rest.findIndex((w, n) => n >= past && !w.startsWith('-'))
@@ -112,12 +130,22 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   // A flag that takes a value takes the next word whatever it starts with, as gh does
   // (`--body "- fixed X"`, `--body-file -`).
   const takeNext = (): string => rest[++k] as string
+  let ended = false
   for (; k < rest.length; k++) {
     if (k === subAt || k === actAt) continue
     const w = rest[k] as string
+    const taken = certainRedirectAt(rest, k)
+    if (taken) {
+      k += taken - 1
+      continue
+    }
+    if (ended) {
+      plain.push(w)
+      continue
+    }
     if (w === '--') {
-      plain.push(...rest.slice(k + 1))
-      break
+      ended = true
+      continue
     }
     if (w.startsWith('--')) {
       const eq = w.indexOf('=')

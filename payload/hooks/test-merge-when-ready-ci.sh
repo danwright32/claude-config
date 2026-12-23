@@ -384,6 +384,18 @@ draft_world 0
 out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
 check_eq "#5018 p3: a draft waiting in line is not marked ready, and is still waiting when its looks run out" "3 0" "$rc $(count gh-calls 'pr ready')"
 
+draft_world 0
+out="$(run 7 --squash)"; rc=$?
+took_at="$(awk '/Took the turn both Macs share/ && !n { n = NR } END { print n }' <<< "$out")"
+ready_at_line="$(awk '/so it was marked ready for review now/ && !n { n = NR } END { print n }' <<< "$out")"
+check_eq "#5018 p4: a draft is marked ready only once it holds the turn both Macs share" "0 yes" "$rc $([ -n "$took_at" ] && [ -n "$ready_at_line" ] && [ "$took_at" -lt "$ready_at_line" ] && echo yes || echo no)"
+draft_world 0
+( . "$DIR/lib/shared-turn.sh"; st_open acme/widget "$WORKDIR/offline/acme/widget.git" "$WORKDIR/other-mac-ci" && st_take 1000000 "#9 from the other Mac" 600 3600; st_close ) >/dev/null
+out="$(MWR_LINE_SECONDS=120 run 7 --squash)"; rc=$?
+check_eq "#5018 p4: a draft whose shared turn the other Mac holds is not marked ready, and nothing merges" "3 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p4: it says who holds the turn both Macs share" "which #9 from the other Mac on test-mac holds" "$out"
+rm -rf "$WORKDIR/other-mac-ci"
+
 # No turn could be taken: the run would go on without one, so it is never this draft's turn and it
 # is not marked ready; it stops saying why, merging nothing.
 draft_world 0; : > "$WORKDIR/turns-not-a-folder"
@@ -397,7 +409,7 @@ rm -f "$WORKDIR/turns-not-a-folder"
 draft_world 0; printf '' > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3: an empty switch file marks nothing ready and merges nothing" "1 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
-check "#5018 p3: the stop says the switch says neither on nor off, and why" "Stopped: #7 is a draft, and acme/widget's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off: the file is empty." "$out"
+check "#5018 p3: the stop says the switch says neither on nor off, and why" "Stopped: The turn both Macs share decides #7's merge where drafts wait for their turn, and acme/widget's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off: the file is empty." "$out"
 draft_world 0; printf 'enabled: true' > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
 check "#5018 p3: and a switch that is not JSON says so" "says neither on nor off: the file is not JSON." "$out"
@@ -420,6 +432,12 @@ draft_world 0; printf 'gh: Bad credentials (HTTP 401)\n' > "$ST/dut-down"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3: an unread switch marks nothing ready and merges nothing" "1 0 0" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
 check "#5018 p3: the stop names the switch it could not read and gh's words" "whether acme/widget opens its pull requests as drafts that are marked ready at their turn (.claude/drafts-until-turn.json on its default branch) could not be read: gh exited 1: gh: Bad credentials (HTTP 401)" "$out"
+check "#5018 p4: only after the same tries the shared turn's own reads get" "could not be read (try 2 of 3)" "$out"
+
+draft_world 0; printf 'gh: Server Error (HTTP 502)\n' > "$ST/dut-fails"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5018 p4: a switch read that fails once is tried again, and the draft is marked ready and merged" "0 1 1" "$rc $(count gh-calls 'pr ready') $(count gh-calls 'pr merge')"
+check "#5018 p4: saying the read is tried again" "could not be read (try 1 of 3)" "$out"
 
 # GitHub refuses the ready: stopped, saying so, nothing merged.
 draft_world 0; printf 'GraphQL: Resource not accessible by integration (markPullRequestReadyForReview)\n' > "$ST/ready-down"
@@ -468,10 +486,9 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3 control: with no switch a draft base stops it, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
 check "#5018 p3 control: saying the base is a draft" '#6, the pull request for feat/base ("Base change"), is a draft' "$out"
 
-# A pull request that is not a draft never has the switch asked for.
 fresh "$OLD" 0 "$GREEN"; printf '%s' "$DUT_ON" > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
-check_eq "#5018 p3 control: a pull request that is not a draft merges with no switch read and no ready" "0 0 0" "$rc $(count gh-calls 'drafts-until-turn') $(count gh-calls 'pr ready')"
+check_eq "#5018 p3 control: a pull request that is not a draft merges with the switch read once and no ready" "0 1 0" "$rc $(count gh-calls 'drafts-until-turn') $(count gh-calls 'pr ready')"
 
 # Control: a workflow with a job that ran beside one that was skipped is ready as it was.
 fresh "$OLD" 0 "$SOME_SKIPPED"

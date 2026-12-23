@@ -656,6 +656,8 @@ export MWR_UNTOUCHED_DIR="$WORKDIR/untouched"
 # helper notes in the issue spool goes to a spool of this world's own, emptied the same way.
 export MWR_LINE_DIR="$WORKDIR/line"
 export CLAUDE_ISSUE_SPOOL_DIR="$WORKDIR/spool"
+export MWR_SHARED_TURN_DIR="$WORKDIR/shared-turns"
+export SHARED_TURN_HOST=test-mac
 # The bound on one run of the line's script is on the real clock, which the injected one does not
 # move, so it is set past anything a loaded machine takes to start a script: no case is decided by
 # how fast this one is. The case about the bound itself sets its own.
@@ -688,11 +690,9 @@ export MWR_WORK_NAMES_GATE="$STUBS/work-names-gate.sh"
 # as it does inside a full run.
 export HOOK_TESTS_RUNNING=1
 
-# --- git with no network and no Mac's own settings ------------------------------------------------
-# A conflicted update is now merged locally when only README.md's mods table rows conflict
-# (claude-config#1867), and that fetches from the checkout's origin. Every GitHub address is pointed
-# at a folder that does not exist, so a section that reaches it fails at once rather than going to
-# the network, and section 27 points acme/widget at a local bare repository of its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+  GIT_CONFIG_COUNT
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$WORKDIR/gitconfig"
 printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[url "%s/offline/"]\n\tinsteadOf = https://github.com/\n' "$WORKDIR" > "$GIT_CONFIG_GLOBAL"
@@ -701,9 +701,10 @@ printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n
 REPO="$(cd "$WORKDIR" && pwd -P)/widget"
 git init -q "$REPO"
 git -C "$REPO" remote add origin https://github.com/acme/widget.git
+git init -q --bare "$WORKDIR/offline/acme/widget.git"
 
 fresh(){ # fresh <head> <behind> <rollup>
-  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR" "$MWR_UNTOUCHED_DIR" "$MWR_LINE_DIR" "$CLAUDE_ISSUE_SPOOL_DIR"; mkdir -p "$ST"
+  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR" "$MWR_UNTOUCHED_DIR" "$MWR_LINE_DIR" "$CLAUDE_ISSUE_SPOOL_DIR" "$MWR_SHARED_TURN_DIR" "$WORKDIR/offline/acme/widget.git/refs/merge-turn"; mkdir -p "$ST"
   printf '%s' "$1" > "$ST/head"; printf '%s' "$2" > "$ST/behind"; printf '%s' "$3" > "$ST/rollup"
   printf '%s' "$PENDING" > "$ST/rollup-after-update"
   : > "$ST/next-heads"; : > "$ST/on-sleep"; : > "$ST/stacked"
