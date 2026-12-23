@@ -41,6 +41,11 @@ if [ ! -f "$LIB" ]; then
   exit 1
 fi
 cp "$LIB" "$WORK/gate-budget.sh"
+if ! cp "${LIB%/*}/own-group.sh" "$WORK/own-group.sh"; then
+  echo "FAIL: ${LIB%/*}/own-group.sh could not be copied beside the library under test, so every case would run a gate with no stop of its own."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
 
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
@@ -48,6 +53,9 @@ bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
 check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:1200}"; fi; }
 check_not(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must not contain: $2"; echo "  actual: ${3:0:1200}"; fi; }
 check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
+
+bare_loaded="$(cd "$WORK" && PATH=/usr/bin:/bin /bin/bash -c '. gate-budget.sh; declare -F og_start og_wait og_said og_restore >/dev/null && echo loaded' 2>&1)"
+check_eq "#5163 sourced by a bare file name from its own folder, the library still loads lib/own-group.sh beside it" "loaded" "$bare_loaded"
 
 # The stand in for a gate. Its numbers, its clock and what its run does come from the
 # environment. W is the folder the run leaves its marks in: child.pid for the step it holds open,
@@ -90,6 +98,16 @@ run() {
       hold
       exit 2 ;;
     numbers) gb_left; echo "budget=$GB_BUDGET left=$GB_LEFT when=$GB_STOP_WHEN"; exit 0 ;;
+    bash-said-moved|bash-said-unmoved)
+      perl -e 'print getppid(), "\n"' > "$W/me"; read -r me < "$W/me"
+      printf '%s: child setpgid (%s to %s): Operation not permitted\n' "$0" "$me" "$me" >> "$GB_DIR/start"
+      [ "$D_MODE" = bash-said-moved ] && printf '%s\n' "$me" > "$GB_DIR/start.led"
+      [ "$D_MODE" = bash-said-unmoved ] && echo "the run's own line" >&2
+      exit 0 ;;
+    run-said-alike)
+      perl -e 'print getppid(), "\n"' > "$W/me"; read -r me < "$W/me"
+      printf '%s: child setpgid (%s to %s): Operation not permitted\n' "$0" "$me" "$me" >&2
+      exit 0 ;;
     first-step) : > "$W/ran"; echo "the run's first step was taken" >&2; exit 0 ;;
   esac
   exit 7
@@ -305,6 +323,41 @@ for p in $left; do
   kill -KILL "$p" 2>/dev/null
 done
 # A gate killed outright cannot remove the folder its run's output went through.
+rm -rf "$TMPDIR"/gate-budget.* 2>/dev/null
+
+cat > "$WORK/one.sh" <<'ONE'
+#!/usr/bin/env bash
+GB_NAME=stand-in-gate.sh; GB_LIMIT=60; GB_STOP=45; GB_BUDGET=40
+. "${BASH_SOURCE[0]%/*}/gate-budget.sh" || exit 9
+quick() { :; }
+never() { echo "AT STOP" >&2; }
+gb_supervise quick never
+ONE
+starts="${GATE_BUDGET_STARTS:-300}"
+case "$starts" in ''|*[!0-9]*) starts=300 ;; esac
+i=0; : > "$WORK/many-said"
+while [ "$i" -lt "$starts" ]; do bash "$WORK/one.sh" >/dev/null 2>> "$WORK/many-said"; i=$((i + 1)); done
+said="$(cat "$WORK/many-said")"
+check_eq "#5163 $starts starts of a run that answers at once put nothing on the gate's standard error" "" "$said"
+fresh 10
+out="$(D_MODE=bash-said-moved bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check_eq "#5163 a run whose start drew bash's line, once seen leading its group, answers as it answered" "0" "$rc"
+check_eq "#5163 with nothing of that line on the gate's standard error" "" "$out"
+fresh 11
+out="$(D_MODE=bash-said-unmoved bash "$WORK/drive.sh" 2>&1)"
+check "#5163 the same line, with the run never seen leading its group, is passed on" "child setpgid (" "$out"
+check "#5163 before what the run itself said, as bash said it first" "child setpgid (" "${out%%$'\n'*}"
+check_eq "#5163 and said once" "1" "$(grep -c "child setpgid (" <<< "$out")"
+fresh 12
+out="$(D_MODE=run-said-alike bash "$WORK/drive.sh" 2>&1)"
+check "#5163 a line the run itself prints that reads like bash's is passed on word for word" "child setpgid (" "$out"
+fresh 13
+mkdir -p "$W/bin"
+printf '#!/bin/sh\nd="$(/usr/bin/mktemp "$@")" || exit 1\nmkdir "$d/out" && printf "%%s\\n" "$d"\n' > "$W/bin/mktemp"
+chmod +x "$W/bin/mktemp"
+out="$(PATH="$W/bin:$PATH" D_MODE=pass bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check "#5163 what bash says when it cannot open the run's own output still reaches the gate" "/out: Is a directory" "$out"
+check_not "#5163 and the run, which never started, said nothing" "said on out" "$out"
 rm -rf "$TMPDIR"/gate-budget.* 2>/dev/null
 
 echo "passed: $pass, failed: $fail"
