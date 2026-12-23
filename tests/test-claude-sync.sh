@@ -11840,16 +11840,51 @@ check "#204 one launch answers for every shard exactly as launching each one doe
 check "#204 and that comparison read four real coverage lines from each ($_bw_fast_n and $_bw_slow_n)" \
   "[ '$_bw_fast_n' = '4' ] && [ '$_bw_slow_n' = '4' ]"
 
-for _bw_n in 2 4 6 8; do
-  _bw_out="$(_bw_lines "$_bw_n")"
-  check "#151 the real selector's $_bw_n shards each print what they would borrow" \
-    "[ \"\$(printf '%s\n' \"\$_bw_out\" | grep -c ' borrowed=')\" = $_bw_n ]"
-  check "#151 and at $_bw_n shards no section is borrowed from another shard" \
-    "[ -z \"\$(_bw_borrowed \"\$_bw_out\")\" ]"
-  # Still a partition: pinning a dependent to its prerequisite's shard must not lose a section or
-  # give one to two shards, which is exactly what #137 asks (L204).
-  check "#151 and at $_bw_n shards the sections are still divided between them" \
-    "printf '%s\\n' \"\$_bw_out\" | shard_coverage_verdict $_bw_n >/dev/null"
+_bw_from_lines=()
+for _bw_from in ${SUITE_PARTS_FROM[@]+"${SUITE_PARTS_FROM[@]}"}; do
+  _bw_from_lines+=("$(grep -n '^section "' "$SCRIPT_SELF" | grep -i -F -- "$_bw_from" | awk -F: 'NR == 1 { print $1 }')")
+done
+_bw_part_of(){   # _bw_part_of <line> -> the part of this file that line falls in
+  local _bp_p=1 _bp_from_line
+  for _bp_from_line in ${_bw_from_lines[@]+"${_bw_from_lines[@]}"}; do
+    if [ -n "$_bp_from_line" ] && [ "$_bp_from_line" -lt "$1" ]; then _bp_p=$(( _bp_p + 1 )); fi
+  done
+  printf '%s' "$_bp_p"
+}
+_bw_lines_part(){   # _bw_lines_part <part> <shards> -> the real coverage lines for that part
+  SUITE_PART="$1" SUITE_SHARD="1/$2" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 \
+    SUITE_SECTION_TIMINGS="$ST_BW_PIN" \
+    SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>&1
+}
+_bw_needs_parts=" "
+while IFS=: read -r _bw_needs_line _; do
+  [ -n "$_bw_needs_line" ] || continue
+  _bw_p="$(_bw_part_of "$_bw_needs_line")"
+  case "$_bw_needs_parts" in *" $_bw_p "*) ;; *) _bw_needs_parts="$_bw_needs_parts$_bw_p " ;; esac
+done <<BWNEEDS
+$(grep -n '^# needs: ' "$SCRIPT_SELF")
+BWNEEDS
+_bw_needs_parts="$(printf '%s' "$_bw_needs_parts" | sed 's/^ //; s/ $//')"
+check "#151 at least one part of this file holds a needs declaration to deal (parts: ${_bw_needs_parts:-none})" \
+  "[ -n \"\$_bw_needs_parts\" ]"
+for _bw_p in $_bw_needs_parts; do
+  _bw_dealt=""
+  for _bw_n in 2 4 6 8; do
+    _bw_out="$(_bw_lines_part "$_bw_p" "$_bw_n")"
+    _bw_filled="$(printf '%s\n' "$_bw_out" | grep '^SUITE-SHARD-COVERAGE ' | grep -c ' sections=[0-9]' | tr -d ' ')"
+    [ "$_bw_filled" = "$_bw_n" ] || continue
+    _bw_dealt="$_bw_dealt $_bw_n"
+    check "#151 the real selector's $_bw_n shards of part $_bw_p each print what they would borrow" \
+      "[ \"\$(printf '%s\n' \"\$_bw_out\" | grep -c ' borrowed=')\" = $_bw_n ]"
+    check "#151 and each of those $_bw_n coverage lines names part $_bw_p" \
+      "[ \"\$(printf '%s\n' \"\$_bw_out\" | grep '^SUITE-SHARD-COVERAGE ' | grep -c \" part=$_bw_p\\\$\")\" = $_bw_n ]"
+    check "#151 and at $_bw_n shards of part $_bw_p no section is borrowed from another shard" \
+      "[ -z \"\$(_bw_borrowed \"\$_bw_out\")\" ]"
+    check "#151 and at $_bw_n shards of part $_bw_p the sections are still divided between them" \
+      "printf '%s\\n' \"\$_bw_out\" | shard_coverage_verdict $_bw_n >/dev/null"
+  done
+  check "#151 part $_bw_p, which holds a needs declaration, was dealt at a count whose every shard holds a section (${_bw_dealt# })" \
+    "[ -n \"\$_bw_dealt\" ]"
 done
 
 # The balance, measured rather than assumed. Pinning dependents to their prerequisite's shard can
@@ -11929,10 +11964,7 @@ fi
 ST_BW_EMPTY="$WORK/bw-empty"; mkdir -p "$ST_BW_EMPTY"
 _bw_old=""; _bw_old_n=""
 _bw_part=1
-for _bw_from in ${SUITE_PARTS_FROM[@]+"${SUITE_PARTS_FROM[@]}"}; do
-  _bw_from_line="$(grep -n '^section "' "$SCRIPT_SELF" | grep -i -F -- "$_bw_from" | awk -F: 'NR == 1 { print $1 }')"
-  if [ -n "$_bw_from_line" ] && [ -n "$_bw_dep" ] && [ "$_bw_from_line" -lt "$_bw_dep" ]; then _bw_part=$(( _bw_part + 1 )); fi
-done
+[ -z "$_bw_dep" ] || _bw_part="$(_bw_part_of "$_bw_dep")"
 for _bw_try in 2 3 4 5 6 7 8; do
   _bw_old="$(SUITE_PART="$_bw_part" SUITE_SHARD_NO_GROUPING=1 SUITE_SHARD="1/$_bw_try" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 \
     SUITE_SECTION_TIMINGS="$ST_BW_EMPTY" \

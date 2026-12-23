@@ -14676,7 +14676,8 @@ The cuts were put by measured section time, never by count, and adding a part is
 `# needs:`: the suite's own check removes every cut heading from a copy of the file, and that
 declaration would then name nothing. `SECTION_ONLY` and `SECTION_UNTIL` reach any section from any part.
 
-It fans its sections out across four processes. Measured on 2026-08-21, 87 sections taking 82
+It fans its sections out across up to `SUITE_JOBS` processes, four when started by hand, and fewer
+when the part's sections cannot fill that many. Measured on 2026-08-21, 87 sections taking 82
 seconds that way and 243 in a single process, with no single section dominating (the slowest five
 were 22s, 13s, 11s, 11s and 9s), so there was nothing to speed up, only work to spread. The parent holds the one run at a time lock and the
 shards run under it, so this is still one logical run.
@@ -14700,7 +14701,9 @@ How many shards a full run splits into. Under `run-all-tests.sh` it defaults to 
 this suite's share of that run's budget; started by hand it is 4. Setting it wins over the grant,
 because that is somebody asking rather than a share being allocated. `1` runs the whole thing in one
 process, which is what to reach for when a section only fails alongside others. A value that is not
-a whole number is refused, and so is a grant that cannot be read.
+a whole number is refused, and so is a grant that cannot be read. A run fans out to no more shards
+than the part's sections can fill, since a shard dealt no section is refused, and when that lowers
+the count it prints a line saying how many it runs as instead.
 
 </td></tr>
 <tr><td>
