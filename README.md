@@ -8202,7 +8202,12 @@ and 27% on the work MacBook, where 300 of 354 merged pull requests were in repos
 asked nothing of. Of 83 of their first late pushes read from GitHub, 40 followed a CI check that
 had already failed on the commit the pull request opened with. So in a repository with no whole
 repository checks, the check reads `.github/workflows` as the head holds it
-(`lib/ci-direct-checks.py --dispatch`). A workflow counts as that repository's pull request CI
+(`lib/ci-direct-checks.py --dispatch`). The files are read from the commit's own tree
+(`git ls-tree`, `git cat-file`), never from an archive of it: `git archive` leaves out whatever
+`.gitattributes` marks `export-ignore`, and a repository that marks `.github` that way once
+handed over no workflow, which answered that no check was needed. A workflow file that is a
+link, a folder or a submodule in the commit is not read through: the check stops and names it.
+A workflow counts as that repository's pull request CI
 where its `on:` names `pull_request` and its `workflow_dispatch` declares the merge line's input
 named `ahead`, which `lib/merge-ahead.sh declares-ahead` answers with the same reading the merge
 line's own start uses. Where there is one, the verdict no longer answers that nothing is needed:
@@ -8236,10 +8241,20 @@ run's changes against the first parent, so a pass there would skip gates. Dan's 
    does not answer, a head whose tree it does not name and a commit it answers with other
    parents or another tree are each unreadable, and nothing is built. A tree already built for the same base branch, head and workflows is read and nothing
    is started again, whatever that base has done since, so a check run again after its deadline,
-   or after `gh run rerun`, spends no second run. A tree built for one base branch never answers
-   for another: the base's name is part of what a tree is found by and named from.
-3. Waits for each run. A run that ended as `success` passes, and the record notes the workflow
-   and its run's number. An end that is the run's own (failure, timed out, skipped, neutral,
+   or after `gh run rerun`, spends no second run while that tree stands. It stands like this.
+   A sweep leaves a tree alone while the check that holds it is alive. Once that check is gone,
+   a run still going is canceled (step 3 says how the next check starts it again), and a tree
+   whose runs have all ended with no check having read them is kept, branch and record, until it
+   is a day old (the sweep's `--retention`, counted from when the tree was built), so the check
+   that comes back reads those runs. A tree whose failed result a check did read is taken by the
+   next sweep after that check is gone, and the check after that builds it again. A tree built
+   for one base branch never answers for another: the base's name is part of what a tree is
+   found by and named from.
+3. Waits for every run. `opening` answers `failed` or `canceled` only once each run of the tree
+   has ended: while one is still queued or going, or could not be read, the answer is that the
+   tree is still running, whatever another run of it did, and the check holds to the same rule
+   for any answer that names a run still going. A run that ended as `success` passes, and the
+   record notes the workflow and its run's number. An end that is the run's own (failure, timed out, skipped, neutral,
    action required) fails the check and names the workflow, the run, each job that did not pass
    and the command that runs the failed jobs again. A run a sweep on this Mac canceled (the
    check's own, or the merge line's full sweep, which takes the check's trees the same way) says
@@ -8257,7 +8272,8 @@ run's changes against the first parent, so a pass there would skip gates. Dan's 
    merges, a repository no account gh is logged in as can read, the merge line switched off on
    this Mac, and a run still going at the check's own deadline are each held under the workflow's
    name, never read as a pass. The run goes on at GitHub after a deadline, and the next check
-   reads it.
+   reads it, ended or not, unless a sweep canceled it while it was still going or took its tree
+   a day after it was built.
 
 Each call is bounded. Every call of the merge line's script the check makes for a tree
 (`opening`, `sweep`), every `gh api` call of its own, the list of the other accounts gh is logged
@@ -8278,7 +8294,8 @@ question) and judges no brake, and it does honor the file `OFF`, the one switch 
 write the line makes from this Mac. A tree whose run passed has its branch deleted at once. After
 its first call the check runs `merge-ahead.sh sweep --only opening`, which sweeps what earlier
 checks left the way the line sweeps its own: a tree whose check is gone has its runs canceled by
-id and its branch deleted by its exact name once they have ended. That sweep honors `OFF` too
+id and its branch deleted by its exact name once they have ended, but for a tree whose runs
+ended by themselves with no check having read them, which is kept for a day (step 2). That sweep honors `OFF` too
 (it answers `sweep: off off-file` and asks GitHub nothing), and the check asks for no sweep once
 `opening` has answered off, so with `OFF` there the check writes nothing to GitHub: no branch, no
 start, no cancel and no delete. It keeps its own notes of what it did (`sweep-unsaid-opening`),
@@ -8321,9 +8338,16 @@ pushed branch> --ci-trial` runs only this CI step for the branch's head as it st
 merge, no suites and no lessons review, and records nothing, so the gate never reads a trial as a
 pass. The flag is read from the command line alone, never from the repository.
 
-Every look at GitHub goes through `lib/gh-poll.sh` (the session's looks a minute, the wait that
-grows from one minute to three while nothing changes, the pause on a rate limit answer) and
-`lib/gh-allowance.sh` (the floor of allowance kept for merges). A repository the active account
+Every look at a tree (each `opening` call) goes through `lib/gh-poll.sh`: the session's looks a
+minute, the wait that grows from one minute to three while nothing changes, and a rate limit
+pause another loop of the session set, which the check waits out. The check sets no such pause
+itself, and its few single reads (the repository, the default branch's list of workflows, a
+failed run's jobs) are not counted against the looks a minute. Every call goes through
+`lib/gh-allowance.sh`, which keeps the floor of allowance for merges and stops a call GitHub
+refuses for the rate limit: either holds the opening by name. A first look at the repository
+that GitHub does not answer is asked once more when the run reaches its CI, and only an answer
+(the repository, that no account here can read it, or a stop for the allowance kept for merges)
+is kept for the rest of the run. A repository the active account
 cannot see is asked as another account gh is logged in as, by its token for those calls alone; the
 active account is never changed. The waits take the check's injected sleep and clock
 (`PR_OPENING_CHECK_SLEEP`, `PR_OPENING_CHECK_CLOCK`, under the hooks' test marker), so no test

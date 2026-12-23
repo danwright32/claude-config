@@ -1276,17 +1276,17 @@ cancel_entry(){   # cancel_entry <repo> <h> <state> <why> <subcommand>
 # The state of an entry's runs, read from GitHub: sets a_word (running, passed, failed, canceled or
 # pending), a_run, a_url, a_since and a_job (a failed job's name).
 runs_state(){   # runs_state <repo> <h>
-  local e id worst=passed
+  local e id worst=passed going=""
   e="$(entry_get "$2")"
   a_run=""; a_url=""; a_since=""; a_job=""
   # No run recorded is never a pass.
   [ "$(printf '%s' "$e" | jq '(.runs // []) | length')" -gt 0 ] || { a_word=pending; return 0; }
   for id in $(printf '%s' "$e" | jq -r '.runs[]? | .id // "none"'); do
-    [ "$id" != none ] || { worst=pending; continue; }
-    read_run "$1" "$id" || { worst=pending; continue; }
+    [ "$id" != none ] || { worst=pending; going=pending; continue; }
+    read_run "$1" "$id" || { worst=pending; going=pending; continue; }
     a_run="$id"; a_url="$r_url"; a_since="$r_created"
     entry_set "$2" '(.runs[] | select(.id == ($id | tonumber))) |= (.status = $st | .conclusion = $c)' --arg id "$id" --arg st "$r_status" --arg c "$r_conclusion"
-    if [ "$r_status" != completed ]; then [ "$worst" = passed ] && worst=running; continue; fi
+    if [ "$r_status" != completed ]; then [ "$worst" = passed ] && worst=running; going="${going:-running}"; continue; fi
     case "$r_conclusion" in
       success) ;;
       cancelled) [ "$worst" = failed ] || worst=canceled ;;
@@ -1298,6 +1298,7 @@ runs_state(){   # runs_state <repo> <h>
   done
   # Fewer runs than workflows (a dispatch not answered yet, or refused) is never a pass.
   [ "$worst" != passed ] || [ "$(printf '%s' "$e" | jq '((.runs // []) | length) < ((.workflows // []) | length)')" != true ] || worst=pending
+  [ "$sub" != opening ] || [ -z "$going" ] || worst="$going"
   a_word="$worst"
   case "$a_word" in passed|failed|canceled) entry_set "$2" '.state = "concluded" | .result = $r' --arg r "$a_word" ;; esac
 }
@@ -1961,7 +1962,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said gone_now="" rst only="" lh opening_entries mine sent
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said gone_now="" rst only="" lh opening_entries mine sent seen ended
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -2018,9 +2019,12 @@ cmd_sweep(){
         unread=$((unread + 1)); live=unread
       fi
     fi
+    seen=0; ended=0
     for id in $ids; do
+      seen=$((seen + 1))
       read_run "$repo" "$id" || { unread=$((unread + 1)); live=unread; continue; }
       [ "$r_head" = "$msha" ] || continue
+      [ "$r_status" != completed ] || [ "$(printf '%s' "$e" | jq -r --argjson id "$id" '(.spent // []) | index($id) != null' 2>/dev/null)" != false ] || ended=$((ended + 1))
       mine=""
       if [ "$ledger" = opening ] && [ "$r_status" != completed ] \
         && [ "$(entry_get "$h" | jq -r --argjson id "$id" '(.spent // []) | index($id) != null' 2>/dev/null)" != true ]; then
@@ -2032,6 +2036,11 @@ cmd_sweep(){
         entry_set "$h" '.spent = ((.spent // []) - [$id])' --argjson id "$id"
       fi
     done
+    if [ "$ledger" = opening ] && [ "$state" = dispatched ] && [ -z "$live" ] && [ "$ended" -eq "$seen" ] \
+        && [ "$(printf '%s' "$e" | jq -r --argjson n "$ended" --argjson now "$now" --argjson keep "$keep" \
+          '$n > 0 and $n >= ((.workflows // []) | length) and (.created | type) == "number" and $now - .created < $keep' 2>/dev/null)" = true ]; then
+      kept=$((kept + 1)); continue
+    fi
     case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now | .ended_by = "sweep"' --argjson now "$now" ;; esac
     case "$live" in running) kept=$((kept + 1)); continue ;; unread|uncanceled) continue ;; esac
     cons="$(printf '%s' "$e" | jq -r '.consumer.outcome // ""')"

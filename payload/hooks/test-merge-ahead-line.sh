@@ -1242,13 +1242,93 @@ refs "[{\"ref\":\"refs/heads/$OB\",\"object\":{\"sha\":\"$M\"}}]"
 put GET "repos/$R/git/commits/$M" '{"committer":{"date":"2001-01-01T00:00:00Z"}}'
 out="$(sweep)"
 check "#5640 the line's own sweep keeps it too, and does not take its branch for one with no entry" "deleted=0 canceled=0 kept=1 orphans=0" "$out"
-oworld; OPEN_PID="$DEAD" opening >/dev/null; run_is 601 completed failure "$M"
+oworld; run_is 601 completed failure "$M"; OPEN_PID="$DEAD" opening >/dev/null
 refs "[{\"ref\":\"refs/heads/$OB\",\"object\":{\"sha\":\"$M\"}}]"
 out="$(sweep)"
-check "#5640 the line's own sweep deletes the branch of an opening tree whose check is gone" "deleted=1 canceled=0" "$out"
+check "#5640 the line's own sweep deletes the branch of an opening tree whose check read its failed run and is gone" "deleted=1 canceled=0" "$out"
 check_eq "#5640 and prices none of its runs into the brake's ledger" "0" "$(callsof 'jobs?filter=all')"
 oworld
 check_eq "#5640 with no opening tree and no note, a sweep of them alone asks GitHub nothing" "sweep: clean calls=0|0" "$(osweep)|$(cat "$FX/gh-calls" 2>/dev/null | grep -c . || true)"
+
+echo "#5640 a run that finished after its check stopped waiting is kept for the next check of that head"
+for c in failure success cancelled; do
+  case "$c" in failure) word=failed ;; success) word=passed ;; *) word=canceled ;; esac
+  oworld; OPEN_PID="$DEAD" opening >/dev/null; run_is 601 completed "$c" "$M"
+  out="$(osweep)"
+  check "#5640 a sibling check's sweep keeps a tree whose run ended as $c with no check having read it" "deleted=0 canceled=0 kept=1" "$out"
+  check_eq "#5640 its branch stands and its entry is as the check left it ($c)" "0 0 dispatched" "$(callsof "DELETE repos/$R/git/refs/heads/$OB") $(callsof "POST repos/$R/actions/runs/601/cancel") $(oentry | jq -r .state)"
+  out="$(opening)"
+  check "#5640 the same head's next check reads that run ($c)" "opening: $word run=601 " "$out"
+  check_eq "#5640 with no second branch, merge or start ($c)" "1 1 1" "$(callsof 'POST repos/acme/widget/git/refs') $(callsof 'POST repos/acme/widget/merges') $(callsof dispatches)"
+done
+oworld; OPEN_PID="$DEAD" opening >/dev/null; run_is 601 completed failure "$M"
+refs "[{\"ref\":\"refs/heads/$OB\",\"object\":{\"sha\":\"$M\"}}]"
+out="$(sweep)"
+check "#5640 the line's own sweep keeps such a tree too, and does not take its branch for one with no entry" "deleted=0 canceled=0 kept=1 orphans=0" "$out"
+check_eq "#5640 leaving its entry for the next check" "0 dispatched" "$(callsof "DELETE repos/$R/git/refs/heads/$OB") $(oentry | jq -r .state)"
+check "#5640 which reads the run after the line's sweep as after a sibling's" "opening: failed run=601 " "$(opening)"
+oworld; OPEN_PID="$DEAD" OPEN_NOW=$(( NOW - 7199 )) opening >/dev/null; run_is 601 completed failure "$M"
+check "#5640 a finished run nobody read is kept while its tree is younger than the sweep's retention" "deleted=0 canceled=0 kept=1" "$(osweep)"
+oworld; OPEN_PID="$DEAD" OPEN_NOW=$(( NOW - 7200 )) opening >/dev/null; run_is 601 completed failure "$M"
+out="$(osweep)"
+check "#5640 and goes once the tree is as old as the retention" "deleted=1 canceled=0" "$out"
+check_eq "#5640 by its branch's exact name, the entry cleaned" "1 cleaned" "$(callsof "DELETE repos/$R/git/refs/heads/$OB") $(oentry | jq -r .state)"
+oworld; OPEN_PID="$DEAD" opening >/dev/null; run_is 601 completed failure "$(sha 0 9)"
+check "#5640 a finished run that is not of the tree's own commit keeps nothing" "deleted=1 canceled=0" "$(osweep)"
+oworld; OPEN_PID="$DEAD" opening >/dev/null; status GET "repos/$R/actions/runs/601" 500
+out="$(osweep)"
+check_eq "#5640 a run the sweep could not read is neither kept as finished nor deleted" "deleted=0 unread=1 0" "$(sed -n 's/.* \(deleted=[0-9]*\) .* \(unread=[0-9]*\) .*/\1 \2/p' <<< "$out") $(callsof "DELETE repos/$R/git/refs/heads/$OB")"
+
+echo "#5640 one run of a tree ended while another is still going"
+OH2="$(printf 'opening %s %s %s %s' main "$T" "$H2" "lint.yml,tests.yml" | shasum -a 256 | cut -d ' ' -f 1)"; OB2="merge-line/${OH2:0:16}"
+two(){
+  local wf id=611
+  oworld
+  for wf in lint.yml tests.yml; do
+    putn GET "repos/$R/actions/workflows/$wf/runs?branch=$OB2&event=workflow_dispatch&head_sha=$M&per_page=5" 1 '{"workflow_runs":[]}'
+    put GET "repos/$R/actions/workflows/$wf/runs?branch=$OB2&event=workflow_dispatch&head_sha=$M&per_page=5" "{\"workflow_runs\":[{\"id\":$id,\"head_sha\":\"$M\"}]}"
+    put POST "repos/$R/actions/workflows/$wf/dispatches" ''
+    id=$((id + 1))
+  done
+  put GET "repos/$R/actions/runs/611/jobs?per_page=100" '{"jobs":[{"name":"style","conclusion":"failure"}]}'
+  put GET "repos/$R/actions/runs/612/jobs?per_page=100" '{"jobs":[{"name":"unit","conclusion":"failure"}]}'
+  put GET "repos/$R/git/ref/heads/$OB2" "{\"object\":{\"sha\":\"$M\"}}"
+  put DELETE "repos/$R/git/refs/heads/$OB2" ''
+  run_is 611 "$1" "$2" "$M"; run_is 612 "$3" "$4" "$M"
+}
+opening2(){ bash "$MA" opening --repo "$R" --base main --head "$H2" --workflows lint.yml,tests.yml --pid "$$" --now "$NOW" 2>"$WORKDIR/stderr"; }
+oentry2(){ cat "$LD/opening/$OH2.json" 2>/dev/null; }
+two completed failure in_progress null
+out="$(opening2)"
+check "#5640 a tree with one run failed and one still going is running, never failed" "opening: running " "$out"
+check "#5640 and the answer says how each run stands" " runs=lint.yml=611=failure,tests.yml=612=in_progress " "$out"
+check_eq "#5640 the tree is not recorded as concluded while a run of it is going" "dispatched null" "$(oentry2 | jq -r '"\(.state) \(.result)"')"
+two completed failure queued null
+check "#5640 the same with the other run still queued" "opening: running " "$(opening2)"
+two in_progress null completed failure
+check "#5640 and with the failed run listed after the one still going" "opening: running " "$(opening2)"
+two completed cancelled in_progress null
+out="$(opening2)"
+check "#5640 one run canceled and one still going is running, never canceled" "opening: running " "$out"
+check_eq "#5640 and the tree is not concluded" "dispatched" "$(oentry2 | jq -r .state)"
+two in_progress null completed failure; status GET "repos/$R/actions/runs/611" 500
+out="$(opening2)"
+check "#5640 one run failed and one GitHub did not answer for is not failed: the other run is not read yet" "opening: started " "$out"
+check_eq "#5640 and the tree is not concluded on a run that was not read" "dispatched" "$(oentry2 | jq -r .state)"
+two completed failure in_progress null; opening2 >/dev/null
+run_is 612 completed success "$M"
+out="$(opening2)"
+check "#5640 once every run has ended the tree is failed" "opening: failed run=" "$out"
+check "#5640 with each run as it ended, the one that passed too" " runs=lint.yml=611=failure,tests.yml=612=success " "$out"
+check_eq "#5640 and only then recorded as concluded" "concluded failed" "$(oentry2 | jq -r '"\(.state) \(.result)"')"
+check_eq "#5640 with one start of each workflow in all" "2" "$(callsof dispatches)"
+two completed success completed success
+check "#5640 two runs that both passed pass" "opening: passed " "$(opening2)"
+world; tick >/dev/null
+f="$LD/ahead/$H.json"; jq -c '.workflows += ["lint.yml"] | .runs += [{workflow: "lint.yml", id: 502, dispatched: true}]' "$f" > "$f.t" && mv "$f.t" "$f"
+run_is 501 completed failure "$M"; run_is 502 in_progress null "$M"
+put GET "repos/$R/actions/runs/501/jobs?per_page=100" '{"jobs":[{"name":"unit","conclusion":"failure"}]}'
+check "#5640 a tick's answer is as it was: one run of the line's own tree failed and one still going is failed" "tick: failed run=" "$(tick)"
 
 printf '%s' "$WF_YAML" > "$WORKDIR/with.yml"; printf '%s' "$WF_NO_AHEAD" > "$WORKDIR/without.yml"
 check_eq "#5640 declares-ahead says which workflow files declare the ahead input, by the line's own reading" "declares-ahead: with.yml=yes without.yml=no calls=0" "$(bash "$MA" declares-ahead --file "$WORKDIR/with.yml" --file "$WORKDIR/without.yml" 2>/dev/null)"

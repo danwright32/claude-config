@@ -1648,6 +1648,25 @@ check "a list of triggers written over two lines is still read" $'run\ttwoline.y
 check "a workflow whose types leave opening out is not one opening a pull request starts" $'skip\tclosed.yml\tits pull_request trigger names types, and opened is not among them' "$got"
 check "the same for types written one a line" $'skip\tlabeled.yml\tits pull_request trigger names types, and opened is not among them' "$got"
 check "one whose types name opening is run" $'run\topened.yml\t' "$got"
+printf "on:\n  pull_request:\n    paths: ['db/**',\n            'src/**']\n  workflow_dispatch:\njobs: {}\n" > "$Q/.github/workflows/flowlines.yml"
+printf "on:\n  pull_request:\n    paths: [ 'src/[ab]/**',   # the two halves\n      'lib/**' ]\n  workflow_dispatch:\njobs: {}\n" > "$Q/.github/workflows/flowclass.yml"
+printf 'on:\n  pull_request:\n    types: [labeled,\n      opened]\n    branches:\n      - main\n  workflow_dispatch:\njobs: {}\n' > "$Q/.github/workflows/flowtypes.yml"
+got="$(printf 'src/app.ts\n' | python3 "$DIRECT" --dispatch "$Q" --base main --changed - 2>&1)"
+check "a list of paths written over two lines keeps the second line's entries, so a change they match starts the workflow" $'run\tflowlines.yml\t' "$got"
+check "a list of types written over two lines keeps them too" $'run\tflowtypes.yml\t' "$got"
+check "a list over two lines none of whose entries match the change skips the workflow" $'skip\tflowclass.yml\tits pull_request trigger names paths' "$got"
+got="$(printf 'lib/x.py\n' | python3 "$DIRECT" --dispatch "$Q" --base develop --changed - 2>&1)"
+check "a pattern holding a ] does not end a list that goes on to the next line" $'run\tflowclass.yml\t' "$got"
+check "a path no line of the list matches still skips the workflow" $'skip\tflowlines.yml\tits pull_request trigger names paths' "$got"
+check "and the key after a list over two lines still decides" $'skip\tflowtypes.yml\tits pull_request trigger names branches, and develop is not among them' "$got"
+printf "on:\n  pull_request:\n    paths-ignore: ['docs/**',\n      '*.md']\n  workflow_dispatch:\njobs: {}\n" > "$Q/.github/workflows/ignlines.yml"
+printf "on:\n  pull_request:\n    branches: [main,\n      'release/**']\n  workflow_dispatch:\njobs: {}\n" > "$Q/.github/workflows/brlines.yml"
+got="$(printf 'docs/x.md\nREADME.md\n' | python3 "$DIRECT" --dispatch "$Q" --base release/2 --changed - 2>&1)"
+check "ignored paths written over two lines are all read: a branch every change of which is among them is skipped, as GitHub would not start it" $'skip\tignlines.yml\tits pull_request trigger ignores paths, and every one of this branch'"'"'s changes is among them' "$got"
+check "branches written over two lines are all read: a base the second line holds is run" $'run\tbrlines.yml\t' "$got"
+got="$(printf 'docs/x.md\nsrc/a.ts\n' | python3 "$DIRECT" --dispatch "$Q" --base develop --changed - 2>&1)"
+check "a change no line of the ignored paths holds still runs the workflow" $'run\tignlines.yml\t' "$got"
+check "and a base no line of the branches holds still skips it" $'skip\tbrlines.yml\tits pull_request trigger names branches, and develop is not among them' "$got"
 got="$(printf 'a.txt\n' | python3 "$DIRECT" --dispatch "$Q" --base main --changed - 2>&1)"
 check "an ignored path pattern that cannot be read ignores nothing, so the workflow is run" $'run\tbadignore.yml\t' "$got"
 check "and a path pattern that cannot be read is taken as matching, so the workflow is run" $'run\tbadpaths.yml\t' "$got"
@@ -1667,6 +1686,7 @@ fi
 case "$1 ${2:-}" in
   "api repos/acme/widget")
     if [ -f "$GH_DIR/probe-fails" ]; then cat "$GH_DIR/probe-fails" >&2; exit 1; fi
+    if [ -f "$GH_DIR/probe-fails-once" ]; then cat "$GH_DIR/probe-fails-once" >&2; rm -f "$GH_DIR/probe-fails-once"; exit 1; fi
     printf '{"full_name":"acme/widget","default_branch":"%s"}\n' "$(cat "$GH_DIR/default-branch" 2>/dev/null || echo main)"; exit 0 ;;
   "api repos/acme/widget/contents/.github/workflows?ref="*)
     if [ -f "$GH_DIR/contents-fails" ]; then cat "$GH_DIR/contents-fails" >&2; exit 1; fi
@@ -1944,6 +1964,73 @@ check "the failed one is named with its job" "FAILED: sql.yml: run 778 of origin
 check "the other is said to have passed" "ci.yml passed on origin/main plus $SHORT_NOW as run 777" "$OUT"
 check_not "and is not held" "FAILED: ci.yml" "$OUT"
 
+echo "an answer that says failed or canceled while a run it names is still going is not the end (#5640)"
+mk_ci ci-going
+ci_workflow > "$REPO/.github/workflows/sql.yml"; G add -A; G commit -q -m "a second workflow"
+on_base
+G push -q origin HEAD:feat/x 2>/dev/null
+printf '{"jobs":[{"name":"replay","status":"completed","conclusion":"failure"}]}\n' > "$GH_DIR/jobs.json"
+n=0
+for going in in_progress queued requested waiting pending; do
+  n=$((n + 1))
+  printf 'opening: failed run=778 url=u runs=ci.yml=777=failure,sql.yml=778=%s calls=5 job=replay\n' "$going" > "$GH_DIR/ahead.$n"
+done
+printf 'opening: failed run=778 url=u runs=ci.yml=777=failure,sql.yml=778=success calls=5 job=replay\n' > "$GH_DIR/ahead"
+ci_run
+for going in in_progress queued requested waiting pending; do
+  check "R2 one run failed and one $going is waited on" "STILL RUNNING: this repository's CI on origin/main plus $SHORT_NOW: ci.yml run 777 (failure), sql.yml run 778 ($going)." "$OUT"
+done
+check_not "R2 a run still going is never said to have ended" "sql.yml: run 778 of origin/main plus $SHORT_NOW ended as" "$OUT"
+check "R2 it is read once it has ended, as it ended" "sql.yml passed on origin/main plus $SHORT_NOW as run 778" "$OUT"
+check "R2 the run that failed is named" "FAILED: ci.yml: run 777 of origin/main plus $SHORT_NOW ended as failure" "$OUT"
+check_eq "R2 the check exits 1, at the sixth look" "1 6" "$RC $(cat "$GH_DIR/looks")"
+rm -f "$GH_DIR"/ahead.* "$GH_DIR/looks"
+printf '{"jobs":[{"name":"replay","status":"completed","conclusion":"cancelled"}]}\n' > "$GH_DIR/jobs.json"
+answer "canceled run=778 url=u runs=ci.yml=777=cancelled,sql.yml=778=in_progress" > "$GH_DIR/ahead.1"
+answer "canceled run=778 url=u runs=ci.yml=777=cancelled,sql.yml=778=success" > "$GH_DIR/ahead"
+ci_run
+check "R2 one run canceled and one still going is waited on" "STILL RUNNING: this repository's CI on origin/main plus $SHORT_NOW: ci.yml run 777 (cancelled), sql.yml run 778 (in_progress)." "$OUT"
+check_not "R2 and the run still going is not said to have ended" "sql.yml: run 778 of origin/main plus $SHORT_NOW ended as" "$OUT"
+check "R2 the run that was canceled is named once both have ended" "FAILED: ci.yml: run 777 of origin/main plus $SHORT_NOW ended as cancelled" "$OUT"
+check_eq "R2 the check exits 1, at the second look" "1 2" "$RC $(cat "$GH_DIR/looks")"
+rm -f "$GH_DIR"/ahead.* "$GH_DIR/looks"
+printf 'opening: failed run=778 url=u runs=ci.yml=777=failure,sql.yml=778=in_progress calls=5 job=replay\n' > "$GH_DIR/ahead"
+PR_OPENING_CHECK_DEADLINE_SECONDS=900 ci_run
+check_eq "R2 a run still going at the deadline beside one that failed stops the check" "1" "$RC"
+check "R2 saying what it was waiting on" "STOPPED after 15m 00s" "$OUT"
+check_not "R2 and the run still going is not said to have ended" "sql.yml: run 778 of origin/main plus $SHORT_NOW ended as" "$OUT"
+
+echo "a commit's workflows are read from its tree, whatever its attributes say of an archive (#5640)"
+mk_ci ci-attr
+for marked in '.github export-ignore' '.github/workflows export-ignore' '*.yml export-ignore' '.github/** export-ignore'; do
+  printf '%s\n' "$marked" > "$REPO/.gitattributes"; G add .gitattributes; G commit -q -m "what an archive leaves out"
+  on_base
+  verdict
+  check_eq "R1 with $marked in .gitattributes the head still needs its pass, never no check" "4" "$VRC"
+done
+G push -q origin HEAD:feat/x 2>/dev/null
+answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
+ci_run
+check "R1 and its workflow is started the merge line's way" "opening --repo acme/widget --base main --head $HEAD_NOW --workflows ci.yml --pid " "$(cat "$GH_DIR/ahead-calls")"
+check "R1 and named in the pass" "its repository's CI passed on origin/main plus $SHORT_NOW (ci.yml run 601)" "$(printf '%s\n' "$OUT" | grep 'PASSED: ')"
+G rm -q .gitattributes
+ln -s ci.yml "$REPO/.github/workflows/link.yml"; G add -A; G commit -q -m "a link among the workflows"
+on_base
+verdict
+check_eq "R2 a workflow that is a link in the commit is not read through, so nothing is known to need no check" "2" "$VRC"
+check "R2 and it is named" ".github/workflows/link.yml is not a plain file" "$VOUT"
+G push -q origin HEAD:feat/x 2>/dev/null
+: > "$GH_DIR/ahead-calls"
+ci_run
+check_eq "R2 the run says the same and checks nothing" "2 0" "$RC $(starts)"
+G rm -q .github/workflows/link.yml
+mkdir -p "$REPO/.github/workflows/deep.yml"; ci_workflow > "$REPO/.github/workflows/deep.yml/inner.yml"
+ci_workflow > "$REPO/.github/workflows/notes.txt"; G add -A; G commit -q -m "a folder named as a workflow"
+on_base
+verdict
+check_eq "R2 a folder named as a workflow is not passed over either" "2" "$VRC"
+check "R2 and it is named" ".github/workflows/deep.yml is not a plain file" "$VOUT"
+
 echo "an ahead run still going at the deadline is not a pass, and the wait for it is on the injected clock"
 mk_ci ci-slow; G push -q origin HEAD:feat/x 2>/dev/null
 answer "running run=601 since=1 url=u prev=none runs=ci.yml=601=queued" > "$GH_DIR/ahead"
@@ -1967,6 +2054,22 @@ ci_run
 check_eq "the check passes" "0" "$RC"
 check "the merge line's script was run as the account that can see the repository" $'token-of-work\topening' "$(cat "$GH_DIR/asked-as" 2>/dev/null)"
 check_not "and gh's active account was never changed" "auth switch" "$(cat "$GH_DIR/calls")"
+mk_ci ci-reach; G push -q origin HEAD:feat/x 2>/dev/null
+printf 'gh: could not resolve host: api.github.com\n' > "$GH_DIR/probe-fails-once"
+answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
+ci_run
+check "a first look at GitHub that fails is said, and no workflow is counted as new for it" "Which workflows the default branch holds could not be read from GitHub (GitHub did not answer for acme/widget: gh: could not resolve host" "$OUT"
+check_eq "and GitHub is asked again before the opening is held: the run that then passes is the pass" "0" "$RC"
+check "named by its workflow and run" "its repository's CI passed on origin/main plus $SHORT_NOW (ci.yml run 601)" "$(printf '%s\n' "$OUT" | grep 'PASSED: ')"
+on_base; G push -q origin HEAD:feat/x 2>/dev/null
+printf 'gh: could not resolve host: api.github.com\n' > "$GH_DIR/probe-fails"
+: > "$GH_DIR/ahead-calls"; : > "$GH_DIR/calls"
+ci_run
+check_eq "R2 where GitHub answers neither look, nothing passes" "1" "$RC"
+check "R2 and it says so, by the workflow's name" "NOT READ: ci.yml: GitHub did not answer for acme/widget" "$OUT"
+check_eq "R2 and the merge line is asked for nothing" "0" "$(starts)"
+check_eq "R2 after two looks at the repository, never more" "2" "$(grep -c -x 'api repos/acme/widget' "$GH_DIR/calls")"
+rm -f "$GH_DIR/probe-fails"
 mk_ci ci-noaccount; G push -q origin HEAD:feat/x 2>/dev/null
 printf 'nobody\n' > "$GH_DIR/only-account"
 printf 'github.com\n  Logged in to github.com account home (keyring)\n  - Active account: true\n  Logged in to github.com account work (keyring)\n  - Active account: false\n' > "$GH_DIR/auth-status"

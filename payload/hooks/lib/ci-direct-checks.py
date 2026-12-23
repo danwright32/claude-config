@@ -81,14 +81,40 @@ def flow_items(value):
     return [unquoted(item) for item in value.strip()[1:-1].split(",") if item.strip()]
 
 
+def flow_open(value):
+    depth, quote = 0, None
+    for char in value:
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "[":
+            depth += 1
+        elif char == "]":
+            depth -= 1
+    return depth > 0
+
+
+def flows_joined(block):
+    rows, unclosed = [], False
+    for line in block:
+        text = uncommented(line.strip())
+        if unclosed:
+            rows[-1][1] += " " + text
+        else:
+            rows.append([len(line) - len(line.lstrip()), text])
+        value = rows[-1][1].partition(":")[2].strip()
+        unclosed = value.startswith("[") and flow_open(value)
+    return rows
+
+
 def block_events(block):
     events, event, name = {}, None, None
     if not block:
         return events
     depth = len(block[0]) - len(block[0].lstrip())
-    for line in block:
-        text = uncommented(line.strip())
-        if len(line) - len(line.lstrip()) <= depth:
+    for indent, text in flows_joined(block):
+        if indent <= depth:
             event, name = unquoted(text.lstrip("- ").partition(":")[0]), None
             events[event] = {}
         elif event is not None and text.startswith("- "):

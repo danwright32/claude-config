@@ -414,13 +414,29 @@ merges_cleanly(){   # $1 = a checkout, $2 and $3 = the commits -> 0 cleanly, 1 n
   rm -rf "$objs"
   case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
 }
+ci_tree_files(){
+  local row meta name mode kind oid
+  mkdir -p "$3/.github/workflows" 2>/dev/null && git -C "$1" ls-tree -z "$2:.github/workflows" > "$3/listed" 2>/dev/null \
+    || { printf 'git could not list .github/workflows as %s holds it\n' "${2:0:7}"; return 1; }
+  while IFS= read -r -d '' row; do
+    meta="${row%%$'\t'*}"; name="${row#*$'\t'}"
+    case "$name" in *.yml|*.yaml) ;; *) continue ;; esac
+    read -r mode kind oid <<< "$meta"
+    if [ "$kind" != blob ] || [[ "$mode" != 100??? ]]; then
+      printf '.github/workflows/%s is not a plain file as %s holds it (a link, a folder or another repository), so it could not be read as a workflow\n' "$name" "${2:0:7}"; return 1
+    fi
+    git -C "$1" cat-file blob "$oid" > "$3/.github/workflows/$name" 2>/dev/null \
+      || { printf 'git could not hand over .github/workflows/%s as %s holds it\n' "$name" "${2:0:7}"; return 1; }
+  done < "$3/listed"
+  rm -f "$3/listed"
+}
 ci_workflows(){
   local at rc=0 plan kind file why said no asked=0
   local -a files=()
-  git -C "$1" cat-file -e "$2:.github/workflows" 2>/dev/null || return 0
+  [ "$(git -C "$1" cat-file -t "$2:.github/workflows" 2>/dev/null)" = tree ] || return 0
   at="$(mktemp -d "${TMPDIR:-/tmp}/pr-opening-ci.XXXXXXXX" 2>/dev/null)" || { printf 'no folder could be made to read them in\n'; return 1; }
-  if ! git -C "$1" archive --format=tar "$2" .github/workflows 2>/dev/null | tar -x -C "$at" 2>/dev/null; then
-    printf 'git could not hand over .github/workflows as %s holds it\n' "${2:0:7}"; rc=1
+  if ! ci_tree_files "$1" "$2" "$at"; then
+    rc=1
   elif ! plan="$(python3 "$DIRECT" --dispatch "$at" "${@:3}")"; then
     printf '%s\n' "$plan"; rc=1
   else
@@ -535,8 +551,11 @@ ci_reach_once(){
   return 0
 }
 ci_reach(){
-  [ -n "$ci_reach_rc" ] || { ci_reach_once; ci_reach_rc=$?; }
-  return "$ci_reach_rc"
+  local rc
+  [ -z "$ci_reach_rc" ] || return "$ci_reach_rc"
+  ci_reach_once; rc=$?
+  [ "$rc" -eq 2 ] || ci_reach_rc="$rc"
+  return "$rc"
 }
 ci_mark_new(){
   local why="" names="" at=""
@@ -1048,6 +1067,12 @@ ci_check(){
     word="${answer#opening: }"; word="${word% calls=*}"
     kind="${word%% *}"; what="${word#* }"; [ "$what" != "$word" ] || what=""
     [ "$rc" -eq 0 ] && [ -n "$answer" ] || kind=""
+    case "$kind" in failed|canceled)
+      while IFS= read -r file; do
+        row="$(ci_run_of "$answer" "$file")"; id="${row%%=*}"
+        case "${row#*=}" in queued|in_progress|requested|waiting|pending) [[ ! "$id" =~ ^[0-9]+$ ]] || kind=running ;; esac
+      done <<< "$ci_files" ;;
+    esac
     case "$kind" in
       started|running)
         unanswered=0; ghp_answered
@@ -1842,7 +1867,7 @@ if [ -n "$has_ci" ] && [ -n "$already" ]; then
 elif [ -n "$has_ci" ]; then
   ci_check
   [ -z "$stopped" ] \
-    || fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub and nothing is counted as passed. Run this again: it reads the ahead run the merge line's script already started for $short, and starts another only where a sweep has canceled that one"
+    || fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub and nothing is counted as passed. Run this again: it reads the ahead run the merge line's script already started for $short, whether or not that run has ended by then, and starts another only where a sweep canceled that one while it was still going, or took its tree a day after it was built"
   if [ -n "$failures" ]; then
     printf '%s' "$failures" | sed 's/^/failed	/' | write_record failed || say "The result could not be recorded."
   else

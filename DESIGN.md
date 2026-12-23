@@ -6753,7 +6753,9 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   `merge-line/` is one, so with it present nothing is started and the opening is held by name.
   This is a choice Dan can reverse: with `OFF` present, repositories of this kind open nothing.
 - **A tree is adopted by its base branch, head and workflows, whatever that base has done
-  since.** A check run again after its deadline or after `gh run rerun` reads the same run.
+  since.** A check run again after its deadline or after `gh run rerun` reads the same run while
+  its tree stands, and a sweep that finds the run still going with no check alive behind it
+  cancels it, after which the next check starts the workflow again.
   Restarting on every move of a busy base would spend a run per move and might never finish. The
   cost is that a pass is for the base as it was when the tree was built, which the merge line's
   own ahead test covers at the merge. The base's name is part of the match and of the hash a tree
@@ -6839,9 +6841,44 @@ followed a CI check already failed on the opening commit. Dan chose the version 
 - **A trial is a flag only a person sets.** `--ci-trial` runs the CI step alone for the branch's
   head and writes no record, so it can be tried in a repository that has the input without a
   pass appearing that the gate would read. Nothing in a repository can turn it on.
-- **Looks go through the session's shared policy.** `lib/gh-poll.sh` for the pace and the rate
-  limit pause, `lib/gh-allowance.sh` for the allowance floor, the check's own injected sleep and
-  a clock seam for the waits (L524).
+- **Looks go through the session's shared policy.** `lib/gh-poll.sh` for the pace of the looks
+  at a tree and for a rate limit pause another loop set, `lib/gh-allowance.sh` for the allowance
+  floor and a call GitHub refuses for the rate limit, the check's own injected sleep and a clock
+  seam for the waits (L524). The check sets no rate limit pause of its own and does not count
+  its single reads against the looks a minute: a refused call already stops it by name, and the
+  verdict the gate reads has ten seconds, which a counted look could spend waiting.
+- **A run that ended with no check to read it is kept for the next check (the lessons review of
+  cfe644c).** A check that stops at its deadline says the next check reads the run it started.
+  That was false once the run had ended: any sweep found the check gone, marked the tree
+  canceled, deleted its branch, and the next check built the tree and spent a second run,
+  throwing a finished pass or failure away. The sweep now leaves such a tree as it is (state
+  `dispatched`, every run read as ended on the tree's own commit, none of them a run a sweep
+  canceled, a run for each workflow) until it is as old as the sweep's `--retention`, which
+  both callers set to a day, counted from when the tree was built. Not covered: an answer
+  `opening` wrote as concluded that its check never received (the call stopped at its bound in
+  that moment, or the check was killed). A failed tree is then taken by the next sweep, as one
+  a check did read is, and a passed one has had its branch deleted already, so the next check
+  runs the workflow once more. Both err toward a second run, never toward a pass nobody read.
+- **`opening` says failed or canceled only when every run has ended (the same review).** The
+  merge line's ticks answer failed as soon as one run of a tree fails, which is right for a tree
+  a merge will throw away. The check reads each workflow's run by name, so that answer made it
+  record a run still going as "ended as in_progress", list that run's unfinished jobs as
+  failed, stop waiting, and leave the run for a sweep to cancel. For `opening` alone a run still
+  queued or going, or one GitHub did not answer for, keeps the answer at running. The check
+  applies the same rule to whatever answer it is handed, so a script of another version cannot
+  bring the fault back. A tick's answer is unchanged.
+- **Workflows are read from the commit's tree, never from an archive of it (the same review,
+  L215).** `git archive` honors `export-ignore`. A repository whose `.gitattributes` marks
+  `.github` that way handed over no workflow with a clean exit, the plan was empty, and the
+  verdict answered that no check was needed, so the gate let the opening through with no CI
+  run. `git ls-tree` and `git cat-file blob` apply no attributes. A workflow entry that is not a
+  plain file (a link, a folder, a submodule) stops the reading by name where the archive would
+  have followed the link or failed on the folder.
+- **Only an answer about the repository is kept for the run.** A first look that GitHub did not
+  answer was kept as the answer for the whole run, so one failed call held the opening at once
+  while a call of `opening` gets three looks. The run now asks once more when it reaches the CI
+  step. That no account can read the repository, and a stop for the allowance, are kept: asking
+  again would walk every account again or spend allowance that is not there.
 
 The live trial of 2026-12-23 on this repository showed GitHub accepting the commit `opening`
 makes where the head holds the base's tip: the run it started (51324205175) is of a commit with
