@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-HOOK="$DIR/payload-write-gate.sh"
+[ -n "${HOOK:-}" ] || { echo "FAIL: $(basename "$0"): HOOK is unset; the suite names the gate it tests in HOOK before loading this harness."; return 1; }
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
   GIT_CONFIG_COUNT

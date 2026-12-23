@@ -9,6 +9,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOOK="$DIR/payload-write-gate.sh"
 . "$DIR/lib/payload-write-gate-text-forms-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/payload-write-gate-text-forms-harness.sh is missing, so there is no gate, fixture or watcher to run against. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'

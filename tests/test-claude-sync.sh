@@ -20521,6 +20521,14 @@ check "#809 and it runs to a verdict rather than refusing over another run's loc
   "case \"\$_wt_send_out\" in *'another run is already going'*) false ;; *'SUITE-RESULT passed='*) true ;; *) false ;; esac"
 check "#809 every declared scope exists under payload/" \
   "[ -z '$_wt_missing' ] || { echo '    missing:$_wt_missing' >&2; false; }"
+_wt_pick_fns="$(awk '/^send_hook_name_pattern\(\)\{/ || /^send_suites_covering\(\)\{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$SCRIPT")"
+_wt_gate="payload-write-gate"
+_wt_picked="$(SYNC_REPO="$_wt_root" bash -c "$_wt_pick_fns"'
+send_suites_covering "$1"' _ "$_wt_gate.sh" 2>&1 | sed 's|.*/||' | LC_ALL=C sort)"
+for _wt_s in test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh; do
+  check "#5659 a send changing the payload write gate runs $_wt_s, which tests it through its harness" \
+    "printf '%s\n' \"\$_wt_picked\" | grep -qxF '$_wt_s'"
+done
 SYNC_NO_SEND_TESTS=1
 SYNC_NO_HOOK_TESTS=1
 
