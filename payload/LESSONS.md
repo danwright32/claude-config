@@ -7843,6 +7843,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L946. Ask a count as a GET of one row beside the exact count, never a HEAD request: a refused HEAD has no body, so the reason for the refusal is lost.**
+  (slate#6626, 2026-12-23)
+  NO CHECK: each repository needs its own scan; Slate's is planned in slate#6626 and is not built yet
 - **L940. A file only another system reads, such as a CI workflow, is dropped whole by that system on one syntax error while every test still passes, so the test suite must parse it the way that system does.**
   (slate#6456, 2026-12-19)
   NO CHECK: each project keeps its own workflow files, so each needs its own parse test; Slate's is built in slate#6456
