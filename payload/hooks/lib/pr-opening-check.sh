@@ -3,7 +3,7 @@
 # pr-opening-check.sh: before a pull request opens, bring its branch up to date with its base and
 # run on that head what would otherwise be found after it opened (claude-config#5136).
 #
-#   bash ~/.claude/hooks/lib/pr-opening-check.sh [--dir <folder standing on the branch>] [--base <branch>]
+#   bash ~/.claude/hooks/lib/pr-opening-check.sh [--dir <folder standing on the branch>] [--base <branch>] [--ci-trial]
 #   bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir <checkout> --sha <commit> [--from <folder>] [--base <branch>] [--branch <branch>]
 #
 # Run it from the folder standing on the branch, or name that folder with --dir, in the background:
@@ -171,7 +171,6 @@ LEFT_LOOK=0.2
 LEFT_LOOKS=25
 CI_POLL="$(num_or "${PR_OPENING_CHECK_CI_POLL_SECONDS:-}" 60)"
 CI_POLL_MAX="$(num_or "${PR_OPENING_CHECK_CI_POLL_MAX_SECONDS:-}" 180)"
-CI_FIND="$(num_or "${PR_OPENING_CHECK_CI_FIND_SECONDS:-}" 300)"
 CI_SLICE=10
 CI_UNANSWERED=3
 # For a suite only, under the hooks' test marker: a sleep that returns at once, the lessons review
@@ -183,7 +182,11 @@ SLEEP=sleep
 REVIEW="$LIB_DIR/pr-review.sh"
 now(){ date +%s; }
 clock(){ date +%s; }
+AHEAD="$LIB_DIR/merge-ahead.sh"
+DIRECT="$LIB_DIR/ci-direct-checks.py"
 if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
+  AHEAD="${PR_OPENING_CHECK_AHEAD:-$AHEAD}"
+  DIRECT="${PR_OPENING_CHECK_DIRECT:-$DIRECT}"
   [ -z "${PR_OPENING_CHECK_CLOCK:-}" ] || clock(){ "$PR_OPENING_CHECK_CLOCK"; }
   SLEEP="${PR_OPENING_CHECK_SLEEP:-sleep}"
   [ -z "${PR_OPENING_CHECK_KILL:-}" ] || kill(){ "$PR_OPENING_CHECK_KILL" "$@"; }
@@ -194,7 +197,7 @@ if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
   case "${PR_OPENING_CHECK_NOW:-}" in ''|*[!0-9]*) ;; *) now(){ printf '%s' "$PR_OPENING_CHECK_NOW"; } ;; esac
 fi
 
-verb=run; dir=""; base=""; sha=""; from=""; opens_from=""
+verb=run; dir=""; base=""; sha=""; from=""; opens_from=""; ci_trial=""
 case "${1:-}" in verdict|run) verb="$1"; shift ;; esac
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -208,6 +211,7 @@ while [ "$#" -gt 0 ]; do
     --from=*) from="${1#--from=}"; shift ;;
     --branch) opens_from="${2:-}"; shift 2 || shift ;;
     --branch=*) opens_from="${1#--branch=}"; shift ;;
+    --ci-trial) ci_trial=1; shift ;;
     -h|--help) sed -n '3,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) printf '%s: unknown argument %s\n' "$SELF" "$1" >&2; exit 2 ;;
   esac
@@ -400,13 +404,31 @@ merges_cleanly(){   # $1 = a checkout, $2 and $3 = the commits -> 0 cleanly, 1 n
   case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
 }
 ci_workflows(){
-  local at rc=0
+  local at rc=0 plan kind file why said no asked=0
+  local -a files=()
   git -C "$1" cat-file -e "$2:.github/workflows" 2>/dev/null || return 0
   at="$(mktemp -d "${TMPDIR:-/tmp}/pr-opening-ci.XXXXXXXX" 2>/dev/null)" || { printf 'no folder could be made to read them in\n'; return 1; }
-  if git -C "$1" archive --format=tar "$2" .github/workflows 2>/dev/null | tar -x -C "$at" 2>/dev/null; then
-    python3 "$LIB_DIR/ci-direct-checks.py" --dispatch "$at" "${@:3}" || rc=1
-  else
+  if ! git -C "$1" archive --format=tar "$2" .github/workflows 2>/dev/null | tar -x -C "$at" 2>/dev/null; then
     printf 'git could not hand over .github/workflows as %s holds it\n' "${2:0:7}"; rc=1
+  elif ! plan="$(python3 "$DIRECT" --dispatch "$at" "${@:3}")"; then
+    printf '%s\n' "$plan"; rc=1
+  else
+    while IFS=$'\t' read -r kind file why; do
+      case "$kind" in run|skip) files+=(--file "$at/.github/workflows/$file"); asked=$(( asked + 1 )) ;; esac
+    done <<< "$plan"
+    no=""
+    if [ "$asked" -gt 0 ]; then
+      said="$(bash "$AHEAD" declares-ahead "${files[@]}" 2>&1 </dev/null)" || said="it exited $?: $said"
+      no="$(sed -n 's/^declares-ahead: //p' <<< "$said" | sed 's/ calls=[0-9]*$//' | tr ' ' '\n' | grep -E '=(yes|no)$')"
+      if [ "$(grep -c . <<< "$no")" -ne "$asked" ]; then
+        printf 'lib/merge-ahead.sh could not say which of them declare the ahead input (%s)\n' "$(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200)"; rc=1
+      fi
+      no="$(sed -n 's/=no$//p' <<< "$no")"
+    fi
+    [ "$rc" -ne 0 ] || NO="$no" awk -F'\t' '
+      BEGIN { n = split(ENVIRON["NO"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") no[a[i]] = 1 }
+      ($1 == "run" || $1 == "skip") && ($2 in no) { printf "noahead\t%s\t\n", $2; next }
+      NF { print }' <<< "$plan"
   fi
   rm -rf "$at"
   return "$rc"
@@ -426,8 +448,10 @@ if [ "$verb" = verdict ]; then
     ci_plan="$(ci_workflows "$top" "$ci_sha" 2>&1)" \
       || { printf 'The workflows of %s (.github/workflows) could not be read (%s), so whether its CI must pass before the pull request opens is not known.\n' "${ci_sha:0:7}" "$(printf '%s' "$ci_plan" | tr '\n' ' ' | cut -c1-300)"; exit 2; }
     if ! ci_startable "$ci_plan"; then
-      printf 'This repository has no whole repository checks (no payload/hooks/run-all-tests.sh beside payload/hooks/scanners-before-push.sh) and no pull request workflow that can be started by hand (pull_request beside workflow_dispatch in .github/workflows at %s), so no opening check is asked for.\n' "${ci_sha:0:7}"
-      awk -F'\t' '$1 == "unstartable" { printf "NOT RUN BEFORE OPENING: %s runs on pull requests and has no workflow_dispatch trigger, so it could not be run before this pull request opens.\n", $2 }' <<< "$ci_plan"
+      printf 'This repository has no whole repository checks (no payload/hooks/run-all-tests.sh beside payload/hooks/scanners-before-push.sh) and no pull request workflow that takes the ahead start of the merge line (pull_request beside a workflow_dispatch that declares the ahead input, in .github/workflows at %s), so no opening check is asked for.\n' "${ci_sha:0:7}"
+      awk -F'\t' '
+        $1 == "unstartable" { printf "NOT RUN BEFORE OPENING: %s runs on pull requests and has no workflow_dispatch trigger, so it could not be run before this pull request opens.\n", $2 }
+        $1 == "noahead" { printf "NOT RUN BEFORE OPENING: %s runs on pull requests and its workflow_dispatch declares no ahead input, so it is never started before a pull request opens.\n", $2 }' <<< "$ci_plan"
       exit 10
     fi
   fi
@@ -741,6 +765,243 @@ dirty="$(git -C "$top" status --porcelain --untracked-files=no 2>/dev/null)" || 
 if [ -n "$dirty" ]; then
   cannot "the folder $top has changes that are not committed ($(printf '%s\n' "$dirty" | awk 'NR <= 3 { sub(/^.. /, ""); printf "%s%s", (NR > 1 ? ", " : ""), $0 }')), and the pull request opens on commits. Commit them, then run this again."
 fi
+fail_add(){ failures+="$1"$'\t'"$2"$'\n'; say "FAILED: $1: $2"; }
+unread_add(){ failures+="$1"$'\t'"$2"$'\n'; unread+="$1"$'\n'; say "NOT READ: $1: $2"; }
+names_of(){ tr '\n' ',' | sed 's/,$//; s/,/, /g'; }
+
+ci_planned(){
+  ci_changed="$(git -C "$top" -c core.quotePath=false diff --name-only --no-renames "$base_sha...$head" 2>&1)" \
+    || cannot "git could not say which files $branch at $short changes from origin/$base ($(printf '%s' "$ci_changed" | tr '\n' ' ' | cut -c1-300)), so which of its workflows a pull request would start is not known."
+  ci_plan="$(ci_workflows "$top" "$head" --base "$base" --changed - 2>&1 <<< "$ci_changed")" \
+    || cannot "the workflows of $branch at $short (.github/workflows) could not be read ($(printf '%s' "$ci_plan" | tr '\n' ' ' | cut -c1-300)), so whether its CI must pass before the pull request opens is not known."
+  ci_startable "$ci_plan" || return 0
+  has_ci=1
+  ci_files="$(awk -F'\t' '$1 == "run" { print $2 }' <<< "$ci_plan")"
+  ci_names="$(printf '%s' "$ci_files" | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+}
+ci_ready(){
+  ci_remote="$(git -C "$top" ls-remote origin "refs/heads/$branch" 2>&1)" \
+    || cannot "origin could not be asked which commit its $branch is at ($(printf '%s' "$ci_remote" | tr '\n' ' ' | cut -c1-300)), and this repository's CI ($ci_names) runs only on a commit origin holds."
+  ci_origin="$(awk -v ref="refs/heads/$branch" '$2 == ref { print $1; exit }' <<< "$ci_remote")"
+  # shellcheck source=gh-poll.sh
+  . "$LIB_DIR/gh-poll.sh" 2>/dev/null || true
+  # shellcheck source=gh-allowance.sh
+  . "$LIB_DIR/gh-allowance.sh" 2>/dev/null || true
+  # shellcheck source=merge-read.sh
+  . "$LIB_DIR/merge-read.sh" 2>/dev/null || true
+  declare -F ghp_take ghp_next_interval ghp_answered gha_gh mt_remote_slug >/dev/null \
+    || cannot "lib/gh-poll.sh, lib/gh-allowance.sh or lib/merge-read.sh is missing beside this command, or is not the version it reads with, and every look at this repository's CI on GitHub goes through them. Reinstall the hooks with claude-sync pull."
+  [ -f "$AHEAD" ] || cannot "lib/merge-ahead.sh is missing beside this command, and this repository's CI ($ci_names) is started through it, the way the merge line starts an ahead run. Reinstall the hooks with claude-sync pull."
+  command -v jq >/dev/null 2>&1 || cannot "jq is not on PATH, and GitHub's answers about this repository's CI ($ci_names) are read with it."
+}
+ci_origin_holds(){
+  local at new=""
+  [ "$ci_origin" != "$head" ] || return 0
+  at="has no branch $branch"; [ -z "$ci_origin" ] || at="has $branch at ${ci_origin:0:7}"
+  [ -z "${merged:-}" ] || new=" origin/$base was brought into $branch with a merge commit just now, so $short is a new head (it was ${before:0:7})."
+  cannot "origin $at, so it does not hold $short, and this repository's checks are its own CI ($ci_names), which GitHub can merge onto $base and run only once origin holds the commit.$new Push $short from this folder (git -C $top push origin HEAD:$branch), then run this again."
+}
+
+ci_out_of_time(){ [ $(( $(clock) - t0 )) -ge "$DEADLINE" ]; }
+ci_sleep(){
+  local left="$1" step
+  while [ "$left" -gt 0 ]; do
+    ci_out_of_time && return 1
+    step="$left"; [ "$step" -le "$CI_SLICE" ] || step="$CI_SLICE"
+    "$SLEEP" "$step"
+    left=$(( left - step ))
+  done
+  ! ci_out_of_time
+}
+ci_token=""; ci_slug=""; ci_said=""; ci_passed=""
+ci_gh(){ if [ -n "$ci_token" ]; then GH_TOKEN="$ci_token" gha_gh "$@"; else gha_gh "$@"; fi; }
+ci_ask(){ ci_gh "$@" > "$work/ci.out" 2> "$work/ci.err" </dev/null; }
+ci_err(){
+  local line
+  line="$(awk 'NF && $1 != "gh-allowance:" && !got { print; got = 1 }' "$work/ci.err" 2>/dev/null)"
+  [ -n "$line" ] || line="$(awk 'NF && !got { print; got = 1 }' "$work/ci.err" 2>/dev/null)"
+  printf '%s' "${line:-gh said nothing}" | cut -c1-300
+}
+ci_other_accounts(){
+  python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import drafts_until_turn as d; print("\n".join(d.other_accounts(d.gh_program(), None)))' "$LIB_DIR" 2>/dev/null </dev/null
+}
+ci_ahead(){
+  if [ -n "$ci_token" ]; then GH_TOKEN="$ci_token" bash "$AHEAD" "$@" 2> "$work/ahead.err" </dev/null
+  else bash "$AHEAD" "$@" 2> "$work/ahead.err" </dev/null; fi
+}
+ci_account(){
+  local rc name tok
+  ci_ask api "repos/$ci_slug"; rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  if [ "$rc" -eq "${GHA_STOP_EXIT:-75}" ]; then
+    unread_add "$ci_names" "the look at GitHub was stopped for the allowance kept for merges ($(ci_err)), so whether it passed on origin/$base plus $short is not known. Run this again once GitHub's allowance has reset"
+    return 1
+  fi
+  ci_said="$(ci_err)"
+  if grep -q -E '\(HTTP (401|403|404)\)' "$work/ci.err" 2>/dev/null; then
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      tok="$(gha_gh auth token -u "$name" 2>/dev/null </dev/null)" || tok=""
+      [ -n "$tok" ] || continue
+      ci_token="$tok"
+      ci_ask api "repos/$ci_slug" && return 0
+      ci_token=""
+    done <<< "$(ci_other_accounts)"
+    unread_add "$ci_names" "no account gh is logged in as here could read $ci_slug ($ci_said), so its CI could not be started or read"
+    return 1
+  fi
+  unread_add "$ci_names" "GitHub did not answer for $ci_slug ($ci_said), so its CI could not be started or read"
+  return 1
+}
+ci_failed_jobs(){
+  ci_ask api "repos/$ci_slug/actions/runs/$1/jobs?per_page=100&filter=latest" || { printf 'its jobs could not be read (%s)' "$(ci_err)"; return 0; }
+  jq -r '[.jobs[]? | select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not) | "\(.name // "a job") (\(.conclusion // .status // "no result"))"] | join(", ")' "$work/ci.out" 2>/dev/null
+}
+ci_run_of(){ sed -n 's/^.* runs=\([^ ]*\).*$/\1/p' <<< "$1" | tr ',' '\n' | awk -F= -v f="$2" '$1 == f && !got { print $2 "=" $3; got = 1 }'; }
+ci_swept(){
+  local said n c
+  said="$(ci_ahead sweep --repo "$ci_slug" --now "$(clock)" --orphan-age 86400 --retention 86400 --only opening)" || said=""
+  case "$said" in
+    "sweep: clean"*) ;;
+    "sweep: done "*)
+      n="$(sed -n 's/.* deleted=\([0-9]*\).*/\1/p' <<< "$said")"; c="$(sed -n 's/.* canceled=\([0-9]*\).*/\1/p' <<< "$said")"
+      [ "${n:-0}" -eq 0 ] && [ "${c:-0}" -eq 0 ] \
+        || say "Swept what earlier opening checks left in $ci_slug under merge-line/, as the merge line sweeps its own: branches deleted ${n:-0}, runs canceled ${c:-0}." ;;
+    *) say "What earlier opening checks left in $ci_slug under merge-line/ could not be swept this time (${said:-lib/merge-ahead.sh sweep gave no answer}). The next opening check there, or the merge line's own sweep, takes it." ;;
+  esac
+}
+ci_new_hint(){
+  local f new=""
+  case "$1" in *"dispatch of "*) ;; *) return 0 ;; esac
+  while IFS= read -r f; do
+    [ -z "$f" ] || git -C "$top" cat-file -e "$base_sha:.github/workflows/$f" 2>/dev/null || new+="${new:+, }$f"
+  done <<< "$ci_files"
+  [ -z "$new" ] || printf '. New on this branch: %s. GitHub may start by hand only a workflow its default branch already holds, so if every check of this branch ends here, tell Dan, who decides how that workflow lands' "$new"
+}
+ci_check(){
+  local kind file why line wait="$CI_POLL" last="" pending row id how unanswered=0 jobs changed said_wait="" swept="" out rc word what wfarg tree gave detail answer
+  while IFS=$'\t' read -r kind file why; do
+    case "$kind" in
+      skip) line="Not run before the opening: $file: $why, so opening a pull request of this branch would not start it." ;;
+      unstartable) line="Not run before the opening: $file: it runs on pull requests and has no workflow_dispatch trigger, so nothing could start it before the opening." ;;
+      noahead) line="Not run before the opening: $file: it runs on pull requests and its workflow_dispatch declares no ahead input, so it is never started before a pull request opens." ;;
+      *) continue ;;
+    esac
+    notes+="$line"$'\n'; say "$line"
+  done <<< "$ci_plan"
+  [ -n "$ci_files" ] || return 0
+  tree="origin/$base plus $short"
+  ci_slug="$(cd "$top" && mt_remote_slug)"
+  if ! [[ "$ci_slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+    unread_add "$ci_names" "origin's address in $top names no GitHub repository as <owner>/<name> (the shapes read are git@github.com:<owner>/<name> and https://github.com/<owner>/<name>), so its CI could not be started or read there"
+    return 0
+  fi
+  work="$(mktemp -d "${TMPDIR:-/tmp}/pr-opening-check.XXXXXXXX" 2>/dev/null)" \
+    || { work=""; unread_add "$ci_names" "no folder could be made to keep GitHub's answers in, so whether it passed on $tree is not known"; return 0; }
+  ci_account || return 0
+  wfarg="$(printf '%s' "$ci_files" | paste -sd , -)"
+  while :; do
+    while ! ghp_take "$(clock)"; do
+      if [ "$said_wait" != "$GHP_WHY" ]; then
+        said_wait="$GHP_WHY"
+        if [ "$GHP_WHY" = pause ]; then
+          say "Waiting $(dur "$GHP_WAIT") before the next look at GitHub: a rate limit pause is in force for every look of this session ($GHP_SAID)."
+        else
+          say "Waiting $(dur "$GHP_WAIT") before the next look at GitHub: this session's looks a minute are spent (lib/gh-poll.sh)."
+        fi
+      fi
+      ci_sleep "$GHP_WAIT" || { stopped="this repository's CI: ${last:-a look at GitHub}"; return 0; }
+    done
+    said_wait=""
+    out="$(ci_ahead opening --repo "$ci_slug" --base "$base" --head "$head" --workflows "$wfarg" --pid "$$" --now "$(clock)")"; rc=$?
+    if [ -z "$swept" ]; then swept=1; ci_swept; fi
+    answer="$(grep -m1 '^opening: ' <<< "$out")"
+    word="${answer#opening: }"; word="${word% calls=*}"
+    kind="${word%% *}"; what="${word#* }"; [ "$what" != "$word" ] || what=""
+    [ "$rc" -eq 0 ] && [ -n "$answer" ] || kind=""
+    case "$kind" in
+      started|running)
+        unanswered=0; ghp_answered
+        pending=""
+        while IFS= read -r file; do
+          row="$(ci_run_of "$answer" "$file")"; id="${row%%=*}"; how="${row#*=}"
+          if ! [[ "$id" =~ ^[0-9]+$ ]]; then pending+="${pending:+, }$file (started, no run listed yet)"
+          elif [ "$how" = success ]; then pending+="${pending:+, }$file run $id (passed)"
+          else pending+="${pending:+, }$file run $id (${how:-no status})"; fi
+        done <<< "$ci_files"
+        changed=0; [ "$pending" = "$last" ] || changed=1
+        last="$pending"
+        say "STILL RUNNING: this repository's CI on $tree: $pending."
+        wait="$(ghp_next_interval "$wait" "$CI_POLL" "$CI_POLL_MAX" "$changed")"
+        ci_sleep "$wait" || { stopped="this repository's CI: $pending"; return 0; }
+        continue ;;
+      passed|failed|canceled)
+        ghp_answered
+        while IFS= read -r file; do
+          row="$(ci_run_of "$answer" "$file")"; id="${row%%=*}"; how="${row#*=}"
+          if ! [[ "$id" =~ ^[0-9]+$ ]]; then
+            unread_add "$file" "the merge line's answer names no run of it on $tree ($word), so whether it passed is not known"
+          elif [ "$how" = success ]; then
+            ci_passed+="${ci_passed:+, }$file run $id"
+            line="$file passed on $tree as run $id (https://github.com/$ci_slug/actions/runs/$id)."
+            notes+="$line"$'\n'; say "$line"
+          else
+            jobs="$(ci_failed_jobs "$id")"
+            fail_add "$file" "run $id of $tree ended as ${how:-no result}: ${jobs:-no job of it is listed as failed}. https://github.com/$ci_slug/actions/runs/$id Where the failure is not this branch's (a flaky job, a runner that died), run its failed jobs again with gh run rerun $id --repo $ci_slug --failed, then run this check again, which reads that run while its branch under merge-line/ stands and starts the workflow again once a sweep has taken the branch"
+          fi
+        done <<< "$ci_files"
+        [ "$kind" = passed ] || [ -n "$failures" ] || unread_add "$ci_names" "the merge line answered $kind and named no run that did not pass ($word), so nothing is counted as passed"
+        return 0 ;;
+      conflict)
+        unread_add "$ci_names" "origin/$base as GitHub holds it now and $short do not merge ($what), so there is no merged tree to test. Run this again: it fetches origin/$base and brings it in first"
+        return 0 ;;
+      off)
+        case "$what" in
+          off-file*) unread_add "$ci_names" "the merge line is switched off on this Mac (the file OFF in ${MWR_LINE_DIR:-$HOME/.claude/state/merge-line}), and its ahead start is the only way this repository's CI runs before a pull request opens, so nothing was started and nothing passed" ;;
+          nothing-to-merge*) unread_add "$ci_names" "origin/$base as GitHub holds it already holds $short, so a pull request of it has nothing to test and no run could pass" ;;
+          *) unread_add "$ci_names" "the merge line would not build $tree ($what), so no run of it could pass" ;;
+        esac
+        return 0 ;;
+      unreadable)
+        case "$what" in
+          allowance-floor*)
+            unread_add "$ci_names" "the look at GitHub was stopped for the allowance kept for merges, so whether it passed on $tree is not known. Run this again once GitHub's allowance has reset"
+            return 0 ;;
+        esac
+        gave="GitHub did not answer the merge line's calls"; detail="$what" ;;
+      *)
+        gave="the merge line's script gave no answer this check could read"
+        if [ "$rc" -ne 0 ]; then detail="it exited $rc: $(head -c 200 "$work/ahead.err" 2>/dev/null | tr '\n' ' ')"; detail="${detail%: }"
+        else detail="it said: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; fi ;;
+    esac
+    unanswered=$(( unanswered + 1 ))
+    if [ "$unanswered" -ge "$CI_UNANSWERED" ]; then
+      unread_add "$ci_names" "$gave on $unanswered looks in a row ($detail), so whether it passed on $tree is not known$(ci_new_hint "$detail")"
+      return 0
+    fi
+    ci_sleep "$wait" || { stopped="this repository's CI: ${last:-a look at GitHub}"; return 0; }
+  done
+}
+ci_trial_run(){
+  head="$before"; short="${head:0:7}"
+  failures=""; unread=""; notes=""; stopped=""; merged=""
+  has_ci=""; ci_plan=""; ci_files=""; ci_names=""; ci_origin=""
+  ci_planned
+  [ -n "$ci_files" ] || cannot "no workflow of $branch at $short is one a pull request of it would start that takes the merge line's ahead start, so there is nothing to try."
+  ci_ready
+  ci_origin_holds
+  say "TRIAL: this repository's own CI ($ci_names), on origin/$base plus $short as the merge line starts it. Nothing is recorded: a trial is never read by the gate as a pass."
+  ci_check
+  [ -z "$stopped" ] || fail_add "the trial" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub"
+  [ -z "$work" ] || rm -rf "$work"
+  if [ -n "$failures" ]; then
+    say "TRIAL FAILED: $(printf '%s' "$failures" | cut -f1 | names_of) did not pass on origin/$base plus $short. What each said is in the lines above. Nothing is recorded."
+    exit 1
+  fi
+  say "TRIAL PASSED: this repository's CI passed on origin/$base plus $short ($ci_passed). Nothing is recorded, so the opening check is still to be run before the pull request opens."
+  exit 0
+}
+
 my_began="$(ps -o lstart= -p "$$" 2>/dev/null | tr -s ' ')"; my_began="${my_began# }"
 
 # --- 1. the base, brought in ---
@@ -749,6 +1010,7 @@ if ! fetched="$(git -C "$top" fetch --quiet --no-tags origin "+refs/heads/$base:
 fi
 base_sha="$(git -C "$top" rev-parse --verify -q "refs/remotes/origin/$base^{commit}" 2>/dev/null)" || cannot "origin's $base could not be read after fetching it."
 before="$(git -C "$top" rev-parse --verify -q HEAD 2>/dev/null)" || cannot "the folder $top has no commit."
+[ -z "$ci_trial" ] || ci_trial_run
 merged=""
 if ! git -C "$top" merge-base --is-ancestor "$base_sha" "$before" 2>/dev/null; then
   if ! mergesaid="$(GIT_MERGE_AUTOEDIT=no git -C "$top" merge --quiet --no-edit "origin/$base" 2>&1)"; then
@@ -770,29 +1032,8 @@ out_dir="$AR_STATE_DIR/opening-check-output/$key"
 has_checks=""; needed "$top" && has_checks=1
 has_ci=""; ci_plan=""; ci_files=""; ci_names=""; ci_origin=""
 if [ -z "$has_checks" ]; then
-  ci_changed="$(git -C "$top" -c core.quotePath=false diff --name-only "$base_sha" "$head" 2>&1)" \
-    || cannot "git could not say which files $branch at $short changes from origin/$base ($(printf '%s' "$ci_changed" | tr '\n' ' ' | cut -c1-300)), so which of its workflows a pull request would start is not known."
-  ci_plan="$(ci_workflows "$top" "$head" --base "$base" --changed - 2>&1 <<< "$ci_changed")" \
-    || cannot "the workflows of $branch at $short (.github/workflows) could not be read ($(printf '%s' "$ci_plan" | tr '\n' ' ' | cut -c1-300)), so whether its CI must pass before the pull request opens is not known."
-  if ci_startable "$ci_plan"; then
-    has_ci=1
-    ci_files="$(awk -F'\t' '$1 == "run" { print $2 }' <<< "$ci_plan")"
-    ci_names="$(printf '%s' "$ci_files" | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
-  fi
-  if [ -n "$ci_files" ]; then
-    ci_remote="$(git -C "$top" ls-remote origin "refs/heads/$branch" 2>&1)" \
-      || cannot "origin could not be asked which commit its $branch is at ($(printf '%s' "$ci_remote" | tr '\n' ' ' | cut -c1-300)), and this repository's CI ($ci_names) runs only on a commit origin holds."
-    ci_origin="$(awk -v ref="refs/heads/$branch" '$2 == ref { print $1; exit }' <<< "$ci_remote")"
-    # shellcheck source=gh-poll.sh
-    . "$LIB_DIR/gh-poll.sh" 2>/dev/null || true
-    # shellcheck source=gh-allowance.sh
-    . "$LIB_DIR/gh-allowance.sh" 2>/dev/null || true
-    # shellcheck source=merge-read.sh
-    . "$LIB_DIR/merge-read.sh" 2>/dev/null || true
-    declare -F ghp_take ghp_next_interval ghp_rate_limited ghp_rate_pause ghp_answered gha_gh mt_remote_slug >/dev/null \
-      || cannot "lib/gh-poll.sh, lib/gh-allowance.sh or lib/merge-read.sh is missing beside this command, or is not the version it reads with, and every look at this repository's CI on GitHub goes through them. Reinstall the hooks with claude-sync pull."
-    command -v jq >/dev/null 2>&1 || cannot "jq is not on PATH, and GitHub's answers about this repository's CI ($ci_names) are read with it."
-  fi
+  ci_planned
+  [ -z "$ci_files" ] || ci_ready
 fi
 records=""; { [ -n "$has_checks" ] || [ -n "$has_ci" ]; } && records=1
 
@@ -851,12 +1092,7 @@ if [ -n "$records" ] && [ -n "$already" ]; then
   { awk -F'\t' '$1 != "confirmed"' <<< "$rbody"; printf 'confirmed\t%s\n' "$(now)"; } | ar_opening_pass_record "$key" "$head" \
     || say "The pass recorded for $short could not be renewed in its record, so it stands only for 24 hours from when it was made."
 elif [ -n "$records" ]; then
-  if [ -n "$ci_files" ] && [ "$ci_origin" != "$head" ]; then
-    ci_at="has no branch $branch"; [ -z "$ci_origin" ] || ci_at="has $branch at ${ci_origin:0:7}"
-    ci_at="$ci_at, so it does not hold $short"
-    ci_new=""; [ -z "$merged" ] || ci_new=" origin/$base was brought into $branch with a merge commit just now, so $short is a new head (it was ${before:0:7})."
-    cannot "origin $ci_at, and this repository's checks are its own CI ($ci_names), which GitHub runs only on a commit origin holds.$ci_new Push $short from this folder (git -C $top push origin HEAD:$branch), then run this again."
-  fi
+  [ -z "$ci_files" ] || ci_origin_holds
   : | write_record running || cannot "the record of $branch at $short could not be written under the lessons review's state folder, or no secret could be made to sign it under, so a pass could not be recorded."
   rec_mine=1
 fi
@@ -869,7 +1105,7 @@ find "${rec%/*}" -mindepth 1 -maxdepth 1 -type d -name '*.lock.break' -mtime "+$
 
 what="the lessons review"
 [ -n "$has_checks" ] && [ -z "$already" ] && what="the whole repository checks and the lessons review"
-[ -n "$has_ci" ] && [ -z "$already" ] && what="this repository's own CI (${ci_names:-no workflow of which a pull request of this branch would start}) and the lessons review"
+[ -n "$has_ci" ] && [ -z "$already" ] && what="this repository's own CI (${ci_names:-no workflow of which a pull request of this branch would start})${ci_names:+, on origin/$base plus $short as the merge line starts it,} and the lessons review"
 say "STARTED: checking $branch at $short against origin/$base (${base_sha:0:7}): $what. It ends its own run after $(dur "$DEADLINE")."
 [ -z "$merged" ] || say "origin/$base was brought into $branch with a merge commit, so the head is now $short (it was ${before:0:7}). Push it before the pull request opens."
 [ -z "$reaped" ] || say "It stopped what an earlier run of this repository left running when it was killed, and removed the clones that run made."
@@ -879,11 +1115,6 @@ failures=""     # one line a failed check: <name><TAB><why>
 unread=""       # the names of those among them whose exit could not be read, one a line
 main_red=""     # one line a suite failing on the base too: <path><TAB><base><TAB><its commit>
 notes=""
-fail_add(){ failures+="$1"$'\t'"$2"$'\n'; say "FAILED: $1: $2"; }
-# A check whose result could not be read: held against the branch as a failure is, and said as
-# what it is, never as a failure it was not seen to give.
-unread_add(){ failures+="$1"$'\t'"$2"$'\n'; unread+="$1"$'\n'; say "NOT READ: $1: $2"; }
-names_of(){ tr '\n' ',' | sed 's/,$//; s/,/, /g'; }
 stopped=""
 
 # --- the lessons review, asked now so it runs beside the suites ---
@@ -1161,166 +1392,6 @@ unreadable(){   # $1 = the runner's output, $2 = the suite's file name, $3 = the
     *SUITE_WALL_TIMEOUT*) not_read="it was stopped at its wall clock $4, before it had finished, so what it would have found is not known"; return 0 ;;
   esac
   return 1
-}
-
-ci_out_of_time(){ [ $(( $(clock) - t0 )) -ge "$DEADLINE" ]; }
-ci_sleep(){
-  local left="$1" step
-  while [ "$left" -gt 0 ]; do
-    ci_out_of_time && return 1
-    step="$left"; [ "$step" -le "$CI_SLICE" ] || step="$CI_SLICE"
-    "$SLEEP" "$step"
-    left=$(( left - step ))
-  done
-  ! ci_out_of_time
-}
-ci_token=""; ci_slug=""; ci_said=""; ci_asked_others=""; ci_passed=""
-ci_gh(){ if [ -n "$ci_token" ]; then GH_TOKEN="$ci_token" gha_gh "$@"; else gha_gh "$@"; fi; }
-ci_ask(){ ci_gh "$@" > "$work/ci.out" 2> "$work/ci.err" </dev/null; }
-ci_err(){
-  local line
-  line="$(awk 'NF && $1 != "gh-allowance:" && !got { print; got = 1 }' "$work/ci.err" 2>/dev/null)"
-  [ -n "$line" ] || line="$(awk 'NF && !got { print; got = 1 }' "$work/ci.err" 2>/dev/null)"
-  printf '%s' "${line:-gh said nothing}" | cut -c1-300
-}
-ci_probe(){ ci_gh api -i rate_limit </dev/null; }
-ci_other_accounts(){
-  python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import drafts_until_turn as d; print("\n".join(d.other_accounts(d.gh_program(), None)))' "$LIB_DIR" 2>/dev/null </dev/null
-}
-ci_runs_ask(){ ci_ask api "repos/$ci_slug/actions/runs?head_sha=$head&event=workflow_dispatch&per_page=100"; }
-ci_runs_read(){
-  local rc name tok
-  ci_runs_ask; rc=$?
-  if [ "$rc" -ne 0 ] && [ -z "$ci_token" ] && [ -z "$ci_asked_others" ] \
-    && grep -q -E '\(HTTP (401|403|404)\)' "$work/ci.err" 2>/dev/null && ! ghp_rate_limited "$(cat "$work/ci.err" 2>/dev/null)"; then
-    ci_asked_others=1; ci_said="$(ci_err)"
-    while IFS= read -r name; do
-      [ -n "$name" ] || continue
-      tok="$(gha_gh auth token -u "$name" 2>/dev/null </dev/null)" || tok=""
-      [ -n "$tok" ] || continue
-      ci_token="$tok"; ci_runs_ask; rc=$?
-      [ "$rc" -ne 0 ] || break
-      ci_token=""
-    done <<< "$(ci_other_accounts)"
-    [ "$rc" -eq 0 ] || return 3
-  fi
-  if [ "$rc" -eq 0 ]; then
-    jq -e '(.workflow_runs | type) == "array"' "$work/ci.out" >/dev/null 2>&1 && return 0
-    ci_said="GitHub's answer was not a list of workflow runs: $(head -c 200 "$work/ci.out" 2>/dev/null | tr '\n' ' ')"
-    return 1
-  fi
-  ci_said="$(ci_err)"
-  [ "$rc" -ne "${GHA_STOP_EXIT:-75}" ] || return 4
-  if ghp_rate_limited "$(cat "$work/ci.err" 2>/dev/null)"; then
-    ghp_rate_pause "$(cat "$work/ci.err" 2>/dev/null)" "$(clock)" ci_probe
-    return 2
-  fi
-  return 1
-}
-ci_failed_jobs(){
-  ci_ask api "repos/$ci_slug/actions/runs/$1/jobs?per_page=100&filter=latest" || { printf 'its jobs could not be read (%s)' "$(ci_err)"; return 0; }
-  jq -r '[.jobs[]? | select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not) | "\(.name // "a job") (\(.conclusion // .status // "no result"))"] | join(", ")' "$work/ci.out" 2>/dev/null
-}
-ci_check(){
-  local kind file why line wait="$CI_POLL" last="" pending row id status conclusion url unanswered=0 started="" settled="" began jobs changed said_wait=""
-  while IFS=$'\t' read -r kind file why; do
-    case "$kind" in
-      skip) line="Not run before the opening: $file: $why, so a pull request of this branch would not start it." ;;
-      unstartable) line="Not run before the opening: $file: it runs on pull requests and has no workflow_dispatch trigger, so it could not be started by hand." ;;
-      *) continue ;;
-    esac
-    notes+="$line"$'\n'; say "$line"
-  done <<< "$ci_plan"
-  [ -n "$ci_files" ] || return 0
-  ci_slug="$(cd "$top" && mt_remote_slug)"
-  if ! [[ "$ci_slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-    unread_add "this repository's CI" "origin's address in $top names no GitHub repository as <owner>/<name>, so its workflows ($ci_names) could not be started or read there"
-    return 0
-  fi
-  work="$(mktemp -d "${TMPDIR:-/tmp}/pr-opening-check.XXXXXXXX" 2>/dev/null)" \
-    || { work=""; unread_add "this repository's CI" "no folder could be made to keep GitHub's answers in, so whether $ci_names passed on $short is not known"; return 0; }
-  while :; do
-    while ! ghp_take "$(clock)"; do
-      if [ "$said_wait" != "$GHP_WHY" ]; then
-        said_wait="$GHP_WHY"
-        if [ "$GHP_WHY" = pause ]; then
-          say "Waiting $(dur "$GHP_WAIT") before the next look at GitHub: a rate limit pause is in force for every look of this session ($GHP_SAID)."
-        else
-          say "Waiting $(dur "$GHP_WAIT") before the next look at GitHub: this session's looks a minute are spent (lib/gh-poll.sh)."
-        fi
-      fi
-      ci_sleep "$GHP_WAIT" || { stopped="this repository's CI: ${last:-a look at GitHub}"; return 0; }
-    done
-    said_wait=""
-    ci_runs_read
-    case "$?" in
-      0) ;;
-      2) say "GitHub refused the look for its rate limit, so every look of this session waits $(dur "$GHP_WAIT") ($GHP_SAID)."
-         ci_sleep "$GHP_WAIT" || { stopped="this repository's CI: ${last:-a look at GitHub}"; return 0; }
-         continue ;;
-      3) unread_add "this repository's CI" "no account gh is logged in as here could read $ci_slug ($ci_said), so its workflows ($ci_names) could not be started or read"
-         return 0 ;;
-      4) unread_add "this repository's CI" "the look at GitHub was stopped for the allowance kept for merges ($ci_said), so whether $ci_names passed on $short is not known. Run this again once GitHub's allowance has reset"
-         return 0 ;;
-      *) unanswered=$(( unanswered + 1 ))
-         if [ "$unanswered" -ge "$CI_UNANSWERED" ]; then
-           unread_add "this repository's CI" "GitHub did not answer which runs $short has, on $unanswered looks in a row ($ci_said), so whether $ci_names passed on it is not known"
-           return 0
-         fi
-         ci_sleep "$wait" || { stopped="this repository's CI: ${last:-a look at GitHub}"; return 0; }
-         continue ;;
-    esac
-    unanswered=0; ghp_answered
-    if ! cp "$work/ci.out" "$work/ci.runs" 2>/dev/null; then
-      unread_add "this repository's CI" "GitHub's list of runs could not be kept in $work, so whether $ci_names passed on $short is not known"
-      return 0
-    fi
-    pending=""
-    while IFS= read -r file; do
-      [ -n "$file" ] || continue
-      case $'\n'"$settled" in *$'\n'"$file"$'\n'*) continue ;; esac
-      row="$(jq -r --arg p ".github/workflows/$file" --arg sha "$head" '
-        [.workflow_runs[] | select(((.path // "") | sub("@.*$"; "")) == $p and (.head_sha // "") == $sha and (.id | type) == "number")]
-        | sort_by([(.run_number // 0), (.run_attempt // 0)]) | last
-        | if . == null then "none" else "\(.id)\u001f\(.status // "")\u001f\(.conclusion // "")\u001f\(.html_url // "")" end' "$work/ci.runs" 2>/dev/null)"
-      IFS=$'\037' read -r id status conclusion url <<< "$row"
-      if [ -z "$id" ] || [ "$id" = none ]; then
-        began="$(awk -F'\t' -v f="$file" '$1 == f { print $2; exit }' <<< "$started")"
-        if [ -z "$began" ]; then
-          if ci_ask workflow run "$file" --repo "$ci_slug" --ref "$branch"; then
-            started+="$file"$'\t'"$(clock)"$'\n'
-            say "Started $file on $branch at GitHub (gh workflow run), and looking for its run of $short."
-            pending+="${pending:+, }$file (started, no run of $short listed yet)"
-          else
-            unread_add "$file" "GitHub did not start it on $branch ($(ci_err)), so it has no run of $short that could pass. Where the workflow itself or the account's rights are why, no run of this check passes here: tell Dan"
-            settled+="$file"$'\n'
-          fi
-        elif [ $(( $(clock) - began )) -ge "$CI_FIND" ]; then
-          unread_add "$file" "no run of it for exactly $short was found $(dur $(( $(clock) - began ))) after it was started on $branch. GitHub runs a started workflow on the commit the branch is at then, so origin's $branch may have moved since. Nothing is counted as passed: push the head the pull request opens on, then run this again"
-          settled+="$file"$'\n'
-        else
-          pending+="${pending:+, }$file (started, no run of $short listed yet)"
-        fi
-      elif [ "$status" != completed ]; then
-        pending+="${pending:+, }$file run $id (${status:-no status})"
-      elif [ "$conclusion" = success ]; then
-        ci_passed+="${ci_passed:+, }$file run $id"
-        line="$file passed on $short as run $id${url:+ ($url)}."
-        notes+="$line"$'\n'; say "$line"
-        settled+="$file"$'\n'
-      else
-        jobs="$(ci_failed_jobs "$id")"
-        fail_add "$file" "run $id of $short ended as ${conclusion:-no result}: ${jobs:-no job of it is listed as failed}. ${url:+$url }Where the failure is not this branch's (a flaky job, a runner that died), run it again with gh run rerun $id --repo $ci_slug --failed, then run this check again, which reads that run"
-        settled+="$file"$'\n'
-      fi
-    done <<< "$ci_files"
-    [ -n "$pending" ] || return 0
-    changed=0; [ "$pending" = "$last" ] || changed=1
-    last="$pending"
-    say "STILL RUNNING: this repository's CI on $short: $pending."
-    wait="$(ghp_next_interval "$wait" "$CI_POLL" "$CI_POLL_MAX" "$changed")"
-    ci_sleep "$wait" || { stopped="this repository's CI: $pending"; return 0; }
-  done
 }
 
 kept=""
@@ -1641,7 +1712,7 @@ if [ -n "$has_ci" ] && [ -n "$already" ]; then
 elif [ -n "$has_ci" ]; then
   ci_check
   [ -z "$stopped" ] \
-    || fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub and nothing is counted as passed. Run this again: it reads the run GitHub already has for $short and starts no other"
+    || fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub and nothing is counted as passed. Run this again: it reads the ahead run the merge line's script already started for $short, and starts another only where a sweep has canceled that one"
   if [ -n "$failures" ]; then
     printf '%s' "$failures" | sed 's/^/failed	/' | write_record failed || say "The result could not be recorded."
   else
@@ -1687,7 +1758,7 @@ if [ -n "$failures" ]; then
   [ -n "$failed_only" ] || next_step="Run this again: a check whose exit could not be read needs no change, only another run."
   if [ -n "$has_ci" ]; then
     next_step="Do what each line above says (a job that failed for this branch's own reason is fixed with a new commit, pushed), then run this again: the record is for the exact head."
-    [ -n "$failed_only" ] || next_step="Do what each line above says, then run this again: nothing is counted as passed until a run of exactly $short is read as passed."
+    [ -n "$failed_only" ] || next_step="Do what each line above says, then run this again: nothing is counted as passed until a run of origin/$base plus exactly $short is read as passed."
   fi
   say "FAILED: $branch at $short is not ready to open. $came. What each said is in ${kept:-the lines above}. $next_step"
 fi
@@ -1713,7 +1784,7 @@ if [ "$rc" -eq 0 ]; then
   holds="$branch at $short holds origin/$base (${base_sha:0:7})"
   checks_passed="its whole repository checks passed${main_red:+ (with main red, named above)}"
   if [ -n "$has_ci" ]; then
-    checks_passed="its repository's CI passed${ci_passed:+ ($ci_passed)}"
+    checks_passed="its repository's CI passed${ci_passed:+ on origin/$base plus $short ($ci_passed)}"
     [ -n "$ci_files" ] || checks_passed="no workflow of its repository's CI is one a pull request of this branch would start"
   fi
   # A review that ended as no review is not done, so the line that says the run passed says so.

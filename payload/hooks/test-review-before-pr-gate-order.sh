@@ -351,12 +351,12 @@ check_eq "with lib/pr-opening-check.sh missing an opening is refused, not passed
 check "naming the file" "lib/pr-opening-check.sh is missing" "$err"
 check_eq "and no lessons review was started" "0" "$(calls)"
 
-echo "where a repository has no suites and its CI can be started by hand, the opening check's record is read too (#5640)"
+echo "where a repository has no suites and its CI takes the merge line's ahead start, the opening check's record is read too (#5640)"
 CIR="$WORKDIR/cirepo"; mkdir -p "$CIR/.github/workflows" "$CIR/engine"
 git init -q "$CIR"
 C(){ git -C "$CIR" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 C symbolic-ref HEAD refs/heads/main
-printf 'on:\n  pull_request:\n  workflow_dispatch:\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"
+printf 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      ahead:\n        type: boolean\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"
 printf 'def create_event():\n    pass\n' > "$CIR/engine/sync.py"
 C add -A; C commit -q -m seed
 C remote add origin https://github.com/acme/sprocket.git
@@ -409,6 +409,15 @@ ci_review
 fire "$CIR" "$CI_CREATE"
 check_eq "control: a head whose repository's CI cannot be started by hand opens with no opening check, as before" "0" "$rc"
 check "and the workflow that could not be run before the opening is said as it opens" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and has no workflow_dispatch trigger" "$out"
+
+printf 'on:\n  pull_request:\n  workflow_dispatch:\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"; C commit -q -am "its hand start declares no ahead input"
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE"
+check_eq "a head whose repository's CI has a hand start with no ahead input opens with no opening check: such a workflow is never started" "0" "$rc"
+check "and it is said as it opens" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and its workflow_dispatch declares no ahead input" "$out"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

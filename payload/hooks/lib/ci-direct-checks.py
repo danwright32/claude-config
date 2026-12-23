@@ -93,7 +93,7 @@ FILTERS = ("branches", "branches-ignore", "paths", "paths-ignore")
 
 
 def uncommented(value):
-    return re.sub(r"\s+#.*$", "", value).strip()
+    return re.sub(r"(?:^|\s+)#.*$", "", value).strip()
 
 
 def unquoted(value):
@@ -130,6 +130,11 @@ def triggers(lines):
         if not found:
             continue
         rest = uncommented(found.group(1))
+        closer = {"[": "]", "{": "}"}.get(rest[:1])
+        for below in lines[at + 1:]:
+            if closer is None or closer in rest:
+                break
+            rest += " " + uncommented(below.strip())
         if rest.startswith("["):
             return {name: {} for name in flow_items(rest)}
         if rest.startswith("{"):
@@ -174,26 +179,30 @@ def pattern_regex(pattern):
         return None
 
 
-def held(patterns, value):
+def held(patterns, value, unreadable):
     among = False
     for pattern in patterns:
         negative = pattern.startswith("!")
         regex = pattern_regex(pattern[1:] if negative else pattern)
-        if regex.fullmatch(value) if regex else not negative:
+        if regex is None:
+            return unreadable
+        if regex.fullmatch(value):
             among = not negative
     return among
 
 
 def not_started(filters, base, changed):
+    if filters.get("types") and "opened" not in filters["types"]:
+        return "its pull_request trigger names types, and opened is not among them"
     if base is not None:
-        if filters.get("branches") and not held(filters["branches"], base):
+        if filters.get("branches") and not held(filters["branches"], base, True):
             return "its pull_request trigger names branches, and %s is not among them" % base
-        if filters.get("branches-ignore") and held(filters["branches-ignore"], base):
+        if filters.get("branches-ignore") and held(filters["branches-ignore"], base, False):
             return "its pull_request trigger ignores branches, and %s is among them" % base
     if changed is not None:
-        if filters.get("paths") and not any(held(filters["paths"], path) for path in changed):
+        if filters.get("paths") and not any(held(filters["paths"], path, True) for path in changed):
             return "its pull_request trigger names paths, and none of this branch's changes match them"
-        if filters.get("paths-ignore") and all(held(filters["paths-ignore"], path) for path in changed):
+        if filters.get("paths-ignore") and all(held(filters["paths-ignore"], path, False) for path in changed):
             return "its pull_request trigger ignores paths, and every one of this branch's changes is among them"
     return ""
 

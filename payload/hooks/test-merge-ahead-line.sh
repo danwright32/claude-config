@@ -987,6 +987,147 @@ check_eq "#4976 and leaves the tree it could not note unmarked" "canceled" "$(en
 rm -f "$LD/sweep-unsaid.lock"
 check "#4976 the next sweep counts that deletion" "deleted=1 canceled=0 kept=0" "$(sweep_listed)"
 
+OH="$(printf 'opening %s %s %s' "$T" "$H2" "tests.yml" | shasum -a 256 | cut -d ' ' -f 1)"; OB="merge-line/${OH:0:16}"
+ORUNS="repos/$R/actions/workflows/tests.yml/runs?branch=$OB&event=workflow_dispatch&head_sha=$M&per_page=5"
+oworld(){
+  rm -rf "$FX" "$MWR_LINE_DIR"; mkdir -p "$FX"
+  main_at "$T"
+  put POST "repos/$R/git/refs" '{}'
+  put POST "repos/$R/merges" "{\"sha\":\"$M\",\"parents\":[{\"sha\":\"$T\"},{\"sha\":\"$H2\"}]}"
+  putn GET "$ORUNS" 1 '{"workflow_runs":[]}'
+  put GET "$ORUNS" "{\"workflow_runs\":[{\"id\":601,\"head_sha\":\"$M\"}]}"
+  put POST "repos/$R/actions/workflows/tests.yml/dispatches" ''
+  run_is 601 in_progress null "$M"; put POST "repos/$R/actions/runs/601/cancel" ''
+  put GET "repos/$R/actions/runs/601/jobs?per_page=100" '{"jobs":[{"name":"unit","conclusion":"failure"}]}'
+  put DELETE "repos/$R/git/refs/heads/$OB" ''
+}
+opening(){ bash "$MA" opening --repo "$R" --base main --head "$H2" --workflows tests.yml --pid "${OPEN_PID:-$$}" --now "${OPEN_NOW:-$NOW}" 2>"$WORKDIR/stderr"; }
+oentry(){ cat "$LD/opening/$OH.json" 2>/dev/null; }
+
+oworld
+out="$(opening)"; rc=$?
+check_eq "#5640 opening answers with exit 0" "0" "$rc"
+check "#5640 a first opening call starts the ahead run of main plus the head and names it" "opening: running run=601 " "$out"
+check "#5640 and says each workflow's run" " runs=tests.yml=601=in_progress " "$out"
+check "#5640 the branch is made at the base's tip, under merge-line/" "api -X POST repos/$R/git/refs -f ref=refs/heads/$OB -f sha=$T" "$(cat "$FX/gh-calls")"
+check "#5640 the head is merged into it by the merges API" "api -X POST repos/$R/merges -f base=$OB -f head=$H2" "$(cat "$FX/gh-calls")"
+check "#5640 the run is started on that branch with the ahead input" "api -X POST repos/$R/actions/workflows/tests.yml/dispatches -f ref=$OB -f inputs[ahead]=true" "$(cat "$FX/gh-calls")"
+check_eq "#5640 no run is started on the head's own branch or commit" "" "$(grep dispatches "$FX/gh-calls" | grep -v -e "-f ref=$OB ")"
+check_eq "#5640 every ref it writes is under merge-line/" "" "$(grep -e '-X POST repos/acme/widget/git/refs' -e '-X DELETE repos/acme/widget/git/refs' "$FX/gh-calls" | grep -v 'merge-line/')"
+check_eq "#5640 its entry is kept apart from the line's ledger, which the spending brake reads" "yes no" "$([ -f "$LD/opening/$OH.json" ] && echo yes || echo no) $([ -d "$LD/ahead" ] && echo yes || echo no)"
+check_eq "#5640 the entry records the merge commit, the two parents and its holder" "$M $T $H2 $$" "$(oentry | jq -r '"\(.merge_sha) \(.prs[0].head) \(.prs[1].head) \(.holder.pid)"')"
+check_eq "#5640 the line's switch is not read" "0" "$(callsof 'merge-ahead.json')"
+run_is 601 queued null "$M"
+check "#5640 a run still queued is running, never passed" "opening: running run=601 " "$(opening)"
+main_at "$T2"
+check "#5640 main moving under a tree being tested does not start another" "opening: running run=601 " "$(opening)"
+check_eq "#5640 one branch, one merge and one start in all" "1 1 1" "$(callsof 'POST repos/acme/widget/git/refs') $(callsof 'POST repos/acme/widget/merges') $(callsof dispatches)"
+run_is 601 completed success "$M"
+out="$(opening)"
+check "#5640 a run that ended as success passes" "opening: passed run=601 " "$out"
+check "#5640 naming the workflow that passed" " runs=tests.yml=601=success " "$out"
+check_eq "#5640 and its branch is deleted by its exact name, the entry cleaned" "1 cleaned" "$(callsof "DELETE repos/$R/git/refs/heads/$OB") $(oentry | jq -r .state)"
+
+for c in neutral skipped timed_out stale action_required startup_failure; do
+  oworld; run_is 601 completed "$c" "$M"
+  out="$(opening)"
+  check "#5640 a run that ended as $c is failed, never passed" "opening: failed run=601 " "$out"
+  check "#5640 and the answer carries that conclusion" "runs=tests.yml=601=$c " "$out"
+done
+oworld; run_is 601 completed cancelled "$M"
+check "#5640 a canceled run is canceled, never passed" "opening: canceled run=601 " "$(opening)"
+
+oworld; run_is 601 completed failure "$M"
+out="$(opening)"
+check "#5640 a failed run is failed, with the job" "opening: failed run=601 " "$out"
+check "#5640 a failed run names its job" "job=unit" "$out"
+check_eq "#5640 a failed tree keeps its branch, for a run of its failed jobs again" "0" "$(callsof "DELETE repos/$R/git/refs/heads/$OB")"
+put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$M\"}}"
+check "#5640 asked again, the same failed run is read" "opening: failed run=601 " "$(opening)"
+check_eq "#5640 and no second run is started" "1" "$(callsof dispatches)"
+run_is 601 in_progress null "$M"
+check "#5640 its failed jobs run again show as running" "opening: running run=601 " "$(opening)"
+run_is 601 completed success "$M"
+check "#5640 and pass when they do" "opening: passed run=601 " "$(opening)"
+
+oworld; run_is 601 completed failure "$M"; opening >/dev/null
+status GET "repos/$R/git/ref/heads/$OB" 404
+run_is 601 in_progress null "$M"; rm -f "$FX/$(key GET "$ORUNS").count"
+out="$(opening)"
+check_eq "#5640 a failed tree whose branch is gone is built again" "2 2" "$(callsof 'POST repos/acme/widget/git/refs') $(callsof dispatches)"
+check "#5640 and its new run is reported" "opening: running run=601 " "$out"
+
+oworld; put GET "$ORUNS" "{\"workflow_runs\":[{\"id\":590,\"head_sha\":\"$H2\"},{\"id\":601,\"head_sha\":\"$M\"}]}"; run_is 590 completed success "$H2"
+out="$(opening)"
+check "#5640 an older run of another commit is never the one read, though it passed" "opening: running run=601 " "$out"
+check_not "#5640 and it is not named" "590" "$out"
+
+oworld; status POST "repos/$R/merges" 409
+check "#5640 a head that does not merge with the base is a conflict" "opening: conflict branch=$OB" "$(opening)"
+check_eq "#5640 its branch is deleted" "1" "$(callsof "DELETE repos/$R/git/refs/heads/$OB")"
+check "#5640 asked again for the same base and head, it answers the same" "opening: conflict branch=$OB" "$(opening)"
+check_eq "#5640 without building again" "1" "$(callsof 'POST repos/acme/widget/merges')"
+
+oworld; put POST "repos/$R/merges" ''; put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$T\"}}"
+check "#5640 a head the base already holds has nothing to test" "opening: off nothing-to-merge" "$(opening)"
+oworld; put POST "repos/$R/merges" "{\"sha\":\"$M\",\"parents\":[{\"sha\":\"$T\"}]}"
+check "#5640 a merge that is not the base and the head as two parents is refused" "opening: off not-two-parents" "$(opening)"
+check_eq "#5640 and no run is started on it" "0" "$(callsof dispatches)"
+
+oworld; status POST "repos/$R/actions/workflows/tests.yml/dispatches" 422
+out="$(opening)"
+check "#5640 a start GitHub refuses is unreadable, naming the workflow and the status" "opening: unreadable api-error dispatch of tests.yml on $OB (422)" "$out"
+check_eq "#5640 and records no run" "0" "$(oentry | jq -r '.runs | length')"
+
+oworld; mkdir -p "$MWR_LINE_DIR"; : > "$MWR_LINE_DIR/OFF"
+out="$(opening)"
+check_eq "#5640 with the line switched off on this Mac no ahead run is started, and GitHub is asked nothing" "opening: off off-file calls=0|0" "$out|$(cat "$FX/gh-calls" 2>/dev/null | grep -c . || true)"
+rm -f "$MWR_LINE_DIR/OFF"
+
+oworld
+printf '9999999999\tthe core allowance has 300 of 5000 left\n' > "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
+out="$(GHA_RUN=held opening)"
+check_eq "#5640 an opening call in a run stopped at the allowance floor is unreadable for the floor, asking nothing" "opening: unreadable allowance-floor calls=0|0" "$out|$(cat "$FX/gh-calls" 2>/dev/null | grep -c . || true)"
+rm -f "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
+
+out="$(bash "$MA" opening --repo "$R" --base main --head "$H2" --workflows 'tests.yml,../x' --pid 1 --now "$NOW" 2>&1)"; rc=$?
+check_eq "#5640 a workflow named by anything but a file name is refused before GitHub is asked" "2" "$rc"
+
+osweep(){ bash "$MA" sweep --repo "$R" --now "$NOW" --orphan-age 30000 --retention 7200 --only opening 2>"$WORKDIR/stderr"; }
+oworld; OPEN_PID="$DEAD" opening >/dev/null
+out="$(osweep)"
+check "#5640 a sweep of the opening trees cancels the run of one whose check is gone" "deleted=0 canceled=1 kept=1" "$out"
+check_eq "#5640 by the run's id" "1" "$(callsof "POST repos/$R/actions/runs/601/cancel")"
+check_eq "#5640 without listing the line's branches or pricing anything" "0 0" "$(callsof matching-refs) $(callsof 'jobs?filter=all')"
+run_is 601 completed cancelled "$M"
+out="$(osweep)"
+check "#5640 once its run has ended the next sweep deletes the branch" "deleted=1 canceled=0" "$out"
+check_eq "#5640 by its exact name, and the entry is cleaned with no price" "1 cleaned false" "$(callsof "DELETE repos/$R/git/refs/heads/$OB") $(oentry | jq -r '"\(.state) \((.cost // {}) | has("ahead"))"')"
+check "#5640 the check that comes back for that head builds its tree again" "opening: running run=601 " "$(rm -f "$FX/$(key GET "$ORUNS").count"; run_is 601 in_progress null "$M"; opening)"
+oworld; opening >/dev/null
+check "#5640 a tree whose check is alive is left alone" "deleted=0 canceled=0 kept=1" "$(osweep)"
+refs "[{\"ref\":\"refs/heads/$OB\",\"object\":{\"sha\":\"$M\"}}]"
+put GET "repos/$R/git/commits/$M" '{"committer":{"date":"2001-01-01T00:00:00Z"}}'
+out="$(sweep)"
+check "#5640 the line's own sweep keeps it too, and does not take its branch for one with no entry" "deleted=0 canceled=0 kept=1 orphans=0" "$out"
+oworld; OPEN_PID="$DEAD" opening >/dev/null; run_is 601 completed failure "$M"
+refs "[{\"ref\":\"refs/heads/$OB\",\"object\":{\"sha\":\"$M\"}}]"
+out="$(sweep)"
+check "#5640 the line's own sweep deletes the branch of an opening tree whose check is gone" "deleted=1 canceled=0" "$out"
+check_eq "#5640 and prices none of its runs into the brake's ledger" "0" "$(callsof 'jobs?filter=all')"
+oworld
+check_eq "#5640 with no opening tree and no note, a sweep of them alone asks GitHub nothing" "sweep: clean calls=0|0" "$(osweep)|$(cat "$FX/gh-calls" 2>/dev/null | grep -c . || true)"
+
+printf '%s' "$WF_YAML" > "$WORKDIR/with.yml"; printf '%s' "$WF_NO_AHEAD" > "$WORKDIR/without.yml"
+check_eq "#5640 declares-ahead says which workflow files declare the ahead input, by the line's own reading" "declares-ahead: with.yml=yes without.yml=no calls=0" "$(bash "$MA" declares-ahead --file "$WORKDIR/with.yml" --file "$WORKDIR/without.yml" 2>/dev/null)"
+out="$(bash "$MA" declares-ahead --file "$WORKDIR/none.yml" 2>/dev/null)"; rc=$?
+check_eq "#5640 and a file it cannot read is a fault, never a no" "2" "$rc"
+
+world
+out="$(tick)"
+check_not "#5640 a tick's answer is as it was, with no runs field" " runs=" "$out"
+check "#5640 and its merge commit is still named for the two pull requests" "commit_message=merge-line: #2 on #1" "$(cat "$FX/gh-calls")"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
