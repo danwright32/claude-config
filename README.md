@@ -4711,9 +4711,11 @@ in full, so a merging script or push is still refused; with python3 or jq missin
 command naming no merge leaves, as the filter would have had it leave. `pr-review-gate.sh` also
 refuses a command naming one of its records while the filter is missing.
 `test-merge-script-route.sh` holds the cases, with a row for every merge gate the hooks block
-registers, and `test-merge-script-route-cost.sh` and `-records.sh` what a long script costs to
-read, counted as work; the three run on `lib/merge-script-route-harness.sh` and were one suite until
-this Mac recorded it at 904 s (#5662).
+registers, `test-merge-script-route-lost.sh` the gates' rows for a payload they cannot read and a
+library missing, and `-cost.sh` and `-records.sh` what a long script costs to read, counted as
+work; the four run on `lib/merge-script-route-harness.sh` (the gates' stand ins in
+`lib/merge-script-route-gates-harness.sh`) and were one suite until this Mac recorded it at 904 s
+(#5662).
 
 The merge gates of one tool call read its script files once between them
 (claude-config#4337). Each gate is a process of its own, and each used to walk every command of
