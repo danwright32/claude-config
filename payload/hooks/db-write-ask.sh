@@ -516,7 +516,7 @@ def standing(database):
         return None
     try:
         with open(sys.argv[1] + "/lib/standing-answers.json", "rb") as f:
-            entry = json.loads(f.read().decode("utf-8"))["databases"][database]
+            entry = json.loads(f.read().decode("utf-8", "strict"))["databases"][database]
         said_on = entry["on"]
         return said_on if entry["said"].strip() and re.fullmatch(r"\d{4}-\d{2}-\d{2}", said_on) else None
     except Exception:

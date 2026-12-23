@@ -102,7 +102,7 @@ expect "a write to another database's connector is still asked about" ask mcp__a
 got="$(decide "$HOOK" "$SQL" "$UPDATE" DB_STANDING_OFF=1)"
 [ "$got" = ask ] && check "with the standing answer switched off, the write is asked about" ok || check "with the standing answer switched off, the write is asked about" "$got"
 
-copy() { mkdir -p "$WORK/$1/lib"; cp "$HOOK" "$WORK/$1/"; cp -R "$DIR"/lib/. "$WORK/$1/lib/"; }
+copy() { mkdir -p "$WORK/$1/lib"; cp "$HOOK" "$WORK/$1/"; cp -RL "$DIR"/lib/. "$WORK/$1/lib/"; }
 copy gone; rm -f "$WORK/gone/lib/standing-answers.json"
 copy broken; printf '{"databases": ' > "$WORK/broken/lib/standing-answers.json"
 copy narrowed; printf '{"databases": {"snowflake": {"said": "x", "on": "2026-12-22"}}}' > "$WORK/narrowed/lib/standing-answers.json"

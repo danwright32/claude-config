@@ -13299,10 +13299,15 @@ it when it would have asked:
 | Key | What happens in place of the question | Read by |
 |---|---|---|
 | `databases` | Supabase and Snowflake statements and migrations are approved | `hooks/db-write-ask.sh` |
-| `versions` | An offer takes the version the session recommends, where that version removes nothing, deletes no file, adds no recurring cost and touches no safety control, the job is neither a visual design nor a message to other people, and nothing in it says it cannot be undone. Where Dan wants the other version, the offer sent again with `replaces` is asked of him | bigger-is-better |
+| `versions` | An offer takes the version the session recommends, where that version can be undone (below) | bigger-is-better |
 | `results` | A question on a job's result takes the answer the session recommends | bigger-is-better |
 | `lessons` | A lesson its picker would have shown is approved for its one Edit | ask-before-saving |
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
+
+A version can be undone where it removes nothing, deletes no file, adds no recurring cost and touches
+no safety control, the job is neither a visual design nor a message to other people, and nothing in it
+says it cannot be undone. Where Dan wants the other version, the offer sent again with `replaces` is
+asked of him.
 
 A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
 the weekly review counts it apart from his own picks. The session lists each under "Decided for you" in
