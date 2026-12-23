@@ -22,7 +22,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   echo "mods-real-tree.sh is sourced by the real tree parts (tests/test-mods.sh and its siblings), never run on its own." >&2
   exit 2
 fi
-MODS_REAL_TREE_PARTS=3
+MODS_REAL_TREE_PARTS=7
 # The claude the real tree is checked with: MODS_CLAUDE where the caller installed one for the mods
 # alone, as the pull request checks do without putting it on every suite's PATH (#3297), else the one
 # on PATH, else ~/.local/bin/claude.

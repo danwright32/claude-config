@@ -90,6 +90,10 @@ jobs:
           bash tests/test-mods.sh > "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; mods_rc=$?
           bash tests/test-mods-real-tree-2.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part2_rc=$?
           bash tests/test-mods-real-tree-3.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part3_rc=$?
+          bash tests/test-mods-real-tree-4.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part4_rc=$?
+          bash tests/test-mods-real-tree-5.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part5_rc=$?
+          bash tests/test-mods-real-tree-6.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part6_rc=$?
+          bash tests/test-mods-real-tree-7.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part7_rc=$?
           bash tests/test-mods-load-engine.sh > "$RUNNER_TEMP/mods-logs/load-engine.log" 2>&1; load_rc=$?
           BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs.log" 2>&1; proofs_rc=$?
           if [ -n "${PINNED_CLAUDE:-}" ]; then
@@ -98,8 +102,8 @@ jobs:
             echo "FAIL: the guard's proofs ran on the pinned Claude Code (its install did not finish, so they did not run on it)" > "$RUNNER_TEMP/mods-logs/proofs-pinned.log"; pinned_rc=1
           fi
           grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log" "$RUNNER_TEMP/mods-logs/proofs.log" "$RUNNER_TEMP/mods-logs/proofs-pinned.log"
-          echo "the real tree's parts exited $mods_rc, $part2_rc and $part3_rc, test-mods-load-engine.sh exited $load_rc, test-bigger-is-better-proofs.sh exited $proofs_rc on the newest Claude Code ($(cat "$RUNNER_TEMP/mods-logs/version")) and $pinned_rc on the pinned one ($(cat "$RUNNER_TEMP/mods-logs/pinned-version"))"
-          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$load_rc" -eq 0 ] && [ "$proofs_rc" -eq 0 ] && [ "$pinned_rc" -eq 0 ]
+          echo "the real tree's parts exited $mods_rc, $part2_rc, $part3_rc, $part4_rc, $part5_rc, $part6_rc and $part7_rc, test-mods-load-engine.sh exited $load_rc, test-bigger-is-better-proofs.sh exited $proofs_rc on the newest Claude Code ($(cat "$RUNNER_TEMP/mods-logs/version")) and $pinned_rc on the pinned one ($(cat "$RUNNER_TEMP/mods-logs/pinned-version"))"
+          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$part4_rc" -eq 0 ] && [ "$part5_rc" -eq 0 ] && [ "$part6_rc" -eq 0 ] && [ "$part7_rc" -eq 0 ] && [ "$load_rc" -eq 0 ] && [ "$proofs_rc" -eq 0 ] && [ "$pinned_rc" -eq 0 ]
 
       - name: Keep the logs for the report
         if: always()
