@@ -328,6 +328,23 @@ describe('a merge, a deploy or a push to the default branch is judged wherever i
     expect(await bash(`chronic node -e 'require("child_process").execSync("npx wrangler@4 secret put NAME")'`)).toBe('change a secret with wrangler secret put')
     expect(await held('GH_REPO=o/r noglob gh pr merge 5 --squash', CLOSED, HOME)).toBe('merge a PR')
   })
+  test('a program fed by a quoted heredoc is not refused for a quote in its own text (#5195)', async () => {
+    const c = `python3 - <<'PY'\ns = "it's here"\nopen('a.sh', 'w').write(s.replace("don't", ''))\nPY\ngrep -n here a.sh`
+    expect(await bash(c)).toBeUndefined()
+    expect(await held(c)).toBeUndefined()
+    expect(await bash(`${c}\ngit push --force origin x`)).toBe('force push')
+  })
+  test('a gh call sent through the shared allowance helper is judged as that gh call', async () => {
+    const through = (rest: string) => `bash -c 'source ~/.claude/hooks/lib/gh-allowance.sh && gha_gh ${rest}'`
+    expect(await held(through('pr merge 5 --squash'))).toBe('merge a PR')
+    expect(await held(through('pr merge 5 --squash'), OPEN)).toBeUndefined()
+    expect(await bash(through('pr merge 5 --admin --squash'))).toMatch(/the line sources a file/)
+    expect(await bash(through('issue delete 5 --yes'))).toBe('run gh issue delete')
+    expect(await bash('. ~/.claude/hooks/lib/gh-allowance.sh; gha_gh secret set NAME --body x')).toBe('change a secret with gh secret set')
+    expect(await bash('noglob gha_gh repo delete o/r --yes')).toBe('run gh repo delete')
+    expect(await bash(through('issue list --repo o/r --state open --limit 1000 --json number,body > out.json'))).toBeUndefined()
+    expect(await held(through('issue list --repo o/r'))).toBeUndefined()
+  })
   test('nothing is refused merely for being wrapped, and a word that only names a tool runs nothing', async () => {
     const harmless = [
       'chronic gh pr view 5',

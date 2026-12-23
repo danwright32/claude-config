@@ -2197,8 +2197,8 @@ the ban list knowing that an action it does not name is approved.
   tool, the words from there on are read again as a command. What `find -exec` runs is read by
   mod-kit's own reader; any other searcher or printer is taken to run none of its words, so a call
   inside `awk 'BEGIN{system(...)}'` is not seen. Of a package manager's words only those after
-  `exec`, `dlx`, `x` or `--` are read, and a program that runs its command on another machine (ssh,
-  docker) is left alone. The expansion only adds
+  `exec`, `dlx`, `x` or `--` are read, `gha_gh` (the shared allowance helper) is read as gh, and a
+  program that runs its command on another machine (ssh, docker) is left alone. The expansion only adds
   commands to judge: nothing is refused for being wrapped. A call code builds as it runs is not
   seen: that is the known gap this list accepts.
   Beside the four stay LESSONS.md, the awake marks, a branch switch in a primary checkout (H7), and

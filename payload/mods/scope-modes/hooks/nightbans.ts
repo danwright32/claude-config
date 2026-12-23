@@ -239,6 +239,7 @@ export const sendBan = (words: readonly string[]): string | undefined => {
 }
 
 const SCRIPTS = new Set(['claude-sync'])
+const GH_THROUGH_ALLOWANCE = 'gha_gh'
 const TOOLS: ReadonlySet<string> = new Set(['gh', 'git', ...SCRIPTS, ...SERVICE_CLIS])
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
 const RUNS_NONE_OF_ITS_WORDS = new Set([
@@ -274,13 +275,15 @@ const settingAsTyped = (setting: string): string => {
 
 const namesATool = (word: string): boolean => {
   const tool = toolOf(word)
-  return SHELL_SCRIPT.test(word) || (TOOLS.has(tool) && (!word.includes('/') || SCRIPTS.has(tool) || BIN_PATH.test(word)))
+  return tool === GH_THROUGH_ALLOWANCE || SHELL_SCRIPT.test(word) || (TOOLS.has(tool) && (!word.includes('/') || SCRIPTS.has(tool) || BIN_PATH.test(word)))
 }
 const startsACommand = (words: readonly string[], i: number): boolean =>
   namesATool(words[i] as string) || (INTERPRETERS.has(toolOf(words[i])) && INLINE_CODE_FLAG.test(words[i + 1] ?? ''))
 
 const wrappedCommand = (c: Cmd): string | undefined => {
   const program = toolOf(c.words[0])
+  const typed = (words: readonly string[]) => [...(c.env ?? []).map(settingAsTyped), ...words.map(asTyped)].join(' ')
+  if (program === GH_THROUGH_ALLOWANCE) return typed(['gh', ...c.words.slice(1)])
   if (TOOLS.has(program) || RUNS_NONE_OF_ITS_WORDS.has(program) || RUNS_ON_ANOTHER_MACHINE.has(program) || INTERPRETERS.has(program)) return undefined
   const from = c.words.findIndex((_, i) => i > 0 && startsACommand(c.words, i))
   if (from <= 0) return undefined
@@ -289,7 +292,7 @@ const wrappedCommand = (c: Cmd): string | undefined => {
     const verb = before.filter(w => !w.startsWith('-')).pop()
     if (!before.includes('--') && verb !== undefined && !RUNS_THE_NEXT_WORD.has(verb)) return undefined
   }
-  return [...(c.env ?? []).map(settingAsTyped), ...c.words.slice(from).map(asTyped)].join(' ')
+  return typed(c.words.slice(from))
 }
 
 const OPENS: Cmd = { words: ['('] }
