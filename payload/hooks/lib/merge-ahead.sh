@@ -1497,6 +1497,28 @@ cmd_tick(){
 
 # Takes an entry from the state it is in to a dispatched run, each step written down before the
 # write it records, and answers with where it got to. Every step is safe to run again.
+o_made=""
+opening_commit(){
+  local tree
+  o_made=""
+  api "repos/$1/compare/$h1...$h2" || say_as "$sub" "unreadable api-error comparing the base's tip with the head"
+  case "$(printf '%s' "$ans" | jq -r --arg b "$h1" '
+      if (.merge_base_commit.sha | type) != "string" or (.behind_by | type) != "number" or (.ahead_by | type) != "number" then "unread"
+      elif .merge_base_commit.sha == $b and .behind_by == 0 and .ahead_by > 0 then "holds"
+      else "apart" end' 2>/dev/null)" in
+    holds) ;;
+    apart) return 0 ;;
+    *) say_as "$sub" "unreadable api-error comparing the base's tip with the head" ;;
+  esac
+  api "repos/$1/git/commits/$h2" || say_as "$sub" "unreadable api-error the tree of $h2"
+  tree="$(printf '%s' "$ans" | jq -r '.tree.sha // empty' 2>/dev/null)"
+  is_sha "$tree" || say_as "$sub" "unreadable api-error the tree of $h2"
+  api_s -X POST "repos/$1/git/commits" -f "message=$(printf '%s' "$2" | jq -r .message)" -f "tree=$tree" -f "parents[]=$h1" -f "parents[]=$h2" \
+    || say_as "$sub" "unreadable api-error making the commit of the base's tip and the head ($st)"
+  o_made="$(printf '%s' "$ans" | jq -r --arg t "$tree" --arg a "$h1" --arg b "$h2" \
+    'if .tree.sha == $t and ([.parents[]?.sha] == [$a, $b]) then (.sha // "") else "" end' 2>/dev/null)"
+  is_sha "$o_made" && [ "$o_made" != "$h1" ] && [ "$o_made" != "$h2" ] || say_as "$sub" "unreadable api-error the commit made of the base's tip and the head"
+}
 advance(){   # advance <repo> <h>
   local e state branch got parents each
   e="$(entry_get "$2")"
@@ -1504,8 +1526,11 @@ advance(){   # advance <repo> <h>
   h1="$(printf '%s' "$e" | jq -r '.prs[0].head')"; h2="$(printf '%s' "$e" | jq -r '.prs[1].head')"
   line_ref "$branch"
   if [ "$state" = planned ]; then
-    if api_s -X POST "repos/$1/git/refs" -f "ref=refs/heads/$branch" -f "sha=$h1"; then
-      entry_set "$2" '.state = "ref-created"'
+    o_made=""
+    [ "$sub" != opening ] || opening_commit "$1" "$e"
+    if api_s -X POST "repos/$1/git/refs" -f "ref=refs/heads/$branch" -f "sha=${o_made:-$h1}"; then
+      if [ -n "$o_made" ]; then entry_set "$2" '.state = "merged" | .merge_sha = $m' --arg m "$o_made"
+      else entry_set "$2" '.state = "ref-created"'; fi
     elif [ "$st" = 422 ]; then
       # Already there: adopted only when it is this tree's, at the holder's head or at the merge.
       api "repos/$1/git/ref/heads/$branch" || say_as "$sub" "unreadable api-error $branch"

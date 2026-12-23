@@ -1,26 +1,4 @@
 #!/usr/bin/env python3
-"""ci-direct-checks.py <checkout>: the scripts a pull request workflow runs on the pull request.
-
-Prints one line a script, `<path in the checkout><TAB><how many arguments>`, sorted, for
-lib/pr-opening-check.sh to run before a pull request opens (claude-config#5136). They are read
-from .github/workflows, never listed, so a check a workflow gains is run from the day it lands.
-
-A script is one of them when all of this holds:
-  the workflow runs on pull requests (its `on:` names pull_request);
-  the step reads the pull request: its condition, environment or commands name
-    github.event.pull_request, or compare github.event_name with pull_request;
-  a command line of the step is `bash <script> <arguments>`, alone on its line, the script a
-    file the checkout holds, with one or two arguments that are each one shell variable.
-
-One argument is the pull request's base, and two are its base and then its head: the order the
-workflows here hand them in. A step that reads the pull request and runs a script on files, on a
-count or with no argument is the workflow's own machinery (a cache, a deal, a report), and is
-left out: nothing here could say what to hand it.
-
-Read as text, a line at a time, with no YAML library: Python ships none, and a hook reads with
-what every Mac and runner has. A comment line is dropped before anything is read, in the YAML and
-in a step's shell alike. A workflow that cannot be read is an error, exit 1, never an empty list.
-"""
 import os
 import re
 import sys
@@ -89,7 +67,6 @@ def direct_checks(root):
 
 
 ON_LINE = re.compile(r"""^(?:on|"on"|'on')\s*:\s*(.*)$""")
-FILTERS = ("branches", "branches-ignore", "paths", "paths-ignore")
 
 
 def uncommented(value):

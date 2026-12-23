@@ -1976,9 +1976,6 @@ check "R2 and it says so, by the workflow's name" "NOT READ: ci.yml: no account 
 check_eq "R2 and the merge line is asked for nothing" "0" "$(starts)"
 
 echo "the check's call reaches the merge line's own script, which builds the base plus the head and starts the run with the ahead input"
-mk_ci ci-wired; G push -q origin HEAD:feat/x 2>/dev/null
-TIP="$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)"; MSHA="$(printf '%040d' 0 | tr 0 4)"
-OH="$(printf 'opening %s %s %s %s' main "$TIP" "$HEAD_NOW" "ci.yml" | shasum -a 256 | cut -d ' ' -f 1)"; OB="merge-line/${OH:0:16}"
 mkdir -p "$W/ghapi"
 cat > "$W/ghapi/gh" <<'EOS'
 #!/usr/bin/env bash
@@ -1987,8 +1984,13 @@ case "$*" in
   "api repos/acme/widget") printf '{"full_name":"acme/widget","default_branch":"main"}\n' ;;
   "api repos/acme/widget/contents/.github/workflows?ref=main") printf '[{"name":"ci.yml","type":"file"}]\n' ;;
   "api repos/acme/widget/git/ref/heads/main") printf '{"object":{"sha":"%s"}}\n' "$TIP" ;;
+  "api repos/acme/widget/compare/$TIP...$HEAD_NOW") cat "$GH_DIR/compare" ;;
+  "api repos/acme/widget/git/commits/$HEAD_NOW") printf '{"sha":"%s","tree":{"sha":"%s"}}\n' "$HEAD_NOW" "$TREE_NOW" ;;
+  "api -X POST repos/acme/widget/git/commits "*) printf '{"sha":"%s","tree":{"sha":"%s"},"parents":[{"sha":"%s"},{"sha":"%s"}]}\n' "$MSHA" "$TREE_NOW" "$TIP" "$HEAD_NOW" ;;
   "api -X POST repos/acme/widget/git/refs "*) printf '{}\n' ;;
-  "api -X POST repos/acme/widget/merges "*) printf '{"sha":"%s","parents":[{"sha":"%s"},{"sha":"%s"}]}\n' "$MSHA" "$TIP" "$HEAD_NOW" ;;
+  "api -X POST repos/acme/widget/merges "*)
+    if [ -f "$GH_DIR/fast-forwards" ]; then printf '{"sha":"%s","parents":[{"sha":"%s"}]}\n' "$HEAD_NOW" "$TIP"
+    else printf '{"sha":"%s","parents":[{"sha":"%s"},{"sha":"%s"}]}\n' "$MSHA" "$TIP" "$HEAD_NOW"; fi ;;
   "api -X POST repos/acme/widget/actions/workflows/ci.yml/dispatches "*) : > "$GH_DIR/dispatched" ;;
   "api repos/acme/widget/actions/workflows/ci.yml/runs?"*)
     if [ -f "$GH_DIR/dispatched" ]; then printf '{"workflow_runs":[{"id":701,"head_sha":"%s"}]}\n' "$MSHA"; else printf '{"workflow_runs":[]}\n'; fi ;;
@@ -1998,16 +2000,34 @@ case "$*" in
 esac
 EOS
 chmod +x "$W/ghapi/gh"
-export TIP MSHA HEAD_NOW
-OUT="$(PATH="$W/ghapi:$PATH" CLAUDE_CODE_SESSION_ID=t5640 MWR_LINE_DIR="$W/ci-wired-line" MERGE_AHEAD_FIND_WAIT=0 \
-  PR_OPENING_CHECK_SLEEP="$W/bin/vsleep" PR_OPENING_CHECK_CLOCK="$W/bin/vclock" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
-check_eq "with the real script and GitHub answering, the check passes" "0" "$RC"
-check "the branch is made at the base's tip, under merge-line/" "api -X POST repos/acme/widget/git/refs -f ref=refs/heads/$OB -f sha=$TIP" "$(cat "$GH_DIR/calls")"
-check "the exact head is merged into it" "api -X POST repos/acme/widget/merges -f base=$OB -f head=$HEAD_NOW" "$(cat "$GH_DIR/calls")"
+wired(){
+  mk_ci "$1"; G push -q origin HEAD:feat/x 2>/dev/null
+  TIP="$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)"; MSHA="$(printf '%040d' 0 | tr 0 4)"; TREE_NOW="$(G rev-parse 'HEAD^{tree}')"
+  OH="$(printf 'opening %s %s %s %s' main "$TIP" "$HEAD_NOW" "ci.yml" | shasum -a 256 | cut -d ' ' -f 1)"; OB="merge-line/${OH:0:16}"
+  export TIP MSHA HEAD_NOW TREE_NOW
+  if [ "$2" = holds ]; then
+    printf '{"status":"ahead","ahead_by":2,"behind_by":0,"merge_base_commit":{"sha":"%s"}}\n' "$TIP" > "$GH_DIR/compare"
+    : > "$GH_DIR/fast-forwards"
+  else
+    printf '{"status":"diverged","ahead_by":1,"behind_by":1,"merge_base_commit":{"sha":"%s"}}\n' "$(printf '%040d' 0 | tr 0 9)" > "$GH_DIR/compare"
+  fi
+  OUT="$(PATH="$W/ghapi:$PATH" CLAUDE_CODE_SESSION_ID=t5640 MWR_LINE_DIR="$W/$1-line" MERGE_AHEAD_FIND_WAIT=0 \
+    PR_OPENING_CHECK_SLEEP="$W/bin/vsleep" PR_OPENING_CHECK_CLOCK="$W/bin/vclock" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+}
+wired ci-wired holds
+check_eq "a head that holds the base's tip, where GitHub's merge would only move the branch to the head: the check passes on a green run" "0" "$RC"
+check "the commit is made of the head's own tree, with the base's tip then the head as its parents" "api -X POST repos/acme/widget/git/commits -f message=merge-line: $SHORT_NOW on main, before its pull request opens -f tree=$TREE_NOW -f parents[]=$TIP -f parents[]=$HEAD_NOW" "$(cat "$GH_DIR/calls")"
+check "the branch is made at that commit, under merge-line/" "api -X POST repos/acme/widget/git/refs -f ref=refs/heads/$OB -f sha=$MSHA" "$(cat "$GH_DIR/calls")"
+check_eq "GitHub's merge is not asked for" "0" "$(grep -c -e '-X POST repos/acme/widget/merges' "$GH_DIR/calls" || true)"
 check "the workflow is started on that branch with the ahead input" "actions/workflows/ci.yml/dispatches -f ref=$OB -f inputs[ahead]=true" "$(cat "$GH_DIR/calls")"
 check_eq "nothing is written to the pull request's own branch" "" "$(grep -e '-X POST' -e '-X DELETE' "$GH_DIR/calls" | grep -e 'feat/x' || true)"
 check "the pass names the run of the merged tree" "its repository's CI passed on origin/main plus $SHORT_NOW (ci.yml run 701)" "$(printf '%s\n' "$OUT" | grep 'PASSED: ')"
 check "and its branch is deleted once it passed" "api -X DELETE repos/acme/widget/git/refs/heads/$OB" "$(cat "$GH_DIR/calls")"
+wired ci-wired-apart apart
+check_eq "a head that does not hold the base's tip as GitHub has it: the check passes on a green run of GitHub's merge" "0" "$RC"
+check "the branch is made at the base's tip, under merge-line/" "api -X POST repos/acme/widget/git/refs -f ref=refs/heads/$OB -f sha=$TIP" "$(cat "$GH_DIR/calls")"
+check "the exact head is merged into it" "api -X POST repos/acme/widget/merges -f base=$OB -f head=$HEAD_NOW" "$(cat "$GH_DIR/calls")"
+check_eq "and no commit is made by the check" "0" "$(grep -c -e '-X POST repos/acme/widget/git/commits' "$GH_DIR/calls" || true)"
 
 echo "a workflow a pull request of this branch would not start is not started, and is named"
 mk_ci ci-paths

@@ -287,7 +287,8 @@ check_not "no pull request address is printed" "acme/widget" "$out"
 check_eq "GitHub was asked once a pull request, the failed opening never" "6" "$(grep -c '^pr view' "$PR_GH_LOG")"
 check_eq "nothing it read was changed" "$prbefore" "$(find "$PRREC" -type f -exec shasum {} + | sort -k2)"
 # Which headlines are a merge of the base, asked of the tool's own test: the ones git and GitHub
-# write, and the two a session writes by hand (claude-config#5136).
+# write, and the four a session writes by hand: `Merge <base> into ` and `Merge <base>, with `
+# (claude-config#5136), `Merge <base>: ` and `Merge <base> after ` (claude-config#5640).
 cat > "$WORK/merges.py" <<'PY'
 import importlib.util, sys
 sys.dont_write_bytecode = True

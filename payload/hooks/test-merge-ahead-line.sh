@@ -994,6 +994,7 @@ oworld(){
   main_at "$T"
   put POST "repos/$R/git/refs" '{}'
   put POST "repos/$R/merges" "{\"sha\":\"$M\",\"parents\":[{\"sha\":\"$T\"},{\"sha\":\"$H2\"}]}"
+  put GET "repos/$R/compare/$T...$H2" "{\"status\":\"diverged\",\"ahead_by\":1,\"behind_by\":1,\"merge_base_commit\":{\"sha\":\"$W\"}}"
   putn GET "$ORUNS" 1 '{"workflow_runs":[]}'
   put GET "$ORUNS" "{\"workflow_runs\":[{\"id\":601,\"head_sha\":\"$M\"}]}"
   put POST "repos/$R/actions/workflows/tests.yml/dispatches" ''
@@ -1085,6 +1086,63 @@ oworld; put POST "repos/$R/merges" "{\"sha\":\"$M\",\"parents\":[{\"sha\":\"$T\"
 check "#5640 a merge that is not the base and the head as two parents is refused" "opening: off not-two-parents" "$(opening)"
 check_eq "#5640 and no run is started on it" "0" "$(callsof dispatches)"
 
+echo "#5640 a head that already holds the base's tip, which is the usual one: the check brings the base in first"
+holds(){
+  put GET "repos/$R/compare/$T...$H2" "{\"status\":\"ahead\",\"ahead_by\":2,\"behind_by\":0,\"merge_base_commit\":{\"sha\":\"$T\"}}"
+  put GET "repos/$R/git/commits/$H2" "{\"sha\":\"$H2\",\"tree\":{\"sha\":\"$TREE_A\"},\"parents\":[{\"sha\":\"$H2B\"}]}"
+  put POST "repos/$R/git/commits" "{\"sha\":\"$M\",\"tree\":{\"sha\":\"$TREE_A\"},\"parents\":[{\"sha\":\"$T\"},{\"sha\":\"$H2\"}]}"
+  put POST "repos/$R/merges" "{\"sha\":\"$H2\",\"parents\":[{\"sha\":\"$H2B\"}]}"
+}
+made(){ printf '%s %s %s' "$(callsof 'POST repos/acme/widget/git/commits')" "$(callsof 'POST repos/acme/widget/git/refs')" "$(callsof 'POST repos/acme/widget/merges')"; }
+oworld; holds
+out="$(opening)"
+check "#5640 where GitHub's merge would only move the branch to the head, a run is still started" "opening: running run=601 " "$out"
+check "#5640 the commit is made here: the head's own tree, with the base's tip then the head as its parents" "api -X POST repos/$R/git/commits -f message=merge-line: ${H2:0:7} on main, before its pull request opens -f tree=$TREE_A -f parents[]=$T -f parents[]=$H2" "$(cat "$FX/gh-calls")"
+check "#5640 the branch under merge-line/ is made at that commit" "api -X POST repos/$R/git/refs -f ref=refs/heads/$OB -f sha=$M" "$(cat "$FX/gh-calls")"
+check_eq "#5640 one commit, one branch, and GitHub's merge never asked for, so no fast forward stands in for the tree" "1 1 0" "$(made)"
+check_eq "#5640 the entry records that commit as the tree's, with the base's tip and the head" "$M $T $H2 dispatched" "$(oentry | jq -r '"\(.merge_sha) \(.prs[0].head) \(.prs[1].head) \(.state)"')"
+check "#5640 the workflow is started on that branch with the ahead input" "dispatches -f ref=$OB -f inputs[ahead]=true" "$(cat "$FX/gh-calls")"
+check_eq "#5640 and no run is ever asked for on the head itself" "0" "$(callsof "head_sha=$H2")"
+run_is 601 completed success "$M"
+check "#5640 a green run of that commit passes" "opening: passed run=601 " "$(opening)"
+check_eq "#5640 and its branch is deleted" "1" "$(callsof "DELETE repos/$R/git/refs/heads/$OB")"
+
+oworld; holds; status GET "repos/$R/compare/$T...$H2" 500
+check "#5640 where GitHub will not say whether the head holds the base's tip, the answer is unreadable" "opening: unreadable api-error comparing the base's tip with the head" "$(opening)"
+check_eq "#5640 and nothing is made" "0 0 0" "$(made)"
+oworld; holds; put GET "repos/$R/compare/$T...$H2" '{"status":"ahead"}'
+check "#5640 a comparison that names no merge base is unreadable too, never taken for either answer" "opening: unreadable api-error comparing the base's tip with the head" "$(opening)"
+check_eq "#5640 and nothing is made" "0 0 0" "$(made)"
+oworld; holds; put GET "repos/$R/git/commits/$H2" '{}'
+check "#5640 a head whose tree GitHub does not name makes no commit" "opening: unreadable api-error the tree of $H2" "$(opening)"
+check_eq "#5640 and no branch" "0 0 0" "$(made)"
+oworld; holds; status POST "repos/$R/git/commits" 422
+check "#5640 a commit GitHub refuses to make is unreadable, with the status" "opening: unreadable api-error making the commit of the base's tip and the head (422)" "$(opening)"
+check_eq "#5640 and no branch is made" "0" "$(callsof 'POST repos/acme/widget/git/refs')"
+oworld; holds; put POST "repos/$R/git/commits" "{\"sha\":\"$M\",\"tree\":{\"sha\":\"$TREE_A\"},\"parents\":[{\"sha\":\"$T\"}]}"
+check "#5640 a commit GitHub answers with other parents is not taken for the tree" "opening: unreadable api-error the commit made of the base's tip and the head" "$(opening)"
+check_eq "#5640 and no branch is made at it" "0" "$(callsof 'POST repos/acme/widget/git/refs')"
+oworld; holds; put POST "repos/$R/git/commits" "{\"sha\":\"$M\",\"tree\":{\"sha\":\"$TREE_B\"},\"parents\":[{\"sha\":\"$T\"},{\"sha\":\"$H2\"}]}"
+check "#5640 nor one answered with another tree" "opening: unreadable api-error the commit made of the base's tip and the head" "$(opening)"
+check_eq "#5640 and no branch is made at it" "0" "$(callsof 'POST repos/acme/widget/git/refs')"
+oworld; holds; status POST "repos/$R/git/refs" 422
+put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$M\"}}"
+put GET "repos/$R/git/commits/$M" "{\"parents\":[{\"sha\":\"$T\"},{\"sha\":\"$H2\"}]}"
+check "#5640 a branch an earlier try left at such a commit is adopted" "opening: running run=601 " "$(opening)"
+check_eq "#5640 with that commit recorded" "$M" "$(oentry | jq -r .merge_sha)"
+
+oworld
+out="$(opening)"
+check_eq "#5640 a head that does not hold the base's tip is asked about once, merged by GitHub, and no commit is made here" "1 0 1 1" "$(callsof "repos/$R/compare/$T...$H2") $(made)"
+check "#5640 into a branch made at the base's tip" "api -X POST repos/$R/git/refs -f ref=refs/heads/$OB -f sha=$T" "$(cat "$FX/gh-calls")"
+check "#5640 with the exact head merged into it" "api -X POST repos/$R/merges -f base=$OB -f head=$H2" "$(cat "$FX/gh-calls")"
+run_is 601 completed success "$M"
+check "#5640 and the run judged is the run of that two parent commit" "opening: passed run=601 " "$(opening)"
+oworld; put GET "repos/$R/compare/$T...$H2" "{\"status\":\"behind\",\"ahead_by\":0,\"behind_by\":3,\"merge_base_commit\":{\"sha\":\"$H2\"}}"
+put POST "repos/$R/merges" ''; put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$T\"}}"
+check "#5640 a head the base already holds is still nothing to test, and no commit is made for it" "opening: off nothing-to-merge" "$(opening)"
+check_eq "#5640 no commit" "0" "$(callsof 'POST repos/acme/widget/git/commits')"
+
 oworld; status POST "repos/$R/actions/workflows/tests.yml/dispatches" 422
 out="$(opening)"
 check "#5640 a start GitHub refuses is unreadable, naming the workflow and the status" "opening: unreadable api-error dispatch of tests.yml on $OB (422)" "$out"
@@ -1172,6 +1230,7 @@ check_eq "#5640 and leaves them for the line's sweep to say" $'branch merge-line
 
 oworld; opening >/dev/null
 put GET "repos/$R/git/ref/heads/release" "{\"object\":{\"sha\":\"$T2\"}}"
+put GET "repos/$R/compare/$T2...$H2" "{\"status\":\"diverged\",\"ahead_by\":1,\"behind_by\":1,\"merge_base_commit\":{\"sha\":\"$W\"}}"
 out="$(bash "$MA" opening --repo "$R" --base release --head "$H2" --workflows tests.yml --pid "$$" --now "$NOW" 2>"$WORKDIR/stderr")"
 check_eq "#5640 a tree built for main does not answer for another base: that base's tip is read and its own tree is built" "1 2" "$(callsof 'git/ref/heads/release') $(callsof 'POST repos/acme/widget/git/refs')"
 check_not "#5640 and main's run is not its answer" "run=601" "$out"

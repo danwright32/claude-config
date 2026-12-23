@@ -23,7 +23,9 @@
 #   2. Makes a throwaway clone of that head, borrowing this checkout's objects, told what is
 #      published the way the merge helper tells its own, so every check reads the commit and
 #      nothing a folder happens to hold beside it.
-#   3. Runs the repository's whole repository checks there, all DERIVED, none listed here:
+#   3. Where the repository has whole repository checks (its checkout holds the push gate's own
+#      marker, payload/hooks/run-all-tests.sh, beside payload/hooks/scanners-before-push.sh), runs
+#      them there, all DERIVED, none listed here:
 #        every suite the head's own push gate selects (payload/hooks/scanners-before-push.sh asked
 #          for its listing), the ones it runs only when a push changes a suite included, since
 #          nothing here has that gate's minute to fit in, and the ones it lists AT-OPENING, too
@@ -39,6 +41,13 @@
 #          the base, which is main being red;
 #        every script a pull request workflow step runs on the pull request's base, or its base
 #          and head (lib/ci-direct-checks.py reads .github/workflows for them).
+#      Where it has none, starts the repository's own pull request CI in their place
+#      (claude-config#5640): each workflow of the head that runs on pull requests and whose
+#      workflow_dispatch declares the merge line's ahead input is started by
+#      lib/merge-ahead.sh opening on a commit of the base's tip and the exact head, on a branch
+#      under merge-line/, and waited for. A pull request workflow that cannot be started that way
+#      is named and not held, and a repository with neither suites nor such a workflow is asked
+#      for nothing: `verdict` answers that no check is needed.
 #   4. Asks the lessons review of the head, the question the push gate asks, and waits for it.
 #   5. Records the result of step 3 for the exact head, and says what failed, each by name.
 #

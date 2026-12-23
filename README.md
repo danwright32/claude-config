@@ -8130,7 +8130,17 @@ run's changes against the first parent, so a pass there would skip gates. Dan's 
    tip on GitHub, the head merged into it with the merges API (a merge commit whose two parents
    are exactly that tip and that head), and each workflow started on that branch with
    `inputs[ahead]=true`. The runs judged are the ones GitHub lists for that merge commit on that
-   branch. A tree already built for the same base branch, head and workflows is read and nothing
+   branch. One case is built differently, and it is the usual one, since step 1 brings the base
+   in: a head that already holds the base's tip, as GitHub's comparison of the two says (the tip
+   is their merge base and the head is behind by nothing). The base plus the head is then the
+   head's own tree, and a merge there may only move the branch to the head, which leaves no
+   commit with the base first: a CI that reads the change from the first parent would read the
+   branch's last commit and not the branch. So `opening` makes the commit itself (the head's
+   tree, with the base's tip then the head as its two parents, through GitHub's git commits API),
+   makes the branch at that commit, and never asks for the merge. The commit judged has the same
+   two parents either way, and no run is ever started on the head itself. A comparison GitHub
+   does not answer, a head whose tree it does not name and a commit it answers with other
+   parents or another tree are each unreadable, and nothing is built. A tree already built for the same base branch, head and workflows is read and nothing
    is started again, whatever that base has done since, so a check run again after its deadline,
    or after `gh run rerun`, spends no second run. A tree built for one base branch never answers
    for another: the base's name is part of what a tree is found by and named from.
@@ -8225,7 +8235,9 @@ active account is never changed. The waits take the check's injected sleep and c
 (`PR_OPENING_CHECK_SLEEP`, `PR_OPENING_CHECK_CLOCK`, under the hooks' test marker), so no test
 waits. What it costs: one ahead run of each such workflow per opening, on the runner that
 repository's CI already uses, which the pull request's own run then repeats once it opens; about
-five API calls to build the tree; and the reads of the default branch's workflows (two calls of
+six or seven API calls to build the tree (the base's tip, the comparison, then either the branch
+and the merge or the head's tree, the commit and the branch, then the look for a run and the
+start); and the reads of the default branch's workflows (two calls of
 gh, or five where another account has to be used), in each run and each verdict. What it cannot see: an ahead pass covers only what a workflow runs when it
 is started ahead, which can be fewer jobs than its pull request run. The work scheduling app's
 CI skips its live checks and its security scan when started ahead, and the work bidding app's

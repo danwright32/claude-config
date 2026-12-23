@@ -6724,6 +6724,24 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   `inputs[ahead]=true`, through the same `advance` and `dispatch_all` a tick runs: the code is
   shared, never copied, and the run judged is the run of that merge commit. A plain hand start
   is never made, for any repository, with no list and no exemption.
+- **Where the head already holds the base's tip, `opening` makes the two parent commit itself
+  (2026-12-23, after the lessons review of e8b2579).** The check brings the base in first, so
+  this is the usual case, and GitHub's merges API may answer it by moving the branch to the
+  head. `advance` refuses anything but a commit whose parents are the base's tip then the head
+  (`off not-two-parents`), so every such opening would have been held, and the trial was going
+  to show whether it was. It is settled in code instead. The base plus the head is the head's
+  own tree there, so `opening_commit` asks GitHub to compare the two, and where the tip is their
+  merge base and the head is behind by nothing it makes a commit of the head's tree with the
+  tip then the head as parents (`POST git/commits`), and the branch is made at that commit. The
+  merges API is not asked. Considered and not built: taking a run of the head itself, or of a
+  branch fast forwarded to it, as the run for the base plus the head. The tree is the same, but
+  the commit is not: its first parent is the branch's previous commit, and review 1 found a
+  work repository whose CI reads a run's changes against the first parent, so a pass there would
+  have skipped gates, which is what "Start it the merge line's way" was decided to prevent.
+  `dispatch_all` still refuses to start a run on either parent. A tick never takes this path
+  (`sub` is `opening`), so the merge line's own trees are built exactly as before. Unreadable,
+  never a pass: a comparison GitHub does not answer or that names no merge base, a head whose
+  tree is not named, a refused commit, and a commit answered with other parents or another tree.
 - **The check's trees have a ledger of their own.** `opening/` beside the line's `ahead/`. The
   spending brake reads every file of `ahead/` and judges the line's spending from what it finds,
   and an entry of the check names no pull request, so it would be counted there as a tree no
@@ -6825,10 +6843,11 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   limit pause, `lib/gh-allowance.sh` for the allowance floor, the check's own injected sleep and
   a clock seam for the waits (L524).
 
-Not verified before a live trial: that GitHub's merges API makes a two parent merge commit where
-the base's tip is an ancestor of the head (the usual case, since the check brings the base in
-first). If it fast forwards instead, `advance` answers `off not-two-parents` and the opening is
-held by name, never passed.
+Not verified before a live trial: that GitHub accepts the commit `opening` makes where the head
+holds the base's tip (`POST git/commits` with the permission that already makes the branch and
+the merge), and a branch made at it, in a repository whose rules ask for signed commits on every
+branch. Either refusal is said as unreadable and the opening is held by name, never passed. What
+the merges API does in that case no longer matters: it is not asked.
 
 Not built, from the bigger version Dan was offered: naming the hand started run so the work
 repositories' reuse proof lets the pull request's own run rest on it, checking the pull request's
