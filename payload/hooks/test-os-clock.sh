@@ -10,7 +10,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$DIR/../.." && pwd)"
+ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
 PY="$DIR/lib/os_clock.py"
 SH="$DIR/lib/os-clock.sh"
 SCAN="$DIR/lib/os-clock-scan.py"
@@ -139,7 +139,8 @@ is "os_clock_ahead: and two seconds behind as two" "$(OS_CLOCK_NOW=1000 sh_says 
 echo "this suite's own start, as this machine's ps prints it, lands moments ago on this machine's wall clock"
 mine="$(LC_ALL=C ps -o lstart= -p $$ 2>/dev/null || true)"
 wall_now="$(date +%s)"
-if [ -z "${mine// /}" ]; then
+read -r -a mine_words <<< "$mine"
+if [ "${#mine_words[@]}" -eq 0 ]; then
   echo "SUITE-PART-UNMEASURED a real start time brought onto the real wall clock, because ps gave no start time for this suite's own shell"
 else
   mine_s="$(unseamed os_clock_lstart "$mine" || true)"
@@ -179,16 +180,20 @@ out="$(PATH="$WORK/silent:$PATH" OS_CLOCK_NOW=1000 sh_says os_clock_awake_since 
 is "os_clock_awake_since: nothing where neither can be read" "$rc:$out" "0:"
 
 echo "the scan passes on this tree"
-FILES="$(bash "$DIR/lib/repo-files.sh" "$ROOT" 2>/dev/null || true)"
-[ -n "$FILES" ] && check "the files to judge were listed" ok \
-  || check "the files to judge were listed" "lib/repo-files.sh gave nothing for $ROOT, so nothing below was read"
-out="$(python3 -B "$SCAN" "$ROOT" <<< "$FILES" 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && check "no code outside the helper sets a system time against the wall clock" ok \
-  || check "no code outside the helper sets a system time against the wall clock" "exit $rc: ${out:0:1500}"
-[[ "$out" != *UNPARSED* ]] && check "and every Python file in it could be parsed" ok || check "and every Python file in it could be parsed" "$(grep UNPARSED <<< "$out" | head -5)"
-read_count="$(sed -n 's/^FILES \([0-9][0-9]*\)$/\1/p' <<< "$out")"
-[ "${read_count:-0}" -ge 1000 ] && check "and it read the tree: at least 1000 files of code" ok \
-  || check "and it read the tree: at least 1000 files of code" "it read ${read_count:-none}"
+if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
+  echo "SUITE-PART-UNMEASURED the scan of this repository's files, because $DIR/.. is not the payload of a claude-config checkout"
+else
+  FILES="$(bash "$DIR/lib/repo-files.sh" "$ROOT" 2>/dev/null || true)"
+  [ -n "$FILES" ] && check "the files to judge were listed" ok \
+    || check "the files to judge were listed" "lib/repo-files.sh gave nothing for $ROOT, so nothing below was read"
+  out="$(python3 -B "$SCAN" "$ROOT" <<< "$FILES" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && check "no code outside the helper sets a system time against the wall clock" ok \
+    || check "no code outside the helper sets a system time against the wall clock" "exit $rc: $out"
+  [[ "$out" != *UNPARSED* ]] && check "and every Python file in it could be parsed" ok || check "and every Python file in it could be parsed" "$out"
+  read_count="$(sed -n 's/^FILES \([0-9][0-9]*\)$/\1/p' <<< "$out")"
+  [ "${read_count:-0}" -ge 1000 ] && check "and it read the tree: at least 1000 files of code" ok \
+    || check "and it read the tree: at least 1000 files of code" "it read ${read_count:-none}"
+fi
 
 echo "the scan fails on a planted copy of each mix"
 P="$WORK/planted"
@@ -254,14 +259,14 @@ is "the old cutoff's shapes are found: the ordering, the subtraction from the wa
 is "it counts what it read" "$(sed -n 's/^FILES \([0-9][0-9]*\)$/\1/p' <<< "$out")" "7"
 
 mkdir -p "$WORK/helper/payload/hooks/lib" "$WORK/helper/tools"
-cp "$SH" "$WORK/helper/payload/hooks/lib/os-clock.sh"
-cp "$PY" "$WORK/helper/payload/hooks/lib/os_clock.py"
+printf '#!/usr/bin/env bash\nsysctl -n %s %s\n' "$WAKE_KEY" "$BOOT_KEY" > "$WORK/helper/payload/hooks/lib/os-clock.sh"
+printf 'import time\nLSTART = time.%s("Wed Nov 25 10:18:10 2026", "%%a %%b %%d %%H:%%M:%%S %%Y")\n' "$PARSE" > "$WORK/helper/payload/hooks/lib/os_clock.py"
 out="$(scan_listed "$WORK/helper")"; rc=$?
-is "the helper at its own path is not scanned, and a tree of it alone has no code to scan" "$rc" "2"
-cp "$SH" "$WORK/helper/tools/copied-helper.sh"
+is "the helper's two paths are not scanned, and a tree of them alone has no code to scan" "$rc" "2"
+printf '#!/usr/bin/env bash\nsysctl -n %s %s\n' "$WAKE_KEY" "$BOOT_KEY" > "$WORK/helper/tools/copied-helper.sh"
 out="$(scan_listed "$WORK/helper")"; rc=$?
-is "a copy of the helper anywhere else is scanned like any other file" "$rc" "1"
-[[ "$out" == *"tools/copied-helper.sh:"*"wake-time"* ]] && check "and its read of the wake time is found" ok || check "and its read of the wake time is found" "$out"
+is "the same lines anywhere else are scanned like any other file" "$rc" "1"
+[[ "$out" == *"tools/copied-helper.sh:"*"wake-time"* ]] && check "and the read of the wake time is found" ok || check "and the read of the wake time is found" "$out"
 
 mkdir -p "$WORK/empty"
 scan_listed "$WORK/empty" >/dev/null; is "a tree with no file to scan exits 2, never 0" "$?" "2"

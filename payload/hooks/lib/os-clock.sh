@@ -3,7 +3,7 @@
 os_clock__whole(){ case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
 
 os_clock_now(){
-  local boot="" up="" line proc="${OS_CLOCK_PROC:-/proc}"
+  local boot="" up="" idle="" line proc="${OS_CLOCK_PROC:-/proc}"
   if [ -n "${OS_CLOCK_NOW+set}" ]; then
     os_clock__whole "${OS_CLOCK_NOW%%.*}" || return 1
     printf '%s\n' "${OS_CLOCK_NOW%%.*}"
@@ -13,7 +13,7 @@ os_clock_now(){
     while read -r line; do
       case "$line" in "btime "*) boot="${line#btime }"; break ;; esac
     done < "$proc/stat" 2>/dev/null
-    read -r up _ < "$proc/uptime" 2>/dev/null
+    read -r up idle < "$proc/uptime" 2>/dev/null
     up="${up%%.*}"
     os_clock__whole "$boot" || return 1
     os_clock__whole "$up" || return 1
