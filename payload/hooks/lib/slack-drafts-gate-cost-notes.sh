@@ -65,7 +65,7 @@ if [ -f "$T/cost.log" ]; then
       python3 -B - "$1" "$cold" <<'PY' 2>&1
 import re, sys
 wrong, seen = [], 0
-for l in open(sys.argv[1]):
+for l in open(sys.argv[1], encoding="utf-8", errors="replace"):
     case = l.split(" ", 1)[0]
     m = re.search(r"; yardstick per reading (.*?); yardstick [0-9]+ samples", l)
     if not m:
@@ -96,7 +96,7 @@ PY
     if [[ " ${cost_doctors:-} " == *" one-lesson "* ]]; then
       python3 -B - "$T/cost.log" > "$T/cost-doctored.log" 2>&1 <<'PY'
 import re, sys
-line = next(l for l in open(sys.argv[1]) if l.startswith("one-lesson "))
+line = next(l for l in open(sys.argv[1], encoding="utf-8", errors="replace") if l.startswith("one-lesson "))
 greatest = re.search(r"greatest ([0-9.]+)[;)]", line).group(1)
 per = re.search(r"yardstick per reading (.*?); yardstick [0-9]+ samples", line).group(1).split(", ")
 if per[-1].split(" ")[0] == greatest:

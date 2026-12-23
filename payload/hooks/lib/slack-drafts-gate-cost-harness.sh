@@ -171,6 +171,8 @@ cost_reference() {
 if [ -n "$CS" ]; then
   cat > "$T/cost.py" <<'PY'
 import importlib.util, json, math, os, re, resource, statistics, subprocess, sys, tempfile, time
+sys.dont_write_bytecode = True
+sys.stdout.reconfigure(errors="replace")
 hook, cs = sys.argv[1], sys.argv[2]
 # The limit is a number of units, or a line by the runner's speed (#3863), written
 # line:<headroom>:<seconds>:<units>:<fastest unit>: a judgement on a runner whose unit is u may take
@@ -247,7 +249,7 @@ def yard():
 # and a record with too few of them fails rather than reusing one (L98).
 replay = None
 if os.environ.get("SLACK_GATE_COST_REPLAY"):
-    with open(os.environ["SLACK_GATE_COST_REPLAY"]) as f:
+    with open(os.environ["SLACK_GATE_COST_REPLAY"], encoding="utf-8", errors="replace") as f:
         replay = json.load(f)
     if isinstance(replay, dict):
         replay_yard = list(replay["yard"])
@@ -329,7 +331,7 @@ def judge(env, hook=hook, payload=None, own=True):
         env["SLACK_GATE_CACHE_TRACE"] = trace
     at = os.path.getsize(trace) if trace and os.path.exists(trace) else 0
     was = resource.getrusage(resource.RUSAGE_CHILDREN)
-    p = subprocess.run(["bash", hook], input=payload, capture_output=True, text=True, env=env)
+    p = subprocess.run(["bash", hook], input=payload, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     now = resource.getrusage(resource.RUSAGE_CHILDREN)
     if own:
         tree_caches.append(env.get("SLACK_GATE_CACHE_DIR", ""))
@@ -392,7 +394,7 @@ if REF_HOOK and replay is None and not cold:
 unfilled_log = os.path.join(os.path.dirname(cache.rstrip("/")), "cost-cache-unfilled.log") if cache else ""
 ran_out_before = None
 if unfilled_log and os.path.exists(unfilled_log):
-    with open(unfilled_log) as f:
+    with open(unfilled_log, encoding="utf-8", errors="replace") as f:
         for l in f:
             parts = l.rstrip("\n").split("\t")
             if len(parts) == 3 and parts[0] == os.path.basename(cache.rstrip("/")):
@@ -431,7 +433,7 @@ for attempt in range(max(need, int(os.environ.get("SLACK_GATE_COST_ATTEMPTS", "3
             # no judgement: written down for the cached case that is handed the folder next. It is
             # written now, before the case has taken its last sample, so by the whole run's median
             # the unit here is the median so far and says so (#3406); the least is as it was.
-            with open(unfilled_log, "a") as f:
+            with open(unfilled_log, "a", encoding="utf-8", errors="replace") as f:
                 f.write("%s\t%s\t%s\n" % (os.path.basename(cache.rstrip("/")), os.environ.get("SLACK_GATE_COST_LABEL", "?"),
                         "%.1f s at %.3f s a unit" % (spent, unit)
                         + (", provisional: the median of the %d yardstick samples taken by then" % len(samples) if UNIT_KIND == "median" else "")))
@@ -512,7 +514,7 @@ if filled_here:
 # reading is the least of them.
 log = os.environ.get("SLACK_GATE_COST_LOG")
 if log:
-    with open(log, "a") as f:
+    with open(log, "a", encoding="utf-8", errors="replace") as f:
         f.write("%s %s: %.1f (%.2f s of processor time, unit %.3f s, ceiling %s, samples %s%s%s; %s)\n"
                 % (os.environ.get("SLACK_GATE_COST_LABEL", "?"), line[-40:], ratio, spent, unit, ceiling_text,
                    ", ".join("%.1f" % r[0] for r in ratios),
@@ -634,7 +636,7 @@ def untouched():
                 continue
             for n in names:
                 try:
-                    with open(os.path.join(d, n)) as f:
+                    with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
                         entry = json.load(f)
                     asked = paths_asked(entry["reads"])
                 except (OSError, ValueError, KeyError, TypeError, IndexError):
@@ -673,7 +675,7 @@ def untouched():
             return True
         if folder not in stood:
             try:
-                p = subprocess.run(["git", "-C", root, "cat-file", "-t", "%s:%s" % (base, os.path.relpath(folder, root))], capture_output=True, text=True)
+                p = subprocess.run(["git", "-C", root, "cat-file", "-t", "%s:%s" % (base, os.path.relpath(folder, root))], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 stood[folder] = p.returncode == 0 and p.stdout.strip() == "tree"
             except OSError:
                 stood[folder] = False
@@ -782,8 +784,9 @@ PY
       [ "${GITHUB_EVENT_NAME:-}" = push ] && [ -f "${GITHUB_EVENT_PATH:-}" ] || return 0
       base="$(python3 -B -c '
 import json, re, sys
+sys.stdout.reconfigure(errors="replace")
 try:
-    with open(sys.argv[1]) as f:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
         event = json.load(f)
 except (OSError, ValueError):
     sys.exit()

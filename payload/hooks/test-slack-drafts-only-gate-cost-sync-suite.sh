@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# A whole tree scan: a send touching these paths runs this suite (claude-config#809).
-# send-gate: scans settings.hooks.json
 # Tests for slack-drafts-only-gate.sh and its rule, slack_drafts_only_gate.py: the gate that leaves
 # sessions only able to save Slack drafts (claude-config#2302).
 #
