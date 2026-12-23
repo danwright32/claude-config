@@ -65,24 +65,6 @@ jobs:
           echo "PINNED_CLAUDE=$pinned_bin" >> "$GITHUB_ENV"
 
       - name: The mods' tests on it
-        # Every suite runs whatever the others say, and the step fails when any did. Each one's
-        # whole output is kept for the report job, which reads what failed from it. Of the mods
-        # suites, the real tree's parts alone run the installed claude: tests/test-mods.sh and
-        # test-mods-real-tree-2.sh and -3.sh, each a part of the mods (#3622), into the one
-        # test-mods.log the report reads. The others, test-mods-fixtures.sh and
-        # test-mods-shared-parts.sh, run on a stub, so this build changes nothing they say.
-        #
-        # The bigger is better guard's proofs run here too (#4185): real headless sessions that
-        # show its refusals reach a session. A pull request runs them only when it touches the
-        # guard, on the pinned version, so this is the one run that meets a release nobody pinned.
-        # They are asked for by name, since on main the suite would skip itself, and whatever they
-        # cannot measure fails here, since a run that proved nothing would otherwise pass. They
-        # start no model but a stand in on this runner, so they spend no tokens.
-        #
-        # The proofs then run again on the pinned version, into proofs-pinned.log (#5079), and the
-        # step fails when either run did. A failing proof prints the guard's own records under its
-        # FAIL line, and is kept whole under proof-sessions/claude-code-<version>, less every file
-        # holding a secret, for the step below to upload.
         env:
           BIB_PROOFS_KEEP_FAILED: ${{ runner.temp }}/proof-sessions
         run: |
