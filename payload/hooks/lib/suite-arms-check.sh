@@ -30,7 +30,7 @@ suite_arms_deadline() {
 
 # Why a suite that runs git before it arms is refused (claude-config#5058). It claims only what the
 # reading below sees in the suite's own lines.
-SUITE_GIT_BEFORE_ARM_WHY="run git on a line of their own (git by name, quoted, by an absolute path, or through a variable the file sets to git), or call one of their own functions that does, before they call suite_deadline_arm, which is what takes git's own repository settings (GIT_DIR and the rest, handed down by any git hook) out of the suite, so that git can act on the repository a hook named; arm first. Not read: git run by a file the suite sources before it arms"
+SUITE_GIT_BEFORE_ARM_WHY="run git on a line of their own (git by name, quoted, by an absolute path, or through a variable the file sets to the name git or a path to it), or call one of their own functions that does, before they call suite_deadline_arm, which is what takes git's own repository settings (GIT_DIR and the rest, handed down by any git hook) out of the suite, so that git can act on the repository a hook named; arm first. Not read: git run by a file the suite sources before it arms"
 
 # suite_git_before_arm <suite file> -> 0, printing the line number, when a line of the suite's own
 # code runs git before the suite arms (or in a suite that never arms); 1 when none does; 2 when the
