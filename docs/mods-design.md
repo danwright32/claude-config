@@ -2175,8 +2175,10 @@ the ban list knowing that an action it does not name is approved.
      (through a package runner too), a connector or curl. The verbs that stop a service count:
      `terminate-` and `stop-` in aws, `stop` and `deallocate` in gcloud and az, a scale to zero in
      fly, heroku and kubectl, `terraform apply -destroy`, `pulumi down`, `railway down`,
-     `firebase hosting:disable`, `aws s3 sync --delete`, a connector update whose input sets
-     `paused`, `api.delete(` in a connector's code, and a curl that writes to a `/pause` address.
+     `aws s3 sync --delete`, a connector update whose input sets `paused`, `api.delete(` in a
+     connector's code, and a curl that writes to a `/pause` address. The words for deleting and
+     pausing (`disable`, `deactivate` and `suspend` among them) are one list, read by a connector's
+     tool names and a command line tool's subcommands alike.
      Rows and tables in a database are not in this ban, a row deleted by its REST address included:
      Dan allowed live database changes in the same answer. The one exception is `supabase db reset`
      with `--linked` or `--db-url`, which empties a live database. Rerunning a check
@@ -2186,8 +2188,9 @@ the ban list knowing that an action it does not name is approved.
   branch protection, rulesets, commit statuses and check runs. A merge whose repository cannot be
   told, or that `GH_HOST` or `GH_REPO` sends elsewhere, is refused too. An admin merge is allowed
   wherever a merge is, held to a squash pinned to a head whose required checks are green
-  (`hooks/adminmerge.ts`). A merge sent to `api.github.com` by curl or wget is a merge through the
-  API. Each call's commands are expanded once, by `expandCommands` in `hooks/nightbans.ts`, and that
+  (`hooks/adminmerge.ts`). A write sent to `api.github.com` by curl or wget is read again as the
+  `gh api` call that sends the same thing (`hooks/webrequest.ts`), so every rule for `gh api` judges
+  it. Each call's commands are expanded once, by `expandCommands` in `hooks/nightbans.ts`, and that
   one list is what the bans, the admin merge judge and phase 7's lists all judge (the review of
   #4583 found each of the three reading a different list). The expansion adds, inside a subshell so
   a `cd` in it moves nothing after it, the git, gh, claude-sync and service commands written out in
@@ -2203,13 +2206,15 @@ the ban list knowing that an action it does not name is approved.
   commands to judge: nothing is refused for being wrapped. A call code builds as it runs is not
   seen: that is the known gap this list accepts.
   Beside the four stay LESSONS.md, the awake marks, a branch switch in a primary checkout (H7), and
-  every `claude-sync pull` but the live sync clone's (`~/claude-config-sync/claude-sync`), which is
-  claude-config's deploy step, judged by phase 7 below (#1106).
+  every `claude-sync pull`, or other subcommand that installs or sends, but the live sync clone's
+  (`~/claude-config-sync/claude-sync`), which is claude-config's deploy step, judged by phase 7
+  below (#1106).
   Any other pull is refused here: a bare `claude-sync` (whichever copy PATH finds), another clone
   or a development checkout (which installs whatever branch it is on), and a pull whose
-  environment the line changes where the words do not show it (any assignment, since the reader
-  takes it off the words and claude-sync reads `SYNC_REPO` and `CLAUDE_HOME`; `env` with a flag;
-  `sudo`; a file sourced in the line).
+  environment the line changes where the words do not show it (a setting named in
+  capitals or `path`, since the reader takes it off the words and claude-sync reads `SYNC_REPO` and
+  `CLAUDE_HOME`; `env` with a flag; `sudo`; a file sourced in the line). `echo exit=$?` after a pull
+  is none.
   Both hooks are classic events, listed in `tools/sec-default-bypassed-hooks.tsv`: without the
   managed settings file (#876) nothing is approved overnight.
 - Git is judged by where its writes land (#1124). On 2026-10-13 sleep mode refused suites that

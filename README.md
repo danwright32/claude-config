@@ -17546,7 +17546,7 @@ saving does not; and, apart in `stdout`, the files a redirect sends standard out
 log`, never a tee, a copy or `2> err.log` alone), which the job watcher reads, #1976; and, apart in
 `unread` since #3021, each command `pipeline` marks unread, with its words, why and the folder it
 runs in, since what it changes is unknown, never nothing: sleep mode refuses it overnight only when
-the call names the folder of the awake marks, the design round guard judges it by the look files
+the call names the sleep state folder, the design round guard judges it by the look files
 its words name, ask before saving asks about the
 lasting memory its words name, and the collision guard puts it to its judge), of whether a
 prompt is Dan's own words (`$.modkit.isDans({ origin })`, #1135: only what he types, at the Mac or

@@ -86,8 +86,9 @@ export const branchMergedBy =
     if (heads === null) return null
     if (heads.includes(tip)) return true
     if (inCheckout === null) return inDefaultBranch(reads, repo, tip)
-    if (!heads.length) return false
-    let unsure = false
+    const onGithub = await inDefaultBranch(reads, repo, tip)
+    if (onGithub) return true
+    let unsure = at.remote && onGithub === null
     for (const head of heads) {
       const inside = await within(reads, inCheckout, tip, head)
       if (inside) return true

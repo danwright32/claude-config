@@ -14,9 +14,9 @@ const gh = (command: string): ModKitGh => {
 }
 const PINNED = `gh pr merge 846 --admin --squash --match-head-commit ${SHA}`
 
-const OPTED = { repo: 'o/r', mergeDeploys: false, adminMerge: 'green-pinned' }
+const MERGE_ONLY = { repo: 'o/r', mergeDeploys: false }
 const nightWith = (entry: Record<string, unknown>, more: Record<string, unknown> = {}) => ({ mayDeploy: [], mergeOnly: [entry], closed: [], ...more })
-const NIGHT = nightWith(OPTED)
+const NIGHT = nightWith(MERGE_ONLY)
 
 type Answers = Record<string, unknown>
 const green = (): Answers => ({
@@ -66,7 +66,7 @@ describe('what the command must pin', () => {
 describe('the night must let the repository merge', () => {
   test('refused, and GitHub never asked, where the repository is closed or a merge is held', async () => {
     const asked: string[] = []
-    expect(await judge(PINNED, green(), nightWith(OPTED, { waitOwners: ['O'] }), asked)).toMatch(/^admin merge a PR in o\/r, and every repository owned by O waits overnight/)
+    expect(await judge(PINNED, green(), nightWith(MERGE_ONLY, { waitOwners: ['O'] }), asked)).toMatch(/^admin merge a PR in o\/r, and every repository owned by O waits overnight/)
     // null, not undefined, which would take the helper's default night.
     expect(await judge(PINNED, green(), null, asked)).toMatch(/^admin merge a PR in o\/r, and the sleep record carries no merge and deploy lists/)
     expect(await judge(PINNED, green(), nightWith({ repo: 'o/r', mergeDeploys: true, adminMerge: 'green-pinned' }), asked)).toBe('admin merge a PR in o/r, where a merge deploys, so it is never merged overnight')
@@ -79,8 +79,8 @@ describe('the night must let the repository merge', () => {
     expect(adminMergeNightRefusal(NIGHT, 'o/r')).toBeUndefined()
     expect(adminMergeNightRefusal(NIGHT, 'O/R')).toBeUndefined()
     const nights: unknown[] = [
-      nightWith(OPTED, { waitOwners: ['O'] }),
-      nightWith(OPTED, { closed: [{ repo: 'o/r', why: 'the question about o/r was left unanswered at bedtime' }] }),
+      nightWith(MERGE_ONLY, { waitOwners: ['O'] }),
+      nightWith(MERGE_ONLY, { closed: [{ repo: 'o/r', why: 'the question about o/r was left unanswered at bedtime' }] }),
       nightWith({ repo: 'x/y', mergeDeploys: false, adminMerge: 'green-pinned' }),
       nightWith({ repo: 'o/r', mergeDeploys: true, adminMerge: 'green-pinned' }),
       nightWith({ repo: 'o/r', mergeDeploys: 'unknown', adminMerge: 'green-pinned' }),
@@ -120,7 +120,6 @@ describe('the night must let the repository merge', () => {
     }
     expect(await judge(PINNED, running, DEPLOYS)).toBe('admin merge PR #846 in o/r, whose required check test is in_progress on its head commit')
     expect(await judge('gh pr merge 846 --admin --squash', green(), DEPLOYS)).toBe('admin merge a PR without --match-head-commit naming its full head commit')
-    // Only the exact value opts in, and it needs no adminMerge beside it.
     expect(adminMergeNightRefusal(nightWith({ repo: 'o/r', mergeDeploys: true, deployingMerge: 'always' }), 'o/r')).toBe('admin merge a PR in o/r, where a merge deploys, so it is never merged overnight')
     expect(adminMergeNightRefusal(nightWith({ repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] }, { waitOwners: ['O'] }), 'o/r')).toMatch(/^admin merge a PR in o\/r, and every repository owned by O waits overnight/)
   })

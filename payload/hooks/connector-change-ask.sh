@@ -29,10 +29,9 @@
 #
 # WHILE DAN IS ASLEEP (lib/sleep.sh's sleep_active) the call is refused, with the reason, and never
 # asked about (permissionDecision "deny"). A question is not put to Dan at night, and an ask alone
-# would not hold: sleep mode refuses a claude.ai connector's write tools outright, but answers a
-# session's own permission prompt yes for any other server (mods/scope-modes/hooks/overnight.ts
-# lists only mcp__claude_ai_ and mcp__posthog__, read 2026-11-26), which is where a plugin's server,
-# Better Stack's on the work MacBook, sits. Awake, nothing differs.
+# would not hold: sleep mode refuses only the connector calls that reach people, change a password or
+# key, or delete or pause something (mods/scope-modes/hooks/nightbans.ts, #4583), and answers a
+# session's own permission prompt yes for every other one. Awake, nothing differs.
 #
 # FAIL CLOSED. What cannot be read is stopped, never passed: asked about while Dan is awake and
 # refused while he is asleep. That is a name on one of these servers with no tool after it; a

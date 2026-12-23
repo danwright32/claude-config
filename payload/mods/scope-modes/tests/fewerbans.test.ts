@@ -627,6 +627,68 @@ describe('gaps in the four bans an independent review found (#4583)', () => {
   })
 })
 
+describe('one rule for an act, whichever route sends it (review of #4583)', () => {
+  const API = 'https://api.github.com'
+  const both = async (method: string, path: string, body: Record<string, unknown> | undefined) => {
+    const fields = Object.entries(body ?? {}).map(([k, v]) => `-f '${k}=${typeof v === 'string' ? v : JSON.stringify(v)}'`).join(' ')
+    const json = body === undefined ? '' : ` -d '${JSON.stringify(body)}'`
+    const asGh = await bash(`gh api -X ${method} ${path} ${fields}`)
+    for (const c of [`curl -s -X ${method} -H "Authorization: Bearer $T" ${API}/${path}${json}`, `curl -sX${method}${json} --url ${API}/${path}`, `wget --method=${method} ${API}/${path}${json.replace(' -d ', ' --body-data=')}`, `noglob curl -X ${method} ${API}/${path}${json}`])
+      expect({ c, r: await bash(c) }).toEqual({ c, r: asGh })
+    return asGh
+  }
+  test('a write to the GitHub API by curl or wget gets the answer gh api gets', async () => {
+    expect(await both('PATCH', 'repos/o/r/git/refs/heads/x', { sha: 'a', force: true })).toBe('force push')
+    expect(await both('PUT', 'repos/o/r/actions/secrets/X', { encrypted_value: 'x' })).toBe('change a secret through the GitHub API')
+    expect(await both('POST', 'repos/o/r/statuses/abc', { state: 'success' })).toMatch(/which green checks rest on/)
+    expect(await both('PUT', 'repos/o/r/branches/main/protection', { enforce_admins: false })).toMatch(/which green checks rest on/)
+    expect(await both('PATCH', 'repos/o/r', { archived: true })).toMatch(/^call the GitHub API to PATCH/)
+    expect(await both('DELETE', 'repos/o/r/git/refs/heads/wip', undefined)).toBe('delete the branch wip, whose work is not merged')
+    expect(await both('POST', 'graphql', { query: 'mutation { deleteIssue(input: {issueId: "x"}) { clientMutationId } }' })).toBe('call the GitHub API to run deleteIssue')
+    expect(await both('DELETE', 'repos/o/r/git/refs/heads/shipped', undefined)).toBeUndefined()
+    expect(await both('DELETE', 'repos/o/r/issues/5/labels/bug', undefined)).toBeUndefined()
+    expect(await both('POST', 'repos/o/r/issues/5/labels', { labels: ['bug'] })).toBeUndefined()
+    expect(await both('POST', 'graphql', { query: 'query { viewer { login } }' })).toBeUndefined()
+    await refused([[`curl -d @query.json ${API}/graphql`, /could not be read/], [`curl -X DELETE ${API}/repos/o/r/git/refs/heads/shipped https://api.example.com/things/5`, 'delete with curl']])
+    await passes([`curl -s ${API}/graphql`, `curl -s ${API}/repos/o/r > /tmp/r.json`, 'curl -X DELETE http://localhost:3000/x > /dev/null 2>&1'])
+  })
+  test('a commit to the default branch, and a merge, sent by curl are held to the lists as gh api is', async () => {
+    const body = `-d '{"message":"m","content":"eA=="}'`
+    expect(await held(`curl -X PUT ${API}/repos/o/r/contents/a.txt ${body}`)).toBe('commit a file to the default branch through the GitHub API')
+    expect(await held(`curl -X PATCH ${API}/repos/o/r/git/refs/heads/main -d '{"sha":"a"}'`)).toBe('move main through the GitHub API')
+    expect(await held(`curl -X POST ${API}/repos/o/r/actions/workflows/x.yml/dispatches -d '{"ref":"main"}'`)).toMatch(/start a workflow/)
+    expect(await held(`curl -X PUT ${API}/repos/o/r/contents/a.txt -d '{"message":"m","content":"eA==","branch":"topic"}'`)).toBeUndefined()
+  })
+  test('the verbs that delete or pause are the same for a connector and a command line tool', async () => {
+    const gone = (t: string) => `use ${t}, which deletes or pauses something in an outside service`
+    for (const verb of ['disable', 'deactivate', 'suspend', 'pause', 'delete', 'remove', 'archive', 'purge', 'uninstall']) {
+      const t = `mcp__monitors__${verb}_check`
+      expect({ t, r: await tool(t, { id: '1' }) }).toEqual({ t, r: gone(t) })
+      expect(await bash(`gcloud checks ${verb} x`)).toMatch(/^(?:delete|pause) with gcloud checks/)
+    }
+    for (const t of ['mcp__cloud__stop_instance', 'mcp__cloud__terminate_instance', 'mcp__betterstack__stop_server']) expect({ t, r: await tool(t, { id: '1' }) }).toEqual({ t, r: gone(t) })
+    for (const t of ['mcp__monitors__list_disabled', 'mcp__monitors__enable_check', 'mcp__stopwatch__create_timer']) expect({ t, r: await tool(t) }).toEqual({ t, r: undefined })
+    await refused([['gcloud services disable x.googleapis.com', 'pause with gcloud services disable'], ['aws events disable-rule --name x', 'pause with aws events disable-rule'], ['fly machine suspend abc', 'pause with fly machine suspend']])
+    await passes(['gcloud services enable x.googleapis.com', 'aws events enable-rule --name x', 'supabase stop'])
+  })
+  test("a tool's verb is never taken for its server's name", async () => {
+    for (const t of ['mcp__claude_ai_Resend__send_email', 'mcp__sendgrid__send_mail', 'mcp__inviter__invite_user']) expect({ t, r: await tool(t) }).toEqual({ t, r: `use ${t}, which reaches people` })
+    expect(await tool('mcp__claude_ai_Slack__slack_send_message_draft')).toBeUndefined()
+    expect(await tool('mcp__claude_ai_Slack__slack_send_message')).toMatch(/which reaches people$/)
+  })
+  test('every claude-sync subcommand that installs or sends is held to the live sync clone, as pull is', async () => {
+    for (const sub of ['pull', 'sync', 'apply-only', 'install-autosync', 'install-schedule', 'send', 'push']) {
+      expect(await bash(`~/claude-config-sync/claude-sync ${sub}`)).toBeUndefined()
+      expect(await bash(`./claude-sync ${sub}`)).toBe(`run claude-sync ${sub} from a copy other than the live sync clone, ~/claude-config-sync`)
+      expect(await bash(`SYNC_REPO=/x ~/claude-config-sync/claude-sync ${sub}`)).toBe(`run claude-sync ${sub} with its environment changed, so what it installs or sends cannot be told`)
+      expect(await bash(`bash ./other.sh ~/claude-config-sync/claude-sync ${sub}`)).toBe(`run claude-sync ${sub} through a shell whose options or script could not be read`)
+    }
+    await passes(['./claude-sync status', 'claude-sync lesson L174'])
+    await passes(['~/claude-config-sync/claude-sync pull > /tmp/pull.txt 2>&1; echo exit=$?', '~/claude-config-sync/claude-sync pull; rc=$?; echo "rc=$rc"'])
+    for (const c of ['path=(/x $path); ~/claude-config-sync/claude-sync pull', 'PATH=/x:$PATH ~/claude-config-sync/claude-sync pull']) expect(await bash(c)).toMatch(/with its environment changed/)
+  })
+})
+
 describe('false refusals the review found, now let through (#4583)', () => {
   test('settings kept on this Mac, a rerun, a tag, reads of a message service, this Mac itself and a database row', () =>
     passes([

@@ -2,7 +2,7 @@ import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
 import { plainHelperLine } from './mod-kit/helperline.ts'
 import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
-import { resolveDir, syncCall } from './overnight.ts'
+import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
 import { FILE_COMMIT } from './nightbans.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
@@ -263,8 +263,6 @@ const bodyDeploys = (body: Cmd[]): string | undefined => {
   }
   return undefined
 }
-
-const SYNC_INSTALLS_OR_SENDS: ReadonlySet<string> = new Set(['sync', 'apply-only', 'install-autosync', 'install-schedule', 'send', 'push'])
 
 const DEFAULTS = ['main', 'master']
 const strip = (ref: string) => ref.replace(/^\+/, '').replace(/^refs\/heads\//, '')

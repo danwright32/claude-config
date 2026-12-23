@@ -107,6 +107,16 @@ describe('whether the work on a branch is merged', () => {
     expect(await reader({ ...tip, pulls: [pull(TIP, true)], compare: 'HTTP 500' })(elsewhere, 'x')).toBe(true)
   })
 
+  test('a checkout whose copy of the default branch is behind, or cannot be read, does not decide: GitHub is asked', async () => {
+    const tip = { remote: { object: { sha: TIP } } }
+    for (const compare of [{ status: 'behind' }, { status: 'identical' }])
+      for (const pulls of [[], [pull(HEAD, true)]])
+        for (const at of [local, remote]) expect(await reader({ ...tip, pulls, compare })(at, 'x')).toBe(true)
+    expect(await reader({ ...tip, pulls: [], main: null, compare: { status: 'behind' } })(remote, 'x')).toBe(true)
+    expect(await reader({ ...tip, pulls: [], compare: 'HTTP 500' })(remote, 'x')).toBe(null)
+    expect(await reader({ pulls: [], compare: 'HTTP 404' })(local, 'x')).toBe(false)
+  })
+
   test('a merged pull request counts only when its head is the branch asked about (review of #4583)', async () => {
     expect(await reader({ pulls: [pull(TIP, true, 'another')] })(local, 'x')).toBe(false)
     expect(await reader({ pulls: [pull(TIP, true, 'another'), pull(TIP, true)] })(local, 'x')).toBe(true)

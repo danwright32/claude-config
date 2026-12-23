@@ -1,35 +1,32 @@
+import { pythonText, quotedEnd } from './mod-kit/quoted.ts'
+
 type Literal = { text: string; from: number; to: number }
 
-const QUOTES = new Set(['"', "'", '`'])
 const ESCAPED: Record<string, string> = { n: '\n', t: '\t', r: '\r', '\n': '' }
+const unescaped = (text: string): string => text.replace(/\\([\s\S])/g, (_, c: string) => ESCAPED[c] ?? c)
 
-const literalAt = (code: string, from: number): Literal | undefined => {
-  const quote = code[from] as string
-  const fence = quote !== '`' && code.startsWith(quote.repeat(3), from) ? quote.repeat(3) : quote
-  const manyLines = fence.length === 3 || quote === '`'
-  let text = ''
-  for (let i = from + fence.length; i < code.length; i++) {
-    const c = code[i] as string
-    if (c === '\\' && i + 1 < code.length) {
-      const next = code[++i] as string
-      text += ESCAPED[next] ?? next
-      continue
-    }
-    if (code.startsWith(fence, i)) return { text, from, to: i + fence.length }
-    if (c === '\n' && !manyLines) return undefined
-    text += c
-  }
-  return undefined
+const TRIPLE = /^(['"])\1\1$/
+const pythonLiterals = (code: string): Literal[] =>
+  pythonText(code).flatMap(({ kind, from, to }) => {
+    if (kind === 'comment') return []
+    const before = code.slice(Math.max(0, from - 3), from)
+    const fence = TRIPLE.test(before) ? before : (code[from - 1] as string)
+    return code.startsWith(fence, to) ? [{ text: unescaped(code.slice(from, to)), from: from - fence.length, to: to + fence.length }] : []
+  })
+
+const TEMPLATE = /`(?:[^`\\]|\\[\s\S])*`/y
+const endOfLiteral = (code: string, i: number): number => {
+  if (code[i] !== '`') return quotedEnd(code, i, 'code')
+  TEMPLATE.lastIndex = i
+  return TEMPLATE.test(code) ? TEMPLATE.lastIndex - 1 : -1
 }
-
-const literalsOf = (code: string): Literal[] => {
+const otherLiterals = (code: string): Literal[] => {
   const out: Literal[] = []
   for (let i = 0; i < code.length; i++) {
-    if (!QUOTES.has(code[i] as string)) continue
-    const literal = literalAt(code, i)
-    if (!literal) continue
-    out.push(literal)
-    i = literal.to - 1
+    const end = endOfLiteral(code, i)
+    if (end < 0) continue
+    out.push({ text: unescaped(code.slice(i + 1, end)), from: i, to: end + 1 })
+    i = end
   }
   return out
 }
@@ -49,10 +46,10 @@ export const asTyped = (word: string): string => (PLAIN_WORD.test(word) ? word :
 const COMMAND_ENDS = /&&|\|\||[;|&\n(){}]/
 const SETTINGS = /^(?:\w+=\S*\s+)*/
 
-export const codeLines = (code: string, startsCommand: RegExp): string[] => {
+export const codeLines = (code: string, startsCommand: RegExp, python: boolean): string[] => {
   const runs: string[][] = []
   let before: Literal | undefined
-  for (const literal of literalsOf(code)) {
+  for (const literal of python ? pythonLiterals(code) : otherLiterals(code)) {
     const between = before && wordsBetween(code.slice(before.to, literal.from))
     if (between) runs[runs.length - 1]?.push(...between, literal.text)
     else runs.push([literal.text])

@@ -2,10 +2,14 @@ import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
 import { hasFlag, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
+import { asGhApi, isGithubApi, webRequest } from './webrequest.ts'
 
 export type GhBan = { refuse: string } | { deletes: { branch: string; repo: string | null | undefined } } | undefined
 
+const DELETES = 'delete|destroy|remove|rm|purge|archive|uninstall'
+const PAUSES = 'pause|suspend|disable|deactivate'
 const TAKES_AWAY = /delet|remov|paus|trash|archiv|destroy|purge/
+const TAKES_AWAY_WORD = new RegExp(`^(?:${DELETES}|${PAUSES}|stop|terminate)$`)
 const READS_FIRST = new Set(['get', 'list', 'search', 'read', 'fetch', 'find', 'lookup', 'query', 'view', 'describe'])
 const CHANGES_FIRST = /^(?:create|update|set|rotate|reset|add|put|post|publish|attach|detach|regenerate|revoke|edit|save|delete|remove|upsert)$/
 const SECRET_NAME = /secret|credential|password|api_?key|ssh_?key|access_?token|kubeconfig/
@@ -19,7 +23,7 @@ const toolParts = (tool: string): { server: string; words: string[] } => {
   const server = at < 0 ? '' : rest.slice(0, at).toLowerCase()
   const own = at < 0 ? rest : rest.slice(at + 2)
   const words = own.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-  return { server, words: words.length > 1 && server.includes(words[0] as string) ? words.slice(1) : words }
+  return { server, words: words.length > 1 && server.split(/[^a-z0-9]+/).includes(words[0] as string) ? words.slice(1) : words }
 }
 
 const CODE_DELETES = /method\s*:\s*['"`]DELETE['"`]|\bapi\s*\.\s*delete\s*\(/i
@@ -48,7 +52,7 @@ export const connectorBan = (tool: string, input: Record<string, unknown>): stri
   }
   if (server.includes('slack')) return SLACK_QUIET.test(own) ? undefined : people
   if (first === 'rotate' || (CHANGES_FIRST.test(first) && SECRET_NAME.test(own))) return secret
-  if (TAKES_AWAY.test(own) || own === 'reset_branch' || own === 'stop_server' || (CHANGES_FIRST.test(first) && carriesPause(input))) return gone
+  if (TAKES_AWAY.test(own) || words.some(w => TAKES_AWAY_WORD.test(w)) || own === 'reset_branch' || (CHANGES_FIRST.test(first) && carriesPause(input))) return gone
   if (server.includes('calendar') && !own.startsWith('suggest')) return people
   if (REACHES.test(own) || (CHANGES_FIRST.test(first) && REACHES_WHEN_CHANGED.test(own))) return people
   return undefined
@@ -133,7 +137,9 @@ const NOUN_SECRET = /^(?:secrets?|env|envs|config|tokens?|keys?|ssh-keys?)$/
 const VERB_CHANGES = /^(?:put|set|unset|add|update|edit|bulk|import|rotate|create|delete|rm|remove|revoke)$/
 const JOINED_SECRET =
   /^(?:secrets?|env|config|tokens?|keys?):(?:set|unset|import|add|remove|create|rotate)$|:secrets?:(?:set|unset|import|add|remove|create|rotate|destroy|prune)$|^(?:put|create|update|delete|rotate|reset)-.*(?:secret|password|access-key|login-profile)/
-const VERB_TAKES_AWAY = /^(?:delete|destroy|remove|rm|pause|purge|archive|uninstall)(?:[-:].+)?$|:(?:delete|destroy|remove|rm)$/
+const verbOf = (verbs: string): RegExp => new RegExp(`^(?:${verbs})(?:[-:].+)?$|:(?:${verbs})$`)
+const VERB_DELETES = verbOf(DELETES)
+const VERB_PAUSES = verbOf(PAUSES)
 const DEPTH = 5
 
 type Shape = (plain: readonly string[], args: readonly string[]) => string | undefined
@@ -218,12 +224,23 @@ export const serviceBan = (words: readonly string[]): string | undefined => {
   if (change >= 0 && cmd !== 'terraform' && cmd !== 'kubectl') return `change a secret with ${upTo(change)}`
   const shaped = SHAPES[cmd]?.(plain, args)
   if (shaped) return shaped
-  const gone = plain.findIndex(w => VERB_TAKES_AWAY.test(w))
+  const gone = plain.findIndex(w => VERB_DELETES.test(w))
   if (gone >= 0) return `delete with ${upTo(gone)}`
-  const disabled = plain.findIndex(w => /:disable$/.test(w))
-  if (disabled >= 0) return `pause with ${upTo(disabled)}`
+  const paused = plain.findIndex(w => VERB_PAUSES.test(w))
+  if (paused >= 0) return `pause with ${upTo(paused)}`
   if (cmd === 'supabase' && plain[0] === 'db' && plain[1] === 'reset' && args.some(w => w === '--linked' || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
   return undefined
+}
+
+const REDIRECT = /^(?:\d*|&)(?:>&|>>?\|?|<{1,3})(.*)$/
+export const withoutRedirects = (args: readonly string[]): string[] => {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const redirect = REDIRECT.exec(args[i] as string)
+    if (!redirect) out.push(args[i] as string)
+    else if (!redirect[1]) i++
+  }
+  return out
 }
 
 const MAILERS = new Set(['mail', 'mailx', 'sendmail', 'msmtp', 'mutt'])
@@ -233,20 +250,6 @@ const MESSAGE_WHEN_WRITTEN = /api\.(?:sendgrid|twilio|postmarkapp|resend|mailgun
 const WEBHOOK_NAMED = /^\$\{?\w*webhook\w*\}?/i
 const PAUSE_ADDRESS = /\/pause(?:[/?#]|$)/i
 const DATABASE_ROWS = /\.supabase\.(?:co|in)\/rest\/v1\//i
-const CARRIES_A_BODY: Record<string, RegExp> = {
-  curl: /^(?:--data(?:-\w+)?|--json|--form(?:-string)?|--upload-file)(?:=|$)|^-[A-Za-z]*[dFT]$|^-[dFT]./,
-  wget: /^--(?:post-data|post-file|body-data|body-file)(?:=|$)/,
-}
-const SENDS_ITS_BODY_AS_A_QUERY = /^(?:--get|-[A-Za-z]*G[A-Za-z]*)$/
-const TAKES_A_VALUE = /^(?:-d|--data(?:-\w+)?|--json|-H|--header|-u|--user|-o|--output|-F|--form(?:-string)?|-A|--user-agent|-e|--referer|-b|--cookie|-w|--write-out)$/
-const methodOf = (args: readonly string[]): string | undefined => {
-  for (let i = 0; i < args.length; i++) {
-    const joined = /^(?:-[A-Za-z]*?X=?|--request=|--method=)(\w+)$/.exec(args[i] as string)
-    if (joined) return (joined[1] as string).toUpperCase()
-    if (/^(?:-[A-Za-z]*X|--request|--method)$/.test(args[i] as string) && args[i + 1]) return (args[i + 1] as string).toUpperCase()
-  }
-  return undefined
-}
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '[::1]'])
 const isLocalAddress = (word: string): boolean => {
   try {
@@ -257,22 +260,21 @@ const isLocalAddress = (word: string): boolean => {
   }
 }
 
-const staysHere = (words: readonly string[]): boolean => {
-  const full = words.filter(w => w.includes('://'))
-  return full.length ? full.every(isLocalAddress) : words.some(isLocalAddress)
+const staysHere = (addresses: readonly string[]): boolean => {
+  const full = addresses.filter(w => w.includes('://'))
+  return full.length ? full.every(isLocalAddress) : addresses.some(isLocalAddress)
 }
 
 export const sendBan = (words: readonly string[]): string | undefined => {
   const cmd = (words[0] ?? '').split('/').pop() ?? ''
   if (MAILERS.has(cmd)) return `send a message with ${cmd}`
-  if (cmd !== 'curl' && cmd !== 'wget') return undefined
-  const args = words.slice(1)
-  const method = methodOf(args)
-  const carries = CARRIES_A_BODY[cmd] as RegExp
-  const writes = method === undefined ? args.some(w => carries.test(w)) && !args.some(w => SENDS_ITS_BODY_AS_A_QUERY.test(w)) : method !== 'GET' && method !== 'HEAD'
-  const toWebhook = args.some((w, i) => WEBHOOK_NAMED.test(w) && !TAKES_A_VALUE.test(args[i - 1] ?? ''))
+  const args = withoutRedirects(words.slice(1))
+  const request = webRequest([cmd, ...args])
+  if (!request) return undefined
+  const { method, writes, addresses } = request
+  const toWebhook = addresses.some(w => WEBHOOK_NAMED.test(w))
   if (args.some(w => ALWAYS_A_MESSAGE.test(w)) || (writes && (toWebhook || args.some(w => MESSAGE_WHEN_WRITTEN.test(w))))) return `send a message with ${cmd}`
-  if (staysHere(args)) return undefined
+  if (staysHere(addresses) || (addresses.length > 0 && addresses.every(isGithubApi))) return undefined
   if (writes && namesApiMerge(args.join(' '))) return API_MERGE
   if (method === 'DELETE') return args.some(w => DATABASE_ROWS.test(w)) ? undefined : `delete with ${cmd}`
   return writes && args.some(w => PAUSE_ADDRESS.test(w)) ? `pause with ${cmd}` : undefined
@@ -280,7 +282,7 @@ export const sendBan = (words: readonly string[]): string | undefined => {
 
 const SCRIPTS = new Set(['claude-sync'])
 const GH_THROUGH_ALLOWANCE = 'gha_gh'
-const TOOLS: ReadonlySet<string> = new Set(['gh', 'git', ...SCRIPTS, ...SERVICE_CLIS])
+const TOOLS: ReadonlySet<string> = new Set(['gh', 'git', 'curl', 'wget', ...SCRIPTS, ...SERVICE_CLIS])
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
 const RUNS_NONE_OF_ITS_WORDS = new Set([
   'echo', 'printf', 'print', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'sed', 'awk', 'gawk', 'cat', 'bat', 'less', 'more', 'head', 'tail', 'man', 'tldr',
@@ -331,15 +333,19 @@ const wrappedCommand = (c: Cmd): string | undefined => {
   return typed(c.words.slice(from))
 }
 
+const PYTHON = /^python[\d.]*$/
 const OPENS: Cmd = { words: ['('] }
 const CLOSES: Cmd = { words: [')'] }
 
-export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<Cmd[]>, depth = 0): Promise<Cmd[]> => {
+export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, depth = 0): Promise<Cmd[]> => {
   const out: Cmd[] = []
   for (const c of commands) {
     out.push(c)
+    const request = webRequest(withoutRedirects(c.words))
+    const github = request && asGhApi(request)
+    if (github !== undefined) out.push(OPENS, ...(await read(github)), CLOSES)
     if (depth >= NESTING) continue
-    const texts = c.program && 'text' in c.program && c.verdict?.does === 'run a process' ? codeLines(c.program.text, RUNS) : []
+    const texts = c.program && 'text' in c.program && c.verdict?.does === 'run a process' ? codeLines(c.program.text, RUNS, c.words.some(w => PYTHON.test(toolOf(w)))) : []
     const wrapped = wrappedCommand(c)
     if (wrapped !== undefined) texts.push(wrapped)
     const inside: Cmd[] = []

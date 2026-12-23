@@ -353,7 +353,7 @@ describe('the checkout, force pushes, branch deletes and the live config', () =>
     const elsewhere = 'run claude-sync pull from a copy other than the live sync clone, ~/claude-config-sync'
     for (const c of ['claude-sync pull', 'bash claude-sync pull', `${'/Users'}/x/repo/claude-sync pull`, './claude-sync pull', '$HOME/claude-config-sync/claude-sync pull'])
       expect({ c, r: await bash(c) }).toEqual({ c, r: elsewhere })
-    const changed = 'run claude-sync pull with its environment changed, so what it installs cannot be told'
+    const changed = 'run claude-sync pull with its environment changed, so what it installs or sends cannot be told'
     for (const c of [`SYNC_REPO=${'/Users'}/x/repo ~/claude-config-sync/claude-sync pull`, 'env CLAUDE_HOME=/tmp/h ~/claude-config-sync/claude-sync pull', 'export SYNC_REPO=/x; ~/claude-config-sync/claude-sync pull', 'env -i ~/claude-config-sync/claude-sync pull', 'source ./vars && ~/claude-config-sync/claude-sync pull', 'sudo ~/claude-config-sync/claude-sync pull'])
       expect({ c, r: await bash(c) }).toEqual({ c, r: changed })
     // A shell option known to take a value is read past with it; one this does not know might take
@@ -367,10 +367,7 @@ describe('the checkout, force pushes, branch deletes and the live config', () =>
 
 // #1124: on 2026-10-13 sleep mode refused suites that build throwaway repositories and an inline
 // python edit whose text held the word git, and an agent reworded its commands to get past it. Git
-// is judged by where it lands: a repository under the temp folder is nobody's checkout, so its
-// branch switches, branch deletes and force pushes to another temp path go ahead, while the same
-// writes reaching a real checkout or a remote stay refused. The disk is never asked about a temp
-// folder (the stand in Look knows none of them, so any question would refuse).
+// is judged by where it lands: a repository under the temp folder is nobody's checkout.
 describe('git in throwaway repositories under the temp folder (#1124)', () => {
   const unknown = 'run git checkout where it could not be told whether this is a primary checkout'
   test('a branch switch, a branch delete and a force push between temp repositories go ahead', async () => {
@@ -396,7 +393,7 @@ describe('git in throwaway repositories under the temp folder (#1124)', () => {
     ])
       expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
   })
-  test('the same writes reaching a real checkout or a remote are still refused', async () => {
+  test('a switch, a force push and a delete of an unmerged branch reaching a real checkout or a remote are still refused', async () => {
     // A remote named or addressed from a temp repository may be GitHub.
     expect(await bash('cd /tmp/t1 && git push --force origin main')).toBe('force push')
     expect(await bash('git -C /tmp/t1 push origin --delete x')).toBe('delete the branch x, whose work is not merged')

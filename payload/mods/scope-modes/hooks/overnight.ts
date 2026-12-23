@@ -1,7 +1,7 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { EDITORS, hasFlag, type Cmd } from './nobuild.ts'
 import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
-import { connectorBan, expandCommands, ghBan, sendBan, serviceBan } from './nightbans.ts'
+import { connectorBan, expandCommands, ghBan, sendBan, serviceBan, withoutRedirects } from './nightbans.ts'
 import { awakeDirOf, sleepDir } from './sleep.ts'
 
 /** The questions only the disk can answer. Null when it cannot be said, which refuses. */
@@ -96,7 +96,7 @@ export const resolveDir = (word: string | undefined, dir: string | null, home: s
 // on 2026-10-13 sleep mode refused suites that build them, and an agent reworded its commands to
 // get past it, which is the route around a rule that refuses on a word. So git there is judged by
 // where its writes land: a branch switch, a branch delete or a force push to another temp path
-// goes ahead, and the same reaching a real checkout or a remote stays refused. The temp folder is
+// goes ahead. The temp folder is
 // /tmp and macOS's per user one under /var/folders, as a path the line spells or a folder mktemp
 // makes there. A symlink under it, or GIT_DIR in the session's own environment, is not followed:
 // the wake check reads what really happened.
@@ -293,16 +293,6 @@ const GIT_PUTS_BACK = new Set(['checkout', 'restore', 'rm', 'mv', 'apply', 'am']
 // any git in the line adds or moves a worktree, which can put a real repository's branches there;
 // `envNamed`, whether the call names GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR anywhere (#3398).
 type TempReading = { temp: (w: string) => string; elsewhere: boolean; worktrees: boolean; envNamed: boolean }
-const REDIRECT = /^(?:\d*|&)(?:>&|>>?\|?|<{1,3})(.*)$/
-const withoutRedirects = (args: readonly string[]): string[] => {
-  const out: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    const redirect = REDIRECT.exec(args[i] as string)
-    if (!redirect) out.push(args[i] as string)
-    else if (!redirect[1]) i++
-  }
-  return out
-}
 
 const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading): Promise<string | undefined> => {
   const sub = g.sub ?? ''
@@ -427,21 +417,21 @@ export const syncCall = (words: readonly string[]): { script: string; sub: strin
 // A shell's options that take the next word as their value: bash's and zsh's set options by name,
 // bash's startup file, zsh's emulation.
 const SHELL_VALUED: ReadonlySet<string> = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '--emulate'])
-// The environment a pull runs with, changed where the words do not show it: an assignment (the
+// The environment claude-sync runs with, changed where the words do not show it: an assignment (the
 // reader takes it off the words, and claude-sync reads SYNC_REPO and CLAUDE_HOME among others), env
 // with a flag, sudo, or a file sourced in the line. Read on the line as written, quotes included,
 // which fails closed.
-const ENV_CHANGED = /(?:^|[\s;&|(`])(?:[A-Za-z_]\w*=|env\s+-|sudo\b)/
-/**
- * Why a claude-sync pull is refused overnight, or undefined for the live sync clone's own, which is
- * the config repository's deploy step and left to phase 7 (#1106). Any other copy installs whatever
- * it holds (a development checkout's feature branch), and a bare name is whichever copy PATH finds.
- */
-const pullRefusal = (script: string, dir: string | null, call: OvernightCall): string | undefined => {
+const ENV_CHANGED = /(?:^|[\s;&|(`])(?:(?:[A-Z_][A-Z0-9_]*|path)\+?=|env\s+-|sudo\b)/
+export const SYNC_INSTALLS_OR_SENDS: ReadonlySet<string> = new Set(['sync', 'apply-only', 'install-autosync', 'install-schedule', 'send', 'push'])
+const syncRefusal = (words: readonly string[], dir: string | null, call: OvernightCall): string | undefined => {
+  const sync = syncCall(words)
+  if (sync?.sub === undefined || (sync.sub !== 'pull' && !SYNC_INSTALLS_OR_SENDS.has(sync.sub))) return undefined
+  const run = `run claude-sync ${sync.sub}`
+  if (sync.unread) return `${run} through a shell whose options or script could not be read`
   if (ENV_CHANGED.test(call.raw) || call.commands.some(c => ['source', '.'].includes(name(c.words[0]))))
-    return 'run claude-sync pull with its environment changed, so what it installs cannot be told'
-  const at = script.includes('/') ? resolveDir(script, dir, call.home) : null
-  return at === `${call.home}/claude-config-sync/claude-sync` ? undefined : 'run claude-sync pull from a copy other than the live sync clone, ~/claude-config-sync'
+    return `${run} with its environment changed, so what it installs or sends cannot be told`
+  const at = sync.script.includes('/') ? resolveDir(sync.script, dir, call.home) : null
+  return at === `${call.home}/claude-config-sync/claude-sync` ? undefined : `${run} from a copy other than the live sync clone, ~/claude-config-sync`
 }
 
 export const readableWay = (what: string): string | undefined =>
@@ -581,12 +571,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
       if (why) return why
       continue
     }
-    const sync = syncCall(words)
-    if (sync?.sub === 'pull') {
-      const why = sync.unread ? 'run claude-sync pull through a shell whose options or script could not be read' : pullRefusal(sync.script, dir, call)
-      if (why) return why
-    }
-    const why = serviceBan(words) ?? sendBan(words)
+    const why = syncRefusal(words, dir, call) ?? serviceBan(words) ?? sendBan(words)
     if (why) return why
   }
   return undefined
