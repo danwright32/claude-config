@@ -2800,11 +2800,31 @@ suite_cpu_read(){   # sets SUITE_CPU_SECONDS to whole seconds, or to nothing
   SUITE_CPU_SECONDS="$_cs_tot"
 }
 
+suite_shards_filled(){
+  SUITE_SHARD="1/$1" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 SUITE_PART="$SUITE_PART" \
+    SUITE_DEPTH="$SUITE_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>/dev/null \
+    | awk '/^SUITE-SHARD-COVERAGE / { for (i = 2; i <= NF; i++) if ($i ~ /^sections=[0-9]/) n++ } END { print n + 0 }'
+}
+suite_fan_jobs(){
+  local _fj_n="$1" _fj_got
+  while [ "$_fj_n" -gt 1 ]; do
+    _fj_got="$(suite_shards_filled "$_fj_n")"
+    case "$_fj_got" in ''|*[!0-9]*) break ;; esac
+    if [ "$_fj_got" -ge 1 ] && [ "$_fj_got" -lt "$_fj_n" ]; then _fj_n="$_fj_got"; else break; fi
+  done
+  printf '%s' "$_fj_n"
+}
+
 # A top level run fans out even to ONE shard (claude-config#3594): the shard selector is the only
 # thing that knows which part a section is in, so a run reading the file top to bottom would run
 # every part, and each of them is also its own suite. A fixture run replaces the sections and has
 # no parts, so it still runs in one process unless it asks for shards.
 if [ "$SUITE_DEPTH" -eq 0 ] && [ -z "${SUITE_FILTERED:-}" ] && [ -z "${SUITE_SHARD:-}" ] && { [ "$SUITE_JOBS" -gt 1 ] || [ -z "${SUITE_FIXTURE_SECTIONS:-}" ]; }; then
+  _fan_jobs="$(suite_fan_jobs "$SUITE_JOBS")"
+  if [ "$_fan_jobs" != "$SUITE_JOBS" ]; then
+    echo "test suite: part $SUITE_PART deals its sections to only $_fan_jobs shard(s), so it runs as $_fan_jobs rather than the $SUITE_JOBS $_sj_src gave, since a shard with no section is refused."
+    SUITE_JOBS="$_fan_jobs"
+  fi
   _fan_dir="$(mktemp -d "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
   _fan_pids=""
   _fan_i=1
@@ -12677,6 +12697,37 @@ for _pt_wf in "$_pt_dir"/test-claude-sync-part*.sh; do
 done
 [ -z "$_pt_diff" ] || echo "  parts or files that broke the next check:$_pt_diff"
 check "#3680 every part's suite file is the same file" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_diff\" ]"
+_pt_small=""; _pt_small_n=""
+_pt_k=1
+while [ "$_pt_k" -le "$_pt_n" ]; do
+  if [ -n "${_pt_first[$_pt_k]:-}" ] && [ -n "${_pt_last[$_pt_k]:-}" ]; then
+    _pt_c=$(( ${_pt_last[$_pt_k]} - ${_pt_first[$_pt_k]} + 1 ))
+    if [ -z "$_pt_small_n" ] || [ "$_pt_c" -lt "$_pt_small_n" ]; then _pt_small="$_pt_k"; _pt_small_n="$_pt_c"; fi
+  fi
+  _pt_k=$(( _pt_k + 1 ))
+done
+_pt_small_got="$(SUITE_PART="${_pt_small:-1}" SUITE_DEPTH="$SUITE_CHILD_DEPTH" suite_fan_jobs "$(( ${_pt_small_n:-1} + 3 ))")"
+check "#5660 a top level run fans its smallest part out to no more shards than its sections (part ${_pt_small:-none}, ${_pt_small_n:-no} sections)" \
+  "[ -n \"\$_pt_small_n\" ] && [ \"\$_pt_small_got\" = \"\$_pt_small_n\" ]"
+_pt_dep_line="$(grep -n '^# needs: ' "$SCRIPT_SELF" | awk -F: 'NR == 1 { print $1 }')"
+_pt_dep_title="$(awk -v n="${_pt_dep_line:-0}" 'NR < n && /^section "/ { last = $0 } NR == n { print last }' "$SCRIPT_SELF" | sed 's/^section "//; s/"$//')"
+_pt_dep_idx="$(printf '%s\n' "$_pt_list" | grep -n -F -- "$_pt_dep_title" | awk -F: 'NR == 1 { print $1 }')"
+_pt_dep_part=""; _pt_k=1
+while [ "$_pt_k" -le "$_pt_n" ]; do
+  if [ -n "$_pt_dep_idx" ] && [ -n "${_pt_first[$_pt_k]:-}" ] && [ "$_pt_dep_idx" -ge "${_pt_first[$_pt_k]}" ] && [ "$_pt_dep_idx" -le "${_pt_last[$_pt_k]:-0}" ]; then _pt_dep_part="$_pt_k"; fi
+  _pt_k=$(( _pt_k + 1 ))
+done
+_pt_dep_secs=$(( ${_pt_last[${_pt_dep_part:-1}]:-0} - ${_pt_first[${_pt_dep_part:-1}]:-0} + 1 ))
+_pt_dep_got="$(SUITE_PART="${_pt_dep_part:-1}" SUITE_DEPTH="$SUITE_CHILD_DEPTH" suite_fan_jobs "$_pt_dep_secs")"
+check "#5660 a part whose needs declaration keeps two sections in one shard fans out to fewer shards than its sections (part ${_pt_dep_part:-none}, $_pt_dep_secs sections, $_pt_dep_got shards)" \
+  "[ -n \"\$_pt_dep_part\" ] && [ \"\$_pt_dep_secs\" -gt 1 ] && [ \"\$_pt_dep_got\" -ge 1 ] && [ \"\$_pt_dep_got\" -lt \"\$_pt_dep_secs\" ]"
+_pt_big_got="$(SUITE_PART="${_pt_dep_part:-1}" SUITE_DEPTH="$SUITE_CHILD_DEPTH" suite_fan_jobs 2)"
+check "#5660 and a part with sections for every shard keeps the shards it was given" "[ \"\$_pt_big_got\" = 2 ]"
+_pt_fj(){ ( suite_shards_filled(){ case "$_pt_fj_mode" in none) printf '' ;; word) printf 'x' ;; zero) printf '0' ;; stack) [ "$1" -gt 3 ] && printf '2' || printf '%s' "$(( $1 - 1 ))" ;; esac; }; suite_fan_jobs "$1" ); }
+check "#5660 a shard count the selector could not answer leaves the shards as given" \
+  "[ \"\$(_pt_fj_mode=none _pt_fj 4)\" = 4 ] && [ \"\$(_pt_fj_mode=word _pt_fj 4)\" = 4 ] && [ \"\$(_pt_fj_mode=zero _pt_fj 4)\" = 4 ]"
+check "#5660 and a smaller count that still leaves a shard empty is asked again until every shard has a section" \
+  "[ \"\$(_pt_fj_mode=stack _pt_fj 6)\" = 1 ]"
 # The CI step that checks the sync suite divided its own work looks for it in the deal by FILE
 # NAME (.github/workflows/tests.yml). Naming only the first part's file, it would pass a CI part
 # holding only a later part as having nothing to divide, so every part's file is put through that
