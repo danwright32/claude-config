@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 
-# git keeps every push of this suite on this machine. It stays the first line of code and the
-# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
 export GIT_ALLOW_PROTOCOL=file
-# Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -23,12 +20,7 @@ msr_cost_world
 
 echo "merge-script-route: finding a command among the records kept costs the same however many are kept (#3772)"
 
-# Where a push runs is asked of each push of a script by its text (ps__record_of), so a lookup
-# that walks every record kept costs four times the work for twice the pushes. Work counted as
-# above, for the lookups alone: each command of a reading looked up once, in a store emptied
-# first. Each has to be found at its own place in the reading, the lowest place its text is kept
-# at, and not at the copy kept after the reading for a command that is alone.
-lookup_steps() {  # $1 = how many commands ; prints the commands run to look each of them up
+lookup_steps() {
   : > "$LONG/lookup-$1"
   (
     lookup_n=0; lookup_all=()
@@ -58,13 +50,7 @@ else fail "control: looking up $lookup_few_count commands counted $lookup_few co
 if [ "$((lookup_many * 2))" -le "$((lookup_few * 5))" ]; then pass
 else fail "looking up each of $lookup_many_count commands of a reading cost $lookup_many commands run where $lookup_few_count cost $lookup_few: more than two and a half times the work for twice the commands"; fi
 
-# The number a text is filed under is worked out from its letters and digits, so commands of
-# one length that differ only in the signs between them share it, and a lookup that compares
-# every text filed under one number costs four times the work for twice the texts. Work counted
-# as above: a text whose lines differ only in dashes and dots is kept, and each line is then
-# looked up as a record and as a reading. The first line stands again at the end, and is still
-# found at the first of its two places.
-signs_steps() {  # $1 = how many lines ; prints the commands run to look each of them up, both ways
+signs_steps() {
   : > "$LONG/signs-$1"
   (
     signs_n=0; signs_all=()
@@ -97,9 +83,6 @@ signs_few_count=400
 signs_many_count=$((signs_few_count * 2))
 signs_few="$(signs_steps "$signs_few_count")"
 signs_many="$(signs_steps "$signs_many_count")"
-# Each line found at its own place as a record and as a reading of its own, a text no reading
-# holds found nowhere, every line under one number, and the first line's reading the one kept
-# just before the second line's, which is where the first of its two stands.
 if [ "$(cat "$LONG/signs-$signs_many_count.found")" = "$signs_many_count $signs_many_count 1 1 1 $((signs_many_count * 2 + 2))" ]; then pass
 else fail "control: of $signs_many_count lines that differ only in their signs, those found at their own place as a record and as a reading, the answer for a text no reading holds, whether they share one number, how far the first line's reading stands before the second's, and the records kept were [$(cat "$LONG/signs-$signs_many_count.found")], not [$signs_many_count $signs_many_count 1 1 1 $((signs_many_count * 2 + 2))]"; fi
 if [ "$signs_few" -gt "$((signs_few_count * 6))" ]; then pass
@@ -107,10 +90,6 @@ else fail "control: looking up $signs_few_count lines counted $signs_few command
 if [ "$((signs_many * 2))" -le "$((signs_few * 5))" ]; then pass
 else fail "looking up each of $signs_many_count lines that differ only in their signs cost $signs_many commands run where $signs_few_count cost $signs_few: more than two and a half times the work for twice the lines"; fi
 
-# Who pays for the finer number those lines are then found by. One command written many times
-# over never does: the first kept answers at once, so its number is never marked. Once a number
-# is marked, a text kept afterwards is found whether it shares that number or only its length,
-# and forgetting the readings forgets the marks and the lists by the finer number.
 (
   fine_n=0; fine_all=()
   while [ "$fine_n" -lt 300 ]; do fine_all[$fine_n]="echo topic"; fine_n=$((fine_n + 1)); done
@@ -144,9 +123,6 @@ else fail "looking up each of $signs_many_count lines that differ only in their 
     if ps__held "$fine_t" && [ "${PS__M_KEY[$PS__HIT]}" = "$fine_t" ] && ps__record_of "$fine_t" && [ "$PS__REC" -eq "$fine_n" ]; then fine_ok=$((fine_ok + 1)); fi
     fine_n=$((fine_n + 1))
   done
-  # The lists by the finer number stand in the arrays of the lists by number (every array whose
-  # name starts PS__M_AT_), so those are counted: held before the readings are forgotten, or the
-  # count of none afterwards would say nothing.
   fine_held=0; [ "$(set | grep -c "^PS__M_AT_")" -eq 0 ] || fine_held=1
   ps__forget
   printf '%s %s %s %s %s %s %s' "$fine_before" "$fine_last" "$fine_marked" "$fine_later" "$fine_ok" "$fine_held" "${#PS__M_SPLIT[@]}$(set | grep -c "^PS__M_AT_")" > "$LONG/fine.signs"
@@ -156,12 +132,6 @@ else fail "of 300 lines that are one command, those found at the first place it 
 if [ "$(cat "$LONG/fine.signs")" = "0 0 1 2 200 1 00" ]; then pass
 else fail "for 200 lines that differ only in their signs: the numbers marked before any lookup, the answer for the last line, the numbers marked after it, the two texts kept afterwards and found (one of that number, one only of that length; 100 more for one found before it was kept), the lines found at their own place afterwards, whether an array of the lists was held before the readings were forgotten, and the marks and the arrays of the lists left once they are were [$(cat "$LONG/fine.signs")], not [0 0 1 2 200 1 00]"; fi
 
-# Texts filed in one list are told apart only by the compare of the text itself, in each kind of
-# list: by length, by number and by the finer number. These three texts share a length and both
-# numbers (the finer number reads a text's signs in their order, whatever letters stand between
-# them); two are kept and the third is not. Each kept one has to be found at its own place, the
-# place a walk of everything kept finds it at, and the third nowhere: a lookup that took the
-# first text filed for the one asked about would answer with another command's record.
 (
   twin_a='echo topic-...........'; twin_b='echo topi-c...........'; twin_c='echo top-ic...........'
   ps__key2 "$twin_a"; twin_k=$PS__K; twin_k2=$PS__K2; twin_shared=0
@@ -169,10 +139,6 @@ else fail "for 200 lines that differ only in their signs: the numbers marked bef
     ps__key2 "$twin_t"
     if [ "$twin_t" != "$twin_a" ] && [ "${#twin_t}" -eq "${#twin_a}" ] && [ "$PS__K" = "$twin_k" ] && [ "$PS__K2" = "$twin_k2" ]; then twin_shared=$((twin_shared + 1)); fi
   done
-  # Sets twin_out, in this shell so that what a lookup marks stays: how many of the four lookups
-  # of the two kept texts find the text's own place, the two answers for the text not kept, and
-  # how the lists of the texts' length then stand, the readings' and the records' (nothing for
-  # lists by length, 1 for lists by number, 2 where a number's list was moved by the finer one).
   twin_asks() {
     local t k at right=0 none
     for t in "$twin_a" "$twin_b"; do
@@ -186,17 +152,12 @@ else fail "for 200 lines that differ only in their signs: the numbers marked bef
     ps__record_of "$twin_c"; none="$?"; ps__held "$twin_c"; none+="$?"
     twin_out="$right $none ${PS__M_KEYED[$(( ${#twin_a} * 2 ))]-},${PS__M_KEYED[$(( ${#twin_a} * 2 + 1 ))]-}"
   }
-  # By length: the two are all that is kept of their length.
   ps__forget; ps__read "$(printf '%s\n' "$twin_a" "$twin_b")" || :
   twin_asks; twin_len="$twin_out"
-  # By number: among many lines of their length whose letters differ, so that the length's list
-  # is moved into the lists by number and the two share a short one.
   twin_n=0; twin_all=()
   while [ "$twin_n" -lt 300 ]; do printf -v twin_t 'echo n%04d............' "$twin_n"; twin_all[$twin_n]="$twin_t"; twin_n=$((twin_n + 1)); done
   ps__forget; ps__read "$(printf '%s\n' "${twin_all[@]}" "$twin_a" "$twin_b")" || :
   twin_asks; twin_num="$twin_out ${#PS__M_SPLIT[@]}"
-  # By the finer number: among many lines that differ from them only in their signs, so that the
-  # number's long list is moved by the finer number at the first lookup of a text not filed first.
   twin_n=0; twin_all=()
   while [ "$twin_n" -lt 200 ]; do
     twin_w=""; twin_s=0
@@ -215,14 +176,7 @@ else fail "of three texts that share a length and both numbers, two of them kept
 
 echo "merge-script-route: a text is filed and found by its number without a walk of every number kept (#3772)"
 
-# The lists by number stand at places of an array, and bash 3.2 walks an array from its head to
-# read or to set one place. With every number in one array, each text filed and each text looked
-# up costs a walk of them all: four times the walking for twice the texts. A walk is no command,
-# so no count of commands run sees it. What is counted is what bounds it: the places held by the
-# fullest array of those lists (every array whose name starts PS__M_AT), once commands of one
-# length are kept, enough of them to be filed by number, with each still found at its own place
-# as a record and at its own reading.
-spread_count() {  # $1 = how many commands ; prints the places in the fullest array, in all of them, and the commands found
+spread_count() {
   (
     spread_n=0; spread_all=()
     while [ "$spread_n" -lt "$1" ]; do
@@ -249,28 +203,19 @@ spread_count() {  # $1 = how many commands ; prints the places in the fullest ar
 }
 spread_texts=800
 read -r spread_most spread_sum spread_right spread_none spread_left <<< "$(spread_count "$spread_texts")"
-# Each command found at its own place both ways, a text no reading holds found nowhere, and no
-# array of the lists left once the readings are forgotten.
 if [ "$spread_right $spread_none $spread_left" = "$spread_texts 1 0" ]; then pass
 else fail "control: of $spread_texts commands of one length, those found at their own place as a record and at their own reading, the answer for a text no reading holds, and the arrays of lists by number left once the readings are forgotten were [$spread_right $spread_none $spread_left], not [$spread_texts 1 0]"; fi
-# Every command has a list as a record and one as a reading, so fewer lists than commands means
-# the arrays counted are not the ones the lists are kept in, and the row below holds nothing.
 if [ "$spread_sum" -ge "$spread_texts" ]; then pass
 else fail "control: $spread_texts commands of one length left $spread_sum lists by number in the arrays whose names start PS__M_AT, fewer than the commands, so the lists are kept somewhere this row does not count"; fi
 if [ "$((spread_most * 20))" -le "$spread_sum" ]; then pass
 else fail "of the $spread_sum lists by number kept for $spread_texts commands of one length, one array holds $spread_most: more than a twentieth, so filing or finding a text walks a share of every number kept, and twice the commands costs more than twice the walking"; fi
 
-# The commands read several to a start are kept as the reading each gets read alone, field for
-# field, so no answer can differ by which way a command was read. Every shape the store tells
-# apart: a plain command, one holding a substitution, a push with one, a quote that never closes
-# (the crude cut), nothing, blanks, a wrapper, words that hold the separator once the shell has
-# read them, a command written twice, letters outside ASCII, and a here document.
 each_texts=('git push origin topic' 'out="$(answer "$gate" "git push origin topic-1")"'
   'git push origin "$(git branch --show-current)"' "echo 'never closed && git push" '' '   '
   "bash -c 'cd repo && git push origin topic'" "printf \$'a\\x1eb\\x1ec' \"\$(date)\" && git push"
   'out="$(answer "$gate" "git push origin topic-1")"' "$(printf 'echo "caf\303\251 $(date)" && git push')"
   $'cat <<EOF\ngit push $(date)\nEOF\ngit push origin topic')
-each_dump() {  # $1 = command ; prints the reading this shell holds of it, or makes
+each_dump() {
   local rc i end
   ps__read "$1"; rc=$?
   printf 'rc=%s' "$rc"
@@ -282,7 +227,7 @@ each_dump() {  # $1 = command ; prints the reading this shell holds of it, or ma
     i=$((i + 1))
   done
 }
-each_compare() {  # $1 = a name for the files, the rest = commands ; the dumps and the counts of starts, in files
+each_compare() {
   local name="$1" t n=0
   shift
   (
@@ -310,24 +255,14 @@ if [ "$(cat "$LONG/whole.starts-each")" = 1 ]; then pass
 else fail "the commands handed over together were read with $(cat "$LONG/whole.starts-each") starts of the word reader, not one"; fi
 if [ "$(cat "$LONG/whole.starts-after")" = 0 ]; then pass
 else fail "after the commands were read together, asking about each started the word reader $(cat "$LONG/whole.starts-after") times, so a reading was not kept"; fi
-# A command that holds the separator itself cannot be told from the next, so nothing of that
-# start is kept, and each command is read alone as it always was.
 each_compare cut $'echo a\x1eb "$(date)"' 'git push origin "$(date)"'
 if cmp -s "$LONG/cut.alone.0" "$LONG/cut.each.0" && cmp -s "$LONG/cut.alone.1" "$LONG/cut.each.1" && [ -s "$LONG/cut.alone.1" ]; then pass
 else fail "a command handed over beside one that holds the separator was kept as another reading than the one it gets read alone"; fi
 if [ "$(cat "$LONG/cut.starts-after")" = 2 ]; then pass
 else fail "after a start whose commands could not be told apart, asking about the two commands started the word reader $(cat "$LONG/cut.starts-after") times, not once for each"; fi
-# The reader prints nothing for a command that is only a comment, which ps__read takes for no
-# reading of a command holding words. Read among several, it is kept as no reading either.
 each_compare note '# only a comment that names git push "$(date)"' 'git push origin "$(date)"'
 if grep -q '^rc=1$' "$LONG/note.alone.0" && cmp -s "$LONG/note.alone.0" "$LONG/note.each.0" && cmp -s "$LONG/note.alone.1" "$LONG/note.each.1"; then pass
 else fail "a command that is only a comment, read among several to a start, was kept as a reading ([$(tr '\034\035\036\037' '~^|,' < "$LONG/note.each.0")]) where read alone it is none ([$(tr '\034\035\036\037' '~^|,' < "$LONG/note.alone.0")])"; fi
-# Two commands the store files under one number are still two readings. The number is worked
-# out from the letters and digits of a text, so two commands that differ only in a sign between
-# their words share it; and from the two ends of a long text, so two that differ only in the
-# middle share it too. Each is read with a start of its own, keeps its own reading, and is found
-# again with no start. The store files a text by its number only once many of its length are
-# kept, so the bound on a list by length is set to nothing here and every text is filed that way.
 key_pad="$(printf '%0150d' 0)"
 key_texts=('git push origin topic && echo done' 'git push origin topic || echo done'
   "echo $key_pad; git push origin main; echo $key_pad" "echo $key_pad; git push origin side; echo $key_pad")
@@ -360,8 +295,6 @@ while [ "$key_n" -lt 4 ]; do
   else fail "command $key_n, filed under a number another command shares, was answered with a reading that is not its own: [$(tr '\034\035\036\037' '~^|,' < "$LONG/key.again.$key_n" | cut -c1-200)]"; fi
   key_n=$((key_n + 1))
 done
-# A text's number is the same whoever asks and whatever was asked before, letters outside ASCII
-# included, or a reading kept would not be found again.
 (
   ps__key "$(printf 'echo "caf\303\251" && git push')"; printf '%s\n' "$PS__K" > "$LONG/key.same"
   ps__key 'another text'; ps__key ''; printf '%s\n' "$PS__K" >> "$LONG/key.same"
@@ -376,7 +309,6 @@ else fail "one text was filed under different numbers from one asking to the nex
 if [ "$(sed -n 5p "$LONG/key.same")" != "$(sed -n 6p "$LONG/key.same")" ] && [ -n "$(sed -n 6p "$LONG/key.same")" ]; then pass
 else fail "two commands of one length that differ in a letter, asked about one after the other, were given one number ($(sed -n 5p "$LONG/key.same")): the second took the first's"; fi
 
-# The reader's own answer for several commands is the answers its read mode gives one at a time.
 each_want=""; each_head=""
 for each_t in "${each_texts[@]}"; do
   each_one="$(printf '%s' "$each_t" | python3 "$HOOK_DIR/lib/shell-words.py" read; printf '%s' "$?")"
@@ -391,10 +323,6 @@ each_got="$(printf '%s\x1e' 'git push' $'echo a\x1eb' | python3 "$HOOK_DIR/lib/s
 if [ "$each_got" = 65 ]; then pass
 else fail "lib/shell-words.py read-each did not exit 65 printing nothing for two commands that arrive as three: [$(printf '%s' "$each_got" | tr '\034\035\036\037' '~^|,' | cut -c 1-120)]"; fi
 
-# A command that stands alone in a longer text is kept as a reading of its own as well, so a
-# question about that one command starts nothing. That reading is one record, in no directory of
-# its own, with every field the command has inside the reading it came with: its words, its
-# git -C folder, itself from its name on, its assignments, its tool and its wrapper.
 alone_text=$'git push origin topic\nX=1 env A=b git -C /tmp/alone commit -m "a b"\nrtk gh pr view 7\necho "$(date)" && bash -c \'git push\'\ngit push origin topic'
 (
   . "$HOOK_DIR/lib/merge-target.sh"
@@ -426,17 +354,10 @@ else fail "a command kept as a reading of its own does not hold the fields it ha
 
 echo "merge-script-route: a long script is not copied once for each command it holds (#3772)"
 
-# The bash 3.2 this Mac runs copies a function's arguments each time that function calls
-# another, so a function that holds a whole script as an argument and calls one for each of the
-# script's commands copies the script once a command: four times the bytes for twice the lines.
-# Counted for the gate's whole question, by a DEBUG trap that notes what the function it is in
-# holds as arguments and, each time a command runs one function deeper than the one before it
-# in the same shell, writes those bytes in units of 256. The script holds the two shapes the
-# walks differ for, a push written out and a push inside a substitution, on alternate lines.
 args_trap='args_now="$*"; if [ "${#FUNCNAME[@]}" -gt "$args_depth" ] && [ "$BASH_SUBSHELL" -eq "$args_shell" ]; then printf "%*s" "$((args_held / 256))" "" >&9; fi; args_depth=${#FUNCNAME[@]}; args_shell=$BASH_SUBSHELL; args_held=${#args_now}'
 args_callee() { :; }
 args_caller() { args_callee; }
-args_steps() {  # $1 = how many lines, or known for the control ; prints the units written
+args_steps() {
   local n=0
   if [ "$1" != known ]; then
     while [ "$n" -lt "$1" ]; do
@@ -474,15 +395,8 @@ else fail "asking about a script of $args_many_lines lines copied $args_many uni
 
 echo "merge-script-route: a script twice as long costs about twice the processor time to read (#3772)"
 
-# Processor time, where the rows above count work: what one command costs can grow with what is
-# already kept while the count of commands stays in step with the lines, and only a clock sees
-# that. The clock is the shell's own, the user and system time of a subshell and of everything it
-# started and waited for (the times builtin), so a loaded machine's waiting is not in it. Each
-# size is taken three times, the sizes in turn so both see the same load, and the medians are
-# compared.
-cpu_ms() {  # $1 = a file ; writes the milliseconds of processor time this shell and its children have used
+cpu_ms() {
   local u s cu cs t r ms=0
-  # In this shell, never a substitution or a pipe: a subshell would print its own times.
   times > "$1.times"
   { read -r u s; read -r cu cs; } < "$1.times"
   for t in "$u" "$s" "$cu" "$cs"; do
@@ -491,20 +405,14 @@ cpu_ms() {  # $1 = a file ; writes the milliseconds of processor time this shell
   done
   printf '%s' "$ms" > "$1"
 }
-median_of() {  # $@ = numbers ; prints the middle one
+median_of() {
   local one
   local -a sorted=()
   while IFS= read -r one; do sorted[${#sorted[@]}]="$one"; done <<< "$(printf '%s\n' "$@" | sort -n)"
   printf '%s\n' "${sorted[$(( ($# - 1) / 2 ))]}"
 }
 
-# Keeping one reading (ps__read), for the suite's own shape. The whole of a gate's question is too
-# slow to ask of a script long enough to show this, so the keeping is timed alone, where the cost
-# was: every record of a reading is kept in lists that hold every record kept before it, and a
-# list that is walked for each record added costs four times as much for twice the lines.
-# The bound stands between what a store that keeps in step with the lines costs for twice the
-# lines and what one that walks its lists does, clear of the spread of both on a loaded machine.
-keep_lines() {  # $1 = how many lines ; prints a script of the suite's shape
+keep_lines() {
   local n=0
   while [ "$n" -lt "$1" ]; do
     printf 'out="$(answer "$gate" "git push origin topic-%05d")"\n' "$n"
@@ -512,7 +420,7 @@ keep_lines() {  # $1 = how many lines ; prints a script of the suite's shape
   done
   printf 'git push origin topic\n'
 }
-keep_cost() {  # $1 = the text ; prints the processor milliseconds one keeping of it cost
+keep_cost() {
   (
     ps__forget
     ps__read "$1"; printf '%s %s' "$?" "${#PS__R_TEXT[@]}" > "$LONG/keep-cost.read"
@@ -522,17 +430,12 @@ keep_cost() {  # $1 = the text ; prints the processor milliseconds one keeping o
 }
 keep_few_lines=2000
 keep_many_lines=$((keep_few_lines * 2))
-# Prints the row's medians and their ratio as a SUITE-NOTE, which the runner shows on a pass as on
-# a fail, so the spread of the ratio on CI can be read from passing runs too (#5043). Returns 0
-# when the larger script cost no more than 2.4 times the smaller; the line only reports, rounded.
-keep_verdict() {  # $1 = the median of the larger script, $2 = of the smaller, in ms
+keep_verdict() {
   local r=$((($1 * 200 / $2 + 1) / 2))
   printf 'SUITE-NOTE cpu-ratio %s/%s: %s.%02d (limit 2.4, medians %s %s)\n' \
     "$keep_many_lines" "$keep_few_lines" "$((r / 100))" "$((r % 100))" "$1" "$2"
   [ "$(($1 * 10))" -le "$(($2 * 24))" ]
 }
-# The verdict's line, read on two forced pairs of medians, one each side of the limit: the line
-# says the ratio and both medians whichever way the row goes, and only the side decides.
 verdict_line="$(keep_verdict 2500 1000)"; verdict_rc=$?
 if [ "$verdict_rc" -ne 0 ] && [ "$verdict_line" = "SUITE-NOTE cpu-ratio $keep_many_lines/$keep_few_lines: 2.50 (limit 2.4, medians 2500 1000)" ]; then pass
 else fail "control: medians of 2500 and 1000 ms gave exit $verdict_rc and the line [$verdict_line], not a fail with the line naming 2.50 and both medians"; fi

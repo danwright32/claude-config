@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Tests for the merge line at depth 2 in lib/merge-ahead.sh (claude-config#4772): tick (the run next
-# behind the holder builds main + PR1 + PR2 on GitHub and starts its ahead run), at-turn, after-update,
-# the spending brake, record-merge's note on the tree a merge consumed, and the sweep. GitHub is a
-# fake gh on PATH answering from fixture files by method and endpoint, logging every call, so nothing
-# reaches the network.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

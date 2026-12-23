@@ -1,45 +1,6 @@
 #!/usr/bin/env bash
-# Tests for a merge inside a script file the command runs (claude-config#3772). The shared reader
-# (lib/merge-target.sh) reads each shell script a command runs, and a script that merges a pull
-# request is a merge whose pull request nothing can name, so every gate refuses it by the path it
-# already has for an API merge it cannot name (mt_api_merge_untold). The installed
-# lib/merge-when-ready.sh is the one script that may merge, known by being the file beside the
-# reader, never by its name.
-#
-# Run: bash ~/.claude/hooks/test-merge-script-route.sh
-#
-# First the reader's answers, asked of the library itself, and the first filter's with python3 and
-# jq missing. Then every merge gate the hooks block registers, handed a command that runs a merging
-# script as a hook payload: a gate whose first filter leaves before the reader loads, or that asks
-# the reader without the session's directory, lets the command through, and its row fails. The
-# sections after that hold what the gates do with a payload they cannot read as a call, what the
-# reader makes of a long text whose newlines read turned to spaces (mt__flat), and what a long
-# script costs, counted as work and never as seconds: how many times one reading of it starts the
-# word reader, with its commands that hold a substitution and name a push read in one start, and
-# how many times its pushes ask git about their folder, counted as starts of a stand in for git:
-# once for a folder, however many pushes run there. A script's pushes that hold a substitution are
-# emptied several to a start as well (the reader's bare-each mode, which prints for each command
-# what its bare mode prints for that command alone), each kept or dropped as when it is emptied
-# with a start of its own, and nothing is taken from a start that fails or answers for fewer
-# commands than it was handed. Then how the work grows when the script or the names it sets
-# double, and what finding a command among the records kept costs (ps__record_of): work that
-# grows in step with the commands looked up, each found at the lowest place its text is kept at,
-# lines that differ only in the signs between their letters included, with only such lines
-# paying for the finer number they are then found by. A text is filed and found by its number in
-# lists spread over arrays, none holding more than a small share of them, so the walk bash 3.2
-# makes to a place of an array does not grow with every number kept. The commands read several to a start are kept as each is kept read alone, field
-# for field. A long script is not copied once for each command it holds: the
-# bytes of arguments standing in a function at each call it makes, for the gate's whole
-# question, grow in step with the script. Then the one cost a count of work cannot see,
-# measured in the shell's own processor time: what a script twice as long costs when each command
-# costs more the more is kept. Last, what every gate says with a library of
-# the first filter missing, with nothing to cut a command into words (lib/shell-words.py taken
-# away), and with a library of the reader missing.
 
-# git keeps every push of this suite on this machine. It stays the first line of code and the
-# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
 export GIT_ALLOW_PROTOCOL=file
-# Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
