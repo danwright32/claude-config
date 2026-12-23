@@ -865,12 +865,8 @@ export const forCommand = (x: AskBeforeSavingApproval): boolean => Boolean(x.rem
 /** What did not happen when such a command did not run: nothing was deleted, moved or emptied, or nothing ran. */
 export const nothingDone = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).nothing : 'nothing ran')
 
-/**
- * What Dan reads when an approval's lapse cannot be timed, naming the answer he pressed or the
- * standing answer that gave it (lessons review of #869: it said For good for a lesson approval too).
- */
 export const untimed = (x: AskBeforeSavingApproval, why: string): string =>
-  `The ${APPROVAL_MS / 60_000} minute limit on ${pressed(x)} for ${approvedFor(x)} could not be timed (${why}), so nothing will say when it lapses; it still lapses then.`
+  `The ${APPROVAL_MS / 60_000} minute limit on ${x.standing !== undefined ? `the approval your standing answer of ${x.standing} gave` : pressed(x)} for ${approvedFor(x)} could not be timed (${why}), so nothing will say when it lapses; it still lapses then.`
 
 export const lessonOptions = (file: string) => [
   { label: LESSON_ADD, description: `Added to ${file}, with no second question` },

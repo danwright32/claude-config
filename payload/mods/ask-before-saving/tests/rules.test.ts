@@ -909,10 +909,10 @@ test('an approval stands only while its time is a number still to come, and its 
   for (const bad of [undefined, null, Number.NaN, '2000']) expect(lapseWait(bad, 0)).toBe(0)
 })
 
-// Lessons review of #869: the toast for a lapse that cannot be timed said For good for a lesson
-// approval too. It names the answer Dan pressed. ($.clock.after refuses through the engine, so only a
-// wait it rejects at once reaches this toast, and no session test can make it; the builder is tested.)
-test('a lapse that cannot be timed names the answer Dan pressed', () => {
+test('a lapse that cannot be timed names the answer Dan pressed, or the standing answer that gave it', () => {
+  const standing = untimed({ id: 't', key: 'lesson:y', files: ['~/.claude/LESSONS.md'], until: 1, lesson: 'y', standing: '2026-12-22' }, 'no timer')
+  expect(standing).toContain('limit on the approval your standing answer of 2026-12-22 gave for saving to')
+  expect(standing).not.toContain('Add to LESSONS.md')
   const lesson = untimed({ id: 'l', key: 'lesson:x', files: ['~/.claude/LESSONS.md'], until: 1, lesson: 'x' }, 'the mod reloaded')
   expect(lesson).toContain('The 10 minute limit on Add to LESSONS.md for saving to ~/.claude/LESSONS.md could not be timed (the mod reloaded)')
   expect(lesson).not.toContain('For good')

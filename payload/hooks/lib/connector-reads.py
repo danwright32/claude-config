@@ -29,7 +29,8 @@ SQL_WRITES = {
 }
 SQL_WRITE_PAIRS = {("insert", "into"), ("insert", "overwrite"), ("delete", "from"), ("merge", "into")}
 SQL_OR_FORMS = {("or", "replace"), ("or", "ignore"), ("or", "alter"), ("or", "abort"), ("or", "fail"), ("or", "rollback")}
-SQL_OPENINGS = {"select", "with", "explain"}
+SQL_OPENINGS = {"select", "with", "explain", "begin", "declare"}
+STATEMENT_START = re.compile(r";|\*/|[\r\n]")
 PROSE_AFTER = {
     "a", "an", "the", "my", "our", "your", "this", "that", "these", "those", "not", "i", "we", "you", "they", "it", "new",
     "how", "to", "on", "in", "of", "for", "and", "or", "is", "are",
@@ -94,19 +95,19 @@ def statement_writes(said):
     return any(pair in SQL_WRITE_PAIRS for pair in zip(said, said[1:]))
 
 
-def opens_sql(text):
-    return any(said and said[0] in SQL_OPENINGS | SQL_WRITES for said in map(statement_words, text.split(";")))
+def opens_with(text, openings):
+    return any(said and said[0] in openings for said in map(statement_words, STATEMENT_START.split(text)))
 
 
 def text_may_change(text, not_a_read):
     if len(text) > LONGEST_READ_VALUE:
         return True
-    said = statement_words(text)
-    if said and said[0] in SQL_OPENINGS:
+    if opens_with(text, SQL_OPENINGS):
         return not_a_read(text) is not None
+    said = statement_words(text)
     if "{" in text and ("mutation" in said or "subscription" in said):
         return True
-    if any(mark in text for mark in SQL_QUOTING_UNSURE) and opens_sql(text):
+    if any(mark in text for mark in SQL_QUOTING_UNSURE) and opens_with(text, SQL_WRITES):
         return True
     return any(statement_writes(statement_words(s)) for s in SQL_QUOTED_OR_COMMENT.sub(" ", text).split(";"))
 
