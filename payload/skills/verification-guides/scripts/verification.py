@@ -57,6 +57,7 @@ VERIFICATION_TRANSCRIPTS (default ~/.claude/projects) for whoami.
 
 import calendar
 import contextlib
+import errno
 import fcntl
 import hashlib
 import ipaddress
@@ -190,6 +191,23 @@ def app_json(text):
         return json.loads(text)
     except RecursionError:
         raise ValueError("it holds lists or objects nested deeper than can be read") from None
+
+
+def read_capped(f, name, most, part=None):
+    if part not in (None, "start", "end"):
+        raise ValueError("%r is not a part of a file: read the start, the end, or all of it" % (part,))
+    size = os.fstat(f.fileno()).st_size
+    if part == "end":
+        f.seek(max(0, size - most))
+    if part:
+        return f.read(most)
+    if size <= most:
+        data = f.read(most)
+        size = max(size, len(data), os.fstat(f.fileno()).st_size)
+        if size <= most:
+            return data
+    raise OSError(errno.EFBIG, "%s is %d bytes, more than the %d a file of its kind may be, so it was not read"
+                  % (name, size, most), name)
 
 
 def quoted(value, most=QUOTED_VALUE_MOST, end=False, written=False):

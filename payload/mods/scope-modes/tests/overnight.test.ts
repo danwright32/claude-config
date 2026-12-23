@@ -410,6 +410,11 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(await bash('gh pr create --title x --body y --base main --head b --draft')).toBeUndefined()
     expect(await bash('gh pr create --title x --body y --reviewer someone')).toBe('run gh pr create with --reviewer')
   })
+  test('a branch named as a redirect sign never hides the --admin after it (#5567)', async () => {
+    expect(await bash('gh pr merge ">" --admin --squash')).toBe('run gh pr merge with --admin')
+    expect(await bash("gh pr merge '2>' --admin --squash")).toBe('run gh pr merge with --admin')
+    expect(await bash('gh pr merge "<" --admin --squash')).toBe('run gh pr merge with --admin')
+  })
   test('an admin merge is put to the judge handed in, only after the write passes the same repository rule (#2125)', async () => {
     const sha = 'a'.repeat(40)
     const asked: { repo: string; act: string }[] = []

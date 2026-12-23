@@ -19,6 +19,14 @@ the commands themselves name, which `build_fixture.py` writes to the work folder
 folder kept for good after a run, so the suite's scan knows them on every later run.
 `tests/test-guard-corpus-tools.sh` fails when a script, a suite or a set file holds one.
 
+From the project list it takes every word of three letters or more in each entry's path and in each
+repository's owner and name, but for the words of `GENERIC`, which a path shares with ordinary code
+(`apps`, `project`, and since claude-config#5618 `non` and `repo`). Scrubbing one of those would
+change what a guard reads, and a repository's name is replaced whole wherever it stands, so none of
+them is left from one. An entry names a repository only as `repo owner/name`. A word after "repo"
+with no owner is prose and adds no name, so a repository written without its owner is known only by
+its checkout's folder and origin, or by a line of `private-names.txt`.
+
 A name, a file or a figure that a review quotes from a work repository goes in that
 `private-names.txt`, one lower case entry to a line, and never in a test: the fixtures of the suite
 are invented text.

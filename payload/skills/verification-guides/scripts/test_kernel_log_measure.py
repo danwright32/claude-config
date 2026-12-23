@@ -29,6 +29,7 @@ import egress  # noqa: E402
 import kernel_log_measure as klm  # noqa: E402
 import kernel_readings as kr  # noqa: E402
 import children  # noqa: E402
+import permissions  # noqa: E402
 
 tearDownModule = children.end_of_suite
 
@@ -1190,12 +1191,11 @@ class RecordingOnAWatchedMac(unittest.TestCase):
         self.watcher(os.path.join(self.checkout, "claude-sync"), "watch")
         self.assertEqual(klm.record_target(self.checkout, env=self.env).origin, self.origin)
 
-    @unittest.skipIf(os.geteuid() == 0, "root reads a file whatever its mode")
     def test_a_watcher_that_cannot_be_read_counts_as_one_that_may_be_live(self):
         with open(self.env["SYNC_WATCH_PID_FILE"], "w") as f:
             f.write("1\n")
-        os.chmod(self.env["SYNC_WATCH_PID_FILE"], 0)
-        plan = klm.record_target(self.checkout, env=self.env)
+        with permissions.taken_away(self.env["SYNC_WATCH_PID_FILE"], 0):
+            plan = klm.record_target(self.checkout, env=self.env)
         self.assertEqual(plan.origin, self.origin)
         self.assertIn("could not be read", plan.why)
 

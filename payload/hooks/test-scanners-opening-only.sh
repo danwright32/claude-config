@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Tests for two things scanners-before-push.sh decides about the floor and the opening check
-# (claude-config#5161), kept beside test-scanners-before-push.sh rather than in it, which is too big
-# already (#3926).
+# (claude-config#5161).
 #
 # A suite too slow to run before every push says so on a line that begins with
 # `OPENING_CHECK_ONLY="<its reason>"`. The gate then never runs it before a push, and lists it as

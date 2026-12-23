@@ -37,4 +37,5 @@
 4	6	verification-guides/scripts/test_model_tools.py
 4	3	verification-guides/scripts/test_file_call_watches.py
 4	2	verification-guides/scripts/test_screenshots.py
+4	3	verification-guides/scripts/test_permissions.py
 4	1	nudge/test_nudge.py
