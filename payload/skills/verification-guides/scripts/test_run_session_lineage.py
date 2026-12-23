@@ -1,7 +1,9 @@
+import fcntl
 import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 
@@ -40,6 +42,13 @@ class Table:
         if pid in self.unreadable:
             raise OSError("sysctl said no")
         return self.starts.get(pid)
+
+
+class MonitorListingNothing:
+    mark_unread = []
+
+    def still_running(self):
+        return []
 
 
 class LineageTests(unittest.TestCase):
@@ -200,6 +209,93 @@ class LineageTests(unittest.TestCase):
             pinned, entries, unread, why, short, measured = run_session.list_started(self.rdir, MonitorThatCannotList())
         self.assertEqual((sorted(pinned), why, measured), ([SERVE], None, None))
         self.assertIn("a stand in", short)
+
+    def test_two_writers_of_one_record_keep_each_others_processes(self):
+        self.table.spawn(500, SUPERVISOR, "sh")
+        supervisor, start = self.lineage(), self.lineage()
+        supervisor.tie(SERVE, "run", "serve")
+        start.tie(500, "command", "ready")
+        self.table.spawn(501, 500)
+        supervisor.grow()
+        self.assertEqual(self.tied(supervisor), [(SERVE, "run"), (500, "command"), (501, "command")])
+        start.tie(500, "command", "ready")
+        self.assertEqual(sorted(m["pid"] for m in self.on_disk()["members"]), [SERVE, 500, 501])
+
+    def test_a_writer_waits_for_the_other_and_rereads_the_record_before_it_writes(self):
+        self.table.spawn(500, SUPERVISOR, "sh")
+        writer = self.lineage()
+        lock = os.open(run_session.kept(self.rdir, run_session.LINEAGE_HELD), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        t = threading.Thread(target=writer.tie, args=(500, "setup", "setup"), daemon=True)
+        t.start()
+        other = {"pid": SERVE, "process": "serve", "started": self.table.starts[SERVE], "whose": "run"}
+        with open(run_session.kept(self.rdir, run_session.LINEAGE), "w") as f:
+            json.dump({"members": [other], "unread": [], "at": None, "later": None}, f)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        os.close(lock)
+        t.join(30)
+        self.assertEqual(sorted(m["pid"] for m in self.on_disk()["members"]), [SERVE, 500])
+
+    def test_a_root_that_could_not_be_pinned_stays_named_until_it_has_gone(self):
+        self.table.spawn(950, SUPERVISOR, "sh")
+        self.table.unreadable.add(950)
+        lineage = self.lineage()
+        lineage.tie(SERVE, "run", "serve")
+        lineage.tie(950, "setup", "setup")
+        lineage.grow()
+        self.assertEqual([e["pid"] for e in lineage.unread], [950])
+        self.table.unreadable.discard(950)
+        self.table.exits(950)
+        lineage.grow()
+        self.assertEqual(lineage.unread, [])
+
+    def test_an_unpinned_process_that_has_gone_or_whose_number_another_holds_is_no_longer_named(self):
+        self.table.spawn(960, 1, "stranger", started="%d.000001" % (NOW - 1))
+        with open(run_session.kept(self.rdir, run_session.LINEAGE), "w") as f:
+            json.dump({"members": [], "at": None, "later": None, "unread": [
+                {"pid": 960, "process": "daemon", "whose": "run", "why": "a stand in", "seen": NOW - 100},
+                {"pid": 961, "process": "daemon", "whose": "run", "why": "a stand in", "seen": NOW - 100}]}, f)
+        with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: self.lineage()}):
+            unread = run_session.list_started(self.rdir, MonitorListingNothing())[2]
+        self.assertEqual(unread, [])
+
+    def test_a_listing_that_hangs_keeps_no_other_thread_from_the_record(self):
+        listing, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def hangs():
+            listing.set()
+            release.wait(60)
+            return dict(self.table.procs)
+
+        lineage = run_session.Lineage(self.rdir, table=hangs, started=self.table.started, clock=lambda: NOW)
+        lineage.tie(SERVE, "run", "serve")
+        walk = threading.Thread(target=lineage.grow, daemon=True)
+        walk.start()
+        self.assertTrue(listing.wait(30))
+        self.table.spawn(500, SUPERVISOR, "sh")
+        tie = threading.Thread(target=lineage.tie, args=(500, "setup", "setup"), daemon=True)
+        tie.start()
+        tie.join(30)
+        self.assertFalse(tie.is_alive(), "a hung listing kept another thread from the record")
+        release.set()
+        walk.join(30)
+
+    def test_a_project_command_is_walked_at_once_and_again_once_it_has_ended(self):
+        done, walks = threading.Event(), []
+
+        class Counted:
+            def grow(inner):
+                walks.append(done.is_set())
+                done.set()
+
+        with unittest.mock.patch.object(run_session, "lineage_of", lambda rdir: Counted()), \
+                unittest.mock.patch.object(run_session, "COMMAND_WALK_S", 3600):
+            t = threading.Thread(target=run_session.keep_lineage, args=(self.rdir, done), daemon=True)
+            t.start()
+            t.join(30)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(walks, [False, True])
 
     def test_a_record_with_no_process_the_run_started_lists_nothing_without_a_listing(self):
         self.table.fails = "a listing nobody needed"

@@ -321,7 +321,7 @@ LIST_UNMADE = "the supervisor could not list what the run started: %s"
 LIST_LAST = ("this stop had no monitor to ask, and went by the last list its supervisor wrote, at %s: what the run"
              " started after that is in no list")
 LIST_LATER = "; the supervisor could not make a list after that one, from %s on: %s"
-LINEAGE = "lineage.json"
+LINEAGE, LINEAGE_HELD, COMMAND_WALK_S = "lineage.json", "lineage.lock", 0.2
 LINEAGES = {}
 LINEAGE_LOCK = threading.Lock()
 LINEAGE_UNREAD = "the record of which process started which, %s, could not be read: %s"
@@ -1320,31 +1320,55 @@ def a_member(entry):
 
 class Lineage:
     def __init__(self, rdir, table=None, started=None, clock=time.time):
+        self.rdir = rdir
         self.path = kept(rdir, LINEAGE)
         self.table = table or (lambda: parent_table())
         self.started = started or (lambda pid: process_started(pid))
         self.clock = clock
         self.lock = threading.RLock()
         self.members, self.unread, self.why, self.later, self.at = {}, [], None, None, None
-        self.written, self.write_failed = None, False
+        self.dropped, self.written, self.write_failed = set(), None, False
         self._load()
+
+    def _on_disk(self):
+        with open(self.path, "rb") as f:
+            said = json.loads(f.read().decode("utf-8", errors="strict"))
+        members = said["members"]
+        if not isinstance(members, list) or not all(a_member(m) for m in members):
+            raise ValueError("an entry that is not a process the run started")
+        unread = said.get("unread")
+        return said, members, [u for u in unread if isinstance(u, dict) and type(u.get("pid")) is int] \
+            if isinstance(unread, list) else []
 
     def _load(self):
         try:
-            with open(self.path, "rb") as f:
-                said = json.loads(f.read().decode("utf-8", errors="strict"))
-            members = said["members"]
-            if not isinstance(members, list) or not all(a_member(m) for m in members):
-                raise ValueError("an entry that is not a process the run started")
+            said, members, unread = self._on_disk()
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, TypeError) as e:
             self.why = LINEAGE_UNREAD % (self.path, "%s: %s" % (type(e).__name__, e))
             return
-        self.members = {m["pid"]: {k: m[k] for k in ("pid", "process", "started", "whose")} for m in members}
-        unread = said.get("unread")
-        self.unread = [u for u in unread if isinstance(u, dict)] if isinstance(unread, list) else []
+        self._merge(members, unread)
         self.at, self.later = said.get("at"), said.get("later")
+
+    def _reread(self):
+        try:
+            _, members, unread = self._on_disk()
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        self._merge(members, unread)
+
+    def _merge(self, members, unread):
+        for m in members:
+            m = {k: m[k] for k in ("pid", "process", "started", "whose")}
+            mine = self.members.get(m["pid"])
+            if (m["pid"], m["started"]) in self.dropped:
+                continue
+            if mine is None or float(m["started"]) > float(mine["started"]):
+                self.members[m["pid"]] = m
+        named = {u["pid"] for u in self.unread}
+        self.unread = self.unread + [u for u in unread if u["pid"] not in named and u["pid"] not in self.members
+                                     and ("unread", u["pid"], u.get("seen")) not in self.dropped]
 
     def failure(self):
         return self.why or self.later
@@ -1359,27 +1383,45 @@ class Lineage:
                 started = self.started(pid)
             except (OSError, ValueError) as e:
                 self.unread = [u for u in self.unread if u["pid"] != pid] + [
-                    {"pid": pid, "process": process, "whose": whose, "why": NO_START % e}]
+                    {"pid": pid, "process": process, "whose": whose, "why": NO_START % e, "seen": self.clock()}]
             else:
                 if started is not None and pid > 1:
                     self.members[pid] = {"pid": pid, "process": process, "started": started, "whose": whose}
             self._write()
 
+    def _still_unread(self, table):
+        there = []
+        for u in self.unread:
+            if u["pid"] not in table or u["pid"] in self.members:
+                continue
+            try:
+                now = self.started(u["pid"])
+            except (OSError, ValueError):
+                now = None
+            if now is not None and isinstance(u.get("seen"), (int, float)) and \
+                    float(now) > u["seen"] + egress.TIE_EARLY_S:
+                continue
+            there.append(u)
+        return there
+
     def grow(self, tied=()):
         with self.lock:
+            self._reread()
             for entry, started in tied:
                 member = {"pid": entry["pid"], "process": entry["process"], "started": started, "whose": entry["whose"]}
                 if a_member(member):
                     self.members[member["pid"]] = member
-            if not self.members:
+            if not self.members and not self.unread:
                 return
-            try:
-                table = self.table()
-                at = self.clock()
-            except Exception as e:
+        try:
+            table = self.table()
+            at = self.clock()
+        except Exception as e:
+            with self.lock:
                 self.later = LINEAGE_FAILED % ("%s: %s" % (type(e).__name__, e))
                 self._write()
-                return
+            return
+        with self.lock:
             anchors = []
             for pid, member in list(self.members.items()):
                 try:
@@ -1387,13 +1429,14 @@ class Lineage:
                 except (OSError, ValueError):
                     continue
                 if now != member["started"]:
+                    self.dropped.add((pid, member["started"]))
                     del self.members[pid]
                 else:
                     anchors.append(pid)
             below = {}
             for pid, (parent, _) in table.items():
                 below.setdefault(parent, []).append(pid)
-            unread = []
+            unread = self._still_unread(table)
             while anchors:
                 parent = anchors.pop()
                 for pid in below.get(parent, ()):
@@ -1403,30 +1446,44 @@ class Lineage:
                     try:
                         started = self.started(pid)
                     except (OSError, ValueError) as e:
-                        unread.append({"pid": pid, "process": name, "whose": self.members[parent]["whose"],
-                                       "why": NO_START % e})
+                        if pid not in {u["pid"] for u in unread}:
+                            unread.append({"pid": pid, "process": name, "whose": self.members[parent]["whose"],
+                                           "why": NO_START % e, "seen": at})
                         continue
                     if started is None or float(started) > at + egress.TIE_EARLY_S:
                         continue
                     self.members[pid] = {"pid": pid, "process": name, "started": started,
                                          "whose": self.members[parent]["whose"]}
                     anchors.append(pid)
+            kept_now = {(u["pid"], u.get("seen")) for u in unread}
+            self.dropped.update(("unread", u["pid"], u.get("seen")) for u in self.unread
+                                if (u["pid"], u.get("seen")) not in kept_now)
             self.unread, self.later, self.at = unread, None, v.utc_now()
             self._write()
 
+    def _unwritten(self, e):
+        if not self.write_failed:
+            say("verification: the record of which process started which could not be written for a later"
+                " stop: %s: %s" % (type(e).__name__, e))
+        self.write_failed = True
+
     def _write(self):
-        said = {"members": self.listed(), "unread": self.unread, "at": self.at, "later": self.later}
-        if said == self.written:
+        try:
+            fd = os.open(kept(self.rdir, LINEAGE_HELD), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError as e:
+            self._unwritten(e)
             return
         try:
-            write_whole(self.path, json.dumps(said) + "\n", 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self._reread()
+            said = {"members": self.listed(), "unread": self.unread, "at": self.at, "later": self.later}
+            if said != self.written:
+                write_whole(self.path, json.dumps(said) + "\n", 0o600)
+                self.written = said
         except OSError as e:
-            if not self.write_failed:
-                say("verification: the record of which process started which could not be written for a later"
-                    " stop: %s: %s" % (type(e).__name__, e))
-            self.write_failed = True
-            return
-        self.written = said
+            self._unwritten(e)
+        finally:
+            os.close(fd)
 
 
 def lineage_of(rdir):
@@ -1637,13 +1694,17 @@ def run_project_command(rdir, rec, cmd, timeout_s):
 
 
 def keep_lineage(rdir, done):
-    while not done.wait(LIST_WRITE_S):
+    while True:
+        finished = done.is_set()
         try:
             lineage_of(rdir).grow()
         except Exception as e:
             say("verification: the record of which process started which could not be kept while a project command"
                 " ran: %s: %s" % (type(e).__name__, e))
             return
+        if finished:
+            return
+        done.wait(COMMAND_WALK_S)
 
 
 def marked_env(rec, part):

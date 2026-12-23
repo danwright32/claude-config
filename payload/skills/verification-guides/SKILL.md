@@ -165,11 +165,16 @@ start, so does each process the monitor ties, and from then on so does everythin
 in it, each pinned by its number and start time. A process stays tied by that record once it has
 cleared its environment or lost its parent, and nothing is ever tied through launchd or through a
 process above the run's own. A process whose start time cannot be read is never in it and never
-signaled. When a listing fails, the last good record is kept and the failure is written beside it.
-Setup is held at its start until the run's record and this one name it, so a supervisor killed in
-between leaves setup's command never run. A project command that a `stop` runs once the
-supervisor is gone is watched the same way while it runs, so what it starts is in the record, and
-that stop or a later one ends it. The
+signaled; it is named, as below, until it is seen gone or its number is seen to be another
+process's. When a listing fails, the last good record is kept and the failure is written beside
+it. The supervisor and the `start` that runs `ready` and `stamp` both write the record, so each
+write takes a lock, reads the record again and adds what the other wrote. Setup is held at its
+start until the run's record and this one name it, so a supervisor killed in between leaves
+setup's command never run. A project command (`ready`, `stamp`, or the `stop` a later process
+runs once the supervisor is gone) is walked at once, every `COMMAND_WALK_S` (0.2 s) while it runs,
+and once more after it ends, so what it starts is in the record and that stop or a later one ends
+it. A helper whose starter had already exited before a walk is in the record only if the monitor
+tied it. The
 receipt names each one ended that way in `also_ended` (`pid`, `process`, and `whose`: `run`,
 `setup` or `command`) and each one still running after the kill in `left_running`, with `why`.
 `stop` exits 8 with `left-running` when that list is not empty: look at each process by its number
@@ -196,9 +201,11 @@ run's supervisor (macOS's responsible process), since an app's other sessions st
 too. In 100 seconds on the work MacBook on 2026-12-22, 23 new programs with no environment
 appeared under launchd, 4 of them from the same app, so they are named rather than made to keep
 `egress` from reading `clean`. A process whose environment could not be read at all is named the
-same way, never taken for one with no mark, and so is one the supervisor could not pin because its
-start time could not be read, which the list it keeps carries for a later `stop`. A `recovered`
-stop names only the processes from that list that are still the ones it named. `mark_unread` is
+same way, never taken for one with no mark. A process the run is known to have started but could
+not pin, because its start time could not be read, is never signaled: a stop with the supervisor's
+monitor names it in `left_running` with `why`, and the list the supervisor keeps carries it, so a
+`recovered` stop names it in `mark_unread`. A `recovered` stop names only the processes from that
+list that are still the ones it named. `mark_unread` is
 `null` where no list was made, or where the stop's own listing failed (`left_running_unread` then
 says why), and an empty list where none was found.
 

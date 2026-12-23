@@ -2510,7 +2510,7 @@ class CutOffTests(RunFixture):
             f.write(program)
         rdir = self.a_run_on_disk(stop_command="%s %s %s %s" % (sys.executable, script, said, record),
                                   recoverable=True)
-        with mock.patch.object(run_session, "LIST_WRITE_S", 0.05):
+        with mock.patch.object(run_session, "COMMAND_WALK_S", 0.05):
             rec, raised = self.stop_from_another_process(rdir)
         with open(said) as f:
             pid = int(f.read())
