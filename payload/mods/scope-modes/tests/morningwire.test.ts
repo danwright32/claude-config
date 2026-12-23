@@ -76,6 +76,7 @@ test('a held call whose effect could not be told, every command of which ran in 
   expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE} && bash payload/hooks/test-sleep-report.sh`)).toBe(GONE_SAID)
   expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE}/payload/mods/scope-modes && git status && bun test`)).toBe(GONE_SAID)
   expect(await settledAsRead({ folders: [] }, UNREAD_SCRIPT, 'cd ~/apps/x/.claude/worktrees/fix-4605 && bun test')).toBe(GONE_SAID)
+  for (const merge of ['noglob gh pr merge "$N"', `python3 -c 'import os; os.system("gh pr merge 5")'`]) expect(await settledBy({ ...gone, reads: true }, UNREAD_SCRIPT, `cd ${TREE} && ${merge}`)).toBeNull()
   // A worktree that stands is not gone.
   expect(await settledAsRead({ folders: [ROOT, TREE] }, UNREAD_SCRIPT, `cd ${TREE} && bun test`)).toBeNull()
 })

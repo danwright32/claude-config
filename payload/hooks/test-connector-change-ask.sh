@@ -12,9 +12,8 @@
 #   1. What the hook decides, on payloads built by hand in the shape Claude Code sends a PreToolUse
 #      hook (session_id, hook_event_name, tool_name, tool_input). No connector is ever called: the
 #      hook reads a name and prints a decision. Awake it asks; while Dan is asleep it refuses, since
-#      sleep mode answers a session's own permission prompts yes for any server that is not a
-#      claude.ai connector (measured in the code on 2026-11-26), so an ask alone would be approved
-#      with nobody there. What it cannot read it asks about.
+#      sleep mode answers a session's own permission prompts yes for every connector call it does
+#      not itself refuse (#4583), so an ask alone would be approved with nobody there. What it cannot read it asks about.
 #
 #   2. That it is wired: registered under PreToolUse for every MCP tool, to block when it fails.
 #
@@ -271,7 +270,7 @@ for lib in hook-notice.sh push-scope.sh sleep.sh connector-changes.py; do
   H="$(copy_without "no-$lib" "$lib")"
   r="$(run "$H" "$(payload "${REGAL}delete-team" '{"teamId": "t1"}')")"
   # With lib/sleep.sh gone nothing says whether Dan is asleep, and at night sleep mode answers a
-  # question yes for a server that is not a claude.ai connector: so that one is refused, not asked.
+  # question yes for any connector call it does not itself refuse: so it is refused, not asked.
   case "$lib" in sleep.sh) want=deny ;; *) want=ask ;; esac
   [ "$(decision "$r")" = "$want rc=0" ] && check "with lib/$lib gone, a Regal delete is still stopped ($want)" ok || check "with lib/$lib gone, a Regal delete is still stopped ($want)" "$(decision "$r"): ${r:0:200}"
   case "$lib" in

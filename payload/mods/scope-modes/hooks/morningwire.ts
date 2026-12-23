@@ -112,17 +112,15 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
   const text = `${h.label} ${h.call}`
   const { slug: own } = await io.repo().catch(() => ({ root: null, slug: null }))
   const named: Named[] = []
-  let cmds: Awaited<ReturnType<MorningIo['commands']>>
   let judged: Cmd[]
   try {
-    cmds = await io.commands(h.call)
-    judged = await expandCommands(cmds, io.commands)
+    judged = await expandCommands(await io.commands(h.call), io.commands)
   } catch {
     return null
   }
   // A call held for an effect the reader did read (a merge, a push, a branch delete) acts on
   // something the end of a worktree says nothing of, so only one it could not tell is placed.
-  const tree = UNCERTAIN_CALL.test(h.label) ? ranOnlyIn(cmds, await io.home().catch(() => ''), h.call) : null
+  const tree = UNCERTAIN_CALL.test(h.label) ? ranOnlyIn(judged, await io.home().catch(() => ''), h.call) : null
   if (tree !== null) {
     let stands: boolean | null
     try {

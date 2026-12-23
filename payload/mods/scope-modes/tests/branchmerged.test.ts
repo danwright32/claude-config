@@ -115,6 +115,8 @@ describe('whether the work on a branch is merged', () => {
     expect(await reader({ ...tip, pulls: [], main: null, compare: { status: 'behind' } })(remote, 'x')).toBe(true)
     expect(await reader({ ...tip, pulls: [], compare: 'HTTP 500' })(remote, 'x')).toBe(null)
     expect(await reader({ pulls: [], compare: 'HTTP 404' })(local, 'x')).toBe(false)
+    expect(await reader({ pulls: [], compare: 'HTTP 500' })(local, 'x')).toBe(null)
+    expect(await reader({ pulls: [], repository: 'HTTP 500' })(local, 'x')).toBe(null)
   })
 
   test('a merged pull request counts only when its head is the branch asked about (review of #4583)', async () => {

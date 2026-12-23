@@ -39,7 +39,8 @@ const inDefaultBranch = async (reads: MergedReads, repo: string, tip: string): P
   const main = 'why' in repository ? undefined : record(repository.json)?.default_branch
   if (typeof main !== 'string') return null
   const compared = await reads.api(`repos/${repo}/compare/${encodeURIComponent(main)}...${tip}`)
-  const status = 'why' in compared ? undefined : record(compared.json)?.status
+  if ('why' in compared) return GONE.test(compared.why) ? false : null
+  const status = record(compared.json)?.status
   return typeof status === 'string' ? status === 'behind' || status === 'identical' : null
 }
 
@@ -88,7 +89,7 @@ export const branchMergedBy =
     if (inCheckout === null) return inDefaultBranch(reads, repo, tip)
     const onGithub = await inDefaultBranch(reads, repo, tip)
     if (onGithub) return true
-    let unsure = at.remote && onGithub === null
+    let unsure = onGithub === null
     for (const head of heads) {
       const inside = await within(reads, inCheckout, tip, head)
       if (inside) return true

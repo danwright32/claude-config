@@ -103,7 +103,7 @@ decide() {
   local asleep=0 untold=""
   # Whether Dan is asleep is lib/sleep.sh's answer, which it reads with python3. With either gone
   # nothing here can tell, and a question is the wrong answer to that: at night sleep mode says yes
-  # to it for any server that is not a claude.ai connector. So the call is refused, saying which.
+  # to it for any connector call it does not itself refuse. So the call is refused, saying which.
   # shellcheck source=lib/sleep.sh
   if ps_reader_missing python3; then
     untold="python3 is not on PATH, and lib/sleep.sh reads the sleep record with it. Install python3"

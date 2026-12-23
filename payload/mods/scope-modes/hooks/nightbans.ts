@@ -9,7 +9,8 @@ export type GhBan = { refuse: string } | { deletes: { branch: string; repo: stri
 const DELETES = 'delete|destroy|remove|rm|purge|archive|uninstall'
 const PAUSES = 'pause|suspend|disable|deactivate'
 const TAKES_AWAY = /delet|remov|paus|trash|archiv|destroy|purge/
-const TAKES_AWAY_WORD = new RegExp(`^(?:${DELETES}|${PAUSES}|stop|terminate)$`)
+const TAKES_AWAY_WORD = new RegExp(`^(?:${DELETES}|${PAUSES}|terminate)$`)
+const ON_THIS_MAC = /preview|browser|playwright|computer.use|simulator/
 const READS_FIRST = new Set(['get', 'list', 'search', 'read', 'fetch', 'find', 'lookup', 'query', 'view', 'describe'])
 const CHANGES_FIRST = /^(?:create|update|set|rotate|reset|add|put|post|publish|attach|detach|regenerate|revoke|edit|save|delete|remove|upsert)$/
 const SECRET_NAME = /secret|credential|password|api_?key|ssh_?key|access_?token|kubeconfig/
@@ -52,7 +53,7 @@ export const connectorBan = (tool: string, input: Record<string, unknown>): stri
   }
   if (server.includes('slack')) return SLACK_QUIET.test(own) ? undefined : people
   if (first === 'rotate' || (CHANGES_FIRST.test(first) && SECRET_NAME.test(own))) return secret
-  if (TAKES_AWAY.test(own) || words.some(w => TAKES_AWAY_WORD.test(w)) || own === 'reset_branch' || (CHANGES_FIRST.test(first) && carriesPause(input))) return gone
+  if (TAKES_AWAY.test(own) || words.some(w => TAKES_AWAY_WORD.test(w)) || (words.includes('stop') && !ON_THIS_MAC.test(server)) || own === 'reset_branch' || (CHANGES_FIRST.test(first) && carriesPause(input))) return gone
   if (server.includes('calendar') && !own.startsWith('suggest')) return people
   if (REACHES.test(own) || (CHANGES_FIRST.test(first) && REACHES_WHEN_CHANGED.test(own))) return people
   return undefined

@@ -659,6 +659,23 @@ describe('one rule for an act, whichever route sends it (review of #4583)', () =
     expect(await held(`curl -X POST ${API}/repos/o/r/actions/workflows/x.yml/dispatches -d '{"ref":"main"}'`)).toMatch(/start a workflow/)
     expect(await held(`curl -X PUT ${API}/repos/o/r/contents/a.txt -d '{"message":"m","content":"eA==","branch":"topic"}'`)).toBeUndefined()
   })
+  test('text sent literally is never run again as a command when it is read a second time', async () => {
+    const said = 'use `git push --force` or $(gh secret set X)'
+    await passes([
+      `curl -X POST ${API}/repos/o/r/issues/5/comments -d '${JSON.stringify({ body: said })}'`,
+      `noglob gh issue comment 5 --body '${said}'`,
+      `python3 -c 'import subprocess; subprocess.run(["gh", "issue", "comment", "5", "--body", "${said}"])'`,
+    ])
+    await refused([
+      [`noglob bash -c '$(git push --force)'`, /^force push$/],
+      ['noglob gh issue comment 5 --body "$(gh secret set X)"', /^change a secret/],
+    ])
+  })
+  test("wget's own short flags are not curl's", () =>
+    passes(['wget -d https://api.mailgun.net/v3/x/events', `wget -d ${API}/graphql`, 'wget -F https://api.resend.com/emails/abc', 'wget -X /private https://api.example.com/things']))
+  test('stopping something on this Mac is not pausing an outside service', async () => {
+    for (const t of ['mcp__Claude_Preview__preview_stop', 'mcp__Claude_Browser__stop_recording', 'mcp__computer-use__stop_recording', 'mcp__plugin_playwright_playwright__browser_stop']) expect({ t, r: await tool(t) }).toEqual({ t, r: undefined })
+  })
   test('the verbs that delete or pause are the same for a connector and a command line tool', async () => {
     const gone = (t: string) => `use ${t}, which deletes or pauses something in an outside service`
     for (const verb of ['disable', 'deactivate', 'suspend', 'pause', 'delete', 'remove', 'archive', 'purge', 'uninstall']) {

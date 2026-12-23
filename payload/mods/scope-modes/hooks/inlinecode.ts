@@ -41,7 +41,7 @@ const wordsBetween = (gap: string): string[] | undefined => {
 }
 
 const PLAIN_WORD = /^[\w@%+=:,./~-]+$/
-export const asTyped = (word: string): string => (PLAIN_WORD.test(word) ? word : /[$`]/.test(word) ? `"${word.replace(/(["\\])/g, '\\$1')}"` : `'${word.replace(/'/g, `'\\''`)}'`)
+export const asTyped = (word: string): string => (PLAIN_WORD.test(word) ? word : /[$`]/.test(word) ? `"${word.replace(/["\\`]|\$(?=\()/g, '\\$&')}"` : `'${word.replace(/'/g, `'\\''`)}'`)
 
 const COMMAND_ENDS = /&&|\|\||[;|&\n(){}]/
 const SETTINGS = /^(?:\w+=\S*\s+)*/
@@ -55,6 +55,10 @@ export const codeLines = (code: string, startsCommand: RegExp, python: boolean):
     else runs.push([literal.text])
     before = literal
   }
-  const texts = runs.flatMap(run => [...(run.length > 1 ? [run.map(asTyped).join(' ')] : []), ...run.filter(text => /\s/.test(text.trim()))])
-  return texts.filter(text => text.split(COMMAND_ENDS).some(part => startsCommand.test(`${part.trim().replace(SETTINGS, '')} `)))
+  const starts = (part: string): boolean => startsCommand.test(`${part.trim().replace(SETTINGS, '')} `)
+  const holdsCommand = (text: string): boolean => /\s/.test(text.trim()) && text.split(COMMAND_ENDS).some(starts)
+  return runs.flatMap(run => {
+    const joined = run.map(asTyped).join(' ')
+    return run.length > 1 && starts(joined) ? [joined] : run.filter(holdsCommand)
+  })
 }

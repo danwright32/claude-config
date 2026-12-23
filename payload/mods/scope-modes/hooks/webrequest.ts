@@ -5,8 +5,8 @@ export type WebRequest = { cmd: string; method: string; writes: boolean; address
 const VALUED_LONG =
   /^--(?:data(?:-\w+)?|json|form(?:-string)?|upload-file|post-data|post-file|body-data|body-file|request|method|url|header|user|output|output-document|user-agent|referer|cookie|cookie-jar|write-out|max-time|connect-timeout|timeout|tries|retry|retry-delay|retry-max-time|proxy|cacert|capath|cert|key|config|resolve|connect-to|interface|range|limit-rate|oauth2-bearer|aws-sigv4|unix-socket|password|input-file|directory-prefix)$/
 const VALUED_SHORT: Record<string, string> = { curl: 'dHuoFAebcwXTmKxCDEtrYyzQPU', wget: 'oaeBtOTwQPUDARIXil' }
-const BODY_TEXT = /^(?:-d|--data(?:-\w+)?|--json|--post-data|--body-data)$/
-const BODY_UNREAD = /^(?:-F|--form(?:-string)?|--upload-file|--post-file|--body-file)$/
+const BODY_TEXT: Record<string, RegExp> = { curl: /^(?:-d|--data(?:-\w+)?|--json)$/, wget: /^--(?:post-data|body-data)$/ }
+const BODY_UNREAD: Record<string, RegExp> = { curl: /^(?:-[FT]|--form(?:-string)?|--upload-file)$/, wget: /^--(?:post-file|body-file)$/ }
 
 type Flag = { name: string; value?: string }
 const readArgs = (cmd: string, args: readonly string[]): { flags: Flag[]; addresses: string[] } => {
@@ -41,9 +41,9 @@ export const webRequest = (words: readonly string[]): WebRequest | undefined => 
   if (cmd !== 'curl' && cmd !== 'wget') return undefined
   const { flags, addresses } = readArgs(cmd, words.slice(1))
   const has = (...names: string[]) => flags.some(f => names.includes(f.name))
-  const texts = flags.filter(f => BODY_TEXT.test(f.name)).map(f => f.value ?? '')
-  const uploads = has('--upload-file') || (cmd === 'curl' && has('-T'))
-  const sendsFile = uploads || flags.some(f => BODY_UNREAD.test(f.name)) || texts.some(t => t.startsWith('@'))
+  const texts = flags.filter(f => BODY_TEXT[cmd]?.test(f.name)).map(f => f.value ?? '')
+  const uploads = cmd === 'curl' && has('-T', '--upload-file')
+  const sendsFile = flags.some(f => BODY_UNREAD[cmd]?.test(f.name)) || texts.some(t => t.startsWith('@'))
   const named = flags.filter(f => f.name === '--request' || f.name === '--method' || (cmd === 'curl' && f.name === '-X')).pop()?.value
   const inferred = cmd === 'curl' && has('-I', '--head') ? 'HEAD' : has('--get') || (cmd === 'curl' && has('-G')) ? 'GET' : uploads ? 'PUT' : sendsFile || texts.length ? 'POST' : 'GET'
   const method = (named || inferred).toUpperCase()
