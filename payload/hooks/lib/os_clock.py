@@ -13,6 +13,9 @@ lib/os-clock.sh, its counterpart for a shell.
   ahead()              how far the wall clock is ahead of the system's clock
   on_wall(moment)      where a moment the system keeps falls on the wall clock, so it can be set
                        against a wall clock stamp (a file's time, a transcript's, time.time())
+  on_wall_by(moment, clock)  the same for a caller that reads the wall clock through a function a
+                       test may stand in for: with a stand in (anything but time.time) and no word on
+                       the system's clock, the moment comes back as the test wrote it
   lstart(text)         `Wed Nov 25 10:18:10 2026`, a process's start as ps prints it under LC_ALL=C in
                        this machine's zone, in epoch seconds on the system's clock, or None
 
@@ -31,11 +34,13 @@ The two clocks are read in one breath. A caller's own clock setting for a test (
 a third clock, and is set against the system's only where the test says the system's too:
 
 OS_CLOCK_NOW, for a test: the system's clock, in epoch seconds, in place of any reading of it. With
-it set, and only then, the wall clock is the `wall` a caller hands in, where it hands one in.
+it set, and only then, the wall clock is the `wall` a caller hands in, where it hands one in (a
+number, or a function that gives one, which is called only then).
 OS_CLOCK_PROC, for a test: the folder read in place of /proc.
 
 Run as a command it prints one reading: now, linux-now <proc folder>, ahead [wall],
-on-wall <moment> [wall], lstart <text>. Exit 1 when the reading could not be made.
+on-wall <moment> [wall], on-wall-by <moment> <a stand in wall clock's reading>, lstart <text>.
+Exit 1 when the reading could not be made.
 """
 import os
 import sys
@@ -78,18 +83,22 @@ def now():
     return time.time() if proc is None else linux_now(proc)
 
 
-def ahead(wall=None):
+def ahead(wall=None, pinned=False):
     if SEAM in os.environ:
-        gap = (time.time() if wall is None else wall) - now()
-    elif kept_in() is not None:
-        gap = time.time() - now()
-    else:
+        gap = (time.time() if wall is None else wall() if callable(wall) else wall) - now()
+    elif pinned or kept_in() is None:
         return 0.0
+    else:
+        gap = time.time() - now()
     return 0.0 if abs(gap) < READ_TO_S else gap
 
 
 def on_wall(moment, wall=None):
     return moment + ahead(wall)
+
+
+def on_wall_by(moment, clock):
+    return moment + ahead(clock, pinned=clock is not time.time)
 
 
 def lstart(text):
@@ -109,6 +118,8 @@ def main(argv):
             print("%.6f" % ahead(*[float(a) for a in argv[2:]]))
         elif len(argv) in (3, 4) and argv[1] == "on-wall":
             print("%.6f" % on_wall(*[float(a) for a in argv[2:]]))
+        elif len(argv) == 4 and argv[1] == "on-wall-by":
+            print("%.6f" % on_wall_by(float(argv[2]), lambda: float(argv[3])))
         elif len(argv) == 3 and argv[1] == "lstart":
             said = lstart(argv[2])
             if said is None:

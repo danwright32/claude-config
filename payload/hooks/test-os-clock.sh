@@ -44,6 +44,7 @@ is "ahead: the wall clock a day behind it" "$(OS_CLOCK_NOW=100000 py ahead 13600
 is "on-wall: a moment the system keeps lands a year later on a wall clock a year ahead" "$(OS_CLOCK_NOW=1000 py on-wall 900 31537000)" "31536900.000000"
 is "on-wall: and a day earlier on a wall clock a day behind" "$(OS_CLOCK_NOW=100000 py on-wall 99900 13600)" "13500.000000"
 is "on-wall: and where it was on a wall clock that agrees" "$(OS_CLOCK_NOW=1000 py on-wall 900 1000)" "900.000000"
+is "on-wall-by: a caller's stand in for the wall clock is set against the system's where the test says the system's too" "$(OS_CLOCK_NOW=1000 py on-wall-by 900 31537000)" "31536900.000000"
 out="$(OS_CLOCK_NOW=soon py now 2>&1)"; rc=$?
 is "now: a seam that is not a time is refused" "$rc" "1"
 [[ "$out" == *"not a time"* ]] && check "now: and says why" ok || check "now: and says why" "$out"
@@ -112,10 +113,12 @@ for case in "a day ahead of the system's:86400" "a year ahead of it:31536000" "a
   near "ahead: Python, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" py ahead)" "$shift_s"
   near "ahead: Python, whatever wall clock it is handed" "$(OS_CLOCK_PROC="$WORK/kept" py ahead 12345)" "$shift_s"
   near "on-wall: Python, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" py on-wall 1000000000)" "$(( 1000000000 + shift_s ))"
+  is "on-wall-by: Python, a caller's stand in for the wall clock with no word on the system's leaves the moment as the test wrote it, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" py on-wall-by 1000000000 12345)" "1000000000.000000"
   near "os_clock_ahead: the shell, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead)" "$shift_s"
   near "os_clock_ahead: the shell, whatever wall clock it is handed" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead 12345)" "$shift_s"
   near "os_clock_on_wall: the shell, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_on_wall 1000000000)" "$(( 1000000000 + shift_s ))"
 done
+real_now="$(date +%s)"
 printf 'cpu  1 2 3\nbtime %s\nprocesses 5\n' "$(( real_now - 5000 ))" > "$WORK/kept/stat"
 is "ahead: Python reads the clocks of a machine that agrees with itself as one, to the second" "$(OS_CLOCK_PROC="$WORK/kept" py ahead)" "0.000000"
 is "os_clock_ahead: and so does the shell" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead)" "0"
