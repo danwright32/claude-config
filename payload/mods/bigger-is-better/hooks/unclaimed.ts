@@ -26,9 +26,10 @@ import type { EngineInterface } from 'claude-code'
 import { dispatchedFor, dispatchedUnder, dispatchesKept, type DispatchKept } from './agents.ts'
 import type { ClaimedJob } from './claimed.ts'
 import { isFields } from './offer-format-4.ts'
-import { OFFER_PREFIX, OfferUnread, offersKept, storedOffer } from './offer.ts'
+import { OFFER_PREFIX, OfferUnread, offersKept, storedOffer, type Stored } from './offer.ts'
 import { ago, bare, claimedUnder, clip, type Broken, type Pass } from './passes.ts'
 import { replacedAt } from './replaced.ts'
+import { standingSince, type PickedBy } from './standing-answers.ts'
 
 /** What names one offer: each dispatch still kept for it, each job kept as claimed under it, and each pass claimed under it. */
 export type Named = { dispatches: { subject: string; issue: number }[]; jobs: ClaimedJob[]; passes: Pass[] }
@@ -48,7 +49,18 @@ export async function namedBy($: EngineInterface, offer: string, kept: { passes:
 }
 
 /** A bigger pick of this session that nothing names: its offer, what the job is where the offer says, and when Dan picked. */
-export type Unclaimed = { offer: string; subject?: string; at: string }
+export type Unclaimed = { offer: string; subject?: string; at: string; since?: string }
+
+export const pickKept = (s: Stored): Unclaimed | undefined => {
+  if (s.picked === undefined) return undefined
+  const subject = 'subject' in s.offer && typeof s.offer.subject === 'string' && s.offer.subject.trim() !== '' ? s.offer.subject : undefined
+  const since = standingSince(s.picked)
+  return { offer: s.id, at: s.picked.at, ...(subject !== undefined ? { subject } : {}), ...(since !== undefined ? { since } : {}) }
+}
+
+/** Several picks as what is held, said of Dan and said to him. */
+export const picksBy = (picks: readonly Unclaimed[]): PickedBy =>
+  picks.every(p => p.since === undefined) ? { his: `${picks.length} of Dan's picks`, yours: `${picks.length} of your picks` } : { his: `${picks.length} picks, by Dan or his standing answer,`, yours: `${picks.length} picks, by you or your standing answer,` }
 
 const SUBJECT_MAX = 120
 
@@ -125,8 +137,8 @@ export async function unclaimedPicks(
     const s = o.stored
     if (s.state !== 'picked' || s.picked?.picked !== 'bigger' || s.picked.session !== session) continue
     if ((await isNamed(s.id)) || (await offeredAgain($, s.id, session)) !== undefined) continue
-    const subject = 'subject' in s.offer && typeof s.offer.subject === 'string' && s.offer.subject.trim() !== '' ? s.offer.subject : undefined
-    picks.push({ offer: s.id, at: s.picked.at, ...(subject !== undefined ? { subject } : {}) })
+    const pick = pickKept(s)
+    if (pick !== undefined) picks.push(pick)
   }
   picks.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
   return { picks, unread, session, offers: keys.filter(k => k.startsWith(OFFER_PREFIX)).length, looked }

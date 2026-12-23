@@ -838,6 +838,11 @@ export const lessonsFile = (home: string): string => `${home.replace(/\/$/, '')}
 export const pressed = (x: AskBeforeSavingApproval): string =>
   x.removes?.length ? removalWords(x.removes).label : x.run !== undefined ? RUN_IT : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD
 
+export const approvalOf = (x: AskBeforeSavingApproval, said: 'you' | 'dan' | 'earlier'): string => {
+  if (x.standing !== undefined) return `The ${said === 'earlier' ? 'earlier ' : ''}approval ${said === 'you' ? 'your' : "Dan's"} standing answer of ${x.standing} gave`
+  return said === 'you' ? `The ${pressed(x)} you gave` : `Dan's ${said === 'earlier' ? 'earlier ' : ''}${pressed(x)}`
+}
+
 export const approvedBy = (x: AskBeforeSavingApproval): string =>
   x.standing !== undefined ? `under Dan's standing answer of ${x.standing}` : `as Dan answered ${pressed(x)}`
 

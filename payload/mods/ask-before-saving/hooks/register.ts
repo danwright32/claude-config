@@ -58,6 +58,7 @@ import {
   readsAsShort,
   lessonOptions,
   lessonsFile,
+  approvalOf,
   pressed,
   ruleText,
   untimed,
@@ -813,12 +814,12 @@ const lapsedFor = (x: AskBeforeSavingApproval) => {
   // So does a run's (#3811).
   if (forCommand(x))
     return x.refused !== undefined
-      ? `The ${pressed(x)} you gave for ${approvedFor(x)} lapsed after ${MINUTES} minutes: Claude sent the command, but it was refused before it ran (${x.refused}), and it did not run within that time.`
-      : `The ${pressed(x)} you gave for ${approvedFor(x)} lapsed after ${MINUTES} minutes unused, so it no longer lets that command through.`
+      ? `${approvalOf(x, 'you')} for ${approvedFor(x)} lapsed after ${MINUTES} minutes: Claude sent the command, but it was refused before it ran (${x.refused}), and it did not run within that time.`
+      : `${approvalOf(x, 'you')} for ${approvedFor(x)} lapsed after ${MINUTES} minutes unused, so it no longer lets that command through.`
   const where = x.files.join(', ')
   return x.refused !== undefined
-    ? `The ${pressed(x)} you gave for saving to ${where} lapsed after ${MINUTES} minutes: Claude sent the save, but it was refused before it was saved (${x.refused}), and it was not saved within that time.`
-    : `The ${pressed(x)} you gave for saving to ${where} lapsed after ${MINUTES} minutes unused, so it no longer lets that save through.`
+    ? `${approvalOf(x, 'you')} for saving to ${where} lapsed after ${MINUTES} minutes: Claude sent the save, but it was refused before it was saved (${x.refused}), and it was not saved within that time.`
+    : `${approvalOf(x, 'you')} for saving to ${where} lapsed after ${MINUTES} minutes unused, so it no longer lets that save through.`
 }
 
 // Every approval past its time is taken out and said, to Dan and to Claude (L523): one Claude never
@@ -837,16 +838,16 @@ const lapse = async ($: EngineInterface) => {
       await tell(
         $,
         x.refused !== undefined
-          ? `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${nothingDone(x)}, and sending it again asks him again.`
-          : `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes unused: it no longer lets that command through, and sending it again asks him again.`,
+          ? `${approvalOf(x, 'dan')} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${nothingDone(x)}, and sending it again asks him again.`
+          : `${approvalOf(x, 'dan')} on ${approvedFor(x)} lapsed after ${MINUTES} minutes unused: it no longer lets that command through, and sending it again asks him again.`,
       )
       continue
     }
     await tell(
       $,
       x.refused !== undefined
-        ? `Dan's ${pressed(x)} on saving this to ${where} lapsed after ${MINUTES} minutes: the save you sent was refused before it was saved (${x.refused}), so nothing was saved, and sending it again asks him again.`
-        : `Dan's ${pressed(x)} on saving this to ${where} lapsed after ${MINUTES} minutes unused: it no longer lets that save through, and sending it again asks him again.`,
+        ? `${approvalOf(x, 'dan')} on saving this to ${where} lapsed after ${MINUTES} minutes: the save you sent was refused before it was saved (${x.refused}), so nothing was saved, and sending it again asks him again.`
+        : `${approvalOf(x, 'dan')} on saving this to ${where} lapsed after ${MINUTES} minutes unused: it no longer lets that save through, and sending it again asks him again.`,
     )
   }
 }
@@ -1129,11 +1130,11 @@ const takeCover = async ($: EngineInterface, tool: string, input: Record<string,
 const lapsedNote = (x: AskBeforeSavingApproval) =>
   forCommand(x)
     ? x.refused !== undefined
-      ? `Dan's earlier ${pressed(x)} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so he has to be asked again.`
-      : `Dan's earlier ${pressed(x)} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
+      ? `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so he has to be asked again.`
+      : `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
     : x.refused !== undefined
-    ? `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so he has to be asked again.`
-    : `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
+    ? `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so he has to be asked again.`
+    : `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
 
 // What a subagent is told when its write would save lasting memory: refused, never asked (#777).
 const agentRefusal = ({ files, guessed, handed, unknown, asked }: Targets) =>
@@ -1339,7 +1340,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
       : stopped !== undefined
         ? `send the same call again once what refused it is settled, and ${then}`
         : `send the same call again once what failed is put right, and ${then}`
-    return { ...r, context: [...(r.context ?? []), `${ran !== undefined ? not : `${not} to ${where}`}. Dan's ${pressed(used)} still stands until it lapses: ${again} without asking him.`] }
+    return { ...r, context: [...(r.context ?? []), `${ran !== undefined ? not : `${not} to ${where}`}. ${approvalOf(used, 'dan')} still stands until it lapses: ${again} without asking him.`] }
   }
   // The index line a saved memory file's For good covered (#1794), spent once it lands. One that did
   // not land gives its cover back for the rest of the approval's time, as the approval itself is
@@ -2026,11 +2027,11 @@ export const register: Register = on => {
       $.ui.toast(
         forCommand(x)
           ? x.refused !== undefined
-            ? `The ${pressed(x)} you gave for ${approvedFor(x)} ended with the session: Claude sent the command, but it was refused before it ran (${x.refused}), so ${nothingDone(x)}.`
-            : `The ${pressed(x)} you gave for ${approvedFor(x)} was never used before the session ended, so it no longer lets that command through.`
+            ? `${approvalOf(x, 'you')} for ${approvedFor(x)} ended with the session: Claude sent the command, but it was refused before it ran (${x.refused}), so ${nothingDone(x)}.`
+            : `${approvalOf(x, 'you')} for ${approvedFor(x)} was never used before the session ended, so it no longer lets that command through.`
           : x.refused !== undefined
-          ? `The ${pressed(x)} you gave for saving to ${x.files.join(', ')} ended with the session: Claude sent the save, but it was refused before it was saved (${x.refused}), so nothing was saved.`
-          : `The ${pressed(x)} you gave for saving to ${x.files.join(', ')} was never used before the session ended, so it no longer lets that save through.`,
+          ? `${approvalOf(x, 'you')} for saving to ${x.files.join(', ')} ended with the session: Claude sent the save, but it was refused before it was saved (${x.refused}), so nothing was saved.`
+          : `${approvalOf(x, 'you')} for saving to ${x.files.join(', ')} was never used before the session ended, so it no longer lets that save through.`,
         { timeoutMs: 10_000 },
       )
     return next(e)

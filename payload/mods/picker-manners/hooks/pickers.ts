@@ -107,6 +107,7 @@ const WORDED_SOURCES = [
   'durable-lesson',
   'issue-review',
   'lesson-merge',
+  'merge-quiz',
   'next-issue',
 ]
 

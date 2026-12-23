@@ -2010,9 +2010,9 @@ async function settledResult($: EngineInterface, o: Owed): Promise<string | unde
   await answerLine($, held.value, chose)
   const answer = o.parts.answers.find(a => a.chose === chose)
   const label = answer?.label ?? chose
-  await step($, `show Dan what was decided for him on ${o.id}`, 'the answer stands, and he was not shown the line', async () => $.ui.log(`Decided for you under your standing answer: ${label}, for ${o.shown}: ${bare(answer?.does ?? 'it is recorded')}. Say so to change it. Question ${o.id}.`))
+  await step($, `show Dan what was decided for him on ${o.id}`, 'the answer stands, and he was not shown the line', async () => $.ui.log(`Decided for you under your standing answer: ${label}, for ${o.shown}: ${bare(answer?.does ?? 'it is recorded')}. Question ${o.id}.`))
   const then = chose === 'not-met' ? 'It is recorded as partly or not met, and what happens next is a question of its own, which you recommend an answer on.' : `So ${answer?.tells ?? 'it is recorded.'}`
-  return `${whoChose(held.value.answer)} ${label}, as you recommended, so he is not asked. ${then} List it under "Decided for you" in your reply, so he can reverse it. Recorded on ${o.id}.`
+  return `${whoChose(held.value.answer)} ${label}, as you recommended, so he is not asked. ${then} List it under "Decided for you" in your reply. Recorded on ${o.id}.`
 }
 
 // That a question built from parts is being asked now, at the wording it holds.

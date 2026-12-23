@@ -41,7 +41,7 @@ Try in order, and record which one works in the project's memory so future sessi
    if ! command -v supabase >/dev/null; then echo "the supabase CLI is not installed, so nothing ran"; false; elif ! supabase db query --linked --file /dev/null --help >/dev/null 2>&1; then v="$(supabase --version 2>/dev/null | head -n 1)"; echo "this supabase CLI is version ${v:-unknown}, which does not accept db query --linked: that needs 2.79.0 or later, before 4.0. Nothing ran"; false; else echo "this supabase CLI takes db query --linked"; fi
    ```
 
-   and only when that exits 0, after Dan's Apply in section 3, run the change in a Bash call of its own, with nothing else in it but a `cd` to the project directory (the hooks let it through on his Apply only when it stands alone, claude-config#2763):
+   and only when that exits 0, run the change in a Bash call of its own, with nothing else in it but a `cd` to the project directory (the hooks let it through only when it stands alone, claude-config#2763). It needs no picker while Dan's standing answer for Supabase holds (section 3), and his Apply there first where that answer is missing or does not read:
 
    ```bash
    supabase db query --linked --yes -f change.sql

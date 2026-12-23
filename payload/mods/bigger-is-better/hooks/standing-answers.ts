@@ -18,19 +18,24 @@ export const whoChose = (kept: unknown): string => {
   return since === undefined ? 'Dan chose' : `Dan's standing answer of ${since} chose`
 }
 
-export const standingKept = (kept: unknown): Partial<ByStanding> => {
+export type PickedBy = { his: string; yours: string }
+
+export const pickedBy = (since: string | undefined): PickedBy =>
+  since === undefined ? { his: "Dan's pick", yours: 'your pick' } : { his: `the pick Dan's standing answer of ${since} made`, yours: 'the pick your standing answer made' }
+
+export const standingKept =(kept: unknown): Partial<ByStanding> => {
   const since = standingSince(kept)
   return since === undefined ? {} : { by: 'standing', on: since }
 }
 
 export const judgedBy = (since: string | undefined): string => (since === undefined ? 'You judged' : `Your standing answer of ${since} judged`)
 
-const CANNOT_BE_PUT_BACK = /\b(?:irreversibl[ey]|not reversible|unrecoverabl[ey]|permanent(?:ly)?|for good|for ever|forever|(?:cannot|can['\u2019]t|can not|no way to) (?:be )?(?:undone|undo|reversed|reverse|recovered|recover|restored|restore|put back)|(?:delet|eras|wip|purg|destroy|truncat)(?:es?|ed|ing|s)? (?:\w+ ){0,3}(?:data|rows?|records?|tables?|files?|history|backups?|users?|accounts?|customers?))\b/i
+const CANNOT_BE_PUT_BACK = /\b(?:irreversibl[ey]|not reversible|unrecoverabl[ey]|permanent(?:ly)?|for good|for ever|forever|(?:cannot|can['\u2019]t|can not|no way to) (?:be )?(?:undone|undo|reversed|reverse|recovered|recover|restored|restore|put back)|(?:(?:delet|eras|wip|purg|destroy|truncat)(?:es?|ed|ing|s)?|drop(?:s|ped|ping)?|overwr(?:it(?:es?|ing|ten)|ote)) (?:\w+ ){0,3}(?:data|rows?|records?|columns?|tables?|files?|history|backups?|users?|accounts?|customers?))\b/i
 
 const saysNone = (text: string, none: string): boolean => text.trim().replace(/\.$/, '').toLowerCase() === none
 
 export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
-  if (offer.kindOfWork === 'visual design') return undefined
+  if (offer.kindOfWork === 'visual design' || offer.whatItIsFor === 'alert or automated message') return undefined
   const version = 'bigger' in offer ? offer[offer.recommended] : offer.asked
   const undoable =
     version.removes.length === 0 &&

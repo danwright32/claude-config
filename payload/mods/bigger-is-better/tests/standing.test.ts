@@ -167,3 +167,70 @@ test('the weekly review counts a pick his standing answer made apart from the on
   expect(out).toContain('5 picks. Asked for 0, bigger 5, no bigger version confirmed 0. Followed the recommendation in 5 of 5')
   expect(out).toContain('Decided by his standing answer: 2.')
 })
+
+for (const [what, input] of [
+  ['is a message other people are sent', { ...PLAIN, whatItIsFor: 'alert or automated message' }],
+  ['drops a table', withPath(PLAIN, 'bigger.what', 'Drops the old runs table once the new one is filled.')],
+  ['overwrites data', withPath(PLAIN, 'bigger.risk', 'A wrong key overwrites customer records.')],
+] as const)
+  test(`Dan is still asked where the job ${what}`, KIT, async ($, on) => {
+    const w = await opened($, on)
+    await offer($, input)
+    expect(kept(w).state).toBe('pending')
+  })
+
+test('an offer just settled is never named back as an earlier pick nothing was built under, and one settled before it is', KIT, async ($, on) => {
+  await opened($, on)
+  expect(said(await offer($, PLAIN))).not.toContain('This session holds')
+  const second = said(await offer($, { ...PLAIN, subject: 'exporting rows faster' }, 'o2'))
+  expect(second).toContain("This session holds the pick Dan's standing answer of 2026-12-01 made of the bigger version of making the report page faster (offer o1")
+  expect(second).not.toContain('exporting rows faster (offer o2')
+  expect(second).not.toContain("Dan's pick")
+})
+
+for (const recommended of ['bigger', 'asked'] as const)
+  test(`where Dan wants the other version, the offer sent again with replaces is asked of him, the ${recommended} one having been taken and claimed`, KIT, async ($, on) => {
+    const w = await opened($, on)
+    const input = withPath(PLAIN, 'recommended', recommended)
+    expect(said(await offer($, input))).toContain('send the whole offer again with replaces set to o1')
+    expect((await tool($, CLAIM, { offer: 'o1', path: `${APP}/src/report.ts` })).deny).toBeUndefined()
+    const again = await offer($, { ...input, replaces: 'o1' }, 'o2')
+    expect(again.deny).toBeUndefined()
+    expect(kept(w, 'o2').state).toBe('pending')
+    expect(handed(again).metadata.source).toBe('bigger-is-better:o2')
+    expect(said(again)).toContain("It is offered in place of the pick Dan's standing answer of 2026-12-01 made")
+    expect(w.logs.at(-1)).toContain('in place of the pick your standing answer made')
+    expect(w.logs.join('\n')).not.toContain('your pick')
+  })
+
+test('the line on a settled result promises no change the guard has no way to make', KIT, async ($, on) => {
+  const w = await opened($, on, standing('results'))
+  w.store['owed:r4'] = BARE
+  const r = await recommend($, GIVEN)
+  expect(w.logs.at(-1)).toContain('Decided for you under your standing answer')
+  expect(w.logs.at(-1)).not.toContain('Say so to change it')
+  expect(said(r)).not.toContain('reverse')
+})
+
+const MERGE = 'gh pr merge 34 --squash'
+const PULL = { number: 34, state: 'OPEN', headRefName: '12-faster-report', closingIssuesReferences: [], additions: 300, deletions: 40, changedFiles: 1, files: [{ path: 'src/report.ts', additions: 300, deletions: 40, changeType: 'MODIFIED' }] }
+
+for (const claimed of [true, false])
+  for (const [how, pull, command] of [
+    ['is read', PULL, MERGE],
+    ['is not read', 'HTTP 502: bad gateway', MERGE],
+    ['is not named', PULL, 'gh pr merge --squash'],
+  ] as const)
+    test(`a merge held for a version his standing answer chose, ${claimed ? 'claimed' : 'not claimed'}, whose pull request ${how}, never calls it his pick`, KIT, async ($, on) => {
+      const w = await opened($, on)
+      await offer($, PLAIN)
+      if (claimed) await tool($, CLAIM, { offer: 'o1', path: `${APP}/src/report.ts` })
+      w.tctl.prs['34'] = pull as never
+      const r = await w.call($, 'Bash', { command })
+      expect(r.deny).toContain('holding this merge')
+      const card = JSON.stringify(w.drawn.at(-1))
+      expect(card).toContain('your standing answer')
+      expect(card).not.toContain('your pick')
+      expect(r.deny).toContain("Dan's standing answer")
+      expect(r.deny).not.toContain("Dan's pick")
+    })

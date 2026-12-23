@@ -1116,6 +1116,7 @@ export const replacedTold = {
    */
   pick: (pick: string): string =>
     ` It is offered in place of ${pick}, which has no claim and no dispatch under it: once Dan answers this offer, that pick no longer counts as one nothing was built under, and he was shown a line saying so.`,
+  settled: (pick: string, by: string): string => ` It is offered in place of ${pick}: once Dan answers this offer, claim offer ${by} and build the version he chose.`,
 }
 
 /** What a claim's answer ends with for what its pass replaced: the claim under another offer first, then the passes that did not read. */

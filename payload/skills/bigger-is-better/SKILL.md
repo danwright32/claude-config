@@ -82,9 +82,10 @@ Dan decided these three cases on 2026-12-02, and the guard carries each one out.
   the steps.
 - **Nobody at the prompt**, the session is in asleep mode or the run is headless ("Build as
   asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
-  every field from "Write the two versions", have the guard release the job, and build the version
-  asked for. Say in the report Dan reads on his return that the bigger version waits as the
-  guard's question. "While Dan is away" below has the steps. A session at the prompt in away
+  every field from "Write the two versions". Where his standing answer settles the offer, claim it
+  and build the version the tool names, and list it under "Decided for you". Where the offer still
+  waits on him, have the guard release the job, build the version asked for, and say in the report
+  Dan reads on his return that the bigger version waits as the guard's question. "While Dan is away" below has the steps. A session at the prompt in away
   mode gets no release until #5019 lands (Dan, 2026-12-11): ask him the picker there.
 - **Agents** ("Agents propose, you pick"): an agent makes an offer with the tool only when its
   brief asks for one. It then starts work on neither version, and hands the offer's id back in its
@@ -280,12 +281,13 @@ every problem at once. Put each right and send the whole offer again.
 
 Dan gave a standing answer for choices that can be undone (2026-12-22, `versions` in
 `~/.claude/hooks/lib/standing-answers.json`). Where the version you recommend takes nothing away,
-deletes no file, adds no recurring cost and touches no safety control, and the job is not a visual
-design, the guard records it as chosen by that answer and shows him a line. The tool's answer then
+deletes no file, adds no recurring cost and touches no safety control, and the job is neither a
+visual design nor a message to other people, the guard records it as chosen by that answer and shows him a line. The tool's answer then
 says which version to build and hands you no picker: claim it, build it, and list it under "Decided
-for you" in the reply with the version not taken, so he can reverse it. State those facts as they
-are: a cost or a control left out of the offer to skip his picker takes a decision that is his. An
-offer sent again with `replaces` is always asked.
+for you" in the reply with the version not taken. Where he wants
+the other one, send the whole offer again with `replaces` set to that offer's id: he is then asked,
+and his answer is the one built, even after a claim. State those facts as they
+are: a cost or a control left out of the offer to skip his picker takes a decision that is his.
 
 ### Asking
 
@@ -563,7 +565,8 @@ picker, and the job still goes ahead as it was asked for. Away mode with somebod
 is not such a case until #5019 lands: the guard refuses a release there, so ask the picker.
 
 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
-   Do not ask the picker.
+   Where the answer says his standing answer settled it, do what it says and skip the rest of this
+   list. Otherwise do not ask the picker.
 2. Load `mcp__bigger-is-better__release` with ToolSearch, then call it with `offer`, the id the offer tool gave, and `path`, the
    absolute path of a file or folder the job is about to change. The guard reads for itself whether
    anybody can answer: the session start's own word on whether somebody is at the prompt, then

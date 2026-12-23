@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
-import { byShellOnly, lessonsByShell, pickerOnly } from '../hooks/rules.ts'
+import { approvalOf, byShellOnly, lessonsByShell, pickerOnly } from '../hooks/rules.ts'
 import { unknownRemedy, type HandedUnknown } from '../hooks/rules.ts'
 import { NO_FACTS, cannotHold, cannotName, coversFacts, entriesTouched, factNames, factsAsk, factsSaid, heldToFacts, lessonFacts, notCovered, unnamed, unshownName } from '../hooks/rules.ts'
 import { SHAPED, entryOf, without } from './lessons-shaped.ts'
@@ -2872,4 +2872,14 @@ test("Dan's Delete for a note said to be deleted outright does not cover the sam
   expect(coversRemoval(approval([lost]), [plain], [])).toBe(false)
   expect(coversRemoval(approval([lost]), [gone(`${MEM}/a.md`, { sharedAt: '~/Desktop/other/a.md' })], [])).toBe(false)
   expect(coversRemoval(approval([lost]), [lost], [])).toBe(true)
+})
+
+const LESSON_APPROVAL = { id: 'lesson-1', key: 'lesson:x', files: ['~/.claude/LESSONS.md'], until: 0, lesson: 'x' }
+test('an approval his standing answer gave is named as the standing answer, never as an answer he pressed', () => {
+  expect(approvalOf({ ...LESSON_APPROVAL, standing: '2026-12-01' }, 'you')).toBe('The approval your standing answer of 2026-12-01 gave')
+  expect(approvalOf({ ...LESSON_APPROVAL, standing: '2026-12-01' }, 'dan')).toBe("The approval Dan's standing answer of 2026-12-01 gave")
+})
+test('an approval he pressed keeps the name of what he pressed', () => {
+  expect(approvalOf(LESSON_APPROVAL, 'you')).toBe(`The ${pressed(LESSON_APPROVAL)} you gave`)
+  expect(approvalOf(LESSON_APPROVAL, 'dan')).toBe(`Dan's ${pressed(LESSON_APPROVAL)}`)
 })

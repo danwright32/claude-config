@@ -54,7 +54,7 @@ describe('needsFault', () => {
       expect(needsFault(asks(line), { needs: 'only-dan-knows' })).toContain('"Needs you: "')
   })
   test("a picker a guard or a standing rule words is asked under that guard's or rule's own source", () => {
-    for (const source of ['bigger-is-better:o1', 'bigger-is-better-owed:r1', 'design-round-guard:7', 'area-check:h1', 'durable-lesson', 'ask-before-saving:s1', 'lesson-merge', 'db-apply', 'next-issue', 'issue-review'])
+    for (const source of ['bigger-is-better:o1', 'bigger-is-better-owed:r1', 'design-round-guard:7', 'area-check:h1', 'durable-lesson', 'ask-before-saving:s1', 'lesson-merge', 'db-apply', 'next-issue', 'issue-review', 'merge-quiz'])
       expect(needsFault([RETENTION], { source })).toBeUndefined()
   })
   test('a source of no guard or rule exempts nothing, one that only starts like one included', () => {

@@ -29,7 +29,10 @@ import { replacedTold, toolParts, unkept } from './passes.ts'
 import { event } from './records.ts'
 import { picksUnnamed } from './results.ts'
 import { step } from './step.ts'
-import { offeredAgain, pickListed, type Unclaimed } from './unclaimed.ts'
+import { pickedBy, standingSince } from './standing-answers.ts'
+import { offeredAgain, pickKept, pickListed, picksBy, type Unclaimed } from './unclaimed.ts'
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
 // How many picks an offer's answer names before it counts the rest.
 const LISTED_MAX = 5
@@ -41,10 +44,10 @@ const AGAIN_HOW =
 const unbuiltSaid = (picks: readonly Unclaimed[], now: number): string => {
   const first = picks[0]
   if (first === undefined) return ''
-  if (picks.length === 1) return ` This session holds Dan's pick of ${pickListed(first, now)} with no claim and no dispatch under it. If this offer is that job offered again, ${AGAIN_HOW}`
+  if (picks.length === 1) return ` This session holds ${pickedBy(first.since).his} of ${pickListed(first, now)} with no claim and no dispatch under it. If this offer is that job offered again, ${AGAIN_HOW}`
   const more = picks.length > LISTED_MAX ? [`and ${picks.length - LISTED_MAX} more`] : []
   const listed = [...picks.slice(0, LISTED_MAX).map(p => pickListed(p, now)), ...more].join('; ')
-  return ` This session holds ${picks.length} of Dan's picks of a bigger version with no claim and no dispatch under them: ${listed}. If this offer is one of those jobs offered again, ${AGAIN_HOW}`
+  return ` This session holds ${picksBy(picks).his} of a bigger version with no claim and no dispatch under them: ${listed}. If this offer is one of those jobs offered again, ${AGAIN_HOW}`
 }
 
 type Old = { pick: Unclaimed } | { why: string; said: string }
@@ -62,12 +65,13 @@ async function oldPick($: EngineInterface, old: string): Promise<Old> {
   if (s === undefined) return { why: 'not-stored', said: `no offer is stored under ${old}` }
   if (s.state === 'pending') return { why: 'pending', said: `offer ${old} still waits on Dan's choice, so it holds no pick` }
   if (s.state === 'declined' || s.picked === undefined) return { why: 'no-pick', said: `offer ${old} was closed with no pick` }
-  if (s.picked.picked !== 'bigger') return { why: 'not-bigger', said: `Dan did not pick the bigger version of offer ${old}, so nothing waits to be built under it` }
+  const settled = standingSince(s.picked) !== undefined
+  if (!settled && s.picked.picked !== 'bigger') return { why: 'not-bigger', said: `Dan did not pick the bigger version of offer ${old}, so nothing waits to be built under it` }
   const session = await $.session.id()
   if (s.picked.session !== session) return { why: 'another-session', said: `Dan answered offer ${old} in another session, and only that session can say its job is offered again` }
   const by = await offeredAgain($, old, session)
   if (by !== undefined) return { why: 'replaced', said: `offer ${by} already took the place of that pick, and Dan has answered it` }
-  const pick = (await picksUnnamed($)).picks.find(p => p.offer === old)
+  const pick = settled ? pickKept(s) : (await picksUnnamed($)).picks.find(p => p.offer === old)
   // What is left of a bigger pick of this session once none has replaced it is one something names.
   if (pick === undefined) return { why: 'named', said: `a claim or a dispatch is on record under offer ${old}, or a record of its claims the guard cannot read, so its pick is not one nothing was built under` }
   return { pick }
@@ -80,8 +84,10 @@ async function refusedReplaces($: EngineInterface, id: string, agent: string | n
 }
 
 // What the main session is told of the bigger picks it holds that nothing names. Never throws.
-async function unbuiltNow($: EngineInterface): Promise<string> {
-  const read = await step($, "read this session's bigger picks that nothing names", 'the offer just stored says nothing of them', async () => unbuiltSaid((await picksUnnamed($)).picks, await $.clock.now()))
+async function unbuiltNow($: EngineInterface, justStored: string): Promise<string> {
+  const read = await step($, "read this session's bigger picks that nothing names", 'the offer just stored says nothing of them', async () =>
+    unbuiltSaid((await picksUnnamed($)).picks.filter(p => p.offer !== justStored), await $.clock.now()),
+  )
   return 'said' in read ? '' : read.value
 }
 
@@ -92,7 +98,7 @@ async function offered($: EngineInterface, input: Record<string, unknown>, callI
     const taken = await takeOffer($, offer, id, agent)
     if ('deny' in taken) return taken
     // An agent cannot know which job an earlier pick of the session was, so only the main session is told.
-    return { result: `${taken.stored}${agent === null ? await unbuiltNow($) : ''} ${taken.ask}` }
+    return { result: `${taken.stored}${agent === null ? await unbuiltNow($, id) : ''} ${taken.ask}` }
   }
   if (typeof replaces !== 'string' || !OFFER_ID.test(replaces)) return refusedReplaces($, id, agent, 'not-an-id', '"replaces" is not the id of an offer')
   const old = await step($, `read the pick offer ${id} says it replaces`, 'the offer was not stored', () => oldPick($, replaces))
@@ -101,12 +107,19 @@ async function offered($: EngineInterface, input: Record<string, unknown>, callI
   if (!('pick' in found)) return refusedReplaces($, id, agent, found.why, found.said)
   const taken = await takeOffer($, offer, id, agent, replaces)
   if ('deny' in taken) return taken
-  if (taken.unkept !== undefined) return { result: `${taken.stored} ${taken.unkept} Dan's pick under offer ${replaces} still counts as one nothing was built under: tell him so in one line. ${taken.ask}` }
+  if (taken.unkept !== undefined) return { result: `${taken.stored} ${taken.unkept} ${capital(pickedBy(found.pick.since).his)} under offer ${replaces} still counts as one nothing was built under: tell him so in one line. ${taken.ask}` }
+  const by = pickedBy(found.pick.since)
+  if (found.pick.since !== undefined) {
+    await step($, 'show Dan that an offer takes the place of a pick made for him', 'the offer and its record stand, and he was not shown the line', async () =>
+      $.ui.log(`${GUARD_SAID} took offer ${id} in place of ${by.yours} on offer ${replaces}. You are asked which version to build, and your answer is the one built.`),
+    )
+    return { result: `${taken.stored}${replacedTold.settled(`${by.his} on offer ${replaces}`, id)} ${taken.ask}` }
+  }
   const pick = pickListed(found.pick, await $.clock.now())
   await step($, 'show Dan that an offer takes the place of a pick of his', 'the offer and its record stand, and he was not shown the line', async () =>
-    $.ui.log(`${GUARD_SAID} took offer ${id} as offered in place of your pick of ${pick}, which has no job claimed under it. Once you answer offer ${id}, that pick no longer counts as one nothing was built under.`),
+    $.ui.log(`${GUARD_SAID} took offer ${id} as offered in place of ${by.yours} of ${pick}, which has no job claimed under it. Once you answer offer ${id}, that pick no longer counts as one nothing was built under.`),
   )
-  return { result: `${taken.stored}${replacedTold.pick(`Dan's pick of ${pick}`)} ${taken.ask}` }
+  return { result: `${taken.stored}${replacedTold.pick(`${by.his} of ${pick}`)} ${taken.ask}` }
 }
 
 /** The feature of a job offered again: the hook that takes an offer, with what it says it replaces. */

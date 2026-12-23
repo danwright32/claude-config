@@ -2141,6 +2141,15 @@ test('a lesson is added under his standing answer with no question, and never sa
   expect(refusalOf(await call($, addLesson))).toContain(PICKER_ONLY)
 })
 
+test('a lesson approval his standing answer gave lapses in its own words, never as an answer he pressed', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT, [STANDING_FILE]: standingFor('lessons') } })
+  await proposeLesson($, w, undefined)
+  await w.clock.advance(APPROVAL_MS)
+  expect(w.toasts.join('\n')).toContain(`The approval your standing answer of 2026-12-01 gave for saving to ${LESSONS_SHOWN} lapsed after 10 minutes unused`)
+  expect(notesOf(w)).toContain("The approval Dan's standing answer of 2026-12-01 gave on saving this to")
+  expect(w.toasts.join('\n')).not.toContain('you gave')
+})
+
 test('his standing answer covers only the lesson the picker carried, and only one the picker would have taken', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT, [STANDING_FILE]: standingFor('lessons') } })
   expect(refusalOf(await call($, addLesson))).toContain(PICKER_ONLY)
