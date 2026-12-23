@@ -299,6 +299,7 @@ import time
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 import kernel_readings  # noqa: E402
+import os_clock  # noqa: E402
 import verification as v  # noqa: E402
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -1373,12 +1374,10 @@ KERNEL_STOOD_IN = (". Sandbox reports were lost in this run (%s), so that readin
                    " so one whose report was lost was seen by nobody")
 
 
-def stamp_time(stamp):
-    """When a line of the stream was written, by its own stamp, in seconds on the wall clock, or
-    None for a line that carries no stamp this reader can read."""
+def stamp_time(stamp, clock):
     try:
-        return datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
-    except (TypeError, ValueError):
+        return os_clock.on_wall_by(datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f%z").timestamp(), clock)
+    except (TypeError, ValueError, os_clock.Unread):
         return None
 
 
@@ -2154,8 +2153,7 @@ class Kernel:
             self._fail("a line of the kernel's connection log could not be handled: %s: %s" % (type(e).__name__, e))
 
     def _when(self, stamp):
-        """When the kernel wrote a line, by its own stamp, or now for a line that carries none."""
-        at = stamp_time(stamp)
+        at = stamp_time(stamp, self.clock)
         return self.clock() if at is None else at
 
     def _connect(self, got, stamp):
@@ -2957,7 +2955,7 @@ class Monitor:
                     # Under setup's profile. When the kernel wrote the line, by the line's own
                     # stamp, is what tells a connection made while setup ran from one a process
                     # setup left running made later (see _placed): null where no stamp can be read.
-                    rec["by"], rec["t"] = "setup", stamp_time(ev.get("timestamp"))
+                    rec["by"], rec["t"] = "setup", stamp_time(ev.get("timestamp"), self.clock)
                 if mismatch:
                     # Recorded by the kernel's word and marked, and judge() never calls it clean.
                     rec["mismatch"] = True
