@@ -783,6 +783,20 @@ cost_run(){ # cost_run <runner> <store, or empty> [deal file] -> output in cost_
   fi
 }
 HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL=1 bash "$CG/hooks/run-all-tests.sh" > "$CG/deal.tsv" 2>/dev/null
+export WALL_YARDSTICK_UNIT=0.07 SUITE_WALL_TIMEOUT=5
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
+{ [ "$cost_rc" -eq 0 ] && grep -qE 'over the 2s ceiling but inside the 4s it scales to on this run, which was 1\.75 times slower .* t/test-slow\.sh \([3-4]s\)' <<< "$cost_out" \
+    && ! grep -qE '^  t/test-slow\.sh took' <<< "$cost_out"; } \
+  && check "#5677 a suite over half the wall limit on a run its yardstick reads as 1.75 times slower is judged against the ceiling scaled to it, and named" ok \
+  || check "#5677 a suite over half the wall limit on a run its yardstick reads as 1.75 times slower is judged against the ceiling scaled to it, and named" "rc=$cost_rc: $(grep -iE 'ceiling|wall limit|SUITES|yardstick' <<< "$cost_out" | tr '\n' ' ')"
+export WALL_YARDSTICK_UNIT=0.1
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
+{ [ "$cost_rc" -eq 0 ] && grep -qF 'cost NOT MEASURED this run for the suites over the 2s ceiling: this run was 2.50 times slower' <<< "$cost_out" \
+    && grep -qE '^  t/test-slow\.sh took [3-9]s$' <<< "$cost_out"; } \
+  && check "#5677 and on a run so slow the scaled ceiling reaches the wall limit, the suite is named as not measured, never failed or passed" ok \
+  || check "#5677 and on a run so slow the scaled ceiling reaches the wall limit, the suite is named as not measured, never failed or passed" "rc=$cost_rc: $(grep -iE 'ceiling|wall limit|SUITES|yardstick|MEASURED' <<< "$cost_out" | tr '\n' ' ')"
+unset SUITE_WALL_TIMEOUT
+export WALL_YARDSTICK_UNIT=0.040
 cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
 { [ "$cost_rc" -ne 0 ] \
     && grep -qE '^  t/test-slow\.sh took [3-9]s, over the 2s ceiling' <<< "$cost_out" \
@@ -876,6 +890,7 @@ for _sw in abc 0 1.5; do
     || check "#4987 a factor of '$_sw' fails rather than judging nothing" "rc=$cost_rc: $(grep -iE 'ceiling|JUDGED|FAILED' <<< "$cost_out" | tr '\n' ' ')"
 done
 unset SUITE_WALL_SCALE
+unset WALL_YARDSTICK_UNIT
 # The limit has ONE home. A copy of the deadline library that no longer says it leaves the part
 # unable to judge anything, and that is a red, never a quiet pass (L98).
 grep -v '^SUITE_WALL_DEFAULT=' "$DIR/../payload/hooks/lib/suite-deadline.sh" > "$CG/hooks/lib/suite-deadline.sh"

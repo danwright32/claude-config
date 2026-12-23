@@ -39,6 +39,7 @@ DEADLINE=60
 id_of(){ printf '%s' "$1" | { shasum -a 256 2>/dev/null || sha256sum; } | awk '{ print substr($1, 1, 10) }'; }
 
 # ---- the fixture: as many lines to an entry as the real file, rules wrapped with mixed whitespace ----
+. "$HERE/../payload/hooks/lib/wall-yardstick.sh"
 . "$HERE/../payload/hooks/lib/whole-number.sh" && declare -F whole_above_zero >/dev/null || {
   echo "FAIL: $(basename "$0"): lib/whole-number.sh is missing, so the size of the real lessons file cannot be read."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -95,15 +96,17 @@ while [ "$i" -lt 8 ]; do
   LOOKUP_PIDS+=("$!")
   i=$((i + 1))
 done
+wall_begin eight-lookups
 start="$(date +%s)"
+LOOKUP_HANG_S=300
 while :; do
   running=0
   for p in "${LOOKUP_PIDS[@]}"; do kill -0 "$p" 2>/dev/null && running=$((running + 1)); done
   [ "$running" -eq 0 ] && break
-  [ $(( $(date +%s) - start )) -ge "$DEADLINE" ] && break
+  [ $(( $(date +%s) - start )) -ge "$LOOKUP_HANG_S" ] && break
   sleep 0.2
 done
-took=$(( $(date +%s) - start ))
+wall_within "$DEADLINE"; within_rc=$?; took="$WALL_TOOK"
 
 i=0
 while [ "$i" -lt 8 ]; do
@@ -113,7 +116,7 @@ while [ "$i" -lt 8 ]; do
     kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
   else
     wait "$p"; rc=$?
-    check "lookup $((i + 1)) of 8 (lesson ${WANT_ID[$i]}) returned within ${DEADLINE}s of starting with seven others" true
+    check "lookup $((i + 1)) of 8 (lesson ${WANT_ID[$i]}) returned within ${DEADLINE}s of starting with seven others ($WALL_SAID)" [ "$within_rc" -eq 0 ]
     out="$(cat "$OUT/$i.out")"
     check "lookup $((i + 1)) of 8 exited 0 (got $rc: $(head -c 300 "$OUT/$i.err"))" [ "$rc" -eq 0 ]
     check "lookup $((i + 1)) of 8 printed the id it was asked for" has "$out" "id: ${WANT_ID[$i]} "

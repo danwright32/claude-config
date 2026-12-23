@@ -23,6 +23,8 @@ and the row is UNMEASURED, never passed or failed.
         prints the seconds since <clock>, exiting 0 when at least <seconds>, else 1.
     wall_yardstick.py unit
         prints one reading of the yardstick, in seconds.
+    wall_yardstick.py factor <unit> [<unit> ...]
+        prints how many times slower than a quiet Mac the slowest of those readings is, at least 1.
 
 WALL_YARDSTICK_UNIT=<seconds> sets the yardstick's reading rather than measuring it, for a test of
 this helper's own verdicts.
@@ -76,8 +78,8 @@ def begin(name=""):
     return t0, u
 
 
-def judge(t0, unit_before, ceiling, fault=None):
-    took = time.monotonic() - t0
+def judge(t0, unit_before, ceiling, fault=None, took=None):
+    took = time.monotonic() - t0 if took is None else took
     f = factor(unit_before, unit())
     bound = ceiling * f
     if fault is not None and bound >= fault:
@@ -97,9 +99,11 @@ def said(v):
     return text
 
 
-def within(started, ceiling, fault=None, what="a timed row", err=None):
-    """For a python row: started is begin()'s pair. True within, False over; unmeasured says so on err and is True."""
-    v = judge(started[0], started[1], ceiling, fault)
+def within(started, ceiling, fault=None, what="a timed row", err=None, took=None):
+    """For a python row: started is begin()'s pair. True within, False over; unmeasured says so on err and is True.
+    took, when given, is the span judged in place of the time since begin: the fastest of several readings
+    taken after it, say, each of which called plant() inside its own timing."""
+    v = judge(started[0], started[1], ceiling, fault, took)
     if v["verdict"] == "unmeasured":
         print("SUITE-PART-UNMEASURED %s: %s (claude-config#5677)" % (what, said(v)), file=err or sys.stderr)
     return v["verdict"] != "over", said(v)
@@ -129,6 +133,9 @@ def main(argv):
             return 0 if took >= _num(argv[3]) else 1
         if cmd == "unit" and len(argv) == 2:
             print("%.4f" % unit())
+            return 0
+        if cmd == "factor" and len(argv) >= 3:
+            print("%.2f" % factor(*[_num(a) for a in argv[2:]]))
             return 0
     except ValueError:
         pass

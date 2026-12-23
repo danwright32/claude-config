@@ -3,9 +3,9 @@
 
 A row that fails when its subject takes more than a few seconds fails on a busy Mac with nothing
 wrong, and costs a rerun of a pull request's checks. Every such row goes through the shared
-yardstick, lib/wall_yardstick.py (lib/wall-yardstick.sh from a shell suite, and
-mods/mod-kit/tests/yardstick.ts from a mod's tests), which scales the ceiling by how slow this run
-is. This finds the next one written by hand.
+yardstick, lib/wall_yardstick.py (lib/wall-yardstick.sh from a shell suite), which scales the
+ceiling by how slow this run is, or judges a count of the work, or the ratio of two spans timed
+turn about in the same run. This finds the next one written by hand.
 
 WHAT IT LOOKS FOR, in a test file (test-*.sh, test_*.py, *.test.ts), the stand ins and scripts it
 writes included, on any line that is not a comment:
@@ -13,8 +13,12 @@ writes included, on any line that is not a comment:
     clock readings, compared with -lt, -le, -gt or -ge, or held in a name that is compared so;
   - python: `time.monotonic()`, `time.time()` or `time.perf_counter()` less a reading, compared with
     < <= > >= or handed to assertLess, assertGreater and their kin, or held in a name compared so;
-  - typescript: any `performance.now()`, which reads nothing but elapsed time, and `Date.now()` less
-    a reading of it.
+  - typescript, in a *.test.ts: `performance.now()` or `Date.now()` less a reading, compared with
+    < <= > >= or handed to toBeLessThan or toBeGreaterThan, or held in a name expected so. A ratio
+    of two spans is a same run yardstick and is not reported. A mod test a shell suite writes as a
+    fixture is not read as typescript: it is a checker's input, run by nothing but that checker.
+It does not see a span returned from a function and compared where it is called, a span carried
+through arithmetic into another name, or a span compared in a file named other than above.
 A comparison against the hang ceiling (a bound naming HANG: `$HANG_S`, `$FAKE_HANG_S`) is a
 stand in's own way out of a hang that only a hang reaches, not a judgement of speed, and is not
 reported. Nor is a reading compared with a moment rather than a span (`$SECONDS -ge $deadline`).
@@ -63,19 +67,20 @@ def alt(names):
     return "|".join(re.escape(n) for n in sorted(names)) or "(?!)"
 
 
-def elapsed_pattern(names):
+def elapsed_pattern(names, typescript):
     a = alt(names)
+    if typescript:
+        return re.compile(r"(?:Date|performance)\.now\(\)\s*-\s*\b(?:" + a + r")\b")
     sh_side = r"(?:" + SH_CLOCK + r"|\$?\{?\b(?:" + a + r")\b\}?)"
     sh = r"\(\(\s*" + sh_side + r"\s*-\s*\$?\{?\b(?:" + a + r")\b\}?\s*\)\)"
     py = r"(?:[\w.]*\.)?" + PY_CLOCK + r"\s*-\s*\b(?:" + a + r")\b"
-    ts = r"(?:Date|performance)\.now\(\)\s*-\s*\b(?:" + a + r")\b"
-    return re.compile(r"(?:" + sh + r"|" + py + r"|" + ts + r")")
+    return re.compile(r"(?:" + sh + r"|" + py + r")")
 
 
 def judge_file(path, text):
     lines = text.split("\n")
     names = clock_names(lines)
-    elapsed = elapsed_pattern(names)
+    elapsed = elapsed_pattern(names, path.endswith(".ts"))
     spans = set()
     for ln in lines:
         if comment(ln):
@@ -87,6 +92,7 @@ def judge_file(path, text):
     s = alt(spans)
     span_sh = re.compile(r"(?:\$\{?\b(?:" + s + r")\b\}?\"?\s*" + SH_CMP + r"\s*(\S+))|(?:\(\(\s*\b(?:" + s + r")\b\s*" + PY_CMP + r"\s*([^)]+))")
     span_py = re.compile(r"\b(?:" + s + r")\b\s*" + PY_CMP + r"\s*([\w.]+)|" + PY_ASSERT + r"\s*\b(?:" + s + r")\b\s*,\s*([^,)]+)")
+    span_ts = re.compile(r"expect\(\s*\b(?:" + s + r")\b\s*\)\s*\.\s*(?:toBeLessThan|toBeGreaterThan)")
     found = []
     for i, ln in enumerate(lines, 1):
         if comment(ln):
@@ -107,7 +113,7 @@ def judge_file(path, text):
                 bound = next((g for g in m.groups() if g), "")
                 if not HANG.search(bound):
                     hit = ln
-        if hit is None and path.endswith(".ts") and "performance.now()" in ln:
+        if hit is None and spans and span_ts.search(ln):
             hit = ln
         if hit is not None:
             found.append((i, ln.strip()))
@@ -115,7 +121,7 @@ def judge_file(path, text):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", required=True)
     args = ap.parse_args(argv[1:])
     bad = []

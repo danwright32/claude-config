@@ -111,16 +111,21 @@ probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
 $probe"
 {
   printf 'const t = %s\n' "$_P"
+  printf 'expect(%s - t).toBeLessThan(100)\n' "$_P"
+  printf 'const took = %s - t\n' "$_P"
+  printf 'expect(took).toBeLessThan(50)\n'
   printf 'const a = %s\n' "$_N"
-  printf 'expect(%s - a).toBeLessThan(100)\n' "$_N"
+  printf 'expect(%s - a < 10).toBe(true)\n' "$_N"
   printf 'const at = %s - 86400000\n' "$_N"
-  printf "import { timed } from './mod-kit/tests/yardstick.ts'\n"
+  printf 'const ratio = took / Math.max(other, 0.05)\n'
+  printf 'expect(ratio).toBeLessThan(4)\n'
+  printf 'return %s - t\n' "$_P"
 } > "$TMPROOT/payload/mods/m/tests/probe.test.ts"
 probe="$(printf 'payload/mods/m/tests/probe.test.ts\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
 probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
-[ "$probe_rc" = 1 ] && [ "$probe_lines" = "1 3 " ] \
-  && check "a mod test's own clock is reported, and a fixture's date and the shared helper are not" ok \
-  || check "a mod test's own clock is reported, and a fixture's date and the shared helper are not" "exit $probe_rc, lines '$probe_lines' where 1 3 were wanted:
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "2 4 6 " ] \
+  && check "a mod test's span held to a bound is reported, and a fixture's date, a ratio of two spans and a span handed back are not" ok \
+  || check "a mod test's span held to a bound is reported, and a fixture's date, a ratio of two spans and a span handed back are not" "exit $probe_rc, lines '$probe_lines' where 2 4 6 were wanted:
 $probe"
 cp "$TMPROOT/payload/hooks/test-probe.sh" "$TMPROOT/payload/hooks/probe-not-a-test.sh"
 probe="$(printf 'payload/hooks/probe-not-a-test.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
@@ -129,6 +134,9 @@ probe="$(printf 'payload/hooks/probe-not-a-test.sh\n' | python3 "$SCAN" --root "
 # ---------------------------------------------------------------------------
 # The real tree: none at all, anywhere.
 # ---------------------------------------------------------------------------
+LEFT_TO_OTHERS="payload/skills/verification-guides/scripts/test_egress.py 5625
+payload/skills/verification-guides/scripts/test_egress_refusing.py 5625
+payload/skills/verification-guides/scripts/test_shoot_native.py 5625"
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
   echo "SUITE-PART-UNMEASURED the repository's own tests, because $DIR/.. is not the payload of a claude-config checkout"
 else
@@ -137,13 +145,24 @@ else
   [ "$tests_n" -gt 0 ] && check "the tests to judge were listed ($tests_n)" ok \
     || check "the tests to judge were listed" "lib/repo-files.sh gave no test for $ROOT, so nothing below was read"
   found="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT")"; found_rc=$?
+  while read -r left_path left_issue; do
+    [ -n "$left_path" ] || continue
+    left_n="$(printf '%s\n' "$found" | grep -c -F "$left_path:")"
+    if [ "$left_n" -gt 0 ]; then
+      echo "SUITE-PART-UNMEASURED $left_path: $left_n wall clock rows left to claude-config#$left_issue, whose work holds that file (claude-config#5677)"
+      found="$(printf '%s\n' "$found" | grep -v -F "$left_path:")"
+    else
+      check "$left_path is held out of this check only while it has rows" "it has none left, so take it out of LEFT_TO_OTHERS in $(basename "$0")"
+    fi
+  done <<< "$LEFT_TO_OTHERS"
+  [ -z "$found" ] && found_rc=0
   [ "$found_rc" = 0 ] && [ -z "$found" ] \
     && check "no test judges its subject by the wall clock outside the shared yardstick" ok \
     || check "no test judges its subject by the wall clock outside the shared yardstick" "exit $found_rc; these do, and a busy Mac fails them with nothing broken:
 $found
   Time the subject with wall_begin and judge it with wall_within <quiet Mac seconds> [<the fault's own wait>]
-  from hooks/lib/wall-yardstick.sh (wall_yardstick.within from python, timed() from mod-kit/tests/yardstick.ts),
-  or judge a count of the work done instead."
+  from hooks/lib/wall-yardstick.sh (wall_yardstick.begin and within from python), or judge a count
+  of the work done, or the ratio of two spans timed turn about in the same run, instead."
 fi
 
 echo "passed: $pass, failed: $fail"

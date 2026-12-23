@@ -1505,7 +1505,7 @@ if [ "$SUITE_TIMEOUT" -gt 0 ] || [ "$SUITE_STALL_TIMEOUT" -gt 0 ]; then
         cur="$(cat "$mark" 2>/dev/null || true)"
         if [ "$cur" != "$last" ]; then last="$cur"; moved="$now"; fi
         if [ "$stall" -gt 0 ] && [ "$(( now - moved ))" -ge "$stall" ]; then why=stall; break; fi
-        if [ "$ceiling" -gt 0 ] && [ "$(( now - start ))" -ge "$ceiling" ]; then why=ceiling; break; fi
+        if [ "$ceiling" -gt 0 ] && [ "$now" -ge "$(( start + ceiling ))" ]; then why=ceiling; break; fi
       done
       where="$(cat "$mark" 2>/dev/null)"
       echo "" >&2
@@ -1652,7 +1652,7 @@ suite_lock_wait_more(){   # $1 = who holds it, as the refusal names them
   else
     _lk_waited=$(( $(date +%s) - _lk_wait_start ))
   fi
-  [ "$_lk_waited" -lt "$SUITE_LOCK_WAIT" ] || return 1
+  [ "$(date +%s)" -lt "$(( _lk_wait_start + SUITE_LOCK_WAIT ))" ] || return 1
   if [ -z "$_lk_wait_said" ]; then
     _lk_wait_said="$1"
     echo "test suite: another run holds the suite lock: $1. Waiting up to ${SUITE_LOCK_WAIT}s for it to finish rather than refusing, because SUITE_LOCK_WAIT asked for a wait (run-all-tests.sh asks on a local run)." >&2
@@ -2314,6 +2314,11 @@ SUITE_LOAD_FIGURE=""
 # refuses rather than guessing a ceiling.
 if ! . "${SCRIPT%/*}/payload/hooks/lib/hang-wait.sh"; then
   echo "FAIL: ${SCRIPT%/*}/payload/hooks/lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
+if ! . "${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh"; then
+  echo "FAIL: ${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh is missing, so this suite's timed rows have no yardstick."
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 fi
@@ -21477,12 +21482,12 @@ check "#1863 and each session's release lifts its own" "[ ! -e '$H63_HOLD' ]"
   printf '%s %s %s session=%s B holds on\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" "somehost" "$H63_B"
 } > "$H63_HOLD"
 printf '%s\n' "$$" > "$H63_HOLD.lock"
-t63_0="$(date +%s)"
+wall_begin status-under-held-lock
 out_63l="$(h63_a SYNC_HOLD_LOCK_WAIT=60 bash "$SCRIPT" status 2>&1 || true)"
-t63_1="$(date +%s)"
+wall_within 30 60; t63_rc=$?
 rm -f "$H63_HOLD.lock"
-dbg "#1863 status under a held lock took $(( t63_1 - t63_0 ))s"
-check "#1863 status under a held hold lock does not wait out the lock's minute" "[ $(( t63_1 - t63_0 )) -lt 60 ]"
+dbg "#1863 status under a held lock $WALL_SAID"
+check "#1863 status under a held hold lock does not wait out the lock's minute" "[ $t63_rc = 0 ]"
 check "#1863 and still lists the live hold" "line_has \"\$out_63l\" 'watcher hold' 'B holds on'"
 check "#1863 and leaves the expired line for a later reading to clear" "grep -q 'A ran out again' '$H63_HOLD'"
 h63_b bash "$SCRIPT" release >/dev/null 2>&1 || true

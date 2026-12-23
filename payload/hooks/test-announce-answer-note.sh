@@ -19,6 +19,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 # The cases that take his answer wait for the picker check's verdict, never on how fast a loaded
 # machine starts node, as test-db-write-ask.sh says (claude-config#5043). The library's own
 # deadline for reading pickers back (CHECK_SECONDS in lib/announce-approval.py) still bounds it.
@@ -260,17 +261,17 @@ check "the long transcript is the measured size: about 20 MB and 10,000 lines" "
 H="$(hash_file "$F")"
 P="$(aaf_talk "$T" put acme/widget "$F")"
 PAYLOAD_LONG="$(AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$T" payload "$P" acme/widget "$F")"
-began="$(python3 -c 'import time; print(time.monotonic())')"
+wall_begin answer-note-20mb-hook
 r="$(hook "$PAYLOAD_LONG")"
-took="$(python3 -c 'import sys, time; print("%.2f" % (time.monotonic() - float(sys.argv[1])))' "$began")"
+wall_within 8 15; hook_rc=$?; took="$WALL_TOOK"
 check "#3789 the hook finds the picker in a 20 MB transcript and notes it with the file's hash, in silence ($took s)" "$([[ "$r" == "0||" ]] && has answered "$P" '"held": true' "\"hash\": \"$H\"" && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
-check "#3789 inside the hook's 15 seconds, with room ($took s)" "$(python3 -c 'import sys; print("ok" if float(sys.argv[1]) < 8 else "the hook took " + sys.argv[1] + " seconds", end="")' "$took")"
+check "#3789 inside the hook's 15 seconds, with room ($took s)" "$([ "$hook_rc" = 0 ] && echo ok || echo "the hook $WALL_SAID")"
 hook_took="$took"
 aaf_talk "$T" answer "$P" acme/widget "$F"
-began="$(python3 -c 'import time; print(time.monotonic())')"
+wall_begin answer-note-read-back
 r="$(helper_asks "$H" 7)"
-took="$(python3 -c 'import sys, time; print("%.2f" % (time.monotonic() - float(sys.argv[1])))' "$began")"
-check "#3789 and the question that reads it back finds his answer there ($took s)" "$([[ "$r" == "yes|" ]] && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < 8 else 1)' "$took" && echo ok || echo "$r after $took s")"
+wall_within 8; back_rc=$?; took="$WALL_TOOK"
+check "#3789 and the question that reads it back finds his answer there ($took s)" "$([[ "$r" == "yes|" ]] && [ "$back_rc" = 0 ] && echo ok || echo "$r, $WALL_SAID")"
 # The one pass itself, in process, with no start of bash, python3 or node in it: the number the
 # library's NOTED_SESSIONS comment quotes.
 pass_took="$(python3 -B -c 'import importlib.util, sys, time

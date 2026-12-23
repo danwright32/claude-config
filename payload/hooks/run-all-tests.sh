@@ -1482,6 +1482,8 @@ if [ -n "$_deal$_part$_parts" ]; then
 fi
 
 ran="${#suites[@]}"
+_cl_u0=""
+[ -z "$dealt_part" ] || _cl_u0="$(python3 "$SELF_DIR/lib/wall_yardstick.py" unit 2>/dev/null)"
 
 # THIS MAC'S ONE FULL SUITE SLOT (claude-config#2012). The budget above is per run, so five builders'
 # full runs at once on 2026-11-01 meant five budgets on one Mac: load averages of 270 to 410 on 12
@@ -3014,7 +3016,7 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
     _cl_ceil=$(( _cl_limit * SUITE_COST_PERCENT / 100 ))
     # Said in words from the one number, so the sentence cannot drift from what is enforced.
     if [ "$SUITE_COST_PERCENT" -eq 50 ]; then _cl_of="half the"; else _cl_of="$SUITE_COST_PERCENT percent of the"; fi
-    _cl_over=""; _cl_none=""; _cl_n=0; _cl_top=-1; _cl_topname=""
+    _cl_over=""; _cl_none=""; _cl_n=0; _cl_top=-1; _cl_topname=""; _cl_raw=""
     _ci=0
     for suite in ${suites[@]+"${suites[@]}"}; do
       _part_rel "$suite"
@@ -3024,13 +3026,31 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
       else
         _cl_n=$((_cl_n + 1))
         if [ "$_cl_sec" -gt "$_cl_top" ]; then _cl_top="$_cl_sec"; _cl_topname="$_rel"; fi
-        if [ "$_cl_sec" -gt "$_cl_ceil" ]; then
-          _cl_over="$_cl_over  $_rel took ${_cl_sec}s, over the ${_cl_ceil}s ceiling
+        [ "$_cl_sec" -le "$_cl_ceil" ] || _cl_raw="$_cl_raw$_rel $_cl_sec
 "
-        fi
       fi
       _ci=$((_ci + 1))
     done
+    _cl_bound="$_cl_ceil"; _cl_said=""
+    if [ -n "$_cl_raw" ]; then
+      _cl_u1="$(python3 "$SELF_DIR/lib/wall_yardstick.py" unit 2>/dev/null)"
+      if [ -n "$_cl_u0$_cl_u1" ] && _cl_f="$(python3 "$SELF_DIR/lib/wall_yardstick.py" factor "${_cl_u0:-0}" "${_cl_u1:-0}" 2>/dev/null)"; then
+        _cl_bound="$(awk -v c="$_cl_ceil" -v f="$_cl_f" 'BEGIN { b = c * f; printf "%d", (b == int(b)) ? b : int(b) + 1 }')"
+        [ "$_cl_bound" = "$_cl_ceil" ] || _cl_said=" ($_cl_ceil s on a quiet Mac, times $_cl_f for this run's yardstick)"
+      else
+        echo "run-all-tests: the yardstick could not be read at this part's start or end, so its suites are judged against the ${_cl_ceil}s ceiling unscaled."
+      fi
+    fi
+    if [ -n "$_cl_raw" ] && [ "$_cl_bound" -ge "$_cl_limit" ]; then
+      echo "run-all-tests: cost NOT MEASURED this run for the suites over the ${_cl_ceil}s ceiling: this run was $_cl_f times slower than a quiet Mac by its yardstick, so the ceiling scaled to it reaches the ${_cl_limit}s wall limit, and a slow suite cannot be told from a slow run (claude-config#5677):"
+      printf '%s' "$_cl_raw" | awk 'NF { printf "  %s took %ss\n", $1, $2 }'
+    elif [ -n "$_cl_raw" ]; then
+      _cl_over="$(printf '%s' "$_cl_raw" | awk -v b="$_cl_bound" -v said="$_cl_said" 'NF && $2 > b { printf "  %s took %ss, over the %ss ceiling%s\n", $1, $2, b, said }')"
+      [ -z "$_cl_over" ] || _cl_over="$_cl_over
+"
+      _cl_within="$(printf '%s' "$_cl_raw" | awk -v b="$_cl_bound" 'NF && $2 <= b { printf " %s (%ss)", $1, $2 }')"
+      [ -z "$_cl_within" ] || echo "run-all-tests: over the ${_cl_ceil}s ceiling but inside the ${_cl_bound}s it scales to on this run, which was $_cl_f times slower than a quiet Mac by its yardstick, so not failed:$_cl_within"
+    fi
     if [ "$_cl_n" -gt 0 ]; then
       echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit$_cl_from): $_cl_n of $ran suite(s) of this part measured, the slowest $_cl_topname at ${_cl_top}s."
     else
