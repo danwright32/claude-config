@@ -4669,15 +4669,29 @@ because the first reading takes it for text of the expansion. The other readings
 the first cannot be read as well (`( : ${x:-<(echo a } ); echo git push origin HEAD:main | bash
 # }`, where the reading that runs the `<(` finds no end). Two of them are the readings a shell
 may make, zsh's (`=(` run, `<(` and `>(` text) and the one with none run, and each text gets
-those two whatever its length and whatever else was read. Every other combination is one of 32
+those two whatever its length and whatever else was read. In those two, such a word nested more
+than five deep inside others (`PLACES_READ_INSIDE_ONE_ANOTHER`) is taken out of the text that
+holds it, which keeps an empty `=()` in its place, and what it holds is read as a text of its
+own. So a reading gives no command's text more than six times however deep the words nest, and
+nothing they hold is left out: 1,000 such words nested one inside the next read in about 0.6 s, where
+giving every level the whole of what it holds took 17 s. Every other combination is one of 32
 more ways (`WAYS_READ_AT_MOST`), counted over the whole command: the line, each string, heredoc
 and script file it hands a shell, at every depth. Those other ways together read at most 400,000
-characters again (`CHARACTERS_READ_AGAIN_AT_MOST`, each way charged four readings of its text),
-and what a string holds is read once, not once for each way its line is read. So a command
-costs at most about nine more readings of each of its texts and those 400,000 characters: a
-220 KB command of 20,000 short commands that holds five such words reads in about 2 s where
-it read in 0.65 s (measured 2026-12-22 on a loaded machine). A text left with
-ways untried is read by the crude cut too and said to be read crudely. The same holds behind an escaped
+characters again (`CHARACTERS_READ_AGAIN_AT_MOST`, each way charged four readings of its text and
+four more of any text its commands repeat), and what a string holds is read once, not once for
+each way its line is read. A reading of a text gives only the commands no earlier reading of that
+text gave. The reading with its line joins taken out and its escaped dollars bare is a text of
+its own, read once and kept, and of its first reading it too gives only what the text's earlier
+readings did not. On the lines `test-merge-file-word.sh` builds, a command costs at most nine
+more readings of each of its texts and those 400,000 characters, and its records hold at most
+six times the characters of its first reading's records and its own text together: a 220 KB
+command of 20,000 short commands that holds five such words reads in about 2 s where it read in
+0.65 s (measured 2026-12-22 on a loaded machine). That is measured on those lines, not proved of every line. The worst known is
+`eval` five strings deep with an escaped dollar in each: every level reads differently with its
+dollar bare, so what the innermost string holds is given once a level, five times, and at 220 KB
+the command reads in about 5 s where it read in 1.25 s. Nesting `$(` is no part of this and
+costs what it did. A text left with ways untried is read by the crude cut too and said to be
+read crudely. The same holds behind an escaped
 dollar, since a double quoted string a shell is handed holds `\${` as `${` when it is read again
 (`eval "bash \${:-=(cat land.sh)}"`), and where a backslash at a line's end joins two lines
 inside the `${` or between the `=` and its parenthesis. Not
