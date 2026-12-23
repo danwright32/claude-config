@@ -14393,8 +14393,9 @@ was, so code that sets one against the other is a year or a day out there, and o
 wall clock stepped on a real machine (#5625: a stopped run disowned its own processes with the
 clock a day behind, and signaled another program's with it a year ahead). The times the system
 keeps are when a process started, when the machine booted, when it last woke and the stamp it puts
-on a line of its log. One start time is
-compared with another for being the same and for nothing else. Where one has to be set against a
+on a line of its log. Two start times the kernel keeps are compared with each other, for being the
+same and, in `Lineage._merge` of run_session.py, to keep the later process under a process id, and
+never with the wall clock as they stand. Where one has to be set against a
 stamp from the wall clock, it goes through `payload/hooks/lib/os_clock.py` or
 `payload/hooks/lib/os-clock.sh`, the one place the two clocks are reconciled: on Linux by the gap
 between the wall clock and the system's (`/proc/stat` and `/proc/uptime`), and on a Mac, where no
