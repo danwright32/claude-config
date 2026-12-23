@@ -1941,7 +1941,7 @@ mt__unread_route() {  # $1 = command
   MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
   # A git command whose subcommand nothing places is asked last, so a command another route
   # refuses keeps that route's sentence (mt__git_unplaced_route, claude-config#5456).
-  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__handed_script_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1" || mt__git_unplaced_route "$1"
+  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__handed_script_route "$1" || mt__rtk_route "$1" || mt__names_route "$1" || mt__gh_unread_route "$1" || mt__ways_untried_route "$1" || mt__git_unplaced_route "$1"
   MT__ROUTE_RC=$?
   MT__ROUTE_CMD="$key"
   return "$MT__ROUTE_RC"
@@ -2972,7 +2972,10 @@ def reduced(key):
             keep(rest)
     return "\n".join(lines)
 def walk(text, d, depth, me):
-    every = list(sw.every_command(text, d))
+    ways_left_untried = []
+    every = list(sw.every_command(text, d, ways_left_untried=ways_left_untried))
+    if me != "" and ways_left_untried[0]:
+        unread.append(("ways-file", me))
     # The commands that run a file the text itself writes from a program output. The file as it
     # is on disk now is not what will run, so such a command is refused unread, in the command
     # as typed (claude-config#4507).
@@ -3287,10 +3290,27 @@ mt__route_script_unread() {
     found) what="a shell on a file that find or xargs names only as it runs ({})" ;;
     made) what="a script file it writes itself from text that is not written in the command (the output of sed or another program, or a copy of other files)"
           how="Write the script file in a command of its own, and run it in the next one, so its commands are read from the file" ;;
+    ways) what="commands inside words written =(...), <(...) or >(...) in \${...} words, in a command that holds more of those words, or is longer, than every reading of them is made for"
+          how="Write the command with fewer of those words and none inside another, so every reading of it is made" ;;
+    ways-file) what="the script file $2, which holds more words written =(...), <(...) or >(...) in \${...} words, or is longer, than every reading of them is made for"
+          how="Write the script with fewer of those words and none inside another, so every reading of it is made" ;;
+    ways-unasked) what="commands inside words written =(...), <(...) or >(...) in \${...} words, and nothing here could say whether every reading of them was made: python3 or lib/shell-words.py is missing, failed or older than this gate"
+          how="Bring the hooks up to date with claude-sync pull and run the command again, or write it without those words" ;;
     *) what="the script file $2, which is deeper than script files are read" ;;
   esac
   MT_ROUTE_KIND=script
   MT_ROUTE_WHY="this command runs $what, so what it runs cannot be read before it runs, and a merge there would be one no gate reads: nothing would have read the pull request's checks, its lessons review or its changelog record. $how, and run a merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+}
+
+mt__ways_untried_route() {
+  local answer
+  case "$1" in *'$'*'{'*[=\<\>]*'('*|*=*[=\<\>]*'('*) ;; *) return 1 ;; esac
+  answer="$(printf '%s' "$1" | python3 -B "$MT_SHELL_WORDS" ways-untried "$MT_SESSION_DIR" 2>/dev/null)" || answer=""
+  case "$answer" in
+    tried) return 1 ;;
+    untried) mt__route_script_unread ways "" ;;
+    *) mt__route_script_unread ways-unasked "" ;;
+  esac
 }
 
 # rtk in front of a command, with an option of rtk's own the reading does not know.

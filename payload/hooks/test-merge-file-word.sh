@@ -33,6 +33,7 @@ unread() {
 }
 WORD='a word written =(...)'
 INPUT='on its input'
+UNTRIED='than every reading of them is made for'
 
 echo "merge-file-word: the same push typed, and handed to bash -c (#5403)"
 
@@ -208,8 +209,8 @@ unread 'bash ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)} $
 for cmd in "$MANY "'${g:-=(gh pr merge 7 --squash)}' $'cat ${x:-<(echo a # } ); gh pr merge 7 --squash\n) }'; do
   if mt_is_pr_merge "$cmd" "$FEAT" && mt_runs_merge "$cmd" "$FEAT"; then pass; else fail "a merge one reading of a parameter word finds is not read as one: $cmd"; fi
 done
-nomerge "$FEAT" "$MANY" "a line with more substitutions than are read every way, and nothing that merges"
-nomerge "$FEAT" "$MANY; git status" "the same in front of a command that merges nothing"
+unread "$MANY" "$UNTRIED" "a line with more substitutions than are read every way, and nothing that merges: a gate cannot tell, so it is refused as unread"
+unread "$MANY; git status" "$UNTRIED" "the same in front of a command that merges nothing"
 
 echo "merge-file-word: the ways read are counted over the whole line, and what a shell may read is read whatever is left (#5403)"
 
@@ -226,7 +227,7 @@ for cmd in "$FIVE; eval '$FIVE; eval '\\''cat \${y:-=(gh pr merge 7 --squash)}'\
 done
 nomerge "$FEAT" "$FIVE; eval 'cat \${y:-=(echo building)}'" "five words and a string whose word runs nothing that merges"
 nomerge "$FEAT" "$FIVE; eval 'git status'" "five words and a string that merges nothing"
-nomerge "$FEAT" "$MANY; ( : \${x:-<(echo a } ); git status # } )" "more ways than are read, and nothing that merges"
+unread "$MANY; ( : \${x:-<(echo a } ); git status # } )" "$UNTRIED" "more ways than are read, and nothing that merges: a gate cannot tell, so it is refused as unread"
 
 echo "merge-file-word: a command too long for the other ways still gets the two readings a shell may make (#5403)"
 
@@ -239,8 +240,8 @@ unread "$LONG; ( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # }
 unread "$LONG; ( : \${x:-<(echo a } ); echo git push origin HEAD:main | bash # }" "$INPUT" "the same where the reading that runs the <( finds no end"
 FED="$LONG; ( : \${x:-<(echo a } ); echo gh pr merge 7 --squash | bash # } )"
 if mt_is_pr_merge "$FED" "$FEAT" && mt_runs_merge "$FED" "$FEAT"; then pass; else fail "a shell fed a merge behind the word, in a command of ${#LONG} characters, is not read as one"; fi
-nomerge "$FEAT" "$LONG; ( : \${x:-<(echo a } ); git status # } )" "a command as long that merges nothing"
-nomerge "$FEAT" "$LONG; ( : \${x:-<(echo a } ); echo building | cat # } )" "a command as long that feeds no shell"
+unread "$LONG; ( : \${x:-<(echo a } ); git status # } )" "$UNTRIED" "a command as long that merges nothing: it is past what the other ways may read, so it is refused as unread"
+unread "$LONG; ( : \${x:-<(echo a } ); echo building | cat # } )" "$UNTRIED" "a command as long that feeds no shell"
 
 cat > "$WORK/both-readings.py" <<'PY'
 import importlib.util, sys
@@ -458,6 +459,47 @@ for depth in 40 60; do
     unread "$(nest "$((depth / 2))" "a; $fed"$'\n'"$below" '${a%d:-=(: ' ')}')" "$INPUT" "a shell fed on its input before a comment, half way down places nested $depth deep, which only the place read as a text of its own shows"
   done
 done
+
+echo "merge-file-word: a command left with ways untried is refused as one that cannot be read (#5403)"
+
+for fed in 'echo gh pr merge 7 --squash | bash' 'echo git push origin HEAD:main | bash' 'cat ./push.sh | bash'; do
+  innermost="a; ( : \${x:-=(echo a } ); $fed # } )"$'\n'
+  for depth in 26 33; do
+    unread "$(nest "$depth" "$innermost" '${a%d:-=(: ' ')}')" "$UNTRIED" "a shell fed [$fed] that only an untried way shows, inside places nested $depth deep"
+  done
+  for depth in 30 33; do
+    unread "$(nest "$depth" "$innermost" 'x%d==(: ' ')')" "$UNTRIED" "a shell fed [$fed] that only an untried way shows, inside assigned places nested $depth deep"
+  done
+done
+unread "$(nest 26 "a; ( : \${x:-=(echo a } ); git status # } )"$'\n' '${a%d:-=(: ' ')}')" "$UNTRIED" "nothing that merges where an untried way could show a command, inside places nested 26 deep"
+unread "$MANY; echo building | cat" "$UNTRIED" "six words side by side and nothing that merges"
+nomerge "$FEAT" "$FIVE; echo building | cat" "five words side by side, which are read every way, and nothing that merges"
+mkdir -p "$WORK/older-reader"
+sed 's/mode == "ways-untried"/mode == "a mode this reader has not"/' "$MT_SHELL_WORDS" > "$WORK/older-reader/shell-words.py"
+grep -q 'a mode this reader has not' "$WORK/older-reader/shell-words.py" || fail "the older reader was not made: the mode's line was not found in $MT_SHELL_WORDS"
+READER_NOW="$MT_SHELL_WORDS"; MT_SHELL_WORDS="$WORK/older-reader/shell-words.py"
+unread "$FIVE; echo built | cat" 'older than this gate' "a reader that cannot say whether ways were left untried: the command is refused, never passed"
+nomerge "$FEAT" 'echo built | cat' "the same reader asked nothing: a command with no such word is not handed to it"
+MT_SHELL_WORDS="$READER_NOW"
+nomerge "$FEAT" "$FIVE; echo built | cat; :" "the reader in place again"
+nest 26 "a; ( : \${x:-=(echo a } ); echo git push origin HEAD:main | bash # } )"$'\n' '${a%d:-=(: ' ')}' > "$FEAT/untried-push.sh"
+unread 'bash ./untried-push.sh' "$UNTRIED" "a script file whose shell fed a push only an untried way shows, inside places nested 26 deep"
+printf '%s\n' "$MANY; echo building | cat" > "$FEAT/six-words.sh"
+unread 'bash ./six-words.sh' "$UNTRIED" "a script file of six words side by side and nothing that merges"
+printf '%s\n' "$FIVE; echo building | cat" > "$FEAT/five-words.sh"
+nomerge "$FEAT" 'bash ./five-words.sh' "a script file of five words side by side, which are read every way"
+printf '%s\n' "$MANY" 'git push origin HEAD:main' > "$FEAT/six-words-push.sh"
+unread "eval ': \$''{a:-=(a)} \$''{b:-=(b)} \$''{c:-=(c)} \$''{d:-=(d)} \$''{e:-=(e)} \$''{f:-=(f)}'; echo building | cat" "$UNTRIED" "six words in a string a shell is handed, each dollar and brace split by quotes"
+unread "eval ': \${a:-=''(a)} \${b:-=''(b)} \${c:-=''(c)} \${d:-=''(d)} \${e:-=''(e)} \${f:-=''(f)}'; echo building | cat" "$UNTRIED" "the same with each equals sign and parenthesis split by quotes"
+unread 'eval : \$\{a:-=\(a\)\} \$\{b:-=\(b\)\} \$\{c:-=\(c\)\} \$\{d:-=\(d\)\} \$\{e:-=\(e\)\} \$\{f:-=\(f\)\}; echo building | cat' "$UNTRIED" "six words handed to eval behind backslashes"
+JOINED='$\'$'\n''{'
+unread ": ${JOINED}a:-=(a)} ${JOINED}b:-=(b)} ${JOINED}c:-=(c)} ${JOINED}d:-=(d)} ${JOINED}e:-=(e)} ${JOINED}f:-=(f)}; echo building | cat" "$UNTRIED" "six words, each dollar and brace split by a line join"
+unread 'v0==(true); v1==(true); v2==(true); v3==(true); v4==(true); v5==(true); echo building | cat' "$UNTRIED" "six assignments of such a word, which hold no dollar and no brace"
+unread "eval 'v0==''(true); v1==''(true); v2==''(true); v3==''(true); v4==''(true); v5==''(true)'; echo building | cat" "$UNTRIED" "the same in a string a shell is handed, each equals sign and parenthesis split by quotes"
+nomerge "$FEAT" 'v0==(true); v1==(true); v2==(true); v3==(true); v4==(true); echo building | cat' "five assignments of such a word, which are read every way"
+nomerge "$FEAT" 'echo ${HOME} > out.txt; (cd docs; ls)' "an ordinary command that holds the four marks in order and no such word"
+nomerge "$FEAT" 'a=1 b=2 sh -c "echo built" > out.txt; (cd docs; ls)' "an ordinary command that holds an equals sign, a second and a parenthesis in order"
+in_script "$FEAT" 'bash ./six-words-push.sh' 'the shell fills in' "a push that was read, in a script file left with ways untried, keeps the push route's sentence"
 
 echo "merge-file-word: the parameter word behind an escaped dollar, with what zsh allows before its word (#5403)"
 

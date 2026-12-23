@@ -1916,11 +1916,11 @@ def _as_a_string_read_again(s, cwd):
 
 
 class _ReadAgain:
-    __slots__ = ("ways", "characters", "another_way", "keeping", "kept")
+    __slots__ = ("ways", "characters", "another_way", "keeping", "kept", "left_ways_untried")
 
     def __init__(self):
         self.ways, self.characters = WAYS_READ_AT_MOST, CHARACTERS_READ_AGAIN_AT_MOST
-        self.another_way, self.keeping, self.kept = 0, False, {}
+        self.another_way, self.keeping, self.kept, self.left_ways_untried = 0, False, {}, False
 
     def affords(self, text, a_way):
         if not a_way:
@@ -1962,6 +1962,7 @@ def _read_the_other_ways(s, cwd, met, first_is_read=True):
             this_way, substitutions = _read_one_way(s, cwd, opened)
             afforded = not a_way or this_way is None or this_way in read or again.affords_the_commands(s, this_way)
         if not afforded:
+            again.left_ways_untried = True
             if first_is_read:
                 lines.append((s, MORE_WAYS_THAN_ARE_READ))
             break
@@ -5804,6 +5805,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
         try:
             return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)[:2]
         finally:
+            _READING_AGAIN.last_left_ways_untried = _READING_AGAIN.now.left_ways_untried
             _READING_AGAIN.now = None
     if read_as_commands is not None or not (again.keeping or again.another_way):
         return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)[:2]
@@ -6089,7 +6091,7 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
     return out, crude, blocks
 
 
-def every_command(s, cwd="", scripts=None, feed=True):
+def every_command(s, cwd="", scripts=None, feed=True, ways_left_untried=None):
     """Every command s runs, as (dir, text, wrapper, why, depth): the commands reading (commands(), or the
     crude cut when it cannot be trusted) with the commands each wrapper runs right after it (wrapped,
     claude-config#1478). wrapper is "" for a command that is none; why is "" unless the wrapper's
@@ -6102,10 +6104,12 @@ def every_command(s, cwd="", scripts=None, feed=True):
     leaves those out, for a caller that reads what a shell is handed its own way and would judge
     a script's lines as commands typed on the line; feed="builtin" leaves out all but those of a
     command whose first word is `builtin`, for such a caller that does not look behind that word."""
-    out = []
+    out, reading_around = [], getattr(_READING_AGAIN, "now", None)
     for d, t, wrap, _, _, _, depth in _records(s, cwd, 0, scripts, fields=False, feed=feed)[0]:
         wrapper, _, why = wrap.partition("\x1d")
         out.append((d, t, wrapper, why, depth))
+    if ways_left_untried is not None:
+        ways_left_untried.append(_READING_AGAIN.last_left_ways_untried if reading_around is None else reading_around.left_ways_untried)
     return out
 
 
@@ -7079,6 +7083,10 @@ def main(argv):
         if rest is None:
             return 1
         sys.stdout.write(rest)
+    elif mode == "ways-untried":
+        ways_left_untried = []
+        every_command(data, argv[2] if len(argv) > 2 else "", ways_left_untried=ways_left_untried)
+        sys.stdout.write("untried" if ways_left_untried[0] else "tried")
     elif mode == "read":
         text, rc = read(data)
         sys.stdout.write(text)
@@ -7172,7 +7180,7 @@ def main(argv):
         assigns, rest = split(data)
         sys.stdout.write("".join(a + "\n" for a in assigns) + "\x1f\n" + rest)
     else:
-        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' ['<the word in front of it>'] < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
+        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, ways-untried ['<folder>'] < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' ['<the word in front of it>'] < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
         return 64
     return 0
 

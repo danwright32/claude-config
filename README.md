@@ -4691,7 +4691,24 @@ command of 20,000 short commands that holds five such words reads in about 2 s w
 dollar bare, so what the innermost string holds is given once a level, five times, and at 220 KB
 the command reads in about 5 s where it read in 1.25 s. Nesting `$(` is no part of this and
 costs what it did. A text left with ways untried is read by the crude cut too and said to be
-read crudely. The same holds behind an escaped
+read crudely. A command only an untried way shows is then in no record, and the crude cut does
+not follow a pipe into a shell that stands before a comment, so the merge gates refuse a typed
+command left with ways untried as one that cannot be read, whatever it holds
+(`mt__ways_untried_route`, asked after the routes that name what they found, so a merge or a
+push that was read keeps its own sentence). That is a command whose such words make more than
+the 32 ways: six or more in one line or string, side by side or nested (five are read every
+way, and so are three in each of two strings), or five in the line and more in a string it
+hands a shell; or one so long or so deeply nested that the ways cost more than the 400,000
+characters. An assignment of such a word (`x==(...)`) counts as one. The route is asked of any
+command that holds a dollar, a brace, one of `=`, `<` and `>`, and a parenthesis in that
+order, or an equals sign, one of `=`, `<` and `>`, and a parenthesis in that order, since
+quotes, backslashes and line joins between those marks do not hide such a word from the
+reader (`$''{a:-=''(a)}` or `v==''(true)` in a string a shell is handed). The
+reader says so in its `ways-untried` mode, and a gate that gets no answer from it (python3 or
+the reader missing, failed, or older than the gate) refuses too. A script file the command runs
+is refused the same way where its own text is left with ways untried, by the script route,
+after the merges and pushes that were read in the scripts. The same
+holds behind an escaped
 dollar, since a double quoted string a shell is handed holds `\${` as `${` when it is read again
 (`eval "bash \${:-=(cat land.sh)}"`), and where a backslash at a line's end joins two lines
 inside the `${` or between the `=` and its parenthesis. Not
