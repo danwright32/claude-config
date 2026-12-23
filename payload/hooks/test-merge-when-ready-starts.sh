@@ -125,7 +125,7 @@ got="$(mwr_starts 7 --squash)"
 check_eq "a refused merge stops" "1" "$(cat "$ST/starts-rc")"
 check "in the gate's words" "the checks are red" "$(cat "$ST/starts-out")"
 check_eq "with nothing merged" "0" "$(count gh-calls 'pr merge')"
-under "a merge a gate refuses" 217 "$got"
+under "a merge a gate refuses" 228 "$got"
 
 echo
 mwr_harness_result
