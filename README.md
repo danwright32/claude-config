@@ -14163,7 +14163,8 @@ The night's preload moves the clock a program reads and leaves the operating sys
 was, so code that sets one against the other is a year or a day out there, and out by whatever a
 wall clock stepped on a real machine (#5625: a stopped run disowned its own processes with the
 clock a day behind, and signaled another program's with it a year ahead). The times the system
-keeps are when a process started, when the machine booted and when it last woke. One start time is
+keeps are when a process started, when the machine booted, when it last woke and the stamp it puts
+on a line of its log. One start time is
 compared with another for being the same and for nothing else. Where one has to be set against a
 stamp from the wall clock, it goes through `payload/hooks/lib/os_clock.py` or
 `payload/hooks/lib/os-clock.sh`, the one place the two clocks are reconciled: on Linux by the gap
@@ -14171,6 +14172,9 @@ between the wall clock and the system's (`/proc/stat` and `/proc/uptime`), and o
 preload runs and the system's clock cannot be read apart from the wall clock, by nothing.
 `payload/hooks/test-os-clock.sh`, a whole tree scan, fails code outside those two files that does
 it by hand (`payload/hooks/lib/os-clock-scan.py` says what counts, and what it cannot see). The
+verification skill carries the Python helper as `scripts/os_clock.py`, byte for byte, because a run
+keeps its own copy of the skill and reaches nothing outside it; the suite fails when the two
+differ, and the scan passes over a file only while it is the helper to the byte. The
 night's probe reads a process's start time as ps prints it and names it as a known gap where the
 preload left it where it was (`tools/shifted-clock.sh read`, the `ps-lstart` line).
 

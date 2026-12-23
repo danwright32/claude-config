@@ -187,7 +187,7 @@ cat > "$WORK/sysctl-says/sysctl" <<'EOS'
 shift
 for key in "$@"; do
   case "$key" in
-    kern.waketime) printf '{ sec = %s, usec = 743212 } Fri Dec 18 09:39:13 2026\n' "$STAND_IN_WOKE" ;;
+    kern.wake*) printf '{ sec = %s, usec = 743212 } Fri Dec 18 09:39:13 2026\n' "$STAND_IN_WOKE" ;;
     kern.boottime) printf '{ sec = %s, usec = 196712 } Thu Dec 17 20:56:57 2026\n' "$STAND_IN_BOOTED" ;;
     *) exit 3 ;;
   esac

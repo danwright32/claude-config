@@ -5,28 +5,53 @@
                                          each relative to the root (lib/repo-files.sh prints them)
 
 Prints one line per finding, `<path>:<line>: <rule>: <the line>`, then a count of the files read.
-Exit 0 with no finding, 1 with any, 2 when a listed file could not be read or no code was listed.
-A listed path that is not there is passed over: the list names a file deleted and not yet committed.
+Exit 0 with no finding, 1 with any finding or any Python it could not parse, 2 when a listed file
+could not be read or no code was listed. A listed path that is not there is passed over: the list
+names a file deleted and not yet committed.
 
-The helper is hooks/lib/os_clock.py and hooks/lib/os-clock.sh (claude-config#5625). The rules:
+The helper is hooks/lib/os_clock.py and hooks/lib/os-clock.sh (claude-config#5625). A file that is
+either of them byte for byte is the helper wherever it sits (a verification run keeps its own copy
+of its skill, so the skill carries one) and is not read; a copy that differs by a byte is read like
+any other file. The scan has no list of sites it lets through.
 
-  wake-time     the kernel's wake time key (kern.waketime) is handed to its settings command on one
-                line. Only the helper reads when this Mac last woke.
+A time the system keeps is a process's start, the boot time, the last wake and the time since
+boot. The rules:
+
+  wake-time     the kernel's wake time key (waketime, under kern) is named on a line of code. Only
+                the helper reads when this Mac last woke.
   lstart-parse  Python parses a process's start as ps prints it (strptime with the lstart layout).
                 A start that stays text can only be compared for being the same; one parsed to a
                 number is on the system's clock and goes through os_clock.lstart and os_clock.on_wall.
-  start-order   Python orders (<, <=, >, >=) a value read by a start time reader in the same
-                function, or subtracts it from or against a reading of the wall clock or a name the
-                function gave one to. A start time is set against another start time for being
-                equal, and nothing else; one brought across by os_clock.on_wall() is on the wall
-                clock and is not judged.
-  one-line      one line holds both a boot time, wake time or start time read as a number and a
-                reading of the wall clock.
+  start-order   Python orders (<, <=, >, >=) a system time against anything that is not one, or
+                subtracts one from or against a reading of the wall clock (time.time(), a time()
+                imported from time, datetime.now(), a file's stamp) or a name the function gave one
+                to. A system time is what a reader returns: one known by name (START_READERS), or a
+                function of the same file whose own code calls one or names ps's lstart or etime, the
+                boot or wake key, or /proc's uptime or boot time. It is followed through the names,
+                attributes and keys a function assigns it to and through a loop over it; of several
+                names unpacked at once, and of the named parts of a record, only those named for a
+                time (TIME_NAMED) are followed. A value brought across by os_clock.on_wall(),
+                on_wall_by() or ahead() is on the wall clock and is not judged.
+  one-line      one line holds both a system time read as a number and a reading of the wall clock.
+                In a shell, also: one arithmetic expression or one test holds a system time, or a
+                variable the file assigned one to, beside a reading of the wall clock or a variable
+                assigned one. A line that calls the shell helper (os_clock_) is not judged.
 
-What it cannot see: a value carried between functions or files, any flow in a shell or in
-TypeScript past one line, Python inside a shell script's quotes (but for the two line rules), a
-start a shell parses with date, a boot time read as a number and set against the clock on a later
-line, and an age (ps etime) set against wall clock durations.
+What it cannot see:
+
+  - a system time that arrives as a parameter, or in a record or a row another function or file
+    made, or from a reader in another file whose name is not in START_READERS. A rule that went by
+    the name alone (start, started, began beside a clock reading) fired on five lines of this
+    repository when it was measured, none of them a system time, so it was not written;
+  - a wall clock reading that arrives the same way;
+  - a comparison for being equal;
+  - in TypeScript, JavaScript and Swift, anything past one line;
+  - in a shell, a value carried through a function's output, a file or `read`, a variable whose
+    name the file also assigns a clock reading to, and two values set against each other outside
+    an arithmetic expression or a test (handed to awk, say);
+  - Python inside a shell script's quotes, but for the line rules;
+  - an age (ps etime) set against a length of time in a shell, which mixes nothing: the age is a
+    length of time on neither clock. Python that reads one is held to the stricter rule above.
 """
 import ast
 import os
@@ -35,19 +60,34 @@ import sys
 
 HELPERS = ("payload/hooks/lib/os_clock.py", "payload/hooks/lib/os-clock.sh")
 CODE = (".py", ".sh", ".bash", ".zsh", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".swift", ".yml", ".yaml")
+SHELL = (".sh", ".bash", ".zsh")
 
-WAKE = re.compile(r"sysctl[^\n]*kern\.waketime")
+WAKE = re.compile(r"kern\.waketime")
 LSTART_PARSE = re.compile(r"strptime\([^\n]*%a %b %[de] %(?:H:%M:%S|T) %Y")
-SYSTEM_NUMBER = re.compile(r"kern\.boottime|kern\.waketime|\bbtime\b|/proc/uptime|p_starttime|pbi_start_tv|"
-                           r"process_started\(|os_clock_lstart|ri_proc_start_abstime")
-WALL_READ = re.compile(r"date (?:-u )?\+%s|time\.time(?:_ns)?\(\)|datetime\.(?:utc)?now\(|Date\.now\(\)|"
-                       r"EPOCHSECONDS|EPOCHREALTIME")
+SYSTEM_TEXT = (r"kern\.boottime|kern\.waketime|\bbtime\b|/proc/uptime|p_starttime|pbi_start_tv|"
+               r"ri_proc_start_abstime|process_started\(|os_clock_lstart")
+SYSTEM_NUMBER = re.compile(SYSTEM_TEXT)
+SYSTEM_ELSEWHERE = re.compile(SYSTEM_TEXT + r"|\bos\.uptime\(|process\.uptime\(|systemUptime|[Bb]oot_?[Tt]ime|"
+                              r"create_time\(|boot_time\(")
+SYSTEM_IN_SHELL = re.compile(SYSTEM_TEXT + r"|\blstart\b")
+WALL_READ = re.compile(r"\bdate\b[^|;&)]*\+['\"]?%s|time\.time(?:_ns)?\(\)|(?<![.\w])time\(\)|"
+                       r"datetime\.(?:utc)?now\(|Date\.now\(\)|new Date\(\)|EPOCHSECONDS|EPOCHREALTIME|"
+                       r"printf[^|;&)]*%\(%s\)T|timeIntervalSince1970|gettimeofday")
 COMMENT = re.compile(r"^\s*(?:#|//|\*|/\*)")
+SHELL_HELPER = re.compile(r"\bos_clock_[a-z_]+\b")
+ASSIGNED = re.compile(r"(?:^|[\s;(])(?:local\s+|declare\s+(?:-\w+\s+)*|readonly\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
 START_READERS = {"process_started", "linux_process_started", "started", "parse_started", "proc_start", "lstart",
-                 "pinned_start", "stream_started"}
+                 "pinned_start", "stream_started", "create_time", "boot_time", "linux_now"}
+SYSTEM_SAID = re.compile(SYSTEM_TEXT + r"|\blstart\b|\betime\b")
+TEST_SPAN = re.compile(r"\[\[?\s[^\]]*\s-(?:lt|gt|le|ge)\s[^\]]*\]")
 WALL_CALLS = {("time", "time"), ("time", "time_ns"), ("datetime", "now"), ("datetime", "utcnow")}
+WALL_STAMPS = {"st_mtime", "st_ctime", "st_atime", "st_birthtime", "st_mtime_ns", "st_ctime_ns"}
+WALL_STAMP_CALLS = {"getmtime", "getctime", "getatime"}
 ORDERING = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
-ON_WALL = {"on_wall"}
+ON_WALL = {"on_wall", "on_wall_by", "ahead"}
+OPAQUE = {"len", "isinstance", "type", "str", "repr", "bool", "callable", "id", "hasattr"}
+TIME_NAMED = re.compile(r"start|began|begun|boot|wake|woke|uptime|etime|btime", re.I)
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
 def called(node):
@@ -61,41 +101,102 @@ def below(node):
     todo = [node]
     while todo:
         n = todo.pop()
-        if called(n) in ON_WALL:
+        if called(n) in OPAQUE:
             continue
         yield n
         todo.extend(ast.iter_child_nodes(n))
 
 
-def reads_wall(node, held=()):
-    for n in below(node):
-        if isinstance(n, ast.Name) and n.id in held:
-            return True
-        if not isinstance(n, ast.Call):
-            continue
-        if isinstance(n.func, ast.Name) and n.func.id == "now":
-            return True
-        if isinstance(n.func, ast.Attribute):
-            owner = n.func.value
-            name = owner.attr if isinstance(owner, ast.Attribute) else owner.id if isinstance(owner, ast.Name) else None
-            if (name, n.func.attr) in WALL_CALLS:
+def part_named(node):
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+        return node.slice.value
+    return None
+
+
+def brought_across(node):
+    return any(called(n) in ON_WALL for n in ast.walk(node))
+
+
+def key_of(node):
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, (ast.Attribute, ast.Subscript)):
+        try:
+            return ast.unparse(node)
+        except (ValueError, RecursionError):
+            return None
+    return None
+
+
+class File:
+    def __init__(self, tree):
+        self.tree = tree
+        self.wall_names = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ImportFrom) and n.module == "time":
+                self.wall_names.update(a.asname or a.name for a in n.names if a.name in ("time", "time_ns"))
+        self.readers = set(START_READERS)
+        defs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        grew = True
+        while grew:
+            grew = False
+            for d in defs:
+                if d.name not in self.readers and not brought_across(d) and self.reads_system(d):
+                    self.readers.add(d.name)
+                    grew = True
+
+    def reads_system(self, definition):
+        for n in ast.walk(definition):
+            if n is not definition and called(n) in self.readers:
                 return True
-    return False
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and SYSTEM_SAID.search(n.value):
+                return True
+        return False
 
+    def reads_wall(self, node, held=()):
+        if brought_across(node):
+            return False
+        for n in below(node):
+            if key_of(n) in held:
+                return True
+            if isinstance(n, ast.Attribute) and n.attr in WALL_STAMPS:
+                return True
+            if not isinstance(n, ast.Call):
+                continue
+            if called(n) in WALL_STAMP_CALLS:
+                return True
+            if isinstance(n.func, ast.Name) and (n.func.id == "now" or n.func.id in self.wall_names):
+                return True
+            if isinstance(n.func, ast.Attribute):
+                owner = n.func.value
+                name = owner.attr if isinstance(owner, ast.Attribute) else owner.id if isinstance(owner, ast.Name) else None
+                if (name, n.func.attr) in WALL_CALLS:
+                    return True
+        return False
 
-def holds_start(node, held=()):
-    for n in below(node):
-        if called(n) in START_READERS:
-            return True
-        if isinstance(n, ast.Name) and n.id in held:
-            return True
-    return False
+    def holds_system(self, node, held=()):
+        if brought_across(node):
+            return False
+        todo = [node]
+        while todo:
+            n = todo.pop()
+            if called(n) in OPAQUE:
+                continue
+            if called(n) in self.readers or key_of(n) in held:
+                return True
+            part = part_named(n)
+            if part is not None and not TIME_NAMED.search(part) and key_of(n.value) in held:
+                continue
+            todo.extend(ast.iter_child_nodes(n))
+        return False
 
 
 def scopes(tree):
     yield tree
     for n in ast.walk(tree):
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        if isinstance(n, FUNCTIONS):
             yield n
 
 
@@ -104,8 +205,20 @@ def own_nodes(scope):
     while todo:
         n = todo.pop()
         yield n
-        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        if not isinstance(n, FUNCTIONS):
             todo.extend(ast.iter_child_nodes(n))
+
+
+def targets_of(target, one_of_several=False):
+    if isinstance(target, (ast.Tuple, ast.List)):
+        for e in target.elts:
+            yield from targets_of(e, True)
+    elif isinstance(target, ast.Starred):
+        yield from targets_of(target.value, one_of_several)
+    else:
+        key = key_of(target)
+        if key is not None and (not one_of_several or TIME_NAMED.search(key)):
+            yield key
 
 
 def names_given(nodes, holds):
@@ -113,48 +226,126 @@ def names_given(nodes, holds):
     while grew:
         grew = False
         for n in nodes:
-            if isinstance(n, ast.Assign) and holds(n.value, held):
-                for target in n.targets:
-                    for name in ([target] if isinstance(target, ast.Name) else
-                                 [e for e in getattr(target, "elts", ()) if isinstance(e, ast.Name)]):
-                        if name.id not in held:
-                            held.add(name.id)
-                            grew = True
+            if isinstance(n, ast.Assign):
+                value, targets = n.value, n.targets
+            elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+                value, targets = n.value, [n.target]
+            elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)):
+                value, targets = n.iter, [n.target]
+            else:
+                continue
+            if not holds(value, held):
+                continue
+            for target in targets:
+                for key in targets_of(target):
+                    if key not in held:
+                        held.add(key)
+                        grew = True
     return held
 
 
 def start_order(source):
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError):
         return None
-    found = set()
+    f, found = File(tree), set()
     for scope in scopes(tree):
         nodes = list(own_nodes(scope))
-        starts, walls = names_given(nodes, holds_start), names_given(nodes, reads_wall)
+        systems, walls = names_given(nodes, f.holds_system), names_given(nodes, f.reads_wall)
+        walls -= systems
         for n in nodes:
             if isinstance(n, ast.Compare):
                 sides = [n.left] + list(n.comparators)
                 for i, op in enumerate(n.ops):
-                    if isinstance(op, ORDERING) and (holds_start(sides[i], starts) or holds_start(sides[i + 1], starts)):
+                    if isinstance(op, ORDERING) and \
+                            f.holds_system(sides[i], systems) != f.holds_system(sides[i + 1], systems):
                         found.add(n.lineno)
             elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Sub):
-                if (holds_start(n.left, starts) and reads_wall(n.right, walls)) \
-                        or (holds_start(n.right, starts) and reads_wall(n.left, walls)):
+                if (f.holds_system(n.left, systems) and f.reads_wall(n.right, walls)) \
+                        or (f.holds_system(n.right, systems) and f.reads_wall(n.left, walls)):
                     found.add(n.lineno)
     return found
+
+
+def spans(line):
+    at = line.find("((")
+    while at != -1:
+        depth, end = 0, at
+        while end < len(line):
+            depth += (line[end] == "(") - (line[end] == ")")
+            end += 1
+            if depth == 0:
+                break
+        yield line[at:end]
+        at = line.find("((", end)
+    for m in TEST_SPAN.finditer(line):
+        yield m.group(0)
+
+
+def used(names):
+    if not names:
+        return None
+    said = "|".join(sorted(names))
+    return re.compile(r"\$\{?(?:%s)\b|(?<![\w$.\-/])(?:%s)(?![\w=.\-/(])" % (said, said))
+
+
+def shell_lines(lines):
+    systems, walls = set(), set()
+    for line in lines:
+        if COMMENT.match(line):
+            continue
+        names = ASSIGNED.findall(line)
+        if not names:
+            continue
+        across = "os_clock_awake_since" in line or "os_clock_on_wall" in line
+        if SYSTEM_IN_SHELL.search(line) and not WALL_READ.search(line) and not across:
+            systems.update(names)
+        elif WALL_READ.search(line) and not SYSTEM_IN_SHELL.search(line) or across:
+            walls.update(names)
+    walls -= systems
+    system_used, wall_used = used(systems), used(walls)
+    for number, line in enumerate(lines, 1):
+        if COMMENT.match(line) or SHELL_HELPER.search(line):
+            continue
+        for span in spans(line):
+            system = SYSTEM_IN_SHELL.search(span) or (system_used is not None and system_used.search(span))
+            wall = WALL_READ.search(span) or (wall_used is not None and wall_used.search(span))
+            if system and wall:
+                yield number
+                break
 
 
 def is_code(path, head):
     return path.endswith(CODE) or head.startswith(b"#!")
 
 
+def is_python(path, first):
+    return path.endswith(".py") or (first.startswith(b"#!") and b"python" in first)
+
+
+def is_shell(path, first):
+    return path.endswith(SHELL) or (first.startswith(b"#!") and re.search(rb"\b(?:ba|z|da)?sh\b", first) is not None)
+
+
 class Unscanned(Exception):
     pass
 
 
+def helper_bytes(root):
+    said = []
+    for rel in HELPERS:
+        try:
+            with open(os.path.join(root, rel), "rb") as f:
+                said.append(f.read())
+        except OSError:
+            continue
+    return said
+
+
 def scan(root, listed):
     findings, read, unparsed = [], 0, []
+    helpers = helper_bytes(root)
     for rel in sorted(set(listed)):
         path = os.path.join(root, rel)
         if rel in HELPERS or os.path.islink(path) or not os.path.isfile(path):
@@ -164,19 +355,28 @@ def scan(root, listed):
                 raw = f.read()
         except OSError as e:
             raise Unscanned("%s could not be read (%s), so the tree was not scanned" % (rel, e))
-        if not is_code(rel, raw[:2]) or b"\0" in raw[:4096]:
+        if not is_code(rel, raw[:2]) or b"\0" in raw[:4096] or raw in helpers:
             continue
         read += 1
         text = raw.decode("utf-8", "replace")
         lines = text.splitlines()
+        first = raw.split(b"\n", 1)[0]
+        shell = is_shell(rel, first)
         for number, line in enumerate(lines, 1):
+            if COMMENT.match(line):
+                continue
             if WAKE.search(line):
                 findings.append((rel, number, "wake-time", line))
             if LSTART_PARSE.search(line):
                 findings.append((rel, number, "lstart-parse", line))
-            if not COMMENT.match(line) and SYSTEM_NUMBER.search(line) and WALL_READ.search(line):
+            if (SYSTEM_NUMBER if shell else SYSTEM_ELSEWHERE).search(line) and WALL_READ.search(line) \
+                    and not SHELL_HELPER.search(line):
                 findings.append((rel, number, "one-line", line))
-        if rel.endswith(".py"):
+        if shell:
+            said = {number for r, number, rule, _ in findings if r == rel and rule == "one-line"}
+            findings.extend((rel, number, "one-line", lines[number - 1]) for number in shell_lines(lines)
+                            if number not in said)
+        if is_python(rel, first):
             ordered = start_order(text)
             if ordered is None:
                 unparsed.append(rel)
@@ -204,7 +404,7 @@ def main(argv):
     if read == 0:
         sys.stderr.write("os-clock-scan: no code was listed for %s, so nothing was scanned\n" % argv[1])
         return 2
-    return 1 if findings else 0
+    return 1 if findings or unparsed else 0
 
 
 if __name__ == "__main__":

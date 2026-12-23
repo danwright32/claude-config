@@ -261,15 +261,111 @@ is "the old cutoff's shapes are found: the ordering, the subtraction from the wa
   "$(grep -c '^payload/hooks/lib/pin.py:[0-9]*: start-order' <<< "$out")" "3"
 is "it counts what it read" "$(sed -n 's/^FILES \([0-9][0-9]*\)$/\1/p' <<< "$out")" "7"
 
-mkdir -p "$WORK/helper/payload/hooks/lib" "$WORK/helper/tools"
+echo "the scan fails on shapes an independent review planted, and says what it still cannot see"
+Q="$WORK/shapes"
+mkdir -p "$Q/tools"
+cat > "$Q/tools/new_reader.py" <<'EOS'
+import subprocess
+import time
+
+
+def kernel_began(pid):
+    out = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return float(out or 0)
+
+
+def stale(pid):
+    began = kernel_began(pid)
+    return time.time() - began > 60 or began > time.time() + 0.05
+EOS
+cat > "$Q/tools/another_library.py" <<'EOS'
+import time
+
+import psutil
+
+
+def old(pid):
+    made = psutil.Process(pid).create_time()
+    return time.time() - made > 3600
+EOS
+cat > "$Q/tools/record.py" <<'EOS'
+import egress
+
+
+def pin(rec, pid):
+    rec["began"] = egress.process_started(pid)
+    return float(rec["began"]) > rec["seen"] + 0.05
+EOS
+cat > "$Q/tools/from_time.py" <<'EOS'
+from time import time
+
+import egress
+
+
+def age(pid):
+    began = float(egress.process_started(pid))
+    return time() - began
+EOS
+cat > "$Q/tools/file_stamp.py" <<'EOS'
+import os
+
+import egress
+
+
+def before_marker(pid, marker):
+    began = float(egress.process_started(pid))
+    return os.stat(marker).st_mtime - began
+EOS
+cat > "$Q/tools/no_extension" <<'EOS'
+#!/usr/bin/env python3
+import time
+
+import egress
+
+
+def age(pid):
+    began = float(egress.process_started(pid))
+    return time.time() - began
+EOS
+printf "import os from 'node:os'\nexport const bootMs = () => Date.now() - os.uptime() * 1000\n" > "$Q/tools/boot.ts"
+printf 'export const sinceBoot = (kernBoottimeSec: number) => new Date().getTime() / 1000 - kernBoottimeSec\n' > "$Q/tools/since.ts"
+printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(date -j -f "%%a %%b %%d %%T %%Y" "$(ps -o lstart= -p "$1")" +%%s) ))\n' "$WALL_NOW" > "$Q/tools/parsed_start.sh"
+printf '#!/usr/bin/env bash\nup=$(( $(date '"'"'+%%s'"'"') - $(sysctl -n %s | sed -n "s/^[^0-9]*sec *= *\\([0-9][0-9]*\\).*/\\1/p") ))\n' "$BOOT_KEY" > "$Q/tools/quoted_date.sh"
+printf '#!/usr/bin/env bash\nkey=%s; woke="$(sysctl -n "$key")"\n' "$WAKE_KEY" > "$Q/tools/key_in_a_name.sh"
+printf '#!/usr/bin/env bash\nboot="$(sysctl -n %s | sed -n "s/^[^0-9]*sec *= *\\([0-9][0-9]*\\).*/\\1/p")"\nnow="$(%s)"\necho $(( now - boot ))\n' "$BOOT_KEY" "$WALL_NOW" > "$Q/tools/two_lines.sh"
+printf '#!/usr/bin/env bash\nboot="$(sysctl -n %s)"\nprintf "{\\"until\\":%%s000,\\"bootTime\\":%%s}" "$(( $(%s) + 3600 ))" "$boot"\n_b="$(%s)"; _e="$(ps -o etime= -p "$$")"\n' "$BOOT_KEY" "$WALL_NOW" "$WALL_NOW" > "$Q/tools/a_record_of_both.sh"
+out="$(scan_listed "$Q")"; rc=$?
+is "a tree holding those shapes exits 1" "$rc" "1"
+found="$(sed -n -E 's/^([^:]+):[0-9]+: ([a-z-]+): .*/\1 \2/p' <<< "$out" | sort -u | tr '\n' ';')"
+is "a reader by a new name, another library's reader, a record's key, a bare time(), a file's stamp, Python with no extension, TypeScript, a start parsed by date, a quoted date, the wake key in a name and a boot time set against the clock a line later are each named, and a record that only carries both is not" "$found" \
+  "tools/another_library.py start-order;tools/boot.ts one-line;tools/file_stamp.py start-order;tools/from_time.py start-order;tools/key_in_a_name.sh wake-time;tools/new_reader.py start-order;tools/no_extension start-order;tools/parsed_start.sh one-line;tools/quoted_date.sh one-line;tools/record.py start-order;tools/since.ts one-line;tools/two_lines.sh one-line;"
+mkdir -p "$WORK/unseen/tools"
+printf 'import time\n\n\ndef oldest(rows):\n    now = time.time()\n    return [pid for pid, start, prog, args in rows if now - start > 3600]\n' > "$WORK/unseen/tools/rows.py"
+scan_listed "$WORK/unseen" >/dev/null; rc=$?
+is "KNOWN GAP, as the scan's own description says: a start time that arrives in rows another function made is not seen" "$rc" "0"
+
+mkdir -p "$WORK/helper/payload/hooks/lib" "$WORK/helper/tools" "$WORK/helper/carried"
 printf '#!/usr/bin/env bash\nsysctl -n %s %s\n' "$WAKE_KEY" "$BOOT_KEY" > "$WORK/helper/payload/hooks/lib/os-clock.sh"
 printf 'import time\nLSTART = time.%s("Wed Nov 25 10:18:10 2026", "%%a %%b %%d %%H:%%M:%%S %%Y")\n' "$PARSE" > "$WORK/helper/payload/hooks/lib/os_clock.py"
 out="$(scan_listed "$WORK/helper")"; rc=$?
 is "the helper's two paths are not scanned, and a tree of them alone has no code to scan" "$rc" "2"
-printf '#!/usr/bin/env bash\nsysctl -n %s %s\n' "$WAKE_KEY" "$BOOT_KEY" > "$WORK/helper/tools/copied-helper.sh"
+printf 'import time\nLSTART = time.%s("Wed Nov 25 10:18:10 2026", "%%a %%b %%d %%H:%%M:%%S %%Y")\n' "$PARSE" > "$WORK/helper/carried/os_clock.py"
 out="$(scan_listed "$WORK/helper")"; rc=$?
-is "the same lines anywhere else are scanned like any other file" "$rc" "1"
+is "a file that is the helper byte for byte is the helper wherever it is carried, and is not read" "$rc" "2"
+printf 'import time\nLSTART = time.%s("Wed Nov 25 10:18:10 2026", "%%a %%b %%d %%H:%%M:%%S %%Y")\n\n' "$PARSE" > "$WORK/helper/carried/os_clock.py"
+out="$(scan_listed "$WORK/helper")"; rc=$?
+is "a carried copy that differs by one byte is scanned like any other file" "$rc" "1"
+[[ "$out" == *"carried/os_clock.py:"*"lstart-parse"* ]] && check "and what it holds is found" ok || check "and what it holds is found" "$out"
+rm -f "$WORK/helper/carried/os_clock.py"
+printf '#!/usr/bin/env bash\necho a line more than the helper has\nsysctl -n %s %s\n' "$WAKE_KEY" "$BOOT_KEY" > "$WORK/helper/tools/copied-helper.sh"
+out="$(scan_listed "$WORK/helper")"; rc=$?
+is "the helper's lines in a file that is not the helper are scanned like any other file" "$rc" "1"
 [[ "$out" == *"tools/copied-helper.sh:"*"wake-time"* ]] && check "and the read of the wake time is found" ok || check "and the read of the wake time is found" "$out"
+if [ -n "$ROOT" ] && [ -d "$ROOT" ]; then
+  cmp -s "$PY" "$ROOT/payload/skills/verification-guides/scripts/os_clock.py" \
+    && check "the copy the verification skill carries for a run's own copy of its scripts is the helper byte for byte" ok \
+    || check "the copy the verification skill carries for a run's own copy of its scripts is the helper byte for byte" "payload/skills/verification-guides/scripts/os_clock.py differs from payload/hooks/lib/os_clock.py: change both together"
+fi
 
 mkdir -p "$WORK/empty"
 scan_listed "$WORK/empty" >/dev/null; is "a tree with no file to scan exits 2, never 0" "$?" "2"
@@ -288,8 +384,10 @@ else
 fi
 chmod 600 "$WORK/locked/tools/a.sh"
 printf 'def broken(:\n' > "$WORK/helper/tools/broken.py"
-out="$(scan_listed "$WORK/helper")"
+rm -f "$WORK/helper/tools/copied-helper.sh"
+out="$(scan_listed "$WORK/helper")"; rc=$?
 [[ "$out" == *"UNPARSED tools/broken.py"* ]] && check "Python it could not parse is said, not passed over" ok || check "Python it could not parse is said, not passed over" "$out"
+is "and a tree whose only fault is Python it could not parse exits 1, never 0" "$rc" "1"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

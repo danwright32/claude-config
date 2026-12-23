@@ -9,6 +9,11 @@ judged a process a day older or a year younger than it was, and
 payload/hooks/test-os-clock.sh fails a new place that does so outside this file and
 lib/os-clock.sh, its counterpart for a shell.
 
+This file is kept in two places, byte for byte: payload/hooks/lib/os_clock.py, and
+payload/skills/verification-guides/scripts/os_clock.py, because a verification run keeps its own
+copy of that skill and reaches nothing outside it. Change both together: test-os-clock.sh fails
+when they differ.
+
   now()                the present moment on the system's clock, in epoch seconds
   ahead()              how far the wall clock is ahead of the system's clock
   on_wall(moment)      where a moment the system keeps falls on the wall clock, so it can be set
