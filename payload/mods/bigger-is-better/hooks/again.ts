@@ -29,7 +29,7 @@ import { replacedTold, toolParts, unkept } from './passes.ts'
 import { event } from './records.ts'
 import { picksUnnamed } from './results.ts'
 import { step } from './step.ts'
-import { pickedBy, standingSince } from './standing-answers.ts'
+import { whosePick, standingSince } from './standing-answers.ts'
 import { offeredAgain, pickKept, pickListed, picksBy, type Unclaimed } from './unclaimed.ts'
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
@@ -44,7 +44,7 @@ const AGAIN_HOW =
 const unbuiltSaid = (picks: readonly Unclaimed[], now: number): string => {
   const first = picks[0]
   if (first === undefined) return ''
-  if (picks.length === 1) return ` This session holds ${pickedBy(first.since).his} of ${pickListed(first, now)} with no claim and no dispatch under it. If this offer is that job offered again, ${AGAIN_HOW}`
+  if (picks.length === 1) return ` This session holds ${whosePick(first.since).his} of ${pickListed(first, now)} with no claim and no dispatch under it. If this offer is that job offered again, ${AGAIN_HOW}`
   const more = picks.length > LISTED_MAX ? [`and ${picks.length - LISTED_MAX} more`] : []
   const listed = [...picks.slice(0, LISTED_MAX).map(p => pickListed(p, now)), ...more].join('; ')
   return ` This session holds ${picksBy(picks).his} of a bigger version with no claim and no dispatch under them: ${listed}. If this offer is one of those jobs offered again, ${AGAIN_HOW}`
@@ -107,8 +107,8 @@ async function offered($: EngineInterface, input: Record<string, unknown>, callI
   if (!('pick' in found)) return refusedReplaces($, id, agent, found.why, found.said)
   const taken = await takeOffer($, offer, id, agent, replaces)
   if ('deny' in taken) return taken
-  if (taken.unkept !== undefined) return { result: `${taken.stored} ${taken.unkept} ${capital(pickedBy(found.pick.since).his)} under offer ${replaces} still counts as one nothing was built under: tell him so in one line. ${taken.ask}` }
-  const by = pickedBy(found.pick.since)
+  if (taken.unkept !== undefined) return { result: `${taken.stored} ${taken.unkept} ${capital(whosePick(found.pick.since).his)} under offer ${replaces} still counts as one nothing was built under: tell him so in one line. ${taken.ask}` }
+  const by = whosePick(found.pick.since)
   if (found.pick.since !== undefined) {
     await step($, 'show Dan that an offer takes the place of a pick made for him', 'the offer and its record stand, and he was not shown the line', async () =>
       $.ui.log(`${GUARD_SAID} took offer ${id} in place of ${by.yours} on offer ${replaces}. You are asked which version to build, and your answer is the one built.`),

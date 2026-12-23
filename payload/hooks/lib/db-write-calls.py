@@ -597,8 +597,6 @@ CLIENT_DATABASES = {"supabase": "supabase", "snowsql": "snowflake"}
 
 
 def standing_tool_database(tool):
-    """The database an MCP tool belongs to that a standing answer can cover, or None. A tool that
-    adds to the bill is never covered."""
     server = tool.rpartition("__")[0].lower()
     if not server.startswith("mcp__") or _supabase_tool(tool) in BILLED_SUPABASE_TOOLS:
         return None
@@ -607,9 +605,6 @@ def standing_tool_database(tool):
 
 
 def standing_run_database(finding, command):
-    """The database one of bash_findings()'s findings is about that a standing answer can cover, or
-    None: never a function deploy, a run that adds to the bill, a run sent to a database by its
-    address, or a command that could hide one."""
     why = finding[0]
     if OTHER_ADDRESS.search(re.sub(r"\\\n|[\"'\\]", "", command)) or is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
         return None
@@ -622,8 +617,6 @@ def standing_run_database(finding, command):
 
 
 def whole_supabase_write(command, found, sw, cwd):
-    """Whether the whole command is one Supabase CLI run that writes statements or migration
-    records, by both readings of it, so approving it approves nothing else."""
     if not found or SHELL_FILLS_IN.search(QUOTED_SPAN.sub("", command)) or read_crudely(command, sw, cwd):
         return False
     plain = plain_supabase(command, sw, cwd)

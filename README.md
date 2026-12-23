@@ -13243,7 +13243,7 @@ What it approves:
   something), and the Better Stack reads listed by name (Dan, 2026-12-22: "definitely no read commands
   from tools either"). The rule is `is_read()` in `lib/connector-reads.py`. It leaves to the usual
   check: a browser's tools; a tool that hands back a key, a token or another secret; a call with an
-  `sql` field; one carrying a web address, a request body, headers or a method other than `get` and
+  `sql` field; one carrying a web address in any field, a request body, headers or a method other than `get` and
   `head`; a value over 20,000 characters; and text holding a statement that writes, `create or
   replace` and `insert or replace` included, or a `select`, `with` or `explain` with a bracket in it
   that `lib/sql-read-only.py` does not show to be a read, such as one calling the database's own
@@ -13254,10 +13254,7 @@ The reads of the Snowflake, Salesforce, Regal and Supabase connectors are replay
 would put a read to Dan, when the read hook stops approving a read it is meant to (in the settings
 as registered, so a matcher that drops a tool fails too), or when a write on a connector stops being
 asked about. Its calls are written by hand in `hooks/connector-read-replay-fixtures/calls.jsonl`,
-with made up names, in the shapes one session's 193 connector calls had. What it cannot hold: a read
-no hook approves (the writable Salesforce connection's, Regal's) prompts or not by each Mac's own
-allow rules, which the sync does not carry, so the suite names those tools and cannot fail on a
-missing rule.
+with made up names, in the shapes one session's 193 connector calls had.
 
 What it leaves to the usual check, of an `execute_sql`: any query that holds a semicolon other than one at the end, a
 comment, a character outside plain ASCII, any of the words insert, update, delete, merge, alter, drop,

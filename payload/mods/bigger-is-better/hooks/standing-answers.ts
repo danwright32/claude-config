@@ -19,9 +19,10 @@ export const whoChose = (kept: unknown): string => {
 }
 
 export type PickedBy = { his: string; yours: string }
+export type Since = string | null | undefined
 
-export const pickedBy = (since: string | undefined): PickedBy =>
-  since === undefined ? { his: "Dan's pick", yours: 'your pick' } : { his: `the pick Dan's standing answer of ${since} made`, yours: 'the pick your standing answer made' }
+export const whosePick = (since: Since): PickedBy =>
+  since === null ? { his: 'the pick on record', yours: 'the pick on record' } : since === undefined ? { his: "Dan's pick", yours: 'your pick' } : { his: `the pick Dan's standing answer of ${since} made`, yours: 'the pick your standing answer made' }
 
 export const standingKept =(kept: unknown): Partial<ByStanding> => {
   const since = standingSince(kept)

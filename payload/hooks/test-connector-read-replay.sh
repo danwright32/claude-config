@@ -24,10 +24,7 @@
 # on settings whose read hook no longer names the Snowflake tool, on a copy of the predicate that
 # no longer knows that tool, and on a copy of the hooks with the predicate missing.
 #
-# WHAT IT DOES NOT HOLD. Whether a read that no hook approves prompts is decided by the allow
-# rules in each Mac's own settings.json. The sync carries no allow rule (only permissions.deny is
-# shared), so no file here holds them and this suite cannot fail on a missing one: it names those
-# tools on every run. The writable Salesforce connection's updateSobjectRecord is asked about by
+# WHAT IT DOES NOT HOLD. The writable Salesforce connection's updateSobjectRecord is asked about by
 # no hook, so the control for that connection is only that nothing approves it.
 set -uo pipefail
 

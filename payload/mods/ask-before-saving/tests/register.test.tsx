@@ -2147,6 +2147,8 @@ test('a lesson approval his standing answer gave lapses in its own words, never 
   await w.clock.advance(APPROVAL_MS)
   expect(w.toasts.join('\n')).toContain(`The approval your standing answer of 2026-12-01 gave for saving to ${LESSONS_SHOWN} lapsed after 10 minutes unused`)
   expect(notesOf(w)).toContain("The approval Dan's standing answer of 2026-12-01 gave on saving this to")
+  expect(notesOf(w)).toContain('it needs its picker sent again, which his standing answer settles without asking him')
+  expect(notesOf(w)).not.toContain('asks him again')
   expect(w.toasts.join('\n')).not.toContain('you gave')
 })
 

@@ -4,7 +4,7 @@
 # Claude Code SessionStart hook (every source: startup, resume, /clear, compaction).
 #
 # Puts one standing instruction into the session: before a job that changes files, find the
-# ceiling and offer the version asked for beside a bigger one, as a picker. The line is
+# ceiling and offer the version asked for beside a bigger one, with the offer tool. The line is
 # CONDITIONAL and names the exempt kinds, so it changes nothing on a lookup, an answer, a draft
 # message or a small mechanical edit. It reads nothing and detects nothing; the model filters on
 # the conditional, as with feature-discovery-nudge.sh. The method lives in the `bigger-is-better`

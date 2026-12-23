@@ -58,6 +58,7 @@ import {
   readsAsShort,
   lessonOptions,
   lessonsFile,
+  againOf,
   approvalOf,
   pressed,
   ruleText,
@@ -838,16 +839,16 @@ const lapse = async ($: EngineInterface) => {
       await tell(
         $,
         x.refused !== undefined
-          ? `${approvalOf(x, 'dan')} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${nothingDone(x)}, and sending it again asks him again.`
-          : `${approvalOf(x, 'dan')} on ${approvedFor(x)} lapsed after ${MINUTES} minutes unused: it no longer lets that command through, and sending it again asks him again.`,
+          ? `${approvalOf(x, 'dan')} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${nothingDone(x)}, and ${againOf(x)}.`
+          : `${approvalOf(x, 'dan')} on ${approvedFor(x)} lapsed after ${MINUTES} minutes unused: it no longer lets that command through, and ${againOf(x)}.`,
       )
       continue
     }
     await tell(
       $,
       x.refused !== undefined
-        ? `${approvalOf(x, 'dan')} on saving this to ${where} lapsed after ${MINUTES} minutes: the save you sent was refused before it was saved (${x.refused}), so nothing was saved, and sending it again asks him again.`
-        : `${approvalOf(x, 'dan')} on saving this to ${where} lapsed after ${MINUTES} minutes unused: it no longer lets that save through, and sending it again asks him again.`,
+        ? `${approvalOf(x, 'dan')} on saving this to ${where} lapsed after ${MINUTES} minutes: the save you sent was refused before it was saved (${x.refused}), so nothing was saved, and ${againOf(x)}.`
+        : `${approvalOf(x, 'dan')} on saving this to ${where} lapsed after ${MINUTES} minutes unused: it no longer lets that save through, and ${againOf(x)}.`,
     )
   }
 }
@@ -1130,11 +1131,11 @@ const takeCover = async ($: EngineInterface, tool: string, input: Record<string,
 const lapsedNote = (x: AskBeforeSavingApproval) =>
   forCommand(x)
     ? x.refused !== undefined
-      ? `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so he has to be asked again.`
-      : `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
+      ? `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
+      : `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
     : x.refused !== undefined
-    ? `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so he has to be asked again.`
-    : `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
+    ? `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
+    : `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes unused, so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
 
 // What a subagent is told when its write would save lasting memory: refused, never asked (#777).
 const agentRefusal = ({ files, guessed, handed, unknown, asked }: Targets) =>

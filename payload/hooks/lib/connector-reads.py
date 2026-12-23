@@ -1,4 +1,3 @@
-"""Which connector tools only read, by name. read-only-query-allow.sh approves a call is_read() is true of."""
 import re
 
 NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
@@ -22,7 +21,8 @@ READING_METHODS = {"get", "head"}
 LONGEST_READ_VALUE = 20000
 SQL_WORD = re.compile(r"\w+(?:-\w+)*")
 SQL_QUOTED_OR_COMMENT = re.compile(r"'[^']*'|\"[^\"]*\"|--[^\n]*")
-SQL_QUOTING_UNSURE = ("\\", "/*", "#", "$$", "`")
+SQL_QUOTING_UNSURE = ("\\", "/*", "#", "$", "`")
+WEB_ADDRESS = re.compile(r"https?://", re.I)
 SQL_WRITES = {
     "insert", "update", "delete", "merge", "upsert", "replace", "create", "drop", "alter", "truncate", "grant", "revoke",
     "call", "copy", "exec", "execute", "do", "vacuum", "refresh", "put", "remove", "undrop", "reindex", "comment", "unload",
@@ -116,14 +116,12 @@ def may_change(tool_input, not_a_read):
         named = set(words(key))
         if named & {"method", "verb"} and str(value).lower() not in READING_METHODS:
             return True
-        if isinstance(value, str) and ("uri" in named and value.strip().lower().startswith("http") or text_may_change(value, not_a_read)):
+        if isinstance(value, str) and (WEB_ADDRESS.search(value) or text_may_change(value, not_a_read)):
             return True
     return False
 
 
 def is_read(tool, tool_input, not_a_read):
-    """Whether an MCP tool only reads, by its name, and its call carries nothing that could change data.
-    not_a_read is judge() in sql-read-only.py: None for a statement it shows to be a read, else why not."""
     server, sep, name = tool.rpartition("__")
     if not sep or not server.startswith("mcp__") or carries_sql(tool_input):
         return False

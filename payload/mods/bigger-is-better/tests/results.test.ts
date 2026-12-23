@@ -3315,6 +3315,7 @@ const PULL_FIRST = "A newer version of the guard wrote it, which this session's 
 const PULL_SAFE = 'A new session, started once the config is pulled, sends the same merge.'
 const CLAIM_SAFE = 'The session claims the work again under your pick, then sends the same merge again.'
 const HELD_JOB = `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1). `
+const HELD_UNREAD = HELD_JOB.replace("Dan's pick", 'the pick on record')
 const HELD_RECORD = `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}): `
 const unreadResult = (why: string) => `${FAILED}read the result of offer o1, kept in its store as result:o1 (${why}), so its merge is held; the error is kept in ${ERRORS_FILE}. `
 /** The key the store keeps the pass of `subject` under. */
@@ -3454,7 +3455,7 @@ test('#4600: where the stored offer cannot be read, a pull request deleting a fi
   w.store['offer:o1'] = { ...good, v: 9 }
   const newer = await merge($, w)
   expect(newer.deny).toContain(
-    `${HELD_JOB}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 was written under format 9, and this version of the guard reads only format 1, 2, 3, 4: nothing of it is read under another format's rules), so its merge is held for the 1 file pull request 34 deletes (src/legacy/query.ts); the error is kept in ${ERRORS_FILE}. ${PULL_FIRST} Then send the same merge again.`,
+    `${HELD_UNREAD}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 was written under format 9, and this version of the guard reads only format 1, 2, 3, 4: nothing of it is read under another format's rules), so its merge is held for the 1 file pull request 34 deletes (src/legacy/query.ts); the error is kept in ${ERRORS_FILE}. ${PULL_FIRST} Then send the same merge again.`,
   )
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['offer-unread'] })
   expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: it deletes 1 file for ${SHOWN}, and the guard cannot read the offer that says which files the bigger version deletes.`, safeWay: PULL_SAFE })
@@ -3462,7 +3463,7 @@ test('#4600: where the stored offer cannot be read, a pull request deleting a fi
   // Its own format, and no offer any more.
   w.store['offer:o1'] = { ...good, state: 'mislaid' }
   const broken = await merge($, w)
-  expect(broken.deny).toContain(`${HELD_JOB}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 no longer reads as an offer: `)
+  expect(broken.deny).toContain(`${HELD_UNREAD}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 no longer reads as an offer: `)
   expect(broken.deny).toContain(
     'Tell Dan so in one line. To go on without that offer, put it back on the branch, or make a new offer for this work with mcp__bigger-is-better__offer and, once Dan has picked a version, claim the branch under it: the files it deletes are then checked against that pick. Then send the same merge again.',
   )

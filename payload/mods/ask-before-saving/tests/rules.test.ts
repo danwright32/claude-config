@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
-import { approvalOf, byShellOnly, lessonsByShell, pickerOnly } from '../hooks/rules.ts'
+import { againOf, approvalOf, byShellOnly, lessonsByShell, pickerOnly } from '../hooks/rules.ts'
 import { unknownRemedy, type HandedUnknown } from '../hooks/rules.ts'
 import { NO_FACTS, cannotHold, cannotName, coversFacts, entriesTouched, factNames, factsAsk, factsSaid, heldToFacts, lessonFacts, notCovered, unnamed, unshownName } from '../hooks/rules.ts'
 import { SHAPED, entryOf, without } from './lessons-shaped.ts'
@@ -2878,6 +2878,10 @@ const LESSON_APPROVAL = { id: 'lesson-1', key: 'lesson:x', files: ['~/.claude/LE
 test('an approval his standing answer gave is named as the standing answer, never as an answer he pressed', () => {
   expect(approvalOf({ ...LESSON_APPROVAL, standing: '2026-12-01' }, 'you')).toBe('The approval your standing answer of 2026-12-01 gave')
   expect(approvalOf({ ...LESSON_APPROVAL, standing: '2026-12-01' }, 'dan')).toBe("The approval Dan's standing answer of 2026-12-01 gave")
+})
+test('sending a lapsed save again asks him, except where his standing answer settles it', () => {
+  expect(againOf(LESSON_APPROVAL)).toBe('sending it again asks him again')
+  expect(againOf({ ...LESSON_APPROVAL, standing: '2026-12-01' })).toBe('it needs its picker sent again, which his standing answer settles without asking him')
 })
 test('an approval he pressed keeps the name of what he pressed', () => {
   expect(approvalOf(LESSON_APPROVAL, 'you')).toBe(`The ${pressed(LESSON_APPROVAL)} you gave`)

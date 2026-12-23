@@ -262,7 +262,8 @@ weekly review counts the job twice. The guard keeps `replaces` beside the offer,
 shows Dan a line. The earlier pick stops counting once Dan answers the new offer, whichever way he
 answers it, and a new offer he has not answered retires nothing. An offer whose `replaces` names
 anything but a bigger pick of this session that nothing was built under is refused with the reason,
-and nothing is stored.
+and nothing is stored. The one exception is a version his standing answer took: `replaces` may name
+either version of it, claimed or not, since that is how Dan gets the other one.
 
 An offer made without `replaces` while this session holds such picks names them in its answer. If
 the offer is one of those jobs, do not ask Dan with the call that answer handed you: send the whole

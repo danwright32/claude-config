@@ -3,6 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { RECOMMEND_TOOL } from '../hooks/owed.ts'
 import { lineOf } from '../hooks/records.ts'
 import { reviewLines, tally, type Source } from '../hooks/review.ts'
+import { whosePick } from '../hooks/standing-answers.ts'
 import { NONE, TWO, withPath } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { APP, KIT, ask, handed, offer, onBranch, said, start, treeWorld, type R, type T$ } from './world.ts'
@@ -212,6 +213,11 @@ test('the line on a settled result promises no change the guard has no way to ma
   expect(said(r)).not.toContain('reverse')
 })
 
+test('who made a pick is said as unknown where its offer does not read, never as his', () => {
+  expect(whosePick(undefined)).toEqual({ his: "Dan's pick", yours: 'your pick' })
+  expect(whosePick(null)).toEqual({ his: 'the pick on record', yours: 'the pick on record' })
+})
+
 const MERGE = 'gh pr merge 34 --squash'
 const PULL = { number: 34, state: 'OPEN', headRefName: '12-faster-report', closingIssuesReferences: [], additions: 300, deletions: 40, changedFiles: 1, files: [{ path: 'src/report.ts', additions: 300, deletions: 40, changeType: 'MODIFIED' }] }
 
@@ -220,14 +226,17 @@ for (const claimed of [true, false])
     ['is read', PULL, MERGE],
     ['is not read', 'HTTP 502: bad gateway', MERGE],
     ['is not named', PULL, 'gh pr merge --squash'],
+    ['is named by a variable', PULL, 'H=~/.claude/hooks/lib/merge-when-ready.sh; bash "$H" 34 --squash'],
   ] as const)
     test(`a merge held for a version his standing answer chose, ${claimed ? 'claimed' : 'not claimed'}, whose pull request ${how}, never calls it his pick`, KIT, async ($, on) => {
       const w = await opened($, on)
       await offer($, PLAIN)
       if (claimed) await tool($, CLAIM, { offer: 'o1', path: `${APP}/src/report.ts` })
       w.tctl.prs['34'] = pull as never
+      if (how === 'is named by a variable') w.tctl.helper[command] = { sub: 'pr', act: 'merge', flags: [], positionals: [], named: null, unreadable: true }
+      w.tctl.lists['*'] = [{ number: 34, headRefName: '12-faster-report', closingIssuesReferences: [] }]
       const r = await w.call($, 'Bash', { command })
-      expect(r.deny).toContain('holding this merge')
+      expect(r.deny).toContain('guard is holding this')
       const card = JSON.stringify(w.drawn.at(-1))
       expect(card).toContain('your standing answer')
       expect(card).not.toContain('your pick')

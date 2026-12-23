@@ -1,11 +1,11 @@
 // What names a stored offer, and the bigger picks of this session that nothing names.
 //
-// An offer Dan picked the bigger version of owes a result, and a result is recorded only for a job
+// An offer whose bigger version Dan or his standing answer picked owes a result, and a result is recorded only for a job
 // claimed under the pick. A pick nothing names is one whose job was never tied to it, so its result
 // would be refused. Three conditions make a pick one of those:
 //
-//   1. the stored offer reads, its state is picked, its pick is the bigger version, and Dan gave
-//      the answer in this session, the only one that can claim it;
+//   1. the stored offer reads, its state is picked, its pick is the bigger version, and the
+//      pick was made in this session, the only one that can claim it;
 //   2. nothing names the offer: no pass claimed under it (live or ended, on any branch or issue,
 //      written by any session, so a claim, a cover, a settled design and a dispatched agent's
 //      claim each count), no job kept as claimed under it, and no dispatch still kept for it;

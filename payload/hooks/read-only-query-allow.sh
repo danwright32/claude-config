@@ -17,13 +17,12 @@
 #
 # WHAT IS APPROVED
 #   1. The six tools of the claude.ai Salesforce connection named "Read Only", by exact name. That
-#      connection cannot write. A tool added to it later is NOT approved until it is named here, so
-#      a write tool arriving on it is never approved by default. Of any other connector, a tool that
-#      lib/connector-reads.py says only reads.
+#      connection cannot write. Of any connector, a tool that lib/connector-reads.py says only
+#      reads, so one added later is approved where its name says it reads and left alone otherwise.
 #   2. execute_sql when its query is ONE statement that can be shown to be a read, judged on the raw
 #      text by judge() in lib/sql-read-only.py. That file is the one predicate for "read only", and
-#      db-write-ask.sh loads it too, to ask Dan about every database call this hook does not approve
-#      (claude-config#2521). Any one of these leaves it to the usual check (and so to that question):
+#      db-write-ask.sh loads it too, to ask Dan about the database calls this hook does not approve
+#      (claude-config#2521), but for the ones his standing answer covers. Any one of these leaves it to the usual check (and so to that question):
 #        - it does not start with select, with, explain or show;
 #        - it holds a semicolon anywhere but at the very end (several statements);
 #        - it holds a comment, since a comment between a function name and its bracket still calls it;

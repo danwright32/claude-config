@@ -843,6 +843,8 @@ export const approvalOf = (x: AskBeforeSavingApproval, said: 'you' | 'dan' | 'ea
   return said === 'you' ? `The ${pressed(x)} you gave` : `Dan's ${said === 'earlier' ? 'earlier ' : ''}${pressed(x)}`
 }
 
+export const againOf = (x: AskBeforeSavingApproval): string => (x.standing !== undefined ? 'it needs its picker sent again, which his standing answer settles without asking him' : 'sending it again asks him again')
+
 export const approvedBy = (x: AskBeforeSavingApproval): string =>
   x.standing !== undefined ? `under Dan's standing answer of ${x.standing}` : `as Dan answered ${pressed(x)}`
 

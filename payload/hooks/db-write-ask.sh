@@ -3,8 +3,7 @@
 # db-write-ask.sh
 # Claude Code PreToolUse(Bash|Edit|Write|MultiEdit|mcp__.*)
 # hook: ask Dan before any database SQL call that is not read only (claude-config#2521, #2536),
-# and before an edge function deploy that turns JWT verification off, or may (#2660). A database Dan
-# gave a standing answer for in lib/standing-answers.json is not asked about.
+# and before an edge function deploy that turns JWT verification off, or may (#2660).
 #
 # On 2026-11-09 #2356's live checks sent `update <table> set <column> = <column> where false` to a
 # production database through the claude.ai Supabase connector's execute_sql, on both Macs, and
@@ -513,7 +512,6 @@ def refuse(why, how, issue):
           + "\x1f" + plain(sf_notice(), *UNKEPT))
 
 def standing(database):
-    """The date of the standing answer Dan gave for a database, or None."""
     if database is None or os.environ.get("DB_STANDING_OFF") == "1":
         return None
     try:
@@ -528,8 +526,6 @@ def readable(statement):
     return isinstance(statement, str) and bool(statement.strip())
 
 def settle(database, approve=True):
-    """Leave without asking when a standing answer covers the call: approved, or left to the
-    checks that run after this hook."""
     said_on = standing(database)
     if said_on is None:
         return
