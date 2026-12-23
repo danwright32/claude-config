@@ -239,6 +239,7 @@ NAMING_A_RUN = (("drive",), ("stop",), ("status",), ("screenshots",), ("compare"
 if __name__ == "__main__":
     pinned.hand_off(__file__, sys.argv[1:], NAMING_A_RUN, options=SHARED)
 import egress  # noqa: E402
+import os_clock  # noqa: E402
 import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
 
@@ -1301,9 +1302,10 @@ def still_unread(entries):
         elif isinstance(e.get("seen"), (int, float)) and type(e["seen"]) is not bool:
             try:
                 now = process_started(e["pid"])
-            except (OSError, ValueError):
-                now = None
-            if now is not None and float(now) > e["seen"] + egress.TIE_EARLY_S:
+                later = now is not None and os_clock.on_wall(float(now)) > e["seen"] + egress.TIE_EARLY_S
+            except (OSError, ValueError, os_clock.Unread):
+                later = False
+            if later:
                 continue
         there.append(e)
     return there
@@ -1425,10 +1427,11 @@ class Lineage:
                 continue
             try:
                 now = self.started(u["pid"])
-            except (OSError, ValueError):
-                now = None
-            if now is not None and isinstance(u.get("seen"), (int, float)) and \
-                    float(now) > u["seen"] + egress.TIE_EARLY_S:
+                later = now is not None and isinstance(u.get("seen"), (int, float)) and \
+                    os_clock.on_wall_by(float(now), self.clock) > u["seen"] + egress.TIE_EARLY_S
+            except (OSError, ValueError, os_clock.Unread):
+                later = False
+            if later:
                 continue
             there.append(u)
         return there
@@ -1476,12 +1479,14 @@ class Lineage:
                     name = table[pid][1] or "a process with no name"
                     try:
                         started = self.started(pid)
-                    except (OSError, ValueError) as e:
+                        after = started is not None and \
+                            os_clock.on_wall_by(float(started), self.clock) > at + egress.TIE_EARLY_S
+                    except (OSError, ValueError, os_clock.Unread) as e:
                         if pid not in {u["pid"] for u in unread}:
                             unread.append({"pid": pid, "process": name, "whose": self.members[parent]["whose"],
                                            "why": NO_START % e, "seen": at})
                         continue
-                    if started is None or float(started) > at + egress.TIE_EARLY_S:
+                    if started is None or after:
                         continue
                     self.members[pid] = {"pid": pid, "process": name, "started": started,
                                          "whose": self.members[parent]["whose"]}

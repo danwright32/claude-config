@@ -2650,7 +2650,7 @@ class CutOffTests(RunFixture):
             return run_session.parent_table()
 
         lineage = run_session.Lineage(rdir, table=hangs)
-        monitor = MonitorThatSawStarted(helper, seen=float(run_session.process_started(helper.pid)))
+        monitor = MonitorThatSawStarted(helper)
         with mock.patch.dict(run_session.LINEAGES, {rdir: lineage}):
             cut = threading.Thread(target=run_session.kill_started, args=(monitor, rdir), daemon=True)
             cut.start()
