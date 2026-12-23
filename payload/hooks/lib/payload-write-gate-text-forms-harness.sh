@@ -8,7 +8,7 @@ pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
 not_run(){
-  echo "test-payload-write-gate-text-forms: $1" >&2
+  echo "$(basename "$0" .sh): $1" >&2
   printf 'SUITE-NOT-RUN %s\n' "$1"
   echo "passed: $pass, failed: $fail"
   printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
@@ -73,17 +73,17 @@ allowed "control a02: a redirect outside payload is let through"
 
 body <<'PY'
 p = 'tests/a.sh'
-s = open(p).read()
+s = open(p, encoding='utf-8', errors='strict').read()
 new = """TC="$WORK/clash"
 mkdir -p "$TC/payload/skills/a17"
 """
-open(p, 'w').write(s + new)
+open(p, 'w', encoding='utf-8', errors='strict').write(s + new)
 PY
 B10="$BODY"
 body <<'PY'
 import os
 note = 'see "$RA/payload/x" in the suite'
-open(os.path.join('payload', 'hooks', 'x.sh'), 'w').write(note)
+open(os.path.join('payload', 'hooks', 'x.sh'), 'w', encoding='utf-8', errors='strict').write(note)
 PY
 MADE="$BODY"
 NOTE='| `bash <head>/payload/hooks/lib/push-scope.sh` (3,166 lines) |'

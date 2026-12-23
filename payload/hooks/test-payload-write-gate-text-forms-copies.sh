@@ -243,7 +243,6 @@ C
   runbash "$CMD"
   refused "twin: the file run through the last word of its reader, on the reader's line: ${after//@ELSE@/<folder>}"
 done
-# A reader of some other file may hold a plain value and no word that gives a name a value.
 for reader in 'cat ${path::=@ELSE@/bin}' 'grep -c x ${PATH::=@ELSE@/bin}/a.txt' 'wc -l @ELSE@/a.txt${x:=1}' 'head -1 ${(e)x}'; do
   cmd <<C
 cat >> @ELSE@/n.sh <<'EOF'
@@ -255,8 +254,6 @@ C
   runbash "$CMD"
   refused "twin: before the read, a reader of another file whose word may give a name a value: ${reader//@ELSE@/<folder>}"
 done
-# zsh works a subscript out as arithmetic, and the value of a name met there is worked out
-# again, so a substitution written inside a value runs. No subscript on a value in a reader.
 for reader in 'wc -l $PWD[x]' 'wc -l "$PWD[x]"' 'head -1 $_[x]' 'grep -c x $HOME[x]' 'wc -l ${PWD}[x]' 'wc -l $PWD:t[x]' \
               'wc -l $PWD[1]'; do
   cmd <<C
@@ -269,9 +266,6 @@ C
   runbash "$CMD"
   refused "twin: after the read, a reader of another file with a subscript on a value: $reader"
 done
-# Nothing stands before the copy, a value given to a name included: the copy and its readers
-# are written out, so no value has a use there, and a value may hold a substitution that a
-# later word works out.
 Q="'"
 for value in 'x=1' 'N=@ELSE@' 'x=1 &&' 'x=1;' "x=${Q}PWD[\$(sh @ELSE@/n.s?)1]${Q}" "x=${Q}\$(sh @ELSE@/n.s?)${Q}" \
              "x=${Q}\`sh @ELSE@/n.sh\`${Q}" 'x="$HOME"' "x=${Q}\$HOME${Q}"; do

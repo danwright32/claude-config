@@ -200,8 +200,6 @@ refused "twin: the two run inside a payload folder"
 runbash "cat > $FIX/dev/payload/hooks/t3.py <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $FIX/dev/payload/hooks/t3.py"
 refused "twin: the file itself written into the checkout's payload"
 says "twin: by the file cat writes" "$FIX/dev/payload/hooks/t3.py"
-# The gate finds that file by the word payload, so a name spelled in pieces is found only while
-# the strings beside it are read. The name is plain characters, bare or in one pair of quotes.
 for name in "$FIX/dev/'pay'load/hooks/t3.py" "$FIX/dev/pay\\load/hooks/t3.py" "$FIX/dev/pay\"\"load/hooks/t3.py" "=t3.py"; do
   runbash "cat > $name <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $name"
   refused "twin: the file itself written under a name the shell works out: ${name//$FIX/<fixture>}"

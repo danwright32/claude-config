@@ -1524,8 +1524,8 @@ anything but those six readers names.
 stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
 out, that row's text is read again by every reading.
 Five suites do the same for the three rows of #5149, on one shared fixture,
-`hooks/lib/payload-write-gate-text-forms-harness.sh` (#5659: the single suite took 605 seconds on a
-loaded Mac, past the 600 second suite cost ceiling): `hooks/test-payload-write-gate-text-forms.sh`
+`hooks/lib/payload-write-gate-text-forms-harness.sh` (#5659: on 2026-12-22 the single suite took 605
+seconds on a loaded Mac, past the 600 second suite cost ceiling): `hooks/test-payload-write-gate-text-forms.sh`
 (a Python file cat writes and python3 then runs), `-copies` and `-copy-places` (a body cat copies,
 and where that copy may go and what may stand before it), `-sed` (the expression of sed -i) and
 `-between-and-table` (a reader or copy between two sed -i, then the table asked of the gate as it
