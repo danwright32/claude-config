@@ -124,6 +124,14 @@ p = {"session_id": session, "hook_event_name": event, "agent_id": agent, "cwd": 
 if event == "PreToolUse":
     p["tool_name"] = "SubagentHandback"; p["tool_input"] = {"message": report}
 print(json.dumps(p))' "$name" "$event" "$agent" "$report" "${GATE_SESSION:-$SESSION}" "$WORK")"
+  if [ -n "${GATE_WALL_AHEAD+set}" ]; then
+    OUT="$(printf '%s' "$payload" | env -u AGENT_LEFTOVERS_PS HOME="$WORK/home" AGENT_LEFTOVERS_ROOT="$ROOT" \
+      PATH="$WORK/psbin:$PATH" STAND_IN_PS_TABLE="$WORK/$name/ps.txt" OS_CLOCK_NOW="$((NOW + 600))" \
+      AGENT_LEFTOVERS_NOW="$((NOW + GATE_WALL_AHEAD + 600))" CLAUDE_ISSUE_SPOOL_DIR="$SPOOL" \
+      CLAUDE_SLEEP_RECORD="${GATE_SLEEP-$WORK/no-sleep-record.json}" bash "$GATE" 2>"$WORK/err")"; RC=$?
+    ERR="$(cat "$WORK/err")"
+    return
+  fi
   OUT="$(printf '%s' "$payload" | env HOME="$WORK/home" AGENT_LEFTOVERS_ROOT="$ROOT" AGENT_LEFTOVERS_PS="${GATE_PS-$WORK/$name/ps.txt}" \
     AGENT_LEFTOVERS_NOW="$((NOW + 600))" CLAUDE_ISSUE_SPOOL_DIR="$SPOOL" \
     CLAUDE_SLEEP_RECORD="${GATE_SLEEP-$WORK/no-sleep-record.json}" bash "$GATE" 2>"$WORK/err")"; RC=$?
@@ -664,6 +672,34 @@ sys.exit(1)' "$SETTINGS" "$1" "$2" "$3"
 reg SessionStart - bash-shell-mark.sh && check "bash-shell-mark.sh runs at every session start" ok || check "bash-shell-mark.sh runs at every session start" "not registered with a timeout"
 reg PreToolUse SubagentHandback agent-leftovers-gate.sh && check "agent-leftovers-gate.sh runs before every hand back" ok || check "agent-leftovers-gate.sh runs before every hand back" "not registered with a timeout"
 reg SubagentStop - agent-leftovers-gate.sh && check "agent-leftovers-gate.sh runs at every agent stop" ok || check "agent-leftovers-gate.sh runs at every agent stop" "not registered with a timeout"
+
+echo "a wall clock set apart from the system's clock changes no answer (claude-config#5625)"
+mkdir -p "$WORK/psbin"
+cat > "$WORK/psbin/ps" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "-axo pid=,ppid=,pgid=") awk '{ print $1, $2, $3 }' "$STAND_IN_PS_TABLE" ;;
+  "-o pid=,lstart=,command=")
+    awk -v want=",${4:-}," '{ if (index(want, "," $1 ",")) { out = $1; for (i = 4; i <= NF; i++) out = out " " $i; print out } }' "$STAND_IN_PS_TABLE" ;;
+  *) exit 3 ;;
+esac
+EOS
+chmod +x "$WORK/psbin/ps"
+for apart in "the same as the system's:0" "a year ahead:31536000" "a day behind:-86400"; do
+  words="${apart%%:*}"; ahead="${apart##*:}"; sess="sess-wall-${ahead#-}"
+  fixture "wall$ahead" <<EOF
+proc 1 0 1 -99999 /sbin/launchd
+proc 2068 727 2068 -5000 claude
+proc 7322 1 7318 -99 sleep 240
+proc 7323 1 7318 -98 bash -c while-true
+mark $sess 7318 $((ahead - 99)) python3 harness.py --all
+bash w1.jsonl t1 $((ahead - 100)) $((ahead - 90)) python3 harness.py --all
+EOF
+  GATE_SESSION="$sess" GATE_WALL_AHEAD="$ahead" gate "wall$ahead" PreToolUse w1 "All done, nothing left running."
+  [ "$RC" -eq 2 ] && check "with the wall clock $words, the hand back is refused while its children run" ok \
+    || check "with the wall clock $words, the hand back is refused while its children run" "rc=$RC out=$OUT err=$ERR"
+  has "with the wall clock $words, the refusal names the child read through ps" "$ERR" 'pid 7322'
+done
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

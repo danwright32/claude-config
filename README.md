@@ -14082,6 +14082,19 @@ while the change is fresh (#4987):
 A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
 through an exemption from either check.
 
+The night's preload moves the clock a program reads and leaves the operating system's own where it
+was, so code that sets one against the other is a year or a day out there, and out by whatever a
+wall clock stepped on a real machine (#5625: a stopped run disowned its own processes with the
+clock a day behind, and signalled another program's with it a year ahead). The times the system
+keeps are when a process started, when the machine booted and when it last woke. One start time is
+compared with another for being the same and for nothing else. Where one has to be set against a
+stamp from the wall clock, it goes through `payload/hooks/lib/os_clock.py` or
+`payload/hooks/lib/os-clock.sh`, the one place the two clocks are reconciled: on Linux by the gap
+between the wall clock and the system's (`/proc/stat` and `/proc/uptime`), and on a Mac, where no
+preload runs and the system's clock cannot be read apart from the wall clock, by nothing.
+`payload/hooks/test-os-clock.sh`, a whole tree scan, fails code outside those two files that does
+it by hand (`payload/hooks/lib/os-clock-scan.py` says what counts, and what it cannot see).
+
 ### Proving a check would notice
 
 A guard is only real once it has been seen to fail. That was done by hand here, by editing a

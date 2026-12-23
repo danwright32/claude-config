@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# send-gate: scans hooks/ skills/ mods/
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$DIR/../.." && pwd)"
+PY="$DIR/lib/os_clock.py"
+SH="$DIR/lib/os-clock.sh"
+SCAN="$DIR/lib/os-clock-scan.py"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+pass=0
+fail=0
+check() {
+  if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi
+}
+is() {
+  if [ "$2" = "$3" ]; then check "$1" ok; else check "$1" "got '$2', wanted '$3'"; fi
+}
+
+for f in "$PY" "$SH" "$SCAN"; do
+  [ -f "$f" ] && check "${f##*/} exists" ok || check "${f##*/} exists" "missing"
+done
+
+# shellcheck source=lib/os-clock.sh
+. "$SH" 2>/dev/null || check "lib/os-clock.sh can be sourced" "it could not"
+py() { python3 -B "$PY" "$@"; }
+scan_listed() { ( cd "$1" && find . -type f | sed 's|^\./||' ) | python3 -B "$SCAN" "$1" 2>&1; }
+sh_says() { ( "$@" ); }
+unseamed() { ( unset OS_CLOCK_NOW OS_CLOCK_PROC; "$@" ); }
+near() { local off=$(( ${2%%.*} - $3 )); [ "${off#-}" -le 5 ] && check "$1" ok || check "$1" "got '$2', wanted within 5 of '$3'"; }
+
+echo "the Python helper, with the system's clock said by the seam"
+is "ahead: the wall clock a year ahead of the system's" "$(OS_CLOCK_NOW=1000 py ahead 31537000)" "31536000.000000"
+is "ahead: the wall clock a day behind it" "$(OS_CLOCK_NOW=100000 py ahead 13600)" "-86400.000000"
+is "on-wall: a moment the system keeps lands a year later on a wall clock a year ahead" "$(OS_CLOCK_NOW=1000 py on-wall 900 31537000)" "31536900.000000"
+is "on-wall: and a day earlier on a wall clock a day behind" "$(OS_CLOCK_NOW=100000 py on-wall 99900 13600)" "13500.000000"
+is "on-wall: and where it was on a wall clock that agrees" "$(OS_CLOCK_NOW=1000 py on-wall 900 1000)" "900.000000"
+out="$(OS_CLOCK_NOW=soon py now 2>&1)"; rc=$?
+is "now: a seam that is not a time is refused" "$rc" "1"
+[[ "$out" == *"not a time"* ]] && check "now: and says why" ok || check "now: and says why" "$out"
+py nonsense >/dev/null 2>&1; is "an unknown reading exits 64" "$?" "64"
+
+echo "the system's clock as Linux keeps it"
+mkdir -p "$WORK/proc"
+printf 'cpu  1 2 3\nbtime 1000\nprocesses 5\n' > "$WORK/proc/stat"
+printf '50.25 99.00\n' > "$WORK/proc/uptime"
+is "linux-now: the boot time plus the seconds since boot" "$(py linux-now "$WORK/proc")" "1050.250000"
+is "now: Python reads that folder where a test names it" "$(OS_CLOCK_PROC="$WORK/proc" py now)" "1050.250000"
+is "os_clock_now: and the shell does, in whole seconds" "$(OS_CLOCK_PROC="$WORK/proc" sh_says os_clock_now)" "1050"
+rm -f "$WORK/proc/uptime"
+out="$(py linux-now "$WORK/proc" 2>&1)"; rc=$?
+is "linux-now: a folder with no uptime is refused, never read as zero" "$rc" "1"
+[[ "$out" == *"could not be read"* ]] && check "linux-now: and says so" ok || check "linux-now: and says so" "$out"
+
+echo "a process's start as ps prints it"
+is "lstart: Python reads it in this machine's zone" "$(TZ=UTC py lstart "Wed Nov 25 10:18:10 2026")" "1795601890.000000"
+is "lstart: with a one digit day padded as ps pads it" "$(TZ=UTC py lstart "Thu Dec  3 10:00:00 2026")" "1796292000.000000"
+py lstart "not a start time" >/dev/null 2>&1; is "lstart: text that is no start time exits 1" "$?" "1"
+is "os_clock_lstart: the shell reads the same moment" "$(TZ=UTC sh_says os_clock_lstart "Wed Nov 25 10:18:10 2026")" "1795601890"
+is "os_clock_lstart: with a one digit day" "$(TZ=UTC sh_says os_clock_lstart "  Thu Dec  3 10:00:00 2026 ")" "1796292000"
+out="$(sh_says os_clock_lstart "not a start time")"; rc=$?
+is "os_clock_lstart: text that is no start time prints nothing" "$out" ""
+is "os_clock_lstart: and returns 1" "$rc" "1"
+
+echo "the shell helper, with the system's clock said by the seam"
+is "os_clock_now: the seam" "$(OS_CLOCK_NOW=1000 sh_says os_clock_now)" "1000"
+is "os_clock_now: a seam with a fraction, whole" "$(OS_CLOCK_NOW=1000.75 sh_says os_clock_now)" "1000"
+out="$(OS_CLOCK_NOW=soon sh_says os_clock_now)"; rc=$?
+is "os_clock_now: a seam that is not a time prints nothing" "$out" ""
+is "os_clock_now: and returns 1" "$rc" "1"
+is "os_clock_ahead: a year ahead" "$(OS_CLOCK_NOW=1000 sh_says os_clock_ahead 31537000)" "31536000"
+is "os_clock_ahead: a day behind" "$(OS_CLOCK_NOW=100000 sh_says os_clock_ahead 13600)" "-86400"
+is "os_clock_on_wall: a year ahead" "$(OS_CLOCK_NOW=1000 sh_says os_clock_on_wall 900 31537000)" "31536900"
+is "os_clock_on_wall: a day behind" "$(OS_CLOCK_NOW=100000 sh_says os_clock_on_wall 99900 13600)" "13500"
+out="$(OS_CLOCK_NOW=1000 sh_says os_clock_on_wall soon 5000)"; rc=$?
+is "os_clock_on_wall: a moment that is not a number prints nothing" "$out" ""
+is "os_clock_on_wall: and returns 1" "$rc" "1"
+out="$(OS_CLOCK_NOW=1000 sh_says os_clock_on_wall 900 later)"; rc=$?
+is "os_clock_on_wall: a wall clock that is not a number returns 1" "$rc:$out" "1:"
+
+echo "with no word on the system's clock, both clocks are read live and a clock a caller pinned is not set against either"
+is "ahead: Python reads the same gap whatever wall clock it is handed" "$(unseamed python3 -B "$PY" ahead 31537000)" "$(unseamed python3 -B "$PY" ahead)"
+is "os_clock_ahead: and so does the shell" "$(unseamed os_clock_ahead 31537000)" "$(unseamed os_clock_ahead)"
+if [ -r /proc/uptime ] && [ -r /proc/stat ]; then
+  echo "SUITE-PART-UNMEASURED a machine where the system's clock cannot be read apart from the wall clock, because this one keeps its clock in /proc and the helper reads it there"
+  a="$(unseamed python3 -B "$PY" now)"; b="$(unseamed os_clock_now)"
+  apart=$(( ${a%%.*} - b )); [ "${apart#-}" -le 5 ] && check "now: Python and the shell read the same clock from /proc" ok \
+    || check "now: Python and the shell read the same clock from /proc" "python $a, shell $b"
+else
+  is "on-wall: Python hands the moment back unchanged" "$(unseamed python3 -B "$PY" on-wall 900 31537000)" "900.000000"
+  is "ahead: Python says none" "$(unseamed python3 -B "$PY" ahead 31537000)" "0.000000"
+  is "os_clock_on_wall: the shell hands the moment back unchanged" "$(unseamed os_clock_on_wall 900 31537000)" "900"
+  is "os_clock_ahead: the shell says none" "$(unseamed os_clock_ahead 31537000)" "0"
+fi
+
+echo "the two clocks read live where the system keeps its own in a folder like /proc"
+real_now="$(date +%s)"
+for case in "a day ahead of the system's:86400" "a year ahead of it:31536000" "a day behind it:-86400"; do
+  words="${case%%:*}"; shift_s="${case##*:}"
+  mkdir -p "$WORK/kept"
+  printf 'cpu  1 2 3\nbtime %s\nprocesses 5\n' "$(( real_now - shift_s - 5000 ))" > "$WORK/kept/stat"
+  printf '5000.50 99.00\n' > "$WORK/kept/uptime"
+  near "ahead: Python, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" py ahead)" "$shift_s"
+  near "ahead: Python, whatever wall clock it is handed" "$(OS_CLOCK_PROC="$WORK/kept" py ahead 12345)" "$shift_s"
+  near "on-wall: Python, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" py on-wall 1000000000)" "$(( 1000000000 + shift_s ))"
+  near "os_clock_ahead: the shell, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead)" "$shift_s"
+  near "os_clock_ahead: the shell, whatever wall clock it is handed" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead 12345)" "$shift_s"
+  near "os_clock_on_wall: the shell, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_on_wall 1000000000)" "$(( 1000000000 + shift_s ))"
+done
+printf 'cpu  1 2 3\nbtime %s\nprocesses 5\n' "$(( real_now - 5000 ))" > "$WORK/kept/stat"
+is "ahead: Python reads the clocks of a machine that agrees with itself as one, to the second" "$(OS_CLOCK_PROC="$WORK/kept" py ahead)" "0.000000"
+is "os_clock_ahead: and so does the shell" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead)" "0"
+printf 'cpu  1 2 3\nprocesses 5\n' > "$WORK/kept/stat"
+out="$(OS_CLOCK_PROC="$WORK/kept" py ahead 2>&1)"; rc=$?
+is "ahead: Python refuses a folder whose boot time cannot be read, never reading it as no gap" "$rc" "1"
+[[ "$out" == *"could not be read"* ]] && check "ahead: and says so" ok || check "ahead: and says so" "$out"
+out="$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead)"; rc=$?
+is "os_clock_ahead: the shell returns 1 for it and prints nothing" "$rc:$out" "1:"
+out="$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_on_wall 1000000000)"; rc=$?
+is "os_clock_on_wall: and so a moment is not brought across unchanged" "$rc:$out" "1:"
+
+echo "a gap smaller than the system's clock can be read to is no gap"
+is "ahead: Python reads a wall clock a second ahead as the same clock" "$(OS_CLOCK_NOW=1000 py ahead 1001.9)" "0.000000"
+is "ahead: and a second behind" "$(OS_CLOCK_NOW=1000 py ahead 998.5)" "0.000000"
+is "ahead: and two seconds ahead as two" "$(OS_CLOCK_NOW=1000 py ahead 1002)" "2.000000"
+is "os_clock_ahead: the shell reads a second ahead as the same clock" "$(OS_CLOCK_NOW=1000 sh_says os_clock_ahead 1001)" "0"
+is "os_clock_ahead: and a second behind" "$(OS_CLOCK_NOW=1000 sh_says os_clock_ahead 999)" "0"
+is "os_clock_ahead: and two seconds behind as two" "$(OS_CLOCK_NOW=1000 sh_says os_clock_ahead 998)" "-2"
+
+echo "this suite's own start, as this machine's ps prints it, lands moments ago on this machine's wall clock"
+mine="$(LC_ALL=C ps -o lstart= -p $$ 2>/dev/null || true)"
+wall_now="$(date +%s)"
+if [ -z "${mine// /}" ]; then
+  echo "SUITE-PART-UNMEASURED a real start time brought onto the real wall clock, because ps gave no start time for this suite's own shell"
+else
+  mine_s="$(unseamed os_clock_lstart "$mine" || true)"
+  by_shell="$(unseamed os_clock_on_wall "${mine_s:-unread}" "$wall_now" || true)"
+  by_python="$(unseamed python3 -B "$PY" on-wall "${mine_s:-unread}" "$wall_now" 2>&1 || true)"
+  for said in "the shell:$by_shell" "Python:${by_python%%.*}"; do
+    case "${said#*:}" in
+      ''|*[!0-9]*) check "by ${said%%:*}: it could be read" "ps said '$mine', read as '${mine_s:-}', brought onto the wall clock as '${said#*:}'" ;;
+      *) since=$(( wall_now - ${said#*:} ))
+         [ "$since" -ge -5 ] && [ "$since" -le 7200 ] && check "by ${said%%:*}: between now and two hours ago" ok \
+           || check "by ${said%%:*}: between now and two hours ago" "ps said '$mine', which came to $since seconds before the wall clock's now" ;;
+    esac
+  done
+fi
+
+echo "when this Mac last started being awake"
+mkdir -p "$WORK/says" "$WORK/silent"
+cat > "$WORK/says/sysctl" <<'EOS'
+#!/usr/bin/env bash
+[ "${1:-}" = "-n" ] || exit 3
+shift
+for key in "$@"; do
+  case "$key" in
+    kern.wake*) printf '{ sec = %s, usec = 743212 } Fri Dec 18 09:39:13 2026\n' "$STAND_IN_WOKE" ;;
+    kern.boot*) printf '{ sec = %s, usec = 196712 } Thu Dec 17 20:56:57 2026\n' "$STAND_IN_BOOTED" ;;
+    *) exit 3 ;;
+  esac
+done
+EOS
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/silent/sysctl"
+chmod +x "$WORK/says/sysctl" "$WORK/silent/sysctl"
+is "os_clock_awake_since: the later of the wake and the boot, in seconds, on a wall clock a year ahead" \
+  "$(PATH="$WORK/says:$PATH" OS_CLOCK_NOW=1000 STAND_IN_WOKE=700 STAND_IN_BOOTED=400 sh_says os_clock_awake_since 31537000)" "31536700"
+is "os_clock_awake_since: the boot where the Mac has not slept since, on a wall clock a day behind" \
+  "$(PATH="$WORK/says:$PATH" OS_CLOCK_NOW=100000 STAND_IN_WOKE=0 STAND_IN_BOOTED=99000 sh_says os_clock_awake_since 13600)" "12600"
+out="$(PATH="$WORK/silent:$PATH" OS_CLOCK_NOW=1000 sh_says os_clock_awake_since 5000)"; rc=$?
+is "os_clock_awake_since: nothing where neither can be read" "$rc:$out" "0:"
+
+echo "the scan passes on this tree"
+FILES="$(bash "$DIR/lib/repo-files.sh" "$ROOT" 2>/dev/null || true)"
+[ -n "$FILES" ] && check "the files to judge were listed" ok \
+  || check "the files to judge were listed" "lib/repo-files.sh gave nothing for $ROOT, so nothing below was read"
+out="$(python3 -B "$SCAN" "$ROOT" <<< "$FILES" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && check "no code outside the helper sets a system time against the wall clock" ok \
+  || check "no code outside the helper sets a system time against the wall clock" "exit $rc: ${out:0:1500}"
+[[ "$out" != *UNPARSED* ]] && check "and every Python file in it could be parsed" ok || check "and every Python file in it could be parsed" "$(grep UNPARSED <<< "$out" | head -5)"
+read_count="$(sed -n 's/^FILES \([0-9][0-9]*\)$/\1/p' <<< "$out")"
+[ "${read_count:-0}" -ge 1000 ] && check "and it read the tree: at least 1000 files of code" ok \
+  || check "and it read the tree: at least 1000 files of code" "it read ${read_count:-none}"
+
+echo "the scan fails on a planted copy of each mix"
+P="$WORK/planted"
+mkdir -p "$P/payload/hooks/lib" "$P/tools" "$P/.github/workflows"
+WAKE_KEY="kern.wake""time"
+BOOT_KEY="kern.boot""time"
+WALL_NOW="date +""%s"
+PARSE="strp""time"
+printf '#!/usr/bin/env bash\nstarted(){\n  w="$(sysctl -n %s 2>/dev/null | sed -n "s/.*sec = \\([0-9]*\\).*/\\1/p")"\n  printf "%%s" "$w"\n}\n' "$WAKE_KEY" > "$P/tools/wake.sh"
+printf 'import time\n\n\ndef parse_started(words):\n    return time.mktime(time.%s(" ".join(words), "%%a %%b %%d %%H:%%M:%%S %%Y"))\n' "$PARSE" > "$P/payload/hooks/lib/parse.py"
+cat > "$P/payload/hooks/lib/pin.py" <<'EOS'
+import time
+
+TIE_EARLY_S = 0.05
+
+
+def pin_started(listed, process_started):
+    pinned = {}
+    for rec in listed:
+        started = process_started(rec["pid"])
+        if started is None or float(started) > rec["seen"] + TIE_EARLY_S or rec.get("started", started) != started:
+            continue
+        pinned[rec["pid"]] = started
+    return pinned
+
+
+def age(pid, process_started):
+    started = process_started(pid)
+    since = float(started)
+    return time.time() - since
+EOS
+printf '#!/usr/bin/env bash\nup=$(( $(%s) - $(sysctl -n %s | sed -n "s/^[{] sec = \\([0-9]*\\).*/\\1/p") ))\n' "$WALL_NOW" "$BOOT_KEY" > "$P/tools/uptime.sh"
+printf 'jobs:\n  a:\n    steps:\n      - run: echo $(( $(%s) - $(awk "/^btime/ { print \\$2 }" /proc/stat) ))\n' "$WALL_NOW" > "$P/.github/workflows/up.yml"
+cat > "$P/payload/hooks/lib/same.py" <<'EOS'
+def still_the_one(pid, started, process_started):
+    now = process_started(pid)
+    earlier = "%d.%06d" % (int(float(now)) - 60, 0)
+    return now == started and earlier != started
+EOS
+printf '#!/usr/bin/env bash\n# %s is set against %s nowhere in this file\nboot="$(sysctl -n %s)"\nnow="$(%s)"\n[ "$lstart_epoch" -lt "$boot_epoch" ] && echo before the boot\n' "$BOOT_KEY" "$WALL_NOW" "$BOOT_KEY" "$WALL_NOW" > "$P/tools/apart.sh"
+printf 'not code: sysctl -n %s\n' "$WAKE_KEY" > "$P/tools/notes.txt"
+out="$(scan_listed "$P")"; rc=$?
+is "a tree holding the mixes exits 1" "$rc" "1"
+found="$(sed -n -E 's/^([^:]+):[0-9]+: ([a-z-]+): .*/\1 \2/p' <<< "$out" | sort -u | tr '\n' ';')"
+is "each planted mix is named by its file and rule, and nothing else is" "$found" \
+  ".github/workflows/up.yml one-line;payload/hooks/lib/parse.py lstart-parse;payload/hooks/lib/pin.py start-order;tools/uptime.sh one-line;tools/wake.sh wake-time;"
+is "both of the old cutoff's shapes are found: the ordering and the subtraction from the wall clock" \
+  "$(grep -c '^payload/hooks/lib/pin.py:[0-9]*: start-order' <<< "$out")" "2"
+is "it counts what it read" "$(sed -n 's/^FILES \([0-9][0-9]*\)$/\1/p' <<< "$out")" "7"
+
+mkdir -p "$WORK/helper/payload/hooks/lib" "$WORK/helper/tools"
+cp "$SH" "$WORK/helper/payload/hooks/lib/os-clock.sh"
+cp "$PY" "$WORK/helper/payload/hooks/lib/os_clock.py"
+out="$(scan_listed "$WORK/helper")"; rc=$?
+is "the helper at its own path is not scanned, and a tree of it alone has no code to scan" "$rc" "2"
+cp "$SH" "$WORK/helper/tools/copied-helper.sh"
+out="$(scan_listed "$WORK/helper")"; rc=$?
+is "a copy of the helper anywhere else is scanned like any other file" "$rc" "1"
+[[ "$out" == *"tools/copied-helper.sh:"*"wake-time"* ]] && check "and its read of the wake time is found" ok || check "and its read of the wake time is found" "$out"
+
+mkdir -p "$WORK/empty"
+scan_listed "$WORK/empty" >/dev/null; is "a tree with no file to scan exits 2, never 0" "$?" "2"
+python3 -B "$SCAN" "$WORK/no-such-folder" < /dev/null >/dev/null 2>&1; is "a folder that is not there exits 2" "$?" "2"
+out="$(printf 'tools/gone.sh\ntools/copied-helper.sh\n' | python3 -B "$SCAN" "$WORK/helper" 2>&1)"; rc=$?
+is "a listed file that is not there is passed over and the rest is still judged" "$rc:$(sed -n 's/^FILES //p' <<< "$out")" "1:1"
+mkdir -p "$WORK/locked/tools"
+printf '#!/usr/bin/env bash\necho hello\n' > "$WORK/locked/tools/a.sh"
+chmod 000 "$WORK/locked/tools/a.sh"
+if [ -r "$WORK/locked/tools/a.sh" ]; then
+  echo "SUITE-PART-UNMEASURED a listed file that cannot be read, because this user can read a file with no permission bits"
+else
+  out="$(scan_listed "$WORK/locked")"; rc=$?
+  is "a listed file that cannot be read exits 2, never 0 or 1" "$rc" "2"
+  [[ "$out" == *"tools/a.sh could not be read"* ]] && check "and it is named" ok || check "and it is named" "$out"
+fi
+chmod 600 "$WORK/locked/tools/a.sh"
+printf 'def broken(:\n' > "$WORK/helper/tools/broken.py"
+out="$(scan_listed "$WORK/helper")"
+[[ "$out" == *"UNPARSED tools/broken.py"* ]] && check "Python it could not parse is said, not passed over" ok || check "Python it could not parse is said, not passed over" "$out"
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

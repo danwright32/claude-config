@@ -336,5 +336,29 @@ out="$(prompt s11 "$T11")"
 [ -z "$out" ] && check "a record holding a byte that is not UTF-8 still holds what was told" ok \
   || check "a record holding a byte that is not UTF-8 still holds what was told" "said: $out"
 
+mkdir -p "$TMPROOT/psbin"
+cat > "$TMPROOT/psbin/ps" <<'EOS'
+#!/usr/bin/env bash
+[ "$*" = "-o lstart= -p 7171" ] || exit 3
+printf '%s\n' "$STAND_IN_LSTART"
+EOS
+chmod +x "$TMPROOT/psbin/ps"
+BEGAN=1793836800
+as_ps_prints() { python3 -c 'import sys, time; print(time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(int(sys.argv[1]))))' "$1"; }
+as_a_row_stamps() { python3 -c 'import sys, time; print(time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(int(sys.argv[1]))))' "$1"; }
+for apart in "the same as the system's:0" "a year ahead:31536000" "a day behind:-86400"; do
+  words="${apart%%:*}"; ahead="${apart##*:}"
+  TW="$TMPROOT/wall$ahead.jsonl"
+  row "$TW" fail early-mod "$(as_a_row_stamps $((BEGAN + ahead - 3600)))"
+  row "$TW" fail late-mod "$(as_a_row_stamps $((BEGAN + ahead + 3600)))"
+  out="$(CLAUDE_MOD_RELOAD_PROCESS=7171 CLAUDE_MOD_RELOAD_PROCESS_START= PATH="$TMPROOT/psbin:$PATH" \
+    STAND_IN_LSTART="$(as_ps_prints "$BEGAN")" OS_CLOCK_NOW="$NOW0" CLAUDE_MOD_RELOAD_NOW=$((NOW0 + ahead)) prompt "wall$ahead" "$TW")"
+  said="$(field "$out" systemMessage)"
+  [[ "$said" == *late-mod* ]] && check "with the wall clock $words, a failure after the process ps says started is told" ok \
+    || check "with the wall clock $words, a failure after the process ps says started is told" "said: $said"
+  [[ "$said" != *early-mod* ]] && check "with the wall clock $words, a failure from before it started is not" ok \
+    || check "with the wall clock $words, a failure from before it started is not" "said: $said"
+done
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

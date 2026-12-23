@@ -36,6 +36,7 @@ payload/hooks/test-hook-coverage.sh
 payload/hooks/test-lib-bytecode-importers.sh
 payload/hooks/test-lib-self-locate.sh
 payload/hooks/test-merge-helper-sources.sh
+payload/hooks/test-os-clock.sh
 payload/hooks/test-payload-filter-shape.sh
 payload/hooks/test-pipefail-shortcircuit.sh
 payload/hooks/test-push-changes.sh

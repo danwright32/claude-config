@@ -178,6 +178,33 @@ out="$(env -u SYNC_LAUNCHAGENTS -u SYNC_NO_LAUNCHCTL -u SYNC_CLONE_REGISTRY -u S
 check "retire: the counter's agent is removed" test ! -f "$AGENTS/$PROC.plist"
 check "retire: and unloaded" lacks "$(cat "$LOADED")" "$PROC"
 
+plant wallclock
+run install-autosync >/dev/null 2>&1
+mkdir -p "$WORK/sysctl-says"
+cat > "$WORK/sysctl-says/sysctl" <<'EOS'
+#!/usr/bin/env bash
+[ "${1:-}" = "-n" ] || exit 3
+shift
+for key in "$@"; do
+  case "$key" in
+    kern.waketime) printf '{ sec = %s, usec = 743212 } Fri Dec 18 09:39:13 2026\n' "$STAND_IN_WOKE" ;;
+    kern.boottime) printf '{ sec = %s, usec = 196712 } Thu Dec 17 20:56:57 2026\n' "$STAND_IN_BOOTED" ;;
+    *) exit 3 ;;
+  esac
+done
+EOS
+chmod +x "$WORK/sysctl-says/sysctl"
+WAKE=""
+for apart in "the same as the system's:0" "a year ahead:31536000" "a day behind:-86400"; do
+  words="${apart%%:*}"; ahead="${apart##*:}"
+  NOW="$(date +%s)"; system=$(( NOW - ahead ))
+  beat "$(( NOW - 7200 ))" ok -
+  out="$(RUNPATH="$WORK/sysctl-says:$RUNPATH" OS_CLOCK_NOW="$system" STAND_IN_WOKE="$(( system - 120 ))" STAND_IN_BOOTED="$(( system - 86400 ))" run stuck)"
+  check "stuck, wall clock $words: a heartbeat two hours old on a Mac sysctl says woke two minutes ago: nothing said" lacks "$out" "processes-"
+  out="$(RUNPATH="$WORK/sysctl-says:$RUNPATH" OS_CLOCK_NOW="$system" STAND_IN_WOKE="$(( system - 43200 ))" STAND_IN_BOOTED="$(( system - 86400 ))" run stuck)"
+  check "stuck, wall clock $words: the same heartbeat on a Mac sysctl says has been awake twelve hours is said as stopped" has "$out" "processes-stale	"
+done
+
 check "the real launch agents on this Mac were not touched" test "$REAL_BEFORE" = "$(real_agents)"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
