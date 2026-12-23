@@ -289,30 +289,23 @@ def old(pid):
     return time.time() - made > 3600
 EOS
 cat > "$Q/tools/record.py" <<'EOS'
-import egress
-
-
-def pin(rec, pid):
+def pin(rec, pid, egress):
     rec["began"] = egress.process_started(pid)
     return float(rec["began"]) > rec["seen"] + 0.05
 EOS
 cat > "$Q/tools/from_time.py" <<'EOS'
 from time import time
 
-import egress
 
-
-def age(pid):
+def age(pid, egress):
     began = float(egress.process_started(pid))
     return time() - began
 EOS
 cat > "$Q/tools/file_stamp.py" <<'EOS'
 import os
 
-import egress
 
-
-def before_marker(pid, marker):
+def before_marker(pid, marker, egress):
     began = float(egress.process_started(pid))
     return os.stat(marker).st_mtime - began
 EOS
@@ -320,10 +313,8 @@ cat > "$Q/tools/no_extension" <<'EOS'
 #!/usr/bin/env python3
 import time
 
-import egress
 
-
-def age(pid):
+def age(pid, egress):
     began = float(egress.process_started(pid))
     return time.time() - began
 EOS
