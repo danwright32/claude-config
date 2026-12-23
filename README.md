@@ -8147,9 +8147,15 @@ changes match (`branches-ignore` and `paths-ignore` likewise, by GitHub's filter
 `types` that leave `opened` out. It is named as `Not run before the opening`. So is a workflow
 that runs on pull requests and has no `workflow_dispatch` trigger, and one whose
 `workflow_dispatch` declares no `ahead` input: neither is ever started, with no list of
-repositories and no exemption, and the gate says each as the pull request opens. A repository
-whose pull request workflows are all of those two kinds is asked for nothing, as before, and the
-gate says `NOT RUN BEFORE OPENING` for each. Workflows that cannot be read refuse the opening.
+repositories and no exemption, and the gate says each as the pull request opens. A workflow that
+declares the input and is new on the branch is named the same way and not held (decided
+2026-12-22 under the standing rule for this repository): GitHub starts a workflow by hand only
+once its file is on the default branch, so holding it would refuse every opening of the branch
+that adds it, which could then never merge. New means the default branch as the folder holds it
+(`origin/HEAD`, or else origin's copy of the base) has no workflow file of that name; where
+neither can be read, no workflow is taken for new. A repository whose pull request workflows are
+all of those three kinds is asked for nothing, as before, and the gate says
+`NOT RUN BEFORE OPENING` for each. Workflows that cannot be read refuse the opening.
 
 A trial by hand: `bash ~/.claude/hooks/lib/pr-opening-check.sh --dir <a checkout standing on a
 pushed branch> --ci-trial` runs only this CI step for the branch's head as it stands, with no base

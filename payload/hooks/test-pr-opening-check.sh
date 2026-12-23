@@ -1703,6 +1703,11 @@ mk_ci(){
   GH_DIR="$W/$1-gh"; mkdir -p "$GH_DIR"; : > "$GH_DIR/calls"; : > "$GH_DIR/sleeps"; : > "$GH_DIR/ahead-calls"
   export GH_DIR VCLOCK_BASE; VCLOCK_BASE="$(date +%s)"
   export GH_POLL_STATE_DIR="$W/$1-ghpoll" GH_ALLOWANCE_STATE_DIR="$W/$1-gha" GHA_RUN="t$1"
+  on_base
+}
+on_base(){
+  G push -q origin HEAD:main 2>/dev/null
+  printf 'more\n' >> "$REPO/notes.txt"; G commit -q -am "more work"
   HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
 }
 answer(){ printf 'opening: %s calls=3\n' "$1"; }
@@ -1806,14 +1811,6 @@ ci_run
 check_eq "R2 a start GitHub refuses is not a pass" "1" "$RC"
 check "R2 it is named by the workflow, with what GitHub was asked and its status" "NOT READ: ci.yml: GitHub did not answer the merge line's calls on 3 looks in a row (api-error dispatch of ci.yml on merge-line/abc (422))" "$OUT"
 check_eq "R2 after three looks and no more" "3" "$(starts)"
-check "R2 a refused start of a workflow the base does not hold says it is new on the branch, and who decides" "New on this branch: ci.yml. GitHub may start by hand only a workflow its default branch already holds, so if every check of this branch ends here, tell Dan" "$OUT"
-mk_ci ci-onbase; G push -q origin HEAD:main 2>/dev/null
-printf 'x\n' > "$REPO/x.txt"; G add -A; G commit -q -m "a change"; HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
-G push -q origin HEAD:feat/x 2>/dev/null
-answer "unreadable api-error dispatch of ci.yml on merge-line/abc (422)" > "$GH_DIR/ahead"
-ci_run
-check "R2 a refused start of a workflow the base holds is held the same" "NOT READ: ci.yml: GitHub did not answer the merge line's calls on 3 looks in a row" "$OUT"
-check_not "R2 and is not said to be new" "New on this branch" "$OUT"
 mk_ci ci-address; G push -q origin HEAD:feat/x 2>/dev/null
 G remote set-url origin ssh://git@github.com/acme/widget.git; G config "url.$ORIGIN.insteadOf" ssh://git@github.com/acme/widget.git
 ci_run
@@ -1881,7 +1878,7 @@ check "by its number" "ci.yml run 777" "$(printf '%s\n' "$OUT" | grep 'PASSED: '
 echo "each of several workflows is judged by its own run"
 mk_ci ci-two
 ci_workflow > "$REPO/.github/workflows/sql.yml"; G add -A; G commit -q -m "a second workflow"
-HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
+on_base
 G push -q origin HEAD:feat/x 2>/dev/null
 printf 'opening: failed run=778 url=u runs=ci.yml=777=success,sql.yml=778=failure calls=5 job=replay\n' > "$GH_DIR/ahead"
 printf '{"jobs":[{"name":"replay","status":"completed","conclusion":"failure"}]}\n' > "$GH_DIR/jobs.json"
@@ -1963,7 +1960,7 @@ mk_ci ci-paths
 ci_workflow_paths > "$REPO/.github/workflows/db.yml"
 printf 'on:\n  pull_request:\njobs: {}\n' > "$REPO/.github/workflows/labels.yml"
 ci_workflow_plain > "$REPO/.github/workflows/plain.yml"
-G add -A; G commit -q -m "more workflows"; HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
+G add -A; G commit -q -m "more workflows"; on_base
 G push -q origin HEAD:feat/x 2>/dev/null
 answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
 ci_run
@@ -1974,6 +1971,28 @@ check "the one that cannot be started by hand" "Not run before the opening: labe
 check "and the one whose hand start declares no ahead input" "Not run before the opening: plain.yml: it runs on pull requests and its workflow_dispatch declares no ahead input" "$OUT"
 verdict
 check "the verdict of the pass names each one not run" "NOT RUN BEFORE OPENING: plain.yml: it runs on pull requests and its workflow_dispatch declares no ahead input" "$VOUT"
+
+echo "a workflow new on the branch is not started and not held: GitHub starts by hand only what the default branch holds"
+mk_ci ci-new
+ci_workflow > "$REPO/.github/workflows/fresh.yml"; G add -A; G commit -q -m "a new workflow"
+HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
+G push -q origin HEAD:feat/x 2>/dev/null
+answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
+ci_run
+check_eq "the check passes on the workflow the default branch holds" "0" "$RC"
+check "only that workflow is named to the merge line" "--workflows ci.yml --pid" "$(cat "$GH_DIR/ahead-calls")"
+check "the new one is named, with why" "Not run before the opening: fresh.yml: it is new on this branch, and GitHub starts a workflow by hand only once it is on the default branch" "$OUT"
+verdict
+check_eq "the verdict is a pass" "0" "$VRC"
+check "that names the workflow not run" "NOT RUN BEFORE OPENING: fresh.yml: it is new on this branch" "$VOUT"
+mk ci-newonly bare
+mkdir -p "$REPO/.github/workflows"; ci_workflow > "$REPO/.github/workflows/fresh.yml"; G add -A; G commit -q -m "its first workflow"
+verdict
+check_eq "a repository whose only ahead workflow is new on the branch asks for no check" "10" "$VRC"
+check "and the verdict names it, with why" "NOT RUN BEFORE OPENING: fresh.yml runs on pull requests and is new on this branch, and GitHub starts a workflow by hand only once it is on the default branch" "$VOUT"
+G symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; G update-ref -d refs/remotes/origin/main
+verdict
+check_eq "where the default branch cannot be read in the folder, a workflow is not taken for new and the head needs a pass" "4" "$VRC"
 
 echo "a file moved out of a workflow's paths still starts that workflow"
 mk_ci ci-rename
@@ -1990,7 +2009,7 @@ check "the workflow that watches the folder the file left is started too" "--wor
 echo "where a pull request of this branch would start no workflow, the pass says so and claims no CI passed"
 mk_ci ci-none
 ci_workflow_paths > "$REPO/.github/workflows/ci.yml"
-G add -A; G commit -q -m "CI for the database alone"; HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
+G add -A; G commit -q -m "CI for the database alone"; on_base
 ci_run
 check_eq "the check exits 0" "0" "$RC"
 check "its PASSED line says no workflow would start" "no workflow of its repository's CI is one a pull request of this branch would start" "$(printf '%s\n' "$OUT" | grep 'PASSED: ')"

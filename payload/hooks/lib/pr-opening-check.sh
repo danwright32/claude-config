@@ -403,14 +403,18 @@ merges_cleanly(){   # $1 = a checkout, $2 and $3 = the commits -> 0 cleanly, 1 n
   rm -rf "$objs"
   case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
 }
+ci_default_at(){
+  git -C "$1" rev-parse --verify -q "refs/remotes/origin/HEAD^{commit}" 2>/dev/null \
+    || git -C "$1" rev-parse --verify -q "refs/remotes/origin/$2^{commit}" 2>/dev/null || true
+}
 ci_workflows(){
-  local at rc=0 plan kind file why said no asked=0
+  local at rc=0 plan kind file why said no asked=0 yes fresh=""
   local -a files=()
   git -C "$1" cat-file -e "$2:.github/workflows" 2>/dev/null || return 0
   at="$(mktemp -d "${TMPDIR:-/tmp}/pr-opening-ci.XXXXXXXX" 2>/dev/null)" || { printf 'no folder could be made to read them in\n'; return 1; }
   if ! git -C "$1" archive --format=tar "$2" .github/workflows 2>/dev/null | tar -x -C "$at" 2>/dev/null; then
     printf 'git could not hand over .github/workflows as %s holds it\n' "${2:0:7}"; rc=1
-  elif ! plan="$(python3 "$DIRECT" --dispatch "$at" "${@:3}")"; then
+  elif ! plan="$(python3 "$DIRECT" --dispatch "$at" "${@:4}")"; then
     printf '%s\n' "$plan"; rc=1
   else
     while IFS=$'\t' read -r kind file why; do
@@ -423,11 +427,21 @@ ci_workflows(){
       if [ "$(grep -c . <<< "$no")" -ne "$asked" ]; then
         printf 'lib/merge-ahead.sh could not say which of them declare the ahead input (%s)\n' "$(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200)"; rc=1
       fi
+      yes="$(sed -n 's/=yes$//p' <<< "$no")"
       no="$(sed -n 's/=no$//p' <<< "$no")"
+      if [ -n "$3" ]; then
+        while IFS= read -r file; do
+          [ -z "$file" ] || git -C "$1" cat-file -e "$3:.github/workflows/$file" 2>/dev/null || fresh+="$file"$'\n'
+        done <<< "$yes"
+      fi
     fi
-    [ "$rc" -ne 0 ] || NO="$no" awk -F'\t' '
-      BEGIN { n = split(ENVIRON["NO"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") no[a[i]] = 1 }
+    [ "$rc" -ne 0 ] || NO="$no" FRESH="$fresh" awk -F'\t' '
+      BEGIN {
+        n = split(ENVIRON["NO"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") no[a[i]] = 1
+        n = split(ENVIRON["FRESH"], b, "\n"); for (i = 1; i <= n; i++) if (b[i] != "") fresh[b[i]] = 1
+      }
       ($1 == "run" || $1 == "skip") && ($2 in no) { printf "noahead\t%s\t\n", $2; next }
+      ($1 == "run" || $1 == "skip") && ($2 in fresh) { printf "new\t%s\t\n", $2; next }
       NF { print }' <<< "$plan"
   fi
   rm -rf "$at"
@@ -445,13 +459,14 @@ if [ "$verb" = verdict ]; then
   if ! needed "$top"; then
     ci_sha="$(git -C "$top" rev-parse --verify -q "$sha^{commit}" 2>/dev/null)" \
       || { printf '%s names no commit of the repository at %s, so whether its CI must pass before the pull request opens could not be read.\n' "$sha" "$top"; exit 2; }
-    ci_plan="$(ci_workflows "$top" "$ci_sha" 2>&1)" \
+    ci_plan="$(ci_workflows "$top" "$ci_sha" "$(ci_default_at "$top" "${base:-$(default_base "$top" "$opens_from")}")" 2>&1)" \
       || { printf 'The workflows of %s (.github/workflows) could not be read (%s), so whether its CI must pass before the pull request opens is not known.\n' "${ci_sha:0:7}" "$(printf '%s' "$ci_plan" | tr '\n' ' ' | cut -c1-300)"; exit 2; }
     if ! ci_startable "$ci_plan"; then
-      printf 'This repository has no whole repository checks (no payload/hooks/run-all-tests.sh beside payload/hooks/scanners-before-push.sh) and no pull request workflow that takes the ahead start of the merge line (pull_request beside a workflow_dispatch that declares the ahead input, in .github/workflows at %s), so no opening check is asked for.\n' "${ci_sha:0:7}"
+      printf 'This repository has no whole repository checks (no payload/hooks/run-all-tests.sh beside payload/hooks/scanners-before-push.sh) and no pull request workflow the ahead start of the merge line can run before this opening (pull_request beside a workflow_dispatch that declares the ahead input, in .github/workflows at %s and on the default branch already), so no opening check is asked for.\n' "${ci_sha:0:7}"
       awk -F'\t' '
         $1 == "unstartable" { printf "NOT RUN BEFORE OPENING: %s runs on pull requests and has no workflow_dispatch trigger, so it could not be run before this pull request opens.\n", $2 }
-        $1 == "noahead" { printf "NOT RUN BEFORE OPENING: %s runs on pull requests and its workflow_dispatch declares no ahead input, so it is never started before a pull request opens.\n", $2 }' <<< "$ci_plan"
+        $1 == "noahead" { printf "NOT RUN BEFORE OPENING: %s runs on pull requests and its workflow_dispatch declares no ahead input, so it is never started before a pull request opens.\n", $2 }
+        $1 == "new" { printf "NOT RUN BEFORE OPENING: %s runs on pull requests and is new on this branch, and GitHub starts a workflow by hand only once it is on the default branch, so it could not be run before this pull request opens.\n", $2 }' <<< "$ci_plan"
       exit 10
     fi
   fi
@@ -772,7 +787,7 @@ names_of(){ tr '\n' ',' | sed 's/,$//; s/,/, /g'; }
 ci_planned(){
   ci_changed="$(git -C "$top" -c core.quotePath=false diff --name-only --no-renames "$base_sha...$head" 2>&1)" \
     || cannot "git could not say which files $branch at $short changes from origin/$base ($(printf '%s' "$ci_changed" | tr '\n' ' ' | cut -c1-300)), so which of its workflows a pull request would start is not known."
-  ci_plan="$(ci_workflows "$top" "$head" --base "$base" --changed - 2>&1 <<< "$ci_changed")" \
+  ci_plan="$(ci_workflows "$top" "$head" "$(ci_default_at "$top" "$base")" --base "$base" --changed - 2>&1 <<< "$ci_changed")" \
     || cannot "the workflows of $branch at $short (.github/workflows) could not be read ($(printf '%s' "$ci_plan" | tr '\n' ' ' | cut -c1-300)), so whether its CI must pass before the pull request opens is not known."
   ci_startable "$ci_plan" || return 0
   has_ci=1
@@ -870,14 +885,6 @@ ci_swept(){
     *) say "What earlier opening checks left in $ci_slug under merge-line/ could not be swept this time (${said:-lib/merge-ahead.sh sweep gave no answer}). The next opening check there, or the merge line's own sweep, takes it." ;;
   esac
 }
-ci_new_hint(){
-  local f new=""
-  case "$1" in *"dispatch of "*) ;; *) return 0 ;; esac
-  while IFS= read -r f; do
-    [ -z "$f" ] || git -C "$top" cat-file -e "$base_sha:.github/workflows/$f" 2>/dev/null || new+="${new:+, }$f"
-  done <<< "$ci_files"
-  [ -z "$new" ] || printf '. New on this branch: %s. GitHub may start by hand only a workflow its default branch already holds, so if every check of this branch ends here, tell Dan, who decides how that workflow lands' "$new"
-}
 ci_check(){
   local kind file why line wait="$CI_POLL" last="" pending row id how unanswered=0 jobs changed said_wait="" swept="" out rc word what wfarg tree gave detail answer
   while IFS=$'\t' read -r kind file why; do
@@ -885,6 +892,7 @@ ci_check(){
       skip) line="Not run before the opening: $file: $why, so opening a pull request of this branch would not start it." ;;
       unstartable) line="Not run before the opening: $file: it runs on pull requests and has no workflow_dispatch trigger, so nothing could start it before the opening." ;;
       noahead) line="Not run before the opening: $file: it runs on pull requests and its workflow_dispatch declares no ahead input, so it is never started before a pull request opens." ;;
+      new) line="Not run before the opening: $file: it is new on this branch, and GitHub starts a workflow by hand only once it is on the default branch, so nothing could start it before the opening." ;;
       *) continue ;;
     esac
     notes+="$line"$'\n'; say "$line"
@@ -976,7 +984,7 @@ ci_check(){
     esac
     unanswered=$(( unanswered + 1 ))
     if [ "$unanswered" -ge "$CI_UNANSWERED" ]; then
-      unread_add "$ci_names" "$gave on $unanswered looks in a row ($detail), so whether it passed on $tree is not known$(ci_new_hint "$detail")"
+      unread_add "$ci_names" "$gave on $unanswered looks in a row ($detail), so whether it passed on $tree is not known"
       return 0
     fi
     ci_sleep "$wait" || { stopped="this repository's CI: ${last:-a look at GitHub}"; return 0; }

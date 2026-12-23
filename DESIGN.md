@@ -6683,6 +6683,14 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   wrong. Holding would close every opening in that repository until its workflow file changed,
   which is another repository's change. The gate says `NOT RUN BEFORE OPENING` as the pull
   request opens. Recorded under the standing rule for this repository.
+- **A workflow with the `ahead` input that is new on the branch is named, not held (decided
+  2026-12-22 under the standing rule for this repository).** GitHub starts a workflow by hand only
+  once its file is on the default branch, so the start of a new one is refused, and a hold would
+  refuse every opening of the branch that adds it, which could then never merge. Against main it
+  refuses nothing less, since main held nothing. New is read from git, not from GitHub: the
+  default branch as the folder holds it (`origin/HEAD`, or else origin's copy of the base) has no
+  workflow file of that name. Where neither can be read, nothing is taken for new and the head
+  needs its pass.
 - **A trial is a flag only a person sets.** `--ci-trial` runs the CI step alone for the branch's
   head and writes no record, so it can be tried in a repository that has the input without a
   pass appearing that the gate would read. Nothing in a repository can turn it on.

@@ -419,5 +419,14 @@ fire "$CIR" "$CI_CREATE"
 check_eq "a head whose repository's CI has a hand start with no ahead input opens with no opening check: such a workflow is never started" "0" "$rc"
 check "and it is said as it opens" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and its workflow_dispatch declares no ahead input" "$out"
 
+printf 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      ahead:\n        type: boolean\njobs: {}\n' > "$CIR/.github/workflows/fresh.yml"; C add -A; C commit -q -m "a new workflow with the ahead input"
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE"
+check_eq "a head whose only ahead workflow is new on its branch opens with no opening check: GitHub cannot start it before it is on the default branch" "0" "$rc"
+check "and it is said as it opens" "NOT RUN BEFORE OPENING: fresh.yml runs on pull requests and is new on this branch" "$out"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
