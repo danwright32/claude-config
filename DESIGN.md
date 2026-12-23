@@ -6695,7 +6695,204 @@ choices inside it, and why:
   session's shell. The run now asks the shell's own table of jobs before each signal and each
   look, and drops a number once it has waited on it.
 - **Only where the checks exist.** A repository without the runner and the push gate in its
-  checkout is asked for nothing, so no other project's opening changed.
+  checkout is asked for nothing, so no other project's opening changed. #5640 below changed that
+  for a repository whose pull request CI takes the merge line's ahead start.
+
+**Where there are no suites, the repository's own CI runs before the opening (#5640).** Measured
+from 2026-12-15 to 2026-12-22, 23% of merged pull requests were still pushed to after opening
+(116 of 506, base merges left out), 27% on the work MacBook, where 300 of 354 were in
+repositories the rule above asked nothing of, and 40 of 83 first late pushes read from GitHub
+followed a CI check already failed on the opening commit. Dan chose the version asked for on
+2026-12-22 (issue #5640). The choices inside it, and why:
+
+- **One predicate says a repository's CI is needed, read from the commit.** A workflow whose `on:`
+  names `pull_request` and whose `workflow_dispatch` declares the input `ahead`, in
+  `.github/workflows` as the head holds it. The run and the verdict both ask
+  `lib/ci-direct-checks.py --dispatch` of that commit and then `lib/merge-ahead.sh declares-ahead`,
+  the reading the merge line's own start uses, so the gate never asks for a pass the run would
+  not record, two readers cannot disagree about the input (L263), and a file beside the commit
+  decides nothing. The trigger filters (`branches`, `paths`, their ignore forms and `types`)
+  decide only which workflows a run starts, never whether a pass is needed. Workflows that cannot
+  be read refuse the opening.
+- **The start is the merge line's, reused (Dan, 2026-12-22: "Start it the merge line's way").**
+  The first build started each workflow by hand on the pull request's own branch. Review found
+  that one work repository's CI fails every hand started run on purpose unless it is the line's
+  ahead run on a `merge-line/` ref, so every opening there would have been refused, and that
+  another reads a hand started run's changes against the first parent, so a pass would have
+  skipped gates. So `merge-ahead.sh opening` builds the base plus the exact head on a
+  `merge-line/` branch with the merges API and starts each workflow there with
+  `inputs[ahead]=true`, through the same `advance` and `dispatch_all` a tick runs: the code is
+  shared, never copied, and the run judged is the run of that merge commit. A plain hand start
+  is never made, for any repository, with no list and no exemption.
+- **Where the head already holds the base's tip, `opening` makes the two parent commit itself
+  (2026-12-23, after the lessons review of e8b2579).** The check brings the base in first, so
+  this is the usual case, and GitHub's merges API may answer it by moving the branch to the
+  head. `advance` refuses anything but a commit whose parents are the base's tip then the head
+  (`off not-two-parents`), so every such opening would have been held, and the trial was going
+  to show whether it was. It is settled in code instead. The base plus the head is the head's
+  own tree there, so `opening_commit` asks GitHub to compare the two, and where the tip is their
+  merge base and the head is behind by nothing it makes a commit of the head's tree with the
+  tip then the head as parents (`POST git/commits`), and the branch is made at that commit. The
+  merges API is not asked. Considered and not built: taking a run of the head itself, or of a
+  branch fast forwarded to it, as the run for the base plus the head. The tree is the same, but
+  the commit is not: its first parent is the branch's previous commit, and review 1 found a
+  work repository whose CI reads a run's changes against the first parent, so a pass there would
+  have skipped gates, which is what "Start it the merge line's way" was decided to prevent.
+  `dispatch_all` still refuses to start a run on either parent. A tick never takes this path
+  (`sub` is `opening`), so the merge line's own trees are built exactly as before. Unreadable,
+  never a pass: a comparison GitHub does not answer or that names no merge base, a head whose
+  tree is not named, a refused commit, and a commit answered with other parents or another tree.
+- **The check's trees have a ledger of their own.** `opening/` beside the line's `ahead/`. The
+  spending brake reads every file of `ahead/` and judges the line's spending from what it finds,
+  and an entry of the check names no pull request, so it would be counted there as a tree no
+  merge ever consumed. A separate folder leaves every reader of the line untouched.
+- **`opening` reads no switch and judges no brake, and honors `OFF`.** The repository's switch
+  says whether merges take the ahead result, and the brake bounds what the line spends on trees
+  that merges throw away. Neither is the question here, which is whether this head's CI passes
+  before it opens. `OFF` stops every write the line makes from this Mac, and a ref under
+  `merge-line/` is one, so with it present nothing is started and the opening is held by name.
+  This is a choice Dan can reverse: with `OFF` present, repositories of this kind open nothing.
+- **A tree is adopted by its base branch, head and workflows, whatever that base has done
+  since.** A check run again after its deadline or after `gh run rerun` reads the same run while
+  its tree stands, and a sweep that finds the run still going with no check alive behind it
+  cancels it, after which the next check starts the workflow again.
+  Restarting on every move of a busy base would spend a run per move and might never finish. The
+  cost is that a pass is for the base as it was when the tree was built, which the merge line's
+  own ahead test covers at the merge. The base's name is part of the match and of the hash a tree
+  is named from: without it a tree built for main answered a check run with `--base release`,
+  whose pass would then have been for a tree nobody built (review 2).
+- **A run a sweep on this Mac canceled is never the branch's result, and any other canceled run
+  is (decided 2026-12-23 under the standing rule for this repository).** A check that stops
+  at its deadline leaves its run going, and the next check's sweep cancels the run of a tree
+  whose check is gone. Read back, that cancel looked like the branch failing, and `gh run rerun
+  --failed` was the only way on. So the sweep writes the run's number to the tree (`spent`)
+  before it sends the cancel and takes it back out where GitHub refuses the cancel, `find_run`
+  never adopts a run of those numbers, and a check that adopts a concluded tree holding such a
+  run (the second run of a failed tree's jobs, canceled after its check had gone) starts the
+  workflow again on the same branch. The first cut was wider and review 3 showed the cost: it
+  started every `cancelled` run again, and GitHub also ends a run as `cancelled` when a job
+  outgrows its own `timeout-minutes` (L853), so a workflow whose job always outgrows its limit
+  spent a whole run at every check and was never said as failing. A canceled run that no sweep
+  here recorded is now read as any other end is: failed, with its jobs and that note, and
+  nothing started again. The cost is that a run somebody canceled by hand reads as the branch's
+  failure until its jobs are run again. A run that failed for its own reason is still read for
+  as long as its branch stands, which is what lets `gh run rerun --failed` be the remedy there.
+- **`OFF` stops every write the check makes.** `opening` honored it and `sweep --only opening`
+  did not, so with the file there the check's sweep still sent a cancel and a delete. The sweep
+  now answers off and asks nothing, and the check asks for no sweep once `opening` answered off.
+  The line's full sweep is the line's own and is unchanged.
+- **The check's sweep keeps its own notes.** `sweep --only opening` writes and answers from
+  `sweep-unsaid-opening`, so the counts the line's sweep owes its own answer (`sweep-unsaid`) are
+  never said, or cleared, by the check.
+- **Every call is bounded, the merge helper's way, and the verdict's looks at GitHub share one
+  bound (decided 2026-12-23 under the standing rule for this repository).** `lib/bounded-run.sh`,
+  60 seconds a call in the run: of the merge line's script, of `gh api`, of the list of the other
+  accounts gh is logged in as and of the read of another account's token. Review 3 measured the
+  last two outside the bound (the list has a 60 second limit of its own, the token read had
+  none), so a verdict that fell back to another account could outlast its gate's 40 seconds and
+  its hook's 60, and the refusal then named the budget and not the cause. The verdict now gives
+  all its looks at GitHub together 10 seconds: each call gets what is left, and a call with
+  nothing left is not made, which holds. A stopped `opening` call holds at once and names the
+  call: it had a minute, a
+  second minute is not likelier to answer, and the next check adopts whatever it started. Both
+  numbers are settings, not measurements.
+- **The check's branches are swept the line's way, by the line's code.** A passed tree's branch
+  is deleted at once. `sweep --only opening`, run after the check's first call so its own entry
+  already names a living process, cancels by id the runs of a tree whose check is gone and
+  deletes its branch by exact name once they have ended. The line's full sweep does the same,
+  prices none of them, and excludes their branches from its orphan pass. No guard that names
+  `merge-line/` changed: `line_ref` still refuses any ref outside it, the two merge refusals
+  still refuse a pull request from it, and no gate ever passed or refused a push by that prefix.
+- **The check does not push the pull request's branch.** The issue's words were that it pushes
+  the branch. A push made inside the command would meet none of the gates a session's own push
+  meets (the tests gate, the style check, the lessons review's findings), so the command would be
+  a way around them. It asks origin which commit it holds, and where that is not the head it
+  stops and names the push. The cost is one more run of the command after that push. Recorded
+  under the standing rule for this repository.
+- **Anything but a run read as `success` holds, under the workflow's name.** A base and head that
+  do not merge, a refused start, unanswered calls, an unreadable answer, the allowance stop, an
+  account that cannot see the repository, the line switched off, a run still going at the
+  deadline: each is recorded as a failure of the check naming the workflow. The other choice,
+  letting the opening through where CI could not be asked, is what main did and what left 40
+  failures to be found after opening.
+- **A workflow with no `workflow_dispatch`, or with one that declares no `ahead` input, is named,
+  not held.** Nothing here can start the first, and starting the second is what review found
+  wrong. Holding would close every opening in that repository until its workflow file changed,
+  which is another repository's change. The gate says `NOT RUN BEFORE OPENING` as the pull
+  request opens. Recorded under the standing rule for this repository.
+- **A workflow with the `ahead` input that is new on the branch is named, not held (decided
+  2026-12-22 under the standing rule for this repository).** GitHub starts a workflow by hand only
+  once its file is on the default branch, so the start of a new one is refused, and a hold would
+  refuse every opening of the branch that adds it, which could then never merge. Against main it
+  refuses nothing less, since main held nothing. New is read from GitHub, not from git: the
+  repository's `default_branch` and the list of `.github/workflows` at it, through the shared
+  allowance and the bound, by the run and by the verdict with the same code. They read at
+  different moments and under different bounds, so they can differ, and a verdict that cannot
+  read GitHub holds. The
+  first build read the folder's `origin/HEAD`, or else origin's copy of the base, and review 2
+  showed both wrong: a stale `origin/HEAD` and a base from before the workflow each made a
+  workflow the default branch holds look new, which answered that no check was needed. The cost
+  is two calls of gh in each run and each verdict where the active account can read the
+  repository and five where another account has to be used, and a gate that now waits on GitHub
+  for up to its bound. Where GitHub cannot be read, nothing is taken for new and the head needs
+  its pass. An answer that is no list is unread as well: nothing at all with a clean exit was
+  once read as a default branch holding no workflow, which answered that no check was needed
+  (review 3, L215).
+- **A trial is a flag only a person sets.** `--ci-trial` runs the CI step alone for the branch's
+  head and writes no record, so it can be tried in a repository that has the input without a
+  pass appearing that the gate would read. Nothing in a repository can turn it on.
+- **Looks go through the session's shared policy.** `lib/gh-poll.sh` for the pace of the looks
+  at a tree and for a rate limit pause another loop set, `lib/gh-allowance.sh` for the allowance
+  floor and a call GitHub refuses for the rate limit, the check's own injected sleep and a clock
+  seam for the waits (L524). The check sets no rate limit pause of its own and does not count
+  its single reads against the looks a minute: a refused call already stops it by name, and the
+  verdict the gate reads has ten seconds, which a counted look could spend waiting.
+- **A run that ended with no check to read it is kept for the next check (the lessons review of
+  cfe644c).** A check that stops at its deadline says the next check reads the run it started.
+  That was false once the run had ended: any sweep found the check gone, marked the tree
+  canceled, deleted its branch, and the next check built the tree and spent a second run,
+  throwing a finished pass or failure away. The sweep now leaves such a tree as it is (state
+  `dispatched`, every run read as ended on the tree's own commit, none of them a run a sweep
+  canceled, a run for each workflow) until it is as old as the sweep's `--retention`, which
+  both callers set to a day, counted from when the tree was built. Not covered: an answer
+  `opening` wrote as concluded that its check never received (the call stopped at its bound in
+  that moment, or the check was killed). A failed tree is then taken by the next sweep, as one
+  a check did read is, and a passed one has had its branch deleted already, so the next check
+  runs the workflow once more. Both err toward a second run, never toward a pass nobody read.
+- **`opening` says failed or canceled only when every run has ended (the same review).** The
+  merge line's ticks answer failed as soon as one run of a tree fails, which is right for a tree
+  a merge will throw away. The check reads each workflow's run by name, so that answer made it
+  record a run still going as "ended as in_progress", list that run's unfinished jobs as
+  failed, stop waiting, and leave the run for a sweep to cancel. For `opening` alone a run still
+  queued or going, or one GitHub did not answer for, keeps the answer at running. The check
+  applies the same rule to whatever answer it is handed, so a script of another version cannot
+  bring the fault back. A tick's answer is unchanged.
+- **Workflows are read from the commit's tree, never from an archive of it (the same review,
+  L215).** `git archive` honors `export-ignore`. A repository whose `.gitattributes` marks
+  `.github` that way handed over no workflow with a clean exit, the plan was empty, and the
+  verdict answered that no check was needed, so the gate let the opening through with no CI
+  run. `git ls-tree` and `git cat-file blob` apply no attributes. A workflow entry that is not a
+  plain file (a link, a folder, a submodule) stops the reading by name where the archive would
+  have followed the link or failed on the folder.
+- **Only an answer about the repository is kept for the run.** A first look that GitHub did not
+  answer was kept as the answer for the whole run, so one failed call held the opening at once
+  while a call of `opening` gets three looks. The run now asks once more when it reaches the CI
+  step. That no account can read the repository, and a stop for the allowance, are kept: asking
+  again would walk every account again or spend allowance that is not there.
+
+The live trial of 2026-12-23 on this repository showed GitHub accepting the commit `opening`
+makes where the head holds the base's tip: the run it started (51324205175) is of a commit with
+two parents, main's tip then the head, and the head's own tree. Not verified: a branch made at
+such a commit, which is unsigned, in a repository whose rules ask for signed commits on every
+branch. A refusal there is said as unreadable and the opening is held by name, never passed.
+What the merges API does in that case no longer matters: it is not asked.
+
+Not built, from the bigger version Dan was offered: naming the hand started run so the work
+repositories' reuse proof lets the pull request's own run rest on it, checking the pull request's
+text before it opens, starting claude-config's own tests workflow the same way, moving the
+verification guide run and design pages before the opening, and applying a database migration
+before it. The estimate for this version was about 16% (79 of 506); it is measured with
+`tools/review-before-pr-count.py --pr-figures` over a week after it ships.
 
 Left as they are, on purpose. The push after a pass runs the gate's scanners a second time; sharing
 a pass between the two was not built, because the gate reads the folder and the check a clone, and

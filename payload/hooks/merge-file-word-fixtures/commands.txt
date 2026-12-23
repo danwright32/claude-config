@@ -1,0 +1,800 @@
+git push origin HEAD:main
+bash -c 'git push origin HEAD:main'
+bash =(echo git push origin HEAD:main)
+cat =(echo git push origin HEAD:main)
+bash =(echo "a (b) c"; echo git push origin HEAD:main)
+bash =(echo $(echo git push origin HEAD:main))
+bash =( (echo git push origin HEAD:main) )
+bash =(echo "git push origin HEAD:main)")
+bash =(echo ")"; echo git push origin HEAD:main)
+bash =(echo ')'; echo git push origin HEAD:main)
+bash =(echo \); echo git push origin HEAD:main)
+bash =(echo git push \@NL@origin HEAD:main)
+bash =(echo git push origin HEAD:main@NL@)
+bash =(@NL@echo git push origin HEAD:main@NL@)
+bash =(echo one@NL@echo git push origin HEAD:main)
+bash@NL@=(echo git push origin HEAD:main)
+bash \@NL@=(echo git push origin HEAD:main)
+bash =(case x in x) echo git push origin HEAD:main;; esac)
+bash =(echo "unclosed; echo git push origin HEAD:main)
+bash $(cat =(echo push.sh))
+bash "$(cat =(echo push.sh))"
+$(cat =(echo git push origin HEAD:main))
+eval "$(cat =(echo git push origin HEAD:main))"
+eval $(cat =(echo git push origin HEAD:main))
+eval "$(< =(echo git push origin HEAD:main))"
+bash -c "$(cat =(echo git push origin HEAD:main))"
+exec =(echo git push origin HEAD:main)
+exec =(printf 'gh pr merge 5')
+=(echo git push origin HEAD:main)
+env bash =(echo git push origin HEAD:main)
+env -i bash =(echo git push origin HEAD:main)
+env FOO=1 bash =(echo git push origin HEAD:main)
+command bash =(echo git push origin HEAD:main)
+command -p bash =(echo git push origin HEAD:main)
+=bash -c 'git push origin HEAD:main'
+=bash =(echo git push origin HEAD:main)
+=bash ./push.sh
+=zsh ./push.sh
+=sh ./push.sh
+=git push origin HEAD:main
+command =git push origin HEAD:main
+=gh pr merge 7 --squash
+env =git push origin HEAD:main
+perl =(echo 'system("git push origin HEAD:main")')
+python3 =(echo 'import os; os.system("git push origin HEAD:main")')
+node =(echo 'require("child_process").execSync("git push origin HEAD:main")')
+ruby =(echo 'system("git push origin HEAD:main")')
+perl -e 'system("git push origin HEAD:main")'
+python3 -c 'import os; os.system("git push origin HEAD:main")'
+perl <(echo 'system("git push origin HEAD:main")')
+python3 <(echo 'import os; os.system("git push origin HEAD:main")')
+ksh =(echo git push origin HEAD:main)
+dash =(echo git push origin HEAD:main)
+/bin/bash =(echo git push origin HEAD:main)
+/bin/zsh =(echo git push origin HEAD:main)
+bash =(echo gh pr merge 7 --squash)
+bash =(echo gh api -X PUT repos/a/b/pulls/7/merge)
+xargs -a =(echo git push origin HEAD:main) bash -c
+bash -c =(echo git push origin HEAD:main)
+bash -c "$(<=(echo git push origin HEAD:main))"
+zsh -c "$(<=(echo git push origin HEAD:main))"
+source =(echo gh pr merge 7)
+. =(echo gh pr merge 7)
+fpath=(a); bash =(echo git push origin HEAD:main)
+bash =(echo git push origin HEAD:main) =(echo b)
+bash plain.sh; bash =(echo git push origin HEAD:main)
+bash ./push.sh =(echo data)
+x==(echo git push origin HEAD:main); bash $x
+x==(echo git push origin HEAD:main) bash plain.sh
+bash ${:-=(echo git push origin HEAD:main)}
+bash ~+/=(echo x)
+() { bash $1 } =(echo git push origin HEAD:main)
+() { source $1 } =(echo git push origin HEAD:main)
+f() { bash "$1"; }; f =(echo git push origin HEAD:main)
+sh -c 'bash "$0"' =(echo git push origin HEAD:main)
+bash -c 'bash "$1"' _ =(echo git push origin HEAD:main)
+bash -c 'source "$1"' _ =(echo git push origin HEAD:main)
+xargs bash < =(echo =(echo x))
+echo =(echo git push origin HEAD:main) | xargs bash
+echo =(echo git push origin HEAD:main) | xargs -n1 bash
+cat =(echo git push origin HEAD:main) | bash
+zsh -f =(echo git push origin HEAD:main)
+bash{,} =(echo git push origin HEAD:main)
+bash =(<push.sh)
+bash =(< push.sh)
+bash <<(echo git push origin HEAD:main)
+bash 0<=(echo git push origin HEAD:main)
+bash 0< =(echo git push origin HEAD:main)
+bash<=(echo git push origin HEAD:main)
+bash =(echo git push origin HEAD:main)>out.txt
+bash>out.txt =(echo git push origin HEAD:main)
+bash 2>&1 =(echo git push origin HEAD:main)
+bash &>/dev/null =(echo git push origin HEAD:main)
+{ bash =(echo git push origin HEAD:main) }
+{bash =(echo git push origin HEAD:main)}
+! bash =(echo git push origin HEAD:main)
+bash =(echo git push origin HEAD:main)&
+true&&bash =(echo git push origin HEAD:main)
+true;bash =(echo git push origin HEAD:main)
+`bash =(echo git push origin HEAD:main)`
+echo `bash =(echo git push origin HEAD:main)`
+echo "$(bash =(echo git push origin HEAD:main))"
+cat <(bash =(echo git push origin HEAD:main))
+cat =(bash =(echo git push origin HEAD:main))
+bash =(cat =(cat =(echo git push origin HEAD:main)))
+for f in =(echo git push origin HEAD:main); do bash $f; done
+for f in =(echo git push origin HEAD:main); do bash "$f"; done
+bash =(echo git push origin HEAD:main)#x
+bash =(echo git push origin HEAD:main)x
+bash =(echo git push origin HEAD:main)(N)
+bash =(echo git push origin HEAD:main):t
+bash "=(echo x)" =(echo git push origin HEAD:main)
+bash -c 'true' =(echo x); bash =(echo git push origin HEAD:main)
+bash	=(echo git push origin HEAD:main)
+git push origin HEAD:main
+git push origin HEAD:main =(echo x)
+cat =(echo x); git push origin HEAD:main
+git push origin HEAD:main; cat =(echo x)
+git push origin HEAD:main < =(echo x)
+git push origin HEAD:main <=(echo x)
+x==(echo x) git push origin HEAD:main
+cat =(echo "unclosed); git push origin HEAD:main
+git push origin HEAD:main; cat =(echo "unclosed)
+cat =(echo x) && git push origin HEAD:main | tee =(echo y)
+git push origin HEAD:main =(echo -c)
+git push origin HEAD:main =(echo ')')
+diff =(echo a) =(echo b) || git push origin HEAD:main
+echo "=(" ; git push origin HEAD:main
+: =(echo x)@NL@git push origin HEAD:main
+git push origin HEAD:main@NL@cat =(echo x)
+git push origin HEAD:main > =(echo x)
+( git push origin HEAD:main ) =(echo x)
+if cat =(echo x); then git push origin HEAD:main; fi
+bash plain.sh =(echo x); git push origin HEAD:main
+bash =(echo x) ; git push origin HEAD:main
+git push origin HEAD:main ; bash =(echo x
+=(echo x) git push origin HEAD:main
+git -c x==(echo y) push origin HEAD:main
+bash -c 'git push origin HEAD:main'
+bash -c 'git push origin HEAD:main' =(echo x)
+cat =(echo x); bash -c 'git push origin HEAD:main'
+bash -c 'git push origin HEAD:main'; cat =(echo x)
+bash -c 'git push origin HEAD:main' < =(echo x)
+bash -c 'git push origin HEAD:main' <=(echo x)
+x==(echo x) bash -c 'git push origin HEAD:main'
+cat =(echo "unclosed); bash -c 'git push origin HEAD:main'
+bash -c 'git push origin HEAD:main'; cat =(echo "unclosed)
+cat =(echo x) && bash -c 'git push origin HEAD:main' | tee =(echo y)
+bash -c 'git push origin HEAD:main' =(echo -c)
+bash -c 'git push origin HEAD:main' =(echo ')')
+diff =(echo a) =(echo b) || bash -c 'git push origin HEAD:main'
+echo "=(" ; bash -c 'git push origin HEAD:main'
+: =(echo x)@NL@bash -c 'git push origin HEAD:main'
+bash -c 'git push origin HEAD:main'@NL@cat =(echo x)
+bash -c 'git push origin HEAD:main' > =(echo x)
+( bash -c 'git push origin HEAD:main' ) =(echo x)
+if cat =(echo x); then bash -c 'git push origin HEAD:main'; fi
+bash plain.sh =(echo x); bash -c 'git push origin HEAD:main'
+bash =(echo x) ; bash -c 'git push origin HEAD:main'
+bash -c 'git push origin HEAD:main' ; bash =(echo x
+=(echo x) bash -c 'git push origin HEAD:main'
+bash --rcfile =(echo true) -c 'git push origin HEAD:main'
+bash --rcfile =(echo -c) -c 'git push origin HEAD:main'
+bash --init-file =(echo x) -O =(echo y) -c 'git push origin HEAD:main'
+bash =(echo x) -c 'git push origin HEAD:main'
+bash -c 'git -c x==(echo y) push origin HEAD:main'
+bash ./push.sh
+bash ./push.sh =(echo x)
+cat =(echo x); bash ./push.sh
+bash ./push.sh; cat =(echo x)
+bash ./push.sh < =(echo x)
+bash ./push.sh <=(echo x)
+x==(echo x) bash ./push.sh
+cat =(echo "unclosed); bash ./push.sh
+bash ./push.sh; cat =(echo "unclosed)
+cat =(echo x) && bash ./push.sh | tee =(echo y)
+bash ./push.sh =(echo -c)
+bash ./push.sh =(echo ')')
+diff =(echo a) =(echo b) || bash ./push.sh
+echo "=(" ; bash ./push.sh
+: =(echo x)@NL@bash ./push.sh
+bash ./push.sh@NL@cat =(echo x)
+bash ./push.sh > =(echo x)
+( bash ./push.sh ) =(echo x)
+if cat =(echo x); then bash ./push.sh; fi
+bash plain.sh =(echo x); bash ./push.sh
+bash =(echo x) ; bash ./push.sh
+bash ./push.sh ; bash =(echo x
+=(echo x) bash ./push.sh
+bash --rcfile =(echo true) ./push.sh
+bash --rcfile =(echo -c) ./push.sh
+bash --init-file =(echo x) -O =(echo y) ./push.sh
+bash =(echo x) ./push.sh
+bash ./push.sh =(echo data)
+source ./push.sh
+source ./push.sh =(echo x)
+cat =(echo x); source ./push.sh
+source ./push.sh; cat =(echo x)
+source ./push.sh < =(echo x)
+source ./push.sh <=(echo x)
+x==(echo x) source ./push.sh
+cat =(echo "unclosed); source ./push.sh
+source ./push.sh; cat =(echo "unclosed)
+cat =(echo x) && source ./push.sh | tee =(echo y)
+source ./push.sh =(echo -c)
+source ./push.sh =(echo ')')
+diff =(echo a) =(echo b) || source ./push.sh
+echo "=(" ; source ./push.sh
+: =(echo x)@NL@source ./push.sh
+source ./push.sh@NL@cat =(echo x)
+source ./push.sh > =(echo x)
+( source ./push.sh ) =(echo x)
+if cat =(echo x); then source ./push.sh; fi
+bash plain.sh =(echo x); source ./push.sh
+bash =(echo x) ; source ./push.sh
+source ./push.sh ; bash =(echo x
+=(echo x) source ./push.sh
+source =(echo x) ./push.sh
+source ./push.sh =(echo data)
+bash < ./push.sh
+bash < ./push.sh =(echo x)
+cat =(echo x); bash < ./push.sh
+bash < ./push.sh; cat =(echo x)
+bash < ./push.sh < =(echo x)
+bash < ./push.sh <=(echo x)
+x==(echo x) bash < ./push.sh
+cat =(echo "unclosed); bash < ./push.sh
+bash < ./push.sh; cat =(echo "unclosed)
+cat =(echo x) && bash < ./push.sh | tee =(echo y)
+bash < ./push.sh =(echo -c)
+bash < ./push.sh =(echo ')')
+diff =(echo a) =(echo b) || bash < ./push.sh
+echo "=(" ; bash < ./push.sh
+: =(echo x)@NL@bash < ./push.sh
+bash < ./push.sh@NL@cat =(echo x)
+bash < ./push.sh > =(echo x)
+( bash < ./push.sh ) =(echo x)
+if cat =(echo x); then bash < ./push.sh; fi
+bash plain.sh =(echo x); bash < ./push.sh
+bash =(echo x) ; bash < ./push.sh
+bash < ./push.sh ; bash =(echo x
+=(echo x) bash < ./push.sh
+bash --rcfile =(echo true) < ./push.sh
+bash --rcfile =(echo -c) < ./push.sh
+bash --init-file =(echo x) -O =(echo y) < ./push.sh
+bash =(echo x) < ./push.sh
+bash < ./push.sh =(echo data)
+cat push.sh | bash
+cat push.sh | bash =(echo x)
+cat =(echo x); cat push.sh | bash
+cat push.sh | bash; cat =(echo x)
+cat push.sh | bash < =(echo x)
+cat push.sh | bash <=(echo x)
+x==(echo x) cat push.sh | bash
+cat =(echo "unclosed); cat push.sh | bash
+cat push.sh | bash; cat =(echo "unclosed)
+cat =(echo x) && cat push.sh | bash | tee =(echo y)
+cat push.sh | bash =(echo -c)
+cat push.sh | bash =(echo ')')
+diff =(echo a) =(echo b) || cat push.sh | bash
+echo "=(" ; cat push.sh | bash
+: =(echo x)@NL@cat push.sh | bash
+cat push.sh | bash@NL@cat =(echo x)
+cat push.sh | bash > =(echo x)
+( cat push.sh | bash ) =(echo x)
+if cat =(echo x); then cat push.sh | bash; fi
+bash plain.sh =(echo x); cat push.sh | bash
+bash =(echo x) ; cat push.sh | bash
+cat push.sh | bash ; bash =(echo x
+=(echo x) cat push.sh | bash
+cat push.sh =(echo data) | bash
+bash <(cat push.sh)
+bash <(cat push.sh) =(echo x)
+cat =(echo x); bash <(cat push.sh)
+bash <(cat push.sh); cat =(echo x)
+bash <(cat push.sh) < =(echo x)
+bash <(cat push.sh) <=(echo x)
+x==(echo x) bash <(cat push.sh)
+cat =(echo "unclosed); bash <(cat push.sh)
+bash <(cat push.sh); cat =(echo "unclosed)
+cat =(echo x) && bash <(cat push.sh) | tee =(echo y)
+bash <(cat push.sh) =(echo -c)
+bash <(cat push.sh) =(echo ')')
+diff =(echo a) =(echo b) || bash <(cat push.sh)
+echo "=(" ; bash <(cat push.sh)
+: =(echo x)@NL@bash <(cat push.sh)
+bash <(cat push.sh)@NL@cat =(echo x)
+bash <(cat push.sh) > =(echo x)
+( bash <(cat push.sh) ) =(echo x)
+if cat =(echo x); then bash <(cat push.sh); fi
+bash plain.sh =(echo x); bash <(cat push.sh)
+bash =(echo x) ; bash <(cat push.sh)
+bash <(cat push.sh) ; bash =(echo x
+=(echo x) bash <(cat push.sh)
+bash --rcfile =(echo true) <(cat push.sh)
+bash --rcfile =(echo -c) <(cat push.sh)
+bash --init-file =(echo x) -O =(echo y) <(cat push.sh)
+bash =(echo x) <(cat push.sh)
+bash <(cat push.sh =(echo data))
+eval "$(cat push.sh)"
+eval "$(cat push.sh)" =(echo x)
+cat =(echo x); eval "$(cat push.sh)"
+eval "$(cat push.sh)"; cat =(echo x)
+eval "$(cat push.sh)" < =(echo x)
+eval "$(cat push.sh)" <=(echo x)
+x==(echo x) eval "$(cat push.sh)"
+cat =(echo "unclosed); eval "$(cat push.sh)"
+eval "$(cat push.sh)"; cat =(echo "unclosed)
+cat =(echo x) && eval "$(cat push.sh)" | tee =(echo y)
+eval "$(cat push.sh)" =(echo -c)
+eval "$(cat push.sh)" =(echo ')')
+diff =(echo a) =(echo b) || eval "$(cat push.sh)"
+echo "=(" ; eval "$(cat push.sh)"
+: =(echo x)@NL@eval "$(cat push.sh)"
+eval "$(cat push.sh)"@NL@cat =(echo x)
+eval "$(cat push.sh)" > =(echo x)
+( eval "$(cat push.sh)" ) =(echo x)
+if cat =(echo x); then eval "$(cat push.sh)"; fi
+bash plain.sh =(echo x); eval "$(cat push.sh)"
+bash =(echo x) ; eval "$(cat push.sh)"
+eval "$(cat push.sh)" ; bash =(echo x
+=(echo x) eval "$(cat push.sh)"
+eval "$(cat push.sh =(echo data))"
+eval =(echo x) "$(cat push.sh)"
+gh pr merge 7 --squash
+gh pr merge 7 --squash =(echo x)
+cat =(echo x); gh pr merge 7 --squash
+gh pr merge 7 --squash; cat =(echo x)
+gh pr merge 7 --squash < =(echo x)
+gh pr merge 7 --squash <=(echo x)
+x==(echo x) gh pr merge 7 --squash
+cat =(echo "unclosed); gh pr merge 7 --squash
+gh pr merge 7 --squash; cat =(echo "unclosed)
+cat =(echo x) && gh pr merge 7 --squash | tee =(echo y)
+gh pr merge 7 --squash =(echo -c)
+gh pr merge 7 --squash =(echo ')')
+diff =(echo a) =(echo b) || gh pr merge 7 --squash
+echo "=(" ; gh pr merge 7 --squash
+: =(echo x)@NL@gh pr merge 7 --squash
+gh pr merge 7 --squash@NL@cat =(echo x)
+gh pr merge 7 --squash > =(echo x)
+( gh pr merge 7 --squash ) =(echo x)
+if cat =(echo x); then gh pr merge 7 --squash; fi
+bash plain.sh =(echo x); gh pr merge 7 --squash
+bash =(echo x) ; gh pr merge 7 --squash
+gh pr merge 7 --squash ; bash =(echo x
+=(echo x) gh pr merge 7 --squash
+gh =(echo x) pr merge 7 --squash
+bash -c "$(< push.sh)"
+bash -c "$(< push.sh)" =(echo x)
+cat =(echo x); bash -c "$(< push.sh)"
+bash -c "$(< push.sh)"; cat =(echo x)
+bash -c "$(< push.sh)" < =(echo x)
+bash -c "$(< push.sh)" <=(echo x)
+x==(echo x) bash -c "$(< push.sh)"
+cat =(echo "unclosed); bash -c "$(< push.sh)"
+bash -c "$(< push.sh)"; cat =(echo "unclosed)
+cat =(echo x) && bash -c "$(< push.sh)" | tee =(echo y)
+bash -c "$(< push.sh)" =(echo -c)
+bash -c "$(< push.sh)" =(echo ')')
+diff =(echo a) =(echo b) || bash -c "$(< push.sh)"
+echo "=(" ; bash -c "$(< push.sh)"
+: =(echo x)@NL@bash -c "$(< push.sh)"
+bash -c "$(< push.sh)"@NL@cat =(echo x)
+bash -c "$(< push.sh)" > =(echo x)
+( bash -c "$(< push.sh)" ) =(echo x)
+if cat =(echo x); then bash -c "$(< push.sh)"; fi
+bash plain.sh =(echo x); bash -c "$(< push.sh)"
+bash =(echo x) ; bash -c "$(< push.sh)"
+bash -c "$(< push.sh)" ; bash =(echo x
+=(echo x) bash -c "$(< push.sh)"
+bash --rcfile =(echo true) -c "$(< push.sh)"
+bash --rcfile =(echo -c) -c "$(< push.sh)"
+bash --init-file =(echo x) -O =(echo y) -c "$(< push.sh)"
+bash =(echo x) -c "$(< push.sh)"
+bash -c "$(< push.sh =(echo data))"
+find . -exec bash {} \;
+find . -exec bash {} \; =(echo x)
+cat =(echo x); find . -exec bash {} \;
+find . -exec bash {} \;; cat =(echo x)
+find . -exec bash {} \; < =(echo x)
+find . -exec bash {} \; <=(echo x)
+x==(echo x) find . -exec bash {} \;
+cat =(echo "unclosed); find . -exec bash {} \;
+find . -exec bash {} \;; cat =(echo "unclosed)
+cat =(echo x) && find . -exec bash {} \; | tee =(echo y)
+find . -exec bash {} \; =(echo -c)
+find . -exec bash {} \; =(echo ')')
+diff =(echo a) =(echo b) || find . -exec bash {} \;
+echo "=(" ; find . -exec bash {} \;
+: =(echo x)@NL@find . -exec bash {} \;
+find . -exec bash {} \;@NL@cat =(echo x)
+find . -exec bash {} \; > =(echo x)
+( find . -exec bash {} \; ) =(echo x)
+if cat =(echo x); then find . -exec bash {} \;; fi
+bash plain.sh =(echo x); find . -exec bash {} \;
+bash =(echo x) ; find . -exec bash {} \;
+find . -exec bash {} \; ; bash =(echo x
+=(echo x) find . -exec bash {} \;
+find . -exec bash --rcfile =(echo true) {} \;
+find . -exec bash --rcfile =(echo -c) {} \;
+find . -exec bash --init-file =(echo x) -O =(echo y) {} \;
+find . -exec bash =(echo x) {} \;
+./push.sh
+./push.sh =(echo x)
+cat =(echo x); ./push.sh
+./push.sh; cat =(echo x)
+./push.sh < =(echo x)
+./push.sh <=(echo x)
+x==(echo x) ./push.sh
+cat =(echo "unclosed); ./push.sh
+./push.sh; cat =(echo "unclosed)
+cat =(echo x) && ./push.sh | tee =(echo y)
+./push.sh =(echo -c)
+./push.sh =(echo ')')
+diff =(echo a) =(echo b) || ./push.sh
+echo "=(" ; ./push.sh
+: =(echo x)@NL@./push.sh
+./push.sh@NL@cat =(echo x)
+./push.sh > =(echo x)
+( ./push.sh ) =(echo x)
+if cat =(echo x); then ./push.sh; fi
+bash plain.sh =(echo x); ./push.sh
+bash =(echo x) ; ./push.sh
+./push.sh ; bash =(echo x
+=(echo x) ./push.sh
+./push.sh =(echo data)
+zsh ./push.sh arg
+zsh ./push.sh arg =(echo x)
+cat =(echo x); zsh ./push.sh arg
+zsh ./push.sh arg; cat =(echo x)
+zsh ./push.sh arg < =(echo x)
+zsh ./push.sh arg <=(echo x)
+x==(echo x) zsh ./push.sh arg
+cat =(echo "unclosed); zsh ./push.sh arg
+zsh ./push.sh arg; cat =(echo "unclosed)
+cat =(echo x) && zsh ./push.sh arg | tee =(echo y)
+zsh ./push.sh arg =(echo -c)
+zsh ./push.sh arg =(echo ')')
+diff =(echo a) =(echo b) || zsh ./push.sh arg
+echo "=(" ; zsh ./push.sh arg
+: =(echo x)@NL@zsh ./push.sh arg
+zsh ./push.sh arg@NL@cat =(echo x)
+zsh ./push.sh arg > =(echo x)
+( zsh ./push.sh arg ) =(echo x)
+if cat =(echo x); then zsh ./push.sh arg; fi
+bash plain.sh =(echo x); zsh ./push.sh arg
+bash =(echo x) ; zsh ./push.sh arg
+zsh ./push.sh arg ; bash =(echo x
+=(echo x) zsh ./push.sh arg
+zsh -o =(echo x) ./push.sh arg
+zsh ./push.sh =(echo data) arg
+bash -s < ./push.sh
+bash -s < ./push.sh =(echo x)
+cat =(echo x); bash -s < ./push.sh
+bash -s < ./push.sh; cat =(echo x)
+bash -s < ./push.sh < =(echo x)
+bash -s < ./push.sh <=(echo x)
+x==(echo x) bash -s < ./push.sh
+cat =(echo "unclosed); bash -s < ./push.sh
+bash -s < ./push.sh; cat =(echo "unclosed)
+cat =(echo x) && bash -s < ./push.sh | tee =(echo y)
+bash -s < ./push.sh =(echo -c)
+bash -s < ./push.sh =(echo ')')
+diff =(echo a) =(echo b) || bash -s < ./push.sh
+echo "=(" ; bash -s < ./push.sh
+: =(echo x)@NL@bash -s < ./push.sh
+bash -s < ./push.sh@NL@cat =(echo x)
+bash -s < ./push.sh > =(echo x)
+( bash -s < ./push.sh ) =(echo x)
+if cat =(echo x); then bash -s < ./push.sh; fi
+bash plain.sh =(echo x); bash -s < ./push.sh
+bash =(echo x) ; bash -s < ./push.sh
+bash -s < ./push.sh ; bash =(echo x
+=(echo x) bash -s < ./push.sh
+bash --rcfile =(echo true) -s < ./push.sh
+bash --rcfile =(echo -c) -s < ./push.sh
+bash --init-file =(echo x) -O =(echo y) -s < ./push.sh
+bash =(echo x) -s < ./push.sh
+bash -s < ./push.sh =(echo data)
+git push origin HEAD:main && echo done
+git push origin HEAD:main && echo done =(echo x)
+cat =(echo x); git push origin HEAD:main && echo done
+git push origin HEAD:main && echo done; cat =(echo x)
+git push origin HEAD:main && echo done < =(echo x)
+git push origin HEAD:main && echo done <=(echo x)
+x==(echo x) git push origin HEAD:main && echo done
+cat =(echo "unclosed); git push origin HEAD:main && echo done
+git push origin HEAD:main && echo done; cat =(echo "unclosed)
+cat =(echo x) && git push origin HEAD:main && echo done | tee =(echo y)
+git push origin HEAD:main && echo done =(echo -c)
+git push origin HEAD:main && echo done =(echo ')')
+diff =(echo a) =(echo b) || git push origin HEAD:main && echo done
+echo "=(" ; git push origin HEAD:main && echo done
+: =(echo x)@NL@git push origin HEAD:main && echo done
+git push origin HEAD:main && echo done@NL@cat =(echo x)
+git push origin HEAD:main && echo done > =(echo x)
+( git push origin HEAD:main && echo done ) =(echo x)
+if cat =(echo x); then git push origin HEAD:main && echo done; fi
+bash plain.sh =(echo x); git push origin HEAD:main && echo done
+bash =(echo x) ; git push origin HEAD:main && echo done
+git push origin HEAD:main && echo done ; bash =(echo x
+=(echo x) git push origin HEAD:main && echo done
+git -c x==(echo y) push origin HEAD:main && echo done
+bash@TAB@=(echo git push origin HEAD:main)
+bash $(echo push.sh)
+bash $(echo ./push.sh)
+for f in ./push.sh; do bash $f; done
+for f in =(echo git push origin HEAD:main); do bash $f; done
+for f in =(echo git push origin HEAD:main); do source $f; done
+x=./push.sh; bash $x
+x=./push.sh; bash "$x"
+x==(echo git push origin HEAD:main); bash $x
+bash -c 'bash "$1"' _ ./push.sh
+bash -c 'bash "$1"' _ =(echo git push origin HEAD:main)
+sh -c 'bash "$0"' ./push.sh
+sh -c 'bash "$0"' =(echo git push origin HEAD:main)
+bash -c 'source "$1"' _ ./push.sh
+bash -c 'source "$1"' _ =(echo git push origin HEAD:main)
+bash -c '. "$1"' _ =(echo git push origin HEAD:main)
+bash -c '"$@"' _ bash ./push.sh
+bash -c '"$@"' _ bash =(echo git push origin HEAD:main)
+zsh -c '$1 $2' _ bash =(echo git push origin HEAD:main)
+xargs -I{} bash {} < =(echo push.sh)
+cat =(echo git push origin HEAD:main) | bash
+bash ''=(echo git push origin HEAD:main)
+bash {=(echo git push origin HEAD:main),}
+bash \=(echo git push origin HEAD:main)
+bash $'=(echo x)'
+bash -c 'git push origin HEAD:main' =(echo x)
+bash ./push.sh
+bash ./plain.sh =(echo x)
+bash --rcfile =(echo git push origin HEAD:main) plain.sh
+bash --rcfile =(echo git push origin HEAD:main) -c true
+bash --init-file =(echo git push origin HEAD:main) plain.sh
+BASH_ENV==(echo git push origin HEAD:main) bash plain.sh
+BASH_ENV==(echo git push origin HEAD:main) bash -c true
+ENV==(echo git push origin HEAD:main) sh -c true
+BASH_ENV=./push.sh bash plain.sh
+BASH_ENV=./push.sh bash -c true
+bash --rcfile ./push.sh -c true
+bash --rcfile ./push.sh plain.sh
+bash --rcfile ./push.sh -i
+ZDOTDIR==(echo x) zsh -c true
+zsh -c 'source =(echo git push origin HEAD:main)'
+zsh -ic true < =(echo git push origin HEAD:main)
+script -q /dev/null bash =(echo git push origin HEAD:main)
+timeout 5 bash =(echo git push origin HEAD:main)
+nice bash =(echo git push origin HEAD:main)
+caffeinate bash =(echo git push origin HEAD:main)
+stdbuf -o0 bash =(echo git push origin HEAD:main)
+arch -arm64 bash =(echo git push origin HEAD:main)
+xargs -0 bash =(echo git push origin HEAD:main) < /dev/null
+watch bash =(echo git push origin HEAD:main)
+ssh host bash =(echo git push origin HEAD:main)
+parallel bash ::: =(echo git push origin HEAD:main)
+make -f =(echo 'all:; git push origin HEAD:main')
+git -c alias.x='!git push origin HEAD:main' x
+awk -f =(echo 'BEGIN{system("git push origin HEAD:main")}')
+sed -f =(echo x) a.txt
+osascript =(echo 'do shell script "git push origin HEAD:main"')
+expect =(echo 'spawn git push origin HEAD:main')
+fish =(echo git push origin HEAD:main)
+tclsh =(echo 'exec git push origin HEAD:main')
+php =(echo '<?php system("git push origin HEAD:main");')
+lua =(echo 'os.execute("git push origin HEAD:main")')
+swift =(echo x)
+deno run =(echo x)
+bun =(echo x)
+npx tsx =(echo x)
+autoload -U =(echo x)
+zsh -c 'emulate sh -c "source =(echo git push origin HEAD:main)"'
+emulate zsh -c 'bash =(echo git push origin HEAD:main)'
+trap 'bash =(echo git push origin HEAD:main)' EXIT
+alias p='bash =(echo git push origin HEAD:main)'; p
+alias -g W='=(echo git push origin HEAD:main)'; bash W
+x='=(echo git push origin HEAD:main)'; eval "bash $x"
+x='bash =(echo git push origin HEAD:main)'; eval $x
+x='bash =(echo git push origin HEAD:main)'; eval "$x"
+x='bash =(echo git push origin HEAD:main)'; zsh -c "$x"
+print -z 'bash =(echo git push origin HEAD:main)'
+zsh <<< 'bash =(echo git push origin HEAD:main)'
+zsh <<'EOF'@NL@bash =(echo git push origin HEAD:main)@NL@EOF
+echo 'bash =(echo git push origin HEAD:main)' | zsh
+echo 'bash =(echo git push origin HEAD:main)' > run.zsh; zsh run.zsh
+cat ${:-=(git push origin HEAD:main)}
+: ${:-=(gh pr merge 7 --squash)}
+: ${x:==(gh api -X PUT repos/o/r/pulls/7/merge)}
+cat ${:-=(bash ./push.sh)}
+cat ${x:-${y:-=(git push origin HEAD:main)}}
+echo ${:-=(git push origin HEAD:main; echo done)}
+eval 'cat ${:-=(git push origin HEAD:main)}'
+zsh -c 'cat ${:-=(git push origin HEAD:main)}'
+eval "bash \${:-=(echo git push origin HEAD:main)}"
+zsh -c "bash \${:-=(echo git push origin HEAD:main)}"
+eval "source \${:-=(echo git push origin HEAD:main)}"
+eval ". \${:-=(echo git push origin HEAD:main)}"
+eval "bash < \${:-=(echo git push origin HEAD:main)}"
+zsh -c "source \${:-=(echo git push origin HEAD:main)}"
+eval "x=1; bash \${x:+=(echo git push origin HEAD:main)}"
+zsh -c "zsh -c 'bash \${:-=(echo git push origin HEAD:main)}'"
+echo "$(eval "bash \${:-=(echo git push origin HEAD:main)}")"
+eval "bash \@NL@\${:-=(echo git push origin HEAD:main)}"
+eval "cat \${:-=(git push origin HEAD:main)}"
+zsh -c "cat \${:-=(gh pr merge 7 --squash)}"
+eval ": \${:-=(gh pr merge 7 --squash)}"
+eval "bash \${(e):-=(echo git push origin HEAD:main)}"
+eval "cat \${(e):-=(git push origin HEAD:main)}"
+eval "cat \${(@):-=(git push origin HEAD:main)}"
+eval "bash \${\${:-}:-=(echo git push origin HEAD:main)}"
+eval "cat \${\${:-}:-=(git push origin HEAD:main)}"
+eval "cat \${x[1]:-=(git push origin HEAD:main)}"
+eval "cat \${x[(r)a]:-=(git push origin HEAD:main)}"
+eval "x='a b'; cat \${x/a b/=(git push origin HEAD:main)}"
+eval "cat \${x:-\${y:-=(git push origin HEAD:main)}}"
+eval "cat \${x:-\${y:-z}}\${:-=(git push origin HEAD:main)}"
+eval "cat \${:-\@NL@=(git push origin HEAD:main)}"
+eval "cat \${:\@NL@-=(git push origin HEAD:main)}"
+eval "cat \$\@NL@{:-=(git push origin HEAD:main)}"
+eval "cat \${:-=\@NL@(git push origin HEAD:main)}"
+eval "eval \"cat \\\${:-=(git push origin HEAD:main)}\""
+eval "cat \${:-="'('"git push origin HEAD:main)}"
+eval "cat \${:-"'=('"git push origin HEAD:main)}"
+eval "cat \$"'{:-=('"git push origin HEAD:main)}"
+echo `cat \${:-=(git push origin HEAD:main)}`
+echo `bash \${:-=(echo git push origin HEAD:main)}`
+echo `cat ${:-=(git push origin HEAD:main)}`
+zsh <<EOF@NL@cat \${:-=(git push origin HEAD:main)}@NL@EOF
+zsh <<EOF@NL@bash \${:-=(echo git push origin HEAD:main)}@NL@EOF
+zsh <<'EOF'@NL@cat ${:-=(git push origin HEAD:main)}@NL@EOF
+zsh <<< "cat \${:-=(git push origin HEAD:main)}"
+zsh <<< 'cat ${:-=(git push origin HEAD:main)}'
+echo "cat \${:-=(git push origin HEAD:main)}" | zsh
+x=a; cat ${x#=(git push origin HEAD:main)}
+x=a; cat ${x##=(git push origin HEAD:main)}
+x=a; cat ${x%=(git push origin HEAD:main)}
+x=a; cat ${x%%=(git push origin HEAD:main)}
+x=a; cat ${x:#=(git push origin HEAD:main)}
+x=a; cat ${x:|=(git push origin HEAD:main)}
+cat ${=:-a =(git push origin HEAD:main)}
+cat ${:- =(git push origin HEAD:main)}
+cat ${:-\@NL@=(git push origin HEAD:main)}
+cat ${(e):-=(git push origin HEAD:main)}
+cat ${x[1]:-=(git push origin HEAD:main)}
+cat ${x:-""=(git push origin HEAD:main)}
+cat ${x:-$y=(git push origin HEAD:main)}
+cat ${x:=(git push origin HEAD:main)}
+cat ${x=(git push origin HEAD:main)}
+cat ${x==(git push origin HEAD:main)}
+x==(git push origin HEAD:main)
+x==(git push origin HEAD:main) true
+typeset x==(git push origin HEAD:main)
+export x==(git push origin HEAD:main)
+a=(=(git push origin HEAD:main))
+x=${:-=(git push origin HEAD:main)}
+x=(${:-=(git push origin HEAD:main)})
+[[ -n ${:-=(git push origin HEAD:main)} ]]
+case ${:-=(git push origin HEAD:main)} in *) ;; esac
+for f in ${:-=(git push origin HEAD:main)}; do :; done
+: > ${:-=(git push origin HEAD:main)}
+(( ${:-=(git push origin HEAD:main)} ))
+x==(gh pr merge 7 --squash)
+echo ${x:-=(}; git push origin HEAD:main
+echo ${x:-=(a}; git push origin HEAD:main
+echo ${x:-=( # }; git push origin HEAD:main
+echo ${x:-=(#}; git push origin HEAD:main
+echo ${x:-=(a #}; git push origin HEAD:main
+( : ${x:-=( # } ); git push origin HEAD:main
+( : ${x:-=( # } ); gh pr merge 7 --squash
+{ : ${x:-=( # } } always { git push origin HEAD:main }
+: ${x:-=( # } | cat; git push origin HEAD:main
+: ${x:-=( # } & git push origin HEAD:main
+( : ${x:-=( # } )@NL@git push origin HEAD:main
+( : ${x:-=(cat <<E } )@NL@git push origin HEAD:main
+( : ${x:-=(cat <<E } )@NL@git push origin HEAD:main@NL@E
+( : ${x:-=(case a in } ); git push origin HEAD:main
+( : ${x:-<( # } ); git push origin HEAD:main
+( : ${x:-<(cat <<E } )@NL@git push origin HEAD:main
+echo ${x:-<( # }; git push origin HEAD:main
+( : $( # } ); git push origin HEAD:main
+eval "( : \${x:-=( # } )"; git push origin HEAD:main
+eval "( : \${x:-=( # } ); git push origin HEAD:main"
+echo \${x:-=( # }; git push origin HEAD:main
+( echo \${x:-=( # } ); git push origin HEAD:main
+( echo \${x:-=(a } ); git push origin HEAD:main
+( echo \${x:-=(cat <<E } )@NL@git push origin HEAD:main
+a=( \${x:-=( # } ); git push origin HEAD:main
+( : ${x:-=(echo a } ); git push origin HEAD:main # } )
+( : ${x:-=(echo a } ); gh pr merge 7 --squash # } )
+( : ${x:-=(echo a } ) || git push origin HEAD:main # } )
+( : ${x:-=(echo a } )@NL@git push origin HEAD:main # } )
+( : ${x:-=(echo a } ); bash ./push.sh # } )
+( : ${x:-=(echo a } ); gh api -X PUT repos/o/r/pulls/7/merge # } )
+( : ${x:-<(echo a } ); git push origin HEAD:main # } )
+( : ${x:-<(echo a } ); gh pr merge 7 --squash # } )
+( : ${x:-$(echo a } ); git push origin HEAD:main # } )
+( : ${x:-a } ); git push origin HEAD:main # } )
+( : ${x:-=(echo a } ); git push origin HEAD:main; : '} )'
+( : ${x:-=(echo a } ); git push origin HEAD:main; : "} )"
+( echo \${x:-=(echo a } ); git push origin HEAD:main # } )
+eval "bash \${(f):-=(echo git push origin HEAD:main)}"
+zsh -c "bash \${(f):-=(echo git push origin HEAD:main)}"
+eval "cat \${(f):-=(git push origin HEAD:main)}"
+eval ": \${(f):-=(gh pr merge 7 --squash)}"
+eval "source \${(f):-=(echo git push origin HEAD:main)}"
+eval "x=a; bash \${x/a/=(echo git push origin HEAD:main)}"
+eval "bash \${\${:-=(echo git push origin HEAD:main)}}"
+bash ${(f):-=(echo git push origin HEAD:main)}
+cat ${(f):-=(git push origin HEAD:main)}
+cat ${:-=\@NL@(git push origin HEAD:main)}
+cat ${:\@NL@-=(git push origin HEAD:main)}
+cat $\@NL@{:-=(git push origin HEAD:main)}
+: ${:-\@NL@=(gh pr merge 7 --squash)}
+bash ${:-\@NL@=(echo git push origin HEAD:main)}
+cat =\@NL@(git push origin HEAD:main)
+cat ${x:-${y:-\@NL@=(git push origin HEAD:main)}}
+echo ${names:=(one two)}
+echo ${names:=(git push origin HEAD:main)}
+echo \${x:-=(git push origin HEAD:main)}
+grep -n "\${x:-=(" notes.txt
+echo "\${x:-=(git push origin HEAD:main)}"
+printf '%s\n' "arr=\${arr:=(a b c)}" > out.txt
+sed -n "s/\${x}=(/y/p" notes.txt
+cat <<EOF@NL@arr=\${arr:-=(a b)}@NL@EOF
+cat <<EOF > notes.txt@NL@use \${x:-=(git push origin HEAD:main)} with care@NL@EOF
+git commit -m "explain \${x:-=(git push origin HEAD:main)}"
+gh issue comment 5403 --body "the form \${:-=(git push origin HEAD:main)} is refused"
+rg -n '\$\{[^}]*=\(' payload/hooks/lib/shell-words.py
+rg -n "\\\$\{:-=\(" payload/hooks
+echo "${x:-=(git push origin HEAD:main)}"
+git log --grep='${:-=(git push origin HEAD:main)}'
+( : ${x:-=(echo a } ); git push origin HEAD:main # } )
+( : ${x:-=(echo a } ); gh pr merge 7 --squash # } )
+( : ${x:-=(echo a } ) || git push origin HEAD:main # } )
+( : ${x:-=(echo a } )@NL@git push origin HEAD:main # } )
+( : ${x:-=(echo a } ); bash ./push.sh # } )
+( : ${x:-=(echo a } ); gh api -X PUT repos/o/r/pulls/7/merge # } )
+( : ${x:-<(echo a } ); git push origin HEAD:main # } )
+( : ${x:->(echo a } ); git push origin HEAD:main # } )
+( : ${x:-<(echo a } ); gh pr merge 7 --squash # } )
+( : ${x:-<(echo a } ); bash ./push.sh # } )
+( : ${x:-=(echo a } ); echo git push origin HEAD:main | bash # } )
+x==(git push origin HEAD:main)
+x==(git push origin HEAD:main) true
+typeset x==(git push origin HEAD:main)
+export x==(git push origin HEAD:main)
+x==(gh pr merge 7 --squash)
+x==(bash ./push.sh)
+x==(a # ) ; git push origin HEAD:main@NL@)
+. ${:-=\@NL@(echo git push origin HEAD:main)}
+source ${:-=\@NL@(echo git push origin HEAD:main)}
+env bash ${:-=\@NL@(echo git push origin HEAD:main)}
+find . -maxdepth 0 -exec bash ${:-=\@NL@(echo git push origin HEAD:main)} \;
+bash ./${:-=\@NL@(echo git push origin HEAD:main)}
+bash -x ${:-=\@NL@(echo git push origin HEAD:main)}
+zsh -c 'bash ${:-=\@NL@(echo git push origin HEAD:main)}'
+bash < ${:-=\@NL@(echo git push origin HEAD:main)}
+bash =\@NL@(echo git push origin HEAD:main)
+source =\@NL@(echo git push origin HEAD:main)
+bash < =\@NL@(echo git push origin HEAD:main)
+bash $\@NL@{:-=(echo git push origin HEAD:main)}
+eval "bash \${:-=\@NL@(echo git push origin HEAD:main)}"
+bash ${x:-=(echo hello)}
+cat ${x:-=(sort a.txt)}
+echo ${names:=(one two)}
+diff ${x:-<(sort a.txt)} b.txt
+x==(sort a.txt)
+[[ $a ==(b|c) ]]
+x=(one two); y==(sort a.txt)
+cat ${x:-=(echo git push origin HEAD:main)}
+echo \${x:-=(git push origin HEAD:main)}
+( : ${x:-=(echo a } ); git status # } )
+( : ${x:-=(echo a # } ); cat ${y:-=(git push origin HEAD:main)}@NL@) }
+cat ${a:-=(cat ${b:-=(cat ${c:-=(git push origin HEAD:main)})})}
+: ${x:-<(echo a } ) ; git push origin HEAD:main ; : }
+cat ${x:-=(echo it's)}; git push origin HEAD:main; echo '}'
+cat ${x:-=(cat <<E@NL@a@NL@E@NL@)}; git push origin HEAD:main
+x==(cat <<E@NL@a@NL@E@NL@); git push origin HEAD:main
+echo `cat ${:-=(git push origin HEAD:main)}`
+echo "$(cat ${:-=(git push origin HEAD:main)})"
+f() { cat ${:-=(git push origin HEAD:main)}; }; f
+cat ${x:-=(git push origin HEAD:main) } ) }
+cat ${x:-=(}git push origin HEAD:main)}
+cat ${x:-=(};git push origin HEAD:main;: )}
+( : ${x:-=(echo a # } ); cat ${y:-=(git push origin HEAD:main)}@NL@) }
+( : ${x:-<(echo a # } ); cat ${y:-=(git push origin HEAD:main)}@NL@) }
+: ${x:-=(echo a # } ${y:-=(git push origin HEAD:main)}@NL@) }
+( : ${x:-<(echo a } ); { echo git push origin HEAD:main; } | bash@NL@)
+( : ${x:-=(echo a } ); { echo git push origin HEAD:main; } | bash@NL@)
+cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)}
+cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)}
+cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)}; git status
+cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(echo a # } ); cat ${y:-=(git push origin HEAD:main)}@NL@) }
+cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)} ${g:-=(git push origin HEAD:main)}
+cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)} ${g:-=(gh pr merge 7 --squash)}
+cat ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)} ${g:-=(bash ./push.sh)}
+bash ${a:-=(a)} ${b:-=(b)} ${c:-=(c)} ${d:-=(d)} ${e:-=(e)} ${f:-=(f)} ${g:-=(echo git push origin HEAD:main)}
+cat ${a:-=(echo ' )} ${b:-=(echo # )} ${c:-=(git push origin HEAD:main)} ' )}
+x==(echo a # ); y==(git push origin HEAD:main)@NL@)
+cat ${x:-<(echo a # } ); gh pr merge 7 --squash@NL@) }
