@@ -11844,14 +11844,14 @@ _bw_from_lines=()
 for _bw_from in ${SUITE_PARTS_FROM[@]+"${SUITE_PARTS_FROM[@]}"}; do
   _bw_from_lines+=("$(grep -n '^section "' "$SCRIPT_SELF" | grep -i -F -- "$_bw_from" | awk -F: 'NR == 1 { print $1 }')")
 done
-_bw_part_of(){   # _bw_part_of <line> -> the part of this file that line falls in
+_bw_part_of(){
   local _bp_p=1 _bp_from_line
   for _bp_from_line in ${_bw_from_lines[@]+"${_bw_from_lines[@]}"}; do
     if [ -n "$_bp_from_line" ] && [ "$_bp_from_line" -lt "$1" ]; then _bp_p=$(( _bp_p + 1 )); fi
   done
   printf '%s' "$_bp_p"
 }
-_bw_lines_part(){   # _bw_lines_part <part> <shards> -> the real coverage lines for that part
+_bw_lines_part(){
   SUITE_PART="$1" SUITE_SHARD="1/$2" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 \
     SUITE_SECTION_TIMINGS="$ST_BW_PIN" \
     SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>&1
