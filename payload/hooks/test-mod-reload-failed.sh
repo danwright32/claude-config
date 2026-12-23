@@ -386,6 +386,19 @@ err="$(CLAUDE_MOD_RELOAD_PROCESS=7171 CLAUDE_MOD_RELOAD_PROCESS_START= PATH="$TM
   STAND_IN_LSTART="" OS_CLOCK_NOW="$NOW0" CLAUDE_MOD_RELOAD_NOW="$NOW0" what_the_hook_writes_as_errors gone "$TG")"
 [[ "$err" != *"unbound variable"* && "$err" != *"os-clock.sh"* ]] && check "a process ps finds no start for costs the hook no error of its own" ok \
   || check "a process ps finds no start for costs the hook no error of its own" "it wrote: $err"
+TU="$TMPROOT/unread.jsonl"
+row "$TU" fail early-mod "$(as_a_row_stamps $((BEGAN - 3600)))"
+row "$TU" fail late-mod "$(as_a_row_stamps $((BEGAN + 3600)))"
+out="$(CLAUDE_MOD_RELOAD_PROCESS=7171 CLAUDE_MOD_RELOAD_PROCESS_START= PATH="$TMPROOT/psbin:$PATH" LC_ALL=C \
+  STAND_IN_LSTART="$(as_ps_prints "$BEGAN")" OS_CLOCK_NOW="no clock" CLAUDE_MOD_RELOAD_NOW="$NOW0" prompt unread "$TU")"
+said="$(field "$out" systemMessage)"
+[[ "$said" == *late-mod* ]] && check "where the system's clock cannot be read, the start is taken as ps said it and a failure after it is told" ok \
+  || check "where the system's clock cannot be read, the start is taken as ps said it and a failure after it is told" "said: $said"
+[[ "$said" != *early-mod* ]] && check "and a failure from before it is not" ok || check "and a failure from before it is not" "said: $said"
+err="$(CLAUDE_MOD_RELOAD_PROCESS=7171 CLAUDE_MOD_RELOAD_PROCESS_START= PATH="$TMPROOT/psbin:$PATH" LC_ALL=C \
+  STAND_IN_LSTART="$(as_ps_prints "$BEGAN")" OS_CLOCK_NOW="no clock" CLAUDE_MOD_RELOAD_NOW="$NOW0" what_the_hook_writes_as_errors unread-errors "$TU")"
+[[ "$err" != *"Traceback"* && "$err" != *"os-clock.sh"* && "$err" != *"unbound variable"* ]] && check "and it costs the hook no error of its own" ok \
+  || check "and it costs the hook no error of its own" "it wrote: $err"
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -126,7 +126,7 @@ if event == "PreToolUse":
 print(json.dumps(p))' "$name" "$event" "$agent" "$report" "${GATE_SESSION:-$SESSION}" "$WORK")"
   if [ -n "${GATE_WALL_AHEAD+set}" ]; then
     OUT="$(printf '%s' "$payload" | env -u AGENT_LEFTOVERS_PS HOME="$WORK/home" AGENT_LEFTOVERS_ROOT="$ROOT" \
-      PATH="$WORK/psbin:$PATH" STAND_IN_PS_TABLE="$WORK/$name/ps.txt" OS_CLOCK_NOW="$((NOW + 600))" \
+      PATH="$WORK/psbin:$PATH" STAND_IN_PS_TABLE="$WORK/$name/ps.txt" OS_CLOCK_NOW="${GATE_SYSTEM_CLOCK-$((NOW + 600))}" \
       AGENT_LEFTOVERS_NOW="$((NOW + GATE_WALL_AHEAD + 600))" CLAUDE_ISSUE_SPOOL_DIR="$SPOOL" \
       CLAUDE_SLEEP_RECORD="${GATE_SLEEP-$WORK/no-sleep-record.json}" bash "$GATE" 2>"$WORK/err")"; RC=$?
     ERR="$(cat "$WORK/err")"
@@ -700,6 +700,26 @@ EOF
     || check "with the wall clock $words, the hand back is refused while its children run" "rc=$RC out=$OUT err=$ERR"
   has "with the wall clock $words, the refusal names the child read through ps" "$ERR" 'pid 7322'
 done
+
+echo "a system clock that cannot be read is said as not told (claude-config#5625)"
+fixture wallunread <<'EOF'
+proc 1 0 1 -99999 /sbin/launchd
+proc 2068 727 2068 -5000 claude
+proc 7322 1 7318 -99 sleep 240
+proc 7323 1 7318 -98 bash -c while-true
+mark sess-wall-unread 7318 -99 python3 harness.py --all
+bash u1.jsonl t1 -100 -90 python3 harness.py --all
+EOF
+GATE_SESSION="sess-wall-unread" GATE_WALL_AHEAD=0 GATE_SYSTEM_CLOCK="no clock" gate wallunread PreToolUse u1 "All done, nothing left running."
+[ "$RC" -eq 0 ] && check "a system clock that cannot be read never refuses the hand back" ok \
+  || check "a system clock that cannot be read never refuses the hand back" "rc=$RC out=$OUT err=$ERR"
+said "and says the check could not tell, with what the clock said" "$OUT" "COULD NOT TELL what agent u1 left running: OS_CLOCK_NOW is 'no clock', not a time in epoch seconds"
+lacks "never that nothing is left" "$OUT" '[Nn]othing (is )?left|no process'
+lacks "and names no process as the agent's to stop" "$OUT$ERR" 'pid 732[23]|Traceback'
+GATE_SESSION="sess-wall-unread" GATE_WALL_AHEAD=0 GATE_SYSTEM_CLOCK="no clock" gate wallunread SubagentStop u1
+[ "$RC" -eq 0 ] && check "nor does it hold the agent's stop" ok || check "nor does it hold the agent's stop" "rc=$RC out=$OUT err=$ERR"
+[ -z "$OUT" ] && check "and it is said once a session, so the stop says nothing more" ok || check "and it is said once a session, so the stop says nothing more" "out=$OUT"
+lacks "with no traceback from the reader" "$ERR" 'Traceback'
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

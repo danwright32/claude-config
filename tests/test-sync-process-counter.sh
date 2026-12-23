@@ -204,6 +204,12 @@ for apart in "the same as the system's:0" "a year ahead:31536000" "a day behind:
   out="$(RUNPATH="$WORK/sysctl-says:$RUNPATH" OS_CLOCK_NOW="$system" STAND_IN_WOKE="$(( system - 43200 ))" STAND_IN_BOOTED="$(( system - 86400 ))" run stuck)"
   check "stuck, wall clock $words: the same heartbeat on a Mac sysctl says has been awake twelve hours is said as stopped" has "$out" "processes-stale	"
 done
+NOW="$(date +%s)"
+beat "$(( NOW - 7200 ))" ok -
+out="$(RUNPATH="$WORK/sysctl-says:$RUNPATH" OS_CLOCK_NOW="no clock" STAND_IN_WOKE="$(( NOW - 120 ))" STAND_IN_BOOTED="$(( NOW - 86400 ))" run stuck)"; rc=$?
+check "stuck, a system clock that cannot be read: the wake two minutes ago cannot be placed, so the heartbeat two hours old is said as stopped" has "$out" "processes-stale	"
+out="$(RUNPATH="$WORK/sysctl-says:$RUNPATH" OS_CLOCK_NOW="$NOW" STAND_IN_WOKE="$(( NOW - 43200 ))" STAND_IN_BOOTED="$(( NOW - 86400 ))" run stuck)"; want=$?
+check "and stuck ends as it does with a clock it can read (it ended $rc, against $want)" test "$rc" = "$want"
 
 check "the real launch agents on this Mac were not touched" test "$REAL_BEFORE" = "$(real_agents)"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

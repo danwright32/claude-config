@@ -272,6 +272,7 @@ mkdir -p "$P/payload/hooks/lib" "$P/tools" "$P/.github/workflows"
 WAKE_KEY="kern.wake""time"
 BOOT_KEY="kern.boot""time"
 WALL_NOW="date +""%s"
+BOOT_READ="'/^btime/ { print \$2 }'"
 PARSE="strp""time"
 printf '#!/usr/bin/env bash\nstarted(){\n  w="$(sysctl -n %s 2>/dev/null | sed -n "s/.*sec = \\([0-9]*\\).*/\\1/p")"\n  printf "%%s" "$w"\n}\n' "$WAKE_KEY" > "$P/tools/wake.sh"
 printf 'import time\n\n\ndef parse_started(words):\n    return time.mktime(time.%s(" ".join(words), "%%a %%b %%d %%H:%%M:%%S %%Y"))\n' "$PARSE" > "$P/payload/hooks/lib/parse.py"
@@ -410,6 +411,16 @@ printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_lstart "$(LC_ALL=C ps -o
 printf '#!/usr/bin/env bash\ngap=$(( $(%s) - $(os_clock_now) ))\n' "$WALL_NOW" > "$U/tools/helper_now.sh"
 printf '#!/usr/bin/env bash\ncase "$1" in\n  *) age=$(( $(%s) - $(os_clock_now) )) ;;\nesac\n  # gap=$(( $(%s) - $(os_clock_now) ))\n' "$WALL_NOW" "$WALL_NOW" > "$U/tools/case_arm.sh"
 printf '/**\n * bootMs is Date.now() - os.uptime() * 1000\n */\n// and Date.now() - os.uptime() here\nexport const one = 1\n' > "$U/tools/only_said.ts"
+mkdir -p "$U/.github/workflows"
+{
+  printf 'name: nightly\non: push\njobs:\n  age:\n    runs-on: ubuntu-latest\n    steps:\n'
+  printf '      - name: how long this machine has been up\n        run: |\n'
+  printf '          boot=$(awk %s /proc/stat)\n\n          # up=$(( $(%s) - boot ))\n          up=$(( $(%s) - boot ))\n' "$BOOT_READ" "$WALL_NOW" "$WALL_NOW"
+  printf '        env:\n          NOTE: $(( $(%s) - boot ))\n' "$WALL_NOW"
+  printf '      - run: began=$(awk %s /proc/stat)\n      - run: echo $(( $(%s) - began ))\n' "$BOOT_READ" "$WALL_NOW"
+  printf '      - name: a step of its own, where boot is no time the system keeps\n        run: >-\n          boot=7;\n          echo $(( $(%s) - boot ))\n' "$WALL_NOW"
+  printf '      - run: |\n          woke=$(awk %s /proc/stat)\n          echo $(( $(%s) - woke ))\n' "$BOOT_READ" "$WALL_NOW"
+} > "$U/.github/workflows/up.yml"
 printf 'import os from "node:os"\nconst boot = 1\n  * (Date.now() - os.uptime() * 1000)\n/* since boot */ const again = Date.now() - os.uptime() * 1000\n' > "$U/tools/times.ts"
 printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_on_wall "$(os_clock_lstart "$(LC_ALL=C ps -o lstart= -p "$1")")") ))\n' "$WALL_NOW" > "$U/tools/brought_across.sh"
 printf '#!/usr/bin/env bash\nage=$(( $(%s) - $(os_clock_on_wall "$1") - $(os_clock_now) ))\n' "$WALL_NOW" > "$U/tools/across_beside_a_mix.sh"
@@ -456,8 +467,10 @@ out="$(scan_listed "$U")"; rc=$?
 is "a tree holding those lines exits 1" "$rc" "1"
 found="$(sed -n -E 's/^([^:]+):[0-9]+: ([a-z-]+): .*/\1 \2/p' <<< "$out" | sort -u | tr '\n' ';')"
 is "a start the shell helper parsed and the system's clock it read are system times beside a clock reading, a gap worked out by hand and the later of a start and a clock reading are named, a clock that wraps the wall clock is named where it is handed to on_wall_by, a mix in the last arm of a case or on a line that opens with a times sign is named, and what the helper brought across or a comment only says is passed" "$found" \
-  "tools/across_beside_a_mix.sh one-line;tools/case_arm.sh one-line;tools/gap_by_hand.py start-order;tools/helper_now.sh one-line;tools/helper_parsed_start.sh one-line;tools/later_of_two.py start-order;tools/times.ts one-line;tools/wrapped_clock.py wrapped-clock;"
+  ".github/workflows/up.yml one-line;tools/across_beside_a_mix.sh one-line;tools/case_arm.sh one-line;tools/gap_by_hand.py start-order;tools/helper_now.sh one-line;tools/helper_parsed_start.sh one-line;tools/later_of_two.py start-order;tools/times.ts one-line;tools/wrapped_clock.py wrapped-clock;"
 is "the case arm is named once: the line a shell comment holds beside it is not" "$(grep -c '^tools/case_arm.sh:' <<< "$out")" "1"
+is "in a workflow, a step's run block that reads the boot time on one line and sets it against the wall clock on a later one is named at that line, and a comment in it, a key after it, another step and a step whose variable is no system time are not" \
+  "$(sed -n 's/^\.github\/workflows\/up\.yml:\([0-9]*\): one-line: .*/\1/p' <<< "$out" | tr '\n' ' ')" "12 23 "
 is "a line of TypeScript that opens with a times sign, and code after a comment that closed, are both named" "$(grep -c '^tools/times.ts:' <<< "$out")" "2"
 
 mkdir -p "$WORK/helper/payload/hooks/lib" "$WORK/helper/tools" "$WORK/helper/carried"

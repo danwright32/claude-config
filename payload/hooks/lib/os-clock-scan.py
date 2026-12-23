@@ -36,7 +36,8 @@ boot. The rules:
   one-line      one line holds both a system time read as a number and a reading of the wall clock.
                 In a shell, also: one arithmetic expression or one test holds a system time, or a
                 variable the file assigned one to, beside a reading of the wall clock or a variable
-                assigned one. What the shell helper parsed or read (os_clock_lstart, os_clock_now) is
+                assigned one. In YAML, what a `run:` key holds is read as a shell of its own, one
+                to a step. What the shell helper parsed or read (os_clock_lstart, os_clock_now) is
                 a system time like any other. Only what the helper brought across is left out: a
                 call of os_clock_on_wall, os_clock_awake_since, on_wall( or on_wall_by( is cut from
                 the line with everything handed to it, and the rest of the line is judged.
@@ -63,6 +64,8 @@ What it cannot see:
   - in a shell, a value carried through a function's output, a file or `read`, a variable whose
     name the file also assigns a clock reading to, and two values set against each other outside
     an arithmetic expression or a test (handed to awk, say);
+  - in YAML, a shell under any key but `run:`, past one line, and a value one step hands to a
+    later one (an output, the environment file);
   - Python inside a shell script's quotes, but for the line rules;
   - an age (ps etime) set against a length of time in a shell, which mixes nothing: the age is a
     length of time on neither clock. Python that reads one is held to the stricter rule above.
@@ -89,6 +92,9 @@ WALL_READ = re.compile(r"\bdate\b[^|;&)]*\+['\"]?%s|time\.time(?:_ns)?\(\)|(?<![
                        r"printf[^|;&)]*%\(%s\)T|timeIntervalSince1970|gettimeofday")
 SLASHED = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".swift")
 SLASHED_RUNNER = re.compile(rb"\b(?:node|deno|bun|swift)\b")
+YAML = (".yml", ".yaml")
+RUN = re.compile(r"^(\s*(?:-\s+)?)run:\s*(.*)$")
+RUN_BLOCK = re.compile(r"[|>][-+0-9]*\s*(?:#.*)?$")
 ACROSS = re.compile(r"\bos_clock_(?:on_wall|awake_since)\b|\bon_wall(?:_by)?\(")
 ASSIGNED = re.compile(r"(?:^|[\s;(])(?:local\s+|declare\s+(?:-\w+\s+)*|readonly\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
 START_READERS = {"process_started", "linux_process_started", "started", "parse_started", "proc_start", "lstart",
@@ -401,6 +407,23 @@ def shell_lines(lines, said):
                 break
 
 
+def run_blocks(lines):
+    at = 0
+    while at < len(lines):
+        m = RUN.match(lines[at])
+        at += 1
+        if not m:
+            continue
+        if not RUN_BLOCK.match(m.group(2)):
+            yield at, [m.group(2)]
+            continue
+        depth, first, block = len(m.group(1)), at + 1, []
+        while at < len(lines) and (not lines[at].strip() or len(lines[at]) - len(lines[at].lstrip()) > depth):
+            block.append(lines[at])
+            at += 1
+        yield first, block
+
+
 def is_code(path, head):
     return path.endswith(CODE) or head.startswith(b"#!")
 
@@ -462,6 +485,12 @@ def scan(root, listed):
             named = {number for r, number, rule, _ in findings if r == rel and rule == "one-line"}
             findings.extend((rel, number, "one-line", lines[number - 1]) for number in shell_lines(lines, said)
                             if number not in named)
+        if rel.endswith(YAML):
+            named = {number for r, number, rule, _ in findings if r == rel and rule == "one-line"}
+            for top, block in run_blocks(lines):
+                findings.extend((rel, top + number - 1, "one-line", lines[top + number - 2])
+                                for number in shell_lines(block, comments(block, False))
+                                if top + number - 1 not in named)
         if is_python(rel, first):
             ordered = start_order(text)
             if ordered is None:

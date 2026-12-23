@@ -183,6 +183,10 @@ for apart in "the same as the system's:0" "a year ahead:31536000" "a day behind:
     MEMORY_BACKUP_NOW="$now" mb stuck-records 2>&1)"
   check "overdue, wall clock $words: no backup in 3 hours on a Mac sysctl says has been awake for 5 says so ($out)" has "$out" "memory-backup-overdue"
 done
+out="$(PATH="$WORK/sysctl-says:$PATH" OS_CLOCK_NOW="no clock" STAND_IN_WOKE="$(( now - 120 ))" STAND_IN_BOOTED="$(( now - 9 * 3600 ))" \
+  MEMORY_BACKUP_NOW="$now" mb stuck-records 2>&1)"
+check "overdue, a system clock that cannot be read: the wake 2 minutes ago cannot be placed, so no time is given and the overdue backup is said ($out)" has "$out" "memory-backup-overdue"
+check "overdue, a system clock that cannot be read: nothing else is written, no error of the shell's among it ($out)" lacks "$out" "os-clock.sh"
 printf '%s\tfailed\tthe push to the private repository failed: no route\t1\t%s\n' "$(( now - 3 * 3600 ))" "$(( now - 3 * 3600 ))" > "$STATE/last-run"
 out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME=0 MEMORY_BACKUP_BOOTTIME="$(( now - 9 * 3600 ))" mb stuck-records 2>&1)"
 check "overdue: gives what the last pass said ($out)" has "$out" "no route"
