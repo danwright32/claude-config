@@ -156,6 +156,21 @@ n1out="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-
 check_has "n1: the helper says its earlier take had reached GitHub" "could not confirm then, had reached GitHub" "$n1out"
 case "$n1out" in *"Took the turn"*|*"past the"*) fail "n1: and never that it took the turn from itself (got '$n1out')" ;; *) pass ;; esac
 fresh_remote
+mac a 'eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ real_move "$@"; return 2; }; st_take 1000 "#7" 600 3600' >/dev/null
+leaveout="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-$2}"; }; say(){ printf "%s\n" "$*"; }; mins(){ echo "$1 s"; }; dur(){ echo "$1 s"; }
+  slug=acme/widget; pr=7; TURN_HOLD=3600; st_close; . "$HOOK_DIR/lib/merge-shared-turn.sh"
+  st_open acme/widget "$REMOTE" "$WORK/mac-a" && st_load "$WORK/mac-a/held"; sh_on=on; sh_leave')"
+check_eq "m2: a run stopping with a take that landed unconfirmed gives that lease back" "" "$(tip)"
+check_has "m2: and says so" "Gave back the turn both Macs share" "$leaveout"
+fresh_remote
+mac a 'st__move(){ return 2; }; st_take 1000 "#7" 600 3600' >/dev/null
+mac b 'st_take 1010 "#9" 600 3600' >/dev/null
+leaveout="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-$2}"; }; say(){ printf "%s\n" "$*"; }; mins(){ echo "$1 s"; }; dur(){ echo "$1 s"; }
+  slug=acme/widget; pr=7; TURN_HOLD=3600; st_close; . "$HOOK_DIR/lib/merge-shared-turn.sh"
+  st_open acme/widget "$REMOTE" "$WORK/mac-a" && st_load "$WORK/mac-a/held"; sh_on=on; sh_leave')"
+check_eq "m2: one whose take never landed leaves the other holder's lease alone" "#9" "$(holder_of_tip)"
+case "$leaveout" in *"Gave back"*) fail "m2: and never says it gave back a turn it did not hold (got '$leaveout')" ;; *) pass ;; esac
+fresh_remote
 raceout="$(mac a 'early(){ echo "early: $*"; exit 1; }; num_or_get(){ num_r="${1:-$2}"; }; say(){ printf "%s\n" "$*"; }; mins(){ echo "$1 s"; }; dur(){ echo "$1 s"; }
   slug=acme/widget; pr=7; head=abcdef0123; TURN_HOLD=3600; st_close; . "$HOOK_DIR/lib/merge-shared-turn.sh"
   sh_wait(){ printf "%s%s\n" "$1" "$2"; }; line_spare(){ :; }

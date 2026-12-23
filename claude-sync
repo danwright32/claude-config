@@ -7122,7 +7122,9 @@ sync_pr_say_gone(){   # $1 = gh  $2 = owner/name  $3 = the branch
 SYNC_TURN_TTL="${SYNC_TURN_TTL_SECONDS:-1800}"
 SYNC_TURN_HOLD="${SYNC_TURN_HOLD_SECONDS:-3600}"
 SYNC_TURN_READY_GRACE="${SYNC_TURN_READY_GRACE_SECONDS:-900}"
-sync_turn_now(){ printf '%s' "${SYNC_TURN_NOW:-$(date +%s)}"; }
+sync_turn_now(){
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${SYNC_TURN_NOW:-}" ]; then printf '%s' "$SYNC_TURN_NOW"; else date +%s; fi
+}
 
 sync_turn_switch(){
   local out rc=0 errf="$SYNC_TURN_FILE.err" ans

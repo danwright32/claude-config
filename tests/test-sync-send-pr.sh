@@ -694,7 +694,7 @@ awk -F '\t' -v OFS='\t' -v t="$(( $(date +%s) - 3 * 3600 ))" 'NR == 1 { $4 = t }
 s23l="$(stuck B SYNC_SEND_ROUTE=pr)"
 check "R9: one waiting past two hours is reported as waiting for that turn, naming who holds it" \
   "line_has \"\$s23l\" 'sync-pr-waiting' 'turn both Macs share' '#9 from the other Mac'" "$s23l"
-o23x="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 SYNC_TURN_NOW=$(( $(date +%s) + 700 )))"
+o23x="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 HOOK_TESTS_RUNNING=1 SYNC_TURN_NOW=$(( $(date +%s) + 700 )))"
 check "R2: a lease the other Mac stopped renewing is taken over once it lapses, and the draft marked ready" \
   "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ] && grep -q -- '^pr ready $n23' '$GCALLS' && ! grep -qx '$n23' '$WORK/drafts'" "$o23x
 $(cat "$GCALLS" | tail -5)"
@@ -734,11 +734,14 @@ o23s="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 CLAUDECODE=1)"
 check "R9: a run inside a Claude session never takes the turn or marks the draft ready" \
   "[ -z \"\$(lease_holder)\" ] && grep -qx '$n23' '$WORK/drafts' && [ \"\$(gh_count 'pr merge')\" = '$merges23' ]" "$o23s"
 printf '%s\n%s\n' "- - 1800 1000 1000 1111111111111111111111111111111111111111" "sync from mac-B #$n23" > "$RB/.sync-pr-turn"
-o23t="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+t23now="$(date +%s)"; o23t="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 HOOK_TESTS_RUNNING= SYNC_TURN_NOW=1000)"
 check "R9: the next run takes the turn and marks it ready, merging nothing yet" \
   "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ] && ! grep -qx '$n23' '$WORK/drafts' && [ \"\$(gh_count 'pr merge')\" = '$merges23' ]" "$o23t"
 check "n2: a try that never landed is said to be no longer the lease on GitHub, never taken over by another" \
   "line_has \"\$o23t\" 'is no longer the one on GitHub' && ! line_has \"\$o23t\" 'another took it over'" "$o23t"
+t23since="$(git -C "$WB" log -1 --format=%B refs/merge-turn/lease 2>/dev/null | sed -n 's/^since //p')"
+check "c1: without the test marker the sync's injected clock is ignored, so the lease carries the real time" \
+  "[ -n '$t23since' ] && [ '$t23since' -ge '$t23now' ]" "since $t23since, the run started at $t23now"
 o23m="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: once its tests pass holding the turn it merges, and gives the turn back" \
   "line_has \"\$o23m\" \"#$n23\" 'merged into main' && [ -z \"\$(lease_holder)\" ] && [ ! -f '$RB/.sync-pr-turn' ]" "$o23m"

@@ -114,7 +114,9 @@ sh_confirm(){
 }
 sh_leave(){
   [ "$sh_on" = on ] || return 0
-  if [ -n "$ST_MY_SHA" ]; then
+  if ! st__settle; then
+    say "Could not give back the turn both Macs share to merge in $slug ($ST_ERR), so a lease it may hold lapses by itself about $(mins "$SH_TTL") after it was asked for."
+  elif [ -n "$ST_MY_SHA" ]; then
     st_leave
     case $? in
       0) say "Gave back the turn both Macs share to merge in $slug." ;;
