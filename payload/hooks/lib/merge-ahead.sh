@@ -9,8 +9,10 @@
 #   bash ~/.claude/hooks/lib/merge-ahead.sh eligible < <the two pull requests' facts, as JSON>
 #   bash ~/.claude/hooks/lib/merge-ahead.sh enabled --repo <owner/repo>
 #   bash ~/.claude/hooks/lib/merge-ahead.sh record-merge --repo <owner/repo> --pr <n> --head <sha> --now <epoch> [--sha <merge commit>] [--merged-at <iso>]
-#   bash ~/.claude/hooks/lib/merge-ahead.sh sweep --repo <owner/repo> --now <epoch> --orphan-age <s> --retention <s> [--turn-dir <folder>]
+#   bash ~/.claude/hooks/lib/merge-ahead.sh sweep --repo <owner/repo> --now <epoch> --orphan-age <s> --retention <s> [--turn-dir <folder>] [--only opening]
 #   bash ~/.claude/hooks/lib/merge-ahead.sh tick --repo <owner/repo> --pr <n> --holder-pr <n> --ticket <its own ticket> --pid <its own pid> [--account <login>] --now <epoch>
+#   bash ~/.claude/hooks/lib/merge-ahead.sh opening --repo <owner/repo> --base <branch> --head <sha> --workflows <file>[,<file>...] --pid <its own pid> --now <epoch>
+#   bash ~/.claude/hooks/lib/merge-ahead.sh declares-ahead --file <workflow file> [--file <workflow file>...]
 #   bash ~/.claude/hooks/lib/merge-ahead.sh at-turn --repo <owner/repo> --pr <n> --now <epoch>
 #   bash ~/.claude/hooks/lib/merge-ahead.sh after-update --repo <owner/repo> --pr <n> --head <sha> --now <epoch>
 #
@@ -1007,8 +1009,10 @@ load_reuse_re(){
   [ -n "${REUSE_OBSERVED_RE:-}" ] && [ -n "${REUSE_OFF_RE:-}" ] || die "$LIB_DIR/reuse-outcome.sh has no pattern for a repository whose reuse is switched off, so a run in full there cannot be told from a fault. Reinstall the hooks with claude-sync pull."
 }
 
-# THE LEDGER: one JSON file per ahead tree, <line dir>/ahead/<h>.json, each written whole by a rename.
-ledger_dir(){ printf '%s/ahead' "$line_dir"; }
+ledger=ahead
+unsaid_name=sweep-unsaid
+f_skip='[]'
+ledger_dir(){ printf '%s/%s' "$line_dir" "$ledger"; }
 entry_file(){ printf '%s/%s.json' "$(ledger_dir)" "$1"; }
 entry_get(){ cat "$(entry_file "$1")" 2>/dev/null; }
 # entry_put <h> <json>: written whole, or a crash, since a step taken with its record unwritten is
@@ -1241,7 +1245,7 @@ find_run(){   # find_run <repo> <workflow> <branch> <sha>
   api "repos/$1/actions/workflows/$2/runs?branch=$3&event=workflow_dispatch&head_sha=$4&per_page=5" || return 1
   # Only GitHub's list of runs can say no run started; any other answer is a lookup that read nothing.
   [ "$(printf '%s' "$ans" | jq -r '.workflow_runs | type' 2>/dev/null)" = array ] || return 1
-  f_id="$(printf '%s' "$ans" | jq -r --arg s "$4" '[.workflow_runs[]? | select(.head_sha == $s)] | sort_by(.id) | .[0].id // empty' 2>/dev/null)"
+  f_id="$(printf '%s' "$ans" | jq -r --arg s "$4" --argjson skip "$f_skip" '[.workflow_runs[]? | select(.head_sha == $s) | select(.id as $i | $skip | index($i) | not)] | sort_by(.id) | .[0].id // empty' 2>/dev/null)"
   return 0
 }
 # A ref the line writes is always under merge-line/: the one guard every write of a ref passes, so no
@@ -1272,17 +1276,17 @@ cancel_entry(){   # cancel_entry <repo> <h> <state> <why> <subcommand>
 # The state of an entry's runs, read from GitHub: sets a_word (running, passed, failed, canceled or
 # pending), a_run, a_url, a_since and a_job (a failed job's name).
 runs_state(){   # runs_state <repo> <h>
-  local e id worst=passed
+  local e id worst=passed going=""
   e="$(entry_get "$2")"
   a_run=""; a_url=""; a_since=""; a_job=""
   # No run recorded is never a pass.
   [ "$(printf '%s' "$e" | jq '(.runs // []) | length')" -gt 0 ] || { a_word=pending; return 0; }
   for id in $(printf '%s' "$e" | jq -r '.runs[]? | .id // "none"'); do
-    [ "$id" != none ] || { worst=pending; continue; }
-    read_run "$1" "$id" || { worst=pending; continue; }
+    [ "$id" != none ] || { worst=pending; going=pending; continue; }
+    read_run "$1" "$id" || { worst=pending; going=pending; continue; }
     a_run="$id"; a_url="$r_url"; a_since="$r_created"
     entry_set "$2" '(.runs[] | select(.id == ($id | tonumber))) |= (.status = $st | .conclusion = $c)' --arg id "$id" --arg st "$r_status" --arg c "$r_conclusion"
-    if [ "$r_status" != completed ]; then [ "$worst" = passed ] && worst=running; continue; fi
+    if [ "$r_status" != completed ]; then [ "$worst" = passed ] && worst=running; going="${going:-running}"; continue; fi
     case "$r_conclusion" in
       success) ;;
       cancelled) [ "$worst" = failed ] || worst=canceled ;;
@@ -1294,6 +1298,7 @@ runs_state(){   # runs_state <repo> <h>
   done
   # Fewer runs than workflows (a dispatch not answered yet, or refused) is never a pass.
   [ "$worst" != passed ] || [ "$(printf '%s' "$e" | jq '((.runs // []) | length) < ((.workflows // []) | length)')" != true ] || worst=pending
+  [ "$sub" != opening ] || [ -z "$going" ] || worst="$going"
   a_word="$worst"
   case "$a_word" in passed|failed|canceled) entry_set "$2" '.state = "concluded" | .result = $r' --arg r "$a_word" ;; esac
 }
@@ -1303,13 +1308,14 @@ dispatch_all(){   # dispatch_all <repo> <h>
   resent=""
   e="$(entry_get "$2")"; branch="$(printf '%s' "$e" | jq -r .branch)"; msha="$(printf '%s' "$e" | jq -r .merge_sha)"
   line_ref "$branch"
+  f_skip="$(printf '%s' "$e" | jq -c '.spent // [] | map(select(type == "number"))' 2>/dev/null)"; [ -n "$f_skip" ] || f_skip='[]'
   # Never a run on a commit that is a pull request's head: only the merge commit the line made.
   [ "$msha" != "$h1" ] && [ "$msha" != "$h2" ] && is_sha "$msha" || die "refused to start a run on $msha, which is not a commit the merge line made."
   i=0
   for wf in $(printf '%s' "$e" | jq -r '.workflows[]'); do
     id="$(printf '%s' "$e" | jq -r --argjson i "$i" '.runs[$i].id // empty')"
     if [ -z "$id" ]; then
-      find_run "$1" "$wf" "$branch" "$msha" || say_as tick "unreadable api-error runs of $branch"
+      find_run "$1" "$wf" "$branch" "$msha" || say_as "$sub" "unreadable api-error runs of $branch"
       if [ -z "$f_id" ] && [ "$(printf '%s' "$e" | jq -r --argjson i "$i" --argjson now "$now" --argjson stale "$DISPATCH_STALE" \
           '.runs[$i] | (.dispatched == true and (.at | type) == "number" and $now - .at >= $stale)')" = true ]; then
         entry_set "$2" '.runs |= .[:$i]' --argjson i "$i"; e="$(entry_get "$2")"; resent="${resent:+$resent,}$wf"
@@ -1320,7 +1326,7 @@ dispatch_all(){   # dispatch_all <repo> <h>
         entry_set "$2" '.runs[$i] = {workflow: $wf, id: null, dispatched: true, at: $now} | .state = "dispatched"' --argjson i "$i" --arg wf "$wf" --argjson now "$now"
         if ! api_s -X POST "repos/$1/actions/workflows/$wf/dispatches" -f "ref=$branch" -f "inputs[ahead]=true"; then
           entry_set "$2" '.runs |= .[:$i] | .state = (if $i == 0 then "merged" else "dispatched" end)' --argjson i "$i"
-          say_as tick "unreadable api-error dispatch of $wf on $branch ($st)"
+          say_as "$sub" "unreadable api-error dispatch of $wf on $branch ($st)"
         fi
         # Not named tries: api() counts GitHub's own tries in the global of that name.
         finds=0
@@ -1489,50 +1495,73 @@ cmd_tick(){
   advance "$repo" "$h"
 }
 
-# Takes an entry from the state it is in to a dispatched run, each step written down before the
-# write it records, and answers with where it got to. Every step is safe to run again.
+o_made=""
+opening_commit(){
+  local tree
+  o_made=""
+  api "repos/$1/compare/$h1...$h2" || say_as "$sub" "unreadable api-error comparing the base's tip with the head"
+  case "$(printf '%s' "$ans" | jq -r --arg b "$h1" '
+      if (.merge_base_commit.sha | type) != "string" or (.behind_by | type) != "number" or (.ahead_by | type) != "number" then "unread"
+      elif .merge_base_commit.sha == $b and .behind_by == 0 and .ahead_by > 0 then "holds"
+      else "apart" end' 2>/dev/null)" in
+    holds) ;;
+    apart) return 0 ;;
+    *) say_as "$sub" "unreadable api-error comparing the base's tip with the head" ;;
+  esac
+  api "repos/$1/git/commits/$h2" || say_as "$sub" "unreadable api-error the tree of $h2"
+  tree="$(printf '%s' "$ans" | jq -r '.tree.sha // empty' 2>/dev/null)"
+  is_sha "$tree" || say_as "$sub" "unreadable api-error the tree of $h2"
+  api_s -X POST "repos/$1/git/commits" -f "message=$(printf '%s' "$2" | jq -r .message)" -f "tree=$tree" -f "parents[]=$h1" -f "parents[]=$h2" \
+    || say_as "$sub" "unreadable api-error making the commit of the base's tip and the head ($st)"
+  o_made="$(printf '%s' "$ans" | jq -r --arg t "$tree" --arg a "$h1" --arg b "$h2" \
+    'if .tree.sha == $t and ([.parents[]?.sha] == [$a, $b]) then (.sha // "") else "" end' 2>/dev/null)"
+  is_sha "$o_made" && [ "$o_made" != "$h1" ] && [ "$o_made" != "$h2" ] || say_as "$sub" "unreadable api-error the commit made of the base's tip and the head"
+}
 advance(){   # advance <repo> <h>
-  local e state branch got parents
+  local e state branch got parents each
   e="$(entry_get "$2")"
   state="$(printf '%s' "$e" | jq -r .state)"; branch="$(printf '%s' "$e" | jq -r .branch)"
   h1="$(printf '%s' "$e" | jq -r '.prs[0].head')"; h2="$(printf '%s' "$e" | jq -r '.prs[1].head')"
   line_ref "$branch"
   if [ "$state" = planned ]; then
-    if api_s -X POST "repos/$1/git/refs" -f "ref=refs/heads/$branch" -f "sha=$h1"; then
-      entry_set "$2" '.state = "ref-created"'
+    o_made=""
+    [ "$sub" != opening ] || opening_commit "$1" "$e"
+    if api_s -X POST "repos/$1/git/refs" -f "ref=refs/heads/$branch" -f "sha=${o_made:-$h1}"; then
+      if [ -n "$o_made" ]; then entry_set "$2" '.state = "merged" | .merge_sha = $m' --arg m "$o_made"
+      else entry_set "$2" '.state = "ref-created"'; fi
     elif [ "$st" = 422 ]; then
       # Already there: adopted only when it is this tree's, at the holder's head or at the merge.
-      api "repos/$1/git/ref/heads/$branch" || say_as tick "unreadable api-error $branch"
+      api "repos/$1/git/ref/heads/$branch" || say_as "$sub" "unreadable api-error $branch"
       got="$(printf '%s' "$ans" | jq -r '.object.sha // empty' 2>/dev/null)"
       if [ "$got" = "$h1" ]; then entry_set "$2" '.state = "ref-created"'
       else
-        api "repos/$1/git/commits/$got" || say_as tick "unreadable api-error $branch"
+        api "repos/$1/git/commits/$got" || say_as "$sub" "unreadable api-error $branch"
         parents="$(printf '%s' "$ans" | jq -r '[.parents[]?.sha] | join(" ")' 2>/dev/null)"
-        [ "$parents" = "$h1 $h2" ] || { entry_set "$2" '.state = "declined" | .why = "branch-taken"'; say_as tick "off branch-taken $branch"; }
+        [ "$parents" = "$h1 $h2" ] || { entry_set "$2" '.state = "declined" | .why = "branch-taken"'; say_as "$sub" "off branch-taken $branch"; }
         entry_set "$2" '.state = "merged" | .merge_sha = $m' --arg m "$got"
       fi
     else
-      say_as tick "unreadable api-error creating $branch ($st)"
+      say_as "$sub" "unreadable api-error creating $branch ($st)"
     fi
     e="$(entry_get "$2")"; state="$(printf '%s' "$e" | jq -r .state)"
   fi
   if [ "$state" = ref-created ]; then
-    if api_s -X POST "repos/$1/merges" -f "base=$branch" -f "head=$h2" -f "commit_message=merge-line: #$(printf '%s' "$e" | jq -r '.prs[1].pr') on #$(printf '%s' "$e" | jq -r '.prs[0].pr')"; then
+    if api_s -X POST "repos/$1/merges" -f "base=$branch" -f "head=$h2" -f "commit_message=$(printf '%s' "$e" | jq -r '.message // "merge-line: #\(.prs[1].pr) on #\(.prs[0].pr)"')"; then
       got="$(printf '%s' "$ans" | jq -r '.sha // empty' 2>/dev/null)"
       parents="$(printf '%s' "$ans" | jq -r '[.parents[]?.sha] | join(" ")' 2>/dev/null)"
       if [ -z "$got" ]; then
         # 204: the base already holds the head. A branch that has moved off the holder's head holds a
         # merge an earlier try made before it could record it, adopted when it is this tree's; one
         # still at the holder's head means the holder already holds the second head.
-        api "repos/$1/git/ref/heads/$branch" || say_as tick "unreadable api-error $branch"
+        api "repos/$1/git/ref/heads/$branch" || say_as "$sub" "unreadable api-error $branch"
         got="$(printf '%s' "$ans" | jq -r '.object.sha // empty' 2>/dev/null)"
-        [ -n "$got" ] || say_as tick "unreadable api-error $branch"
+        [ -n "$got" ] || say_as "$sub" "unreadable api-error $branch"
         if [ "$got" = "$h1" ]; then
           delete_branch "$1" "$branch" || true
           entry_set "$2" '.state = "declined" | .why = "nothing-to-merge"'
-          say_as tick "off nothing-to-merge"
+          say_as "$sub" "off nothing-to-merge"
         fi
-        api "repos/$1/git/commits/$got" || say_as tick "unreadable api-error $branch"
+        api "repos/$1/git/commits/$got" || say_as "$sub" "unreadable api-error $branch"
         parents="$(printf '%s' "$ans" | jq -r '[.parents[]?.sha] | join(" ")' 2>/dev/null)"
       fi
       # Exactly two parents, the line so far first: a CI that reads the change from the first parent
@@ -1540,15 +1569,15 @@ advance(){   # advance <repo> <h>
       if [ "$parents" != "$h1 $h2" ]; then
         delete_branch "$1" "$branch" || true
         entry_set "$2" '.state = "declined" | .why = "not-two-parents"'
-        say_as tick "off not-two-parents"
+        say_as "$sub" "off not-two-parents"
       fi
       entry_set "$2" '.state = "merged" | .merge_sha = $m' --arg m "$got"
     elif [ "$st" = 409 ]; then
       delete_branch "$1" "$branch" || true
       entry_set "$2" '.state = "conflict" | .why = "conflict"'
-      say_as tick "conflict branch=$branch"
+      say_as "$sub" "conflict branch=$branch"
     else
-      say_as tick "unreadable api-error merging into $branch ($st)"
+      say_as "$sub" "unreadable api-error merging into $branch ($st)"
     fi
     e="$(entry_get "$2")"; state="$(printf '%s' "$e" | jq -r .state)"
   fi
@@ -1557,13 +1586,102 @@ advance(){   # advance <repo> <h>
   fi
   runs_state "$1" "$2"
   e="$(entry_get "$2")"
+  each=""
+  if [ "$sub" = opening ]; then
+    each=" runs=$(printf '%s' "$e" | jq -r '[.runs[]? | "\(.workflow)=\(.id // "none")=\(if .status == "completed" then (.conclusion // "none") else (.status // "pending") end)"] | join(",")' 2>/dev/null)"
+    if [ "$a_word" = passed ] && delete_branch "$1" "$branch"; then
+      entry_set "$2" '.state = "cleaned" | .cleaned = $now' --argjson now "$now"
+    fi
+  fi
   case "$a_word" in
-    pending) say_as tick "started branch=$branch run=pending prev=$(printf '%s' "$e" | jq -r '.prev // "none"')${resent:+ resent=$resent}" ;;
-    running) say_as tick "running run=$a_run since=$a_since url=$a_url prev=$(printf '%s' "$e" | jq -r '.prev // "none"')${resent:+ resent=$resent}" ;;
-    passed) say_as tick "passed run=$a_run url=$a_url" ;;
-    canceled) say_as tick "canceled run=$a_run url=$a_url" ;;
-    failed) printf 'tick: failed run=%s url=%s calls=%s job=%s\n' "$a_run" "$a_url" "$calls" "${a_job//$'\n'/ }"; exit 0 ;;
+    pending) say_as "$sub" "started branch=$branch run=pending prev=$(printf '%s' "$e" | jq -r '.prev // "none"')${resent:+ resent=$resent}$each" ;;
+    running) say_as "$sub" "running run=$a_run since=$a_since url=$a_url prev=$(printf '%s' "$e" | jq -r '.prev // "none"')${resent:+ resent=$resent}$each" ;;
+    passed) say_as "$sub" "passed run=$a_run url=$a_url$each" ;;
+    canceled) say_as "$sub" "canceled run=$a_run url=$a_url$each" ;;
+    failed) printf '%s: failed run=%s url=%s%s calls=%s job=%s\n' "$sub" "$a_run" "$a_url" "$each" "$calls" "${a_job//$'\n'/ }"; exit 0 ;;
   esac
+}
+
+cmd_opening(){
+  local repo="" base="" head="" wflist="" pid="" h e tip wf wfs v branch got
+  now=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      --base) need_value "$1" $#; base="$2"; shift 2 ;;
+      --head) need_value "$1" $#; head="$2"; shift 2 ;;
+      --workflows) need_value "$1" $#; wflist="$2"; shift 2 ;;
+      --pid) need_value "$1" $#; pid="$2"; shift 2 ;;
+      --now) need_value "$1" $#; now="$2"; shift 2 ;;
+      *) die "opening: $1 is not an argument it takes." ;;
+    esac
+  done
+  line_repo opening "$repo"
+  for v in "$pid" "$now"; do case "$v" in ''|*[!0-9]*) die "opening: --pid and --now must be whole numbers." ;; esac; done
+  is_sha "$head" || die "opening: --head must be a whole commit id."
+  [[ "$base" =~ ^[A-Za-z0-9_./-]+$ ]] && [[ "$base" != *..* ]] && [[ "$base" != merge-line/* ]] || die "opening: --base must be a branch's name, and never one under merge-line/."
+  wfs="$(printf '%s' "$wflist" | tr ',' '\n' | grep . | sort -u)"
+  [ -n "$wfs" ] || die "opening: --workflows must name at least one workflow file."
+  for wf in $wfs; do [[ "$wf" =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] || die "opening: --workflows must be workflow file names, and $wf is not one."; done
+  mktmp
+  [ ! -e "$LINE_DIR/OFF" ] || say_as opening "off off-file"
+  ledger=opening
+  h="$(all_entries | jq -r --arg repo "$repo" --arg base "$base" --arg head "$head" --arg w "$(printf '%s' "$wfs" | paste -sd , -)" --argjson live "$LIVE_STATES" \
+    '[.[] | select(.repo == $repo and .base_ref == $base and .prs[1].head == $head and (.workflows | join(",")) == $w and (.state as $s | $live | index($s)))] | sort_by(.created) | last | .h // empty' 2>/dev/null)"
+  if [ -n "$h" ]; then
+    e="$(entry_get "$h")"
+    if [ "$(printf '%s' "$e" | jq -r '.state == "concluded" and .result != "passed"')" = true ]; then
+      branch="$(printf '%s' "$e" | jq -r .branch)"; line_ref "$branch"
+      got=""
+      if api_s "repos/$repo/git/ref/heads/$branch"; then got="$(printf '%s' "$ans" | jq -r '.object.sha // empty' 2>/dev/null)"
+      elif [ "$st" != 404 ]; then say_as opening "unreadable api-error $branch ($st)"; fi
+      if [ "$got" != "$(printf '%s' "$e" | jq -r '.merge_sha // ""')" ]; then
+        entry_set "$h" '.state = "cleaned" | .why = "branch-gone" | .cleaned = $now' --argjson now "$now"
+        h=""
+      elif [ "$(printf '%s' "$e" | jq -r '(.spent // []) as $s | any(.runs[]?; (.id | type) == "number" and (.id as $i | $s | index($i)) != null)')" = true ]; then
+        entry_set "$h" '.runs = [] | .result = null | .state = "merged"'
+      fi
+    fi
+  fi
+  if [ -n "$h" ]; then
+    entry_set "$h" '.holder = {pr: 0, ticket: null, pid: $p}' --argjson p "$pid"
+    advance "$repo" "$h"
+    return 0
+  fi
+  api "repos/$repo/git/ref/heads/$base" || say_unreadable opening "api-error $base"
+  tip="$(printf '%s' "$ans" | jq -r '.object.sha // empty' 2>/dev/null)"
+  is_sha "$tip" || say_unreadable opening "api-error $base"
+  h="$(printf 'opening %s %s %s %s' "$base" "$tip" "$head" "$(printf '%s' "$wfs" | paste -sd , -)" | sha256_of)"
+  [[ "$h" =~ ^[0-9a-f]{64}$ ]] || die "opening: could not hash the tree's name."
+  if [ -f "$(entry_file "$h")" ]; then
+    case "$(entry_get "$h" | jq -r .state)" in
+      conflict) say_as opening "conflict branch=merge-line/${h:0:16}" ;;
+      declined) say_as opening "off $(entry_get "$h" | jq -r '.why // "declined"')" ;;
+    esac
+    entry_set "$h" '.state = "planned" | .merge_sha = null | .runs = [] | .result = null | .created = $now | .holder = {pr: 0, ticket: null, pid: $p} | del(.ended_by, .why, .ended, .cleaned)' --argjson now "$now" --argjson p "$pid"
+  else
+    entry_put "$h" "$(jq -nc --arg h "$h" --arg b "merge-line/${h:0:16}" --arg repo "$repo" --arg base "$tip" --arg ref "$base" --arg head "$head" \
+      --arg wfs "$wfs" --argjson p "$pid" --argjson now "$now" '
+      {v: 1, kind: "opening", h: $h, branch: $b, repo: $repo, base: $base, base_ref: $ref, prs: [{pr: 0, head: $base}, {pr: 0, head: $head}],
+       message: "merge-line: \($head[0:7]) on \($ref), before its pull request opens",
+       workflows: ($wfs | split("\n") | map(select(length > 0))), workflows_sha: null, holder: {pr: 0, ticket: null, pid: $p},
+       state: "planned", created: $now, restarts: 0, prev: null, merge_sha: null, runs: [], consumer: null, merged: null, cost: {}}')"
+  fi
+  advance "$repo" "$h"
+}
+
+cmd_declares_ahead(){
+  local f said=""
+  [ $# -gt 0 ] || die "declares-ahead: name at least one workflow file with --file."
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --file) need_value "$1" $#; f="$2"; shift 2 ;;
+      *) die "declares-ahead: $1 is not an argument it takes." ;;
+    esac
+    [ -f "$f" ] && [ -r "$f" ] || die "declares-ahead: $f is not a file it can read."
+    if declares_ahead "$f"; then said="${said:+$said }${f##*/}=yes"; else said="${said:+$said }${f##*/}=no"; fi
+  done
+  say_as declares-ahead "$said"
 }
 
 # How long the repository's recent ahead runs took, each from created to last updated, so a wait for
@@ -1844,7 +1962,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said gone_now="" rst
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said gone_now="" rst only="" lh opening_entries mine sent seen ended
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1853,27 +1971,39 @@ cmd_sweep(){
       --turn-dir) need_value "$1" $#; turn_dir="$2"; shift 2 ;;
       --orphan-age) need_value "$1" $#; orphan="$2"; shift 2 ;;
       --retention) need_value "$1" $#; keep="$2"; shift 2 ;;
+      --only) need_value "$1" $#; only="$2"; shift 2 ;;
       *) die "sweep: $1 is not an argument it takes." ;;
     esac
   done
   line_repo sweep "$repo"
   for v in "$now" "$orphan" "$keep"; do case "$v" in ''|*[!0-9]*) die "sweep: --now, --orphan-age and --retention must be whole numbers of seconds." ;; esac; done
+  [ -z "$only" ] || [ "$only" = opening ] || die "sweep: --only takes opening and nothing else."
   mktmp
+  if [ -n "$only" ]; then
+    unsaid_name=sweep-unsaid-opening
+    [ ! -e "$LINE_DIR/OFF" ] || say_as sweep "off off-file"
+  fi
   load_reuse_re
-  # A merge runs the sweep, so its list of the line's branches is not held by the allowance floor.
-  calls=$((calls + 1))
-  ans="$(gh api "repos/$repo/git/matching-refs/heads/merge-line/?per_page=100" 2>/dev/null)" || say_unreadable sweep api-error
-  refs="$(printf '%s' "$ans" | jq -c '
-    if type == "array" and all(.[]; type == "object" and (.ref | type) == "string") then
-      [.[] | select(.ref | startswith("refs/heads/merge-line/")) | {name: (.ref | ltrimstr("refs/heads/")), sha: (.object.sha // "")}]
-    else error("not a list of branches") end' 2>/dev/null)" || say_unreadable sweep api-error
-  reprice_all "$repo"
-  entries="$(all_entries | jq -c '[.[] | select(.repo == $r and .state != "cleaned")]' --arg r "$repo")"
-  if [ "$(printf '%s' "$refs" | jq length)" -eq 0 ] && [ "$(printf '%s' "$entries" | jq length)" -eq 0 ] && [ $(( repriced + still_unpriced )) -eq 0 ] \
-      && [ -z "$(unsaid_list)" ]; then
+  refs='[]'; entries='[]'; repriced=0; still_unpriced=0
+  if [ -z "$only" ]; then
+    calls=$((calls + 1))
+    ans="$(gh api "repos/$repo/git/matching-refs/heads/merge-line/?per_page=100" 2>/dev/null)" || say_unreadable sweep api-error
+    refs="$(printf '%s' "$ans" | jq -c '
+      if type == "array" and all(.[]; type == "object" and (.ref | type) == "string") then
+        [.[] | select(.ref | startswith("refs/heads/merge-line/")) | {name: (.ref | ltrimstr("refs/heads/")), sha: (.object.sha // "")}]
+      else error("not a list of branches") end' 2>/dev/null)" || say_unreadable sweep api-error
+    reprice_all "$repo"
+    entries="$(all_entries | jq -c '[.[] | select(.repo == $r and .state != "cleaned")]' --arg r "$repo")"
+  fi
+  ledger=opening
+  opening_entries="$(all_entries | jq -c '[.[] | select(.repo == $r and .state != "cleaned")]' --arg r "$repo")"
+  ledger=ahead
+  if [ "$(printf '%s' "$refs" | jq length)" -eq 0 ] && [ "$(printf '%s' "$entries" | jq length)" -eq 0 ] && [ "$(printf '%s' "$opening_entries" | jq length)" -eq 0 ] \
+      && [ $(( repriced + still_unpriced )) -eq 0 ] && [ -z "$(unsaid_list)" ]; then
     printf 'sweep: clean calls=%s\n' "$calls"; return 0
   fi
-  for h in $(printf '%s' "$entries" | jq -r '.[].h'); do
+  for lh in $(printf '%s' "$entries" | jq -r '.[] | "ahead:\(.h)"') $(printf '%s' "$opening_entries" | jq -r '.[] | "opening:\(.h)"'); do
+    ledger="${lh%%:*}"; h="${lh#*:}"
     e="$(entry_get "$h")"; state="$(printf '%s' "$e" | jq -r .state)"; branch="$(printf '%s' "$e" | jq -r .branch)"
     if holder_alive "$e" "$turn_dir"; then kept=$((kept + 1)); continue; fi
     # Its holder is gone: a run still going is canceled by its id, once its head reads as the line's.
@@ -1889,11 +2019,28 @@ cmd_sweep(){
         unread=$((unread + 1)); live=unread
       fi
     fi
+    seen=0; ended=0
     for id in $ids; do
+      seen=$((seen + 1))
       read_run "$repo" "$id" || { unread=$((unread + 1)); live=unread; continue; }
       [ "$r_head" = "$msha" ] || continue
+      [ "$r_status" != completed ] || [ "$(printf '%s' "$e" | jq -r --argjson id "$id" '(.spent // []) | index($id) != null' 2>/dev/null)" != false ] || ended=$((ended + 1))
+      mine=""
+      if [ "$ledger" = opening ] && [ "$r_status" != completed ] \
+        && [ "$(entry_get "$h" | jq -r --argjson id "$id" '(.spent // []) | index($id) != null' 2>/dev/null)" != true ]; then
+        mine=1; sent="$uncanceled"
+        entry_set "$h" '.spent = (((.spent // []) + [$id]) | unique)' --argjson id "$id"
+      fi
       sweep_cancel "$repo" "$id" "$([ "$r_status" != completed ] && echo 1)"
+      if [ -n "$mine" ] && [ "$uncanceled" != "$sent" ]; then
+        entry_set "$h" '.spent = ((.spent // []) - [$id])' --argjson id "$id"
+      fi
     done
+    if [ "$ledger" = opening ] && [ "$state" = dispatched ] && [ -z "$live" ] && [ "$ended" -eq "$seen" ] \
+        && [ "$(printf '%s' "$e" | jq -r --argjson n "$ended" --argjson now "$now" --argjson keep "$keep" \
+          '$n > 0 and $n >= ((.workflows // []) | length) and (.created | type) == "number" and $now - .created < $keep' 2>/dev/null)" = true ]; then
+      kept=$((kept + 1)); continue
+    fi
     case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now | .ended_by = "sweep"' --argjson now "$now" ;; esac
     case "$live" in running) kept=$((kept + 1)); continue ;; unread|uncanceled) continue ;; esac
     cons="$(printf '%s' "$e" | jq -r '.consumer.outcome // ""')"
@@ -1923,7 +2070,7 @@ cmd_sweep(){
       fi
     else
       # Never consumed: nothing will read it once its run has ended. Its runs are priced, as wasted.
-      if [ "$(printf '%s' "$e" | jq -r '(.cost.ahead | type) == "number"')" != true ]; then
+      if [ "$ledger" = ahead ] && [ "$(printf '%s' "$e" | jq -r '(.cost.ahead | type) == "number"')" != true ]; then
         price_of "$repo" "$(printf '%s' "$e" | jq -r '[.runs[]? | .id // empty] | map(tostring) | join(",")')"; c="$priced"
         # One it cannot price is written unpriced, for the brake to count and a later sweep to price.
         entry_set "$h" '.cost.ahead = (if $c == "" then null else ($c | tonumber) end)' --arg c "$c"
@@ -1936,6 +2083,8 @@ cmd_sweep(){
       unread=$((unread + 1))
     fi
   done
+  ledger=ahead
+  entries="$(jq -nc --argjson a "$entries" --argjson b "$opening_entries" '$a + $b')"
   # Branches under merge-line/ with no entry on this Mac (the other Mac's, or a lost record) go only
   # by age, past the longest a helper could still be using one.
   for n in $(printf '%s' "$refs" | jq -r --argjson e "$entries" '.[] | select(.name as $b | ($e | map(.branch) | index($b)) | not) | "\(.name)|\(.sha)"'); do
@@ -1994,7 +2143,7 @@ sweep_hold(){
   : > "$f.held"
   while [ ! -e "$f" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 }
-unsaid_file(){ printf '%s/sweep-unsaid' "$line_dir"; }
+unsaid_file(){ printf '%s/%s' "$line_dir" "$unsaid_name"; }
 unsaid_list(){   # only the three kinds of note, one pattern each
   sort -u "$(unsaid_file)" 2>/dev/null | grep -E \
     -e '^tree [0-9a-f]+$' \
@@ -2074,8 +2223,10 @@ case "$sub" in
   record-merge) cmd_record_merge "$@" ;;
   sweep) cmd_sweep "$@" ;;
   tick) cmd_tick "$@" ;;
+  opening) cmd_opening "$@" ;;
+  declares-ahead) cmd_declares_ahead "$@" ;;
   at-turn) cmd_at_turn "$@" ;;
   after-update) cmd_after_update "$@" ;;
-  *) die "usage: merge-ahead.sh price|price-runs|price-check|eligible|enabled|record-merge|sweep|tick|at-turn|after-update ... (see the file's header)" ;;
+  *) die "usage: merge-ahead.sh price|price-runs|price-check|eligible|enabled|record-merge|sweep|tick|opening|declares-ahead|at-turn|after-update ... (see the file's header)" ;;
 esac
 exit 0

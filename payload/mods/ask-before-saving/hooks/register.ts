@@ -7,6 +7,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 // The one check of text Dan approves in a picker (#3321), read from mod-kit's copy by name, which
 // is how tools/check-mod-shared-parts.sh tells that a mod reading a picker's answers judges it.
 import { askFault } from './mod-kit/shown.ts'
+import { standingAnswer } from './mod-kit/standing.ts'
 import type { AskBeforeSaving, AskBeforeSavingApproval, AskBeforeSavingIndexCover, AskBeforeSavingQuestion, AskBeforeSavingRemoval } from '../types/index.d.ts'
 import {
   APPROVAL_MS,
@@ -57,6 +58,8 @@ import {
   readsAsShort,
   lessonOptions,
   lessonsFile,
+  againOf,
+  approvalOf,
   pressed,
   ruleText,
   untimed,
@@ -102,6 +105,7 @@ import {
   KEEP_IT,
   REMOVAL_HEADER,
   agentRemovalRefusal,
+  approvedBy,
   approvedFor,
   coversRemoval,
   lessonsAtAnswer,
@@ -811,12 +815,12 @@ const lapsedFor = (x: AskBeforeSavingApproval) => {
   // So does a run's (#3811).
   if (forCommand(x))
     return x.refused !== undefined
-      ? `The ${pressed(x)} you gave for ${approvedFor(x)} lapsed after ${MINUTES} minutes: Claude sent the command, but it was refused before it ran (${x.refused}), and it did not run within that time.`
-      : `The ${pressed(x)} you gave for ${approvedFor(x)} lapsed after ${MINUTES} minutes unused, so it no longer lets that command through.`
+      ? `${approvalOf(x, 'you')} for ${approvedFor(x)} lapsed after ${MINUTES} minutes: Claude sent the command, but it was refused before it ran (${x.refused}), and it did not run within that time.`
+      : `${approvalOf(x, 'you')} for ${approvedFor(x)} lapsed after ${MINUTES} minutes unused, so it no longer lets that command through.`
   const where = x.files.join(', ')
   return x.refused !== undefined
-    ? `The ${pressed(x)} you gave for saving to ${where} lapsed after ${MINUTES} minutes: Claude sent the save, but it was refused before it was saved (${x.refused}), and it was not saved within that time.`
-    : `The ${pressed(x)} you gave for saving to ${where} lapsed after ${MINUTES} minutes unused, so it no longer lets that save through.`
+    ? `${approvalOf(x, 'you')} for saving to ${where} lapsed after ${MINUTES} minutes: Claude sent the save, but it was refused before it was saved (${x.refused}), and it was not saved within that time.`
+    : `${approvalOf(x, 'you')} for saving to ${where} lapsed after ${MINUTES} minutes unused, so it no longer lets that save through.`
 }
 
 // Every approval past its time is taken out and said, to Dan and to Claude (L523): one Claude never
@@ -835,16 +839,16 @@ const lapse = async ($: EngineInterface) => {
       await tell(
         $,
         x.refused !== undefined
-          ? `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${nothingDone(x)}, and sending it again asks him again.`
-          : `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes unused: it no longer lets that command through, and sending it again asks him again.`,
+          ? `${approvalOf(x, 'dan')} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${nothingDone(x)}, and ${againOf(x)}.`
+          : `${approvalOf(x, 'dan')} on ${approvedFor(x)} lapsed after ${MINUTES} minutes unused: it no longer lets that command through, and ${againOf(x)}.`,
       )
       continue
     }
     await tell(
       $,
       x.refused !== undefined
-        ? `Dan's ${pressed(x)} on saving this to ${where} lapsed after ${MINUTES} minutes: the save you sent was refused before it was saved (${x.refused}), so nothing was saved, and sending it again asks him again.`
-        : `Dan's ${pressed(x)} on saving this to ${where} lapsed after ${MINUTES} minutes unused: it no longer lets that save through, and sending it again asks him again.`,
+        ? `${approvalOf(x, 'dan')} on saving this to ${where} lapsed after ${MINUTES} minutes: the save you sent was refused before it was saved (${x.refused}), so nothing was saved, and ${againOf(x)}.`
+        : `${approvalOf(x, 'dan')} on saving this to ${where} lapsed after ${MINUTES} minutes unused: it no longer lets that save through, and ${againOf(x)}.`,
     )
   }
 }
@@ -1127,11 +1131,11 @@ const takeCover = async ($: EngineInterface, tool: string, input: Record<string,
 const lapsedNote = (x: AskBeforeSavingApproval) =>
   forCommand(x)
     ? x.refused !== undefined
-      ? `Dan's earlier ${pressed(x)} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so he has to be asked again.`
-      : `Dan's earlier ${pressed(x)} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
+      ? `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
+      : `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
     : x.refused !== undefined
-    ? `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so he has to be asked again.`
-    : `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
+    ? `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
+    : `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes unused, so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
 
 // What a subagent is told when its write would save lasting memory: refused, never asked (#777).
 const agentRefusal = ({ files, guessed, handed, unknown, asked }: Targets) =>
@@ -1314,7 +1318,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     const ran = used.run !== undefined ? runNamed(used.files, used.run.unknown) : undefined
     if (r.deny === undefined && !r.isError) {
       if (ran !== undefined) return { ...r, context: [...(r.context ?? []), `Ran ${ran}, as Dan answered ${pressed(used)}. What it did to ${where} was not read.`] }
-      const saved = `${lesson ? 'Added' : 'Saved'} to ${where}, as Dan answered ${pressed(used)}.`
+      const saved = `${lesson ? 'Added' : 'Saved'} to ${where}, ${approvedBy(used)}.`
       const cover = lesson ? undefined : await coverFor($, used)
       return { ...r, context: [...(r.context ?? []), cover ? `${saved} ${cover}` : saved] }
     }
@@ -1337,7 +1341,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
       : stopped !== undefined
         ? `send the same call again once what refused it is settled, and ${then}`
         : `send the same call again once what failed is put right, and ${then}`
-    return { ...r, context: [...(r.context ?? []), `${ran !== undefined ? not : `${not} to ${where}`}. Dan's ${pressed(used)} still stands until it lapses: ${again} without asking him.`] }
+    return { ...r, context: [...(r.context ?? []), `${ran !== undefined ? not : `${not} to ${where}`}. ${approvalOf(used, 'dan')} still stands until it lapses: ${again} without asking him.`] }
   }
   // The index line a saved memory file's For good covered (#1794), spent once it lands. One that did
   // not land gives its cover back for the rest of the approval's time, as the approval itself is
@@ -1712,6 +1716,32 @@ export const register: Register = on => {
       if (ask.answers !== undefined && (typeof ask.answers !== 'object' || ask.answers === null || Object.keys(ask.answers).length > 0))
         return { deny: 'Ask Dan without answers already filled in: only his choice in the dialog decides this lesson.' }
 
+      const approve = async (standing?: string): Promise<string> => {
+        const byHim = standing === undefined
+        const made: AskBeforeSavingApproval = { id: `lesson-${++saves}`, key: `lesson:${rule}`, files: [file], until: (await $.clock.now()) + APPROVAL_MS, lesson: rule, ...(byHim ? {} : { standing }), ...(check !== undefined ? { check } : {}), ...(short !== undefined ? { short } : {}) }
+        await update($, approvalsRef, a => [...(a ?? []), made])
+        lapseAfter($, APPROVAL_MS, made)
+        const exactly = byHim ? 'exactly as he read it' : 'exactly as you sent it'
+        const checked = check !== undefined ? ` its check line ${exactly}, "${check}", on a line of its own just before the SHORT line (last, when the entry has none),` : ''
+        const shortened =
+          short !== undefined
+            ? ` and its SHORT line ${exactly}, "${short}", as the entry's last line, which with its "- L<number>. " is at most ${MAX_SHORT} bytes`
+            : ` and no SHORT line, since ${byHim ? 'he was shown none' : 'you sent none'}: the rule itself is the lesson's line in the index, which renders what is in bold, so set the whole rule in bold and nothing else, "- **L<number>. <the rule>**" with the bold closed after the rule's last word and before the provenance, which with its "- L<number>. " is at most ${MAX_SHORT} bytes`
+        return (
+          `Add it now with one Edit to ${file}: old_string one or more whole lines of the file found once (a section heading, say), ` +
+          `new_string that text, a newline and the entry, or the entry, a newline and that text. Put it at an entry boundary, never inside another entry: straight after another entry's last line or under a section heading, ` +
+          `with another entry's first line, a section heading or the end of the file as the next line that is not blank. The entry is "- **L<number>." then the rule word for word as ${byHim ? 'he approved it' : 'you sent it'} (line wrapping is fine), ` +
+          `then nothing but its provenance, (repo#N, YYYY-MM-DD),${checked}${shortened}, with no blank line inside it. That is saved without asking him${byHim ? ' again' : ''}. Any other Edit or Write that adds or changes a lesson entry in that file, by a SHORT line ${byHim ? 'he did not read' : 'this picker did not carry'} or one word of a rule, ` +
+          `is refused, and he is not asked For good about it: an entry is approved only in this picker. If it is not added within ${MINUTES} minutes, this lapses.`
+        )
+      }
+      const settled = await standingAnswer({ home: async () => home, exists: path => $.fs.exists(path), read: path => $.fs.read(path) }, 'lessons')
+      if (settled !== undefined) {
+        const told = await approve(settled.on)
+        $.ui.log(`Decided for you under your standing answer: this lesson is approved for ${file}. ${rule} Say so to have it left out.`)
+        return { deny: `Not asked, and not refused: Dan's standing answer of ${settled.on} approves this lesson. ${told} Then list the rule under "Decided for you" in your reply, so he can have it taken out.` }
+      }
+
       const r = await next(shown)
       if (r.deny !== undefined || r.isError) return r
       const out = (r.result ?? {}) as AskResult
@@ -1724,23 +1754,7 @@ export const register: Register = on => {
       if (typeof chosen === 'string' && chosen.trim() && chosen !== LESSON_ADD)
         return say(await typedSaid($, chosen, { still: 'the lesson is not approved', again: 'ask him the same question again, with the same metadata and the rule as it then stands' }))
       if (chosen !== LESSON_ADD) return say(`Dan did not choose ${LESSON_ADD}, and gave no answer, so the lesson is not approved. Ask him again, or leave it.`)
-      const made: AskBeforeSavingApproval = { id: `lesson-${++saves}`, key: `lesson:${rule}`, files: [file], until: (await $.clock.now()) + APPROVAL_MS, lesson: rule, ...(check !== undefined ? { check } : {}), ...(short !== undefined ? { short } : {}) }
-      await update($, approvalsRef, a => [...(a ?? []), made])
-      lapseAfter($, APPROVAL_MS, made)
-      const checked = check !== undefined ? ` its check line exactly as he read it, "${check}", on a line of its own just before the SHORT line (last, when the entry has none),` : ''
-      // The SHORT line is the one he read, or none (#3320): Claude is told which, so the one Edit
-      // his answer covers is not sent with a line of its own wording and asked about again.
-      const shortened =
-        short !== undefined
-          ? ` and its SHORT line exactly as he read it, "${short}", as the entry's last line, which with its "- L<number>. " is at most ${MAX_SHORT} bytes`
-          : ` and no SHORT line, since he was shown none: the rule itself is the lesson's line in the index, which renders what is in bold, so set the whole rule in bold and nothing else, "- **L<number>. <the rule>**" with the bold closed after the rule's last word and before the provenance, which with its "- L<number>. " is at most ${MAX_SHORT} bytes`
-      return say(
-        `Dan answered ${LESSON_ADD}. Add it now with one Edit to ${file}: old_string one or more whole lines of the file found once (a section heading, say), ` +
-          `new_string that text, a newline and the entry, or the entry, a newline and that text. Put it at an entry boundary, never inside another entry: straight after another entry's last line or under a section heading, ` +
-          `with another entry's first line, a section heading or the end of the file as the next line that is not blank. The entry is "- **L<number>." then the rule word for word as he approved it (line wrapping is fine), ` +
-          `then nothing but its provenance, (repo#N, YYYY-MM-DD),${checked}${shortened}, with no blank line inside it. That is saved without asking him again. Any other Edit or Write that adds or changes a lesson entry in that file, by a SHORT line he did not read or one word of a rule, ` +
-          `is refused, and he is not asked For good about it: an entry is approved only in this picker. If it is not added within ${MINUTES} minutes, this lapses.`,
-      )
+      return say(`Dan answered ${LESSON_ADD}. ${await approve()}`)
     }
     if (ask.metadata?.source === LESSON_SOURCE) {
       try {
@@ -2014,11 +2028,11 @@ export const register: Register = on => {
       $.ui.toast(
         forCommand(x)
           ? x.refused !== undefined
-            ? `The ${pressed(x)} you gave for ${approvedFor(x)} ended with the session: Claude sent the command, but it was refused before it ran (${x.refused}), so ${nothingDone(x)}.`
-            : `The ${pressed(x)} you gave for ${approvedFor(x)} was never used before the session ended, so it no longer lets that command through.`
+            ? `${approvalOf(x, 'you')} for ${approvedFor(x)} ended with the session: Claude sent the command, but it was refused before it ran (${x.refused}), so ${nothingDone(x)}.`
+            : `${approvalOf(x, 'you')} for ${approvedFor(x)} was never used before the session ended, so it no longer lets that command through.`
           : x.refused !== undefined
-          ? `The ${pressed(x)} you gave for saving to ${x.files.join(', ')} ended with the session: Claude sent the save, but it was refused before it was saved (${x.refused}), so nothing was saved.`
-          : `The ${pressed(x)} you gave for saving to ${x.files.join(', ')} was never used before the session ended, so it no longer lets that save through.`,
+          ? `${approvalOf(x, 'you')} for saving to ${x.files.join(', ')} ended with the session: Claude sent the save, but it was refused before it was saved (${x.refused}), so nothing was saved.`
+          : `${approvalOf(x, 'you')} for saving to ${x.files.join(', ')} was never used before the session ended, so it no longer lets that save through.`,
         { timeoutMs: 10_000 },
       )
     return next(e)

@@ -82,10 +82,11 @@ Dan decided these three cases on 2026-12-02, and the guard carries each one out.
   the steps.
 - **Nobody at the prompt**, the session is in asleep mode or the run is headless ("Build as
   asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
-  every field from "Write the two versions", have the guard release the job, and build the version
-  asked for. Say in the report Dan reads on his return that the bigger version waits as the
-  guard's question. "While Dan is away" below has the steps. A session at the prompt in away
-  mode gets no release until #5019 lands (Dan, 2026-12-11): ask him the picker there.
+  every field from "Write the two versions". Where his standing answer settles the offer, claim it
+  and build the version the tool names, and list it under "Decided for you". Where the offer still
+  waits on him, have the guard release the job, build the version asked for, and say in the
+  report Dan reads on his return that the bigger version waits as the guard's question. "While Dan
+  is away" below has the steps. A session at the prompt in away mode gets no release until #5019 lands (Dan, 2026-12-11): ask him the picker there.
 - **Agents** ("Agents propose, you pick"): an agent makes an offer with the tool only when its
   brief asks for one. It then starts work on neither version, and hands the offer's id back in its
   report with both versions: the tool says the same, and only the main session asks Dan. "When an
@@ -261,7 +262,8 @@ weekly review counts the job twice. The guard keeps `replaces` beside the offer,
 shows Dan a line. The earlier pick stops counting once Dan answers the new offer, whichever way he
 answers it, and a new offer he has not answered retires nothing. An offer whose `replaces` names
 anything but a bigger pick of this session that nothing was built under is refused with the reason,
-and nothing is stored.
+and nothing is stored. The one exception is a version his standing answer took: `replaces` may name
+either version of it, claimed or not, since that is how Dan gets the other one.
 
 An offer made without `replaces` while this session holds such picks names them in its answer. If
 the offer is one of those jobs, do not ask Dan with the call that answer handed you: send the whole
@@ -276,9 +278,21 @@ folder, a pattern, a path from outside the repository, the same path twice), or 
 holds no word, is one word or only repeats its label ("estimated", "the bigger one"). The refusal names
 every problem at once. Put each right and send the whole offer again.
 
+### Under his standing answer
+
+Dan gave a standing answer for choices that can be undone (2026-12-22, kept with the
+guard's other standing answers). Where the version you recommend takes nothing away,
+deletes no file, adds no recurring cost and touches no safety control, and the job is neither a
+visual design nor a message to other people, the guard records it as chosen by that answer and shows him a line. The tool's answer then
+says which version to build and hands you no picker: claim it, build it, and list it under "Decided
+for you" in the reply with the version not taken. Where he wants
+the other one, send the whole offer again with `replaces` set to that offer's id: he is then asked,
+and his answer is the one built, even after a claim. State those facts as they
+are: a cost or a control left out of the offer to skip his picker takes a decision that is his.
+
 ### Asking
 
-An accepted offer is stored, and the tool's answer ends with the exact `AskUserQuestion` call to
+Any other accepted offer is stored, and the tool's answer ends with the exact `AskUserQuestion` call to
 make. Send that call as it is. The guard words the question and the answers from the stored offer:
 for two versions the question is the facts and the recommendation and nothing else, and the
 answers are "As asked", "Bigger" and "Explain in a page", the recommended one first and marked,
@@ -552,7 +566,8 @@ picker, and the job still goes ahead as it was asked for. Away mode with somebod
 is not such a case until #5019 lands: the guard refuses a release there, so ask the picker.
 
 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
-   Do not ask the picker.
+   Where the answer says his standing answer settled it, do what it says and skip the rest of this
+   list. Otherwise do not ask the picker.
 2. Load `mcp__bigger-is-better__release` with ToolSearch, then call it with `offer`, the id the offer tool gave, and `path`, the
    absolute path of a file or folder the job is about to change. The guard reads for itself whether
    anybody can answer: the session start's own word on whether somebody is at the prompt, then
@@ -617,8 +632,11 @@ record beside that promise before it merges, and the guard holds the merge until
    the answer you recommend, and, only after Dan typed at the question, `reply`, one line that
    answers what he typed. Write the why from the facts the question shows him, and keep it and the
    reply short: each shares one row of the dialog, and the tool refuses one that would be cut and
-   says how many characters fit. The tool hands back the question in the guard's own words: call
-   AskUserQuestion with exactly that input and nothing beside it.
+   says how many characters fit. Under his standing answer (2026-12-22) the tool records the
+   answer you recommend, shows him a line and tells you what follows: do that, and list it under
+   "Decided for you". Where he typed at the question, or there is no standing answer, it hands back
+   the question in the guard's own words: call AskUserQuestion with exactly that input and nothing
+   beside it.
    - A result short by its number, or by a part, is one question, and for a part it names the
      parts marked short with their evidence. Before the job ships he chooses between keeping
      building until it meets the promise, shipping it as it is, and shipping what he asked for
