@@ -212,6 +212,24 @@ class LineageTests(unittest.TestCase):
         self.assertEqual((sorted(pinned), why, measured), ([SERVE], None, None))
         self.assertIn("a stand in", short)
 
+    def test_a_process_the_record_pinned_is_not_also_named_as_one_nothing_pinned(self):
+        table = self.table
+        table.spawn(300, SERVE)
+
+        class MonitorThatMissedAStart:
+            mark_unread = []
+
+            def still_running(inner):
+                return [({"pid": 300, "name": "helper"}, "run")]
+
+        lineage = self.lineage()
+        lineage.tie(SERVE, "run", "serve")
+        with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: lineage}), \
+                unittest.mock.patch.object(run_session, "process_started", table.started):
+            pinned, entries, unread = run_session.list_started(self.rdir, MonitorThatMissedAStart())[:3]
+        self.assertEqual(pinned.get(300), table.starts[300])
+        self.assertEqual(unread, [])
+
     def test_two_writers_of_one_record_keep_each_others_processes(self):
         self.table.spawn(500, SUPERVISOR, "sh")
         supervisor, start = self.lineage(), self.lineage()

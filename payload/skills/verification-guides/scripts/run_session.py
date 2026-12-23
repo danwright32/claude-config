@@ -1557,6 +1557,7 @@ def list_started(rdir, monitor):
     for m in members:
         if m["pid"] not in pinned:
             pinned[m["pid"]], entries[m["pid"]] = m["started"], {k: m[k] for k in ("pid", "process", "whose")}
+    unread = [u for u in unread if u["pid"] not in pinned]
     named_now = set(pinned) | {e["pid"] for e in unread}
     unread.extend({k: u[k] for k in ("pid", "process", "whose", "why") if k in u}
                   for u in lineage.unread if u.get("pid") not in named_now)
