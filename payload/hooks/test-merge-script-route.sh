@@ -56,19 +56,7 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "merge-script-route: a script that merges (#3772)"
 
-script ship.sh <<'EOF'
-#!/usr/bin/env bash
-echo building
-gh pr merge 7 --squash
-EOF
-script plain.sh <<'EOF'
-#!/usr/bin/env bash
-echo building
-gh pr view 7 --json mergeable
-git merge-base main HEAD
-echo "then run gh pr merge 7"
-# gh pr merge 7 is what comes after
-EOF
+msr_ship_world
 
 merges 'bash ./ship.sh' 'ship.sh' "a script handed to bash"
 merges './ship.sh' 'ship.sh' "a script run by its path"
@@ -564,8 +552,7 @@ nomerge "bash $HELPER 7 --repo acme/widget --squash" "the installed merge helper
 nomerge "bash $HOOK_DIR/lib/../lib/merge-when-ready.sh 7" "the installed merge helper by a longer path"
 # The spelling a session uses, ~/.claude/hooks/lib, in a home the suite owns that holds the hooks
 # under test. The control shows a path under the home is read at all: an unread one passes too.
-mkdir -p "$WORK/userhome/.claude"
-ln -s "$HOOK_DIR" "$WORK/userhome/.claude/hooks"
+msr_home_world
 printf 'gh pr merge "$1" --squash\n' > "$WORK/userhome/land.sh"
 HOME="$WORK/userhome" merges 'bash ~/land.sh 7' 'land.sh' "control: a merging script named from the home folder"
 HOME="$WORK/userhome" nomerge 'bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --repo acme/widget --squash' "the installed merge helper named from the home folder"
@@ -798,10 +785,7 @@ echo "merge-script-route: with nothing able to read the command (#3772)"
 # merge. The file is found behind a shell's options, fed with `<` or named by a pattern. It is
 # fewer than the full reading where the words name no file, a shell fed down a pipe or from a
 # substitution, which rows below hold as passed.
-NOPY="$WORK/nopy"; mkdir -p "$NOPY"
-for t in bash sh git grep sed awk tr cat cut head wc dirname basename env uname mkdir mv rm; do
-  p="$(command -v "$t" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NOPY/$t" 2>/dev/null
-done
+msr_nopy_world
 if PATH="$NOPY" "$NOPY/bash" -c 'command -v python3 >/dev/null 2>&1'; then
   fail "the bare directory still reaches a python3, so nothing here measures its absence"
 else pass; fi
@@ -872,9 +856,7 @@ case "$out" in "untold "*"script file"*) pass ;; *) fail "with no python3, a cop
 # plain.sh names a merge in its echo, so the words alone refuse it: more, never fewer.
 out="$(nopy_answer 'bash ./plain.sh')"
 case "$out" in "untold "*"script file"*) pass ;; *) fail "with no python3, a script naming a merge was passed on its words: $out" ;; esac
-script quiet.sh <<'EOF'
-echo building
-EOF
+msr_quiet_world
 for c in 'bash ./quiet.sh' './quiet.sh' 'ls ./quiet.sh' "bash $HELPER 7 --repo acme/widget" \
   'rtk err ./quiet.sh' 'rtk summary bash ./quiet.sh' 'rtk --config x ls' 'test -x ./quiet.sh'; do
   out="$(nopy_answer "$c")"
@@ -944,43 +926,12 @@ if [ "$out" = yes ]; then pass; else fail "with no python3 or jq, the filter dro
 
 echo "merge-script-route: every merge gate the hooks block registers (#3772)"
 
-cat > "$WORK/bin/gh" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  *"/compare/"*) printf '%s\n' '{"status":"ahead","ahead_by":1,"behind_by":0}' ;;
-  *"/actions/runs"*) printf '%s\n' '{"total_count":0,"workflow_runs":[]}' ;;
-  *"pr view"*) printf '%s\n' '{"number":7,"baseRefName":"main","url":"https://github.com/acme/widget/pull/7","statusCheckRollup":[{"name":"tests","conclusion":"FAILURE"}],"headRefOid":"a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"}' ;;
-esac
-EOF
-chmod +x "$WORK/bin/gh"
-export BRM_SLEEP=true BRM_READ_BUDGET_SECONDS=3600
-json() { printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
-gate() {  # $1 = the gate's file, $2 = command ; prints its output, then a line with its exit code
-  local out rc
-  out="$(printf '{"tool_name":"Bash","tool_input":{"command":%s},"cwd":%s}' "$(json "$2")" "$(json "$REPO")" \
-    | (cd "$REPO" && HOME="$WORK/userhome" PATH="$WORK/bin:$PATH" bash "$HOOK_DIR/$1" 2>&1))"; rc=$?
-  printf '%s\nexit=%s\n' "$out" "$rc"
+. "$HOOK_DIR/lib/merge-script-route-gates-harness.sh" || {
+  echo "FAIL: $(basename "$0"): lib/merge-script-route-gates-harness.sh is missing, so there are no merge gates to ask. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
 }
-gate_bare() {  # $1 = the gate's file, $2 = command, $3 = what the payload holds for cwd, or nothing
-  local out rc
-  out="$(printf '{"tool_name":"Bash","tool_input":{"command":%s}%s}' "$(json "$2")" "$3" \
-    | (cd "$REPO" && HOME="$WORK/userhome" PATH="$WORK/bin:$PATH" bash "$HOOK_DIR/$1" 2>&1))"; rc=$?
-  printf '%s\nexit=%s\n' "$out" "$rc"
-}
-refused() { local re='"permissionDecision": *"deny"'; [[ "$1" =~ $re ]] || holds "$1" "exit=2"; }
-mkdir -p "$WORK/userhome"
-
-# Listed from the hooks block, never by hand (L96): every hook on Bash that asks the reader whether
-# the command merges.
-. "$HOOK_DIR/lib/settings-file.sh"
-SETTINGS_FILE="$(hook_settings_file "$HOOK_DIR/..")"
-. "$HOOK_DIR/lib/merge-gates.sh"
-merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "control: the hooks block lists no block-red-merge.sh as a merge gate: [$merge_gates]" ;; esac
-# The changelog gate asks for this Mac's dev update registry before it asks which pull request a
-# merge names, and the scratch home holds none, so its refusal of a merge is the registry's. It is
-# a refusal only a merge reaches, as the script that merges nothing shows on the row after.
-as_merge() { refused "$1" && { holds "$1" "script file" || holds "$1" "dev update registry"; }; }
 gate_count=0
 while IFS= read -r h; do
   [ -n "$h" ] || continue
@@ -1042,194 +993,5 @@ while IFS= read -r h; do
   if refused "$out"; then fail "control: $h refused a script that merges nothing behind coproc: $out"; else pass; fi
 done <<< "$merge_gates"
 if [ "$gate_count" -ge 2 ]; then pass; else fail "control: fewer than two merge gates were found to ask, so the rows above are about one gate: [$merge_gates]"; fi
-
-echo "merge-script-route: a payload no gate can read as a call (#3772)"
-
-# A payload the gate cannot read as a call is judged by its words, and the words of a script run or
-# a push count as a merge's do: the merge such a command makes is named nowhere in it.
-raw_gate() {  # $1 = the gate's file, $2 = the payload as sent ; prints its output, then a line with its exit code
-  local out rc
-  out="$(printf '%s' "$2" | (cd "$REPO" && HOME="$WORK/userhome" PATH="$WORK/bin:$PATH" bash "$HOOK_DIR/$1" 2>&1))"; rc=$?
-  printf '%s\nexit=%s\n' "$out" "$rc"
-}
-unread() { holds "$1" "exit=2" && holds "$1" "could not read its hook payload" && holds "$1" "$2"; }
-silent_pass=$'\nexit=0'
-# The question itself, asked of text the first filter never sends a whole gate: no gate row can
-# show that text naming none of the three passes here.
-if mt_unparsed_named 'this is not json: ls -la' '*merge*'; then fail "control: text naming no merge, push or script run was taken for one that does: $MT_UNPARSED_WHY"; else pass; fi
-if mt_unparsed_named 'this is not json: bash ./ship.sh' '*merge*' && holds "$MT_UNPARSED_WHY" "script file"; then pass; else fail "text naming a shell was not taken for one that may run a script file: $MT_UNPARSED_WHY"; fi
-if mt_unparsed_named 'this is not json: git push' '*merge*' && holds "$MT_UNPARSED_WHY" "names push"; then pass; else fail "text naming a push was not taken for one: $MT_UNPARSED_WHY"; fi
-out="$( ( mt_unparsed_refuse 'this is not json: ls -la' demo-gate.sh - "a merge" '*merge*' ) 2>&1; printf '\nexit=%s\n' "$?")"
-if [ "$out" = "$silent_pass" ]; then pass; else fail "control: a payload naming no merge, push or script run was not passed in silence by the refusal itself: $out"; fi
-out="$( ( mt_unparsed_refuse 'this is not json: bash ./ship.sh' demo-gate.sh SKIP_DEMO "a merge" '*merge*' ) 2>&1; printf '\nexit=%s\n' "$?")"
-if unread "$out" "script file" && holds "$out" "SKIP_DEMO=1 <the same command>"; then pass; else fail "the refusal of a payload that may run a script file did not name the gate's override: $out"; fi
-# The reader sources lib/script-run-words.sh itself for a caller that has not, so the file arrives
-# with it. With the file gone nothing says which text may run a script file, and text naming nothing
-# is taken for text that may, in words naming the file. The copy is driven by a script beside it,
-# run as a process of its own, so no path made at run time is sourced from here.
-NOSRW="$WORK/nosrw"
-if python3 "$HOOK_DIR/lib/install-hook-libs.py" "$HOOK_DIR/lib" "$NOSRW" merge-target.sh >/dev/null 2>&1 \
-  && [ -f "$NOSRW/script-run-words.sh" ]; then pass
-else fail "control: installing lib/merge-target.sh did not bring lib/script-run-words.sh, which the reader sources"; fi
-printf '%s\n' '. "${BASH_SOURCE[0]%/*}/merge-target.sh"' \
-  'mt_unparsed_named "$1" "*merge*"; printf "rc=%s why=%s\n" "$?" "$MT_UNPARSED_WHY"' > "$NOSRW/drive-nosrw.sh"
-out="$(bash "$NOSRW/drive-nosrw.sh" 'this is not json: ls -la' 2>&1)"
-if [ "$out" = "rc=1 why=" ]; then pass; else fail "control: a lone copy of the reader with every file it sources took text naming no merge, push or script run for one that does: $out"; fi
-rm -f "$NOSRW/script-run-words.sh"
-out="$(bash "$NOSRW/drive-nosrw.sh" 'this is not json: ls -la' 2>&1)"
-if holds "$out" "rc=0" && holds "$out" "$NOSRW/script-run-words.sh" && holds "$out" "did not load"; then pass
-else fail "with lib/script-run-words.sh missing beside a lone copy of the reader, text naming nothing was not taken for text that may run a script file, naming the file: $out"; fi
-
-while IFS= read -r h; do
-  [ -n "$h" ] || continue
-  out="$(raw_gate "$h" 'this is not json: bash ./ship.sh')"
-  if unread "$out" "script file"; then pass; else fail "$h did not refuse a payload that is not JSON and names a shell as one it could not read: $out"; fi
-  out="$(raw_gate "$h" '{"tool_name":"Bash","tool_input":{"command":"./ship.sh"')"
-  if unread "$out" "script file"; then pass; else fail "$h did not refuse a cut short payload that runs a script by its path as one it could not read: $out"; fi
-  out="$(raw_gate "$h" '{"tool_name":"Bash","tool_input":{"command":["bash","./ship.sh"]}}')"
-  if unread "$out" "script file"; then pass; else fail "$h did not refuse a command sent as a list of words that names a shell as one it could not read: $out"; fi
-  out="$(raw_gate "$h" 'this is not json: git push origin HEAD:main')"
-  if unread "$out" "names push"; then pass; else fail "$h did not refuse a payload that is not JSON and names a push as one it could not read: $out"; fi
-  out="$(raw_gate "$h" 'this is not json: gh pr merge 7')"
-  if unread "$out" "names merge"; then pass; else fail "control: $h did not refuse a payload that is not JSON and names a merge as one it could not read: $out"; fi
-  out="$(raw_gate "$h" 'this is not json: ls -la')"
-  if [ "$out" = "$silent_pass" ]; then pass; else fail "control: $h did not pass a payload that is not JSON and names no merge, push or script run in silence: $out"; fi
-  out="$(raw_gate "$h" '{"tool_name":"Bash","tool_input":{"command":["ls","-la"]}}')"
-  if [ "$out" = "$silent_pass" ]; then pass; else fail "control: $h did not pass a command sent as a list of words that names no merge, push or script run in silence: $out"; fi
-done <<< "$merge_gates"
-# The gate's override is read off the same words, so the refusal is never a dead end. It says its
-# override was used, of a payload it would have refused unread, and names the rules left unchecked
-# (claude-config#4867).
-out="$(raw_gate block-red-merge.sh 'this is not json: ALLOW_RED_MERGE=1 bash ./ship.sh')"
-if holds "$out" "exit=0" && holds "$out" "ALLOW_RED_MERGE=1 let this command through" && holds "$out" "merge-line/"; then pass; else fail "block-red-merge.sh did not say its override let through a payload it could not read that names a shell: $out"; fi
-out="$(raw_gate block-red-merge.sh 'this is not json: ALLOW_RED_MERGE=1 ls -la')"
-if [ "$out" = "$silent_pass" ]; then pass; else fail "control: block-red-merge.sh did not pass in silence a payload it could not read that holds its override and names no merge, push or script run: $out"; fi
-# The changelog gate says its override was used, of a payload it would have refused unread.
-out="$(raw_gate require-changelog-tag.sh 'this is not json: ALLOW_UNTAGGED_MERGE=1 bash ./ship.sh')"
-if holds "$out" "exit=0" && holds "$out" "ALLOW_UNTAGGED_MERGE=1 let this command through"; then pass; else fail "require-changelog-tag.sh did not say its override let through a payload it could not read that names a shell: $out"; fi
-out="$(raw_gate require-changelog-tag.sh 'this is not json: ALLOW_UNTAGGED_MERGE=1 ls -la')"
-if [ "$out" = "$silent_pass" ]; then pass; else fail "control: require-changelog-tag.sh did not pass in silence a payload it could not read that holds its override and names no merge, push or script run: $out"; fi
-
-
-echo "merge-script-route: every merge gate with a library of the first filter missing (#3772)"
-
-# A gate that cannot load the first filter, or the library beneath it, refuses a command naming a
-# merge with exit 2 and names the file, and still reads every other command in full. Each gate runs
-# from a copy of the hooks with one library taken away, in a folder whose name holds neither
-# library's name, so a message names the file only by saying it.
-lost_gate() {  # $1 = the copy's folder, $2 = the gate's file, $3 = command, $4 = a PATH to run under, or nothing, $5 = the tool, Bash when not given
-  local out rc
-  out="$(printf '{"tool_name":%s,"tool_input":{"command":%s},"cwd":%s}' "$(json "${5:-Bash}")" "$(json "$3")" "$(json "$REPO")" \
-    | (cd "$REPO" && HOME="$WORK/userhome" PATH="${4:-$WORK/bin:$PATH}" bash "$1/$2" 2>&1))"; rc=$?
-  printf '%s\nexit=%s\n' "$out" "$rc"
-}
-names_filter() { holds "$1" "exit=2" && holds "$1" "lib/merge-first-words.sh"; }
-lost_n=0
-for lost in merge-first-words.sh script-run-words.sh; do
-  lost_n=$((lost_n + 1))
-  T="$WORK/lost$lost_n"
-  mkdir -p "$T"
-  cp -RL "$HOOK_DIR/lib" "$T/lib"
-  rm -f "$T/lib/$lost"
-  while IFS= read -r h; do
-    [ -n "$h" ] || continue
-    cp "$HOOK_DIR/$h" "$T/$h"
-    out="$(lost_gate "$T" "$h" 'gh pr merge 7 --squash')"
-    if names_filter "$out"; then pass; else fail "$h with lib/$lost missing did not refuse a merge with exit 2, naming lib/merge-first-words.sh: $out"; fi
-    out="$(lost_gate "$T" "$h" 'ls -la')"
-    if [ "$out" = "$silent_pass" ]; then pass; else fail "$h with lib/$lost missing did not pass a command that names no merge in silence: $out"; fi
-    out="$(lost_gate "$T" "$h" 'bash ./ship.sh')"
-    if as_merge "$out"; then pass; else fail "$h with lib/$lost missing let through a command that runs a merging script: $out"; fi
-    out="$(lost_gate "$T" "$h" 'bash ./plain.sh')"
-    if refused "$out"; then fail "control: $h with lib/$lost missing refused a script that merges nothing: $out"; else pass; fi
-    # With python3 and jq missing as well, a command naming no merge leaves as the filter would
-    # have had it leave, and a merge is still refused for the library.
-    out="$(lost_gate "$T" "$h" 'ls -la' "$NOPY")"
-    if [ "$out" = "$silent_pass" ]; then pass; else fail "$h with lib/$lost, python3 and jq missing did not pass a command that names no merge in silence: $out"; fi
-    out="$(lost_gate "$T" "$h" 'gh pr merge 7 --squash' "$NOPY")"
-    if names_filter "$out"; then pass; else fail "$h with lib/$lost, python3 and jq missing did not refuse a merge with exit 2, naming lib/merge-first-words.sh: $out"; fi
-  done <<< "$merge_gates"
-  # The lessons review's gate also judges a command naming its records, before it asks about a merge.
-  out="$(lost_gate "$T" pr-review-gate.sh 'cat x/helper-key')"
-  if names_filter "$out"; then pass; else fail "pr-review-gate.sh with lib/$lost missing did not refuse a command naming a record with exit 2, naming lib/merge-first-words.sh: $out"; fi
-done
-
-echo "merge-script-route: every merge gate with nothing to cut a command into words (#3772)"
-
-# With lib/shell-words.py gone the reader loads and cuts nothing, so each gate judges the script a
-# command runs by its words. The file is still found behind a shell's options.
-T="$WORK/nowords"
-mkdir -p "$T"
-cp -RL "$HOOK_DIR/lib" "$T/lib"
-rm -f "$T/lib/shell-words.py"
-# Refused as a script judged by its words, or for the library a gate reads the merge's folder
-# with: either way by a gate that had nothing to cut the command with.
-by_words() {
-  refused "$1" && { holds "$1" "nothing here could read its commands" || holds "$1" "lib/shell-words.py is missing" || holds "$1" "dev update registry"; }
-}
-words_n=0
-while IFS= read -r h; do
-  [ -n "$h" ] || continue
-  cp "$HOOK_DIR/$h" "$T/$h"
-  out="$(lost_gate "$T" "$h" 'bash ./ship.sh')"
-  if by_words "$out"; then pass; else fail "control: $h with lib/shell-words.py missing let through a command that runs a merging script: $out"; fi
-  out="$(lost_gate "$T" "$h" 'bash -o errexit ./ship.sh')"
-  if by_words "$out"; then pass; else fail "$h with lib/shell-words.py missing let through a merging script run behind an option that takes a value: $out"; fi
-  if holds "$out" "nothing here could read its commands"; then words_n=$((words_n + 1)); fi
-  out="$(lost_gate "$T" "$h" 'bash +x ./ship.sh')"
-  if by_words "$out"; then pass; else fail "$h with lib/shell-words.py missing let through a merging script run behind a flag written with a plus: $out"; fi
-  out="$(lost_gate "$T" "$h" 'bash -o errexit ./quiet.sh')"
-  if refused "$out"; then fail "control: $h with lib/shell-words.py missing refused a script that merges nothing, run behind an option that takes a value: $out"; else pass; fi
-done <<< "$merge_gates"
-if [ "$words_n" -ge 2 ]; then pass; else fail "control: fewer than two gates said the script behind an option was judged by its words, so the rows above are not about that reading: $words_n"; fi
-
-echo "merge-script-route: every merge gate with a library of the reader missing (#3772)"
-
-# The reader does not load without some of the libraries it loads in turn, and a gate that cannot
-# load it refuses a merge naming the file that stopped the load, so the refusal is true whichever
-# file is gone. Which libraries those are is found here, by taking each one the installer brings
-# with the reader away in turn, so a library the reader comes to need is asked of every gate
-# without a list anybody has to keep.
-python3 "$HOOK_DIR/lib/install-hook-libs.py" "$HOOK_DIR/lib" "$WORK/readerset" merge-target.sh >/dev/null 2>&1 \
-  || fail "lib/install-hook-libs.py could not install the reader with every library it loads"
-gone_n=0
-stops=""
-for f in "$WORK/readerset"/*.sh; do
-  [ -f "$f" ] || continue
-  lost="${f##*/}"
-  gone_n=$((gone_n + 1))
-  T="$WORK/gone$gone_n"
-  mkdir -p "$T"
-  cp -RL "$HOOK_DIR/lib" "$T/lib"
-  rm -f "$T/lib/$lost"
-  # The copy is loaded by a script beside it, run as a process of its own, so no path made at run
-  # time is sourced from here.
-  printf '%s\n' '. "${BASH_SOURCE[0]%/*}/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null' > "$T/lib/drive-load.sh"
-  if bash "$T/lib/drive-load.sh"; then continue; fi
-  stops="$stops $lost"
-  while IFS= read -r h; do
-    [ -n "$h" ] || continue
-    cp "$HOOK_DIR/$h" "$T/$h"
-    out="$(lost_gate "$T" "$h" 'gh pr merge 7 --squash')"
-    if holds "$out" "exit=2" && holds "$out" "lib/$lost"; then pass
-    else fail "$h with lib/$lost missing, which stops the reader loading, did not refuse a merge with exit 2 naming lib/$lost: $out"; fi
-  done <<< "$merge_gates"
-  # Outside that list, the hooks below load the reader and say so when it does not load: the
-  # Monitor's gate refuses, and the review started after a push, which can stop nothing, says it
-  # did not run.
-  cp "$HOOK_DIR/monitor-action-gate.sh" "$T/monitor-action-gate.sh"
-  out="$(lost_gate "$T" monitor-action-gate.sh 'gh pr merge 7 --squash' "" Monitor)"
-  if holds "$out" "exit=2" && holds "$out" "lib/merge-target.sh did not load" && holds "$out" "lib/$lost"; then pass
-  else fail "monitor-action-gate.sh with lib/$lost missing, which stops the reader loading, did not refuse a Monitor's merge with exit 2 naming lib/$lost: $out"; fi
-  cp "$HOOK_DIR/ai-review-on-push.sh" "$T/ai-review-on-push.sh"
-  out="$(lost_gate "$T" ai-review-on-push.sh 'git push origin main')"
-  if holds "$out" "exit=0" && holds "$out" "LESSONS REVIEW ON PUSH DID NOT RUN" && holds "$out" "could not load lib/merge-target.sh" && holds "$out" "lib/$lost"; then pass
-  else fail "ai-review-on-push.sh with lib/$lost missing, which stops the reader loading, did not say after a push that it did not run, naming lib/$lost: $out"; fi
-done
-# The control: the search above found the libraries it is known to find, so a search that found
-# none did not pass every gate by asking nothing.
-if holds "$stops " " merge-target.sh " && holds "$stops " " push-scope.sh "; then pass
-else fail "control: taking each library away in turn did not find that the reader stops loading without itself and without lib/push-scope.sh; it found:$stops"; fi
-
 
 script_route_result

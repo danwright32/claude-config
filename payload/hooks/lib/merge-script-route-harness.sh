@@ -74,3 +74,34 @@ chmod +x "$COST/bin/git"
   git -C "$COST/repo" remote set-head origin main
 ) >/dev/null 2>&1
 }
+
+msr_ship_world(){
+script ship.sh <<'EOF'
+#!/usr/bin/env bash
+echo building
+gh pr merge 7 --squash
+EOF
+script plain.sh <<'EOF'
+#!/usr/bin/env bash
+echo building
+gh pr view 7 --json mergeable
+git merge-base main HEAD
+echo "then run gh pr merge 7"
+# gh pr merge 7 is what comes after
+EOF
+}
+msr_home_world(){
+mkdir -p "$WORK/userhome/.claude"
+ln -s "$HOOK_DIR" "$WORK/userhome/.claude/hooks"
+}
+msr_nopy_world(){
+NOPY="$WORK/nopy"; mkdir -p "$NOPY"
+for t in bash sh git grep sed awk tr cat cut head wc dirname basename env uname mkdir mv rm; do
+  p="$(command -v "$t" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NOPY/$t" 2>/dev/null
+done
+}
+msr_quiet_world(){
+script quiet.sh <<'EOF'
+echo building
+EOF
+}
