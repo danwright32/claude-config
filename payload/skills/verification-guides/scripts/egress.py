@@ -1674,8 +1674,12 @@ class ProcessTable:
 class Processes:
     """Who held which pid, and when: the process table looked at every PROCESS_POLL_S, so a process
     that has exited by the time its line is read can still be tied to its parent. A record is the
-    pid, its parent and group as first seen, when it was first seen, when it was found gone, and
-    whether it was there at the first look. Never raises: a table that cannot be read is `failure`."""
+    pid, its parent and group as first seen, when it was first seen, when it was found gone,
+    whether it was there at the first look, and `started`, the kernel's own start time for the
+    process, read as the record is made. `started` is absent when it could not be read or when the
+    readings before and after the record's other fields differed, which is a number that changed
+    hands meanwhile; a stopped run pins a number only by it. Never raises: a table that cannot be
+    read is `failure`."""
 
     def __init__(self, table, clock=time.time):
         self.table, self.clock = table, clock
