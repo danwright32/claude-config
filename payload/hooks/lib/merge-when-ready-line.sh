@@ -439,3 +439,64 @@ ahead_missed(){
   say "The merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have ($MAH_TALLY)."
   [ -z "$MAH_MISS_NOTE" ] || ahead_spool "merge-when-ready.sh: the merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have (every merge by what the line did: $MAH_TALLY). Each was next behind a run holding the turn with the line switched on and had no answer from it, or left no timing record. The merges are unaffected; the line's tick (lib/merge-ahead.sh) is where to look."
 }
+
+DUT_LIB="$MWR_LIB/drafts_until_turn.py"
+DUT_FILE=".claude/drafts-until-turn.json"
+dut_verdict=""; dut_fails=0; dut_why=""; ready_for=""; ready_at=0
+dut_read(){
+  local out err ef rc ans
+  [ -z "$dut_verdict" ] || return 0
+  # The file is judged from gh's standard output alone: gh can print a notice on its error output
+  # after a clean read. Its error output is read only when the read failed.
+  ef="$(mktemp "${TMPDIR:-/tmp}/mwr-dut.XXXXXX" 2>/dev/null)" || ef=""
+  [ -n "$ef" ] || stop 1 "Stopped: $1, and whether $slug opens its pull requests as drafts that are marked ready at their turn could not be read: no file could be made for gh's error output. Nothing was merged; run the same command again."
+  out="$(gh_as api "repos/$slug/contents/$DUT_FILE" -H "Accept: application/vnd.github.raw" 2>"$ef")"; rc=$?
+  err="$(cat "$ef" 2>/dev/null)"; rm -f "$ef"
+  [ "$rc" -eq 0 ] || out="$out${out:+$'\n'}$err"
+  if [ "$rc" -ne 0 ] && ghp_rate_limited "$out"; then dut_why="paused for GitHub's rate limit"; rate_pause "whether $slug opens its pull requests as drafts" "$out"; return 1; fi
+  ans="$(printf '%s' "$out" | python3 "$DUT_LIB" judge --rc "$rc" 2>&1)"
+  case "$ans" in
+    on) dut_verdict=on ;;
+    off|"off "*) dut_verdict=off ;;
+    "broken "*) stop 1 "Stopped: $1, and $slug's drafts switch ($DUT_FILE on its default branch) says neither on nor off: ${ans#broken }. Nothing was merged; fix the file on $slug's default branch, then run the same command again." ;;
+    *)
+      dut_fails=$(( dut_fails + 1 ))
+      if [ "$dut_fails" -lt "${SH_TRIES:-3}" ]; then
+        dut_why="its last read failed"
+        say "Whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read (try $dut_fails of ${SH_TRIES:-3}): ${ans#unread }. It is read again at the next look."
+        return 1
+      fi
+      stop 1 "Stopped: $1, and whether $slug opens its pull requests as drafts that are marked ready at their turn ($DUT_FILE on its default branch) could not be read: ${ans#unread }. Nothing was merged; run the same command again." ;;
+  esac
+}
+# A base pull request held only by being a draft (wait_for_base names a conflict or a failed check
+# first) is held only where a draft means held: where drafts wait for their turn it merges at its
+# own, so the pull request stacked on it waits for it. Returns 1 to look again.
+base_draft_held(){
+  dut_read "#$base_pr, the pull request for $base, is a draft" || return 1
+  [ "$dut_verdict" != on ] || base_pr_held=""
+}
+draft_ready(){
+  local out h="${head:0:7}"
+  dut_read "#$pr is a draft" || return 1
+  [ "$dut_verdict" = on ] || return 0
+  # A run going on with no turn never reaches this draft's turn, so it is not marked ready.
+  [ "$turn_state" != off ] \
+    || stop 1 "Stopped: #$pr is a draft in $slug, whose drafts are marked ready only at their turn to merge, and this run could not take a turn ($TURN_ERR), so it was not marked ready. Nothing was merged; run the same command again."
+  if [ "$ready_for" = "$head" ]; then
+    now_get
+    [ $(( now_r - ready_at )) -lt "$LAG_WAIT" ] \
+      || stop 1 "Stopped: #$pr was marked ready for review at its turn $(mins "$LAG_WAIT") ago, and GitHub still shows it as a draft on head $h, so the run that tests it may never start. Nothing was merged; look at it on GitHub, then run the same command again."
+    out_of_time "was marked ready for review, waiting for GitHub to show it"
+    wait_a_look "ready:$head" "Head $h: marked ready for review at its turn; waiting up to $(mins "$LAG_WAIT") for GitHub to show it as ready."
+    return 1
+  fi
+  if ! out="$(gh_as pr ready "$pr" --repo "$slug" 2>&1)"; then
+    if ghp_rate_limited "$out"; then rate_pause "marking #$pr ready for review" "$out"; return 1; fi
+    stop 1 "Stopped: GitHub refused to mark #$pr ready for review at its turn: ${out:0:300}. It is still a draft, so no run has tested head $h on GitHub. Nothing was merged."
+  fi
+  ready_for="$head"; now_get; ready_at="$now_r"
+  say "#$pr is a draft in $slug, which opens its pull requests as drafts that wait for their turn, so it was marked ready for review now, at its turn and up to date with $base: the run that tests head $h starts now. Waiting for its checks and lessons review."
+  rest "$POLL"
+  return 1
+}

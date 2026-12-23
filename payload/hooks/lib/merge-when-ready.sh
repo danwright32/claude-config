@@ -666,7 +666,7 @@ tm_write(){   # tm_write <exit>: one line appended, never a change to the exit
   to_log "merge-when-ready: could not append this run's timing record to $file. The exit is unchanged."
   return 0
 }
-trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; uc_cleanup; ex_cleanup; ( tm_write "$mwr_rc" ); log_result "$mwr_rc"; [ -z "${now_file:-}" ] || rm -f "$now_file"' EXIT
+trap 'mwr_rc=$?; sh_leave 2>/dev/null; turn_leave; mp_clear; rr_cleanup; ut_cleanup; uc_cleanup; ex_cleanup; ( tm_write "$mwr_rc" ); log_result "$mwr_rc"; [ -z "${now_file:-}" ] || rm -f "$now_file"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 for t in gh jq git; do
   command -v "$t" >/dev/null 2>&1 || early "$t is not on PATH. Nothing was merged."
@@ -741,7 +741,7 @@ rest(){   # $1 = seconds
   else
     mp_set waiting "${last_status:-waiting on GitHub}" "$t" $(( t + $1 + ${MP_SLACK_SECONDS:-60} )) || true
   fi
-  "$SLEEP" "$1"
+  sh_tick; "$SLEEP" "$1"
 }
 
 account=""
@@ -757,6 +757,8 @@ gh_as(){
 # asks its switch, so a run without the file cannot say whether the line is on.
 # shellcheck source=merge-when-ready-line.sh
 . "$MWR_LIB/merge-when-ready-line.sh" 2>/dev/null || early "$MWR_LIB/merge-when-ready-line.sh is missing, so whether the merge line is on cannot be read. Nothing was merged."
+# shellcheck source=merge-shared-turn.sh
+. "$MWR_LIB/merge-shared-turn.sh" 2>/dev/null || early "$MWR_LIB/merge-shared-turn.sh is missing, so the turn both Macs share cannot be taken. Nothing was merged."
 
 # The exact command the gates judge and gh runs, as one line of text and as an argument list.
 # --delete-branch is taken out of it and done here, after the merge (claude-config#1337, see
@@ -2375,8 +2377,9 @@ move_stacked(){   # $1 = pull request number; 0 moved here, 2 already moved, 1 r
 # (MWR_HEAD_LAG_SECONDS, the same allowance a head lagging its branch gets).
 # An open base pull request that will not merge while this waits stops it at once, naming that pull
 # request and what holds it, since the wait would only run out the time in line (claude-config#5106):
-# a draft, one that conflicts with its base, one with a check that did not pass, or one another
-# account opened, which nothing here merges (Dan, 2026-12-15). Checks still running and a conflict
+# one that conflicts with its base, one with a check that did not pass, a draft where drafts do not
+# wait for their turn (base_draft_held), or one another account opened, which nothing here merges
+# (Dan, 2026-12-15). Checks still running and a conflict
 # GitHub has not worked out are waited for. old-pull-requests.py sorts a stacked pull request by the
 # same rules, so the one it puts in the merge bucket is one this waits on.
 base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""; base_pr_author=""; stacked_since=""; stacked_merged_at=""; stacked_on=""
@@ -2391,10 +2394,10 @@ BASE_PR_JQ="$FAILED_ENDING_JQ"'if type == "array" then
   | ((($own | map(select(.state == "OPEN")) | sort_by(.number)) + ($own | map(select(.state == "MERGED"))) + ($own | map(select(.state == "CLOSED"))))[0] // {})
   | ([(.statusCheckRollup // [])[] | select(failed_ending) | (.name // .context // "?")] | unique) as $failed
   | (if .state != "OPEN" then ""
-     elif .isDraft == true then "is a draft"
      elif .mergeable == "CONFLICTING" then "conflicts with its base"
      elif ($failed | length) == 1 then "has a check that did not pass (\($failed[0]))"
      elif ($failed | length) > 1 then "has checks that did not pass (\($failed | join(", ")))"
+     elif .isDraft == true then "is a draft"
      else "" end) as $held
   | "\(.number // "") \(.state // "")\n\($held)\n\((.title // "") | gsub("[\\n\\r\\t]"; " "))\n\(.author.login // "")" else error("not a list") end'
 read_base_pr(){
@@ -2444,6 +2447,7 @@ wait_for_base(){
       if [ "$base_pr_author" != "$opener" ]; then
         stop 1 "Stopped: #$pr is based on $base, not $repo_default, and #$base_pr, the pull request for $base (\"$base_pr_title\"), was opened by $base_pr_author, not by $opener, so nothing here merges it and this would wait on them. Nothing was merged; once #$base_pr has merged, run the same command again, or $how"
       fi
+      [ "$base_pr_held" != "is a draft" ] || base_draft_held || return 0
       if [ -n "$base_pr_held" ]; then
         fix="mark #$base_pr ready for review once it is ready and run the same command again"
         case "$base_pr_held" in
@@ -2985,7 +2989,7 @@ first_note(){
 }
 turn_check(){
   local t clock
-  [ "$turn_state" = off ] && return 0
+  [ "$turn_state" = off ] && { now_get; sh_check "$now_r"; return; }
   now_get; t="$now_r"
   if [ -z "$TURN_TICKET" ]; then
     turn_open "$slug"
@@ -3027,6 +3031,7 @@ turn_check(){
   # Whether the line moved since the last look, for the budget in line (claude-config#1697).
   [ "$TURN_MINE" = 1 ] || line_note "$t" || true
   if [ "$TURN_MINE" = 1 ]; then
+    sh_check "$t" || return 1
     if [ "$turn_state" != held ]; then
       # Never a turn it cannot finish (claude-config#1604): stops here rather than take it.
       turn_weigh "$t"
@@ -3063,7 +3068,7 @@ turn_moved(){
   local t; now_get; t="$now_r"
   turn_look "$t" "$TURN_HOLD"
   turn_say_passed
-  [ "$TURN_MINE" = 1 ] && return 0
+  [ "$TURN_MINE" = 1 ] && { sh_moved "$t"; return; }
   [ -n "$TURN_GONE" ] && return 0
   line_note "$t" && return 0
   # The holder says its head is up to date, or this run became next behind it: a tick is due now.
@@ -3326,7 +3331,7 @@ EOF_VIEW
       # Never past the end of its budget in line, so it stops on time, from the check above.
       budget_left; [ "$BUDGET_LEFT" -ge "$line_left" ] || line_left="$BUDGET_LEFT"
       wait_a_look "turn:${TURN_HEAD_PR:-?}" "$turn_line" "$line_left" "$turn_extra" turn_moved
-      { [ "$TURN_MINE" = 1 ] || [ -n "$TURN_GONE" ]; } && break
+      { { [ "$TURN_MINE" = 1 ] && sh_ours; } || [ -n "$TURN_GONE" ]; } && break
       # The line moved, or this wait ended: the line as the queue now has it. Taking the turn here,
       # when it passed between the two reads of the queue, reads GitHub at the next look as above.
       turn_check && break
@@ -3439,6 +3444,8 @@ EOF_VIEW
   # Not behind: a settle wait still open ended without this run's update (the branch was brought up
   # to date some other way), so it ends at this look rather than at the run's end.
   tm_settle_end current
+  # A draft where drafts wait for their turn is marked ready now (#5018, merge-when-ready-line.sh).
+  [ "$(printf '%s' "$view" | jq -r '.isDraft // false' 2>/dev/null)" != true ] || draft_ready || continue
   # Holding the turn and up to date: the run next behind can test on top of this head now
   # (claude-config#4772, see ahead_hint_moved).
   [ -z "$ahead_on" ] || [ "$turn_state" != held ] || turn_hint_write "$head"
@@ -3576,6 +3583,7 @@ EOF_VIEW
   # Sleep mode's stop after a failed overnight deploy, asked last: every gate above can take long
   # enough for an earlier deploy there to fail meanwhile (claude-config#4920, see deploy_stop).
   deploy_stop
+  sh_confirm || continue
   say "Head ${head:0:7} is green, up to date with $base and reviewed, and every merge gate allows it. Merging, pinned to that head."
   by_as=""
   tm_add tm_sent "$(now)"
@@ -3600,6 +3608,7 @@ EOF_VIEW
       bypass_sleep again
       # And its stop after a failed overnight deploy, for the same reason (see deploy_stop).
       deploy_stop again
+      sh_confirm || continue
       # Sent with the token GitHub was asked about (bypass_author), never one fetched again now:
       # the account compared with who opened the pull request is the account this merges as
       # (claude-config#3571). bypass_judge returns 0 only with that token in hand: bypass_author

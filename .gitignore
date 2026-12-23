@@ -47,6 +47,9 @@ state/
 .reconcile-outcome
 .send-refused
 .sync-pr
+.sync-pr-turn
+.sync-pr-turn.err
+.sync-pr-turn.d/
 .send-push-refused
 .ci-unreadable-since
 .resurrected-reported

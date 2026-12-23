@@ -20,7 +20,7 @@ import {
   type DeployStore,
   type Stop,
 } from '../hooks/deploynight.ts'
-import { deployChecksOf, deploysPinned, nightRepos, pinnedMergesOf, policyOf, readRepoLists, type Place } from '../hooks/mergedeploy.ts'
+import { deployChecksOf, deploysPinned, nightRepos, pinnedFormOf, pinnedMergesOf, policyOf, readRepoLists, type Place } from '../hooks/mergedeploy.ts'
 import { etWhen } from '../hooks/sleep.ts'
 import { readCommands } from './read.ts'
 
@@ -1066,11 +1066,29 @@ describe('which merges the stop holds', () => {
     expect(prOfPinned(one('bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/r --squash --delete-branch'), 'helper', 'o/r')).toEqual({ pr: 12 })
     expect(prOfPinned(one(ADMIN), 'admin', 'o/r')).toEqual({ pr: 13 })
     expect(prOfPinned(one(`gh pr merge https://github.com/o/r/pull/13 --admin --squash --match-head-commit ${sha('a')}`), 'admin', 'o/r')).toEqual({ pr: 13 })
+    expect(prOfPinned(one(`${ADMIN} 2>&1`), 'admin', 'o/r')).toEqual({ pr: 13 })
     const unnamed = 'it does not name its pull request by number, and a merge in o/r deploys, so overnight each merge there is recorded by its number: name it, as the first argument of merge-when-ready.sh or as the number or link gh pr merge is given'
     expect(prOfPinned(one('bash ~/.claude/hooks/lib/merge-when-ready.sh --squash'), 'helper', 'o/r')).toEqual({ unnamed })
     expect(prOfPinned(one('bash ~/.claude/hooks/lib/merge-when-ready.sh 12 13 --squash'), 'helper', 'o/r')).toEqual({ unnamed })
     expect(prOfPinned(one(`gh pr merge --admin --squash --match-head-commit ${sha('a')}`), 'admin', 'o/r')).toEqual({ unnamed })
     expect(prOfPinned(one(`gh pr merge my-branch --admin --squash --match-head-commit ${sha('a')}`), 'admin', 'o/r')).toEqual({ unnamed })
+  })
+
+  test("every line the installed helper may be typed as gives its pull request's number (#5567)", () => {
+    const fronts = ['', 'cd ~/Apps/project && ', 'cd "/w/My Project" && ']
+    const runners = ['', 'rtk ', 'bash ', '/bin/bash ', 'rtk bash ']
+    const helpers = ['~/.claude/hooks/lib/merge-when-ready.sh', '"$HOME/.claude/hooks/lib/merge-when-ready.sh"', '"${HOME}/.claude/hooks/lib/merge-when-ready.sh"']
+    const handed = ['12', '12 --repo o/r --squash --delete-branch', '-R o/r -s -d 12', '--repo=o/r 12 --merge --first', '12 -m', '12 --rebase', '12 -r']
+    const ends = ['', ' 2>&1', '\t2>&1 ', ' 2>&1\n']
+    const lines = fronts.flatMap(f => runners.flatMap(r => helpers.flatMap(h => handed.flatMap(w => ends.map(e => `${f}${r}${h} ${w}${e}`)))))
+    expect(lines.length).toBe(1260)
+    const wrong = lines.flatMap(line => {
+      const run = readCommands(line).find(c => c.mergeHelper)
+      const form = run && pinnedFormOf(run, undefined, line)
+      const named = run && form ? prOfPinned(run, form, 'o/r') : { form }
+      return 'pr' in named && named.pr === 12 ? [] : [{ line, named }]
+    })
+    expect(wrong).toEqual([])
   })
 })
 

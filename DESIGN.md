@@ -5691,6 +5691,23 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   so only a draft, a conflict, a check that did not pass, a review, or a description that waits
   on Dan keeps it from the watcher. One of those is said with what keeps it, for the session to
   put right or ask Dan about.
+- **A draft means held only where drafts do not wait for their turn (#5018, phase 3).** Dan's
+  decision on 2026-12-19 made every pull request in this repository open as a draft that the merge
+  helper marks ready at its turn, so read as before every one of them would be a question for him,
+  and a session's own pull request would never reach the watcher. A draft was a hold everywhere,
+  and still is in every other repository, so the rule is per repository: the switch
+  `.claude/drafts-until-turn.json`, read through `hooks/lib/drafts_until_turn.py`, the one reading
+  the opening step and the merge helper ask too (L261). Where it is on, being a draft decides
+  nothing and the other rules sort the pull request; a hold for Dan is said in the title or the
+  description, and `HOLD_WORDS` reads it there beside the sign off rule. "held" and "hold" count
+  only said of the pull request ("this pull request is held", "held for Dan", "hold this until"):
+  bare, they were in 57 of the last 100 merged descriptions, about locks, clocks and rules, and
+  would have made every draft a question again. Narrowed, they, the other words and the held
+  headings matched 27 of the last 400 descriptions, and 9 of the 10 read by hand were pull requests
+  held for Dan. A switch that could
+  not be read, or that says neither on nor off, is not read as on: the draft is a question, saying
+  why. The other way was to stop reading drafts as held everywhere,
+  which would have changed what a draft means in repositories that never opened drafts by design.
 - **The check reads the repository it is told.** `check` read the pull request of whatever
   repository the command ran in, and the Stop hook's command had no folder, so from another
   repository's checkout it judged that repository's pull request of the same number and the
@@ -6217,6 +6234,156 @@ decided, and why:
   the test, a held after-update is asked again at the next look and is no fault of the line, and a
   held sweep leaves what it would clean up for a later sweep. Taking any of them off the floor
   would be a direct read the scan refuses until it is entered in its exemptions.
+
+## A pull request is tested on GitHub once, at its turn: drafts until then (#5018, phase 3)
+
+Counted on 2026-12-21 after phase 2, a pull request here was still tested 1.68 times on GitHub, and
+its first run was cancelled on 7 of 19, every one by the update that brought main in. Dan's
+decision of 2026-12-19: pull requests open as drafts, the opening check's local run is what a
+reviewer reads before the turn, and the helper marks the pull request ready at its turn. Phase 2
+already skips a draft's suites and keeps the `tested` status off it, so the merge button cannot
+merge one untested.
+
+- **Ready after the update, never before.** At its turn the helper first brings a draft behind main
+  up to date, which starts no suite since it is still a draft, and only then marks it ready. Marked
+  ready first, the update would cancel the run that marking it ready started, which is the first
+  cause the 2026-12-21 count found.
+- **One predicate, three readers.** The opening step, the helper and the old pull request sorter
+  each act on whether a draft means "waiting for its turn" or "held". They read one switch through
+  one file, `hooks/lib/drafts_until_turn.py` (L261), so a repository is never read one way by the
+  helper and the other by the sorter. The switch is a file of its own on the default branch, not a
+  key of `.claude/merge-ahead.json`, which the reuse decision reads as an input: drafts need no merge
+  line, and a change to them should not restart every reuse.
+- **A failed read is not off, and neither is a broken file.** Off makes every draft a held one,
+  which in a repository whose drafts wait for their turn would stop every merge there as a hold and
+  send the session to mark the draft ready outside its turn. So a read that failed, and a file that
+  is there but says neither on nor off (empty, not JSON, no `enabled` set to true or false), stop the
+  helper, naming which, and make the sorter ask, saying why. Only a missing file is off.
+- **Marked ready only at its turn.** A run that cannot take a turn goes on without one, which never
+  reaches the draft's turn, so where drafts wait for their turn it stops instead of marking it ready.
+- **A draft base is held by its conflict or its red check first.** The base pull request's hold is
+  named conflict first, then a failed check, then a draft. Named draft first, the switch would clear
+  a conflicting or red draft base and the stacked pull request would wait hours on a base that
+  cannot merge, the wait #5106 stopped.
+- **The helper still stops on a draft where drafts mean held.** A draft was the way a session held
+  a pull request for Dan (1 of 51 old pull requests on 2026-12-08), and the helper's stop on one is
+  part of that hold. Marking any draft ready wherever the helper runs would have released those.
+- **Gates unchanged.** Nothing refuses a pull request opened ready where the switch is on, and the
+  merge line's ahead test still refuses a draft. Both change what a gate or the line allows, so they
+  were put to Dan: on 2026-12-21 he chose to enforce drafts in a follow up (#5605) and to keep the
+  ahead test's draft clause as it is.
+- **The opening gate enforces it (#5605).** `review-before-pr-gate.sh` refuses a `gh pr create`
+  that opens no draft where the switch is on, and where the switch cannot be read. It asks before
+  the opening check and the reviews, the first step that can answer (L667), and starts nothing for
+  a head whose opening will be run again. The two refusals are cases of their own (`OPENS READY`,
+  `SWITCH NOT READ`) and not `RECORD NOT READ`, whose sentence is about a review that could not be
+  judged (L11). A draft is passed with nothing read, so `--draft` is always a way on, and the
+  switch costs a call to GitHub only for an opening that is no draft.
+- **The gate's read of the switch runs on the gate's time.** The reader's wait for a gh call
+  (`READ_SECONDS`) is longer than the time to the gate's stop (`GB_STOP`), so a gh that hung ended
+  as the stop's `RECORD NOT READ`, whose sentence is about a review. The gate now hands the reader what `gb_left` says is left of the time
+  it gives its waits (`--within`), shared by every gh call of the read, so a hang is the reader's
+  own `unread` and the gate's `SWITCH NOT READ`. The number is read from the gate's budget and not
+  written into the reader, so the two cannot drift apart. The stop stays as the backstop.
+- **An opening in the browser is told to drop `--web`.** gh refuses `--draft` with `--web` (the
+  words are in gh 2.89.0), so "add `--draft`" would name a command gh refuses (L111). The refusal's
+  next step for such an opening is the draft without `--web`, then `gh pr view --web`.
+- **A 404 is no switch only for an account that can see the repository.** The helper and the
+  sorter have read the repository as their account before they ask, so for them GitHub's 404 on the
+  file means no file. The gate has read nothing, and GitHub gives the same 404 for a repository the
+  account cannot see, which would read every repository of another account as off. So its
+  read (`--any-account`) confirms the repository answers before it believes a 404, and tries each
+  other account gh is logged in as when the active one is refused. The account a command names
+  (`GH_TOKEN=$(gh auth token -u <login>)`) is not parsed out of it: the switch belongs to the
+  repository, so any account that can read it gives the true answer, and a reading of the command's
+  own account would have to follow every way a shell can set one.
+- **No exemption for the sync, because none is needed.** The gate judges commands a session hands
+  to Bash, and the sync's `gh pr create` is run by `claude-sync` itself. An exemption keyed on what
+  a sync pull request looks like (its `sync/` branch, its title) would be one any session could
+  write, so the gate holds none and a session's own command in the sync's words is refused.
+- **A word the shell expands is trusted only as a value.** Sessions pass a title and a body by
+  substitution, so refusing every `$` would refuse the ordinary opening. A word that expands where
+  gh reads a flag can undo `--draft`, so there the command is read as one that may open ready.
+
+## One turn to merge for both Macs, as a lease on GitHub (#5018, phase 4)
+
+Counted on 2026-12-22 over the last 60 merged pull requests: 127 test runs, 2.12 a pull request, 67
+extra. The work MacBook merged 32 of the 60, only 3 of them sync pull requests, and merges from the
+other Mac alone put a pull request behind main under its test in 16 of the 67 (24%), up to 25 (37%)
+counting runs both Macs moved. The turn of `lib/merge-turn.sh` is per Mac, so it could not see
+those. Dan's decision of 2026-12-22, by picker: one turn for both Macs, kept on GitHub, taken by
+every merge helper and by both Macs' syncs.
+
+- **A ref, moved only by conditioned pushes.** `refs/merge-turn/lease` names a commit whose message
+  is the lease. git's `--force-with-lease` with an explicit expected value is checked by the
+  receiving side under its ref lock, which is the compare and swap the turn needs: create only if
+  absent, replace only if unchanged, delete only if still one's own. REST's ref update has no
+  expected value (a force update would let two takers both win), and the git protocol spends none of
+  the hourly API allowance that merges share. A refused push is judged by reading the ref again,
+  never by git's words, so a lost race and a failure to write are told apart from the state.
+- **Lapse judged by each reader on its own clock.** A lease carries its holder's lease time, and a
+  reader treats it as lapsed once it has seen the same commit for that long, counting from its own
+  first sight, kept per Mac so a later run on the same Mac keeps it. No time the other Mac wrote is
+  compared with this Mac's clock, so clock drift between the Macs changes nothing; the cost is that
+  a reader that starts late waits a whole lease time from its first look. The holder renews every
+  minute, a tenth of its ten minute lease, so only a Mac that stopped loses it.
+- **After this Mac's turn, before the update.** The local queue still orders the runs of one Mac
+  (fair, first come), and only its holder asks GitHub, so a line of waiters on one Mac costs one
+  reader of the lease. Taken before the update and the ready, so neither Mac updates or starts a run
+  while the other's is under test. The deadline starts once both are held, as it started at the
+  local take.
+- **Fail loud, bounded.** A lease that cannot be read is never free; three failures in a row stop
+  the run. A renewal that finds the lease taken over makes the run wait again, and the renewal just
+  before the merge must succeed. Giving it back is conditioned on it still being the run's own, so a
+  run that slept never deletes the lease of the run that took it over.
+- **The same switch as drafts.** The turn is shared exactly where drafts wait for their turn: the
+  run that marks a draft ready is the one the other Mac must not merge under, and one switch keeps
+  the two from disagreeing (L261). Reading it for every pull request costs one REST call a run,
+  which phase 3 had saved for pull requests that are not drafts. Since every run now reads it, in
+  every repository, a failed read gets the lease's three tries before it stops a run, so one 5xx
+  from the contents API no longer stops a merge that is not a draft's.
+- **Renewed before every merge sent.** The hold bound passes over a holder still renewing once its
+  key has held for an hour, as the turn on one Mac does, so the other Mac can take the lease while
+  this run's last gates are asked. The renewal just before the merge, and again just before the
+  bypass merge after its gate and judgement, is what makes that safe: a lease taken over meanwhile
+  merges nothing.
+- **A try is not a hold.** A take whose push may have landed, though its answer and the read after
+  it failed, is a failure to write and holds nothing, so the run does not go on to update or merge;
+  but the next read that finds that commit takes it as its own (`ST_MY_TRY`), and the sync keeps it
+  for its next tick, so neither waits a lease time on itself. Likewise a renewal that could not be
+  written keeps both the lease it had and the commit it tried; the next renewal or give back first
+  settles the try against the ref (`st__settle`), renewing from the try if it landed and from the
+  lease if not, and only a lease found to be neither forgets it. A holder that finds its own try
+  says so, never that it took the turn over from itself, and the sync, finding its record is not
+  the lease on GitHub, claims only that, not who holds it.
+- **The sync holds it on the watcher's clock.** The sync's pull request is advanced by the change
+  watcher every ten minutes, not by a process that waits, so its lease lasts three of those looks
+  and is renewed at each, and is kept in a file between them (`st_save`, `st_load`). A failed run
+  makes the pull request a draft again and gives the turn back: left ready, a fix would be tested
+  on its push outside any turn, and a draft re-marked ready on the same head would only run the
+  same failing tests again, so a failed draft waits for a new head. A run inside a Claude session
+  that reads a failure does the same: making a pull request a draft is no merge, so none of the
+  session's merge gates is in its way. With the switch turned off, which is how this phase is undone,
+  a draft would otherwise stay one for good, its skipped suite read as a failure on every head, so
+  the next run outside a session marks it ready and gives back any lease it held.
+- **Smaller reasons in the code's shape.** The helper's part is a file of its own,
+  `lib/merge-shared-turn.sh`, because the command reader leaves a script over `SCRIPT_MAX_BYTES`
+  unread. No function of `lib/shared-turn.sh` reads a clock; each caller passes its injected time
+  in (L524). Every git call is bounded (`SHARED_TURN_GIT_SECONDS`, 30) and never prompts, and at
+  the bound its whole process group is stopped, so a transport helper cannot hold the caller's
+  output open (L235, L321). Each lease commit carries a count, so two renewals in one second still
+  differ and the renewal before a merge is a real write; its callers move the count, because the
+  commit is made in a command substitution where a change would be lost. The sync waits past a
+  canceled verdict for fifteen minutes after marking its draft ready, since a draft's skipped suite
+  reads as canceled until the new run is seen. In the sync's tests the other Mac's helper is
+  defined in the test file itself, where the gates that read what a command runs can follow its
+  path. Reading the switch at every run's turn added 11 process starts to every path the starts
+  suite measures (208 before, 219 after on bash 3.2), so its ceiling went from 217 to 228.
+- **What it does not do.** There is no queue across the Macs: when the lease is given back, whichever
+  Mac's holder looks first takes it, each looking every half minute to a minute. The sync looks only
+  every ten minutes, so on a busy day it can lose the turn to helpers again and again; its record
+  says `waiting-turn` and `claude-sync stuck` reports it after two hours. A typed merge still
+  ignores it. The merge line is unchanged, and still starts no ahead test on a draft.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 

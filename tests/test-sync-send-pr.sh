@@ -49,6 +49,21 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"
 HOOK="$HERE/../payload/hooks/sync-stuck-notice.sh"
+. "$HERE/../payload/hooks/lib/shared-turn.sh" || {
+  echo "FAIL: $(basename "$0"): lib/shared-turn.sh is missing, so the other Mac's turn cannot be played."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+other(){
+  ( SHARED_TURN_HOST=other-mac
+    st_open acme/widgets "$WB" "$WORK/other-mac" || exit 2
+    st_load "$WORK/other-mac/lease" || true
+    case "$1" in
+      take) st_take "${2:-$(date +%s)}" "#9 from the other Mac" 600 3600 ;;
+      leave) st_leave ;;
+    esac; rc=$?
+    st_save "$WORK/other-mac/lease"; st_close; exit "$rc" )
+}
 . "$HERE/../payload/hooks/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -143,6 +158,10 @@ arg(){ local want="\$1"; shift; while [ \$# -gt 0 ]; do if [ "\$1" = "\$want" ];
 case "\$1" in
   api)
     case " \$* " in
+      *"/contents/.claude/drafts-until-turn.json "*)
+        if [ -f "$WORK/dut-fail" ]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi
+        if [ -f "$WORK/dut" ]; then echo "A new release of gh is available" >&2; cat "$WORK/dut"; exit 0; fi
+        echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
       *" -X DELETE "*)
         for a in "\$@"; do case "\$a" in repos/*/git/refs/heads/*) ref="refs/heads/\${a#*/git/refs/heads/}" ;; esac; done
         git -C "$WB" rev-parse -q --verify "\$ref" >/dev/null || { echo "gh: Reference does not exist (HTTP 422)" >&2; exit 1; }
@@ -165,7 +184,14 @@ case "\$1" in
         h="\$(arg --head "\$@")"
         n=\$(( \$(wc -l < "$GPRS") + 1 ))
         printf '%s %s OPEN -\n' "\$n" "\$h" >> "$GPRS"
+        case " \$* " in *" --draft "*) echo "\$n" >> "$WORK/drafts" ;; esac
         printf 'https://github.com/acme/widgets/pull/%s\n' "\$n"; exit 0 ;;
+      ready)
+        n="\$3"
+        if [ -f "$WORK/gh-fail-pr-ready" ]; then cat "$WORK/gh-fail-pr-ready" >&2; exit 1; fi
+        grep -vx "\$n" "$WORK/drafts" > "$WORK/drafts.new" 2>/dev/null; mv "$WORK/drafts.new" "$WORK/drafts"
+        case " \$* " in *" --undo "*) echo "\$n" >> "$WORK/drafts" ;; esac
+        exit 0 ;;
       view)
         n="\$3"
         line="\$(awk -v n="\$n" '\$1 == n' "$GPRS")"
@@ -176,7 +202,8 @@ case "\$1" in
           *mergeable*)
             mg=MERGEABLE
             if [ "\$s" = OPEN ] && ! git -C "$WB" merge-tree --write-tree refs/heads/main "\$oid" >/dev/null 2>&1; then mg=CONFLICTING; fi
-            printf '%s %s %s\n' "\$s" "\$oid" "\$mg" ;;
+            dr=false; grep -qx "\$n" "$WORK/drafts" 2>/dev/null && dr=true
+            printf '%s %s %s %s\n' "\$s" "\$oid" "\$mg" "\$dr" ;;
           *) printf '%s %s\n' "\$s" "\$oid" ;;
         esac
         exit 0 ;;
@@ -643,6 +670,127 @@ o22="$(run B push SYNC_SEND_ROUTE=pr)"
 git -C "$RB" remote set-url origin "$WB"
 check "a sync branch whose state cannot be read is said as the pull request route unreadable, not as a refused push" \
   "line_has \"\$o22\" 'NOT published' 'sync pull request' 'could not be read'" "$o22"
+
+if [ -f "$RB/.sync-pr" ]; then ci "$(branch_tip "$BB")" success; run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null; fi
+check "(fixture) B has no sync pull request open" "[ ! -f '$RB/.sync-pr' ]" "$(cat "$GPRS")"
+lease_holder(){ git -C "$WB" log -1 --format=%B refs/merge-turn/lease 2>/dev/null | sed -n 's/^holder //p'; }
+spr_state_b2(){ awk -F '\t' 'NR == 1 { print $5 }' "$RB/.sync-pr" 2>/dev/null; }
+printf '{"enabled": true}' > "$WORK/dut"
+edit B b23 'sent where drafts wait for their turn'
+o23="$(run B sync SYNC_SEND_ROUTE=pr)"
+n23="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+check "R9: where drafts wait for their turn, a sync pull request opens as a draft" \
+  "grep -q -- '^pr create .* --draft' '$GCALLS' && grep -qx '$n23' '$WORK/drafts'" "$o23
+$(grep 'pr create' "$GCALLS")"
+other take
+o23w="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "R9: while the other Mac holds the turn both Macs share, the draft is not marked ready" \
+  "[ \"\$(gh_count 'pr ready')\" = 0 ] && [ \"\$(spr_state_b2)\" = waiting-turn ] && [ \"\$(lease_holder)\" = '#9 from the other Mac' ]" "$o23w
+$(cat "$RB/.sync-pr")"
+check "R9: and the run says who holds it" "line_has \"\$o23w\" 'turn both Macs share' '#9 from the other Mac'" "$o23w"
+s23="$(stuck B SYNC_SEND_ROUTE=pr)"
+check "R9: a sync pull request waiting for the turn is not reported as failed" "! grep -q 'sync-pr-failed' <<< \"\$s23\"" "$s23"
+awk -F '\t' -v OFS='\t' -v t="$(( $(date +%s) - 3 * 3600 ))" 'NR == 1 { $4 = t } { print }' "$RB/.sync-pr" > "$RB/.sync-pr.new" && mv "$RB/.sync-pr.new" "$RB/.sync-pr"
+s23l="$(stuck B SYNC_SEND_ROUTE=pr)"
+check "R9: one waiting past two hours is reported as waiting for that turn, naming who holds it" \
+  "line_has \"\$s23l\" 'sync-pr-waiting' 'turn both Macs share' '#9 from the other Mac'" "$s23l"
+o23x="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 HOOK_TESTS_RUNNING=1 SYNC_TURN_NOW=$(( $(date +%s) + 700 )))"
+check "R2: a lease the other Mac stopped renewing is taken over once it lapses, and the draft marked ready" \
+  "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ] && grep -q -- '^pr ready $n23' '$GCALLS' && ! grep -qx '$n23' '$WORK/drafts'" "$o23x
+$(cat "$GCALLS" | tail -5)"
+check "R9: and the run says it took the turn" "line_has \"\$o23x\" 'Took the turn both Macs share'" "$o23x"
+ci "$(branch_tip "$BB")" cancelled
+o23c="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "R9: the draft's canceled suite just after it is marked ready is waited past, not reported as failed" \
+  "[ \"\$(spr_state_b2)\" = turn ] && [ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ]" "$o23c
+$(cat "$RB/.sync-pr")"
+ci "$(branch_tip "$BB")" in_progress
+: > "$WORK/refuse-other"
+o23f="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+rm -f "$WORK/refuse-other"
+check "M1: a renewal that could not be written keeps the record of holding the turn, and says why" \
+  "[ -f '$RB/.sync-pr-turn' ] && [ \"\$(spr_state_b2)\" = unreadable ] && [ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ]" "$o23f
+$(cat "$RB/.sync-pr")"
+o23f2="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "M1: and the next run renews its own lease rather than waiting on itself" \
+  "[ \"\$(spr_state_b2)\" = turn ] && [ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ] && ! line_has \"\$o23f2\" 'waits for the turn'" "$o23f2
+$(cat "$RB/.sync-pr")"
+ci "$(branch_tip "$BB")" failure
+o23r="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "R9: a sync pull request that fails at its turn gives the turn back and is a draft again" \
+  "[ \"\$(spr_state_b2)\" = failed ] && [ -z \"\$(lease_holder)\" ] && grep -qx '$n23' '$WORK/drafts'" "$o23r
+$(cat "$RB/.sync-pr")"
+edit B b23b 'the fix, sent while the other Mac holds the turn'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+other take
+ci "$(branch_tip "$BB")" success
+merges23="$(gh_count 'pr merge')"
+o23g="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "R9: a sync pull request whose tests passed does not merge while the other Mac holds the turn" \
+  "[ \"\$(gh_count 'pr merge')\" = '$merges23' ] && [ \"\$(spr_state_b2)\" = waiting-turn ]" "$o23g
+$(cat "$RB/.sync-pr")"
+other leave
+o23s="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 CLAUDECODE=1)"
+check "R9: a run inside a Claude session never takes the turn or marks the draft ready" \
+  "[ -z \"\$(lease_holder)\" ] && grep -qx '$n23' '$WORK/drafts' && [ \"\$(gh_count 'pr merge')\" = '$merges23' ]" "$o23s"
+printf '%s\n%s\n' "- - 1800 1000 1000 1111111111111111111111111111111111111111" "sync from mac-B #$n23" > "$RB/.sync-pr-turn"
+t23now="$(date +%s)"; o23t="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 HOOK_TESTS_RUNNING= SYNC_TURN_NOW=1000)"
+check "R9: the next run takes the turn and marks it ready, merging nothing yet" \
+  "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23' ] && ! grep -qx '$n23' '$WORK/drafts' && [ \"\$(gh_count 'pr merge')\" = '$merges23' ]" "$o23t"
+check "n2: a try that never landed is said to be no longer the lease on GitHub, never taken over by another" \
+  "line_has \"\$o23t\" 'is no longer the one on GitHub' && ! line_has \"\$o23t\" 'another took it over'" "$o23t"
+t23since="$(git -C "$WB" log -1 --format=%B refs/merge-turn/lease 2>/dev/null | sed -n 's/^since //p')"
+check "c1: without the test marker the sync's injected clock is ignored, so the lease carries the real time" \
+  "[ -n '$t23since' ] && [ '$t23since' -ge '$t23now' ]" "since $t23since, the run started at $t23now"
+o23m="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "R9: once its tests pass holding the turn it merges, and gives the turn back" \
+  "line_has \"\$o23m\" \"#$n23\" 'merged into main' && [ -z \"\$(lease_holder)\" ] && [ ! -f '$RB/.sync-pr-turn' ]" "$o23m"
+edit B b23c 'sent while the switch cannot be read'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+ci "$(branch_tip "$BB")" success
+: > "$WORK/dut-fail"
+merges23u="$(gh_count 'pr merge')"
+o23u="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+rm -f "$WORK/dut-fail"
+check "R9: a drafts switch that cannot be read merges nothing and says so" \
+  "[ \"\$(gh_count 'pr merge')\" = '$merges23u' ] && [ \"\$(spr_state_b2)\" = unreadable ] && line_has \"\$o23u\" 'drafts switch'" "$o23u"
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+rm -f "$WORK/dut"
+check "(fixture) the last one merged once the switch read again" "[ ! -f '$RB/.sync-pr' ] && [ -z \"\$(lease_holder)\" ]" "$(cat "$GPRS")"
+printf '{"enabled": true}' > "$WORK/dut"
+edit B b23d 'sent as a draft, then the switch is turned off'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+n23d="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+check "(fixture) it opened as a draft" "grep -qx '$n23d' '$WORK/drafts'" "$(cat "$GPRS")"
+rm -f "$WORK/dut"
+ci "$(branch_tip "$BB")" cancelled
+printf 'cut short\n' > "$RB/.sync-pr-turn"
+o23o="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "M2: with the switch off, a draft sync pull request is marked ready, taking no turn" \
+  "! grep -qx '$n23d' '$WORK/drafts' && [ -z \"\$(lease_holder)\" ] && line_has \"\$o23o\" 'marked ready'" "$o23o
+$(cat "$RB/.sync-pr")"
+check "b: a lease record that cannot be read is said to be unread, never given back" \
+  "line_has \"\$o23o\" 'could not be read, so nothing was given back' && ! line_has \"\$o23o\" 'Gave back the turn' && [ ! -f '$RB/.sync-pr-turn' ]" "$o23o"
+o23o1="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "M2: and the skipped suite read just after is waited past, not reported as failed" \
+  "[ \"\$(spr_state_b2)\" != failed ]" "$o23o1
+$(cat "$RB/.sync-pr")"
+ci "$(branch_tip "$BB")" success
+o23o2="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "M2: and it merges once its tests pass" "line_has \"\$o23o2\" \"#$n23d\" 'merged into main'" "$o23o2"
+printf '{"enabled": true}' > "$WORK/dut"
+edit B b23e 'fails at its turn, seen from a session'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+n23e="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+check "(fixture) it holds the turn and was marked ready" "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23e' ] && ! grep -qx '$n23e' '$WORK/drafts'" "$(cat "$RB/.sync-pr")"
+ci "$(branch_tip "$BB")" failure
+o23e="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 CLAUDECODE=1)"
+check "m6: a failure read inside a Claude session gives the turn back and makes it a draft again" \
+  "[ \"\$(spr_state_b2)\" = failed ] && [ -z \"\$(lease_holder)\" ] && grep -qx '$n23e' '$WORK/drafts'" "$o23e
+$(cat "$RB/.sync-pr")"
+rm -f "$WORK/dut"
 
 # ---- where the writes landed (L322) ----
 check "the records are in the fixture clones, never this checkout" \

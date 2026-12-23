@@ -425,15 +425,13 @@ DIGESTS = "rendered-screenshots.jsonl"
 
 
 def picture(receipt_id, name, home=None):
-    """The bytes of a picture a drive call left in a run's receipt folder, or None when no file of
-    that name is there. The served app can write in that folder, so a symlink or a pipe left under
-    the name is no picture, and is neither followed nor waited on (egress.read_left). One larger
-    than egress.PICTURE_MAX is refused by its name and size, unread."""
     try:
         return egress.read_left(v.receipt_dir(receipt_id, home), name)
     except OSError as e:
         if e.errno == errno.EFBIG:
-            v.fail("screenshots-picture-too-large", "receipt %s: %s" % (receipt_id, e.strerror))
+            v.fail("screenshots-picture-too-large", "receipt %s: %s. No screenshot comes near that size, so look at"
+                                                    " what the drive helper saved under that name, then shoot again"
+                   % (receipt_id, e.strerror))
         return None
     except ValueError:
         return None

@@ -1,28 +1,3 @@
-// The passes feature: what a change is about (its subject), the pass a subject carries, and the
-// tools that write one. The first half is pure: the subject of a checkout, a pass as the
-// store holds it and the reader of each format, the lines Dan is shown, and what each tool refuses.
-// The second half is the store and the tools.
-//
-// It holds and refuses no edit. What it refuses is its own tools' input. The watcher (watcher.ts)
-// reads a pass through passFor and only records what it finds.
-//
-// A subject is a branch of a repository (`<main working tree>@<branch>`), one issue of it
-// (`issue:<main working tree>#<number>`), or a checkout on no branch (`tree:<its root>`). A pass
-// on a branch that names an issue, and one on an issue, lasts past its session. Any other pass is
-// kept under its session as well as its subject, so another session never finds it. A checkout on
-// no branch has no pull request a merge could end a pass at and no place a result could be
-// recorded for, so no claim is kept for one: the main session's is refused, and a dispatched
-// agent's is kept for its issue (agents.ts). An exemption may still be kept for one.
-//
-// A caller can rely on: subjectAt asking mod-kit which branch a checkout is on at every change,
-// giving a checkout mid rebase the branch being rebased, and giving a checkout on no branch
-// its repository's main working tree as `main`; readPass giving a
-// pass whole or the reason it is none, by the reader of the format that wrote it; passFor giving
-// the live pass a change is made under, or saying whether one ended; a pass written from Dan's
-// answer never being replaced by one a tool wrote; placedThere and notOnDisk refusing a path that
-// is not on disk, so no pass is kept for the checkout above a worktree that is not made yet; and
-// swept never throwing.
-
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterSubjects } from '../types/index.d.ts'
 import { CLAIMED_FORMAT, CLAIMED_PREFIX, claimedKey, noted, readClaimed, takenBack, unmarked, writtenOver, type Claimed, type ClaimedJob, type ClaimedPass } from './claimed.ts'
@@ -33,17 +8,15 @@ import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
-import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, WHAT_IT_IS_FOR, offersKept, storedOffer, type Stored } from './offer.ts'
+import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
 import type { Until } from './programs.ts'
 import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
-import { REPLACED_PREFIX } from './replaced.ts'
 import { ran, step, unkept } from './step.ts'
+import { clearedDaily, reads } from './settled.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- The bars ----
-
-const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
  * How far a small mechanical edit goes before it is no longer one. A bar for the tests and the
@@ -51,13 +24,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * bar is set (#4186).
  */
 export const SMALL_EDIT_TEST_BAR = { files: 3, lines: 30 } as const
-/** How long a pass may go unused before the log says so. It ends no pass until the measured number is set (#4186). */
-export const PASS_IDLE_DAYS_TEST_BAR = 14
-/** How long the store keeps an ended pass, a pass its session left behind, and an offer no pass names. */
-export const KEEP_DAYS = 14
-export const SWEEP_EVERY_MS = DAY_MS
-/** The store refuses a write past 4 MiB, so Dan is told once it holds this much. */
-export const STORE_WARN_BYTES = 3 * 1024 * 1024
+export { KEEP_DAYS, PASS_IDLE_DAYS_TEST_BAR, SWEEP_EVERY_MS } from './settled.ts'
 export const MAX_COVERED = 20
 // A pass in use is stamped no more often than this, so a run of edits is one write.
 const USED_EVERY_MS = 6 * 60 * 60 * 1000
@@ -536,8 +503,6 @@ export const sha256 = async (s: string): Promise<string> => {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
 export const PASS_PREFIX = 'pass:'
-const SWEPT_KEY = 'sweep:last'
-/** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */
 export const passKey = async (subject: string, lasting: boolean, session: string): Promise<string> => `${PASS_PREFIX}${await sha256(lasting ? subject : `${subject}\n${session}`)}`
 /** The key the pass seeded for a branch under way before the guard refused is kept under: its branch's alone, whichever session works there and whether or not the branch names an issue. */
 export const seededKey = (subject: string): Promise<string> => passKey(subject, true, '')
@@ -994,111 +959,30 @@ export async function storeRemove($: EngineInterface, key: string, version: numb
   return deleteAt($, key, version)
 }
 
-// ---- What ends a stored offer and a pass nobody ends ----
+reads('pass', (_key, kept) => {
+  const read = isFields(kept) && typeof kept.subject === 'string' ? readPass(kept.subject, kept) : undefined
+  if (read === undefined || 'unread' in read) return undefined
+  const p = read.pass
+  return {
+    subject: p.subject,
+    lasting: p.lasting,
+    session: p.session,
+    at: p.at,
+    kind: p.kind,
+    live: live(p),
+    usedAt: Date.parse(p.used),
+    bigger: p.kind === 'claimed' && p.picked === 'bigger',
+    ...(p.ended !== undefined ? { endedAt: Date.parse(p.ended.at) } : {}),
+    ...(p.offer !== undefined ? { offer: p.offer } : {}),
+  }
+})
+reads('claimed', (offer, kept) => {
+  const read = readClaimed(offer, kept)
+  return 'unread' in read ? undefined : { jobs: read.claimed.jobs.map(j => ({ subject: j.subject, bigger: j.picked === 'bigger', ended: j.ended !== undefined, session: j.session, at: Date.parse(j.at) })) }
+})
 
-const bytesOf = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v) ?? '').length
-const lastTouched = (s: Stored): number => Math.max(Date.parse(s.at), Date.parse(s.picked?.at ?? s.at), Date.parse(s.declined?.at ?? s.at))
-
-/**
- * The store's clearing out, at a session start where none has finished within SWEEP_EVERY_MS: an
- * ended pass and a pass its session left behind go once they are KEEP_DAYS old, and then an offer
- * that old which no remaining pass names and under which no subject that still has a pass was
- * claimed, and with an offer what is kept of the jobs claimed under it and of its pick being
- * offered again. The decisions file keeps every offer whole, so nothing is lost with the stored
- * copy. What cannot be read is left where it is and counted. Never throws.
- */
 export async function swept($: EngineInterface): Promise<void> {
-  await step($, 'clear out its store', 'nothing more was removed, and the store grows until a later start clears it', async () => {
-    const keys = (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX) || k.startsWith(OFFER_PREFIX) || k.startsWith(CLAIMED_PREFIX) || k.startsWith(REPLACED_PREFIX))
-    if (!keys.length) return
-    const now = await $.clock.now()
-    const last: unknown = await $.store.get(SWEPT_KEY)
-    if (typeof last === 'number' && now >= last && now - last < SWEEP_EVERY_MS) return
-    const old = (at: number) => now - at > KEEP_DAYS * DAY_MS
-    const count = { offers: 0, passes: 0, jobs: 0, offeredAgain: 0, unread: 0, idle: 0, kept: 0, bytes: 0 }
-    const named = new Set<string>()
-    // The subjects whose pass stays, whichever offer it names.
-    const passing = new Set<string>()
-    const idle: string[] = []
-    for (const key of keys.filter(k => k.startsWith(PASS_PREFIX))) {
-      const r = await readAt($, key)
-      const read = isFields(r.value) && typeof r.value.subject === 'string' ? readPass(r.value.subject, r.value) : { unread: 'it names no subject' }
-      if ('unread' in read) {
-        count.unread++
-        count.bytes += bytesOf(r.value)
-        continue
-      }
-      const p = read.pass
-      if ((p.ended !== undefined && old(Date.parse(p.ended.at))) || (p.ended === undefined && !p.lasting && old(Date.parse(p.used)))) {
-        if (await deleteAt($, key, r.version)) {
-          count.passes++
-          continue
-        }
-      }
-      if (p.offer !== undefined) named.add(p.offer)
-      passing.add(p.subject)
-      if (live(p) && p.lasting && now - Date.parse(p.used) > PASS_IDLE_DAYS_TEST_BAR * DAY_MS) idle.push(p.subject)
-      count.kept++
-      count.bytes += bytesOf(r.value)
-    }
-    // An offer also stays while a subject claimed under it still has a pass, though that pass now
-    // names another offer, and while what is kept of its jobs cannot be read: a result for such a
-    // job is read against the offer.
-    const records: { key: string; offer: string; version: number; bytes: number }[] = []
-    for (const key of keys.filter(k => k.startsWith(CLAIMED_PREFIX))) {
-      const id = key.slice(CLAIMED_PREFIX.length)
-      const r = await readAt($, key)
-      if (r.value === undefined || r.value === null) continue
-      const read = readClaimed(id, r.value)
-      if ('unread' in read) {
-        count.unread++
-        count.bytes += bytesOf(r.value)
-        named.add(id)
-        continue
-      }
-      if (read.claimed.jobs.some(j => passing.has(j.subject))) named.add(id)
-      records.push({ key, offer: id, version: r.version, bytes: bytesOf(r.value) })
-    }
-    const stays = new Set<string>()
-    for (const o of await offersKept($, keys)) {
-      if ('unread' in o) {
-        count.unread++
-        count.bytes += bytesOf(o.value)
-        stays.add(o.id)
-        continue
-      }
-      if (old(lastTouched(o.stored)) && !named.has(o.id) && (await deleteAt($, o.key, o.version))) {
-        count.offers++
-        continue
-      }
-      stays.add(o.id)
-      count.kept++
-      count.bytes += bytesOf(o.value)
-    }
-    // What is kept of an offer's jobs goes with the offer.
-    for (const record of records) {
-      if (!stays.has(record.offer) && (await deleteAt($, record.key, record.version))) count.jobs++
-      else count.bytes += record.bytes
-    }
-    // So does the record of its pick being offered again, read or not: it says nothing once the pick is gone.
-    for (const key of keys.filter(k => k.startsWith(REPLACED_PREFIX))) {
-      const r = await readAt($, key)
-      if (r.value === undefined || r.value === null) continue
-      if (!stays.has(key.slice(REPLACED_PREFIX.length)) && (await deleteAt($, key, r.version))) count.offeredAgain++
-      else count.bytes += bytesOf(r.value)
-    }
-    // Written once the store has been gone through, so a sweep that failed runs again at the next start.
-    await $.store.set(SWEPT_KEY, now)
-    count.idle = idle.length
-    await event($, 'swept', { ...count, keepDays: KEEP_DAYS })
-    if (idle.length) await event($, 'pass-idle', { count: idle.length, days: PASS_IDLE_DAYS_TEST_BAR, subjects: idle.slice(0, 20) })
-    if (count.bytes > STORE_WARN_BYTES) {
-      const mb = (n: number) => (n / (1024 * 1024)).toFixed(1)
-      await $.ui.log(
-        `${GUARD_SAID}'s store is filling: it holds ${mb(count.bytes)} MB of the 4 MB it can, and once it is full no new offer can be kept. What stays is a pass whose pull request the guard never saw merge; ending those by age waits on claude-config#4186.`,
-      )
-    }
-  })
+  await clearedDaily($, 'start')
 }
 
 // ---- The tools ----
