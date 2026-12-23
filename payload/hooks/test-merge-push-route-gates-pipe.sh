@@ -40,7 +40,6 @@ if true; then git push origin main; fi | git branch -f main feature
 NOREADER
   out="$(gate "$h" "$OWN" 'git push origin main | sh')"
   if refused "$out"; then pass; else fail "$h let through a push of main piped into a shell: $out"; fi
-  # A push to the default branch behind coproc, in each form the shell reads it.
   while IFS= read -r form; do
     [ -n "$form" ] || continue
     cmd="${form//@X@/git push origin HEAD:main}"
@@ -50,7 +49,6 @@ NOREADER
   out="$(gate "$h" "$FEAT" 'coproc git push origin feature')"
   if refused "$out"; then fail "control: $h refused a branch pushed to its own name by a coproc: $out"; else pass; fi
 done <<< "$merge_gates"
-# The long tail through one gate: the refusal reaches the person in the words that say what to type.
 while IFS= read -r cmd; do
   [ -n "$cmd" ] || continue
   out="$(gate block-red-merge.sh "$RB" "$cmd")"

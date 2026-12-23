@@ -10,11 +10,6 @@ check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1"; echo "  expected: $2"
 check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
 check_not(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must not contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
 
-# --- the fake gh. "gh api [-X M] [-H h] [-f k=v]... <endpoint>" is answered from $FX/<M>_<endpoint>,
-# every character but letters and digits made _, the method GET unless named (a call with fields and
-# no method is a POST, as gh makes it). <key>.<n> answers the nth call of that key, before <key>.
-# <key>.status makes it fail with that HTTP status, printing <key> first when there is one. A graphql
-# call's key carries its p= field, the pull request it asks about.
 BIN="$WORKDIR/bin"; mkdir -p "$BIN"
 export FX="$WORKDIR/fx"
 cat > "$BIN/gh" <<'EOS'
@@ -48,12 +43,11 @@ echo "fake gh: unexpected call $m $ep" >&2; exit 3
 EOS
 chmod +x "$BIN/gh"
 export PATH="$BIN:$PATH"
-# The allowance floor's state is this suite's own, never the Mac's or a run the shell carries.
 export GH_ALLOWANCE_STATE_DIR="$WORKDIR/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
 unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 key(){ printf '%s_%s' "$1" "$2" | tr -c 'A-Za-z0-9' '_'; }
-put(){ printf '%s' "$3" > "$FX/$(key "$1" "$2")"; }      # put <method> <endpoint> <answer>
-putn(){ printf '%s' "$4" > "$FX/$(key "$1" "$2").$3"; }  # putn <method> <endpoint> <nth call> <answer>
+put(){ printf '%s' "$3" > "$FX/$(key "$1" "$2")"; }
+putn(){ printf '%s' "$4" > "$FX/$(key "$1" "$2").$3"; }
 status(){ printf '%s' "$3" > "$FX/$(key "$1" "$2").status"; }
 unstatus(){ rm -f "$FX/$(key "$1" "$2").status"; }
 callsof(){ grep -c -e "$1" "$FX/gh-calls" 2>/dev/null || true; }
@@ -66,7 +60,6 @@ sha(){ printf '%040d' "$1" | tr 0 "$2"; }
 T="$(sha 0 a)"; T2="$(sha 0 b)"; H1="$(sha 0 1)"; H2="$(sha 0 2)"; H2B="$(sha 0 3)"; M="$(sha 0 4)"; W="$(sha 0 5)"
 TREE_A="$(sha 0 6)"; TREE_B="$(sha 0 7)"; MSQ="$(sha 0 8)"
 NOW=2000000000
-# The queue clause's reads: runs queued since an hour before NOW (recent) and those queued before it (old).
 CUT="$(jq -rn --argjson n "$NOW" '$n - 3600 | strftime("%Y-%m-%dT%H:%M:%SZ")')"
 recentq(){ printf 'repos/%s/actions/runs?status=queued&created=%%3E%%3D%s%s&per_page=1' "$1" "$CUT" "${2:+&head_sha=$2}"; }
 oldq(){ printf 'repos/%s/actions/runs?status=queued&created=%%3C%s&per_page=1' "$1" "$CUT"; }
@@ -87,14 +80,12 @@ on:
   workflow_dispatch:
 jobs: {}
 '
-# The branch and ledger name of a tree: the base, the ordered pull requests and heads, the workflows
-# and their folder's hash.
 tree_h(){ printf '%s 1@%s 2@%s tests.yml %s' "$1" "$2" "$3" "$W" | shasum -a 256 | cut -d ' ' -f 1; }
-pull(){ # pull <number> <head> [login] [base] [user type]
+pull(){
   jq -nc --arg h "$2" --arg l "${3:-helper}" --arg b "${4:-main}" --arg t "${5:-User}" \
     '{head: {sha: $h, repo: {full_name: "acme/widget"}}, user: {login: $l, type: $t}, base: {ref: $b}, draft: false, state: "open", changed_files: 1}'
 }
-world(){ # main at T, PR1 (#1) at H1 holding T, PR2 (#2) at H2, both by helper, eligible, nothing queued
+world(){
   rm -rf "$FX" "$MWR_LINE_DIR"; mkdir -p "$FX"
   put GET "repos/$R/contents/.claude/merge-ahead.json" "$SWITCH"
   put GET "repos/$R" '{"default_branch":"main","private":true,"owner":{"type":"Organization","login":"acme"}}'
@@ -121,8 +112,6 @@ workflows_at(){
   put GET "repos/$R/contents/.github?ref=$1" "[{\"name\":\"workflows\",\"type\":\"dir\",\"sha\":\"$W\"}]"
   put GET "repos/$R/contents/.github/workflows/tests.yml?ref=$1" "$WF_YAML"
 }
-# built <base> <head 1> <head 2> <merge commit>: GitHub's answers for building that tree, its run 501
-# shown at the second look for it, after the dispatch.
 built(){
   local h b
   h="$(tree_h "$1" "$2" "$3")"; b="merge-line/${h:0:16}"
@@ -134,7 +123,7 @@ built(){
   run_is "${5:-501}" in_progress null "$4"; put POST "repos/$R/actions/runs/${5:-501}/cancel" ''
   put DELETE "repos/$R/git/refs/heads/$b" ''
 }
-run_is(){ # run_is <id> <status> <conclusion> <head>
+run_is(){
   put GET "repos/$R/actions/runs/$1" "{\"id\":$1,\"status\":\"$2\",\"conclusion\":$( [ "$3" = null ] && echo null || echo "\"$3\""),\"html_url\":\"https://github.com/$R/actions/runs/$1\",\"created_at\":\"2033-05-18T03:30:00Z\",\"head_sha\":\"$4\"}"
 }
 H="$(tree_h "$T" "$H1" "$H2")"; B="merge-line/${H:0:16}"
@@ -143,8 +132,6 @@ entry(){ cat "$LD/ahead/$1.json" 2>/dev/null; }
 
 H_T2="$(tree_h "$T2" "$H1" "$H2")"
 merges(){ local i; mkdir -p "$LD"; for i in $(seq 1 "$1"); do printf '{"v":1,"pr":%s,"recorded":%s}\n' "$((100 + i))" "$((NOW - 50))" >> "$LD/merged.jsonl"; done; }
-# The tree's merge commit holds TREE_A, whose reuse record is stored, and one earlier ahead run passed
-# in 10m 00s.
 AHEAD_RUNS_EP="repos/$R/actions/workflows/tests.yml/runs?event=workflow_dispatch&status=success&per_page=30"
 ART_EP="repos/$R/actions/artifacts?name=green-tree-$TREE_A&per_page=20"
 ahead_runs(){ put GET "$AHEAD_RUNS_EP" "$1"; }
@@ -181,18 +168,7 @@ echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]
 }
-# kill_each <label> <setup> <step> <state>: <state> and the answer after <setup> and one whole <step>;
-# then, for each write in turn, <setup>, <step> killed just after that write, <step> again, whose
-# answer must be the whole run's, and <state>, which must read as the whole run left it. The caller
-# acts on the answer, so a rerun that leaves the ledger whole and answers none still loses the
-# outcome. It goes on until a kill point lies past the step's last write, so every write the step
-# makes is reached, and sets kills to how many it killed.
-# answer_of: an answer without its calls= count, which counts this run's own GitHub requests: a run
-# again reads what the killed run wrote instead of making it, so it asks GitHub less.
 answer_of(){ sed -E 's/ calls=[0-9]+//'; }
-# A fifth argument says how many of the step's writes come after its answer is printed (the sweep's
-# clear of what its answer carried, default none). A kill after one of those drops an answer already
-# whole, which the caller throws away as a killed run's; the script's comment on that order says why.
 kill_each(){
   local label="$1" setup="$2" step="$3" state="$4" after="${5:-0}" want said out rc=0 n late=0
   kills=0
@@ -200,7 +176,6 @@ kill_each(){
   check_eq "#4976 $label run whole answers one line" "1" "$(printf '%s\n' "$said" | grep -c .)"
   for n in $(seq 1 40); do
     "$setup"
-    # A killed run skips its exit trap, so its temp folders go under WORKDIR, which the suite removes.
     mkdir -p "$WORKDIR/killed"
     out="$(TMPDIR="$WORKDIR/killed" MERGE_AHEAD_KILL_AT="$n" "$step")"; rc=$?
     [ "$rc" -eq 137 ] || break
@@ -208,8 +183,6 @@ kill_each(){
     if [ -n "$out" ]; then
       late=$((late + 1))
       check_eq "#4976 $label killed after write $n, past its answer, had printed the whole answer" "$said" "$(printf '%s\n' "$out" | answer_of)"
-      # Every write was made, so it already reads as one whole run; a run again would be the next
-      # step, which a world moved on since (a canceled run ended) lets go further.
       check_eq "#4976 $label killed after write $n, past its answer, reads as one whole run" "$want" "$("$state")"
       continue
     fi

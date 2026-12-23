@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 
-# git keeps every push of this suite on this machine. It stays the first line of code and the
-# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
 export GIT_ALLOW_PROTOCOL=file
-# Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -20,9 +17,6 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "merge-script-route: a long text's newlines are made spaces by read (#3772)"
 
-# A script's kept lines reach the readings as one text, and a line of it can be a whole program in
-# a quoted word. bash 3.2 makes ${text//newline/ } cost the square of such a line, so the reader
-# has one function for it, held here to the same answer as the pattern on every shape of text.
 flat_rows=0
 flat_texts="$(printf '%s\x1e' 'one line' $'two\nlines' $'\nstarts with one' $'ends with one\n' $'\n' $'\n\n\n' \
   $'an empty line\n\nbetween' $'  blanks kept  \n\ttabs kept\t\n  ' $'a back\\slash\\\nand $HOME and `tick`' 'x')"
@@ -37,10 +31,7 @@ while IFS= read -r -d $'\x1e' sample; do
   else fail "mt__flat with a separator of its own made [$MT__FLAT] of text $flat_rows, where the pattern makes [${sample//$'\n'/$'\x1d'}]"; fi
 done <<< "$flat_texts"
 if [ "$flat_rows" -eq 10 ]; then pass; else fail "control: $flat_rows texts were asked of mt__flat, not the 10 written"; fi
-# The empty text is no record of the list above, which read ends at its separator.
 if declare -F mt__flat >/dev/null && mt__flat "" && [ "$MT__FLAT" = "" ]; then pass; else fail "mt__flat did not make the empty text of the empty text"; fi
-# And no line of the reader's code makes them the slow way: one such line on a long text is the
-# whole cost again.
 slow_lines="$(grep -n -v -E '^[[:space:]]*#' "$HOOK_DIR/lib/merge-target.sh" | grep -F "//\$'\\n'/" | cut -c 1-80)"
 if [ -z "$slow_lines" ]; then pass
 else fail "lib/merge-target.sh makes a text's newlines spaces by pattern substitution, which costs the square of a long text in bash 3.2; use mt__flat: $slow_lines"; fi
@@ -50,13 +41,6 @@ else fail "control: the search for a pattern substitution of a newline does not 
 
 echo "merge-script-route: a long script is read once, not once for each command naming a push (#3772)"
 
-# Work counted, never seconds: a stand in python3 first on PATH writes one line for each start of
-# the word reader. Nothing here is a measurement: the loop sets how many lines of the script name
-# a push inside a quoted word and run none, and the bound is set far beneath a start for each of
-# them and far above the few one reading needs. One line pushes, so the push reading is given the
-# script at all; and the first command holds a substitution, so it is read on its own while the
-# script's reading is held. The store has to keep the script's reading through that one, or each
-# line after it that names a push is read with a start of its own.
 msr_long_world
 long_rows=1200
 {
@@ -85,14 +69,8 @@ if [ "$long_starts" -le "$long_bound" ]; then pass
 else fail "$long_said"; fi
 if [ "$long_pushes" -gt "$((long_bound * 10))" ]; then pass
 else fail "control: the long script names a push on $long_pushes lines, too few for a bound of $long_bound starts to tell one reading from a start for each"; fi
-# The script counted is the one the loop writes: three lines a row, one of them naming a push,
-# with the line that holds a substitution in front and the line that pushes after.
 if [ "$long_lines" -eq "$((long_rows * 3 + 2))" ] && [ "$long_pushes" -eq "$((long_rows + 2))" ]; then pass
 else fail "control: the long script holds $long_lines lines, $long_pushes of them naming a push, where $long_rows rows make $((long_rows * 3 + 2)) and $((long_rows + 2))"; fi
-# The store asked directly, because the script above has its commands that hold a substitution
-# read ahead and so asks for no reading while the script's own is held: a reading that brings
-# more readings than the store's bound on readings asked for is still held after another command
-# is read.
 keep_text="$(keep_n=0; while [ "$keep_n" -lt 300 ]; do printf 'echo "row %s"\n' "$keep_n"; keep_n=$((keep_n + 1)); done)"
 (
   PATH="$LONG/bin:$PATH"
@@ -110,12 +88,6 @@ else fail "a text whose reading brings more readings than the store's bound, the
 
 echo "merge-script-route: a script's commands that hold a substitution and name a push are read in one start (#3772)"
 
-# A command holding a substitution is in no reading the script's own reading brings, so each of
-# these lines has to be read apart from the script before it can be asked whether it pushes. They
-# are shaped as a suite's rows are, each taking a gate's answer for a push it only writes out, and
-# there are enough of them that a start for each is far over the bound. Work counted as above,
-# with the same stand in. The last line pushes a topic branch, so the push reading is given the
-# script at all.
 each_rows=400
 {
   each_n=0
@@ -140,8 +112,6 @@ if [ "$each_held" -gt "$((each_bound * 10))" ]; then pass
 else fail "control: the script names a push inside a substitution on $each_held lines, too few for a bound of $each_bound starts to tell one start from a start for each"; fi
 if [ "$each_starts" -le "$each_bound" ]; then pass
 else fail "one reading of a script of $each_lines lines, $each_held of them naming a push inside a substitution, started the word reader $each_starts times, where the bound is $each_bound"; fi
-# The same lines with the substitution written in backticks, which the commands read ahead are
-# chosen by as well: left out, each such line costs a start again.
 {
   each_n=0
   while [ "$each_n" -lt "$each_rows" ]; do
@@ -162,13 +132,8 @@ else fail "one reading of a script with $tick_held lines naming a push inside ba
 
 echo "merge-script-route: a script's pushes ask git about their folder once, not once for each push (#3772)"
 
-# Work counted as above, with a stand in git first on PATH writing one line for each start. A push
-# is judged only where there is a repository to ask, so the script stands in a real one, a clone
-# of a bare one beside it whose default branch is main. Every line pushes a branch of its own
-# from the one folder, so which repository a push runs in is one question however many there
-# are, and the bound is set far beneath a start for each line.
 msr_cost_world
-cost_asks() {  # $1 = a script under the repository ; asks the gate's question of it with git's starts counted
+cost_asks() {
   : > "$COST/git-starts"
   ( PATH="$COST/bin:$PATH"; export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; mt_is_pr_merge "bash $1" "$COST/repo" )
 }
@@ -197,13 +162,6 @@ else fail "one reading of a script of $pushes_rows pushes from one folder starte
 
 echo "merge-script-route: a script's pushes that hold a substitution are emptied and read several to a start (#3772)"
 
-# A push that holds a substitution is asked about again with the substitution emptied
-# (lib/shell-words.py bare), and emptied it is a text of its own that has to be read: a start of
-# the reader for each of the two, on every line of a script that pushes that way. Work counted
-# as above, with the stand in python3, in the repository of the rows before. In the first
-# script each line names a branch of its own outside its substitution, so no two lines are one
-# text once emptied; in the second the branch is the substitution, so emptied they are all one
-# text. The bound is set far beneath a start for each line.
 subst_rows=300
 subst_bound=40
 {
@@ -236,8 +194,6 @@ for subst_kind in own one; do
   else fail "one reading of a script of $subst_rows pushes that each hold a substitution (scripts/subst-$subst_kind.sh) started the word reader $subst_starts times, where the bound is $subst_bound"; fi
 done
 
-# The reader's own answer for several commands is what its bare mode prints for each alone, less
-# the line breaks at its end, which a command substitution takes off what that mode prints.
 bare_texts=('git push origin "$(git branch --show-current)"' 'out=$(cd A && git push)' 'x=`git push` && echo "$(date)"'
   "echo 'a quote that never closes \$(git push" 'git push "$(echo a substitution that never closes' '' $'echo "$(date)"\n\n'
   "$(printf 'echo "caf\303\251 $(date)" && git push')" 'git push origin topic' $'git push origin "$(\ngit branch\n)" topic')
@@ -256,15 +212,6 @@ bare_got="$(printf '%s\x1e' 'git push "$(date)"' $'echo a\x1eb "$(date)"' | pyth
 if [ "$bare_got" = 65 ]; then pass
 else fail "lib/shell-words.py bare-each did not exit 65 printing nothing for two commands that arrive as three: [$(printf '%s' "$bare_got" | tr '\034\035\036\037' '~^|,' | cut -c 1-120)]"; fi
 
-# Emptied several to a start or with a start of its own, a command is kept or dropped the same.
-# Each line is asked about alone, where it is emptied with a start of its own as one command
-# always was, and the text of them all is asked about whole. The lines hold a push outside its
-# substitution, which stays; a push inside one, where the command holding it is dropped and the
-# push stays; both again in backticks; lines that hold a substitution and no push; and one line
-# twice. The text is asked about three times: with the reader as it is; with one whose start of
-# several fails; and with one whose start of several answers for fewer commands than it was
-# handed. From a start that fails or answers short nothing is taken, and every line is emptied
-# alone, so the three answers are one answer and only the starts differ.
 acts_lines=('git push origin "$(echo a)" one' 'out=$(git push origin two)' 'git push origin `echo c` three'
   'v=`git push origin four`' 'echo "$(date)" five' 'git push origin "$(echo f)" six' 'w="$(git push origin seven)"'
   'git push origin "$(echo h)" eight' 'git push origin "$(echo a)" one' 'git push origin "$(echo j)" ten'
@@ -291,21 +238,13 @@ done
 read -r acts_whole_starts acts_whole_several < "$LONG/acts-whole.n"
 read -r acts_fail_starts acts_fail_several < "$LONG/acts-fail.n"
 read -r acts_short_starts acts_short_several < "$LONG/acts-short.n"
-# The starts say which way the lines were emptied: several to a start more than once with the
-# reader as it is, and once and never again where that start failed or answered short, with a
-# start for each line after it.
 if [ "$acts_whole_several" -ge 2 ] && [ "$acts_fail_several" -eq 1 ] && [ "$acts_short_several" -eq 1 ] \
   && [ "$acts_fail_starts" -gt "$acts_whole_starts" ] && [ "$acts_short_starts" -gt "$acts_whole_starts" ]; then pass
 else fail "control: the text was not emptied several to a start more than once with the reader as it is ($acts_whole_several such starts of $acts_whole_starts), and once and no more where that start failed ($acts_fail_several of $acts_fail_starts) or answered short ($acts_short_several of $acts_short_starts)"; fi
 
 echo "merge-script-route: a script twice as long costs about twice the work, whatever the length of its lines (#3772)"
 
-# Work counted, never seconds: a DEBUG trap inherited by every function and subshell writes one
-# byte for each command bash runs while one question is asked of a script. The lines are all one
-# length, the shape where a store of readings that finds a text by its length alone compares each
-# line with every line kept before it, so twice the lines cost four times the work. The bound
-# sits between twice and four times.
-steps_of() {  # $1 = how many lines ; writes scripts/steps-$1.sh and prints the commands run to read it
+steps_of() {
   local n=0
   {
     while [ "$n" -lt "$1" ]; do
@@ -332,11 +271,7 @@ else fail "a script of $steps_many_lines lines of one length cost $steps_many co
 
 echo "merge-script-route: a command that sets twice as many names costs about twice the work to keep their values (#3772)"
 
-# Every value a command gives a name is kept for the second reading of its curl, wget and push
-# commands, and a long suite sets hundreds of names. Work counted as above, for the keeping
-# alone: a store that walks every value kept for each value added costs four times the work for
-# twice the names. The library is read afresh in the subshell, so the store starts empty.
-names_steps() {  # $1 = how many names ; prints the commands run to keep one value for each
+names_steps() {
   : > "$LONG/names-$1"
   (
     . "$HOOK_DIR/lib/merge-target.sh"
@@ -359,9 +294,6 @@ if [ "$names_few" -gt "$((names_few_count * 5))" ]; then pass
 else fail "control: keeping a value for each of $names_few_count names counted $names_few commands, too few to be the keeping, so the trap counted nothing"; fi
 if [ "$((names_many * 2))" -le "$((names_few * 5))" ]; then pass
 else fail "keeping a value for each of $names_many_count names cost $names_many commands where $names_few_count names cost $names_few: more than two and a half times the work for twice the names"; fi
-# What is kept is what was always kept: one value for each name, a value given again not kept
-# twice, a second value of a name kept beside the first, and no more values of one name than one
-# past what the fillings read, however many it is given.
 names_want=$((names_many_count + 1 + MT_HTTP_FILLINGS))
 if [ "$(cat "$LONG/names-$names_many_count.kept")" = "$names_want" ]; then pass
 else fail "after $names_many_count names were given one value each, one of them the same value again and another, and one of them 40 values more, $(cat "$LONG/names-$names_many_count.kept") values are kept, not $names_want"; fi

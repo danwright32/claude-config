@@ -16,15 +16,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# =================================================================================================
-# 8. A step killed just after any one of its writes, then run again, leaves what one whole run does
-#    (claude-config#4933). MERGE_AHEAD_KILL_AT=<n> kills the script outright just after its nth
-#    write lands, as a caller's bound kills it, so nothing it would have done next is done.
-# =================================================================================================
 H_TWO="$(printf 'a second tree' | shasum -a 256 | cut -d ' ' -f 1)"
 MERGED_AT=2033-05-18T04:00:00Z
-# Two ahead trees the same merge consumed, so a kill can also land between their two marks, each
-# held by a helper that has gone, with no push to main found after the merge.
 rec_world(){
   upd_world; after >/dev/null; entry_holder_gone
   jq -c --arg h "$H_TWO" '.h = $h' "$LD/ahead/$H.json" > "$LD/ahead/$H_TWO.json"
@@ -33,8 +26,6 @@ rec_world(){
 }
 record(){ bash "$MA" record-merge --repo "$R" --pr 2 --head "$NH" --now "$NOW" --sha "$MSQ" --merged-at "$MERGED_AT" 2>"$WORKDIR/stderr"; }
 mark_of(){ entry "$1" | jq -r '"\(.merged.sha) \(.merged.at) \(.merged.recorded)"'; }
-# The ledger's lines, each tree's mark, and what the sweep makes of them once the retention from the
-# merge has passed: a tree with no mark is read as never merged, and kept for ever.
 rec_state(){
   printf 'ledger=%s %s %s %s\n' "$(grep -c . "$LD/merged.jsonl" 2>/dev/null)" "$(mark_of "$H")" "$(mark_of "$H_TWO")" \
     "$(SWEEP_NOW=$(( $(jq -rn --arg a "$MERGED_AT" '$a | fromdateiso8601') + 7300 )) sweep | grep -o 'deleted=[0-9]* canceled=[0-9]* kept=[0-9]*')"
@@ -48,9 +39,6 @@ rec_world; MERGE_AHEAD_KILL_AT=1 record >/dev/null
 check_eq "#4976 a record run again over its own ledger line answers as the whole record did" "record-merge: recorded sha=$MSQ" "$(record)"
 check_eq "#4933 and writes no second ledger line" "1" "$(grep -c . "$LD/merged.jsonl")"
 check_eq "#4933 and writes the marks the killed record left unwritten" "$MSQ $MERGED_AT $NOW $MSQ $MERGED_AT $NOW" "$(mark_of "$H") $(mark_of "$H_TWO")"
-# A merge first recorded before GitHub said its commit, and recorded again with it, while the push
-# to main after it still runs: only a mark holding the commit lets the sweep find that push and keep
-# both trees for it.
 LATER=$((NOW + 60))
 rec_no_sha(){
   rec_world

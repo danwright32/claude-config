@@ -20,9 +20,6 @@ echo "merge-push-route: every merge gate the hooks block registers, an option th
 
 while IFS= read -r h; do
   [ -n "$h" ] || continue
-  # An option that makes a push send nothing, where git does not read it so: taken back by its
-  # --no- form, beside a cut short spelling of that form, beside a word the shell fills in, or on
-  # a push handed a setting of git's. Real git moved the remote's main for each of the first nine.
   while IFS='|' read -r repo cmd; do
     [ -n "$cmd" ] || continue
     case "$repo" in FEAT) repo="$FEAT" ;; MERGED) repo="$MERGED" ;; esac
@@ -41,7 +38,6 @@ MERGED|git push --tags --no-tags
 FEAT|git push --dry-run $(echo --no-dry-run) origin HEAD:main
 FEAT|git -c x.y=z push --dry-run origin HEAD:main
 UNDONE
-  # The last of an option and its --no- form decides, so these send nothing and pass as before.
   while IFS='|' read -r repo cmd; do
     [ -n "$cmd" ] || continue
     case "$repo" in FEAT) repo="$FEAT" ;; MERGED) repo="$MERGED" ;; esac
@@ -58,8 +54,6 @@ MERGED|git push --tags
 MERGED|git push --no-tags --tags
 QUIET
 done <<< "$merge_gates"
-# The long tail of an option that makes a push send nothing, through one gate. A push whose
-# options are not every one written out in full and known is no dry run and no deletion.
 while IFS='|' read -r repo cmd; do
   [ -n "$cmd" ] || continue
   case "$repo" in FEAT) repo="$FEAT" ;; MERGED) repo="$MERGED" ;; esac
