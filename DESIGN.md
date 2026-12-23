@@ -6661,15 +6661,22 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   own ahead test covers at the merge. The base's name is part of the match and of the hash a tree
   is named from: without it a tree built for main answered a check run with `--base release`,
   whose pass would then have been for a tree nobody built (review 2).
-- **A canceled run is never the branch's result.** A check that stops at its deadline leaves its
-  run going, and the next check's sweep cancels the run of a tree whose check is gone. Read back,
-  that cancel looked like the branch failing, and `gh run rerun --failed` was the only way on. So
-  a tree keeps the numbers of its canceled runs (`spent`: one the sweep canceled or found
-  canceled, and one a check read as canceled), `find_run` never adopts a run of those numbers,
-  and a check that adopts a tree whose result was canceled starts the workflow again on the same
-  branch. The check says a canceled run as not read, with "run this check again" as the way on.
-  A run that failed for its own reason is still read for as long as its branch stands, which is
-  what lets `gh run rerun --failed` be the remedy there.
+- **A run a sweep on this Mac canceled is never the branch's result, and any other canceled run
+  is (decided 2026-12-23 under the standing rule for this repository).** A check that stops
+  at its deadline leaves its run going, and the next check's sweep cancels the run of a tree
+  whose check is gone. Read back, that cancel looked like the branch failing, and `gh run rerun
+  --failed` was the only way on. So the sweep writes the run's number to the tree (`spent`)
+  before it sends the cancel and takes it back out where GitHub refuses the cancel, `find_run`
+  never adopts a run of those numbers, and a check that adopts a concluded tree holding such a
+  run (the second run of a failed tree's jobs, canceled after its check had gone) starts the
+  workflow again on the same branch. The first cut was wider and review 3 showed the cost: it
+  started every `cancelled` run again, and GitHub also ends a run as `cancelled` when a job
+  outgrows its own `timeout-minutes` (L853), so a workflow whose job always outgrows its limit
+  spent a whole run at every check and was never said as failing. A canceled run that no sweep
+  here recorded is now read as any other end is: failed, with its jobs and that note, and
+  nothing started again. The cost is that a run somebody canceled by hand reads as the branch's
+  failure until its jobs are run again. A run that failed for its own reason is still read for
+  as long as its branch stands, which is what lets `gh run rerun --failed` be the remedy there.
 - **`OFF` stops every write the check makes.** `opening` honored it and `sweep --only opening`
   did not, so with the file there the check's sweep still sent a cancel and a delete. The sweep
   now answers off and asks nothing, and the check asks for no sweep once `opening` answered off.
@@ -6677,9 +6684,16 @@ followed a CI check already failed on the opening commit. Dan chose the version 
 - **The check's sweep keeps its own notes.** `sweep --only opening` writes and answers from
   `sweep-unsaid-opening`, so the counts the line's sweep owes its own answer (`sweep-unsaid`) are
   never said, or cleared, by the check.
-- **Every call is bounded, the merge helper's way.** `lib/bounded-run.sh`, 60 seconds a call of
-  the merge line's script and a `gh api` call, 10 in the verdict, whose caller is a hook with 60
-  seconds in all. A stopped `opening` call holds at once and names the call: it had a minute, a
+- **Every call is bounded, the merge helper's way, and the verdict's looks at GitHub share one
+  bound (decided 2026-12-23 under the standing rule for this repository).** `lib/bounded-run.sh`,
+  60 seconds a call in the run: of the merge line's script, of `gh api`, of the list of the other
+  accounts gh is logged in as and of the read of another account's token. Review 3 measured the
+  last two outside the bound (the list has a 60 second limit of its own, the token read had
+  none), so a verdict that fell back to another account could outlast its gate's 40 seconds and
+  its hook's 60, and the refusal then named the budget and not the cause. The verdict now gives
+  all its looks at GitHub together 10 seconds: each call gets what is left, and a call with
+  nothing left is not made, which holds. A stopped `opening` call holds at once and names the
+  call: it had a minute, a
   second minute is not likelier to answer, and the next check adopts whatever it started. Both
   numbers are settings, not measurements.
 - **The check's branches are swept the line's way, by the line's code.** A passed tree's branch
@@ -6712,12 +6726,18 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   refuse every opening of the branch that adds it, which could then never merge. Against main it
   refuses nothing less, since main held nothing. New is read from GitHub, not from git: the
   repository's `default_branch` and the list of `.github/workflows` at it, through the shared
-  allowance and the bound, by the run and by the verdict alike so the two cannot disagree. The
+  allowance and the bound, by the run and by the verdict with the same code. They read at
+  different moments and under different bounds, so they can differ, and a verdict that cannot
+  read GitHub holds. The
   first build read the folder's `origin/HEAD`, or else origin's copy of the base, and review 2
   showed both wrong: a stale `origin/HEAD` and a base from before the workflow each made a
   workflow the default branch holds look new, which answered that no check was needed. The cost
-  is two reads in each run and each verdict, and a gate that now waits on GitHub for up to its
-  bound. Where GitHub cannot be read, nothing is taken for new and the head needs its pass.
+  is two calls of gh in each run and each verdict where the active account can read the
+  repository and five where another account has to be used, and a gate that now waits on GitHub
+  for up to its bound. Where GitHub cannot be read, nothing is taken for new and the head needs
+  its pass. An answer that is no list is unread as well: nothing at all with a clean exit was
+  once read as a default branch holding no workflow, which answered that no check was needed
+  (review 3, L215).
 - **A trial is a flag only a person sets.** `--ci-trial` runs the CI step alone for the branch's
   head and writes no record, so it can be tried in a repository that has the input without a
   pass appearing that the gate would read. Nothing in a repository can turn it on.

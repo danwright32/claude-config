@@ -1658,7 +1658,7 @@ cat > "$W/ghbin/gh" <<'EOS'
 printf '%s\n' "$*" >> "$GH_DIR/calls"
 case "$1 ${2:-}" in
   "auth status") cat "$GH_DIR/auth-status" 2>/dev/null; exit 0 ;;
-  "auth token") printf 'token-of-%s\n' "$4"; exit 0 ;;
+  "auth token") [ ! -f "$GH_DIR/token-sleep" ] || sleep "$(cat "$GH_DIR/token-sleep")"; printf 'token-of-%s\n' "$4"; exit 0 ;;
 esac
 if [ -f "$GH_DIR/only-account" ] && [ "${GH_TOKEN:-}" != "token-of-$(cat "$GH_DIR/only-account")" ]; then
   echo "gh: Not Found (HTTP 404)" >&2; exit 1
@@ -1670,6 +1670,7 @@ case "$1 ${2:-}" in
     printf '{"full_name":"acme/widget","default_branch":"%s"}\n' "$(cat "$GH_DIR/default-branch" 2>/dev/null || echo main)"; exit 0 ;;
   "api repos/acme/widget/contents/.github/workflows?ref="*)
     if [ -f "$GH_DIR/contents-fails" ]; then cat "$GH_DIR/contents-fails" >&2; exit 1; fi
+    [ ! -f "$GH_DIR/contents-empty" ] || exit 0
     names="$(git --git-dir="$GH_ORIGIN" ls-tree --name-only "refs/heads/${2##*ref=}:.github/workflows" 2>/dev/null)" || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     printf '%s\n' "$names" | jq -R -s -c 'split("\n") | map(select(length > 0) | {name: ., type: "file"})'; exit 0 ;;
   "api "*"/jobs"*) cat "$GH_DIR/jobs.json" 2>/dev/null || printf '{"jobs":[]}\n'; exit 0 ;;
@@ -1782,9 +1783,9 @@ mk_ci ci-canceled; G push -q origin HEAD:feat/x 2>/dev/null
 answer "canceled run=601 url=u runs=ci.yml=601=cancelled" > "$GH_DIR/ahead"
 ci_run
 check_eq "R2 a canceled run is not a pass" "1" "$RC"
-check "R2 it is named by the workflow, as a run that says nothing about the branch" "NOT READ: ci.yml: run 601 of origin/main plus $SHORT_NOW was canceled before it finished" "$OUT"
-check_not "R2 and it is never said as the branch's failure" "FAILED: ci.yml" "$OUT"
-check "R2 and what to do is to run the check again, which starts the workflow again" "Run this check again: it starts the workflow again on that tree" "$OUT"
+check "R2 a canceled run the merge line's script reads is failed, named by the workflow: one a sweep of this Mac canceled is never read" "FAILED: ci.yml: run 601 of origin/main plus $SHORT_NOW ended as cancelled" "$OUT"
+check "R2 saying that a job killed by its own time limit ends this way" "GitHub ends a run as cancelled when a job outgrows its own time limit" "$OUT"
+check_not "R2 and it does not say the workflow will be started again" "it starts the workflow again on that tree" "$OUT"
 check_not "R2 and nothing says it passed" "PASSED" "$OUT"
 verdict
 check_eq "R2 the verdict is a failure" "1" "$VRC"
@@ -1873,11 +1874,30 @@ check_eq "R2 a look at GitHub that never answers is not a pass" "1" "$RC"
 check "R2 the call that was stopped is named, with the bound" "gh api repos/acme/widget did not answer within 1s and was stopped" "$OUT"
 check "R2 as a workflow not read" "NOT READ: ci.yml: GitHub did not answer for acme/widget" "$OUT"
 check_eq "R2 and the merge line is asked for nothing" "0" "$(starts)"
+mk_ci ci-tokenhang; G push -q origin HEAD:feat/x 2>/dev/null
+printf 'work\n' > "$GH_DIR/only-account"
+printf 'github.com\n  Logged in to github.com account home (keyring)\n  - Active account: true\n  Logged in to github.com account work (keyring)\n  - Active account: false\n' > "$GH_DIR/auth-status"
+printf '15\n' > "$GH_DIR/token-sleep"
+t_before=$SECONDS
+PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS=3 verdict
+check "R2 a read of another account's token that never answers is stopped inside the verdict's bound, and named" "the read of another account's token did not answer within" "$VOUT"
+[ "$VRC" = 4 ] && [ $(( SECONDS - t_before )) -lt 12 ] && ok || bad "R2 the verdict is no pass, and its whole look at GitHub stayed inside its bound (exit $VRC, and it took $(( SECONDS - t_before ))s for a bound of 3)"
+answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
+PR_OPENING_CHECK_CALL_SECONDS=3 ci_run
+check_eq "R2 nor in the run, which holds the opening" "1" "$RC"
+check "R2 by the workflow's name, naming the call that was stopped" "NOT READ: ci.yml: GitHub did not answer for acme/widget (the read of another account's token did not answer within 3s and was stopped)" "$OUT"
+check_eq "R2 with the merge line asked for nothing" "0" "$(starts)"
+rm -f "$GH_DIR/token-sleep"
 mk_ci ci-vhang
 printf '5\n' > "$GH_DIR/gh-sleep"
-PR_OPENING_CHECK_VERDICT_CALL_SECONDS=1 verdict
+PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS=1 verdict
 check_eq "R2 the gate's reading of a GitHub that never answers is no pass" "4" "$VRC"
 check "R2 and it is stopped at its own bound, which it names" "gh api repos/acme/widget did not answer within 1s and was stopped" "$VOUT"
+mk_ci ci-vshare
+printf '2\n' > "$GH_DIR/gh-sleep"
+PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS=3 verdict
+check_eq "R2 the verdict's looks at GitHub share one bound, so two calls of two seconds each do not fit in three" "4" "$VRC"
+check "R2 and the list the second call asked for is said as not read" "Which workflows the default branch holds could not be read from GitHub" "$VOUT"
 rm -f "$GH_DIR/gh-sleep"
 mk_ci ci-nothing; G push -q origin HEAD:feat/x 2>/dev/null
 answer "off nothing-to-merge" > "$GH_DIR/ahead"
@@ -2043,6 +2063,13 @@ check_eq "the run holds it too" "1" "$RC"
 check "saying what could not be read" "Which workflows the default branch holds could not be read from GitHub (gh: the list was cut short)" "$OUT"
 check_not "and the workflow is never passed over as new" "it is new on this branch" "$OUT"
 rm -f "$GH_DIR/contents-fails"
+mk_ci ci-emptylist
+G mv .github/workflows/ci.yml .github/workflows/fresh.yml; G commit -q -m "its CI under a new name"
+: > "$GH_DIR/contents-empty"
+verdict
+check_eq "where GitHub answers the list of the default branch's workflows with nothing at all, no workflow is taken for new and the head needs its pass" "4" "$VRC"
+check "and the verdict says the list could not be read" "could not be read from GitHub (GitHub's list of the workflows on main in acme/widget could not be read)" "$VOUT"
+rm -f "$GH_DIR/contents-empty"
 mk_ci ci-stale
 ROOT="$(G rev-list --max-parents=0 HEAD)"
 G update-ref refs/remotes/origin/master "$ROOT"; G symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master

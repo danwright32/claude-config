@@ -1580,7 +1580,7 @@ advance(){   # advance <repo> <h>
 }
 
 cmd_opening(){
-  local repo="" base="" head="" wflist="" pid="" h e tip wf wfs v branch got was
+  local repo="" base="" head="" wflist="" pid="" h e tip wf wfs v branch got
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1607,8 +1607,7 @@ cmd_opening(){
     '[.[] | select(.repo == $repo and .base_ref == $base and .prs[1].head == $head and (.workflows | join(",")) == $w and (.state as $s | $live | index($s)))] | sort_by(.created) | last | .h // empty' 2>/dev/null)"
   if [ -n "$h" ]; then
     e="$(entry_get "$h")"
-    was="$(printf '%s' "$e" | jq -r 'if .state == "concluded" and .result != "passed" then (.result // "failed") else "" end')"
-    if [ -n "$was" ]; then
+    if [ "$(printf '%s' "$e" | jq -r '.state == "concluded" and .result != "passed"')" = true ]; then
       branch="$(printf '%s' "$e" | jq -r .branch)"; line_ref "$branch"
       got=""
       if api_s "repos/$repo/git/ref/heads/$branch"; then got="$(printf '%s' "$ans" | jq -r '.object.sha // empty' 2>/dev/null)"
@@ -1616,8 +1615,8 @@ cmd_opening(){
       if [ "$got" != "$(printf '%s' "$e" | jq -r '.merge_sha // ""')" ]; then
         entry_set "$h" '.state = "cleaned" | .why = "branch-gone" | .cleaned = $now' --argjson now "$now"
         h=""
-      elif [ "$was" = canceled ]; then
-        entry_set "$h" '.spent = (((.spent // []) + [.runs[]? | select(.conclusion == "cancelled") | .id | select(type == "number")]) | unique) | .runs = [] | .result = null | .state = "merged"'
+      elif [ "$(printf '%s' "$e" | jq -r '(.spent // []) as $s | any(.runs[]?; (.id | type) == "number" and (.id as $i | $s | index($i)) != null)')" = true ]; then
+        entry_set "$h" '.runs = [] | .result = null | .state = "merged"'
       fi
     fi
   fi
@@ -1940,7 +1939,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said gone_now="" rst only="" lh opening_entries
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said gone_now="" rst only="" lh opening_entries mine sent
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -2000,10 +1999,16 @@ cmd_sweep(){
     for id in $ids; do
       read_run "$repo" "$id" || { unread=$((unread + 1)); live=unread; continue; }
       [ "$r_head" = "$msha" ] || continue
-      if [ "$ledger" = opening ] && { [ "$r_status" != completed ] || [ "$r_conclusion" = cancelled ]; }; then
+      mine=""
+      if [ "$ledger" = opening ] && [ "$r_status" != completed ] \
+        && [ "$(entry_get "$h" | jq -r --argjson id "$id" '(.spent // []) | index($id) != null' 2>/dev/null)" != true ]; then
+        mine=1; sent="$uncanceled"
         entry_set "$h" '.spent = (((.spent // []) + [$id]) | unique)' --argjson id "$id"
       fi
       sweep_cancel "$repo" "$id" "$([ "$r_status" != completed ] && echo 1)"
+      if [ -n "$mine" ] && [ "$uncanceled" != "$sent" ]; then
+        entry_set "$h" '.spent = ((.spent // []) - [$id])' --argjson id "$id"
+      fi
     done
     case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now | .ended_by = "sweep"' --argjson now "$now" ;; esac
     case "$live" in running) kept=$((kept + 1)); continue ;; unread|uncanceled) continue ;; esac

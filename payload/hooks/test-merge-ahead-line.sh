@@ -1045,11 +1045,8 @@ check "#5640 a canceled run is canceled, never passed" "opening: canceled run=60
 put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$M\"}}"
 orerun
 out="$(opening)"
-check "#5640 the next check of that head starts the workflow again on the standing tree" "opening: running run=602 " "$out"
-check_eq "#5640 with a second start and no second branch or merge" "2 1 1" "$(callsof dispatches) $(callsof 'POST repos/acme/widget/git/refs') $(callsof 'POST repos/acme/widget/merges')"
-check_eq "#5640 and the canceled run is recorded as spent" "601" "$(oentry | jq -r '.spent | join(",")')"
-run_is 602 completed success "$M"
-check "#5640 and that run can pass" "opening: passed run=602 " "$(opening)"
+check "#5640 asked again, a run that ended canceled with no sweep of this Mac behind it is read as it ended: a job killed by its own time limit ends this way too" "opening: canceled run=601 " "$out"
+check_eq "#5640 with no second start, and nothing recorded as a sweep's" "1 0" "$(callsof dispatches) $(oentry | jq -r '(.spent // []) | length')"
 
 oworld; run_is 601 completed failure "$M"
 out="$(opening)"
@@ -1136,6 +1133,33 @@ check_not "#5640 and the run the sweep canceled is never read as this head's" "6
 check_eq "#5640 with a second start" "2" "$(callsof dispatches)"
 run_is 602 completed success "$M"
 check "#5640 so the rerun can pass" "opening: passed run=602 " "$(opening)"
+
+oworld; OPEN_PID="$DEAD" opening >/dev/null; run_is 601 completed cancelled "$M"
+osweep >/dev/null
+check_eq "#5640 a run the sweep finds already canceled, which it did not cancel, is not recorded as the sweep's" "0 0" "$(callsof "POST repos/$R/actions/runs/601/cancel") $(oentry | jq -r '(.spent // []) | length')"
+oworld; OPEN_PID="$DEAD" opening >/dev/null; status POST "repos/$R/actions/runs/601/cancel" 500
+out="$(osweep)"
+check_eq "#5640 a cancel GitHub refuses is counted as not canceled, and the run is not recorded as one the sweep canceled" "uncanceled=1 0" "$(sed -n 's/.* \(uncanceled=[0-9]*\) .*/\1/p' <<< "$out") $(oentry | jq -r '(.spent // []) | length')"
+status POST "repos/$R/git/refs" 422
+put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$M\"}}"
+put GET "repos/$R/git/commits/$M" "{\"parents\":[{\"sha\":\"$T\"},{\"sha\":\"$H2\"}]}"
+check "#5640 so the next check of that head reads the run still going" "opening: running run=601 " "$(opening)"
+check_eq "#5640 and starts no second one" "1" "$(callsof dispatches)"
+
+oworld; run_is 601 completed failure "$M"; OPEN_PID="$DEAD" opening >/dev/null
+run_is 601 in_progress null "$M"
+out="$(osweep)"
+check "#5640 a sweep cancels the second run of a failed tree's jobs once the check that held the tree is gone" "canceled=1" "$out"
+check_eq "#5640 recording that run as the sweep's, on a tree that stays concluded" "601 concluded" "$(oentry | jq -r '"\((.spent // []) | join(",")) \(.state)"')"
+run_is 601 completed cancelled "$M"
+put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$M\"}}"
+orerun
+out="$(opening)"
+check "#5640 the next check of that head starts the workflow again on the standing tree" "opening: running run=602 " "$out"
+check_not "#5640 and never answers with the run the sweep canceled" "601" "$out"
+check_eq "#5640 with a second start and no second branch or merge" "2 1 1" "$(callsof dispatches) $(callsof 'POST repos/acme/widget/git/refs') $(callsof 'POST repos/acme/widget/merges')"
+run_is 602 completed success "$M"
+check "#5640 and that run can pass" "opening: passed run=602 " "$(opening)"
 
 oworld; OPEN_PID="$DEAD" opening >/dev/null; : > "$MWR_LINE_DIR/OFF"; : > "$FX/gh-calls"
 check_eq "#5640 with the line switched off on this Mac the check's sweep writes nothing: no branch deleted, no run canceled, GitHub not asked" "sweep: off off-file calls=0|0" "$(osweep)|$(grep -c . "$FX/gh-calls" || true)"

@@ -174,7 +174,7 @@ CI_POLL_MAX="$(num_or "${PR_OPENING_CHECK_CI_POLL_MAX_SECONDS:-}" 180)"
 CI_SLICE=10
 CI_UNANSWERED=3
 CI_CALL="$(num_or "${PR_OPENING_CHECK_CALL_SECONDS:-}" 60)"
-CI_VERDICT_CALL="$(num_or "${PR_OPENING_CHECK_VERDICT_CALL_SECONDS:-}" 10)"
+CI_VERDICT_GITHUB="$(num_or "${PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS:-}" 10)"
 # For a suite only, under the hooks' test marker: a sleep that returns at once, the lessons review
 # asked of a stand in, fewer looks at a held lock, the time a record is stamped and aged by, a
 # shorter time between a watcher's looks, and a stand in every signal and every look at a process
@@ -438,6 +438,14 @@ ci_workflows(){
 ci_startable(){ grep -q -E $'^(run|skip)\t' <<< "$1"; }
 ci_unrun_words(){ sed -n 's/^Not run before the opening: /NOT RUN BEFORE OPENING: /p'; }
 ci_token=""; ci_slug=""; ci_said=""; ci_passed=""; ci_default=""; ci_reach_rc=""; ci_io=""; ci_bound="$CI_CALL"
+ci_until=""; ci_wait=""; ci_others=""; ci_tok=""
+ci_left(){
+  ci_wait="$ci_bound"
+  [ -n "$ci_until" ] || return 0
+  ci_wait=$(( ci_until - SECONDS ))
+  [ "$ci_wait" -gt 0 ]
+}
+ci_spent(){ printf 'the %s seconds this reading gives all its looks at GitHub were spent before %s' "$ci_bound" "$1"; }
 ci_libs(){
   # shellcheck source=gh-poll.sh
   . "$LIB_DIR/gh-poll.sh" 2>/dev/null || true
@@ -452,11 +460,15 @@ ci_libs(){
 ci_ask(){
   local run='. "$1/gh-allowance.sh" 2>/dev/null || exit 125; o="$2"; e="$3"; shift 3; gha_gh "$@" > "$o" 2> "$e" </dev/null'
   : > "$ci_io/ci.out" 2>/dev/null; : > "$ci_io/ci.err" 2>/dev/null
-  if [ -n "$ci_token" ]; then GH_TOKEN="$ci_token" bounded_run "$ci_bound" bash -c "$run" _ "$LIB_DIR" "$ci_io/ci.out" "$ci_io/ci.err" "$@"
-  else bounded_run "$ci_bound" bash -c "$run" _ "$LIB_DIR" "$ci_io/ci.out" "$ci_io/ci.err" "$@"; fi
+  if ! ci_left; then
+    printf '%s\n' "$(ci_spent "gh $* was asked")" > "$ci_io/ci.err"
+    return 124
+  fi
+  if [ -n "$ci_token" ]; then GH_TOKEN="$ci_token" bounded_run "$ci_wait" bash -c "$run" _ "$LIB_DIR" "$ci_io/ci.out" "$ci_io/ci.err" "$@"
+  else bounded_run "$ci_wait" bash -c "$run" _ "$LIB_DIR" "$ci_io/ci.out" "$ci_io/ci.err" "$@"; fi
   case "$BOUNDED_RC" in
-    124) printf 'gh %s did not answer within %ss and was stopped\n' "$*" "$ci_bound" > "$ci_io/ci.err" ;;
-    125) printf 'gh %s was not run: the bound on a call of it (%s seconds) is not a whole number above zero, or lib/gh-allowance.sh could not be loaded\n' "$*" "$ci_bound" > "$ci_io/ci.err" ;;
+    124) printf 'gh %s did not answer within %ss and was stopped\n' "$*" "$ci_wait" > "$ci_io/ci.err" ;;
+    125) printf 'gh %s was not run: the bound on a call of it (%s seconds) is not a whole number above zero, or lib/gh-allowance.sh could not be loaded\n' "$*" "$ci_wait" > "$ci_io/ci.err" ;;
   esac
   return "$BOUNDED_RC"
 }
@@ -467,24 +479,47 @@ ci_err(){
   printf '%s' "${line:-gh said nothing}" | cut -c1-300
 }
 ci_other_accounts(){
-  python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import drafts_until_turn as d; print("\n".join(d.other_accounts(d.gh_program(), None)))' "$LIB_DIR" 2>/dev/null </dev/null
+  local run='exec python3 -B -c "$1" "$2" 2>/dev/null </dev/null'
+  ci_others=""
+  if ! ci_left; then ci_said="$(ci_spent "the accounts gh is logged in as were listed")"; return 124; fi
+  bounded_run "$ci_wait" bash -c "$run" _ 'import sys; sys.path.insert(0, sys.argv[1]); import drafts_until_turn as d; print("\n".join(d.other_accounts(d.gh_program(), None)))' "$LIB_DIR"
+  case "$BOUNDED_RC" in
+    0) ci_others="$BOUNDED_OUT" ;;
+    124) ci_said="the list of the accounts gh is logged in as did not answer within ${ci_wait}s and was stopped" ;;
+  esac
+  return "$BOUNDED_RC"
+}
+ci_token_of(){
+  local run='. "$1/gh-allowance.sh" 2>/dev/null || exit 125; gha_gh auth token -u "$2" 2>/dev/null </dev/null'
+  ci_tok=""
+  if ! ci_left; then ci_said="$(ci_spent "another account's token was read")"; return 124; fi
+  bounded_run "$ci_wait" bash -c "$run" _ "$LIB_DIR" "$1"
+  case "$BOUNDED_RC" in
+    0) ci_tok="$BOUNDED_OUT" ;;
+    124) ci_said="the read of another account's token did not answer within ${ci_wait}s and was stopped" ;;
+  esac
+  BOUNDED_OUT=""
+  return "$BOUNDED_RC"
 }
 ci_reach_once(){
-  local rc name tok
+  local rc name
   ci_ask api "repos/$ci_slug"; rc=$?
   if [ "$rc" -ne 0 ]; then
     ci_said="$(ci_err)"
     [ "$rc" -ne "${GHA_STOP_EXIT:-75}" ] || return 75
     grep -q -E '\(HTTP (401|403|404)\)' "$ci_io/ci.err" 2>/dev/null || return 2
+    ci_other_accounts
+    [ "$?" -ne 124 ] || return 2
     rc=1
     while IFS= read -r name; do
       [ -n "$name" ] || continue
-      tok="$(gha_gh auth token -u "$name" 2>/dev/null </dev/null)" || tok=""
-      [ -n "$tok" ] || continue
-      ci_token="$tok"
+      ci_token_of "$name"
+      [ "$?" -ne 124 ] || return 2
+      [ -n "$ci_tok" ] || continue
+      ci_token="$ci_tok"; ci_tok=""
       if ci_ask api "repos/$ci_slug"; then rc=0; break; fi
       ci_token=""
-    done <<< "$(ci_other_accounts)"
+    done <<< "$ci_others"
     [ "$rc" -eq 0 ] || return 1
   fi
   ci_default="$(jq -r '.default_branch // empty' "$ci_io/ci.out" 2>/dev/null)"
@@ -510,8 +545,12 @@ ci_mark_new(){
         0)
           if ! [[ "$ci_default" =~ ^[A-Za-z0-9_./-]+$ ]]; then why="GitHub named no default branch for $ci_slug"
           elif ci_ask api "repos/$ci_slug/contents/.github/workflows?ref=$ci_default"; then
-            names="$(jq -r 'if type == "array" then .[] | select(.type == "file") | .name else error("not a list") end' "$ci_io/ci.out" 2>/dev/null)" \
-              || why="GitHub's list of the workflows on $ci_default in $ci_slug could not be read"
+            if jq -e 'type == "array"' "$ci_io/ci.out" >/dev/null 2>&1; then
+              names="$(jq -r '.[] | select(.type == "file") | .name' "$ci_io/ci.out" 2>/dev/null)" \
+                || why="GitHub's list of the workflows on $ci_default in $ci_slug could not be read"
+            else
+              why="GitHub's list of the workflows on $ci_default in $ci_slug could not be read"
+            fi
           elif ! grep -q -F '(HTTP 404)' "$ci_io/ci.err" 2>/dev/null; then why="$(ci_err)"
           fi ;;
         75) why="the look at GitHub was stopped for the allowance kept for merges" ;;
@@ -543,7 +582,7 @@ if [ "$verb" = verdict ]; then
       || { printf '%s names no commit of the repository at %s, so whether its CI must pass before the pull request opens could not be read.\n' "$sha" "$top"; exit 2; }
     ci_plan="$(ci_workflows "$top" "$ci_sha" 2>&1)" \
       || { printf 'The workflows of %s (.github/workflows) could not be read (%s), so whether its CI must pass before the pull request opens is not known.\n' "${ci_sha:0:7}" "$(printf '%s' "$ci_plan" | tr '\n' ' ' | cut -c1-300)"; exit 2; }
-    ci_bound="$CI_VERDICT_CALL"; ci_mark_new "$top"
+    ci_bound="$CI_VERDICT_GITHUB"; ci_until=$(( SECONDS + CI_VERDICT_GITHUB )); ci_mark_new "$top"
     ci_unread_said="$(awk -F'\t' '$1 == "unread" { printf " Which workflows the default branch holds could not be read from GitHub (%s), so no workflow of this head is counted as new on its branch.", $3 }' <<< "$ci_plan")"
     if ! ci_startable "$ci_plan"; then
       printf 'This repository has no whole repository checks (no payload/hooks/run-all-tests.sh beside payload/hooks/scanners-before-push.sh) and no pull request workflow the ahead start of the merge line can run before this opening (pull_request beside a workflow_dispatch that declares the ahead input, in .github/workflows at %s and on the default branch already), so no opening check is asked for.\n' "${ci_sha:0:7}"
@@ -1026,10 +1065,9 @@ ci_check(){
             ci_passed+="${ci_passed:+, }$file run $id"
             line="$file passed on $tree as run $id (https://github.com/$ci_slug/actions/runs/$id)."
             notes+="$line"$'\n'; say "$line"
-          elif [ "$how" = cancelled ]; then
-            unread_add "$file" "run $id of $tree was canceled before it finished (https://github.com/$ci_slug/actions/runs/$id), which says nothing about this branch, so it is counted neither as passed nor as failed. Run this check again: it starts the workflow again on that tree, and never reads a canceled run as the branch's result"
           else
             jobs="$(ci_failed_jobs "$id")"
+            [ "$how" != cancelled ] || jobs="${jobs:-no job of it is listed as failed}. GitHub ends a run as cancelled when a job outgrows its own time limit, as well as when somebody or a newer run cancels it, and no sweep on this Mac canceled this one, so it is read as this branch's until a run of that tree passes"
             fail_add "$file" "run $id of $tree ended as ${how:-no result}: ${jobs:-no job of it is listed as failed}. https://github.com/$ci_slug/actions/runs/$id Where the failure is not this branch's (a flaky job, a runner that died), run its failed jobs again with gh run rerun $id --repo $ci_slug --failed, then run this check again, which reads that run while its branch under merge-line/ stands and starts the workflow again once a sweep has taken the branch"
           fi
         done <<< "$ci_files"

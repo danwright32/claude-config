@@ -8121,11 +8121,17 @@ run's changes against the first parent, so a pass there would skip gates. Dan's 
 3. Waits for each run. A run that ended as `success` passes, and the record notes the workflow
    and its run's number. An end that is the run's own (failure, timed out, skipped, neutral,
    action required) fails the check and names the workflow, the run, each job that did not pass
-   and the command that runs the failed jobs again. A canceled run says nothing about the branch,
-   so it is held as not read, never as the branch's failure, and the next check of that head
-   starts the workflow again on the tree that still stands: the tree records each canceled run's
-   number (one the check read as canceled, and one a sweep canceled after the check that started
-   it had gone) and no later check reads a run of that number. A base and head GitHub cannot
+   and the command that runs the failed jobs again. A run a sweep on this Mac canceled (the
+   check's own, or the merge line's full sweep, which takes the check's trees the same way) says
+   nothing about the branch: the sweep writes the run's number to the tree (`spent`, in the
+   `opening/` ledger) before it sends the cancel, and takes it back out where GitHub refuses the
+   cancel. No check reads a run of such a number, and the next check of that head starts the
+   workflow again on the tree that still stands. Any other canceled run fails the check as any
+   other end does, with its jobs named and the note that GitHub also ends a run as `cancelled`
+   when a job outgrows its own time limit (L853), and nothing is started again for it (decided
+   2026-12-23 under the standing rule for this repository: starting every canceled run again
+   spent a whole run at each check on a workflow whose job always outgrows its limit, and never
+   said that it fails). A base and head GitHub cannot
    merge, a start GitHub refuses, calls GitHub does not answer on three looks in a row, an answer
    from the merge line's script the check cannot read, a look stopped for the allowance kept for
    merges, a repository no account gh is logged in as can read, the merge line switched off on
@@ -8134,11 +8140,15 @@ run's changes against the first parent, so a pass there would skip gates. Dan's 
    reads it.
 
 Each call is bounded. Every call of the merge line's script the check makes for a tree
-(`opening`, `sweep`) and every `gh api` call of its own runs through `lib/bounded-run.sh`, as the
-merge helper's calls do, for at most 60 seconds (`PR_OPENING_CHECK_CALL_SECONDS`), and for at most
-10 in the verdict the gate reads (`PR_OPENING_CHECK_VERDICT_CALL_SECONDS`), whose hook has 60
-seconds in all. An `opening` call or a look at GitHub stopped at its bound holds the opening and
-names the call and the bound. Both numbers are settings, not measurements.
+(`opening`, `sweep`), every `gh api` call of its own, the list of the other accounts gh is logged
+in as and the read of another account's token run through `lib/bounded-run.sh`, as the merge
+helper's calls do, for at most 60 seconds each in the run (`PR_OPENING_CHECK_CALL_SECONDS`). The
+verdict the gate reads gives all of its looks at GitHub together 10 seconds
+(`PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS`), however many calls that is, since its gate has 40
+seconds and its hook 60 in all (decided 2026-12-23 under the standing rule for this repository):
+each call gets what is left of the 10, and a call that would start with nothing left is not made.
+An `opening` call or a look at GitHub stopped at its bound, or not made for it, holds the opening
+and names the call and the bound. Both numbers are settings, not measurements.
 
 The check's trees are kept apart from the line's. Their entries live in
 `~/.claude/state/merge-line/<owner>/<repo>/opening/`, beside the line's `ahead/` ledger, so the
@@ -8171,12 +8181,18 @@ declares the input and is new on the branch is named the same way and not held (
 once its file is on the default branch, so holding it would refuse every opening of the branch
 that adds it, which could then never merge. New means GitHub's default branch has no workflow
 file of that name, and GitHub is asked: the repository, for its `default_branch`, and then the
-list of `.github/workflows` at that branch, two reads through the shared allowance and under the
-bound above, in the run and again in the verdict the gate reads, and only where the head holds a
-workflow the check would start. This folder's `origin/HEAD` and the base decide nothing: a stale
+list of `.github/workflows` at that branch, through the shared allowance and under the bound
+above, in the run and again in the verdict the gate reads, and only where the head holds a
+workflow the check would start. That is two calls of gh where the active account can read the
+repository, and five where it cannot and another account can (the first read, the list of
+accounts, that account's token, the read again as that account, the list), with two more for each
+further account tried. This folder's `origin/HEAD` and the base decide nothing: a stale
 `origin/HEAD`, or none, once made a workflow the default branch holds look new. Where GitHub
 cannot be read, no workflow is taken for new, so the head needs its pass, and the run and the
-verdict say what could not be read. A repository whose pull request workflows are
+verdict say what could not be read. An answer that is not a list (nothing at all with a clean
+exit, `null`, an object) is not read: only a list GitHub answered, an empty one included, or its
+404 for the folder says what the default branch holds (decided 2026-12-23 under the standing
+rule for this repository). A repository whose pull request workflows are
 all of those three kinds is asked for nothing, as before, and the gate says
 `NOT RUN BEFORE OPENING` for each. Workflows that cannot be read refuse the opening.
 
@@ -8193,8 +8209,8 @@ active account is never changed. The waits take the check's injected sleep and c
 (`PR_OPENING_CHECK_SLEEP`, `PR_OPENING_CHECK_CLOCK`, under the hooks' test marker), so no test
 waits. What it costs: one ahead run of each such workflow per opening, on the runner that
 repository's CI already uses, which the pull request's own run then repeats once it opens; about
-five API calls to build the tree; and the two reads of the default branch's workflows, in each
-run and each verdict. What it cannot see: an ahead pass covers only what a workflow runs when it
+five API calls to build the tree; and the reads of the default branch's workflows (two calls of
+gh, or five where another account has to be used), in each run and each verdict. What it cannot see: an ahead pass covers only what a workflow runs when it
 is started ahead, which can be fewer jobs than its pull request run. The work scheduling app's
 CI skips its live checks and its security scan when started ahead, and the work bidding app's
 skips every job it runs only for a pull request, so those can still fail after the opening, as
