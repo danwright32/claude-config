@@ -11,17 +11,6 @@
 # repository standing in for the remote, with its tools on PATH and with nothing able to read the
 # command. Each repository and script file is made by the harness function named where it is made,
 # so the rows on either side of it read the state they always read.
-#
-# test-merge-push-route.sh held every case of this reading, 3,769 checks, until on 2026-12-04 it took
-# 752 s on GitHub's runners (725 s on this Mac), past the 600 s line the suite cost guard draws at
-# half of run-all-tests.sh's 1,200 second wall limit (claude-config#3575, L315). Its sections are now
-# six suites, dealt by their measured cost: test-merge-push-route.sh itself (the reader's answers),
-# -gates and -gates-front (the rows of every merge gate the hooks block registers, -gates-front
-# dealt again into -gates-front, -gates-pipe and -gates-undone in claude-config#5662), and -zsh,
-# -zsh-gates and -zsh-gates-push (a word only zsh reads in front of a command; the last two hand
-# every merge gate each form of it). Every check is as it was, and a comment saying "above" or
-# "below" means in whichever of the six holds it. The world they all run in, the throwaway
-# repositories and script files and the gates' stand ins, is lib/merge-push-route-harness.sh.
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

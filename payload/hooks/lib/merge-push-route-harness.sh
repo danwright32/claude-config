@@ -3,17 +3,6 @@
 # merge-push-route-harness.sh: the one world the suites of a push that lands another branch on the
 # default branch run in (claude-config#3772).
 #
-# test-merge-push-route.sh held every case of this reading, 3,769 checks, until on 2026-12-04 it took
-# 752 s on GitHub's runners (725 s on this Mac), past the 600 s line the suite cost guard draws at
-# half of run-all-tests.sh's 1,200 second wall limit (claude-config#3575, L315). Its sections are now
-# six suites, dealt by their measured cost: test-merge-push-route.sh itself (the reader's answers),
-# -gates and -gates-front (the rows of every merge gate the hooks block registers, -gates-front
-# dealt again into -gates-front, -gates-pipe and -gates-undone in claude-config#5662), and -zsh,
-# -zsh-gates and -zsh-gates-push (a word only zsh reads in front of a command; the last two hand
-# every merge gate each form of it). Every check is as it was, and a comment saying "above" or
-# "below" means in whichever of the six holds it. The world they all run in, the throwaway
-# repositories and script files and the gates' stand ins, is lib/merge-push-route-harness.sh.
-#
 # Sourced, never run, after the suite has armed its own deadline (lib/suite-deadline.sh) and set
 # HOOK_DIR to the hooks folder. Sourcing it sets WORK, a throwaway folder removed when the suite
 # exits, with this Mac's git settings shut out and the refused sign in ledger kept inside it;
