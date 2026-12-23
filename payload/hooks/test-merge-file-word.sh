@@ -581,8 +581,8 @@ nopy_reads() {
     printf "merge=%s runs=%s untold=%s" "$merge" "$runs" "$untold"' _ "$1" "$FEAT" 2>&1 )
 }
 for inside in 'echo git push origin HEAD:main' 'echo gh pr merge 7 --squash' 'cat push.sh' 'echo hello'; do
-  for form in 'bash @W@' 'source @W@' 'bash < @W@'; do
-    word="${form//@W@/=($inside)}"; twin="${form//@W@/<($inside)}"
+  for front in 'bash ' 'source ' 'bash < '; do
+    word="$front"'=('"$inside"')'; twin="$front"'<('"$inside"')'
     got="$(nopy_reads "$word")"; want="$(nopy_reads "$twin")"
     if [ "$got" = "$want" ]; then pass; else fail "with no python3 [$word] is answered [$got] and [$twin] is answered [$want]"; fi
   done
