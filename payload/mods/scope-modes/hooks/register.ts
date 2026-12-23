@@ -4,7 +4,6 @@ import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutS
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { ghApiOf, judgeAdminMerge } from './adminmerge.ts'
 import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeployStore } from './deploynight.ts'
-import { gateOf, judgeRequiredLabel, openedFrom } from './requiredlabel.ts'
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { unreadMorningPicker } from './unread.ts'
@@ -41,8 +40,6 @@ import {
   pinnedMergesOf,
   type PinnedMerge,
   nightRepos,
-  noCheckoutSaid,
-  postRefusal,
   QUESTION_MS,
   readRepoLists,
   REPO_LIST_FILE,
@@ -54,7 +51,8 @@ import {
 } from './mergedeploy.ts'
 import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
-import { committedHosts, groupAfter, tabsAfter, type Browser, type BrowserTabs, type TabsAcross, type TestHosts } from './browser.ts'
+import { branchMergedBy } from './branchmerged.ts'
+import { expandCommands } from './nightbans.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
 import {
@@ -1589,36 +1587,24 @@ const overnightCheck = async ($: EngineInterface, record: SleepRecord | null, re
   return parts.join(' ')
 }
 
-// What the overnight rules ask of the disk (#834): the one GitHub repository a folder's remotes
-// name, whether a folder is a primary checkout, and what stands at a path (#4382): nothing, a file,
-// or a folder, which is in a checkout or in none by mod-kit's walk. The walk climbs from a path
-// asking only for a .git entry, so it answers none for a path with nothing at it too, and is asked
-// only once a folder is seen there. A read that fails, or a path that is neither a file nor a
-// folder, is null, which refuses.
 const lookOf = ($: EngineInterface): Look => ({
   repoOf: dir => folderRepo($, dir),
+  branchMerged: branchMergedBy({
+    run: argv => run($, argv),
+    api: ghApiOf(argv => run($, argv)),
+    repoOf: dir => folderRepo($, dir),
+    github: githubOf($),
+    defaultBranchOf: async dir => {
+      const b = await $.modkit.branch({ path: dir }).catch(() => null)
+      return b && 'defaultBranch' in b ? b.defaultBranch : null
+    },
+  }),
   isPrimary: async dir => {
     const r = await run($, ['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])
     return r.exitCode === 0 ? primaryFrom(r.stdout) : null
   },
-  standing: async dir => {
-    try {
-      if (!(await $.fs.exists(dir))) return 'missing'
-      const { kind } = await $.fs.stat(dir)
-      if (kind !== 'dir') return kind === 'file' ? 'file' : null
-      return (await $.modkit.workingTree({ path: dir })) === null ? 'none' : 'checkout'
-    } catch {
-      return null
-    }
-  },
 })
 
-// The Chrome tabs this session created (#2064), with the host each one's page was last seen on, so
-// sleep mode lets a session check its own work in its own tab on a test host (browser.ts). Kept in
-// $.state, which survives a hot reload, and recorded awake too, so a tab made before bed is still
-// the session's own. Each Chrome call is remembered by its tool_use_id until its result row arrives.
-const CHROME = 'mcp__claude-in-chrome__'
-const chromeCalls = new Map<string, { tool: string; input: Record<string, unknown>; at: number }>()
 // The calls auto mode's check gave no verdict on tonight (#3158), by callKey, each with the
 // toolUseIds of its refusals, and a later identical call by its tool_use_id until its result row
 // arrives: run without an error, it is noted redone. Kept in memory only, so a refusal made before a
@@ -1644,129 +1630,25 @@ const noteRedone = async ($: EngineInterface, toolUseId: string, isError: boolea
     $.ui.log(`scope-modes: a refused call that later ran could not be noted (${msg(err)}), so the morning report lists it as not done`, { to: 'debug' })
   }
 }
-// How long a Chrome call still waiting on its result counts as possibly moving its tab: calls sent
-// at once are judged within moments of each other, and a call refused elsewhere, whose result row
-// may never reach this mod, must not hold its tab for ever.
-const PENDING_MS = 60_000
-const resultTexts = (content: unknown): string[] =>
-  typeof content === 'string'
-    ? [content]
-    : Array.isArray(content)
-      ? content.flatMap(c => (c && typeof c === 'object' && (c as { type?: unknown }).type === 'text' ? [String((c as { text?: unknown }).text ?? '')] : []))
-      : []
-// Written by version, so two results landing at once both count (assume it runs twice). The tabs
-// the session's own action opened (#3099) are a second record, written after the first and judged
-// against it as just written, so a tab this same result created is never also one it opened, and
-// against the record that write replaced, the tabs the session had when the call ran, so a batch
-// that clicked in its own tab and then closed it still acted in a tab of its own (#3121).
-const recordTabs = async ($: EngineInterface, tool: string, input: Record<string, unknown>, texts: string[]) => {
-  let tabs: TabsAcross | undefined
-  for (let i = 0; i < 5 && !tabs; i++) {
-    const held = await $.state.get({ plugin: 'scope-modes', key: 'browserTabs' })
-    const before: BrowserTabs = held.value ?? {}
-    const after = tabsAfter(before, tool, input, texts)
-    if ((await $.state.set({ plugin: 'scope-modes', key: 'browserTabs' }, after, { ifVersion: held.version })).isSet) tabs = { before, after }
-  }
-  if (!tabs) throw new Error('the record of Chrome tabs kept changing underneath five writes in a row')
-  for (let i = 0; i < 5; i++) {
-    const held = await $.state.get({ plugin: 'scope-modes', key: 'browserGroup' })
-    const next = groupAfter(held.value ?? null, tabs, tool, input, texts)
-    if ((await $.state.set({ plugin: 'scope-modes', key: 'browserGroup' }, next, { ifVersion: held.version })).isSet) return
-  }
-  throw new Error("the record of the tabs this session's own action opened kept changing underneath five writes in a row")
-}
-// The project's hosted test hosts, from CLAUDE.md as the default branch holds it, never the working
-// copy: a session must not add a host by editing the file overnight. The default branch is the one
-// origin/HEAD names, through mod-kit's one reader; when it names none, or anything cannot be read,
-// no host is listed, with no guess at main (fail closed, Dan, 2026-11-03). What could not be read
-// is said as unreadable, with why, never as a list naming nothing (#2146, L11).
-const committedTestHosts = async ($: EngineInterface): Promise<TestHosts> => {
-  let root: string | null
-  try {
-    root = (await $.session.repo())?.root ?? null
-  } catch (err) {
-    return { unreadable: `this session's repository could not be found (${msg(err)}), so no CLAUDE.md was read` }
-  }
-  // A session in no repository has no CLAUDE.md to list anything.
-  if (!root) return []
-  const b = await $.modkit.branch({ path: root }).catch((err: unknown) => ({ unreadable: msg(err) }))
-  if (!b) return []
-  if ('unreadable' in b) return { unreadable: `the default branch of ${root} could not be read (${b.unreadable}), so its CLAUDE.md was not read` }
-  if (!b.defaultBranch) return { unreadable: `${root} names no default branch for origin, so its CLAUDE.md was not read` }
-  const ref = `origin/${b.defaultBranch}`
-  return committedHosts(ref, root, await run($, ['git', '-C', root, 'show', `${ref}:CLAUDE.md`]))
-}
-// A record that cannot be read is no tabs, which refuses every call needing one (fail closed). A
-// call judged at tool.call (self, its tool_use_id) is also judged as though every other Chrome call
-// still waiting on its result had moved its tab, so two calls sent at once (a click and a page read)
-// cannot both be judged against where the tab was before either ran.
-const browserOf = async ($: EngineInterface, self?: string): Promise<Browser> => {
-  let tabs: BrowserTabs = {}
-  try {
-    tabs = (await $.state.get({ plugin: 'scope-modes', key: 'browserTabs' })).value ?? {}
-  } catch {
-    tabs = {}
-  }
-  if (self !== undefined) {
-    const now = await $.clock.now()
-    for (const [id, c] of chromeCalls) if (id !== self && now - c.at < PENDING_MS) tabs = tabsAfter(tabs, c.tool, c.input, [])
-  }
-  // The tabs its own action opened (#3099), which it may close. A record that cannot be read closes
-  // none of them, and is said as unreadable with why, never as a tab it did not open (L11).
-  let opened: Browser['opened']
-  try {
-    opened = (await $.state.get({ plugin: 'scope-modes', key: 'browserGroup' })).value?.opened ?? []
-  } catch (err) {
-    opened = { unreadable: `the record of the tabs its own action opened could not be read (${msg(err)})` }
-  }
-  return { tabs, listed: await committedTestHosts($), opened }
-}
-
-// Why a call is on Dan's overnight list (#834), from the call as a tool call or a permission
-// request carries it, or undefined when it is not. `note` takes what a judge says beside allowing
-// the call (#3439), for the caller that will see the call run.
-const overnightWhy = async ($: EngineInterface, tool: string, input: Record<string, unknown>, note?: (text: string) => void): Promise<string | undefined> => {
-  if (tool.startsWith(CHROME)) {
-    const self = typeof input.tool_use_id === 'string' && input.tool_use_id ? input.tool_use_id : undefined
-    return overnightRefusal({ tool, input, raw: '', commands: [], writes: NO_WRITES, cwd: '', home: '', read: text => readCommands($, text), browser: await browserOf($, self) }, lookOf($))
-  }
+const overnightWhy = async ($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<string | undefined> => {
   const raw = tool === 'Bash' ? String(input.command ?? '') : ''
   const cwd = await $.session.cwd()
   const home = (await $.env.get('HOME')) ?? ''
-  // GH_REPO as gh reads it, through mod-kit's one reader (#961); a reader that fails is a repository
-  // that cannot be read, which refuses every write naming none itself (L42).
   const spelling = (await $.env.get('GH_REPO')) || undefined
   const ghRepo = spelling === undefined ? undefined : await $.modkit.ghRepo({ spelling }).catch(() => null)
-  // GH_HOST as the session's own environment sets it (#4382): gh sends every call naming no host
-  // there, so the rules refuse a write while it names another host than github.com.
   const ghHost = (await $.env.get('GH_HOST')) || undefined
-  // A comment or a new issue from a folder that is no checkout (#4382) is judged by the lists the
-  // sleep record carries and by whether this session is one of its workers, in mergedeploy.ts. A
-  // record that is no night's, or cannot be read, refuses.
-  const nightPost = async (repo: string) => {
-    const reading = await sleepNow($)
-    if (reading.state !== 'asleep') return reading.state === 'unreadable' ? reading.why : 'the sleep record no longer holds a night'
-    return postRefusal(reading.record.repos, reading.record.workers?.includes(await $.session.id()) === true, repo)
-  }
   // An admin merge (#2125) is judged by the lists the sleep record carries (none when it is not
   // asleep or cannot be read, which refuses) and GitHub's answers, all in adminmerge.ts.
   const adminMerge = async (g: ModKitGh, repo: string) => {
     const reading = await sleepNow($)
     return judgeAdminMerge(reading.state === 'asleep' ? reading.record.repos : undefined, g, repo, ghApiOf(argv => run($, argv)), link => $.modkit.linkRepo({ link }))
   }
-  // A label set on a PR (#3439) is judged by the repository's own merge gate, asked through its
-  // library in the hooks installed on this Mac, and by this session's record of the PRs it opened,
-  // all in requiredlabel.ts. A gate or a record that cannot be read refuses. What the judge says
-  // beside allowing a label goes to `note`, for the result of the call.
-  const requiredLabel = (g: ModKitGh, repo: string) =>
-    judgeRequiredLabel(g, repo, gateOf(argv => run($, argv), home), openedFrom(async () => (await $.state.get(openedRef)).value), link => $.modkit.linkRepo({ link }), note)
   return overnightRefusal(
-    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge, requiredLabel, nightPost },
+    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge },
     lookOf($),
   )
 }
 // `kept`: the call is kept in this session's state and put to Dan when sleep mode ends (#1665).
-// Code the reader could not read is told how to be written so that it can be (#3287, readableWay).
 const overnightDeny = (what: string, kept = false) =>
   `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
 
@@ -2241,10 +2123,7 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   let s = `Sleep mode is on until ${endSaid(record.until, now)}.${unstarted ? ` ${unstarted}` : ''} Enrolled to work overnight: ${enrolled}.`
   if (e.left) s += ` Not enrolled: ${e.left} session${e.left === 1 ? '' : 's'} that ${e.left === 1 ? 'is' : 'are'} not interactive or ${e.left === 1 ? 'has' : 'have'} not said.`
   if (e.unknown) s += ` Other sessions may be missing: ${e.unknown}.`
-  // A worker with a goal that stands in no checkout (#4382) can write to GitHub only as the overnight
-  // rules let a post from there, so where it can is said before Dan sleeps.
-  const rootless = e.seats.filter(seat => seat.root === null && Object.hasOwn(goals.goals, seat.id)).map(seat => goals.names[seat.id] ?? 'another session')
-  s += goals.said + startSaid + closedSentence(repos) + noCheckoutSaid(rootless, repos) + issues.said + unnoted + tookOver
+  s += goals.said + startSaid + closedSentence(repos) + issues.said + unnoted + tookOver
   // This session's report, when it works tonight (#1287), is named before the start renders it, so
   // it exists from the first minute, header first, and a night that ends badly still has one (#835, L10).
   const works = e.workers.includes(self)
@@ -6018,8 +5897,7 @@ const lessonApproval = async ($: EngineInterface, tool: string, input: Record<st
 // What the modes on make of one tool call: the refusal to answer it with, or undefined to let it run,
 // or the cleanup answers (#1051) it runs on, which are used up once it has run (useCleanups).
 type Judged = { tool: string; input: Record<string, unknown>; toolUseId: string; scope: ScopeModesScope | null; away: boolean; asleep: boolean }
-// `notes`: what a judge said beside allowing the call (#3439), which goes on the call's result.
-type Verdict = { deny: string } | { cleanups: ScopeModesCleanup[]; notes: string[] } | undefined
+type Verdict = { deny: string } | { cleanups: ScopeModesCleanup[] } | undefined
 const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   const { tool, input, toolUseId, scope, away, asleep } = j
   let cleanupsLet: ScopeModesCleanup[] = []
@@ -6116,15 +5994,9 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   }
   // Asleep (#834): what Dan bans while he sleeps is refused in every session, whatever the
   // permission step beneath would say, since a session's own prompts are approved overnight.
-  const notes: string[] = []
   if (asleep) {
-    // One line naming a label twice is told once.
-    const what = await overnightWhy($, tool, input, text => {
-      if (!notes.includes(text)) notes.push(text)
-    })
+    const what = await overnightWhy($, tool, input)
     if (what) {
-      // A refused Chrome call never runs, so it moves no tab (#2064).
-      chromeCalls.delete(toolUseId)
       // Kept for this session's morning, where Dan is asked whether to do it now (#1665): on
       // 2026-10-24 the refused branch deletes, pull request close and check rerun reached nobody.
       const kept = await keepBanned($, tool, input, raw, what)
@@ -6132,7 +6004,7 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
       return { deny: overnightDeny(what, kept) }
     }
   }
-  return cleanupsLet.length || notes.length ? { cleanups: cleanupsLet, notes } : undefined
+  return cleanupsLet.length ? { cleanups: cleanupsLet } : undefined
 }
 
 // Dan's cleanup answer (#1051) is used up, and that said, only once the checkout is on its branch
@@ -6842,8 +6714,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A Chrome call's result row updates the record of the session's tabs (#2064). A subagent's rows
-  // count too: its tabs are the session's, in the same tab group.
   on('session.append', { door: 'tool-result' }, async ($, e, next) => {
     for (const b of e.message.content) {
       const block = b as { type?: string; tool_use_id?: unknown; content?: unknown; is_error?: unknown }
@@ -6851,10 +6721,6 @@ export const register: Register = on => {
       // The night's report read without an error is the morning's judgment able to run (#4613).
       if (judgeReads.delete(block.tool_use_id) && block.is_error !== true && morningPickers?.judge !== undefined) morningPickers.judged = true
       await noteRedone($, block.tool_use_id, block.is_error === true)
-      const made = chromeCalls.get(block.tool_use_id)
-      if (!made) continue
-      chromeCalls.delete(block.tool_use_id)
-      await recordTabs($, made.tool, made.input, resultTexts(block.content)).catch(err => $.ui.log(`scope-modes: the record of Chrome tabs could not be updated: ${msg(err)}`))
     }
     return next(e)
   })
@@ -6863,7 +6729,6 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const tool = String(e.tool)
     const toolUseId = String(input.tool_use_id ?? '')
-    if (tool.startsWith(CHROME) && toolUseId) chromeCalls.set(toolUseId, { tool, input, at: await $.clock.now() })
     // A Read of the night's report in the morning turn that must judge it (#4613), settled on its result.
     if (tool === 'Read' && toolUseId && morningPickers?.judge !== undefined && input.file_path === morningPickers.judge) judgeReads.add(toolUseId)
 
@@ -6943,7 +6808,7 @@ export const register: Register = on => {
     // An overnight proposal being filed (#1389), claimed for this session first: where it is
     // recorded filed once gh made it. The words are a cheap first look; the reader decides.
     let filing: { dir: string } | null = null
-    const go = async (cleanups: readonly ScopeModesCleanup[] = [], said: readonly string[] = []) => {
+    const go = async (cleanups: readonly ScopeModesCleanup[] = []) => {
       // The morning picker this mod built (#4561), told to the letter by what its own state keeps:
       // its rows are read from it, and never by the numbers in a label.
       let ownMorning: KeptMorning | undefined
@@ -7002,9 +6867,7 @@ export const register: Register = on => {
       if (cleanups.length && !r.deny) await useCleanups($, cleanups)
       // Notes a scope mode command left mid turn (#3136) reach the model with the main conversation's
       // next tool result; a subagent's result is not the main conversation's, and a refusal carries none.
-      // What a judge said beside allowing this call (#3439) goes with its own result, to whichever of
-      // the session or its agents made it; a refusal here or beneath carries none, as the call never ran.
-      const own = r.deny ? [] : [...said, ...picked]
+      const own = r.deny ? [] : picked
       const held = input.agentId !== undefined || r.deny || !mid.notes.length ? [] : takeNotes(mid)
       if (!own.length && !held.length) return r
       return { ...r, context: [...(r.context ?? []), ...own, ...held] } as typeof r
@@ -7021,7 +6884,7 @@ export const register: Register = on => {
     if (sleeping.state === 'asleep' && raw) {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
-        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await readCommands($, raw), raw))
+        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await expandCommands(await readCommands($, raw), text => readCommands($, text)), raw))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is
@@ -7163,7 +7026,7 @@ export const register: Register = on => {
         $.ui.log(`scope-modes: a merge let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
       }
     }
-    return go(verdict?.cleanups ?? [], verdict?.notes ?? [])
+    return go(verdict?.cleanups ?? [])
     // #3655: a hook cut for time, or one that throws outside the try above, is refused here. A
     // TaskStop is the one call this catch does not refuse (`mine`): by the same decision (#1495,
     // "when scope modes' own check of a TaskStop errors, the stop is let through") the catch answers
