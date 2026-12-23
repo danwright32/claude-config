@@ -10,7 +10,7 @@ esac
 EOF
 chmod +x "$WORK/bin/gh"
 export BRM_SLEEP=true BRM_READ_BUDGET_SECONDS=3600
-json() { printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
+json() { printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.buffer.read().decode("utf-8", "replace")))'; }
 gate() {
   local out rc
   out="$(printf '{"tool_name":"Bash","tool_input":{"command":%s},"cwd":%s}' "$(json "$2")" "$(json "$REPO")" \
