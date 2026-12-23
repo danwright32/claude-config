@@ -987,7 +987,7 @@ check_eq "#4976 and leaves the tree it could not note unmarked" "canceled" "$(en
 rm -f "$LD/sweep-unsaid.lock"
 check "#4976 the next sweep counts that deletion" "deleted=1 canceled=0 kept=0" "$(sweep_listed)"
 
-OH="$(printf 'opening %s %s %s' "$T" "$H2" "tests.yml" | shasum -a 256 | cut -d ' ' -f 1)"; OB="merge-line/${OH:0:16}"
+OH="$(printf 'opening %s %s %s %s' main "$T" "$H2" "tests.yml" | shasum -a 256 | cut -d ' ' -f 1)"; OB="merge-line/${OH:0:16}"
 ORUNS="repos/$R/actions/workflows/tests.yml/runs?branch=$OB&event=workflow_dispatch&head_sha=$M&per_page=5"
 oworld(){
   rm -rf "$FX" "$MWR_LINE_DIR"; mkdir -p "$FX"
@@ -1003,6 +1003,12 @@ oworld(){
 }
 opening(){ bash "$MA" opening --repo "$R" --base main --head "$H2" --workflows tests.yml --pid "${OPEN_PID:-$$}" --now "${OPEN_NOW:-$NOW}" 2>"$WORKDIR/stderr"; }
 oentry(){ cat "$LD/opening/$OH.json" 2>/dev/null; }
+orerun(){
+  rm -f "$FX/$(key GET "$ORUNS").count"
+  putn GET "$ORUNS" 1 "{\"workflow_runs\":[{\"id\":601,\"head_sha\":\"$M\"}]}"
+  put GET "$ORUNS" "{\"workflow_runs\":[{\"id\":601,\"head_sha\":\"$M\"},{\"id\":602,\"head_sha\":\"$M\"}]}"
+  run_is 602 in_progress null "$M"
+}
 
 oworld
 out="$(opening)"; rc=$?
@@ -1036,6 +1042,14 @@ for c in neutral skipped timed_out stale action_required startup_failure; do
 done
 oworld; run_is 601 completed cancelled "$M"
 check "#5640 a canceled run is canceled, never passed" "opening: canceled run=601 " "$(opening)"
+put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$M\"}}"
+orerun
+out="$(opening)"
+check "#5640 the next check of that head starts the workflow again on the standing tree" "opening: running run=602 " "$out"
+check_eq "#5640 with a second start and no second branch or merge" "2 1 1" "$(callsof dispatches) $(callsof 'POST repos/acme/widget/git/refs') $(callsof 'POST repos/acme/widget/merges')"
+check_eq "#5640 and the canceled run is recorded as spent" "601" "$(oentry | jq -r '.spent | join(",")')"
+run_is 602 completed success "$M"
+check "#5640 and that run can pass" "opening: passed run=602 " "$(opening)"
 
 oworld; run_is 601 completed failure "$M"
 out="$(opening)"
@@ -1103,7 +1117,42 @@ run_is 601 completed cancelled "$M"
 out="$(osweep)"
 check "#5640 once its run has ended the next sweep deletes the branch" "deleted=1 canceled=0" "$out"
 check_eq "#5640 by its exact name, and the entry is cleaned with no price" "1 cleaned false" "$(callsof "DELETE repos/$R/git/refs/heads/$OB") $(oentry | jq -r '"\(.state) \((.cost // {}) | has("ahead"))"')"
-check "#5640 the check that comes back for that head builds its tree again" "opening: running run=601 " "$(rm -f "$FX/$(key GET "$ORUNS").count"; run_is 601 in_progress null "$M"; opening)"
+orerun
+check "#5640 the check that comes back for that head builds its tree again, and never reads the run the sweep canceled" "opening: running run=602 " "$(opening)"
+
+echo "#5640 a check that stopped at its bound, a sibling's sweep, then the same head's next check"
+oworld; OPEN_PID="$DEAD" opening >/dev/null
+out="$(osweep)"
+check "#5640 the sibling's sweep cancels the run the stopped check left" "deleted=0 canceled=1 kept=1" "$out"
+check_eq "#5640 and records it as spent on the tree" "601 canceled" "$(oentry | jq -r '"\(.spent | join(",")) \(.state)"')"
+run_is 601 completed cancelled "$M"
+status POST "repos/$R/git/refs" 422
+put GET "repos/$R/git/ref/heads/$OB" "{\"object\":{\"sha\":\"$M\"}}"
+put GET "repos/$R/git/commits/$M" "{\"parents\":[{\"sha\":\"$T\"},{\"sha\":\"$H2\"}]}"
+orerun
+out="$(opening)"
+check "#5640 the same head's next check starts the workflow again on the branch that still stands" "opening: running run=602 " "$out"
+check_not "#5640 and the run the sweep canceled is never read as this head's" "601" "$out"
+check_eq "#5640 with a second start" "2" "$(callsof dispatches)"
+run_is 602 completed success "$M"
+check "#5640 so the rerun can pass" "opening: passed run=602 " "$(opening)"
+
+oworld; OPEN_PID="$DEAD" opening >/dev/null; : > "$MWR_LINE_DIR/OFF"; : > "$FX/gh-calls"
+check_eq "#5640 with the line switched off on this Mac the check's sweep writes nothing: no branch deleted, no run canceled, GitHub not asked" "sweep: off off-file calls=0|0" "$(osweep)|$(grep -c . "$FX/gh-calls" || true)"
+check_eq "#5640 and the tree is left as it was" "dispatched" "$(oentry | jq -r .state)"
+rm -f "$MWR_LINE_DIR/OFF"
+
+oworld; mkdir -p "$LD"; printf 'branch merge-line/zz\nrun 77\n' > "$LD/sweep-unsaid"
+check_eq "#5640 the check's sweep does not answer with the notes the line's own sweep left" "sweep: clean calls=0" "$(osweep)"
+check_eq "#5640 and leaves them for the line's sweep to say" $'branch merge-line/zz\nrun 77' "$(cat "$LD/sweep-unsaid")"
+
+oworld; opening >/dev/null
+put GET "repos/$R/git/ref/heads/release" "{\"object\":{\"sha\":\"$T2\"}}"
+out="$(bash "$MA" opening --repo "$R" --base release --head "$H2" --workflows tests.yml --pid "$$" --now "$NOW" 2>"$WORKDIR/stderr")"
+check_eq "#5640 a tree built for main does not answer for another base: that base's tip is read and its own tree is built" "1 2" "$(callsof 'git/ref/heads/release') $(callsof 'POST repos/acme/widget/git/refs')"
+check_not "#5640 and main's run is not its answer" "run=601" "$out"
+check_eq "#5640 main's tree stands beside it" "main dispatched" "$(oentry | jq -r '"\(.base_ref) \(.state)"')"
+
 oworld; opening >/dev/null
 check "#5640 a tree whose check is alive is left alone" "deleted=0 canceled=0 kept=1" "$(osweep)"
 refs "[{\"ref\":\"refs/heads/$OB\",\"object\":{\"sha\":\"$M\"}}]"

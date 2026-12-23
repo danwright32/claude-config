@@ -240,7 +240,7 @@ in_repo(){
   find "$W/state" -type f -path "*/$key/$1" 2>/dev/null | sed -n 1p
 }
 run(){ OUT="$(bash "$CHECK" --dir "$REPO" "$@" 2>&1)"; RC=$?; }
-verdict(){ VOUT="$(bash "$CHECK" verdict --dir "$REPO" --sha "$(G rev-parse HEAD)" 2>&1)"; VRC=$?; }
+verdict(){ VOUT="$(PATH="$W/ghbin:$PATH" bash "$CHECK" verdict --dir "$REPO" --sha "$(G rev-parse HEAD)" "$@" 2>&1)"; VRC=$?; }
 
 # ---------------------------------------------------------------------------
 echo "a head that holds its base and passes every check is recorded as passed"
@@ -1663,10 +1663,15 @@ esac
 if [ -f "$GH_DIR/only-account" ] && [ "${GH_TOKEN:-}" != "token-of-$(cat "$GH_DIR/only-account")" ]; then
   echo "gh: Not Found (HTTP 404)" >&2; exit 1
 fi
+[ ! -f "$GH_DIR/gh-sleep" ] || sleep "$(cat "$GH_DIR/gh-sleep")"
 case "$1 ${2:-}" in
   "api repos/acme/widget")
     if [ -f "$GH_DIR/probe-fails" ]; then cat "$GH_DIR/probe-fails" >&2; exit 1; fi
-    printf '{"full_name":"acme/widget"}\n'; exit 0 ;;
+    printf '{"full_name":"acme/widget","default_branch":"%s"}\n' "$(cat "$GH_DIR/default-branch" 2>/dev/null || echo main)"; exit 0 ;;
+  "api repos/acme/widget/contents/.github/workflows?ref="*)
+    if [ -f "$GH_DIR/contents-fails" ]; then cat "$GH_DIR/contents-fails" >&2; exit 1; fi
+    names="$(git --git-dir="$GH_ORIGIN" ls-tree --name-only "refs/heads/${2##*ref=}:.github/workflows" 2>/dev/null)" || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    printf '%s\n' "$names" | jq -R -s -c 'split("\n") | map(select(length > 0) | {name: ., type: "file"})'; exit 0 ;;
   "api "*"/jobs"*) cat "$GH_DIR/jobs.json" 2>/dev/null || printf '{"jobs":[]}\n'; exit 0 ;;
 esac
 echo "gh stand in: no answer for: $*" >&2; exit 9
@@ -1680,6 +1685,7 @@ case "${1:-}" in
   sweep) cat "$GH_DIR/sweep" 2>/dev/null || printf 'sweep: clean calls=0\n'; exit 0 ;;
   opening)
     n=$(( $(cat "$GH_DIR/looks" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$GH_DIR/looks"
+    [ ! -f "$GH_DIR/ahead-sleep" ] || sleep "$(cat "$GH_DIR/ahead-sleep")"
     [ ! -f "$GH_DIR/ahead-exit.$n" ] || exit "$(cat "$GH_DIR/ahead-exit.$n")"
     if [ -f "$GH_DIR/ahead.$n" ]; then cat "$GH_DIR/ahead.$n"; else cat "$GH_DIR/ahead" 2>/dev/null; fi
     exit 0 ;;
@@ -1702,6 +1708,7 @@ mk_ci(){
   G config "url.$ORIGIN.insteadOf" https://github.com/acme/widget.git
   GH_DIR="$W/$1-gh"; mkdir -p "$GH_DIR"; : > "$GH_DIR/calls"; : > "$GH_DIR/sleeps"; : > "$GH_DIR/ahead-calls"
   export GH_DIR VCLOCK_BASE; VCLOCK_BASE="$(date +%s)"
+  export GH_ORIGIN="$ORIGIN"
   export GH_POLL_STATE_DIR="$W/$1-ghpoll" GH_ALLOWANCE_STATE_DIR="$W/$1-gha" GHA_RUN="t$1"
   on_base
 }
@@ -1756,11 +1763,12 @@ check_not "no workflow is started on the pull request's own branch" "workflow ru
 [ -f "$GH_POLL_STATE_DIR/t5640/polls" ] && ok || bad "each look was counted against the session's looks a minute (lib/gh-poll.sh)"
 verdict
 check_eq "R1 the verdict is then a pass" "0" "$VRC"
-calls_before="$(wc -l < "$GH_DIR/ahead-calls")$(wc -l < "$GH_DIR/calls")"
+calls_before="$(wc -l < "$GH_DIR/ahead-calls")"; gh_before="$(wc -l < "$GH_DIR/calls")"
 ci_run
 check_eq "a second run of a head that passed exits 0" "0" "$RC"
 check "saying its CI is not run again" "CI already passed on $SHORT_NOW" "$OUT"
-check_eq "and asks GitHub and the merge line nothing" "$calls_before" "$(wc -l < "$GH_DIR/ahead-calls")$(wc -l < "$GH_DIR/calls")"
+check_eq "and asks the merge line nothing" "$calls_before" "$(wc -l < "$GH_DIR/ahead-calls")"
+check_eq "and GitHub only which workflows its default branch holds" $'api repos/acme/widget\napi repos/acme/widget/contents/.github/workflows?ref=main' "$(tail -n +$(( gh_before + 1 )) "$GH_DIR/calls")"
 
 echo "R2 only a run read as passed for the exact commit passes; every other answer holds the opening by the workflow's name (#5640)"
 for kind in neutral skipped timed_out stale action_required startup_failure; do
@@ -1774,7 +1782,9 @@ mk_ci ci-canceled; G push -q origin HEAD:feat/x 2>/dev/null
 answer "canceled run=601 url=u runs=ci.yml=601=cancelled" > "$GH_DIR/ahead"
 ci_run
 check_eq "R2 a canceled run is not a pass" "1" "$RC"
-check "R2 it is named by the workflow" "FAILED: ci.yml: run 601 of origin/main plus $SHORT_NOW ended as cancelled" "$OUT"
+check "R2 it is named by the workflow, as a run that says nothing about the branch" "NOT READ: ci.yml: run 601 of origin/main plus $SHORT_NOW was canceled before it finished" "$OUT"
+check_not "R2 and it is never said as the branch's failure" "FAILED: ci.yml" "$OUT"
+check "R2 and what to do is to run the check again, which starts the workflow again" "Run this check again: it starts the workflow again on that tree" "$OUT"
 check_not "R2 and nothing says it passed" "PASSED" "$OUT"
 verdict
 check_eq "R2 the verdict is a failure" "1" "$VRC"
@@ -1846,6 +1856,29 @@ answer "off off-file" > "$GH_DIR/ahead"
 ci_run
 check_eq "R2 with the merge line switched off on this Mac, nothing is started and nothing passes" "1" "$RC"
 check "R2 and it says which file switches it off" "NOT READ: ci.yml: the merge line is switched off on this Mac" "$OUT"
+check_eq "R2 and no sweep is asked for while the line is off, so nothing is written to GitHub" "0" "$(grep -c '^sweep ' "$GH_DIR/ahead-calls" || true)"
+
+echo "R2 a call that does not answer is stopped at its bound, and holds the opening by name (#5640)"
+mk_ci ci-hang; G push -q origin HEAD:feat/x 2>/dev/null
+printf '5\n' > "$GH_DIR/ahead-sleep"
+PR_OPENING_CHECK_CALL_SECONDS=1 ci_run
+check_eq "R2 an opening call that never answers is not a pass" "1" "$RC"
+check "R2 it is stopped at the bound, and named with the bound" "NOT READ: ci.yml: lib/merge-ahead.sh opening did not answer within 1s and was stopped" "$OUT"
+check_eq "R2 and it is not asked again in that run" "1" "$(starts)"
+mk_ci ci-ghhang; G push -q origin HEAD:feat/x 2>/dev/null
+printf '5\n' > "$GH_DIR/gh-sleep"
+answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
+PR_OPENING_CHECK_CALL_SECONDS=1 ci_run
+check_eq "R2 a look at GitHub that never answers is not a pass" "1" "$RC"
+check "R2 the call that was stopped is named, with the bound" "gh api repos/acme/widget did not answer within 1s and was stopped" "$OUT"
+check "R2 as a workflow not read" "NOT READ: ci.yml: GitHub did not answer for acme/widget" "$OUT"
+check_eq "R2 and the merge line is asked for nothing" "0" "$(starts)"
+mk_ci ci-vhang
+printf '5\n' > "$GH_DIR/gh-sleep"
+PR_OPENING_CHECK_VERDICT_CALL_SECONDS=1 verdict
+check_eq "R2 the gate's reading of a GitHub that never answers is no pass" "4" "$VRC"
+check "R2 and it is stopped at its own bound, which it names" "gh api repos/acme/widget did not answer within 1s and was stopped" "$VOUT"
+rm -f "$GH_DIR/gh-sleep"
 mk_ci ci-nothing; G push -q origin HEAD:feat/x 2>/dev/null
 answer "off nothing-to-merge" > "$GH_DIR/ahead"
 ci_run
@@ -1925,13 +1958,14 @@ check_eq "R2 and the merge line is asked for nothing" "0" "$(starts)"
 echo "the check's call reaches the merge line's own script, which builds the base plus the head and starts the run with the ahead input"
 mk_ci ci-wired; G push -q origin HEAD:feat/x 2>/dev/null
 TIP="$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)"; MSHA="$(printf '%040d' 0 | tr 0 4)"
-OH="$(printf 'opening %s %s %s' "$TIP" "$HEAD_NOW" "ci.yml" | shasum -a 256 | cut -d ' ' -f 1)"; OB="merge-line/${OH:0:16}"
+OH="$(printf 'opening %s %s %s %s' main "$TIP" "$HEAD_NOW" "ci.yml" | shasum -a 256 | cut -d ' ' -f 1)"; OB="merge-line/${OH:0:16}"
 mkdir -p "$W/ghapi"
 cat > "$W/ghapi/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_DIR/calls"
 case "$*" in
-  "api repos/acme/widget") printf '{"full_name":"acme/widget"}\n' ;;
+  "api repos/acme/widget") printf '{"full_name":"acme/widget","default_branch":"main"}\n' ;;
+  "api repos/acme/widget/contents/.github/workflows?ref=main") printf '[{"name":"ci.yml","type":"file"}]\n' ;;
   "api repos/acme/widget/git/ref/heads/main") printf '{"object":{"sha":"%s"}}\n' "$TIP" ;;
   "api -X POST repos/acme/widget/git/refs "*) printf '{}\n' ;;
   "api -X POST repos/acme/widget/merges "*) printf '{"sha":"%s","parents":[{"sha":"%s"},{"sha":"%s"}]}\n' "$MSHA" "$TIP" "$HEAD_NOW" ;;
@@ -1985,14 +2019,46 @@ check "the new one is named, with why" "Not run before the opening: fresh.yml: i
 verdict
 check_eq "the verdict is a pass" "0" "$VRC"
 check "that names the workflow not run" "NOT RUN BEFORE OPENING: fresh.yml: it is new on this branch" "$VOUT"
-mk ci-newonly bare
-mkdir -p "$REPO/.github/workflows"; ci_workflow > "$REPO/.github/workflows/fresh.yml"; G add -A; G commit -q -m "its first workflow"
+mk_ci ci-newonly
+G mv .github/workflows/ci.yml .github/workflows/fresh.yml; G commit -q -m "its CI under a new name"
+HEAD_NOW="$(G rev-parse HEAD)"; SHORT_NOW="${HEAD_NOW:0:7}"
 verdict
 check_eq "a repository whose only ahead workflow is new on the branch asks for no check" "10" "$VRC"
 check "and the verdict names it, with why" "NOT RUN BEFORE OPENING: fresh.yml runs on pull requests and is new on this branch, and GitHub starts a workflow by hand only once it is on the default branch" "$VOUT"
-G symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; G update-ref -d refs/remotes/origin/main
+check "GitHub was asked which workflows its default branch holds" "api repos/acme/widget/contents/.github/workflows?ref=main" "$(cat "$GH_DIR/calls")"
+
+echo "which workflows are new on a branch is read from GitHub's default branch, never from this folder's refs (#5640)"
+printf 'gh: could not resolve host: api.github.com\n' > "$GH_DIR/probe-fails"
 verdict
-check_eq "where the default branch cannot be read in the folder, a workflow is not taken for new and the head needs a pass" "4" "$VRC"
+check_eq "where GitHub cannot be read, no workflow is taken for new and the head needs its pass" "4" "$VRC"
+check "and the verdict says what could not be read" "Which workflows the default branch holds could not be read from GitHub (GitHub did not answer for acme/widget: gh: could not resolve host" "$VOUT"
+rm -f "$GH_DIR/probe-fails"
+printf 'gh: the list was cut short\n' > "$GH_DIR/contents-fails"
+verdict
+check_eq "where the list of the default branch's workflows cannot be read, the same" "4" "$VRC"
+check "said with what GitHub answered" "could not be read from GitHub (gh: the list was cut short)" "$VOUT"
+G push -q origin HEAD:feat/x 2>/dev/null
+ci_run
+check_eq "the run holds it too" "1" "$RC"
+check "saying what could not be read" "Which workflows the default branch holds could not be read from GitHub (gh: the list was cut short)" "$OUT"
+check_not "and the workflow is never passed over as new" "it is new on this branch" "$OUT"
+rm -f "$GH_DIR/contents-fails"
+mk_ci ci-stale
+ROOT="$(G rev-list --max-parents=0 HEAD)"
+G update-ref refs/remotes/origin/master "$ROOT"; G symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+verdict
+check_eq "a stale origin/HEAD here, naming a branch from before the workflow, does not make the workflow new: the head needs its pass" "4" "$VRC"
+mk_ci ci-nohead
+ROOT="$(G rev-list --max-parents=0 HEAD)"
+G symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; G update-ref refs/remotes/origin/old "$ROOT"
+verdict --base old
+check_eq "with no origin/HEAD here, the base named for the pull request does not decide it either" "4" "$VRC"
+mk_ci ci-trunk
+ROOT="$(G rev-list --max-parents=0 HEAD)"
+git --git-dir="$ORIGIN" update-ref refs/heads/trunk "$ROOT"; printf 'trunk\n' > "$GH_DIR/default-branch"
+verdict
+check_eq "a workflow this folder's origin/main holds, and GitHub's default branch does not, is new: GitHub could not start it" "10" "$VRC"
+check "and it is named, with why" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and is new on this branch" "$VOUT"
 
 echo "a file moved out of a workflow's paths still starts that workflow"
 mk_ci ci-rename

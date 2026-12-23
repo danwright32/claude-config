@@ -374,6 +374,25 @@ ci_review(){
   KEY="$KEY_WAS"
 }
 CI_CREATE='gh pr create --title "Sprocket fix" --body-file body.md'
+CIBIN="$WORKDIR/cibin"; mkdir -p "$CIBIN"
+cat > "$CIBIN/gh" <<'EOS'
+#!/usr/bin/env bash
+case "$*" in
+  "api repos/acme/sprocket"|"api repos/acme/sprocket/contents/.github/workflows?ref=main")
+    printf '%s\n' "$*" >> "$CI_GH_LOG"
+    [ ! -e "$CI_GH_DOWN" ] || { echo "gh: could not resolve host: api.github.com" >&2; exit 1; } ;;
+esac
+case "$*" in
+  "api repos/acme/sprocket") printf '{"default_branch":"main"}\n'; exit 0 ;;
+  "api repos/acme/sprocket/contents/.github/workflows?ref=main") printf '[{"name":"ci.yml","type":"file"}]\n'; exit 0 ;;
+esac
+exec "$CI_GH_REST" "$@"
+EOS
+chmod +x "$CIBIN/gh"
+export CI_GH_LOG="$WORKDIR/ci-gh-calls" CI_GH_DOWN="$WORKDIR/github-down" CI_GH_REST="$FAKEBIN/gh"
+export GH_ALLOWANCE_STATE_DIR="$WORKDIR/gha"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+export PATH="$CIBIN:$PATH"
+: > "$CI_GH_LOG"
 
 reset_state; new_tx
 fire "$CIR" "$CI_CREATE"
@@ -427,6 +446,33 @@ ci_review
 fire "$CIR" "$CI_CREATE"
 check_eq "a head whose only ahead workflow is new on its branch opens with no opening check: GitHub cannot start it before it is on the default branch" "0" "$rc"
 check "and it is said as it opens" "NOT RUN BEFORE OPENING: fresh.yml runs on pull requests and is new on this branch" "$out"
+check "which workflows the default branch holds was read from GitHub (#5640)" "api repos/acme/sprocket/contents/.github/workflows?ref=main" "$(cat "$CI_GH_LOG")"
+
+printf 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      ahead:\n        type: boolean\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"
+C rm -q .github/workflows/fresh.yml; C add -A; C commit -q -m "its CI takes the ahead start, under the name the default branch holds"
+C update-ref refs/remotes/origin/old "$(C commit-tree "$(C hash-object -t tree /dev/null)" -m "from before any workflow")"
+C symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/old
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE --base main"
+check_eq "a stale origin/HEAD in the folder does not make a workflow new: GitHub's default branch holds it, so the head needs its pass (#5640)" "2" "$rc"
+check "said as a check not passed" "CHECK NOT PASSED: No opening check has run on $OC_SHORT" "$err"
+C symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+printf 'on:\n  pull_request:\n  workflow_dispatch:\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"
+printf 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      ahead:\n        type: boolean\njobs: {}\n' > "$CIR/.github/workflows/fresh.yml"
+C add -A; C commit -q -m "a new workflow with the ahead input, again"
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+: > "$CI_GH_DOWN"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE"
+check_eq "where GitHub cannot be read, a workflow is not taken for new on its branch and the opening is refused (#5640)" "2" "$rc"
+check "as a check not passed, saying what could not be read" "Which workflows the default branch holds could not be read from GitHub (GitHub did not answer for acme/sprocket: gh: could not resolve host" "$err"
+rm -f "$CI_GH_DOWN"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

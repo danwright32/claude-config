@@ -1011,6 +1011,8 @@ load_reuse_re(){
 
 # THE LEDGER: one JSON file per ahead tree, <line dir>/ahead/<h>.json, each written whole by a rename.
 ledger=ahead
+unsaid_name=sweep-unsaid
+f_skip='[]'
 ledger_dir(){ printf '%s/%s' "$line_dir" "$ledger"; }
 entry_file(){ printf '%s/%s.json' "$(ledger_dir)" "$1"; }
 entry_get(){ cat "$(entry_file "$1")" 2>/dev/null; }
@@ -1244,7 +1246,7 @@ find_run(){   # find_run <repo> <workflow> <branch> <sha>
   api "repos/$1/actions/workflows/$2/runs?branch=$3&event=workflow_dispatch&head_sha=$4&per_page=5" || return 1
   # Only GitHub's list of runs can say no run started; any other answer is a lookup that read nothing.
   [ "$(printf '%s' "$ans" | jq -r '.workflow_runs | type' 2>/dev/null)" = array ] || return 1
-  f_id="$(printf '%s' "$ans" | jq -r --arg s "$4" '[.workflow_runs[]? | select(.head_sha == $s)] | sort_by(.id) | .[0].id // empty' 2>/dev/null)"
+  f_id="$(printf '%s' "$ans" | jq -r --arg s "$4" --argjson skip "$f_skip" '[.workflow_runs[]? | select(.head_sha == $s) | select(.id as $i | $skip | index($i) | not)] | sort_by(.id) | .[0].id // empty' 2>/dev/null)"
   return 0
 }
 # A ref the line writes is always under merge-line/: the one guard every write of a ref passes, so no
@@ -1306,6 +1308,7 @@ dispatch_all(){   # dispatch_all <repo> <h>
   resent=""
   e="$(entry_get "$2")"; branch="$(printf '%s' "$e" | jq -r .branch)"; msha="$(printf '%s' "$e" | jq -r .merge_sha)"
   line_ref "$branch"
+  f_skip="$(printf '%s' "$e" | jq -c '.spent // [] | map(select(type == "number"))' 2>/dev/null)"; [ -n "$f_skip" ] || f_skip='[]'
   # Never a run on a commit that is a pull request's head: only the merge commit the line made.
   [ "$msha" != "$h1" ] && [ "$msha" != "$h2" ] && is_sha "$msha" || die "refused to start a run on $msha, which is not a commit the merge line made."
   i=0
@@ -1577,7 +1580,7 @@ advance(){   # advance <repo> <h>
 }
 
 cmd_opening(){
-  local repo="" base="" head="" wflist="" pid="" h e tip wf wfs v branch got
+  local repo="" base="" head="" wflist="" pid="" h e tip wf wfs v branch got was
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1600,11 +1603,12 @@ cmd_opening(){
   mktmp
   [ ! -e "$LINE_DIR/OFF" ] || say_as opening "off off-file"
   ledger=opening
-  h="$(all_entries | jq -r --arg repo "$repo" --arg head "$head" --arg w "$(printf '%s' "$wfs" | paste -sd , -)" --argjson live "$LIVE_STATES" \
-    '[.[] | select(.repo == $repo and .prs[1].head == $head and (.workflows | join(",")) == $w and (.state as $s | $live | index($s)))] | sort_by(.created) | last | .h // empty' 2>/dev/null)"
+  h="$(all_entries | jq -r --arg repo "$repo" --arg base "$base" --arg head "$head" --arg w "$(printf '%s' "$wfs" | paste -sd , -)" --argjson live "$LIVE_STATES" \
+    '[.[] | select(.repo == $repo and .base_ref == $base and .prs[1].head == $head and (.workflows | join(",")) == $w and (.state as $s | $live | index($s)))] | sort_by(.created) | last | .h // empty' 2>/dev/null)"
   if [ -n "$h" ]; then
     e="$(entry_get "$h")"
-    if [ "$(printf '%s' "$e" | jq -r '.state == "concluded" and .result != "passed"')" = true ]; then
+    was="$(printf '%s' "$e" | jq -r 'if .state == "concluded" and .result != "passed" then (.result // "failed") else "" end')"
+    if [ -n "$was" ]; then
       branch="$(printf '%s' "$e" | jq -r .branch)"; line_ref "$branch"
       got=""
       if api_s "repos/$repo/git/ref/heads/$branch"; then got="$(printf '%s' "$ans" | jq -r '.object.sha // empty' 2>/dev/null)"
@@ -1612,6 +1616,8 @@ cmd_opening(){
       if [ "$got" != "$(printf '%s' "$e" | jq -r '.merge_sha // ""')" ]; then
         entry_set "$h" '.state = "cleaned" | .why = "branch-gone" | .cleaned = $now' --argjson now "$now"
         h=""
+      elif [ "$was" = canceled ]; then
+        entry_set "$h" '.spent = (((.spent // []) + [.runs[]? | select(.conclusion == "cancelled") | .id | select(type == "number")]) | unique) | .runs = [] | .result = null | .state = "merged"'
       fi
     fi
   fi
@@ -1623,7 +1629,7 @@ cmd_opening(){
   api "repos/$repo/git/ref/heads/$base" || say_unreadable opening "api-error $base"
   tip="$(printf '%s' "$ans" | jq -r '.object.sha // empty' 2>/dev/null)"
   is_sha "$tip" || say_unreadable opening "api-error $base"
-  h="$(printf 'opening %s %s %s' "$tip" "$head" "$(printf '%s' "$wfs" | paste -sd , -)" | sha256_of)"
+  h="$(printf 'opening %s %s %s %s' "$base" "$tip" "$head" "$(printf '%s' "$wfs" | paste -sd , -)" | sha256_of)"
   [[ "$h" =~ ^[0-9a-f]{64}$ ]] || die "opening: could not hash the tree's name."
   if [ -f "$(entry_file "$h")" ]; then
     case "$(entry_get "$h" | jq -r .state)" in
@@ -1951,6 +1957,10 @@ cmd_sweep(){
   for v in "$now" "$orphan" "$keep"; do case "$v" in ''|*[!0-9]*) die "sweep: --now, --orphan-age and --retention must be whole numbers of seconds." ;; esac; done
   [ -z "$only" ] || [ "$only" = opening ] || die "sweep: --only takes opening and nothing else."
   mktmp
+  if [ -n "$only" ]; then
+    unsaid_name=sweep-unsaid-opening
+    [ ! -e "$LINE_DIR/OFF" ] || say_as sweep "off off-file"
+  fi
   load_reuse_re
   refs='[]'; entries='[]'; repriced=0; still_unpriced=0
   if [ -z "$only" ]; then
@@ -1990,6 +2000,9 @@ cmd_sweep(){
     for id in $ids; do
       read_run "$repo" "$id" || { unread=$((unread + 1)); live=unread; continue; }
       [ "$r_head" = "$msha" ] || continue
+      if [ "$ledger" = opening ] && { [ "$r_status" != completed ] || [ "$r_conclusion" = cancelled ]; }; then
+        entry_set "$h" '.spent = (((.spent // []) + [$id]) | unique)' --argjson id "$id"
+      fi
       sweep_cancel "$repo" "$id" "$([ "$r_status" != completed ] && echo 1)"
     done
     case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now | .ended_by = "sweep"' --argjson now "$now" ;; esac
@@ -2094,7 +2107,7 @@ sweep_hold(){
   : > "$f.held"
   while [ ! -e "$f" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 }
-unsaid_file(){ printf '%s/sweep-unsaid' "$line_dir"; }
+unsaid_file(){ printf '%s/%s' "$line_dir" "$unsaid_name"; }
 unsaid_list(){   # only the three kinds of note, one pattern each
   sort -u "$(unsaid_file)" 2>/dev/null | grep -E \
     -e '^tree [0-9a-f]+$' \

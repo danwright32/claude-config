@@ -8114,18 +8114,31 @@ run's changes against the first parent, so a pass there would skip gates. Dan's 
    tip on GitHub, the head merged into it with the merges API (a merge commit whose two parents
    are exactly that tip and that head), and each workflow started on that branch with
    `inputs[ahead]=true`. The runs judged are the ones GitHub lists for that merge commit on that
-   branch. A tree already built for the same head and workflows is read and nothing is started
-   again, whatever the base has done since, so a check run again after its deadline, or after
-   `gh run rerun`, spends no second run.
+   branch. A tree already built for the same base branch, head and workflows is read and nothing
+   is started again, whatever that base has done since, so a check run again after its deadline,
+   or after `gh run rerun`, spends no second run. A tree built for one base branch never answers
+   for another: the base's name is part of what a tree is found by and named from.
 3. Waits for each run. A run that ended as `success` passes, and the record notes the workflow
-   and its run's number. Any other end (failure, canceled, timed out, skipped, neutral, action
-   required) fails the check and names the workflow, the run, each job that did not pass and the
-   command that runs the failed jobs again. A base and head GitHub cannot merge, a start GitHub
-   refuses, calls GitHub does not answer on three looks in a row, an answer from the merge line's
-   script the check cannot read, a look stopped for the allowance kept for merges, a repository no
-   account gh is logged in as can read, the merge line switched off on this Mac, and a run still
-   going at the check's own deadline are each held under the workflow's name, never read as a
-   pass. The run goes on at GitHub after a deadline, and the next check reads it.
+   and its run's number. An end that is the run's own (failure, timed out, skipped, neutral,
+   action required) fails the check and names the workflow, the run, each job that did not pass
+   and the command that runs the failed jobs again. A canceled run says nothing about the branch,
+   so it is held as not read, never as the branch's failure, and the next check of that head
+   starts the workflow again on the tree that still stands: the tree records each canceled run's
+   number (one the check read as canceled, and one a sweep canceled after the check that started
+   it had gone) and no later check reads a run of that number. A base and head GitHub cannot
+   merge, a start GitHub refuses, calls GitHub does not answer on three looks in a row, an answer
+   from the merge line's script the check cannot read, a look stopped for the allowance kept for
+   merges, a repository no account gh is logged in as can read, the merge line switched off on
+   this Mac, and a run still going at the check's own deadline are each held under the workflow's
+   name, never read as a pass. The run goes on at GitHub after a deadline, and the next check
+   reads it.
+
+Each call is bounded. Every call of the merge line's script the check makes for a tree
+(`opening`, `sweep`) and every `gh api` call of its own runs through `lib/bounded-run.sh`, as the
+merge helper's calls do, for at most 60 seconds (`PR_OPENING_CHECK_CALL_SECONDS`), and for at most
+10 in the verdict the gate reads (`PR_OPENING_CHECK_VERDICT_CALL_SECONDS`), whose hook has 60
+seconds in all. An `opening` call or a look at GitHub stopped at its bound holds the opening and
+names the call and the bound. Both numbers are settings, not measurements.
 
 The check's trees are kept apart from the line's. Their entries live in
 `~/.claude/state/merge-line/<owner>/<repo>/opening/`, beside the line's `ahead/` ledger, so the
@@ -8135,8 +8148,13 @@ question) and judges no brake, and it does honor the file `OFF`, the one switch 
 write the line makes from this Mac. A tree whose run passed has its branch deleted at once. After
 its first call the check runs `merge-ahead.sh sweep --only opening`, which sweeps what earlier
 checks left the way the line sweeps its own: a tree whose check is gone has its runs canceled by
-id and its branch deleted by its exact name once they have ended. The line's full sweep at every
-helper start does the same for them, prices none of them as the line's cost, and never takes one
+id and its branch deleted by its exact name once they have ended. That sweep honors `OFF` too
+(it answers `sweep: off off-file` and asks GitHub nothing), and the check asks for no sweep once
+`opening` has answered off, so with `OFF` there the check writes nothing to GitHub: no branch, no
+start, no cancel and no delete. It keeps its own notes of what it did (`sweep-unsaid-opening`),
+so it never answers with, or clears, the notes the line's own sweep left in `sweep-unsaid`. The
+line's full sweep at every helper start does the same for the check's trees (it does not read
+`OFF`, as before), prices none of them as the line's cost, and never takes one
 of their branches for an orphan. Nothing here writes a ref outside `merge-line/` (`line_ref`), and
 a pull request from a `merge-line/` branch is still never merged (`block-red-merge.sh`,
 `merge-when-ready.sh`).
@@ -8151,9 +8169,14 @@ repositories and no exemption, and the gate says each as the pull request opens.
 declares the input and is new on the branch is named the same way and not held (decided
 2026-12-22 under the standing rule for this repository): GitHub starts a workflow by hand only
 once its file is on the default branch, so holding it would refuse every opening of the branch
-that adds it, which could then never merge. New means the default branch as the folder holds it
-(`origin/HEAD`, or else origin's copy of the base) has no workflow file of that name; where
-neither can be read, no workflow is taken for new. A repository whose pull request workflows are
+that adds it, which could then never merge. New means GitHub's default branch has no workflow
+file of that name, and GitHub is asked: the repository, for its `default_branch`, and then the
+list of `.github/workflows` at that branch, two reads through the shared allowance and under the
+bound above, in the run and again in the verdict the gate reads, and only where the head holds a
+workflow the check would start. This folder's `origin/HEAD` and the base decide nothing: a stale
+`origin/HEAD`, or none, once made a workflow the default branch holds look new. Where GitHub
+cannot be read, no workflow is taken for new, so the head needs its pass, and the run and the
+verdict say what could not be read. A repository whose pull request workflows are
 all of those three kinds is asked for nothing, as before, and the gate says
 `NOT RUN BEFORE OPENING` for each. Workflows that cannot be read refuse the opening.
 
@@ -8169,10 +8192,15 @@ cannot see is asked as another account gh is logged in as, by its token for thos
 active account is never changed. The waits take the check's injected sleep and clock
 (`PR_OPENING_CHECK_SLEEP`, `PR_OPENING_CHECK_CLOCK`, under the hooks' test marker), so no test
 waits. What it costs: one ahead run of each such workflow per opening, on the runner that
-repository's CI already uses, and about five API calls to build the tree. What it cannot see:
-steps a workflow runs only on a real pull request (a check of the pull request's text, a deploy
-preview) are skipped on an ahead run and can still fail after the opening; and the base may move
-between the pass and the opening, which the merge line's own ahead test is there for.
+repository's CI already uses, which the pull request's own run then repeats once it opens; about
+five API calls to build the tree; and the two reads of the default branch's workflows, in each
+run and each verdict. What it cannot see: an ahead pass covers only what a workflow runs when it
+is started ahead, which can be fewer jobs than its pull request run. The work scheduling app's
+CI skips its live checks and its security scan when started ahead, and the work bidding app's
+skips every job it runs only for a pull request, so those can still fail after the opening, as
+can a step that reads the pull request itself (a check of its text, a deploy preview). And the
+base may move between the pass and the opening, which the merge line's own ahead test is there
+for.
 
 What it does not do. It does not make the push gate lighter: the push that follows runs the gate's
 own scanners again, which is the same suites twice, and nothing here shares a pass between the two
