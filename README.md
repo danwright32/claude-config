@@ -206,9 +206,23 @@ helper's name inside text the suite hands to something else, a fixture command f
 a list of files to copy, is not a run (#3662). Until 2026-11-25 any code line naming the helper
 counted, which put `test-slack-drafts-only-gate-runners.sh` in the gate on a fixture command and on
 the Slack gate's own walk, at 85 to 89 seconds of processor time (3 runs, 2026-11-25); CI still runs
-it on every pull request. `.claude/scanners-floor.txt` names every suite the gate selects, and
-`test-scanners-before-push.sh` holds the two equal and keeps one stand in per way a suite reads the
-tree, so a change to the rule that drops a real kind fails by name.
+it on every pull request. `.claude/scanners-floor.txt` names every suite the gate selects,
+`test-scanners-before-push.sh` holds the two equal, and `test-scanners-push-changes.sh` keeps one
+stand in per way a suite reads the tree, so a change to the rule that drops a real kind fails by name.
+
+The gate's own cases were one suite, `test-scanners-before-push.sh`, until it took 618 to 691
+seconds on a loaded Mac (load averages of 90 to 368, 2026-11-29 to 2026-12-22), past the 600 second
+cost ceiling, and stopped merges with every check passing (#3926). They are now seven suites that
+run in one world, `hooks/lib/scanners-suite-harness.sh` (the throwaway folder, the stand in for gh,
+the fixture helpers, the gate call and its deadline, and the closing checks that no fixture wrote a
+record of passes into the real state folder and that no gate call ran into its deadline), each
+check moved unchanged but two (the guard that the gate's suites are not its own subjects now finds
+the seven suites on the harness and the two that set the gate as their `H`, where it found only
+the one file before, and the #1881 check now asserts the full path of the scanner it
+names): `test-scanners-before-push.sh` (the selection, the floor and the parts that
+read the checkout), `test-scanners-push-basics.sh`, `-push-budget.sh`, `-push-stops.sh`,
+`-push-records.sh`, `-push-changes.sh` and `-push-turns.sh`. Run one after another on 2026-12-22 at
+load averages of 50 to 145 on 18 cores, the slowest took 161 seconds and all seven 642.
 
 A file stored that way never equals its payload copy byte for byte, so every comparison between the
 two sides goes through one view of the payload as it should look on THIS Mac. `claude-sync status`
