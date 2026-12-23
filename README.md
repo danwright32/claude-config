@@ -4727,18 +4727,14 @@ dollar, since a double quoted string a shell is handed holds `\${` as `${` when 
 (`eval "bash \${:-=(cat land.sh)}"`), and where a backslash at a line's end joins two lines
 inside the `${` or between the `=` and its parenthesis. Not
 read: a name in a variable (`x==(cat land.sh) eval 'bash $x'`), as a script file named by a
-variable is not. Until then the word's first piece was read as the name of a
-script file that is not there, and such a push passed every merge gate while the same push typed,
-or handed to `bash -c`, was refused. The command is now read a second time with each such word as
-one word, beside the first reading, so nothing the first refuses is let through, and a script
-file or a string that stands behind such a word is read as well (`bash --rcfile =(echo true)
-land.sh`). The word is refused whatever it would run, as the same command written with `<(...)`
-is, and its text is never read, even where it is an `echo`: zsh's own `echo` rewrites backslash
-escapes, so the text written is not always the script that runs. Where no shell runs the word
-(`cat =(...)`, `diff =(...) =(...)`, a script's argument, the word in quotes) the command is
-answered as before, and of 58 everyday commands `test-merge-file-word.sh` asks of the reader, the
-forms with `=(...)` and `<(...)` among them, none was refused before the change and none is after
-it. Three of those commands name `git ls-files`, which is all the push gate selects that suite by:
+variable is not. A script file or a string that stands behind such a word in the same command is
+read as well (`bash --rcfile =(echo true) land.sh`). The word is refused whatever it would run,
+as the same command written with `<(...)` is, and its text is never read, even where it is an
+`echo`: zsh's own `echo` rewrites backslash escapes, so the text written is not always the script
+that runs. Where no shell runs the word (`cat =(...)`, `diff =(...) =(...)`, a script's argument,
+the word in quotes) the command is not refused for it: of 58 everyday commands
+`test-merge-file-word.sh` asks of the reader, the forms with `=(...)` and `<(...)` among them,
+none is refused. Three of those commands name `git ls-files`, which is all the push gate selects that suite by:
 it scans no tree and took 206 seconds at the opening check and 295 alone at load 27 (2026-12-23),
 so it carries `OPENING_CHECK_ONLY`, the floor names it `AT-OPENING`, and it runs at the opening
 check and never at a push. Not read: the word inside a script file, as with the other refused forms. Counted
