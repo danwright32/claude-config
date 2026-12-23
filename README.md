@@ -13262,9 +13262,10 @@ What it approves:
   check: a browser's tools; a tool that hands back a key, a token or another secret; a call with an
   `sql` field; one carrying a web address in any field, a request body, headers or a method other than `get` and
   `head`; a value over 20,000 characters; and text holding a statement that writes, `create or
-  replace` and `insert or replace` included, or a `select`, `with` or `explain` with a bracket in it
-  that `lib/sql-read-only.py` does not show to be a read, such as one calling the database's own
-  function. Suite: `test-connector-reads.sh`.
+  replace` and `insert or replace` included, or a `select`, `with` or `explain` that
+  `lib/sql-read-only.py` does not show to be a read, such as one calling the database's own
+  function. A Salesforce `soqlQuery` and the listed Better Stack reads are left only for the request
+  body, headers, address field or method, since neither can write by its text. Suite: `test-connector-reads.sh`.
 
 The reads of the Snowflake, Salesforce, Regal and Supabase connectors are replayed through this hook, `db-write-ask.sh` and
 `connector-change-ask.sh` together by `test-connector-read-replay.sh`, which fails when one of them

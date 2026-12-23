@@ -3469,7 +3469,7 @@ test('#4600: where the stored offer cannot be read, a pull request deleting a fi
   )
   expect(w.drawn.at(-1)).toMatchObject({ safeWay: 'The session tells you what failed, then sends the same merge again.' })
   delete w.store['offer:o1']
-  expect((await merge($, w)).deny).toContain(`${FAILED}read the files offer o1 lists among those it deletes (the offer is no longer stored as one of two versions), so its merge is held for the 1 file pull request 34 deletes`)
+  expect((await merge($, w)).deny).toContain(`${HELD_UNREAD}${FAILED}read the files offer o1 lists among those it deletes (the offer is no longer stored as one of two versions), so its merge is held for the 1 file pull request 34 deletes`)
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['offer-unread'] })
   expect(of(w.events(), 'merge-hold-unread')).toEqual([])
   expect(of(w.decisions(), 'removed')).toEqual([])
@@ -5059,12 +5059,12 @@ test('R28: on a Claude Code too old for the guard, a merge held because its resu
   for (const k of Object.keys(w.store)) if (k.startsWith('claimed:') || k.startsWith('offer:')) delete w.store[k]
   w.ctl.release = OLD_RELEASE
   const first = await merge($, w)
-  expect(first.deny).toBe(`${HELD_JOB}${TOO_OLD}`)
+  expect(first.deny).toBe(`${HELD_UNREAD}${TOO_OLD}`)
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
   expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the guard cannot read the result it keeps for ${SHOWN}.` })
   expect(JSON.stringify(w.drawn.at(-1))).not.toContain('again')
   const second = await merge($, w)
-  expect(second.deny).toBe(`${HELD_JOB}${TOLD_BEFORE}`)
+  expect(second.deny).toBe(`${HELD_UNREAD}${TOLD_BEFORE}`)
   expect(w.logs.filter(l => l === TOO_OLD)).toHaveLength(1)
 })
 

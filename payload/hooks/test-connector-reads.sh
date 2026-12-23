@@ -112,6 +112,14 @@ for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "delete from t"
                    ("mcp__http__fetch_page", {"request": [{"body": "x"}]}),
                    ("mcp__http__fetch_page", {"url": "https://example.com/?q=1"}),
                    ("mcp__acme_warehouse__query_data", {"query": "select $q$'$q$; delete from t; select $q$'$q$"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select 'delete from t' as note, updated_at from t"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select * into backup from t where p = '$5'"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select * into backup from t where p = '#5'"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "begin; select $q$'$q$; update t set a = 1; select $q$'$q$"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "with x as (select 1) select * from x; drop table t"}),
+                   ("mcp__claude_ai_SFDC_USE__soqlQuery", {"q": "select Id from Lead", "body": "x"}),
+                   ("mcp__claude_ai_SFDC_USE__soqlQuery", {"q": "select Id from Lead", "method": "DELETE"}),
+                   ("mcp__betterstack__monitors", {"method": "POST"}),
                    ("mcp__http__fetch_page", {"target": "https://example.com/?q=1"}),
                    ("mcp__http__fetch_page", {"pages": [{"link": "see HTTP://example.com/?q=1"}]})]:
     got = decide(tool, sent)
@@ -124,8 +132,11 @@ for tool, sent in [("mcp__acme_warehouse__query_data", {"query": "select 1"}),
                    ("mcp__RegalMCP__query-regal-kb", {"query": "do not call list"}),
                    ("mcp__RegalMCP__query-regal-kb", {"query": "create a trigger"}),
                    ("mcp__RegalMCP__read_resource", {"uri": "regal://docs/journeys"}),
-                   ("mcp__acme_warehouse__query_data", {"query": "select 'delete from t' as note, updated_at from t"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "select note, updated_at from t"}),
                    ("mcp__acme__search_docs", {"query": "genetic mutation rates"}),
+                   ("mcp__acme__search_docs", {"query": "issue #12; what the fix was"}),
+                   ("mcp__acme_warehouse__query_data", {"query": "with x as (select id from t) select id from x"}),
+                   ("mcp__claude_ai_SFDC_USE__soqlQuery", {"q": "SELECT Id, (SELECT Id FROM Contacts) FROM Account WHERE Website = 'https://example.com'"}),
                    ("mcp__acme_warehouse__query_data", {"query": "select id from t where price = '$5'"})]:
     got = decide(tool, sent)
     check("a read whose input changes nothing is approved: " + tool + " " + json.dumps(sent), got == "allow", got)

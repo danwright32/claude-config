@@ -91,34 +91,36 @@ def statement_writes(said):
     after = said[3:] if tuple(said[1:3]) in SQL_OR_FORMS else said[1:]
     if said[0] in SQL_WRITES and after and after[0] not in PROSE_AFTER:
         return True
-    if any(pair in SQL_WRITE_PAIRS for pair in zip(said, said[1:])):
-        return True
-    return said[0] in SQL_OPENINGS and ("into" in said or "update" in said and "set" in said)
+    return any(pair in SQL_WRITE_PAIRS for pair in zip(said, said[1:]))
+
+
+def opens_sql(text):
+    return any(said and said[0] in SQL_OPENINGS | SQL_WRITES for said in map(statement_words, text.split(";")))
 
 
 def text_may_change(text, not_a_read):
     if len(text) > LONGEST_READ_VALUE:
         return True
     said = statement_words(text)
-    if said and said[0] in SQL_OPENINGS and "(" in text and not_a_read(text) is not None:
-        return True
+    if said and said[0] in SQL_OPENINGS:
+        return not_a_read(text) is not None
     if "{" in text and ("mutation" in said or "subscription" in said):
         return True
-    if said and said[0] in SQL_OPENINGS | SQL_WRITES and any(mark in text for mark in SQL_QUOTING_UNSURE):
-        return bool(SQL_WRITES & set(said))
+    if any(mark in text for mark in SQL_QUOTING_UNSURE) and opens_sql(text):
+        return True
     return any(statement_writes(statement_words(s)) for s in SQL_QUOTED_OR_COMMENT.sub(" ", text).split(";"))
 
 
-def may_change(tool_input, not_a_read):
+def sends_request(tool_input):
     if any(REQUEST_KEYS & set(words(k)) for k in keys(tool_input)):
         return True
-    for key, value in fields(tool_input):
-        named = set(words(key))
-        if named & {"method", "verb"} and str(value).lower() not in READING_METHODS:
-            return True
-        if isinstance(value, str) and (WEB_ADDRESS.search(value) or text_may_change(value, not_a_read)):
-            return True
-    return False
+    return any(set(words(k)) & {"method", "verb"} and str(v).lower() not in READING_METHODS for k, v in fields(tool_input))
+
+
+def may_change(tool_input, not_a_read):
+    if sends_request(tool_input):
+        return True
+    return any(isinstance(v, str) and (WEB_ADDRESS.search(v) or text_may_change(v, not_a_read)) for _, v in fields(tool_input))
 
 
 def is_read(tool, tool_input, not_a_read):
@@ -129,11 +131,11 @@ def is_read(tool, tool_input, not_a_read):
     if owner & BROWSER_WORDS:
         return False
     if "betterstack" in re.sub(r"[^a-z0-9]", "", server.lower()) and name in BETTER_STACK_READS:
-        return True
+        return not sends_request(tool_input)
     while said and said[0] in owner and said[0] not in READ_VERBS:
         said = said[1:]
     if " ".join(said) in READ_NAMES:
-        return True
+        return not sends_request(tool_input)
     judged = NOUNS.sub("noun", " ".join(said)).split()
     if not said or said[0] not in READ_VERBS or set(judged) & (CHANGE_WORDS | SECRET_WORDS):
         return False

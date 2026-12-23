@@ -866,8 +866,8 @@ export const forCommand = (x: AskBeforeSavingApproval): boolean => Boolean(x.rem
 export const nothingDone = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).nothing : 'nothing ran')
 
 /**
- * What Dan reads when an approval's lapse cannot be timed, naming the answer he pressed (lessons
- * review of #869: it said For good for a lesson approval too).
+ * What Dan reads when an approval's lapse cannot be timed, naming the answer he pressed or the
+ * standing answer that gave it (lessons review of #869: it said For good for a lesson approval too).
  */
 export const untimed = (x: AskBeforeSavingApproval, why: string): string =>
   `The ${APPROVAL_MS / 60_000} minute limit on ${pressed(x)} for ${approvedFor(x)} could not be timed (${why}), so nothing will say when it lapses; it still lapses then.`

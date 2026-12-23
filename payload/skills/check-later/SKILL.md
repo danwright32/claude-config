@@ -44,7 +44,7 @@ LATER pointer to this file, so Dan no longer has to remember to type the command
 any SESSION REFLECTION or ISSUE REVIEW in the same stop, so these rows come first. Then:
 
 - An item step 5 matches is already on the list: leave it out, with no question and no line about
-  it.
+  it, unless the draft says something the row does not, which step 5 settles.
 - An item step 1 finds is not waiting on a date gets one line saying so, and no row.
 - Everything else runs as when Dan types it.
 
@@ -123,7 +123,7 @@ end, so Dan can have it changed if he wants it later.
 
 The Description is ONE line with no line breaks, in plain words, with no dashes as punctuation, and
 at most 600 characters (about 90 words), so it reads whole in the list without opening the row. 600 is a chosen number, not a measured width:
-drafts of about 300 words (some 1,800 characters) overflowed both. Its parts, in this order:
+drafts of about 300 words (some 1,800 characters) overflowed the list. Its parts, in this order:
 
 1. What and where: `Check #2220 in Bidspoke:` or `Finish #1437 in Bidspoke.`
 2. What to read first: the issue and its comments, naming the comment date that matters.

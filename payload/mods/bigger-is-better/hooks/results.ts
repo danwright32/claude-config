@@ -646,7 +646,8 @@ async function twoVersions($: EngineInterface, offer: string): Promise<StoredTwo
 async function chosenSince($: EngineInterface, offer: string | undefined): Promise<Since> {
   if (offer === undefined) return undefined
   try {
-    return standingSince((await storedOffer($, offer))?.picked)
+    const kept = await storedOffer($, offer)
+    return kept === undefined ? null : standingSince(kept.picked)
   } catch {
     return null
   }

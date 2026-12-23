@@ -118,7 +118,8 @@ export type AskBeforeSavingApproval = {
    */
   asked?: string
   /**
-   * Set on an approval Dan gave in the durable lesson picker (#867), as the rule compared (rules.ts
+   * Set on an approval given for a lesson, by Dan in the durable lesson picker (#867) or by his
+   * standing answer, which also sets `standing` to that answer's date: the rule compared (rules.ts
    * ruleText): a write that only adds this rule to the lessons file goes through. Its key is never a
    * save's, so a call is never matched to it by key.
    */

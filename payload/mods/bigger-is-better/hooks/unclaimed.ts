@@ -48,7 +48,7 @@ export async function namedBy($: EngineInterface, offer: string, kept: { passes:
   }
 }
 
-/** A bigger pick of this session that nothing names: its offer, what the job is where the offer says, and when Dan picked. */
+/** A bigger pick of this session that nothing names: its offer, what the job is where the offer says, and when the pick was made, with the date of his standing answer where that made it. */
 export type Unclaimed = { offer: string; subject?: string; at: string; since?: string }
 
 export const pickKept = (s: Stored): Unclaimed | undefined => {
@@ -67,7 +67,7 @@ const SUBJECT_MAX = 120
 /** A pick as a line names it: by its job where the offer says what the job is. */
 export const pickNamed = (p: Unclaimed): string => (p.subject !== undefined ? `the bigger version of ${bare(clip(p.subject, SUBJECT_MAX))}` : 'a bigger version')
 
-/** A pick as a list names it: its job, its offer and how long before `now` Dan picked. */
+/** A pick as a list names it: its job, its offer and how long before `now` the pick was made. */
 export const pickListed = (p: Unclaimed, now: number): string => `${pickNamed(p)} (offer ${p.offer}, picked ${ago(Date.parse(p.at), now)})`
 
 /**

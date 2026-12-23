@@ -5,7 +5,7 @@ description: Apply database changes (migrations, backfills, ad-hoc SQL) directly
 
 # db-apply
 
-Dan is not a human clipboard. When SQL needs to run, find a way to run it yourself with a confirmation gate, and only fall back to handing it over when no write path exists.
+Dan is not a human clipboard. When SQL needs to run, find a way to run it yourself, with a confirmation gate where his standing answer does not cover it (section 3), and only fall back to handing it over when no write path exists.
 
 The Supabase tools below are named by their bare tool name. The full name carries a server prefix that depends on how Supabase is connected in that session (`mcp__claude_ai_Supabase__` for the claude.ai connector on 2026-10-08, something else for a locally configured server), so look for the tool whose name ENDS in the bare name.
 
