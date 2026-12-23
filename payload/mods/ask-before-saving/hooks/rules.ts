@@ -805,7 +805,7 @@ export const askedBeforeSave =
 // What the memory section carries (memoryNote): where a lesson entry is approved, and, only while
 // a save to the other places is asked about, to send that save before asking (#3293). With the
 // question switched off (#4336) no session is told to send a save and then ask.
-export const lessonNote = `A lesson entry in LESSONS.md is approved only in the durable lesson check's picker.`
+export const lessonNote = `A lesson entry in LESSONS.md is approved only through the durable lesson check's picker, sent every time: Dan's standing answer approves it there with no question, or he is asked.`
 export const sendFirstNote =
   `${lessonNote} ` +
   `Before asking Dan whether to save anything else to lasting memory (the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md), ${SEND_FIRST}. ` +
@@ -838,6 +838,16 @@ export const lessonsFile = (home: string): string => `${home.replace(/\/$/, '')}
 export const pressed = (x: AskBeforeSavingApproval): string =>
   x.removes?.length ? removalWords(x.removes).label : x.run !== undefined ? RUN_IT : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD
 
+export const approvalOf = (x: AskBeforeSavingApproval, said: 'you' | 'dan' | 'earlier'): string => {
+  if (x.standing !== undefined) return `The ${said === 'earlier' ? 'earlier ' : ''}approval ${said === 'you' ? 'your' : "Dan's"} standing answer of ${x.standing} gave`
+  return said === 'you' ? `The ${pressed(x)} you gave` : `Dan's ${said === 'earlier' ? 'earlier ' : ''}${pressed(x)}`
+}
+
+export const againOf = (x: AskBeforeSavingApproval): string => (x.standing !== undefined ? 'it needs its picker sent again, which his standing answer settles without asking him' : 'sending it again asks him again')
+
+export const approvedBy = (x: AskBeforeSavingApproval): string =>
+  x.standing !== undefined ? `under Dan's standing answer of ${x.standing}` : `as Dan answered ${pressed(x)}`
+
 /**
  * What an approval was given for, as the words after "for" or "on" (#3402): saving to its files, or
  * deleting, moving or emptying what it removes, so a removal's lapse is never said as a save's. Nor
@@ -855,12 +865,8 @@ export const forCommand = (x: AskBeforeSavingApproval): boolean => Boolean(x.rem
 /** What did not happen when such a command did not run: nothing was deleted, moved or emptied, or nothing ran. */
 export const nothingDone = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).nothing : 'nothing ran')
 
-/**
- * What Dan reads when an approval's lapse cannot be timed, naming the answer he pressed (lessons
- * review of #869: it said For good for a lesson approval too).
- */
 export const untimed = (x: AskBeforeSavingApproval, why: string): string =>
-  `The ${APPROVAL_MS / 60_000} minute limit on ${pressed(x)} for ${approvedFor(x)} could not be timed (${why}), so nothing will say when it lapses; it still lapses then.`
+  `The ${APPROVAL_MS / 60_000} minute limit on ${x.standing !== undefined ? `the approval your standing answer of ${x.standing} gave` : pressed(x)} for ${approvedFor(x)} could not be timed (${why}), so nothing will say when it lapses; it still lapses then.`
 
 export const lessonOptions = (file: string) => [
   { label: LESSON_ADD, description: `Added to ${file}, with no second question` },

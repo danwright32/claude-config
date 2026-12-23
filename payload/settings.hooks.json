@@ -449,7 +449,7 @@
         ]
       },
       {
-        "matcher": "mcp__claude_ai_Supabase__execute_sql|mcp__claude_ai_Snowflake__sql_exec_tool|mcp__claude_ai_SFDC_-_Read_Only__(find|getObjectSchema|getRelatedRecords|getUserInfo|listRecentSobjectRecords|soqlQuery)|Bash",
+        "matcher": "Bash|mcp__.*",
         "hooks": [
           {
             "type": "command",

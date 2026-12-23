@@ -23,6 +23,7 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+export DB_STANDING_OFF=1
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/db-write-ask.sh"

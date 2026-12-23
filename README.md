@@ -13512,16 +13512,25 @@ What it approves:
   semicolon before the end, a character outside plain ASCII, a string or quoted name that never ends,
   or any field beside `sql`. No other Snowflake connection is approved, the one that can write
   included. It holds only while that role stays read only, which the hook cannot see.
+- A tool of any connected server whose name says it only reads (`get`, `list`, `fetch`, `read`,
+  `search`, `find`, `lookup`, `describe` or `query` first, and no word that changes, sends or runs
+  something), and the Better Stack reads listed by name (Dan, 2026-12-22: "definitely no read commands
+  from tools either"). The rule is `is_read()` in `lib/connector-reads.py`. It leaves to the usual
+  check: a browser's tools; a tool that hands back a key, a token or another secret; a call with an
+  `sql` field; one carrying a web address in any field, a request body, headers or a method other than `get` and
+  `head`; a value over 20,000 characters; and text holding a statement that writes, `create or
+  replace` and `insert or replace` included. Text in which a statement opens with `select`, `with`,
+  `explain`, `begin` or `declare`, at its start or after a `;`, a line break or a `*/`, is left too
+  unless `lib/sql-read-only.py` shows the whole of it to be a read, so one that calls the database's
+  own function, runs a block or holds a comment is left. A Salesforce `soqlQuery` and the listed Better Stack reads are left only for the request
+  body, headers, address field or method, since neither can write by its text. Suite: `test-connector-reads.sh`.
 
 The reads of the Snowflake, Salesforce, Regal and Supabase connectors are replayed through this hook, `db-write-ask.sh` and
 `connector-change-ask.sh` together by `test-connector-read-replay.sh`, which fails when one of them
 would put a read to Dan, when the read hook stops approving a read it is meant to (in the settings
 as registered, so a matcher that drops a tool fails too), or when a write on a connector stops being
 asked about. Its calls are written by hand in `hooks/connector-read-replay-fixtures/calls.jsonl`,
-with made up names, in the shapes one session's 193 connector calls had. What it cannot hold: a read
-no hook approves (the writable Salesforce connection's, Regal's) prompts or not by each Mac's own
-allow rules, which the sync does not carry, so the suite names those tools and cannot fail on a
-missing rule.
+with made up names, in the shapes one session's 193 connector calls had.
 
 What it leaves to the usual check, of an `execute_sql`: any query that holds a semicolon other than one at the end, a
 comment, a character outside plain ASCII, any of the words insert, update, delete, merge, alter, drop,
@@ -13538,7 +13547,48 @@ the name of a built in one, can still write. Suite: `test-read-only-query-allow.
 The rules for "read only" live in one file, `hooks/lib/sql-read-only.py`, which this hook and the
 write question below both load (#2521).
 
+## Standing answers: what Dan is no longer asked
+
+On 2026-12-22 Dan said "I actually would love to get rid of some approval asks. I almost always just
+choose whatever's recommended", and picked "All choices that can be undone". What he answered once and
+for all is kept in `hooks/lib/standing-answers.json`, with his words and the date, and each guard reads
+it when it would have asked:
+
+| Key | What happens in place of the question | Read by |
+|---|---|---|
+| `databases` | Supabase and Snowflake statements and migrations are approved | `hooks/db-write-ask.sh` |
+| `versions` | An offer takes the version the session recommends, where that version can be undone (below) | bigger-is-better |
+| `results` | A question on a job's result takes the answer the session recommends | bigger-is-better |
+| `lessons` | A lesson its picker would have shown is approved for its one Edit | ask-before-saving |
+| `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
+
+A version can be undone where it removes nothing, deletes no file, adds no recurring cost and touches
+no safety control, the job is neither a visual design nor a message to other people, and nothing in it
+says it cannot be undone. Where Dan wants the other version, the offer sent again with `replaces` is
+asked of him.
+
+A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
+the weekly review counts it apart from his own picks. The session lists each under "Decided for you" in
+its reply. Remove a key, or the file, and that question comes back: a missing or unreadable file always
+means he is asked. The mods share `mod-kit/hooks/standing.ts`.
+
+Every other question has to say why it needs him: picker manners refuses one whose metadata carries no
+`needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
+kinds, and the sources of the guards and skills that word their own pickers).
+
 ## Database writes ask Dan first
+
+Supabase and Snowflake are the exception since 2026-12-22 (Dan: "I actually don't need to be asked on
+any supabase or snowflake commands either"). With his standing answer in place, `hooks/db-write-ask.sh`
+approves a statement or migration sent through either connector, and a `supabase db query` or migration
+command alone in its call, with only the options it knows. It stays silent, so auto mode's check still decides, on `supabase db push`,
+`supabase db reset`, `supabase migration down`, a branch or project deleted or paused, `run_notebook`,
+and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
+paused one back (each is billed), about deploying a function with its
+sign in check off or from a shell, about a connector statement it cannot read, about a run sent to a database by its address (`--db-url`), and about every other
+database. A question about a command names every
+write in it, those the answer covers included. `DB_STANDING_OFF=1` turns the exception off for one run. The rest of this section is what
+happens without it.
 
 On 2026-11-09 #2356's live checks sent `update <table> set <column> = <column> where false` to a
 production database through the claude.ai Supabase `execute_sql`, on both Macs, and auto mode, every

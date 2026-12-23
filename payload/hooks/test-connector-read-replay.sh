@@ -24,10 +24,7 @@
 # on settings whose read hook no longer names the Snowflake tool, on a copy of the predicate that
 # no longer knows that tool, and on a copy of the hooks with the predicate missing.
 #
-# WHAT IT DOES NOT HOLD. Whether a read that no hook approves prompts is decided by the allow
-# rules in each Mac's own settings.json. The sync carries no allow rule (only permissions.deny is
-# shared), so no file here holds them and this suite cannot fail on a missing one: it names those
-# tools on every run. The writable Salesforce connection's updateSobjectRecord is asked about by
+# WHAT IT DOES NOT HOLD. The writable Salesforce connection's updateSobjectRecord is asked about by
 # no hook, so the control for that connection is only that nothing approves it.
 set -uo pipefail
 
@@ -38,6 +35,7 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+export DB_STANDING_OFF=1
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FIXTURES="${CONNECTOR_READ_REPLAY_FIXTURES:-$DIR/connector-read-replay-fixtures/calls.jsonl}"
@@ -245,8 +243,8 @@ cut = 0
 for e in d.get("hooks", {}).get("PreToolUse", []):
     if any(str(c.get("command", "")).endswith("/hooks/read-only-query-allow.sh") for c in e.get("hooks", [])):
         parts = e.get("matcher", "").split("|")
-        cut += parts.count(sys.argv[2])
-        e["matcher"] = "|".join(p for p in parts if p != sys.argv[2])
+        cut += parts.count("mcp__.*")
+        e["matcher"] = "|".join(p if p != "mcp__.*" else "mcp__(?!claude_ai_Snowflake__).*" for p in parts)
 print(json.dumps(d))
 sys.exit(0 if cut else 3)
 PY
