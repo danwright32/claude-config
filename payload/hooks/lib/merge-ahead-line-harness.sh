@@ -181,3 +181,43 @@ echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]
 }
+# kill_each <label> <setup> <step> <state>: <state> and the answer after <setup> and one whole <step>;
+# then, for each write in turn, <setup>, <step> killed just after that write, <step> again, whose
+# answer must be the whole run's, and <state>, which must read as the whole run left it. The caller
+# acts on the answer, so a rerun that leaves the ledger whole and answers none still loses the
+# outcome. It goes on until a kill point lies past the step's last write, so every write the step
+# makes is reached, and sets kills to how many it killed.
+# answer_of: an answer without its calls= count, which counts this run's own GitHub requests: a run
+# again reads what the killed run wrote instead of making it, so it asks GitHub less.
+answer_of(){ sed -E 's/ calls=[0-9]+//'; }
+# A fifth argument says how many of the step's writes come after its answer is printed (the sweep's
+# clear of what its answer carried, default none). A kill after one of those drops an answer already
+# whole, which the caller throws away as a killed run's; the script's comment on that order says why.
+kill_each(){
+  local label="$1" setup="$2" step="$3" state="$4" after="${5:-0}" want said out rc=0 n late=0
+  kills=0
+  "$setup"; said="$("$step" | answer_of)"; want="$("$state")"
+  check_eq "#4976 $label run whole answers one line" "1" "$(printf '%s\n' "$said" | grep -c .)"
+  for n in $(seq 1 40); do
+    "$setup"
+    # A killed run skips its exit trap, so its temp folders go under WORKDIR, which the suite removes.
+    mkdir -p "$WORKDIR/killed"
+    out="$(TMPDIR="$WORKDIR/killed" MERGE_AHEAD_KILL_AT="$n" "$step")"; rc=$?
+    [ "$rc" -eq 137 ] || break
+    kills=$((kills + 1))
+    if [ -n "$out" ]; then
+      late=$((late + 1))
+      check_eq "#4976 $label killed after write $n, past its answer, had printed the whole answer" "$said" "$(printf '%s\n' "$out" | answer_of)"
+      # Every write was made, so it already reads as one whole run; a run again would be the next
+      # step, which a world moved on since (a canceled run ended) lets go further.
+      check_eq "#4976 $label killed after write $n, past its answer, reads as one whole run" "$want" "$("$state")"
+      continue
+    fi
+    check_eq "#4933 $label killed after write $n has answered nothing" "" "$out"
+    check_eq "#4976 $label killed after write $n, then run again, answers as one whole run" "$said" "$("$step" | answer_of)"
+    check_eq "#4933 $label killed after write $n, then run again, reads as one whole run" "$want" "$("$state")"
+  done
+  check_eq "#4933 $label with a kill point past its last write runs to its answer" "0" "$rc"
+  check_eq "#4976 $label writes after its answer only what it is said to" "$after" "$late"
+}
+both_entries(){ entry "$H"; entry "${H_T2:-none}"; printf 'unsaid: %s\n' "$(cat "$LD/sweep-unsaid" 2>/dev/null)"; }

@@ -7068,7 +7068,7 @@ and with the line's whole reason, so a run that met the queue and then the appro
 both. A version 2 record's bare `declined:ineligible` is still read as a decline, its clause not
 recorded. The gap report's `declines` line counts, per window, the runs that met each reason, merged
 or not, and says once how many records hold an ineligible decline with no clause. Suites:
-`hooks/test-merge-ahead-line.sh`, `-turn.sh` and `-kills.sh` for the script, on
+`hooks/test-merge-ahead-line.sh`, `-turn.sh`, `-kills.sh` and `-kills-sweep.sh` for the script, on
 `hooks/lib/merge-ahead-line-harness.sh` (#5662), section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
