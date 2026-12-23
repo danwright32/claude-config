@@ -36,7 +36,6 @@ py() { python3 -B "$PY" "$@"; }
 scan_listed() { ( cd "$1" && find . -type f | sed 's|^\./||' ) | python3 -B "$SCAN" "$1" 2>&1; }
 sh_says() { ( "$@" ); }
 unseamed() { ( unset OS_CLOCK_NOW OS_CLOCK_PROC; "$@" ); }
-near() { local off=$(( ${2%%.*} - $3 )); [ "${off#-}" -le 5 ] && check "$1" ok || check "$1" "got '$2', wanted within 5 of '$3'"; }
 
 echo "the Python helper, with the system's clock said by the seam"
 is "ahead: the wall clock a year ahead of the system's" "$(OS_CLOCK_NOW=1000 py ahead 31537000)" "31536000.000000"
@@ -104,24 +103,47 @@ else
 fi
 
 echo "the two clocks read live where the system keeps its own in a folder like /proc"
-real_now="$(date +%s)"
+mkdir -p "$WORK/kept"
+printf '5000.50 99.00\n' > "$WORK/kept/uptime"
+read_live() {
+  local behind="$1"
+  shift
+  before="$(date +%s)"
+  printf 'cpu  1 2 3\nbtime %s\nprocesses 5\n' "$(( before - behind - 5000 ))" > "$WORK/kept/stat"
+  got="$(OS_CLOCK_PROC="$WORK/kept" "$@")"
+  took=$(( $(date +%s) - before ))
+}
+within() {
+  local row="$1" want="$2" behind="$3" off
+  shift 3
+  read_live "$behind" "$@"
+  off=$(( ${got%%.*} - want ))
+  if [ -n "$got" ] && [ "$off" -ge -1 ] && [ "$off" -le $(( took + 1 )) ]; then check "$row" ok
+  else check "$row" "got '$got', wanted '$want', or past it by no more than the $took s the reading took"; fi
+}
+as_one() {
+  local row="$1" want="$2" tries=0
+  shift 2
+  while [ "$tries" -lt 5 ]; do
+    tries=$((tries + 1))
+    read_live 0 "$@"
+    if [ "$took" -le 1 ]; then is "$row" "$got" "$want"; return; fi
+  done
+  echo "SUITE-PART-UNMEASURED $row, because each of 5 readings took 2 s or more, and a gap that long is not read as none"
+}
 for case in "a day ahead of the system's:86400" "a year ahead of it:31536000" "a day behind it:-86400"; do
   words="${case%%:*}"; shift_s="${case##*:}"
-  mkdir -p "$WORK/kept"
-  printf 'cpu  1 2 3\nbtime %s\nprocesses 5\n' "$(( real_now - shift_s - 5000 ))" > "$WORK/kept/stat"
-  printf '5000.50 99.00\n' > "$WORK/kept/uptime"
-  near "ahead: Python, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" py ahead)" "$shift_s"
-  near "ahead: Python, whatever wall clock it is handed" "$(OS_CLOCK_PROC="$WORK/kept" py ahead 12345)" "$shift_s"
-  near "on-wall: Python, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" py on-wall 1000000000)" "$(( 1000000000 + shift_s ))"
-  is "on-wall-by: Python, a caller's stand in for the wall clock with no word on the system's leaves the moment as the test wrote it, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" py on-wall-by 1000000000 12345)" "1000000000.000000"
-  near "os_clock_ahead: the shell, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead)" "$shift_s"
-  near "os_clock_ahead: the shell, whatever wall clock it is handed" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead 12345)" "$shift_s"
-  near "os_clock_on_wall: the shell, the wall clock $words" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_on_wall 1000000000)" "$(( 1000000000 + shift_s ))"
+  within "ahead: Python, the wall clock $words" "$shift_s" "$shift_s" py ahead
+  within "ahead: Python, whatever wall clock it is handed" "$shift_s" "$shift_s" py ahead 12345
+  within "on-wall: Python, the wall clock $words" "$(( 1000000000 + shift_s ))" "$shift_s" py on-wall 1000000000
+  read_live "$shift_s" py on-wall-by 1000000000 12345
+  is "on-wall-by: Python, a caller's stand in for the wall clock with no word on the system's leaves the moment as the test wrote it, the wall clock $words" "$got" "1000000000.000000"
+  within "os_clock_ahead: the shell, the wall clock $words" "$shift_s" "$shift_s" sh_says os_clock_ahead
+  within "os_clock_ahead: the shell, whatever wall clock it is handed" "$shift_s" "$shift_s" sh_says os_clock_ahead 12345
+  within "os_clock_on_wall: the shell, the wall clock $words" "$(( 1000000000 + shift_s ))" "$shift_s" sh_says os_clock_on_wall 1000000000
 done
-real_now="$(date +%s)"
-printf 'cpu  1 2 3\nbtime %s\nprocesses 5\n' "$(( real_now - 5000 ))" > "$WORK/kept/stat"
-is "ahead: Python reads the clocks of a machine that agrees with itself as one, to the second" "$(OS_CLOCK_PROC="$WORK/kept" py ahead)" "0.000000"
-is "os_clock_ahead: and so does the shell" "$(OS_CLOCK_PROC="$WORK/kept" sh_says os_clock_ahead)" "0"
+as_one "ahead: Python reads the clocks of a machine that agrees with itself as one, to the second" "0.000000" py ahead
+as_one "os_clock_ahead: and so does the shell" "0" sh_says os_clock_ahead
 printf 'cpu  1 2 3\nprocesses 5\n' > "$WORK/kept/stat"
 out="$(OS_CLOCK_PROC="$WORK/kept" py ahead 2>&1)"; rc=$?
 is "ahead: Python refuses a folder whose boot time cannot be read, never reading it as no gap" "$rc" "1"
