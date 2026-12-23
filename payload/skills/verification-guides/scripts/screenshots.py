@@ -37,9 +37,11 @@ CLI (every refusal prints `verification: <kind>: <message>` on stderr):
                          --head-receipt <id> [--link <private Artifact URL>]      manifest on stdout
   screenshots.py render --manifest <f> --body <f>          the new PR body on stdout
 
-Neither publish nor render edits a pull request. The runner does, with `run_session.py screenshots`
-(claude-config#5227), which calls write_section here: publish, then the block written into the body
-GitHub holds, only the block changed, and the edit read back.
+Neither publish nor render edits a pull request. The runner does, with `run_session.py compare`
+(claude-config#5277), which runs the base and then writes as `run_session.py screenshots` does
+(claude-config#5227), the command for a write by hand from runs already shot. Both call
+write_section here: publish, then the block written into the body GitHub holds, only the block
+changed, and the edit read back.
 """
 
 import argparse
@@ -423,15 +425,13 @@ DIGESTS = "rendered-screenshots.jsonl"
 
 
 def picture(receipt_id, name, home=None):
-    """The bytes of a picture a drive call left in a run's receipt folder, or None when no file of
-    that name is there. The served app can write in that folder, so a symlink or a pipe left under
-    the name is no picture, and is neither followed nor waited on (egress.read_left). One larger
-    than egress.PICTURE_MAX is refused by its name and size, unread."""
     try:
         return egress.read_left(v.receipt_dir(receipt_id, home), name)
     except OSError as e:
         if e.errno == errno.EFBIG:
-            v.fail("screenshots-picture-too-large", "receipt %s: %s" % (receipt_id, e.strerror))
+            v.fail("screenshots-picture-too-large", "receipt %s: %s. No screenshot comes near that size, so look at"
+                                                    " what the drive helper saved under that name, then shoot again"
+                   % (receipt_id, e.strerror))
         return None
     except ValueError:
         return None
@@ -624,8 +624,9 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
     found = parse_block(body)
     if not found["found"]:
         add("screenshots-missing", names, "the body has no %s block, and these pictures are missing: %s. Take them"
-            " with the verification-guides skill's RUN procedure (screenshots.py shoot, then run_session.py"
-            " screenshots, which writes the block)" % (HEADING, _named(required)))
+            " with the verification-guides skill's RUN procedure (screenshots.py shoot of the head, then"
+            " run_session.py compare once the head run is stopped, which runs the base and writes the block)"
+            % (HEADING, _named(required)))
         return out
     if found["errors"]:
         add("screenshots-malformed", names, "the %s block is malformed: %s. Write it again with run_session.py"

@@ -1,48 +1,3 @@
-// The watcher feature: what the guard would have held, written to the events file once a call has
-// returned. It refuses nothing, asks nothing and changes no call: the call runs as it was sent, and
-// everything here happens after its answer has gone back. The refusal ahead of a call is
-// first-change.ts's, which judges with what this module exports (`placedPaths`, `verdictOn`), so
-// the two cannot judge one change two ways. That feature's hook is the mod's one hook on every
-// call, and hands each answered call to `heard` here.
-//
-// What is judged is a call that by its shape can write a file: any tool but a known reader whose
-// input names a path, and a command, by the files mod-kit reads its words as writing. A file is
-// judged when it is in a git checkout, git does not ignore it, and it is neither a working file
-// under the checkout's own .claude folder nor in the folder git keeps that checkout's HEAD in.
-// After a command that may have changed a file no word of it names (unseen.ts says which: a git
-// command that can change the working tree, and any command mod-kit's write reader does not read
-// as only reading), git status is read in the checkout it ran in, new files included, and what
-// it lists that no named write and no earlier reading accounted for is judged from it. What the
-// first reading of a checkout lists is judged whole, whichever command left it there. A command
-// behind a cd mod-kit could not follow is read in no checkout, and is logged `unjudged`.
-//
-// The lines it writes: `would-have-held` (a change with no pass, a pass that ended, or a file a
-// docs exemption does not cover), once a session for a subject, a reason and a tool;
-// `unseen-change` (changed and new files with no pass, found by git status); `exemption-crossed`;
-// `pass-ended` and the `merge-` lines for a pull request's merge; `branch-issues-unread` for a
-// merge read while the branches this session read could not be; `not-judged` for a change the
-// guard judges nowhere (`NotJudged` lists why), once a session for each subject and reason; and
-// `unjudged` for a call it could not judge, which is the guard's own failure and is also said to
-// Dan, every time. A call the hook ahead of it could not judge and this module then could gets
-// that line with `when: ahead`, and is said the same way. On a
-// Claude Code too old for the guard each call still gets its `unjudged` line, and Dan is told
-// once a session, with one `too-old` line beside that telling.
-//
-// Calls are judged one at a time, in the order they returned, so calls sent in one message leave
-// what the same calls sent one after another would.
-//
-// A call is judged from a timer, and a process that ends first never fires it. So the end of a
-// session, and the end of a turn with nobody at the prompt, start the judgment of every call still
-// waiting themselves and wait for the judgments under way, for a limit of their own. A call is
-// judged once whichever of the two starts it. One still unjudged when the wait runs out gets an
-// `unjudged` line naming it (`why: end-wait-ran-out`, with the tool, the call's id, which end it
-// was and how long it waited) and Dan is told. A program the guard's runner starts for such a
-// judgment during the wait is stopped when the wait runs out, or not started after it, and leaves a
-// `program-cut-off` line; the judgment then starts no further program, and finishes only where it
-// needs none. An end with no call waiting asks
-// and waits on nothing. A session killed outright is heard by no hook, and its last calls leave no
-// line.
-
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterWatch } from '../types/index.d.ts'
 import { isReviewerBranch } from './agents.ts'
@@ -57,6 +12,7 @@ import { event, headlessOf } from './records.ts'
 import type { Until } from './programs.ts'
 import { fault, ran, step } from './step.ts'
 import { LISTED_MAX, keepListed, listedOf, readsAfter, statusFiles, statusRun } from './unseen.ts'
+import { reads } from './settled.ts'
 import { readAt, setAt } from './versions.ts'
 
 // ---- What a call names ----
@@ -170,6 +126,7 @@ export const inTemp = (path: string): boolean => TEMP.test(path)
 
 const BUILT_PREFIX = 'built-on-no-branch:'
 const builtKey = async (root: string): Promise<string> => `${BUILT_PREFIX}${await sha256(root)}`
+reads('built', (_key, kept) => (isFields(kept) && typeof kept.root === 'string' && kept.root.startsWith('/') ? { root: kept.root } : undefined))
 
 // When git made the linked worktree of `subject`, in whole milliseconds. git writes `commondir`
 // into a worktree's own folder once, as it makes the worktree, and removes that folder with it

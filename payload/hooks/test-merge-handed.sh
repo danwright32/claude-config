@@ -462,8 +462,10 @@ still "rg -n merge payload/hooks/lib/merge-target.sh" "a search for the word mer
 still "git -C $DEEP log --oneline -3 --merges" "a log of merges"
 still "retry() { \"\$@\" || \"\$@\"; }; retry npm test" "a function that runs its arguments, handed a test run"
 still "run() { echo \"+ \$*\"; \"\$@\"; }; run git status" "a function that runs its arguments, handed git status"
-still "g() { git \"\$@\"; }; g status" "a function that gives its words to git, handed status"
-still "g() { git \"\$@\"; }; g log --oneline -3" "a function that gives its words to git, handed log"
+# A typed function that gives its words to git is refused for its subcommand, which is no plain
+# word, whatever it is handed (#5456). One that writes the subcommand out is left alone.
+saying "g() { git \"\$@\"; }; g status" "not written as a plain word" "a function that gives its words to git, handed status"
+saying "g() { git \"\$@\"; }; g log --oneline -3" "not written as a plain word" "a function that gives its words to git, handed log"
 still "g() { git -C \"\$1\" status; }; g ." "a function that runs git status in a folder it is handed"
 still "g() { git -C \"\$1\" log --oneline -3; }; g $DEEP" "a function that runs git log in a folder it is handed"
 still "log() { echo \"\$@\"; }; log merged pr 7" "a function that prints its arguments"
@@ -525,7 +527,7 @@ m+() ( git push origin HEAD:main ); m+
 m+() ( @M@ 7 ); cd @D@; m+
 ROWS
   # A command that holds none of it is left alone by the same gate.
-  for x in "op run -- npm test" "g() { git \"\$@\"; }; g status" "arch -arm64 git status"; do
+  for x in "op run -- npm test" "g() { git -C \"\$1\" status; }; g ." "arch -arm64 git status"; do
     out="$(gate "$h" "$FEAT" "$x")"
     if refused "$out"; then fail "control: $h refused [$x]: $out"; else pass; fi
   done

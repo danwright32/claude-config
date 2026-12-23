@@ -867,6 +867,7 @@ ps__crude_unread() {   # $1 = a command, or a script's text
 # past leading reserved words (then, do, {, !, time) and assignments, as written; PS__R_ASSIGNS, those
 # assignments, one per line, outer quotes removed; PS__R_TOOL, the gh or git subcommand it runs as gh
 # and git themselves find it (shell-words.py tool_field, read by ps_runs_gh and ps_runs_git), or else
+# git's name in capitals, which no question here answers for (capitals_field, claude-config#5456), or else
 # the subcommand of rtk's own it runs, `rtk init` (rtk_field, read by ps_runs_at rtk, claude-config#1468);
 # PS__R_WRAP, empty for a command that hands no string to a shell or eval and runs no script file by
 # its path or by source (those are `direct` and `source`, below), else the wrapper's name

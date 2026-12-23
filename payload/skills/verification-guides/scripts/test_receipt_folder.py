@@ -30,6 +30,7 @@ import run_fixture as runs  # noqa: E402
 import test_run_session_egress as forged  # noqa: E402
 import verification as v  # noqa: E402
 import children  # noqa: E402
+import permissions  # noqa: E402
 
 # Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
 tearDownModule = children.end_of_suite
@@ -466,7 +467,8 @@ class RecordAndCopyTests(unittest.TestCase):
             self.leave("x" * (egress.BESIDE_MAX + 1))
         for left, how in ((gone, "it is gone"), (lambda: self.leave("{"), "it is not JSON"),
                           (lambda: self.leave("[]"), "it is not a receipt"), (a_pipe, "it is not a file"),
-                          (a_symlink, "it could not be opened as a file"), (too_much, "it is larger than any receipt")):
+                          (a_symlink, "it could not be opened as a file"), (too_much, "it is larger than any receipt the harness writes (receipt.json is %d bytes"
+                                     % (egress.BESIDE_MAX + 1))):
             with self.subTest(how=how):
                 left()
                 rec = run_session.update_receipt(self.rdir)
@@ -631,15 +633,54 @@ class ProjectCommandTests(unittest.TestCase):
         self.rec = {"worktree": self.wt, "egress_sandbox": ["/a/sandbox", "-f", "/a/profile"],
                     "run_folder": os.path.join(self.top, "ledger", os.path.basename(self.rdir) + ".run")}
 
+    class Ran:
+        pid, returncode = 4321, 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *raised):
+            return False
+
+        def communicate(self, timeout=None):
+            return "out\n", ""
+
     def run_it(self, rec, no_sandbox=None):
         calls = []
 
         def run(argv, **kwargs):
             calls.append((argv, kwargs))
-            return subprocess.CompletedProcess(argv, 0, "out\n", "")
+            return self.Ran()
         with mock.patch.object(egress, "no_sandbox_here", return_value=no_sandbox), \
-                mock.patch.object(subprocess, "run", side_effect=run):
+                mock.patch.object(subprocess, "Popen", side_effect=run):
             return run_session.run_project_command(self.rdir, rec, ": > %s" % self.ran, 5), calls
+
+    def test_a_command_carries_the_runs_mark_and_its_process_is_written_to_the_runs_ledger(self):
+        ledger = os.path.join(self.top, "ledger", "a-run.jsonl")
+        os.makedirs(self.rec["run_folder"])
+        with open(os.path.join(self.rec["run_folder"], egress.DRIVE_WRAP), "w") as f:
+            json.dump({"sandbox": ["/a/sandbox", "-f", "/a/profile"], "ledger": ledger, "beats": True}, f)
+        (code, out), calls = self.run_it(dict(self.rec, run_mark="abc"))
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0][1]["env"][egress.RUN_MARK_ENV], "abc:command")
+        with open(ledger) as f:
+            self.assertEqual([(e["e"], e["pid"]) for e in map(json.loads, f)], [(egress.COMMAND_SAID, 4321)])
+
+    def test_a_command_interrupted_while_it_runs_is_killed_before_the_interruption_goes_on(self):
+        killed = []
+
+        class Interrupted(self.Ran):
+            def communicate(inner, timeout=None):
+                raise KeyboardInterrupt
+
+            def kill(inner):
+                killed.append(True)
+
+        with mock.patch.object(egress, "no_sandbox_here", return_value=None), \
+                mock.patch.object(subprocess, "Popen", return_value=Interrupted()), \
+                self.assertRaises(KeyboardInterrupt):
+            run_session.run_project_command(self.rdir, self.rec, ": > %s" % self.ran, 5)
+        self.assertEqual(killed, [True])
 
     def test_a_command_is_run_under_the_runs_sandbox_and_the_profile_of_project_commands(self):
         (code, out), calls = self.run_it(self.rec)
@@ -1223,7 +1264,7 @@ WT_USES = {
     ("start", "os.path.join"): "the project's areas.json and guides, read before anything is served",
     ("start", "v.load_areas"): "the folder a guide's path is held to, before anything is served",
     ("start", "json.dumps"): "tells the caller where the worktree is",
-    ("run_project_command", "subprocess.run"): "the folder the project's own command is run in",
+    ("run_project_command", "subprocess.Popen"): "the folder the project's own command is run in",
     ("run_setup", "subprocess.Popen"): "the folder setup is run in",
     ("supervise", "subprocess.Popen"): "the folder serve is run in",
     ("drive", "dict"): "tells the drive helper where the worktree is",
@@ -1274,12 +1315,15 @@ ELSEWHERE = {
     "v.tally_unseen_write": "the same, written",
     "shots.write_section": "the pictures a run's drive calls left, for the pull request's Screenshots section, with"
                            " each run's own record handed over in place of the receipt beside it",
+    "shots.shoot": "the run's own record, read by load_record, for its areas, and whether each picture a drive call"
+                   " was asked for is there, looked for through picture; compare shoots the base run with it",
     "kernel_readings.kernel_reading": "this Mac's own measurements of its kernel's connection log",
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
            "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
            "v.parse_guide", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
-           "v.egress_method", "v.names_this_machine", "shots.parse_block", "shots.ui_areas")
+           "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "v.read_capped", "shots.parse_block",
+           "shots.ui_areas", "shots.required_shots", "shots.label")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
 # one of these reaches a receipt folder by none of the names the scan follows.
 ONLY_IN = {
@@ -1809,6 +1853,601 @@ class PictureLimitTests(unittest.TestCase):
         data = shots.picture(self.A, "tall.png", self.home)
         self.assertEqual(len(data), self.LARGEST_REAL)
         self.assertEqual(data[:4], b"\x89PNG")
+
+
+class CappedReadTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "serve.log")
+
+    def leave(self, head, size):
+        with open(self.path, "wb") as f:
+            f.write(head)
+            f.truncate(size)
+
+    def read(self, most, part=None):
+        with open(self.path, "rb") as f:
+            return v.read_capped(f, "serve.log", most, part)
+
+    def test_a_file_within_its_limit_is_read_whole(self):
+        self.leave(b"line\n", 1000)
+        self.assertEqual(len(self.read(1000)), 1000)
+
+    def test_a_file_over_its_limit_is_refused_by_name_and_size_unread(self):
+        size = 64 << 20
+        self.leave(b"line\n", size)
+        import tracemalloc
+        tracemalloc.start()
+        try:
+            with self.assertRaises(OSError) as refused:
+                self.read(1 << 20)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(refused.exception.errno, errno.EFBIG)
+        self.assertIn("serve.log", str(refused.exception))
+        self.assertIn(str(size), str(refused.exception))
+        self.assertLess(peak, 1 << 20, "the refused file was read into memory: peak %d bytes" % peak)
+
+    def test_the_end_of_a_log_is_its_last_part_whatever_its_size(self):
+        with open(self.path, "wb") as f:
+            f.truncate(64 << 20)
+            f.seek(0, os.SEEK_END)
+            f.write(b"the last line\n")
+        self.assertEqual(self.read(14, "end"), b"the last line\n")
+
+    def test_the_start_of_a_file_is_its_first_part_whatever_its_size(self):
+        self.leave(b"\x89PNG", 64 << 20)
+        self.assertEqual(self.read(4, "start"), b"\x89PNG")
+
+    def test_a_part_that_is_neither_end_is_refused(self):
+        self.leave(b"x", 1)
+        with self.assertRaises(ValueError):
+            self.read(1, "middle")
+
+
+LIMITED_READ = ("verification.py", "read_capped")
+FOLDER_OPENERS = ("receipt_folder", "alone", "in_shown")
+FILE_OPENERS = ("open", "os.fdopen", "io.open")
+EVERY_READ_IS_THE_FOLDERS = ("shoot_native.py",)
+READ_METHODS = ("read", "read1", "readline", "readlines", "readinto", "readall", "read_text", "read_bytes")
+READ_CALLS = ("os.read", "os.pread", "os.readv", "json.load", "pickle.load", "marshal.load", "shutil.copyfileobj",
+              "mmap.mmap")
+LIMITS = {
+    "PICTURE_MAX": "a picture a drive call left: 16 MiB, about seventeen times the largest of 1,232 screenshots kept"
+                   " on this Mac (972,665 bytes, measured 2026-12-21); the headroom is chosen",
+    "BESIDE_MAX": "the receipt beside the run: 1 MiB, about fifty times the largest of 209 kept receipts (19,794"
+                  " bytes, measured 2026-12-21); the headroom is chosen",
+    "QUOTED_LOG_MOST": "the end of a log quoted in a message: only its last part is read, never refused",
+    "QUOTED_MOST": "egress's name for QUOTED_LOG_MOST",
+    "AREAS_MOST": "an areas.json the native shot helper reads: 1 MiB, about eighty times the largest of 209 kept"
+                  " (12,430 bytes, measured 2026-12-21); the headroom is chosen",
+    "ROWS_MOST": "a row count an offscreen test writes: a whole number of up to nine digits and its line end; no"
+                 " native shot is kept on this Mac to measure, so 1 KiB is chosen",
+    "PNG_HEAD": "a PNG's first 24 bytes, its signature and header up to the height: the format's, not chosen",
+}
+
+
+def limited_sources():
+    sources = harness_sources()
+    for name in EVERY_READ_IS_THE_FOLDERS:
+        with open(os.path.join(HERE, name)) as f:
+            sources[name] = f.read()
+    return sources
+
+
+def unlimited_reads(sources):
+    import ast
+    found, used, calls, takes = [], set(), [], {}
+
+    def said(node):
+        return ast.unparse(node)
+
+    def last(node):
+        return said(node).split(".")[-1]
+
+    def find(name, node, function, what):
+        found.append("%s:%d: in %s, %s: %s" % (name, node.lineno, function, what, said(node)[:120]))
+
+    for name, text in sources.items():
+        held, files = {}, {}
+
+        def of_folder(expr, function):
+            return name in EVERY_READ_IS_THE_FOLDERS or any(
+                (isinstance(n, ast.Call) and last(n.func) in FOLDER_OPENERS)
+                or (isinstance(n, ast.Name) and n.id in held.get(function, ())) for n in ast.walk(expr))
+
+        def judge(node, function, receiver, what):
+            if (name, function) == LIMITED_READ:
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "read" and len(node.args) == 1 and not node.keywords):
+                    find(name, node, function, "reads with no size limit in the limited read")
+            elif receiver is not None and of_folder(receiver, function):
+                find(name, node, function, "%s a file of the receipt folder outside the limited read: read it through"
+                                           " v.read_capped with a limit named in LIMITS" % what)
+
+        def walk(node, function):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function = node.name
+                params = [a.arg for a in node.args.posonlyargs + node.args.args]
+                if "most" in params:
+                    defaults = node.args.defaults
+                    at = params.index("most") - (len(params) - len(defaults))
+                    takes[node.name] = (params.index("most"), defaults[at] if at >= 0 else None, name, node)
+            elif isinstance(node, ast.Assign) and of_folder(node.value, function):
+                held.setdefault(function, set()).update(t.id for t in node.targets if isinstance(t, ast.Name))
+            elif isinstance(node, ast.withitem) and isinstance(node.optional_vars, ast.Name):
+                if of_folder(node.context_expr, function):
+                    held.setdefault(function, set()).add(node.optional_vars.id)
+                if isinstance(node.context_expr, ast.Call) and said(node.context_expr.func) in FILE_OPENERS:
+                    files.setdefault(function, set()).add(node.optional_vars.id)
+            elif isinstance(node, ast.Call):
+                callee = said(node.func)
+                if callee in READ_CALLS:
+                    judge(node, function, node.args[0] if node.args else None, "reads")
+                elif isinstance(node.func, ast.Attribute) and node.func.attr in READ_METHODS:
+                    judge(node, function, node.func.value, "reads")
+                else:
+                    calls.append((name, node, function, last(node.func)))
+            elif isinstance(node, (ast.For, ast.comprehension)) and (
+                    (isinstance(node.iter, ast.Name) and node.iter.id in files.get(function, ()))
+                    or (isinstance(node.iter, ast.Call) and said(node.iter.func) in FILE_OPENERS)):
+                judge(node.iter, function, node.iter, "iterates")
+            for child in ast.iter_child_nodes(node):
+                walk(child, function)
+        walk(ast.parse(text), "<module>")
+
+    def limit(node):
+        return isinstance(node, (ast.Name, ast.Attribute)) and last(node) in LIMITS
+
+    def handed(node, callee):
+        for k in node.keywords:
+            if k.arg == "most":
+                return k.value
+        at = takes[callee][0]
+        return node.args[at] if at < len(node.args) else None
+
+    limited = {LIMITED_READ[1]}
+    while True:
+        more = {function for _, node, function, callee in calls if callee in limited and callee in takes
+                and function in takes and isinstance(handed(node, callee), ast.Name)
+                and handed(node, callee).id == "most"} - limited
+        if not more:
+            break
+        limited |= more
+    for name, node, function, callee in calls:
+        if callee not in limited or callee not in takes:
+            continue
+        given = handed(node, callee)
+        if given is None:
+            given = takes[callee][1]
+        if limit(given):
+            used.add(last(given))
+        elif not (isinstance(given, ast.Name) and given.id == "most" and function in limited):
+            find(name, node, function, "hands %s a limit that is not one named in LIMITS" % callee)
+    for callee in limited:
+        if callee in takes and takes[callee][1] is not None and not limit(takes[callee][1]):
+            find(takes[callee][2], takes[callee][3], callee, "takes by default a limit that is not one named in LIMITS")
+    return found, used
+
+
+def limited_back(added, to):
+    sources = limited_sources()
+    sources[to] += "\n\n" + added
+    return unlimited_reads(sources)[0], len(sources[to].splitlines()) - len(added.splitlines())
+
+
+class LimitedReadScanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.found, cls.used = unlimited_reads(limited_sources())
+
+    def test_every_read_of_a_file_the_app_wrote_in_the_receipt_folder_has_a_limit(self):
+        self.assertEqual(self.found, [], "\n" + "\n".join(self.found))
+
+    def test_every_limit_listed_is_still_used(self):
+        self.assertEqual(sorted(set(LIMITS) - self.used), [], "a limit that is listed is gone: take it off the list")
+
+    PLANTED = {
+        "a file of the folder read whole": ("egress.py",
+            "def peek(rdir):\n    with os.fdopen(alone(rdir, 'serve.log', os.O_RDONLY), 'rb') as f:\n"
+            "        return f.read()\n"),
+        "a file of the folder read by its descriptor": ("egress.py",
+            "def peek(rdir):\n    fd = in_shown(rdir, 'serve.log', os.O_RDONLY)\n    return os.read(fd, 1 << 40)\n"),
+        "a file of the folder read as JSON": ("egress.py",
+            "def peek(rdir):\n    with os.fdopen(alone(rdir, 'x.json', os.O_RDONLY)) as f:\n        return json.load(f)\n"),
+        "a file of the folder read a line at a time": ("egress.py",
+            "def peek(rdir):\n    with os.fdopen(alone(rdir, 'serve.log', os.O_RDONLY)) as f:\n"
+            "        return [line for line in f]\n"),
+        "a file reached through the folder's descriptor": ("egress.py",
+            "def peek(rdir):\n    folder = receipt_folder(rdir)\n"
+            "    fd = os.open('serve.log', os.O_RDONLY, dir_fd=folder)\n    return os.read(fd, 10)\n"),
+        "a file of the folder handed to the limited read with a limit of its own": ("egress.py",
+            "def peek(rdir):\n    with os.fdopen(alone(rdir, 'serve.log', os.O_RDONLY), 'rb') as f:\n"
+            "        return v.read_capped(f, 'serve.log', 1 << 40)\n"),
+        "a reader of the folder handed a limit worked out from the file": ("egress.py",
+            "def peek(rdir):\n    return read_shown(rdir, 'serve.log', os.path.getsize(shown(rdir, 'serve.log')))\n"),
+        "a reader of the folder whose own default is no limit": ("egress.py",
+            "def peek(rdir, most=10 ** 12):\n    return read_shown(rdir, 'serve.log', most)\n"),
+        "a file the native shot helper reads whole": ("shoot_native.py",
+            "def peek(rdir):\n    with open(os.path.join(rdir, 'native-shot', 'x.rows')) as f:\n        return f.read()\n"),
+        "a file the native shot helper reads a line of": ("shoot_native.py",
+            "def peek(path):\n    with open(path) as f:\n        return f.readline()\n"),
+    }
+
+    ON = {"a reader of the folder whose own default is no limit": 1}
+
+    def test_each_kind_of_unlimited_read_added_is_found_by_file_and_line(self):
+        for what, (to, added) in self.PLANTED.items():
+            with self.subTest(added=what):
+                found, at = limited_back(added, to)
+                where = "%s:%d: in peek" % (to, at + self.ON.get(what, len(added.splitlines())))
+                self.assertTrue([f for f in found if f.startswith(where)],
+                                "the scan passed %s at %s:\n%s\n%s" % (what, where, added, "\n".join(found)))
+
+    def test_the_limited_read_with_its_size_taken_away_is_found(self):
+        sources = limited_sources()
+        changed = sources["verification.py"].replace("f.read(most)", "f.read()")
+        self.assertNotEqual(changed, sources["verification.py"], "the limited read reads no `f.read(most)` to change")
+        sources["verification.py"] = changed
+        found = unlimited_reads(sources)[0]
+        self.assertTrue([f for f in found if f.startswith("verification.py:") and " in read_capped," in f],
+                        "\n".join(found))
+
+
+
+REFUSAL_MOST = 16384
+LOG_END_MOST = 4200
+MEASURED_READERS = {"beside": ("differs", "not_kept", "load_record"), "shown_end": ("shown_tail", "tail"),
+                    "read_left": ("picture",)}
+HOSTILE = "\x1b[2J\r\x00" + chr(0x202E) + "\n"
+QUOTED_KEYS = ("stopped_at", "supervisor_pid", "serve_pgid", "egress_monitor_pgid", "worktree")
+
+
+def unprinted(text):
+    return sorted({c for c in text if not c.isprintable() and c not in "\n\t"})
+
+
+class QuotedTests(unittest.TestCase):
+    def test_what_fits_is_quoted_as_it_is(self):
+        for text in ("/a/folder/it/names", "x" * v.QUOTED_VALUE_MOST, "two lines\nand\ta tab", "caf" + chr(0xE9)):
+            with self.subTest(text=text[:20]):
+                self.assertEqual(v.quoted(text), text)
+        self.assertEqual(v.quoted(repr(None)), "None")
+
+    LONGEST_MEASURED = 125
+
+    def test_the_longest_value_a_runner_writes_is_quoted_whole_with_as_much_again_to_spare(self):
+        written = repr("/" + "p" * (self.LONGEST_MEASURED - 3))
+        self.assertEqual(len(written), self.LONGEST_MEASURED)
+        self.assertEqual(v.quoted(written), written)
+        self.assertGreaterEqual(v.QUOTED_VALUE_MOST, 2 * self.LONGEST_MEASURED)
+
+    def test_more_than_fits_is_cut_and_what_was_left_out_is_counted(self):
+        said = v.quoted("a" * 10 + "b" * 990, most=10)
+        self.assertTrue(said.startswith("a" * 10), said)
+        self.assertNotIn("b", said)
+        self.assertIn("990", said)
+        ended = v.quoted("a" * 990 + "b" * 10, most=10, end=True)
+        self.assertTrue(ended.endswith("b" * 10), ended)
+        self.assertIn("990", ended)
+        for text in ("x" * 11, "x" * (1 << 20)):
+            for end in (False, True):
+                self.assertLessEqual(len(v.quoted(text, most=10, end=end)), 10 + 64)
+
+    def test_a_character_a_terminal_would_act_on_is_written_as_its_escape(self):
+        said = v.quoted(HOSTILE * 3, most=1000)
+        self.assertEqual(unprinted(said), [])
+        for escape in ("\\x1b[2J", "\\r", "\\x00", "\\u202e"):
+            self.assertIn(escape, said)
+        self.assertEqual(said.count("\n"), 3, "a line break was not kept as one")
+        self.assertLessEqual(len(v.quoted("\x1b" * 5000, most=100)), 100 + 64)
+
+    def test_what_is_not_a_text_is_quoted_as_python_writes_it(self):
+        self.assertEqual(v.quoted(4242), "4242")
+        self.assertEqual(v.quoted(["a", None]), "['a', None]")
+        self.assertLessEqual(len(v.quoted({"k": ["x" * 5000] * 50})), v.QUOTED_VALUE_MOST + 64)
+        self.assertEqual(v.quoted("two\nlines", written=True), "'two\\nlines'")
+        self.assertEqual(v.quoted(None, written=True), "None")
+
+    def test_a_value_nested_deeper_than_python_will_write_out_is_said_to_be_and_nothing_is_raised(self):
+        deep = []
+        for _ in range(100000):
+            deep = [deep]
+        with self.assertRaises(RecursionError):
+            repr(deep)
+        self.assertEqual(v.quoted(deep, written=True), "(a list nested too deep to write out)")
+        self.assertEqual(v.quoted({"worktree": deep}), "(a dict nested too deep to write out)")
+
+
+class QuotedRefusalTests(unittest.TestCase):
+    RID, OLD = "20260101T000000Z-0000000-abcdef", "20260101T000000Z-1111111-abcdef"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.join(os.path.realpath(self.tmp.name), "home")
+        self.rdir = os.path.join(self.home, "receipts", self.RID)
+        os.makedirs(self.rdir)
+        os.makedirs(egress.kept_folder(self.rdir))
+        self.copy = os.path.join(self.rdir, "receipt.json")
+        run_session.update_receipt(self.rdir, first=True, schema=v.RECEIPT_SCHEMA, receipt_id=self.RID,
+                                   worktree=os.path.join(self.rdir, "worktree"), areas=["invoices"], stopped_at=None,
+                                   supervisor_pid=None, serve_pgid=None, egress_monitor_pgid=None)
+        self.old = os.path.join(self.home, "receipts", self.OLD)
+        os.makedirs(self.old)
+
+    def measure(self, what, text, most=REFUSAL_MOST):
+        self.assertLessEqual(len(text), most, "%s is %d characters" % (what, len(text)))
+        self.assertEqual(unprinted(text), [], "%s holds characters a terminal acts on" % what)
+
+    def leave(self, path, raw):
+        with open(path, "wb") as f:
+            f.write(raw)
+
+    def receipts(self):
+        room = egress.BESIDE_MAX
+        each = room // (len(QUOTED_KEYS) + 1)
+
+        def sized(doc):
+            raw = json.dumps(doc).encode()
+            self.assertLessEqual(len(raw), room, "the fixture is past the size a receipt is read at")
+            return raw + b" " * (room - len(raw))
+
+        many = {"key%06d" % i: i for i in range(room // 20)}
+        redrawn = {HOSTILE * 20 + str(i): i for i in range(room // 1200)}
+        redrawn["L" * (room // 4)] = 1
+        made = {
+            "long values": sized({k: "A" * (each - 100) for k in QUOTED_KEYS}),
+            "values that redraw a terminal": sized({k: HOSTILE * (each // 25 - 10) for k in QUOTED_KEYS}),
+            "values that are not texts": sized({
+                "stopped_at": ["A" * 1000] * (each // 1010), "supervisor_pid": {"B" * (each // 2 - 50): "C" * (each // 2 - 50)},
+                "serve_pgid": 10 ** 4000, "egress_monitor_pgid": [[HOSTILE] * (each // 30)],
+                "worktree": chr(0xE9) * (each // 6 - 100)}),
+            "many keys": sized(many),
+            "keys that redraw a terminal": sized(redrawn),
+            "a list": sized(["A" * (room - 100)]),
+            "no JSON": b"{" + b"A" * (room - 1),
+            "lists nested deeper than JSON is read": b"[" * room,
+        }
+        for what, raw in made.items():
+            self.assertEqual(len(raw), room, what)
+        return made
+
+    def test_every_reader_of_what_the_served_app_writes_is_measured_here(self):
+        self.assertEqual({reader: CALLERS[reader] for reader in MEASURED_READERS}, MEASURED_READERS,
+                         "a reader of the receipt folder has a caller whose refusal no test here measures")
+
+    def test_a_run_that_keeps_no_record_quotes_a_fixed_size_of_whatever_its_receipt_holds(self):
+        for what, raw in self.receipts().items():
+            self.leave(os.path.join(self.old, "receipt.json"), raw)
+            for ask in (run_session.read_receipt, run_session.update_receipt):
+                with self.subTest(receipt=what, ask=ask.__name__):
+                    with self.assertRaises(v.VerificationError) as caught:
+                        ask(self.old)
+                    kind, message = caught.exception.problems[0]
+                    self.assertEqual(kind, "run-not-kept")
+                    self.measure("run-not-kept", message, most=4096)
+                    self.assertTrue(message.startswith("run %s keeps no record of its own" % self.OLD), message[:80])
+        worktree = os.path.join(self.old, "worktree")
+        self.leave(os.path.join(self.old, "receipt.json"),
+                   json.dumps({"worktree": worktree, "serve_pgid": 4242, "stopped_at": "2026-01-01T00:00:00Z"}).encode())
+        with self.assertRaises(v.VerificationError) as caught:
+            run_session.read_receipt(self.old)
+        for said in ("its worktree was %r" % worktree, "serve's process group was 4242",
+                     "it stopped at '2026-01-01T00:00:00Z'", "its supervisor was process None"):
+            self.assertIn(said, caught.exception.problems[0][1])
+
+    def test_a_rewritten_receipt_is_refused_in_a_fixed_size_whatever_it_holds(self):
+        made = self.receipts()
+        for what, raw in made.items():
+            with self.subTest(receipt=what, read_by="load_record"):
+                self.leave(self.copy, raw)
+                with self.assertRaises(v.VerificationError) as caught:
+                    v.load_record(self.RID, self.home)
+                kind, message = caught.exception.problems[0]
+                self.assertEqual(kind, "receipt-disagrees")
+                self.measure("a reader's receipt-disagrees", message, most=2048)
+        for what, raw in made.items():
+            with self.subTest(receipt=what, read_by="update_receipt"):
+                self.leave(self.copy, raw)
+                rec = run_session.update_receipt(self.rdir)
+                how = rec["receipt_refused"][-1]["how"]
+                self.assertLessEqual(len(how), v.QUOTED_HOW_MOST, "how the receipt differs is %d characters" % len(how))
+                self.assertEqual(unprinted(how), [])
+        for _ in range(3):
+            for raw in made.values():
+                self.leave(self.copy, raw)
+                rec = run_session.update_receipt(self.rdir)
+        self.assertEqual(len(rec["receipt_refused"]), run_session.REFUSALS_KEPT)
+        kind, message = run_session.refused(rec)
+        self.assertEqual(kind, "receipt-disagrees")
+        self.measure("the runner's receipt-disagrees", message)
+        self.leave(self.copy, made["many keys"])
+        with self.assertRaises(v.VerificationError) as caught:
+            v.load_record(self.RID, self.home)
+        self.measure("a reader's receipt-disagrees, with every refusal the record keeps", caught.exception.problems[0][1])
+        size = os.path.getsize(run_session.kept(self.rdir, "receipt.json"))
+        self.assertLessEqual(size, 2 * REFUSAL_MOST, "the record that keeps the refusals is %d bytes" % size)
+
+    def test_a_key_the_record_does_not_have_is_counted_and_never_named(self):
+        own = run_session.read_receipt(self.rdir)
+        self.leave(self.copy, json.dumps(dict(own, forged_by_the_app=1)).encode())
+        own = run_session.update_receipt(self.rdir)
+        self.assertEqual(own["receipt_refused"][-1]["how"], "it holds 1 key the record does not have")
+        self.leave(self.copy, json.dumps(dict(own, worktree="/another", stopped_at="now", forged=1, by_the_app=2)).encode())
+        self.assertEqual(run_session.update_receipt(self.rdir)["receipt_refused"][-1]["how"],
+                         "it disagrees on stopped_at, worktree, and holds 2 keys the record does not have")
+
+    def test_the_records_own_keys_are_named_as_far_as_fits_and_the_rest_counted(self):
+        fields = {"field_of_the_record_%03d" % i: i for i in range(100)}
+        rec = run_session.update_receipt(self.rdir, **fields)
+        self.leave(self.copy, b"{}")
+        how = run_session.update_receipt(self.rdir)["receipt_refused"][-1]["how"]
+        self.assertLessEqual(len(how), v.QUOTED_HOW_MOST)
+        named = [k for k in rec if ("%s," % k) in how or (" %s and " % k) in how]
+        self.assertGreater(len(named), 3, how)
+        self.assertIn("and %d more of the record's keys" % (len(rec) - len(named)), how)
+        self.assertTrue(how.startswith("it disagrees on areas, egress_monitor_pgid, field_of_the_record_000,"), how)
+
+    def test_a_refusal_an_older_runner_kept_whole_is_cut_when_it_is_read(self):
+        how = "it disagrees on " + ", ".join("key%06d" % i for i in range(5000)) + HOSTILE * 50
+        with open(run_session.kept(self.rdir, "receipt.json")) as f:
+            rec = json.load(f)
+        rec["receipt_refused"] = [{"at": "2026-01-01T00:00:00Z", "how": how}] * run_session.REFUSALS_KEPT
+        text = json.dumps(rec, indent=2) + "\n"
+        for path in (run_session.kept(self.rdir, "receipt.json"), self.copy):
+            self.leave(path, text.encode())
+        kind, message = run_session.refused(run_session.read_receipt(self.rdir))
+        self.measure("the runner's receipt-disagrees, from an older runner's record", message)
+        self.assertIn("it disagrees on key000000, key000001", message)
+        with self.assertRaises(v.VerificationError) as caught:
+            v.load_record(self.RID, self.home)
+        self.measure("a reader's receipt-disagrees, from an older runner's record", caught.exception.problems[0][1])
+        self.assertIn("it disagrees on key000000, key000001", caught.exception.problems[0][1])
+
+    LOGS = {"one long line": b"A" * (1 << 20), "nothing but escapes": b"\x1b" * (1 << 20),
+            "lines that redraw a terminal": HOSTILE.encode() * ((1 << 20) // len(HOSTILE.encode())),
+            "bytes that are no text": b"\xff\xfe" * (1 << 19)}
+
+    def test_the_end_of_a_log_is_quoted_in_a_fixed_size_whatever_the_log_holds(self):
+        for name in TAILS:
+            for what, raw in self.LOGS.items():
+                with self.subTest(log=name, holds=what):
+                    self.leave(os.path.join(self.rdir, name), raw)
+                    self.measure("tail", run_session.tail(self.rdir, name), most=LOG_END_MOST)
+                    self.measure("shown_tail", egress.shown_tail(self.rdir, name), most=400)
+        self.leave(os.path.join(self.rdir, "serve.log"), b"an early line\n" * 50 + b"listening on :4173\n\tready\n")
+        self.assertTrue(run_session.tail(self.rdir, "serve.log").endswith("an early line\nlistening on :4173\n\tready"))
+
+    def test_each_refusal_that_quotes_a_log_is_a_fixed_size_whatever_the_log_holds(self):
+        import types
+        for what, raw in self.LOGS.items():
+            with self.subTest(holds=what):
+                for name in TAILS:
+                    self.leave(os.path.join(self.rdir, name), raw)
+                with mock.patch.object(run_session.fcntl, "flock", side_effect=TimeoutError), \
+                        self.assertRaises(v.VerificationError) as hung:
+                    run_session.wait_for_supervisor(self.rdir, timeout_s=5)
+                self.assertEqual(hung.exception.problems[0][0], "supervisor-hung")
+                self.measure("supervisor-hung", hung.exception.problems[0][1], most=LOG_END_MOST + 400)
+                with mock.patch.object(run_session, "request_stop"), mock.patch.object(run_session, "wait_for_supervisor"), \
+                        self.assertRaises(v.VerificationError) as unready:
+                    run_session.end_unready(self.rdir, {"ready_s": 20, "stop_s": 10}, 20, "")
+                self.assertEqual(unready.exception.problems[0][0], "ready-timeout")
+                self.measure("ready-timeout", unready.exception.problems[0][1], most=LOG_END_MOST + 400)
+                said = egress.Monitor._beat_stderr(types.SimpleNamespace(rdir=self.rdir))
+                self.measure("what the beat program said", said, most=400)
+
+    def test_what_the_older_lock_names_is_quoted_in_a_fixed_size(self):
+        repo = os.path.join(self.home, "app")
+        lock = run_session.older_lock(self.home, repo)
+        os.makedirs(os.path.dirname(lock))
+        for what, raw in dict(self.LOGS, **{"a receipt id": self.OLD.encode()}).items():
+            with self.subTest(holds=what):
+                self.leave(lock, raw)
+                held = os.open(lock, os.O_RDWR)
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    named = run_session.held_by_an_older_run(self.home, repo)
+                finally:
+                    os.close(held)
+                self.measure("the receipt an older lock names", named, most=v.QUOTED_VALUE_MOST + 64)
+        self.assertEqual(named, self.OLD, "an honest receipt id is no longer named as it is")
+
+    def test_what_the_monitor_said_of_drive_calls_is_quoted_in_a_fixed_size(self):
+        folder = os.path.join(self.home, "egress-ledger", self.RID + ".run")
+        os.makedirs(folder)
+        for what, raw in self.receipts().items():
+            with self.subTest(holds=what):
+                self.leave(os.path.join(folder, egress.DRIVE_WRAP), raw)
+                with self.assertRaises(ValueError) as caught:
+                    egress.drive_wrap(self.RID, folder)
+                self.measure("what drive.json holds", str(caught.exception), most=1024)
+
+    def test_a_picture_past_the_most_one_may_be_is_refused_in_a_fixed_size(self):
+        with open(os.path.join(self.rdir, "huge.png"), "wb") as f:
+            f.truncate(egress.PICTURE_MAX + 1)
+        with self.assertRaises(v.VerificationError) as caught:
+            shots.picture(self.RID, "huge.png", self.home)
+        self.measure("screenshots-picture-too-large", caught.exception.problems[0][1], most=400)
+
+    def test_the_native_shot_helper_quotes_a_fixed_size_of_what_is_left_in_the_receipt_folder(self):
+        import shoot_native as native
+        import struct
+        folder = os.path.join(self.rdir, "native-shot")
+        os.makedirs(folder)
+        log, rows, png = (os.path.join(folder, "list.png.log"), os.path.join(folder, "list.png.rows"),
+                          os.path.join(self.rdir, "list.png"))
+        o = {"out": png, "name": "list.png", "test": "AppTests/ShotTests", "frame": "list", "width": 390, "min_rows": 3}
+        for what, raw in self.LOGS.items():
+            with self.subTest(holds=what):
+                self.leave(log, raw)
+                self.leave(rows, raw)
+                if os.path.exists(png):
+                    os.unlink(png)
+                self.measure("the offscreen test exited 1", native._judge(o, 1, rows, log), most=LOG_END_MOST + 400)
+                self.measure("the offscreen test wrote no picture", native._judge(o, 0, rows, log), most=LOG_END_MOST + 800)
+                self.leave(png, native.PNG_SIGNATURE + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 390, 900))
+                self.measure("a row count that is no number", native._judge(o, 0, rows, log), most=800)
+        for what, raw in self.receipts().items():
+            with self.subTest(areas_json=what):
+                self.leave(os.path.join(self.rdir, "areas.json"), raw)
+                with self.assertRaises(native.Usage) as caught:
+                    native.shot_command(self.rdir)
+                self.measure("an areas.json that is not valid", str(caught.exception), most=LOG_END_MOST + 400)
+        long = "A" * 100000
+        self.leave(os.path.join(self.rdir, "areas.json"), json.dumps({
+            "schema": "verification-areas/1", "mode": long, "commands": {"serve": 1, long: long},
+            "areas": [{"name": long, "guide": long, "owns": [long]}]}).encode())
+        with self.assertRaises(native.Usage) as caught:
+            native.shot_command(self.rdir)
+        self.measure("an areas.json of long names", str(caught.exception), most=LOG_END_MOST + 400)
+
+    def test_a_start_that_could_not_make_the_runs_own_folder_says_so_and_names_no_older_runner(self):
+        self.leave(os.path.join(self.old, "receipt.json"), json.dumps({"worktree": "/a/folder", "stopped_at": None}).encode())
+        with self.assertRaises(v.VerificationError) as caught:
+            run_session.update_receipt(self.old, first=True, stopped_at="now", stopped_by="start_error")
+        kind, message = caught.exception.problems[0]
+        self.assertEqual(kind, "start-error")
+        self.assertIn(egress.kept_folder(self.old), message)
+        self.assertIn("could not be made", message)
+        for wrong in ("harness from before", "keeps no record of its own", "/a/folder"):
+            self.assertNotIn(wrong, message)
+        self.assertFalse(os.path.exists(egress.kept_folder(self.old)))
+        with self.assertRaises(v.VerificationError) as caught:
+            run_session.update_receipt(self.old, stopped_at="now")
+        self.assertEqual(caught.exception.problems[0][0], "run-not-kept")
+
+
+class QuotedRefusalRunTests(runs.RunFixture):
+    def test_a_serve_that_floods_its_log_and_ends_is_refused_in_a_fixed_size(self):
+        os.makedirs(os.path.join(self.repo, "scripts"))
+        with open(os.path.join(self.repo, "scripts", "flood.py"), "w") as f:
+            f.write("import sys\nsys.stdout.buffer.write(%r * 150000)\nsys.stdout.flush()\nsys.exit(3)\n"
+                    % HOSTILE.encode())
+        r = self.start(self.commit(serve="python3 scripts/flood.py", ready="false"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("serve.log:", r.stderr)
+        self.assertLessEqual(len(r.stderr), REFUSAL_MOST, "start said %d characters" % len(r.stderr))
+        self.assertEqual(unprinted(r.stderr), [])
+        size = os.path.getsize(os.path.join(self.home, "receipts", self.only_receipt_id(), "serve.log"))
+        self.assertGreater(size, 1 << 20, "the log this measures was never flooded")
+
+    def test_a_start_that_cannot_make_the_runs_own_folder_says_so_by_name(self):
+        sha = self.commit()
+        kept = egress.kept_root(self.home)
+        os.makedirs(os.path.join(kept, "locks"))
+        with permissions.taken_away(kept, 0o500):
+            r = self.start(sha)
+        self.assertEqual(r.returncode, 8, r.stderr)
+        rid = self.only_receipt_id()
+        self.assertIn("verification: start-error:", r.stderr)
+        self.assertIn("the run's own folder, %s, could not be made" % os.path.join(kept, rid), r.stderr)
+        for wrong in ("run-not-kept", "receipt-missing", "harness from before", "no receipt %s" % rid):
+            self.assertNotIn(wrong, r.stderr)
+        self.assertEqual(os.listdir(kept), ["locks"])
 
 
 if __name__ == "__main__":

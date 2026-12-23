@@ -3517,6 +3517,41 @@ file named for the session, so one that starts after another was told still hear
 refused reads without stopping any write the gate had ever stopped. Where the library is in
 place and its reading fails on one call, that call is still refused as untold.
 
+**A search told to run a program is read as a write (#5556).** `rg --pre rm -n pattern <config
+folder>` was let through: the gate took `rg` for a reader, and `--pre` runs its program on every
+file searched. Measured on stand in files on 2026-12-21, the search removed both files it was
+pointed at. So did `git grep -Orm`, which opens every file that matches in the program. Five
+choices:
+
+- The program decides, and only a proven reader is let off. The shared table is asked about the
+  program run with one file, with no caller to ask, so `cat` adds nothing and anything the table
+  does not know (a script file, `gzip`, a value) is taken to write. A `find` asks the gate about
+  a program the table does not know and lets it through; a search is stricter, since a wrong
+  refusal costs one search typed again without the option and a wrong pass costs every file
+  under the folder.
+- The `payload` folder directly inside each place searched is judged too. A `find` above a
+  config folder is judged by the folder it names, as `rm -r` of that folder is, and so let
+  through (#5331). A search names no folder at all in its commonest form and runs at the top of
+  a checkout, so judged the same way the fix would have closed only the form the issue was
+  written with. A search from two levels above is still let through.
+- The option is read as ripgrep reads it, only as far as that is sure. Refusing any word
+  `--pre` would refuse a search of the gate's own source for that text. So two dashes and the
+  value of an option are honored, from a short list of options each measured against ripgrep
+  14.1.1 (the property measured is the one a mistake would break: the program does not run).
+  Past an option not on the list, or a word only the shell can work out, every word is read for
+  the option and the folder the search runs in is judged, which refuses some searches of other
+  folders run from the top of a checkout. `--no-pre` and `--no-config` are never honored.
+- With no library the search is refused, not answered as before. For a `find` the old answer
+  is kept so no read is refused for want of the library; here the old answer is the hole.
+- What the call tells ripgrep away from the search is read from the call with the words of its
+  searches left out. That is the name of the options file, and the text `--pre` in a command
+  beside a search holding a word only the shell can work out (`X="--pre rm"; rg $X`, `set --`,
+  a list). The words of an `rg`, a `grep` or a `git grep` are patterns and places and set
+  nothing, so reading the whole call refused a search for either text, which is how this code
+  is worked on. The hidden option is not read precisely: which words it leaves as places cannot
+  be told, so every word of the search, the words beside the text and the folder the search
+  runs in are judged, a reader such as `cat` included.
+
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
 script too large for the shared reader); a shell script that reader takes is not counted. What
@@ -5656,6 +5691,23 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   so only a draft, a conflict, a check that did not pass, a review, or a description that waits
   on Dan keeps it from the watcher. One of those is said with what keeps it, for the session to
   put right or ask Dan about.
+- **A draft means held only where drafts do not wait for their turn (#5018, phase 3).** Dan's
+  decision on 2026-12-19 made every pull request in this repository open as a draft that the merge
+  helper marks ready at its turn, so read as before every one of them would be a question for him,
+  and a session's own pull request would never reach the watcher. A draft was a hold everywhere,
+  and still is in every other repository, so the rule is per repository: the switch
+  `.claude/drafts-until-turn.json`, read through `hooks/lib/drafts_until_turn.py`, the one reading
+  the opening step and the merge helper ask too (L261). Where it is on, being a draft decides
+  nothing and the other rules sort the pull request; a hold for Dan is said in the title or the
+  description, and `HOLD_WORDS` reads it there beside the sign off rule. "held" and "hold" count
+  only said of the pull request ("this pull request is held", "held for Dan", "hold this until"):
+  bare, they were in 57 of the last 100 merged descriptions, about locks, clocks and rules, and
+  would have made every draft a question again. Narrowed, they, the other words and the held
+  headings matched 27 of the last 400 descriptions, and 9 of the 10 read by hand were pull requests
+  held for Dan. A switch that could
+  not be read, or that says neither on nor off, is not read as on: the draft is a question, saying
+  why. The other way was to stop reading drafts as held everywhere,
+  which would have changed what a draft means in repositories that never opened drafts by design.
 - **The check reads the repository it is told.** `check` read the pull request of whatever
   repository the command ran in, and the Stop hook's command had no folder, so from another
   repository's checkout it judged that repository's pull request of the same number and the
@@ -6182,6 +6234,76 @@ decided, and why:
   the test, a held after-update is asked again at the next look and is no fault of the line, and a
   held sweep leaves what it would clean up for a later sweep. Taking any of them off the floor
   would be a direct read the scan refuses until it is entered in its exemptions.
+
+## A pull request is tested on GitHub once, at its turn: drafts until then (#5018, phase 3)
+
+Counted on 2026-12-21 after phase 2, a pull request here was still tested 1.68 times on GitHub, and
+its first run was cancelled on 7 of 19, every one by the update that brought main in. Dan's
+decision of 2026-12-19: pull requests open as drafts, the opening check's local run is what a
+reviewer reads before the turn, and the helper marks the pull request ready at its turn. Phase 2
+already skips a draft's suites and keeps the `tested` status off it, so the merge button cannot
+merge one untested.
+
+- **Ready after the update, never before.** At its turn the helper first brings a draft behind main
+  up to date, which starts no suite since it is still a draft, and only then marks it ready. Marked
+  ready first, the update would cancel the run that marking it ready started, which is the first
+  cause the 2026-12-21 count found.
+- **One predicate, three readers.** The opening step, the helper and the old pull request sorter
+  each act on whether a draft means "waiting for its turn" or "held". They read one switch through
+  one file, `hooks/lib/drafts_until_turn.py` (L261), so a repository is never read one way by the
+  helper and the other by the sorter. The switch is a file of its own on the default branch, not a
+  key of `.claude/merge-ahead.json`, which the reuse decision reads as an input: drafts need no merge
+  line, and a change to them should not restart every reuse.
+- **A failed read is not off, and neither is a broken file.** Off makes every draft a held one,
+  which in a repository whose drafts wait for their turn would stop every merge there as a hold and
+  send the session to mark the draft ready outside its turn. So a read that failed, and a file that
+  is there but says neither on nor off (empty, not JSON, no `enabled` set to true or false), stop the
+  helper, naming which, and make the sorter ask, saying why. Only a missing file is off.
+- **Marked ready only at its turn.** A run that cannot take a turn goes on without one, which never
+  reaches the draft's turn, so where drafts wait for their turn it stops instead of marking it ready.
+- **A draft base is held by its conflict or its red check first.** The base pull request's hold is
+  named conflict first, then a failed check, then a draft. Named draft first, the switch would clear
+  a conflicting or red draft base and the stacked pull request would wait hours on a base that
+  cannot merge, the wait #5106 stopped.
+- **The helper still stops on a draft where drafts mean held.** A draft was the way a session held
+  a pull request for Dan (1 of 51 old pull requests on 2026-12-08), and the helper's stop on one is
+  part of that hold. Marking any draft ready wherever the helper runs would have released those.
+- **Gates unchanged.** Nothing refuses a pull request opened ready where the switch is on, and the
+  merge line's ahead test still refuses a draft. Both change what a gate or the line allows, so they
+  were put to Dan: on 2026-12-21 he chose to enforce drafts in a follow up (#5605) and to keep the
+  ahead test's draft clause as it is.
+- **The opening gate enforces it (#5605).** `review-before-pr-gate.sh` refuses a `gh pr create`
+  that opens no draft where the switch is on, and where the switch cannot be read. It asks before
+  the opening check and the reviews, the first step that can answer (L667), and starts nothing for
+  a head whose opening will be run again. The two refusals are cases of their own (`OPENS READY`,
+  `SWITCH NOT READ`) and not `RECORD NOT READ`, whose sentence is about a review that could not be
+  judged (L11). A draft is passed with nothing read, so `--draft` is always a way on, and the
+  switch costs a call to GitHub only for an opening that is no draft.
+- **The gate's read of the switch runs on the gate's time.** The reader's wait for a gh call
+  (`READ_SECONDS`) is longer than the time to the gate's stop (`GB_STOP`), so a gh that hung ended
+  as the stop's `RECORD NOT READ`, whose sentence is about a review. The gate now hands the reader what `gb_left` says is left of the time
+  it gives its waits (`--within`), shared by every gh call of the read, so a hang is the reader's
+  own `unread` and the gate's `SWITCH NOT READ`. The number is read from the gate's budget and not
+  written into the reader, so the two cannot drift apart. The stop stays as the backstop.
+- **An opening in the browser is told to drop `--web`.** gh refuses `--draft` with `--web` (the
+  words are in gh 2.89.0), so "add `--draft`" would name a command gh refuses (L111). The refusal's
+  next step for such an opening is the draft without `--web`, then `gh pr view --web`.
+- **A 404 is no switch only for an account that can see the repository.** The helper and the
+  sorter have read the repository as their account before they ask, so for them GitHub's 404 on the
+  file means no file. The gate has read nothing, and GitHub gives the same 404 for a repository the
+  account cannot see, which would read every repository of another account as off. So its
+  read (`--any-account`) confirms the repository answers before it believes a 404, and tries each
+  other account gh is logged in as when the active one is refused. The account a command names
+  (`GH_TOKEN=$(gh auth token -u <login>)`) is not parsed out of it: the switch belongs to the
+  repository, so any account that can read it gives the true answer, and a reading of the command's
+  own account would have to follow every way a shell can set one.
+- **No exemption for the sync, because none is needed.** The gate judges commands a session hands
+  to Bash, and the sync's `gh pr create` is run by `claude-sync` itself. An exemption keyed on what
+  a sync pull request looks like (its `sync/` branch, its title) would be one any session could
+  write, so the gate holds none and a session's own command in the sync's words is refused.
+- **A word the shell expands is trusted only as a value.** Sessions pass a title and a body by
+  substitution, so refusing every `$` would refuse the ordinary opening. A word that expands where
+  gh reads a flag can undo `--draft`, so there the command is read as one that may open ready.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 

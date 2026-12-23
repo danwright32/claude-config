@@ -613,7 +613,7 @@ class EgressTests(RunFixture):
             self.assertEqual(modes, {"egress-beat": 0o500, "egress-drive.sb": 0o400, "drive.json": 0o400},
                              "what a drive call runs and runs under is open to a write by the harness")
             self.assertFalse(os.path.islink(os.path.join(rdir, "receipt.json")), "the receipt is the symlink serve left")
-            self.assertIn("ledger, sandbox", rec["receipt_refused"][0]["how"],
+            self.assertIn("holds 3 keys the record does not have", rec["receipt_refused"][0]["how"],
                           "the drive helper's word was never in the receipt")
             self.assertNotIn("ledger", rec, "the receipt was not written again from the run's own record")
             self.assertFalse(os.path.exists(os.path.join(self.fake, "serves-own-ledger.jsonl")),

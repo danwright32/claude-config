@@ -847,23 +847,10 @@ PICTURE_MAX = 16 << 20
 
 
 def read_left(rdir, name):
-    """All of a file a drive call left in the receipt folder under a name of its own, such as a
-    picture. To be passed on and for nothing else: the served app wrote it. Opened as a file
-    alone (alone): raises OSError when no file of that name is there, and ValueError for a name
-    that is a path, which would be followed through whatever folders it names. Nothing past
-    PICTURE_MAX is read: a larger file, or one that grows past it while read, raises OSError
-    with errno EFBIG naming the file and its size."""
     if os.path.basename(name) != name or name in ("", ".", ".."):
         raise ValueError("%r is a path, not the name of a file in a receipt folder" % (name,))
     with os.fdopen(alone(rdir, name, os.O_RDONLY), "rb") as f:
-        size = os.fstat(f.fileno()).st_size
-        if size <= PICTURE_MAX:
-            data = f.read(PICTURE_MAX)
-            size = max(size, len(data), os.fstat(f.fileno()).st_size)
-            if size <= PICTURE_MAX:
-                return data
-    raise OSError(errno.EFBIG, "%s is %d bytes, more than the %d a picture may be, so it was not read"
-                  % (name, size, PICTURE_MAX), name)
+        return v.read_capped(f, name, PICTURE_MAX)
 
 
 def in_kept(rdir, name, flags, mode=0o600):
@@ -889,29 +876,20 @@ def open_shown(rdir, name):
     return fd
 
 
-def read_shown(rdir, name, most, end=False):
-    """At most `most` bytes of something left in the receipt folder, from its start or, with `end`,
-    its last. For a comparison or a quote and nothing else: serve can rewrite it. Raises OSError
-    when there is no file of that name (in_shown)."""
+def read_shown(rdir, name, most, part=None):
     with os.fdopen(in_shown(rdir, name, os.O_RDONLY), "rb") as f:
-        if end:
-            f.seek(max(0, os.fstat(f.fileno()).st_size - most))
-        return f.read(most)
+        return v.read_capped(f, name, most, part)
 
 
 def beside(rdir):
-    """What is in the receipt beside the run, as text, or None when nothing is there. Read to be
-    compared or quoted and for nothing else. Raises ValueError for anything but a file of a
-    receipt's size, and never waits on one: serve can leave a pipe under the name."""
     try:
-        raw = read_shown(rdir, RECEIPT, BESIDE_MAX + 1)
+        raw = read_shown(rdir, RECEIPT, BESIDE_MAX)
     except FileNotFoundError:
         return None
     except OSError as e:
         raise ValueError("it is not a file" if e.errno == errno.EINVAL else
+                         "it is larger than any receipt the harness writes (%s)" % e.strerror if e.errno == errno.EFBIG else
                          "it could not be opened as a file (%s)" % e.strerror)
-    if len(raw) > BESIDE_MAX:
-        raise ValueError("it is larger than any receipt the harness writes")
     return raw.decode("utf-8", "replace")
 
 
@@ -929,13 +907,26 @@ def differs(rdir, texts):
     if there in texts:
         return None
     try:
-        said, own = json.loads(there), json.loads(texts[0])
+        said, own = v.app_json(there), json.loads(texts[0])
     except ValueError:
         return "it is not JSON"
     if not isinstance(said, dict):
         return "it is not a receipt"
-    fields = sorted(k for k in set(said) | set(own) if k not in said or k not in own or said[k] != own[k])
-    return "it disagrees on %s" % ", ".join(fields) if fields else "it is written another way"
+    fields = sorted(k for k in own if k not in said or said[k] != own[k])
+    theirs = sum(1 for k in said if k not in own)
+    named = []
+    for key in fields:
+        if named and len(", ".join(named + [key])) > v.QUOTED_VALUE_MOST:
+            break
+        named.append(key)
+    parts = []
+    if fields:
+        more = len(fields) - len(named)
+        parts.append("it disagrees on %s%s" % (", ".join(named), " and %d more of the record's keys" % more if more else ""))
+    if theirs:
+        parts.append("%s %d key%s the record does not have" % ("holds" if fields else "it holds", theirs,
+                                                               "" if theirs == 1 else "s"))
+    return ", and ".join(parts) or "it is written another way"
 
 
 def write_shown(rdir, name, text, mode):
@@ -1003,13 +994,11 @@ def keep_guides(rdir, guides):
             shutil.copyfileobj(f, out)
 
 
-QUOTED_MOST = 4096  # how much of the end of a log is read to be quoted
+QUOTED_MOST = v.QUOTED_LOG_MOST
 
 
 def shown_end(rdir, name, most=QUOTED_MOST):
-    """The end of something left in the receipt folder, as text for a message and nothing else:
-    serve can rewrite it. Raises OSError when it cannot be read (read_shown)."""
-    return read_shown(rdir, name, most, end=True).decode("utf-8", "replace")
+    return v.quoted(read_shown(rdir, name, most, "end").decode("utf-8", "replace"), most, end=True)
 
 
 def shown_tail(rdir, name, limit=300):
@@ -1044,7 +1033,7 @@ def drive_wrap(receipt_id, folder=None):
     path = os.path.join(folder or run_folder(receipt_id), DRIVE_WRAP)
     try:
         with open(path, errors="replace") as f:
-            said = json.load(f)
+            said = v.app_json(f.read())
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
@@ -1053,17 +1042,11 @@ def drive_wrap(receipt_id, folder=None):
     beats = said.get("beats", True) if isinstance(said, dict) else None
     if not (isinstance(sandbox, list) and len(sandbox) == 3 and all(isinstance(a, str) and a for a in sandbox)
             and isinstance(ledger, str) and ledger and isinstance(beats, bool)):
-        raise ValueError("%s does not say what a drive call runs under: %r" % (path, said))
+        raise ValueError("%s does not say what a drive call runs under: %s" % (path, v.quoted(said, written=True)))
     return {"sandbox": sandbox, "ledger": ledger, "beats": beats}
 
 
 def ledger_write(path, key, event, why=None, now=time.time, pid=None):
-    """Append one line: test connection `key` was `fired`, `seen` (its report arrived), `unmade` (its
-    program never ran, so nothing connected) or `failed` (its program ran and did not succeed, so
-    it may have connected), the last two with `why`. One write of one short line, so two
-    processes' lines never mix. A line with `pid` says which process made a drive call's test
-    connection (see drive_beat), under a key of its own that ledger_read counts as no connection.
-    A `harness` line is a drive call that made none (drive_harness), and counts as none too."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
@@ -1157,6 +1140,14 @@ def drive_harness(ledger, call, now=time.time):
     (Kernel._roots) and nothing waits for a report. Returns why it could not be written, or None."""
     try:
         ledger_write(ledger, "drive-%s-before" % call, "harness", now=now)
+    except OSError as e:
+        return "%s could not be written: %s" % (ledger, e)
+    return None
+
+
+def command_started(ledger, pid, now=time.time):
+    try:
+        ledger_write(ledger, "command-%d-%d" % (pid, time.time_ns()), COMMAND_SAID, now=now, pid=pid)
     except OSError as e:
         return "%s could not be written: %s" % (ledger, e)
     return None
@@ -1347,6 +1338,14 @@ PROCESSES_KEPT = 400000  # how many processes a reader keeps a record of
 TIE_LATE_S = 5.0  # how long after its connect a process may first have been seen in the process table
 TIE_EARLY_S = 0.05  # how far the clock that timed a line is trusted against the one that timed a look
 LAUNCHD = 1
+RUN_MARK_ENV = "VERIFICATION_RUN_MARK"
+KERN_PROCARGS2 = (1, 49)
+MARK_PARTS = ("run", "setup", "command")
+MARK_HIDDEN = object()
+MARK_HIDDEN_WHY = ("the kernel shows no environment for it, as for any Apple signed program such as /bin/sh or sleep,"
+                   " so the run's mark could not be read: whether the run left it cannot be told")
+MARK_UNREAD_WHY = "its environment could not be read, so the run's mark could not be: %s"
+COMMAND_SAID = "command"
 PARENTS_FOLLOWED = 64  # how far up a process's line of parents is followed before it is called unfollowable
 SYSCTL = "/usr/sbin/sysctl"
 SYSCTL_MAX_S = 10
@@ -1621,6 +1620,11 @@ class ProcessTable:
         self.system = ctypes.CDLL(ctypes.util.find_library("System") or "/usr/lib/libSystem.B.dylib", use_errno=True)
         self.system.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
         self.system.sandbox_check.restype = ctypes.c_int
+        self.libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        self.answerable = getattr(self.system, "responsibility_get_pid_responsible_for_pid", None)
+        if self.answerable is not None:
+            self.answerable.argtypes = [ctypes.c_int]
+            self.answerable.restype = ctypes.c_int
         self.room = (ctypes.c_int * self.ROOM)()
 
     def pids(self):
@@ -1639,6 +1643,28 @@ class ProcessTable:
     def started(self, pid):
         """When the process `pid` started (process_started), or None when no process has it."""
         return process_started(pid)
+
+    def mark(self, pid):
+        mib = (ctypes.c_int * 3)(*KERN_PROCARGS2, pid)
+        size = ctypes.c_size_t(0)
+        if self.libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
+            return None
+        args = ctypes.create_string_buffer(size.value)
+        if self.libc.sysctl(mib, 3, args, ctypes.byref(size), None, 0) != 0:
+            return None
+        raw = args.raw[:size.value]
+        argc = int.from_bytes(raw[:4], sys.byteorder)
+        words = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")
+        key = (RUN_MARK_ENV + "=").encode("ascii", errors="strict")
+        environment = [word for word in words[argc:] if word]
+        for word in environment:
+            if word.startswith(key):
+                return word[len(key):].decode(errors="replace")
+        return None if environment else MARK_HIDDEN
+
+    def responsible(self, pid):
+        said = self.answerable(pid) if self.answerable is not None else -1
+        return said if said > 0 else None
 
     def unboxed(self, pid):
         """True only for a process that is alive and under no sandbox. Measured: 0 for a process under
@@ -1831,6 +1857,7 @@ class Kernel:
         # What says which process a number named, for a tie something is ended by (_kind, `sure`):
         # when each harness wrote its pid, and when serve started, read when the reader was told of it.
         self.harness_at, self.serve_began = {}, None
+        self.commands_at, self.mark_unread = {}, None
         # The pids of the monitor's own short programs, each with when it said so: a canary, and a
         # drive call's test connection. Such a program is often gone before the process table is
         # looked at, so its line is known by the pid it wrote down and by when.
@@ -2000,33 +2027,56 @@ class Kernel:
             self.procs.poll()
 
     def still_running(self):
-        """The processes the run started that are there now (claude-config#5444), each as its record
-        and whose it is, `run` or `setup`: serve, setup's command, whatever either or a drive call
-        started, at any depth and in any process group or session. A stop ends these once the
-        run's process groups are dealt with. Raises Unavailable where the process table was not
-        read for the whole run: a list made from a table with a gap in it would read as complete.
-
-        Whose a process is comes from the rule a line of the log is tied by (_kind), so the same
-        processes are left out: one first seen once its parent had gone, which has launchd for its
-        parent by then (a helper whose starter exits within PROCESS_POLL_S of starting it), one
-        launchd started for the run, and one whose line of parents cannot be followed. None of
-        those is known to be the run's, so none is listed, and none is ended by anything that
-        goes by this. And here the rule is asked to be `sure`: a process is ended by this list,
-        so a number that named serve, setup or a drive call's harness ties nothing once another process
-        has it."""
         if self.procs is None:
             raise Unavailable(self.failure or "the process table was not being read in this run")
         self.procs.poll()
         if self.procs.failure:
             raise Unavailable(self.procs.failure)
         self._roots()
-        found = []
+        found, unread = [], []
         for rec in self.procs.living():
             if not rec["pre"]:
                 whose = self._kind(rec, 0, sure=True)[0]
-                if whose in ("run", "setup"):
+                if whose not in ("run", "setup"):
+                    whose = ("command" if self._under_command(rec) else self._marked(rec, unread) if whose is None
+                             else None)
+                if whose:
                     found.append((rec, whose))
+        self.mark_unread = unread
         return found
+
+    def _under_command(self, rec):
+        for _ in range(PARENTS_FOLLOWED):
+            if rec is None or rec["pre"]:
+                return False
+            with self.lock:
+                wrote = list(self.commands_at.get(rec["pid"], ()))
+            if any(rec["seen"] - TIE_LATE_S <= t and (rec["gone"] is None or t <= rec["gone"] + TIE_LATE_S)
+                   for t in wrote):
+                return True
+            self.procs.look(rec["parent"])
+            rec = self.procs.at(rec["parent"], rec["seen"])
+        return False
+
+    def _marked(self, rec, unread):
+        mark = getattr(self.monitor, "mark", None)
+        if not mark:
+            return None
+        try:
+            said = self.table.mark(rec["pid"])
+            why = MARK_HIDDEN_WHY if said is MARK_HIDDEN else None
+        except (OSError, ValueError, ctypes.ArgumentError) as e:
+            said, why = None, MARK_UNREAD_WHY % ("%s: %s" % (type(e).__name__, e))
+        if why:
+            if self._same_app(rec["pid"]):
+                unread.append({"pid": rec["pid"], "process": rec.get("name") or "a process with no name", "why": why})
+            return None
+        token, _, part = (said or "").rpartition(":")
+        return part if token == mark and part in MARK_PARTS else None
+
+    def _same_app(self, pid):
+        mine, theirs = self.table.responsible(self.me), self.table.responsible(pid)
+        return mine is None or theirs is None or mine == theirs
 
     def own(self, pid, at=None):
         """A program of the monitor's own said its pid at `at` (now, unless given)."""
@@ -2177,6 +2227,9 @@ class Kernel:
                     m = DRIVE_KEY.match(ev["k"])
                     at = float(ev["t"])
                 except (ValueError, KeyError, TypeError):
+                    continue
+                if ev.get("e") == COMMAND_SAID and isinstance(ev.get("pid"), int):
+                    self.commands_at.setdefault(ev["pid"], []).append(at)
                     continue
                 if not m:
                     continue
@@ -2629,8 +2682,9 @@ class Monitor:
     # in its word to the drive call (_say_drive_wrap).
     drive_beats = True
 
-    def __init__(self, rdir, receipt_id, allow, egress_s, setup_allow=None):
+    def __init__(self, rdir, receipt_id, allow, egress_s, setup_allow=None, mark=None):
         self.rdir = rdir
+        self.mark, self.mark_unread = mark, None
         self.tag = "vg-egress-" + receipt_id
         # Every canary runs under a profile of its own whose tag carries its own sequence number, so a
         # canary is known by that TAG and never by its pid: a canary exits at once, and macOS may hand
@@ -3310,7 +3364,9 @@ class Monitor:
     def still_running(self):
         """The processes the run started that are there now, for the stop to end (Kernel.still_running).
         Raises Unavailable where the process table was not read for the whole run."""
-        return self.kernel.still_running()
+        found = self.kernel.still_running()
+        self.mark_unread = self.kernel.mark_unread
+        return found
 
     def setup_started(self, pid):
         """Setup's own process, which leads its process group, and the moment it was started: the

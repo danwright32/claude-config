@@ -9,8 +9,8 @@
 #
 #   bp_holds_pair TEXT [command]
 #       exit 0 when the text, a hook payload or a command, holds a pair of the kind the shared
-#       reader writes out, or a word cut by quoting (bp_holds_split); exit 1 when it holds
-#       neither. A byte that is not UTF-8 hides nothing, whatever locale the hook runs in.
+#       reader writes out, a range, or a word cut by quoting (bp_holds_split); exit 1 when it
+#       holds none. A byte that is not UTF-8 hides nothing, whatever locale the hook runs in.
 #   bp_holds_split TEXT [command]
 #       exit 0 when a word of the text is cut by quoting the shells remove: a quoted piece
 #       standing against a letter, a digit, a dash or a backslash of the same word (`"g"it`,
@@ -25,7 +25,10 @@
 #
 # Every pair the reader writes out is a {, a comma and a } with no blank, quote or brace between
 # them, so that is the pair looked for, whatever program the text names: braces can make the
-# program's name too. No pair opens with a { that a " follows, and every { of a payload's own
+# program's name too. A range, a { and a } with two dots between them, is looked for the same
+# way: the reader writes none out, and marks the command it stands in as one whose words cannot
+# be worked out, which a hook can only refuse once it has read on (`git pus{h..h} origin x`,
+# claude-config#5456). No pair opens with a { that a " follows, and every { of a payload's own
 # JSON is one of those, so the same test serves a payload and a command, and a text with no other
 # { is answered before the pattern is asked.
 #
@@ -56,7 +59,7 @@
 #
 # This file sources nothing. The Slack drafts gate follows the files a script sources only a few
 # deep, and a library that libraries load may add no level below them.
-BP_PAIR='\{[^[:space:]"'"'"'{}]*,[^[:space:]"'"'"'{}]*\}'
+BP_PAIR='\{[^[:space:]"'"'"'{}]*(,|[.][.])[^[:space:]"'"'"'{}]*\}'
 # A word cut by quoting. Each pattern is made of the same parts: a quoted piece holds only what
 # a program's name, a subcommand or a flag is written with (a JSON body, a list or a sentence in
 # quotes cuts no word), and it counts where a letter, a digit or a dash of the same word stands

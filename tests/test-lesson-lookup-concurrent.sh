@@ -118,6 +118,14 @@ while [ "$i" -lt 8 ]; do
     check "lookup $((i + 1)) of 8 exited 0 (got $rc: $(head -c 300 "$OUT/$i.err"))" [ "$rc" -eq 0 ]
     check "lookup $((i + 1)) of 8 printed the id it was asked for" has "$out" "id: ${WANT_ID[$i]} "
     check "lookup $((i + 1)) of 8 printed the lesson that id names" has "$(tr -s '[:space:]' ' ' <<< "$out")" "${WANT_TEXT[$i]}"
+    if ! has "$out" "id: ${WANT_ID[$i]} "; then
+      err="$(cat "$OUT/$i.err")"
+      again="$(lookup lesson "${WANT_ID[$i]}" 2>&1)"
+      out="${out:0:600}"; err="${err:0:300}"; again="${again:0:300}"
+      echo "  lookup $((i + 1)) asked for ${WANT_ID[$i]} (${WANT_TEXT[$i]}) and printed: ${out//$'\n'/|}"
+      echo "  its error output: ${err//$'\n'/|}"
+      echo "  the same id looked up again alone: ${again//$'\n'/|}"
+    fi
   fi
   i=$((i + 1))
 done

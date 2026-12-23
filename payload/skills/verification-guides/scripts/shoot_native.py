@@ -41,6 +41,7 @@ run builds the test target in a fresh worktree), after which its process group i
 Exit codes: 0 saved, 1 not shot, 2 usage.
 """
 
+import errno
 import math
 import os
 import re
@@ -65,6 +66,9 @@ FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.png\Z")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # ASCII digits only: str.isdigit() is also true for a superscript, which int() then refuses.
 WHOLE_RE = re.compile(r"[0-9]{1,9}")
+AREAS_MOST = 1 << 20
+ROWS_MOST = 1 << 10
+PNG_HEAD = 24
 
 
 class Usage(Exception):
@@ -99,14 +103,17 @@ def parse_shot(argv, env):
 
 
 def shot_command(rdir):
-    """commands.native_shot from the areas.json this run uses, or Usage."""
     try:
-        with open(os.path.join(rdir, "areas.json"), errors="strict") as f:
-            doc = v.parse_areas(f.read())
+        with open(os.path.join(rdir, "areas.json"), "rb") as f:
+            doc = v.parse_areas(v.read_capped(f, "areas.json", AREAS_MOST).decode("utf-8", errors="strict"))
     except (OSError, UnicodeDecodeError) as e:
+        if getattr(e, "errno", None) == errno.EFBIG:
+            raise Usage("the run's areas.json in %s was not read: %s. A project's areas.json is a few kilobytes, so"
+                        " look at what wrote this one" % (rdir, e.strerror))
         raise Usage("the run's areas.json in %s could not be read: %s" % (rdir, e))
     except v.VerificationError as e:
-        raise Usage("the run's areas.json is not valid: %s" % "; ".join(m for _, m in e.problems))
+        raise Usage("the run's areas.json is not valid: %s"
+                    % v.quoted("; ".join(m for _, m in e.problems), v.QUOTED_LOG_MOST))
     cmd = doc["commands"].get("native_shot")
     if not cmd:
         raise Usage("the run's areas.json has no commands.native_shot, the command that runs the offscreen test")
@@ -127,13 +134,12 @@ def timeout_s(env):
 
 
 def png_size(path):
-    """(width, height) in pixels from a PNG's header, or None when the file is not a PNG."""
     try:
         with open(path, "rb") as f:
-            head = f.read(24)
+            head = v.read_capped(f, path, PNG_HEAD, "start")
     except OSError:
         return None
-    if len(head) < 24 or head[:8] != PNG_SIGNATURE or head[12:16] != b"IHDR":
+    if len(head) < PNG_HEAD or head[:8] != PNG_SIGNATURE or head[12:16] != b"IHDR":
         return None
     return struct.unpack(">II", head[16:24])
 
@@ -147,11 +153,11 @@ def _remove(path):
 
 def _tail(path):
     try:
-        with open(path, errors="replace") as f:
-            lines = f.read().splitlines()
+        with open(path, "rb") as f:
+            lines = v.read_capped(f, path, v.QUOTED_LOG_MOST, "end").decode("utf-8", "replace").splitlines()
     except OSError:
         return "(no output was kept)"
-    return "\n".join(lines[-LOG_TAIL:]) or "(it printed nothing)"
+    return v.quoted("\n".join(lines[-LOG_TAIL:]), v.QUOTED_LOG_MOST, end=True) or "(it printed nothing)"
 
 
 def _group_alive(pgid):
@@ -234,9 +240,12 @@ def _judge(o, rc, rows_file, log):
                 " at the width asked" % (size[0], o["width"], ", ".join(str(k) for k in SCALES)))
     if o["min_rows"]:
         try:
-            with open(rows_file, errors="strict") as f:
-                text = f.read().strip()
-        except (OSError, UnicodeDecodeError):
+            with open(rows_file, "rb") as f:
+                text = v.read_capped(f, rows_file, ROWS_MOST).decode("utf-8", errors="strict").strip()
+        except (OSError, UnicodeDecodeError) as e:
+            if getattr(e, "errno", None) == errno.EFBIG:
+                return ("frame %s wrote more to VERIFICATION_SHOT_ROWS_FILE than a row count needs (%s): the test must"
+                        " write only the whole number of rows it drew" % (o["frame"], e.strerror))
             return ("frame %s reported no row count, and the screen is shot at %d rows or more: the test must"
                     " write the rows it drew to VERIFICATION_SHOT_ROWS_FILE" % (o["frame"], o["min_rows"]))
         if not WHOLE_RE.fullmatch(text):

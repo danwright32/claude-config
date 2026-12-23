@@ -485,8 +485,13 @@ MT_SESSION_DIR=""
 for c in "gh api -X PUT repos/acme/widget/pulls/7/{repo}" "gh api -X PUT repos/acme/widget/pulls/7/%6Derge" "gh api -X PUT repos/acme/widget/pulls/7/MERGE" "gh api --method PUT repos/acme/widget/pulls/7/:branch" "gh api repos/acme/widget/pulls/{branch} -f sha=a1b2c3" "gh api -X PUT repos/acme/widget/pulls/7/MERGE --input body.json"; do
   if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then pass; else fail "#4599 the first filter does not send on [$c], which holds none of a merge's words and may be sent to a merge endpoint"; fi
 done
-for c in "printf '%02d' 7" "git log --format=%ad -1" "git rebase MERGE_HEAD" "ls {repo}"; do
+for c in "printf '%02d' 7" "hg log --format=%ad -1" "cat MERGE_HEAD.txt" "ls {repo}"; do
   if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then fail "#4599 the first filter sends on [$c], which runs no gh api call that may reach a merge endpoint"; else pass; fi
+done
+# A payload that holds git's letters is sent on for another reason, whatever its address spells: a
+# git command can push with no word of a push in its text (claude-config#5456).
+for c in "git log --format=%ad -1" "git rebase MERGE_HEAD"; do
+  if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then pass; else fail "#5456 the first filter drops [$c], a git command, before any gate reads its subcommand"; fi
 done
 # A gh api call that can write is sent on whatever its address spells (#4650), a path in the
 # checkout's repository included.
@@ -572,7 +577,14 @@ for c in "gh api repos/acme/widget/pulls/7" "gh api repos/acme/widget/pulls/7 --
   "git status" "ls -la src/api" "rm -f notes.txt" "git log -X theirs" "ls src/api/x-files" \
   "git diff -- src/api/auto-fix.ts" "cat docs/api/pre-Flight.md" "ls api/re--input api/a--method"; do
   if mfw_api_may_write "$c"; then fail "#4650 mfw_api_may_write says a command that is no gh api call that can write may be one: $c"; else pass; fi
-  if mfw_may_merge "$(spelled_payload "$c")"; then fail "#4650 the gates' first filter sends on a command that is no gh api call that can write: $c"; else pass; fi
+  # A command that holds git's letters, github's among them, is sent on for another reason: a git
+  # command can push with no word of a push in its text (claude-config#5456). The rest are dropped.
+  case "$c" in
+    *[Gg][Ii][Tt]*)
+      if mfw_may_merge "$(spelled_payload "$c")"; then pass; else fail "#5456 the gates' first filter drops a command that holds git's letters before any gate reads it: $c"; fi ;;
+    *)
+      if mfw_may_merge "$(spelled_payload "$c")"; then fail "#4650 the gates' first filter sends on a command that is no gh api call that can write: $c"; else pass; fi ;;
+  esac
   if mt__gh_read_on "$c"; then fail "#4650 the reader's own filter reads on a command that is no gh api call that can write: $c"; else pass; fi
 done
 # A flag on a line of its own follows a newline or a tab, which a payload's JSON writes as a
