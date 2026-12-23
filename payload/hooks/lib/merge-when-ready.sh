@@ -666,7 +666,7 @@ tm_write(){   # tm_write <exit>: one line appended, never a change to the exit
   to_log "merge-when-ready: could not append this run's timing record to $file. The exit is unchanged."
   return 0
 }
-trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; uc_cleanup; ex_cleanup; ( tm_write "$mwr_rc" ); log_result "$mwr_rc"; [ -z "${now_file:-}" ] || rm -f "$now_file"' EXIT
+trap 'mwr_rc=$?; sh_leave 2>/dev/null; turn_leave; mp_clear; rr_cleanup; ut_cleanup; uc_cleanup; ex_cleanup; ( tm_write "$mwr_rc" ); log_result "$mwr_rc"; [ -z "${now_file:-}" ] || rm -f "$now_file"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 for t in gh jq git; do
   command -v "$t" >/dev/null 2>&1 || early "$t is not on PATH. Nothing was merged."
@@ -741,7 +741,7 @@ rest(){   # $1 = seconds
   else
     mp_set waiting "${last_status:-waiting on GitHub}" "$t" $(( t + $1 + ${MP_SLACK_SECONDS:-60} )) || true
   fi
-  "$SLEEP" "$1"
+  sh_tick; "$SLEEP" "$1"
 }
 
 account=""
@@ -757,6 +757,8 @@ gh_as(){
 # asks its switch, so a run without the file cannot say whether the line is on.
 # shellcheck source=merge-when-ready-line.sh
 . "$MWR_LIB/merge-when-ready-line.sh" 2>/dev/null || early "$MWR_LIB/merge-when-ready-line.sh is missing, so whether the merge line is on cannot be read. Nothing was merged."
+# shellcheck source=merge-shared-turn.sh
+. "$MWR_LIB/merge-shared-turn.sh" 2>/dev/null || early "$MWR_LIB/merge-shared-turn.sh is missing, so the turn both Macs share cannot be taken. Nothing was merged."
 
 # The exact command the gates judge and gh runs, as one line of text and as an argument list.
 # --delete-branch is taken out of it and done here, after the merge (claude-config#1337, see
@@ -2987,7 +2989,7 @@ first_note(){
 }
 turn_check(){
   local t clock
-  [ "$turn_state" = off ] && return 0
+  [ "$turn_state" = off ] && { now_get; sh_check "$now_r"; return; }
   now_get; t="$now_r"
   if [ -z "$TURN_TICKET" ]; then
     turn_open "$slug"
@@ -3029,6 +3031,7 @@ turn_check(){
   # Whether the line moved since the last look, for the budget in line (claude-config#1697).
   [ "$TURN_MINE" = 1 ] || line_note "$t" || true
   if [ "$TURN_MINE" = 1 ]; then
+    sh_check "$t" || return 1
     if [ "$turn_state" != held ]; then
       # Never a turn it cannot finish (claude-config#1604): stops here rather than take it.
       turn_weigh "$t"
@@ -3065,7 +3068,7 @@ turn_moved(){
   local t; now_get; t="$now_r"
   turn_look "$t" "$TURN_HOLD"
   turn_say_passed
-  [ "$TURN_MINE" = 1 ] && return 0
+  [ "$TURN_MINE" = 1 ] && { sh_moved "$t"; return; }
   [ -n "$TURN_GONE" ] && return 0
   line_note "$t" && return 0
   # The holder says its head is up to date, or this run became next behind it: a tick is due now.
@@ -3328,7 +3331,7 @@ EOF_VIEW
       # Never past the end of its budget in line, so it stops on time, from the check above.
       budget_left; [ "$BUDGET_LEFT" -ge "$line_left" ] || line_left="$BUDGET_LEFT"
       wait_a_look "turn:${TURN_HEAD_PR:-?}" "$turn_line" "$line_left" "$turn_extra" turn_moved
-      { [ "$TURN_MINE" = 1 ] || [ -n "$TURN_GONE" ]; } && break
+      { { [ "$TURN_MINE" = 1 ] && sh_ours; } || [ -n "$TURN_GONE" ]; } && break
       # The line moved, or this wait ended: the line as the queue now has it. Taking the turn here,
       # when it passed between the two reads of the queue, reads GitHub at the next look as above.
       turn_check && break
@@ -3580,6 +3583,7 @@ EOF_VIEW
   # Sleep mode's stop after a failed overnight deploy, asked last: every gate above can take long
   # enough for an earlier deploy there to fail meanwhile (claude-config#4920, see deploy_stop).
   deploy_stop
+  sh_confirm || continue
   say "Head ${head:0:7} is green, up to date with $base and reviewed, and every merge gate allows it. Merging, pinned to that head."
   by_as=""
   tm_add tm_sent "$(now)"
@@ -3604,6 +3608,7 @@ EOF_VIEW
       bypass_sleep again
       # And its stop after a failed overnight deploy, for the same reason (see deploy_stop).
       deploy_stop again
+      sh_confirm || continue
       # Sent with the token GitHub was asked about (bypass_author), never one fetched again now:
       # the account compared with who opened the pull request is the account this merges as
       # (claude-config#3571). bypass_judge returns 0 only with that token in hand: bypass_author

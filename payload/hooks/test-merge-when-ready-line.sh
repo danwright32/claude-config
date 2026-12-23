@@ -64,7 +64,7 @@ mwr_harness_build
 RR="$(cd "$WORKDIR" && pwd -P)/rr"; mkdir -p "$RR"
 RR_TMP="$RR/tmp"
 RR_PY="$RR/crash-bin"; mkdir -p "$RR_PY"
-printf '#!/usr/bin/env bash\necho "Traceback (most recent call last): simulated crash" >&2\nexit 1\n' > "$RR_PY/python3"; chmod +x "$RR_PY/python3"
+printf '#!/usr/bin/env bash\ncase "$1" in */drafts_until_turn.py) exec %q "$@" ;; esac\necho "Traceback (most recent call last): simulated crash" >&2\nexit 1\n' "$(command -v python3)" > "$RR_PY/python3"; chmod +x "$RR_PY/python3"
 rr_readme(){ cat <<'EOF'
 # widget
 
