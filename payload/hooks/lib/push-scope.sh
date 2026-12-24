@@ -895,7 +895,8 @@ PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
 PS__M_ENV=""
 PS__HIT=0
 PS__REC=0
-PS__M_GEN=$((${PS__M_GEN:-0} + 1))
+case "${PS__M_GEN-}" in ''|*[!0-9]*) PS__M_GEN=0 ;; esac
+PS__M_GEN=$((PS__M_GEN + 1))
 PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=()
 PS__R_DIR=(); PS__R_TEXT=(); PS__R_WORDS=(); PS__R_GITDIR=(); PS__R_CMD=(); PS__R_ASSIGNS=(); PS__R_TOOL=(); PS__R_WRAP=()
 PS__R_AT=(); PS__R_MOVE=()

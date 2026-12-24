@@ -1529,7 +1529,8 @@ mt__handed_inert() {  # $1 = the program as written
 MT__FN_NAMES=" "; MT__FN_ALIAS=0; MT__FN_NAMES_OF=""
 mt__fn_names() {
   local i end mv mark at="${PS__M_GEN-}:${PS__M_FIRST[$PS__HIT]}:${PS__M_COUNT[$PS__HIT]}"
-  [ "$at" != "$MT__FN_NAMES_OF" ] || return 0
+  case "${PS__M_GEN-}" in ''|*[!0-9]*) at="" ;; esac
+  [ -z "$at" ] || [ "$at" != "$MT__FN_NAMES_OF" ] || return 0
   MT__FN_NAMES=" "; MT__FN_ALIAS=0
   i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
   while [ "$i" -lt "$end" ]; do

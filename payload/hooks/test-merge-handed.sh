@@ -360,6 +360,14 @@ ps__forget
 named "cat() { \"\$@\"; }; cat $MERGE 7" "cat" "a merge handed to a function named cat, first read after the readings are dropped"
 ps__forget
 still "true() { :; }; cat $MERGE 7" "a merge's bare words handed to cat, read at the same place after the readings are dropped"
+ps__forget
+still "true() { :; }; echo $MERGE 7" "a merge's bare words handed to echo beside a function named true, first read after the readings are dropped"
+ps__forget
+named "echo() { :; }; echo $MERGE 7" "echo" "a merge handed to a function named echo, read at the same place after the readings are dropped"
+ps__forget
+still "true; grep git push origin HEAD:main" "a push's bare words handed to grep, first read after the readings are dropped"
+ps__forget
+named "alias grep='sh -c'; grep git push origin HEAD:main" "grep" "a push handed to grep beside an alias, read at the same place after the readings are dropped"
 # A name added to, or given an element, is set a second time.
 named "X=echo; X+=x; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set and then added to"
 named "X=echo; X[0]=arch; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set and then given an element"
