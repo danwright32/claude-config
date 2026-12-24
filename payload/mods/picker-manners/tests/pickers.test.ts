@@ -1,5 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { ASKED, type Asked } from './asked-questions.ts'
 import { NEEDS, asksQuiet, heldToReadable, issuesNamedIn, needsFault, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, withoutNeeds, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
@@ -35,8 +36,71 @@ describe('refusal', () => {
 describe('needsFault', () => {
   const asks = (line: string) => [{ ...RETENTION, question: `${RETENTION.question}\n\n${line}` }]
   const STATED = asks('Needs you: only you know how long the team looks back.')
+  const put = (question: string, options: readonly string[] = ['Yes', 'No']) => [{ question: `${question}\n\nNeeds you: this one is yours to settle.`, header: 'Pick', multiSelect: false, options: options.map(label => ({ label })) }]
+  const SAID = ['Fix the report first.', "Hold on, I want to pick the launch day myself, don't choose it for me"]
+
   test('a question that says why it needs Dan, in one of the ways it can, is asked', () => {
-    for (const needs of Object.keys(NEEDS)) expect(needsFault(STATED, { needs })).toBeUndefined()
+    for (const needs of Object.keys(NEEDS)) {
+      const question = needs === 'plan' ? put('Approve this plan?') : STATED
+      expect(needsFault(question, { needs, quote: 'I want to pick the launch day myself' }, SAID)).toBeUndefined()
+    }
+  })
+  test('security, which issues to file and other databases are no longer reasons to ask (#5715)', () => {
+    for (const needs of ['security', 'which-issues', 'other-database']) {
+      expect(Object.hasOwn(NEEDS, needs)).toBe(false)
+      expect(needsFault(STATED, { needs })).toContain('"needs"')
+    }
+  })
+  test('leaving the recommendation off a question gets it past nothing (#5715)', () => {
+    for (const options of [['Merge (Recommended)', 'Wait'], ['Merge', 'Wait']]) {
+      expect(needsFault(put('Every check passed. Merge it?', options), { needs: 'security' })).toContain('Nothing was asked')
+      expect(needsFault(put('Every check passed. Merge it?', options), {})).toContain('Nothing was asked')
+    }
+  })
+  test('a fact only he has comes with no recommended answer', () => {
+    expect(needsFault(put('Who owns this account?', ['Sales (Recommended)', 'Support']), { needs: 'only-dan-knows' })).toContain('recommends an answer')
+    expect(needsFault(put('Who owns this account?', ['Sales', 'Support']), { needs: 'only-dan-knows' })).toBeUndefined()
+  })
+  test('deleting a branch can be undone, unless it holds the only copy of something', () => {
+    const needs = 'cannot-be-undone'
+    for (const q of ['Should I delete that old branch?', 'A throwaway branch is left over. Delete it now?', 'Remove the three merged branches?']) expect(needsFault(put(q), { needs })).toContain('restore')
+    expect(needsFault(put('Which should I do?', ['Turn it on', 'Delete 3 old branches']), { needs })).toContain('restore')
+    for (const q of ['Delete the unmerged branch?', 'Delete the branch? Its work is nowhere else.', 'Delete the preview database branch?', 'Delete the stored key?', 'The branch is merged. Delete the backup table?'])
+      expect(needsFault(put(q), { needs })).toBeUndefined()
+  })
+  test("a statement on a database he gave a standing answer for is not a change to a customer's record in another system", () => {
+    const needs = 'customer-record'
+    for (const q of ['Apply this Supabase migration?', 'Run the Snowflake update?']) expect(needsFault(put(q), { needs })).toContain('standing answer')
+    for (const q of ['Opt this lead out in Salesforce?', 'The Supabase row is right. Change the lead in Salesforce to match?']) expect(needsFault(put(q), { needs })).toBeUndefined()
+  })
+  test('a guard that ran out of time is sent again, not asked about as access', () => {
+    const needs = 'loosens-access'
+    for (const q of ['The guard timed out. Send it again?', 'The check ran out of time. May I retry?']) expect(needsFault(put(q), { needs })).toContain('up to five times')
+    for (const q of ['Let the contractor read the reports?', 'Let the retry job read every account?', 'The invite timed out. Give them access for a year?']) expect(needsFault(put(q), { needs })).toBeUndefined()
+  })
+  test('a draft is saved without asking, and what it says can still be asked', () => {
+    const needs = 'message-to-people'
+    expect(needsFault(put('Save the reply above as a draft?'), { needs })).toContain('draft')
+    expect(needsFault(put('Which reply should go to them?', ['Save the first as a draft', 'Save the second as a draft']), { needs })).toBeUndefined()
+  })
+  test('a plan question names the plan it approves', () => {
+    expect(needsFault(put('What should the hourly test do?'), { needs: 'plan' })).toContain('plan')
+    expect(needsFault(put('Approve the plan above?'), { needs: 'plan' })).toBeUndefined()
+  })
+  test('that he asked to decide is shown by his own words, typed in this session', () => {
+    const asked = (quote: unknown, said: readonly string[] = SAID) => needsFault(put('Which day should it launch?'), { needs: 'he-asked', quote }, said)
+    for (const quote of ['I want to pick the launch day myself', 'i want to pick the LAUNCH day', 'don’t choose it for me', 'pick the launch']) expect(asked(quote)).toBeUndefined()
+    for (const quote of [undefined, '', 7, 'myself', 'launch day', 'want to pick the launch days', 'first. Hold on, I want', 'you decide the launch day']) expect(asked(quote)).toContain('"quote"')
+    expect(asked('I want to pick the launch day myself', [])).toContain('"quote"')
+  })
+  test('of the 81 questions asked in the day before #5715, those that needed him still reach him and the rest do not', () => {
+    const total = ASKED.reduce((n, a) => n + (a.times ?? 1), 0)
+    expect(total).toBe(81)
+    const passes = (a: Asked) => needsFault(put(a.question, a.options), { needs: a.needs }) === undefined
+    expect(ASKED.filter(a => passes(a) !== a.reaches).map(a => a.question)).toEqual([])
+    const reached = ASKED.filter(passes).reduce((n, a) => n + (a.times ?? 1), 0)
+    expect(reached).toBeGreaterThan(0)
+    expect(reached).toBeLessThanOrEqual(24)
   })
   test('a question with no reason is refused, told to decide what can be undone and how to ask what cannot', () => {
     const why = needsFault([RETENTION], undefined)
@@ -54,11 +118,11 @@ describe('needsFault', () => {
       expect(needsFault(asks(line), { needs: 'only-dan-knows' })).toContain('"Needs you: "')
   })
   test("a picker a guard or a standing rule words is asked under that guard's or rule's own source", () => {
-    for (const source of ['bigger-is-better:o1', 'bigger-is-better-owed:r1', 'design-round-guard:7', 'area-check:h1', 'durable-lesson', 'ask-before-saving:s1', 'lesson-merge', 'db-apply', 'next-issue', 'issue-review', 'merge-quiz'])
+    for (const source of ['bigger-is-better:o1', 'bigger-is-better-owed:r1', 'design-round-guard:7', 'area-check:h1', 'durable-lesson', 'ask-before-saving:s1', 'lesson-merge', 'db-apply', 'next-issue', 'merge-quiz'])
       expect(needsFault([RETENTION], { source })).toBeUndefined()
   })
   test('a source of no guard or rule exempts nothing, one that only starts like one included', () => {
-    for (const source of ['my-question', 'session-reflection', 'next-issues', 'db-applying:1', 'next-issue:zzz', 'issue-review:x', 'area-check', 'bigger-is-better:']) expect(needsFault([RETENTION], { source })).toContain('Nothing was asked')
+    for (const source of ['my-question', 'issue-review', 'session-reflection', 'next-issues', 'db-applying:1', 'next-issue:zzz', 'issue-review:x', 'area-check', 'bigger-is-better:']) expect(needsFault([RETENTION], { source })).toContain('Nothing was asked')
   })
   test('the reason is left out of what is written onto an issue', () => {
     expect(withoutNeeds(STATED[0]?.question ?? '')).toBe(RETENTION.question)
