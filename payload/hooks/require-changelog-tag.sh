@@ -84,12 +84,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload=$(cat)
 
-# It runs before EVERY Bash command (claude-config#1181): it used to be registered behind an `if` of
-# `Bash(gh pr merge*)`, so Claude Code never ran it for a merge through the GitHub API, or for a
-# repo's own merge tool, whatever mt_runs_merge said (#351 taught the recogniser the tools; the
-# filter kept them from it). So the commonest case leaves here, before anything is loaded: a payload
-# in which the first filter finds no route to a merge (lib/merge-first-words.sh says which
-# payloads it sends on).
 # shellcheck source=lib/merge-first-words.sh
 { . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
   # Without the filter nothing says which commands the reader is worth loading for. A payload
@@ -186,9 +180,6 @@ if ps_reader_missing jq python3; then
   exit 0
 fi
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned here, before
-# anything parses it: a lone surrogate escape made jq read nothing, and this gate let the merge
-# through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) || {
   # The shared refusal leaves with nothing said when the payload's words hold the override. So where

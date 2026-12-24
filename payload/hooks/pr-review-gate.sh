@@ -128,11 +128,6 @@ if pr_review_names_record "$payload"; then
   fi
 fi
 
-# It runs before EVERY Bash command, so the commonest case leaves before anything is loaded: every
-# route mt_runs_merge recognises is one the first filter sends on, whether the command names a
-# merge, as mt__might_merge in lib/merge-target.sh says in which words (a GraphQL merge says "Merge"
-# or nothing at all, claude-config#1181), or names none, as a command that runs a script file does,
-# so a payload the filter does not send on cannot be one (lib/merge-first-words.sh, loaded above).
 mfw_may_merge "$payload" || exit 0
 
 # The libraries this gate reads through. Missing, it cannot tell a merge from anything else, so it
@@ -152,9 +147,6 @@ if ps_reader_missing jq python3 || ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned here, before
-# anything parses it: a lone surrogate escape made jq read nothing, and this gate let the merge
-# through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed="$(ps_parse_payload "$payload" raw)" \
   || mt_unparsed_refuse "$payload" pr-review-gate.sh SKIP_PR_REVIEW "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'

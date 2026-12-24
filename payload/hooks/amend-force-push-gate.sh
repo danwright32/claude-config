@@ -33,8 +33,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
 
-# Only a subagent's git command is judged, and only one naming an amend or a push, so nearly every
-# call leaves before python starts, and the main session's before any library loads.
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
 # A pair of braces can make each of those words with none of
 # them in the text (`git pu{sh,sh}`, `git commit -{-amend,-no-edit}`, `env -u {X,gi}t push`,

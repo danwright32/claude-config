@@ -68,16 +68,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload=$(cat)
 
-# Before every Bash command, so the commonest case leaves here before anything is loaded, by the
-# words every merge route names (mt__might_merge in lib/merge-target.sh). The merge helper's name
-# and the record's folder both hold the word.
-# The word in any case (claude-config#3583): on a Mac's file system the record's folder spelled in
-# capitals is the same folder, and a payload naming it that way left here unread. A call of a tool
-# that writes a file names the file it writes, and goes on to be asked where that file lands.
-# A payload holding none of those words is still read when the first filter sends it on, as it does
-# one that may run a script file, whose merge is in the file (lib/merge-first-words.sh, the one
-# filter every merge gate asks, says which payloads it sends on, claude-config#3772).
-#
 # Without the filter nothing says which commands the reader is worth loading for. A command naming
 # a merge is then refused below, naming the file, once the write tools have been judged; every
 # other payload goes on to the reader, and leaves here only where the filter itself would have had
@@ -184,9 +174,6 @@ else:
   shopt -u nocasematch
   return 0
 }
-# Before anything is loaded: every Edit and Write passes through here. Whatever is left is read as a
-# command, and leaves at once unless it holds a word a merge route or the record's folder names, or
-# the first filter sends it on.
 case "$payload" in *'"file_path"'*|*'"notebook_path"'*) lm_write_tool_judged "$payload" && exit 0 ;; esac
 shopt -s nocasematch
 case "$payload" in *merge*|*enqueuePullRequest*) lm_words=1 ;; *) lm_words=0 ;; esac
@@ -257,9 +244,6 @@ if [ -n "$named" ]; then
   deny "Refusing: this command names $RECORD_DIR, the record of Dan's answers about lesson entries in a pull request (claude-config#3343). It is written only by lessons-merge-gate.sh, from his own answer in the picker a refused merge names, and a line put there any other way would be an approval he never gave. To see it, read the file with the Read tool."
 fi
 
-# A call of a tool that writes a file, whose payload had to be cleaned before it could be read
-# (lm_write_tool_judged, above, reads the rest before anything is loaded). It runs no command, so
-# one that does not write to the record leaves here.
 if [ -z "$command" ]; then
   lm_write_tool_judged "$payload" && exit 0
   # No jq to say which tool this is: a payload that runs no command and names the folder is held.

@@ -19,13 +19,6 @@
 # allowed (L42, L98). Each gate refusing them itself would print the same refusal once per gate, so
 # they are refused here, once, for all of them.
 #
-# WHAT IT DOES. Refuses (exit 2) a command whose reading holds a wrapper that cannot be read, when the
-# command names git, gh or rtk anywhere, since those are what the gates guard. A wrapper that can be
-# read passes here and is judged by the gates themselves, and so does an unreadable one in a command
-# naming none of them (`eval "$(ssh-agent -s)"` on its own). A mention (echo, a grep pattern, a
-# commit message, a heredoc body) is no wrapper. A command naming none of the three, or naming no
-# wrapper and running no script by its path, passes before anything is loaded, unless it holds a
-# brace a shell may expand into a program's name or another of its words (below).
 #
 # A PROGRAM'S NAME WRITTEN WITH BRACES (claude-config#5128). bash expands braces before it looks
 # for a command's name, and zsh does behind a runner or a modifier, so `{gh,pr} merge 7` runs gh pr
@@ -421,8 +414,6 @@ LEDGER_MAX="$(whole_above_zero "$LEDGER_MAX")" || LEDGER_MAX=5000
 command -v python3 >/dev/null 2>&1 \
   || not_judged "python3 is not on PATH, and the command's words are read with it" no-python3
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned before anything
-# parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
 parsed="$(ps_parse_payload "$payload" raw)" \
   || not_judged "it could not read the hook payload (neither jq nor python3 could parse it as JSON)" payload-unreadable

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # rtk-hook-version: 2
 # RTK Claude Code hook: rewrites commands to use rtk for token savings.
 # Requires: rtk >= 0.23.0, jq

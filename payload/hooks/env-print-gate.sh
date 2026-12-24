@@ -34,8 +34,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
 
-# Only a subagent's command is judged, and only one holding one of the words, so nearly every call
-# leaves before any program starts.
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
 # A pair of braces the shells expand makes one of the words in a text that holds none of them
 # (`en{v,v}`, claude-config#5178), so a text holding one is read like a text holding the word.

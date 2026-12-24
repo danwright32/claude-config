@@ -65,7 +65,6 @@ refuse_unread() {   # $1 = the text to look in, $2 = why it could not be read
 }
 
 payload="$(ps_read_payload)"
-# Nearly every call leaves here, before anything starts.
 case "$payload" in
   *orktree*) ;;
   *) bp_holds_pair "$payload" || exit 0 ;;

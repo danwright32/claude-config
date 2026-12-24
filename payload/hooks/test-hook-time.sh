@@ -31,6 +31,9 @@ make_gate fake-gate.sh 'cat > /dev/null; sleep 0.4; printf "%s\n" "{\"decision\"
 make_gate plain-gate.sh 'cat > /dev/null; exit 0'
 make_gate kept-child.sh 'cat > /dev/null; sleep 6 & exit 0'
 make_gate killed-gate.sh 'cat > /dev/null; exec sleep 30'
+make_gate group-gate.sh 'cat > /dev/null; sleep 30'
+make_gate child-gate.sh 'cat > /dev/null; sleep 0.5; ps -A -o ppid= -o command= | awk -v p=$$ '"'"'$1 == p && /hook-time[.]pl/'"'"' > "$KIDS"'
+make_gate inner-gate.sh 'cat > /dev/null; exit 0'
 LOG="$T/home/state/hook-times.tsv"
 
 wait_line() {
@@ -56,7 +59,7 @@ if [ "$(field fake-gate.sh 4)" = 7 ]; then pass; else fail "the limit recorded w
 case "$(field fake-gate.sh 5)" in [0-9]*.[0-9]*) pass ;; *) fail "the load recorded was [$(field fake-gate.sh 5)]" ;; esac
 if grep -q SECRET-WORD-5688 "$LOG"; then fail "the record holds the command's text"; else pass; fi
 printf '%s' '{}' | "$T/home/hooks/plain-gate.sh"
-if wait_line plain-gate.sh && [ "$(field plain-gate.sh 4)" = 60 ]; then pass; else fail "a registration with no timeout is not recorded with the default 60: [$(field plain-gate.sh 4)]"; fi
+if wait_line plain-gate.sh && [ "$(field plain-gate.sh 4)" = 600 ]; then pass; else fail "a registration with no timeout is not recorded with Claude Code's default of 600: [$(field plain-gate.sh 4)]"; fi
 
 echo "hook-time: the hook's own life is timed, not a child it leaves running (#5688)"
 printf '%s' '{}' | "$T/home/hooks/kept-child.sh" > /dev/null 2>&1
@@ -70,13 +73,35 @@ kill -KILL "$gate_pid"
 if wait_line killed-gate.sh; then pass; else fail "a killed hook left no line"; fi
 wait "$gate_pid" 2>/dev/null
 
+echo "hook-time: a hook killed with its whole process group is still recorded (#5688)"
+/usr/bin/perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' "$T/home/hooks/group-gate.sh" < /dev/null > /dev/null 2>&1 &
+group_pid=$!
+sleep 1
+kill -KILL -- "-$group_pid"
+if wait_line group-gate.sh; then pass; else fail "a hook killed with its process group left no line"; fi
+wait "$group_pid" 2>/dev/null
+
+echo "hook-time: the recorder is no child of the hook's shell, so no wait of the hook's can be held by it (#5688)"
+export KIDS="$T/kids"
+printf '%s' '{}' | "$T/home/hooks/child-gate.sh"
+if [ -f "$KIDS" ] && [ ! -s "$KIDS" ]; then pass; else fail "the hook's shell has the recorder as its child: [$(cat "$KIDS" 2>/dev/null)]"; fi
+
+echo "hook-time: a run a hook starts of itself is not recorded twice (#5688)"
+printf '%s' '{}' | PS_READING=second:1 "$T/home/hooks/inner-gate.sh"
+printf '%s' '{}' | PS_READING=first:1 "$T/home/hooks/inner-gate.sh"
+printf '%s' '{}' | _SC_SUPERVISED=1 "$T/home/hooks/inner-gate.sh"
+printf '%s' '{}' | "$T/home/hooks/plain-gate.sh"
+wait_line plain-gate.sh
+sleep 1
+if grep -q "	inner-gate.sh	" "$LOG"; then fail "a hook's own inner run was recorded"; else pass; fi
+
 echo "hook-time: the time counts from the hook's own start, not the recorder's (#5688)"
 sleep 3 &
 late_pid=$!
 sleep 1.5
-sleep 4.5 | /usr/bin/perl "$T/home/hooks/lib/hook-time.pl" record late-start.sh "$T/home" "$late_pid"
+/usr/bin/perl "$T/home/hooks/lib/hook-time.pl" record late-start.sh "$T/home" "$late_pid" < /dev/null
 late_ms="$(field late-start.sh 3)"
-if [ -n "$late_ms" ] && [ "$late_ms" -ge 2800 ] && [ "$late_ms" -lt 4200 ]; then pass; else fail "a hook that ran 3 s, its recorder started 1.5 s in and its pipe held to 4.5 s, was recorded as [$late_ms] ms"; fi
+if [ -n "$late_ms" ] && [ "$late_ms" -ge 2800 ] && [ "$late_ms" -lt 4200 ]; then pass; else fail "a hook that ran 3 s, its recorder started 1.5 s in, was recorded as [$late_ms] ms"; fi
 wait "$late_pid" 2>/dev/null
 
 echo "hook-time: the record is capped and rotated (#5688)"
@@ -85,6 +110,12 @@ printf '%s' '{}' | "$T/home/hooks/plain-gate.sh"
 i=0; while [ "$i" -lt 200 ] && [ ! -f "$LOG.1" ]; do sleep 0.1; i=$((i + 1)); done
 if [ -f "$LOG.1" ] && [ "$(wc -l < "$LOG.1")" -ge 9000 ]; then pass; else fail "a record past its cap was not moved aside"; fi
 if wait_line plain-gate.sh && [ "$(wc -l < "$LOG")" -lt 10 ]; then pass; else fail "the record was not started again after the cap"; fi
+awk 'BEGIN { for (i = 0; i < 9000; i++) print "2026-01-01T00:00:00-0500\told.sh\t1\t10\t1.0" }' > "$LOG"
+rm -f "$LOG.1"
+for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do printf '%s' '{}' | "$T/home/hooks/plain-gate.sh" & done
+wait
+i=0; while [ "$i" -lt 300 ] && [ "$(grep -c '	plain-gate.sh	' "$LOG" "$LOG.1" 2>/dev/null | awk -F: '{ s += $2 } END { print s + 0 }')" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+if [ "$(grep -c '	old.sh	' "$LOG.1" 2>/dev/null)" = 9000 ]; then pass; else fail "twenty recorders ending together lost the moved aside record: $(grep -c '	old.sh	' "$LOG.1" 2>/dev/null) of 9000 old lines left"; fi
 
 echo "hook-time: the report names each hook past a third of its limit (#5688)"
 printf '%s\n' "2026-01-01T00:00:00-0500	slow-gate.sh	4200	10	99.1" "2026-01-01T00:00:00-0500	quick-gate.sh	90	10	99.1" >> "$LOG"
@@ -99,11 +130,14 @@ sleep 1
 if [ -e "$T/home/state" ]; then fail "a hooks folder with no settings.json beside it wrote a record"; else pass; fi
 
 echo "hook-time: every hook registered before a Bash command records its time (#5688)"
-missing=""
+missing=""; checked=0
+names="$(jq -r '.hooks.PreToolUse[] | select(.matcher as $m | "Bash" | test("^(" + $m + ")$")) | .hooks[] | select(has("if") | not) | .command | sub(".*/"; "")' "$HERE/../settings.hooks.json")"; jq_rc=$?
 while IFS= read -r name; do
-  [ -f "$HERE/$name" ] || continue
+  [ -n "$name" ] && [ -f "$HERE/$name" ] || continue
+  checked=$((checked + 1))
   head -5 "$HERE/$name" | grep -qF '. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true' || missing+=" $name"
-done < <(jq -r '.hooks.PreToolUse[] | select(.matcher as $m | "Bash" | test("^(" + $m + ")$")) | .hooks[].command | sub(".*/"; "")' "$HERE/../settings.hooks.json" | sort -u)
+done <<< "$(printf '%s\n' "$names" | sort -u)"
+if [ "$jq_rc" = 0 ] && [ "$checked" -gt 20 ]; then pass; else fail "the hooks registered for Bash could not be listed (jq exit $jq_rc, $checked checked), so nothing was checked"; fi
 if [ -z "$missing" ]; then pass; else fail "these hooks run before every Bash command and record no time:$missing"; fi
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$passed" "$failed"

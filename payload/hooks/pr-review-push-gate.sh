@@ -80,9 +80,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat)"
 
-# It runs before EVERY Bash command, so the commonest case leaves before anything is loaded. A
-# word written across a backslash and line break is in the payload in two pieces, so a payload
-# that holds that pair, by any way JSON spells it, is not answered here (claude-config#3739).
 named_whole() { case "$payload" in *push*) return 0 ;; esac; return 1; }
 # A pair of braces the shells expand makes the word in a payload that holds none of it (`git
 # {-cx.y=pu,pu}sh origin x`, claude-config#5178), so a payload holding one is read. Which payload
@@ -116,9 +113,6 @@ if ps_reader_missing jq python3; then
   refuse "Refusing to push: $(ps_reader_absent_why "neither jq nor python3 is on PATH" "pr-review-push-gate.sh reads the command with one of them, so it cannot tell a push from anything else." "jq or python3") $OVERRIDE_HOW"
 fi
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned here, before
-# anything parses it: a lone surrogate escape made jq read nothing (claude-config#1944). A payload
-# still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
