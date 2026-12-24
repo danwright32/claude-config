@@ -340,6 +340,19 @@ still_script "echo $MERGE 7" "a merge's bare words handed to echo"
 named "echo() { \"\$@\"; }; echo $MERGE 7" "echo" "a merge handed to a function named echo"
 named "function echo { \"\$@\"; }; echo git push origin HEAD:main" "echo" "a push handed to a function named echo"
 named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside an alias"
+
+echo "merge-handed: a reading's functions and aliases are gathered once, and for that reading only (#5688)"
+LONG=""
+for i in $(seq 1 300); do LONG+="echo line $i"$'\n'; done
+still_script "${LONG}echo $MERGE 7" "a merge's bare words handed to echo at the end of a long script that defines nothing"
+ps__forget
+named "alias printf='sh -c'; printf $MERGE 7" "printf" "a merge handed to printf beside an alias, read first after the readings are dropped"
+ps__forget
+still "printf $MERGE 7" "a merge's bare words handed to printf, read first after the readings are dropped again"
+ps__forget
+still "printf $MERGE 8" "a merge's bare words handed to printf, read first after the readings are dropped"
+ps__forget
+named "printf() { \"\$@\"; }; printf $MERGE 8" "printf" "a merge handed to a function named printf, read first after the readings are dropped again"
 named "X=echo; X=arch; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set twice"
 named "say $MERGE 7" "say" "a merge's bare words handed to a program not on the list"
 named "say() { printf '%s\\n' \"\$*\"; }; say $MERGE 7" "say" "a merge's words handed to a function that prints them, bare"

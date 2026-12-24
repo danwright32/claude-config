@@ -1520,13 +1520,24 @@ mt__handed_inert() {  # $1 = the program as written
   case "$name" in /*) name="${name##*/}" ;; esac
   case "$name" in ''|*[[:space:]]*) return 1 ;; esac
   case "$MT_RUNS_NO_WORD" in *" $name "*) ;; *) return 1 ;; esac
+  mt__inert_marks
+  [ "$MT__INERT_ALIAS" = 0 ] || return 1
+  case "$MT__INERT_MOVES" in *$'\x1d'"F:$name"$'\x1d'*) return 1 ;; esac
+  return 0
+}
+
+MT__INERT_FOR=""; MT__INERT_MOVES=""; MT__INERT_ALIAS=0
+mt__inert_marks() {
+  local key="" j end moves=$'\x1d' alias=0
+  [ -z "${PS__FORGOTTEN-}" ] || key="$PS__FORGOTTEN:$PS__HIT"
+  [ -z "$key" ] || [ "$key" != "$MT__INERT_FOR" ] || return 0
   j="${PS__M_FIRST[$PS__HIT]}"; end=$((j + PS__M_COUNT[PS__HIT]))
   while [ "$j" -lt "$end" ]; do
-    case $'\x1d'"${PS__R_MOVE[$j]-}"$'\x1d' in *$'\x1d'"F:$name"$'\x1d'*) return 1 ;; esac
-    case "${PS__R_CMD[$j]}" in alias|alias[[:space:]]*) return 1 ;; esac
+    moves+="${PS__R_MOVE[$j]-}"$'\x1d'
+    case "${PS__R_CMD[$j]}" in alias|alias[[:space:]]*) alias=1 ;; esac
     j=$((j + 1))
   done
-  return 0
+  MT__INERT_FOR="$key"; MT__INERT_MOVES="$moves"; MT__INERT_ALIAS="$alias"
 }
 
 # Does one record start inside the count of a runner whose count's end the reader could not
