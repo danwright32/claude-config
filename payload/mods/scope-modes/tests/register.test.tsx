@@ -2604,7 +2604,7 @@ test('/wake moves the record aside, puts every session back where it was, and a 
   await start($ as never, clock)
   await clock.settle()
   const r = await command($ as never, 'wake')
-  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Away is on in this session; the other open session switches to away within a minute. The other open session puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers. One session that worked overnight has closed since, so what of its night needs you is put to you here.`)
+  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Away is on in this session; the other open session switches to away within a minute. The other open session puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you. One session that worked overnight has closed since, so what of its night needs you is put to you here.`)
   // The waking session notes its usage on the record it moved aside, then renders the report once more, checked against GitHub (#835).
   const moved = `${SLEEP}/ended/${T0}-woke-s1.json`
   // The overnight check's one line goes first, every night, so the report can tell it ran (#2766).
@@ -2669,7 +2669,7 @@ test("/wake opens nothing and names no report, and starts the morning turn with 
   const { w, clock } = world(on, { open: [interactive('s2'), { sessionId: 's3' }], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2'] }), [PROPOSED_AT]: PROPOSED } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
-  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Home is on in this session; the 2 other open sessions switch to home within a minute. Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers.`)
+  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Home is on in this session; the 2 other open sessions switch to home within a minute. Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you.`)
   expect(w.opened).toEqual([])
   expect(w.reports.map(x => x.op)).toEqual(['note', 'note', 'render'])
   // No session is sent a summary request any more (#1285): each puts its own morning at its minute.
@@ -2862,7 +2862,7 @@ test('a worker that closed overnight is said, what of its night needs Dan is put
   const { w, clock } = world(on, { open: [interactive('s2'), interactive('s3')], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2', 's3', 's4'] }) } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
-  expect(r.text).toMatch(/Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers\. One session that worked overnight has closed since, so what of its night needs you is put to you here\.$/)
+  expect(r.text).toMatch(/Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you\. One session that worked overnight has closed since, so what of its night needs you is put to you here\.$/)
   expect(w.sent.filter(x => x.text.startsWith('Dan is up'))).toEqual([])
 })
 
@@ -3193,7 +3193,7 @@ test("what the report says needs Dan that cannot be read is said in the morning,
   await start($ as never, clock)
   await command($ as never, 'wake')
   await clock.settle()
-  expect(morningOf(w)[0]).toMatch(/What the night's report says needs Dan could not be read here \(.+\), so none of it is listed: put to Dan, each in its own AskUserQuestion picker, every row the report at \/Users\/x\/\.claude\/state\/sleep\/notes\/g0\.report\.md lists under Needs a look and Parked and failed, rows in the same words together in one picker/)
+  expect(morningOf(w)[0]).toMatch(/What the night's report says needs Dan could not be read here \(.+\), so none of it is listed: go through every row the report at \/Users\/x\/\.claude\/state\/sleep\/notes\/g0\.report\.md lists under Needs a look and Parked and failed\. Put to him only what needs him/)
 })
 
 test('a report whose wake render did not finish has its earlier rows handed over, and says Needs a look may lack the end of the night (#1665)', withDeps, async ($, on) => {
@@ -3556,7 +3556,7 @@ test('an answer settled for a number two offers of one session gave to different
   await clock.settle()
   expect(morningOf(w)[0]).toContain('3.1 acme/bidspoke: Keep the old export?')
   const settled = (await ($ as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: 'u1', rows: [{ n: '3.1', kind: 'look', says: 'Whether to keep the old export', recommend: true, yes: 'Keep it', no: 'Drop it' }] } as never)) as { deny?: string; result?: string }
-  expect(settled.result).toContain('3.1 is recorded for no question: this session gave that number to two.')
+  expect(settled.result).toContain('3.1 is recorded for no question: this session gave that number to two, or its mods were reloaded since.')
 })
 
 // #3018: on 2026-11-15 a session was told to put four leftover overnight questions to Dan. Two were

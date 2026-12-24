@@ -170,13 +170,6 @@ SPOOL_LIB="$SELF_DIR/lib/issue-spool.sh"
 # and the review would simply stop happening, with nothing anywhere to say why.
 pending=""
 urgent="no"
-# WHICH RECORDS THIS RENDER READ go to a stamp file, written by the same read that produces
-# `pending` (claude-config#381). The clear line written below names it, and files only those records,
-# so anything a finishing agent appends while the picker is open stays pending for the next review.
-# It starts in a throwaway file and is moved into place only when a clear line is actually written,
-# because this hook can still exit on its cooldown after rendering, and a stamp left where a clear
-# line points would describe a render nobody was shown.
-# Removed on the way out by _rv_finish, the one EXIT trap.
 render_stamp="$(mktemp "${TMPDIR:-/tmp}/claude-issue-stamp.XXXXXX" 2>/dev/null)" || render_stamp=""
 # WHERE THE FINDINGS AND THE STAMP GO, worked out before the render rather than after it, because the
 # render also reads the SEEN LEDGER that sits beside the stamp (#1011): the marks a clear could not
@@ -444,8 +437,6 @@ if [ -n "$pending" ]; then
   _matcher="$SELF_DIR/lib/match-open-issues.py"
   _match_deadline=""
   [ -n "$RTM_LIMIT_SECONDS" ] && _match_deadline=$(( _rv_epoch + RTM_LIMIT_SECONDS - MATCH_RESERVE_SECONDS ))
-  # The open issue list is kept for a few minutes beside the stamp, where the clear this review writes
-  # removes it, so an issue filed from the picker is read at the next review (#4478).
   _issue_lists=""
   [ -f "$SPOOL_LIB" ] && { _issue_lists="$(bash "$SPOOL_LIB" issue-list-dir "$stamp_file" 2>/dev/null)" || _issue_lists=""; }
   if [ -f "$_matcher" ]; then
@@ -470,14 +461,6 @@ if [ -n "$pending" ]; then
   # Quoted with shell_word (below), so a path holding a space is still one argument when the line is
   # run verbatim, and a path holding a character outside ASCII is still READABLE (#1020).
   #
-  # AND THE STAMP, as its third argument (claude-config#381). Named per SESSION, like the findings
-  # file: two sessions in one project each have a picker open at times, and one render overwriting the
-  # other's stamp would hand the first clear a record of records it never showed.
-  #
-  # When the stamp cannot be put in place there is deliberately NO clear line. A line without one is
-  # the old command, which files every record under the key including any harvested while the picker
-  # is open, so the honest answer is that these cannot be filed from this review and will come back
-  # at the next one (L173, L11).
   #
   # SPENT BOOKKEEPING IS REMOVED FIRST (#1019). Each session that is shown findings leaves a stamp,
   # and a clear that could not rewrite the spool leaves a seen ledger beside it; nothing removed
@@ -538,17 +521,6 @@ if [ -n "$payload" ]; then
   printf '%s' "$payload"
   _rv_end=blocked
   _rv_mark settle
-  # The spool text really went out with this review, so the records nobody can act
-  # on are settled here rather than riding along on every future review (#85). A
-  # HARVEST FAILED line has no action attached to it: being told once is the whole
-  # of its value, and it could never be cleared, because clearing is what happens
-  # after a picker is answered and a spool holding only failures produces no
-  # picker. Findings are untouched and still wait for the picker.
-  #
-  # The condition is the findings FILE, not the pending text. The text is only
-  # reported once it has been written somewhere Claude can open and counted in a
-  # reason Dan can read; a write that failed leaves findings_file empty, and
-  # settling then would file failures nobody was ever shown.
   if [ -n "$findings_file" ] && [ -f "$SPOOL_LIB" ]; then
     CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" file-errors "$proj" "$transcript" >/dev/null 2>&1 || true
   fi

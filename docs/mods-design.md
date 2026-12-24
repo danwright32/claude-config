@@ -2742,8 +2742,8 @@ filing itself and says which it left (#5715).
   two, a file cannot be read, or the record of a night that may be the one before cannot be read
   (`last_morning` in `hooks/lib/sleep-report.py`). Since #5715 (Dan, 2026-12-24) a row is asked only
   where it carries `needs`, a reason on the short list picker manners holds every question to
-  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. Every other row is settled
-  by the tool on the session's own `recommend`: the tool says which to do now and which to leave, and
+  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. Every other row but
+  one already put to Dan, which is asked again, is settled by the tool on the session's own `recommend`: the tool says which to do now and which to leave, and
   the session lists each under "Decided for you". A 3.n question settled this way carries `answer`, one
   of its noted choices or, where it was noted with none, what the session settled on; it is recorded with
   `how: 'settled'` and posted by `settledComment`, whose heading `decisionIn` never reads as Dan's

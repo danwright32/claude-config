@@ -236,6 +236,24 @@ test('a row settled is held to the same facts as one asked: it is one this morni
   expect(problem({ rows: [row('7.1')] }, offers('7.1', '7.2'))).toContain('7.2 is missing')
 })
 
+test('a row asking for a fact only he has is shown with no recommendation, and the rows beside it keep theirs (#5715)', () => {
+  const fact = (n: string) => row(n, { recommend: false, needs: 'only-dan-knows' })
+  const asked = (rows: Record<string, unknown>[], ...ns: string[]) => {
+    const q = morningCall('m1', ok({ rows }, offers(...ns)).rows)?.questions[0]
+    return { ends: q?.question.split('\n').at(-1), labels: q?.options.map(o => o.label) }
+  }
+  const alone = asked([fact('7.1')], '7.1')
+  expect(alone.ends).toBe('7.1 is yours to say.')
+  expect(alone.labels?.join('\n')).not.toContain('(Recommended)')
+  expect(alone.labels?.at(-1)).toMatch(/^None: /)
+  const mixed = asked([fact('7.1'), row('7.2', { recommend: true, needs: 'spending' })], '7.1', '7.2')
+  expect(mixed.ends).toBe('Recommended: tick 7.2. 7.1 is yours to say.')
+  expect(mixed.labels?.filter(l => l.includes('(Recommended)')).map(l => l.slice(0, 3))).toEqual(['7.2'])
+  const against = asked([fact('7.1'), row('7.2', { recommend: false, needs: 'spending' })], '7.1', '7.2')
+  expect(against.ends).toBe('Recommended: leave 7.2 unticked. 7.1 is yours to say.')
+  expect(against.labels?.join('\n')).not.toContain('(Recommended)')
+})
+
 test('a row already put to Dan is asked again whatever is said of it, and never settled without him (#5715)', () => {
   const put: Offered = { ...offers('4.1', '4.2'), put: new Set(['4.1']) }
   for (const again of [row('4.1'), row('4.1', { needs: 'spending' })]) {

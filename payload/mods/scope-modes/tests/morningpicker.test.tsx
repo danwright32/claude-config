@@ -1,5 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { settledKey } from '../hooks/settled.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, MIN, SLEEP, start, T0, type $T, withDeps, world } from './engine-harness.tsx'
 
 const NOTES = `${SLEEP}/notes/g0.jsonl`
@@ -187,6 +188,10 @@ test('a night whose only rows are questions asked alone gets an answer from the 
   answers[own.questions[0]?.question as string] = 'UK English'
   expect((await askPicker($, own as never, 'q1')).deny).toBeUndefined()
   expect(w.asked).toHaveLength(1)
+  expect((await tool4561($, { rows: [], alone: ['3.1', '3.2'] }, 'm3')).deny).toContain('"alone" names 3.1, which is no question noted overnight still to ask')
+  const left = await tool4561($, { rows: [], alone: ['3.2'] }, 'm4')
+  expect(left.deny).toBeUndefined()
+  expect(left.result).toContain('Ask 3.2 now')
 })
 
 test('a subagent, a picker of several questions this mod did not build, and a row with no plain words never reach Dan as the morning picker (#4561)', withDeps, async ($, on) => {
@@ -313,6 +318,9 @@ test('naming the proposed issues left unfiled needs no row, and is kept even whe
   const refused = await tool4561($, { rows: [], unfiled: ['1.1'] }, 'm2')
   expect(refused.deny).toContain('4.1 is missing')
   expect(refused.deny).toContain('1.1 is kept as left unfiled')
+  const beside = await tool4561($, { rows: [], beside: { source: 'nobody' }, unfiled: ['1.1'] }, 'm3')
+  expect(beside.deny).toContain('"beside" is not a question a guard handed over')
+  expect(beside.deny).toContain('1.1 is kept as left unfiled')
 })
 
 const FLAG_BODY = ['The bug.', '', '## Open questions', '', '- [ ] Keep the old flag?', ''].join('\n')
@@ -334,6 +342,24 @@ test('a question settled whose post fails is still to settle, and posts when it 
   expect(again.deny).toBeUndefined()
   expect(w.comments.map(c => c.body.split(',')[0])).toEqual(['**Settled without asking Dan'])
   expect(flagRecords(w).map(r => [r.answer, r.how])).toEqual([['Keep it', 'settled']])
+  expect((await tool4561($, { rows: [FLAG_ROW] }, 'm3')).deny).toContain('row 3.1 is no row this morning offered')
+})
+
+test('a question another session has begun posting for Dan stays to be settled until his answer has landed, and is never settled over it (#5715)', withDeps, async ($, on) => {
+  const key = settledKey('o/r', { issue: 7, text: 'Keep the old flag?' })
+  const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  w.files[`${SLEEP}/morning-posts/${key}`] = 's2'
+  const begun = await tool4561($, { rows: [FLAG_ROW] }, 'm1')
+  expect(begun.result).toContain('no record says his answer landed')
+  expect(begun.result).toContain('name row 3.1 to this tool again')
+  expect(w.comments).toEqual([])
+  w.files[`${SLEEP}/answered/${key}.json`] = JSON.stringify({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', answer: 'Drop it', at: T0, by: 's2' })
+  const landed = await tool4561($, { rows: [FLAG_ROW] }, 'm2')
+  expect(landed.result).toContain('Dan answered 3.1 himself')
+  expect(w.comments).toEqual([])
   expect((await tool4561($, { rows: [FLAG_ROW] }, 'm3')).deny).toContain('row 3.1 is no row this morning offered')
 })
 

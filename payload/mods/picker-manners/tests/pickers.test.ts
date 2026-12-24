@@ -86,6 +86,9 @@ describe('needsFault', () => {
       'Delete the branch of the closed pull request? None of its commits were merged.',
       'Delete the branch? Its pull request is closed and nobody could restore it.',
       'Delete the throwaway branch? It would be impossible to restore.',
+      'Delete the branch? Its pull request is closed without merging.',
+      'Delete the branch of the closed pull request? We did not merge or push it.',
+      'Delete the throwaway branch? I could not save its notes anywhere.',
     ])
       expect(needsFault(put(q), { needs })).toBeUndefined()
   })

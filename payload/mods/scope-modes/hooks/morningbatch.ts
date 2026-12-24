@@ -24,7 +24,7 @@ export type RowKind = (typeof KINDS)[number]
 
 export type SettledRow = { n: string; says: string; does: boolean; answer?: string }
 export type HisWords = { said: readonly string[]; interview: boolean }
-export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string }
+export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string; fact?: boolean }
 /** A question another guard worded, with the rows it offers on the page where it has more than it can list. */
 export type Beside = { source: string; question: MorningQuestion; rows?: { key: string; label: string; description: string }[] }
 export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; put?: ReadonlySet<string> }
@@ -109,6 +109,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
       recommend: r.recommend === true,
       ...(merge ? { pr: r.pr as number, control: String(r.control ?? '').trim(), workCount: r.workCount === true } : {}),
       ...(n.startsWith('3.') ? { yes: String(r.yes ?? ''), no: String(r.no ?? '') } : {}),
+      ...(r.needs === 'only-dan-knows' ? { fact: true } : {}),
     })
   }
   for (const a of alone ?? []) {
@@ -160,17 +161,20 @@ const tickDoes = (r: TickRow): string => `${r.kind === 'merge' ? `Changes ${r.co
 export const tickQuestion = (kind: RowKind, rows: readonly TickRow[], part: number, parts: number): MorningQuestion => {
   const first = [...rows.filter(r => r.recommend), ...rows.filter(r => !r.recommend)]
   const any = rows.some(r => r.recommend)
-  const none = { label: `${NONE[kind](rows.length)}${any ? '' : RECOMMENDED}`, description: NONE_DOES[kind] }
+  const facts = first.filter(r => r.fact)
+  const judged = first.filter(r => !r.fact)
+  const none = { label: `${NONE[kind](rows.length)}${any || facts.length ? '' : RECOMMENDED}`, description: NONE_DOES[kind] }
   const ticks = first.map(r => ({ label: `${tickLabel(r)}${r.recommend ? RECOMMENDED : ''}`, description: tickDoes(r) }))
-  const says = any ? `tick ${listOf(first.filter(r => r.recommend).map(r => r.n))}` : 'tick None'
+  const advice = any ? `tick ${listOf(first.filter(r => r.recommend).map(r => r.n))}` : facts.length ? `leave ${listOf(judged.map(r => r.n))} unticked` : 'tick None'
+  const says = [judged.length ? `Recommended: ${advice}.` : '', facts.length ? `${listOf(facts.map(r => r.n))} ${facts.length === 1 ? 'is' : 'are'} yours to say.` : ''].filter(Boolean).join(' ')
   // The dialog refuses a call whose question texts repeat, and answers are read back by that text,
   // so each part of a split kind names its part and its own rows.
   const which = parts > 1 ? `${HEADER[kind]}, part ${part} of ${parts}: ${listOf(rows.map(r => r.n))}.\n\n` : ''
   return {
-    question: `${which}${ASKS[kind]}\n\nRecommended: ${says}.`,
+    question: `${which}${ASKS[kind]}\n\n${says}`,
     header: parts > 1 ? `${HEADER[kind]} ${part}/${parts}` : HEADER[kind],
     multiSelect: rows.length > 1,
-    options: any ? [...ticks, none] : [none, ...ticks],
+    options: any || facts.length ? [...ticks, none] : [none, ...ticks],
   }
 }
 

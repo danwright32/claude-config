@@ -5,8 +5,9 @@
 A global, user-invoked skill that audits a project against a broad production-readiness
 checklist before it is shared. It fans out many independent specialist auditor agents
 (one per concern domain), grounds every finding in the real code, adversarially
-verifies the serious ones, and produces a severity-ranked advisory report, then, on
-approval, files the gaps as GitHub issues in the audited repo.
+verifies the serious ones, and produces a severity-ranked advisory report, then files
+the gaps as GitHub issues in the audited repo without asking (#5715) and lists them under
+"Decided for you".
 
 Modeled on the existing `plan-council` skill: a `SKILL.md` that runs the framing
 conversation and presents results + a Workflow script that runs the real multi-agent
@@ -16,8 +17,8 @@ work through genuinely independent subagents.
 
 ## Decisions (locked with the user)
 
-1. **Output:** read-only graded report → on approval, file prioritized GitHub issues
-   (optionally a milestone). Never modifies the audited code.
+1. **Output:** read-only graded report → file prioritized GitHub issues (optionally a
+   milestone). Sessions file them without asking since #5715. Never modifies the audited code.
 2. **Scope:** auto-detect project type and tailor which domains apply; non-applicable
    domains are reported as **N/A with a reason**, never silently dropped.
 3. **Verdict:** advisory severity ranking, **no** hard go/no-go gate.

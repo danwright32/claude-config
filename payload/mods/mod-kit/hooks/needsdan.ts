@@ -29,7 +29,7 @@ const quotesHim = (quote: unknown, said: readonly string[]): boolean => {
 
 const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:\S+\s+){0,4}branch(?:es)?\b|\bbranch(?:es)?\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
 const WORK_IS_SAFE = /\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
-const WORK_MAY_BE_LOST = /\bun(?:merged|pushed|committed|saved)\b|\b(?:never|not|no|none|nobody|nothing|nor|neither|cannot|impossible|unable|without|\w+n['\u2019]t)\b[^.?!:;,\n]{0,60}\b(?:merged|pushed|committed|shipped|saved|restor\w+)\b|\b(?:nowhere else|only copy)\b|\b(?:database|tables?|rows?)\b/i
+const WORK_MAY_BE_LOST = /\bun(?:merged|pushed|committed|saved)\b|\b(?:never|not|no|none|nobody|nothing|nor|neither|cannot|impossible|unable|without|\w+n['\u2019]t)\b[^.?!:;,\n]{0,60}\b(?:merg(?:e|ed|ing)|push(?:ed|ing)?|commit(?:ted|ting)?|ship(?:ped|ping)?|sav(?:e|ed|ing)|restor\w+)\b|\b(?:nowhere else|only copy)\b|\b(?:database|tables?|rows?)\b/i
 const RAN_OUT = /\btimed out\b|\bran out of time\b/i
 const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i

@@ -150,7 +150,7 @@ export const pickerTags = (i: ProposedIssue): string => {
  */
 export const othersSaid = (t: { open: number; closed: number; unknown?: string }): string => {
   const parts: string[] = []
-  const what = 'whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers.'
+  const what = 'whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you.'
   if (t.open) parts.push(`${t.open === 1 ? 'The other open session puts' : `Each of the ${t.open} other open sessions puts`} to you within a minute ${what}`)
   // What a closed session left is handed over by the session that ended the night, which reads the
   // whole report for Dan (#4613).
@@ -271,12 +271,6 @@ export type NotFiled = { issue: ProposedIssue; by: 'Dan' | 'a session' }
 const PICKERS =
   'filed by you where you would file it (the issues, numbered 1.n), and offered to Dan through the durable lesson picker (the lessons, numbered 2.n), where only his selection adds a lesson'
 
-/**
- * Each live session's own morning, as one prompt (#1285): its summary if it worked, what it held,
- * its questions and held merges as pickers, and, where `offers` is not false, the proposals it
- * offers: its own repository's issues (#1286), and in the session that ended sleep the lessons and
- * what names no repository too. `unread` is why the notes could not be read.
- */
 export const morningPrompt = (o: {
   worker: boolean
   issues: ProposedIssue[]
@@ -362,7 +356,7 @@ export const morningPrompt = (o: {
   const data: string[] = []
   // Notes that could not be read hide this session's own questions too (L215: never read as none).
   if (o.unread !== undefined)
-    out.push(`The night's notes could not be read (${o.unread}), so any question this session noted for Dan is not listed here: put to him, each in its own AskUserQuestion picker, those the night's report${o.reportAt ? ` at ${o.reportAt}` : ''} lists under Questions for you as asked in this session's folder. ${ONLY_HIS} ${notesAreData("The report's Questions for you")}`)
+    out.push(`The night's notes could not be read (${o.unread}), so any question this session noted for Dan is not listed here: read those the night's report${o.reportAt ? ` at ${o.reportAt}` : ''} lists under Questions for you as asked in this session's folder. ${ONLY_HIS} Each one asked is an AskUserQuestion picker of its own. ${notesAreData("The report's Questions for you")}`)
   if (questions.length) {
     out.push(
       'Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: each noted with two choices is a row of this morning\'s one picker (below), where a tick records one of its choices and no tick the other, word for word; one noted with more or fewer than two choices that needs him is named in that tool\'s "alone" and put to him in its own AskUserQuestion picker after the one picker, offering the choices given with it word for word (the ones the bedtime picker showed; one noted with no choices is offered the choices its answer needs, and its picker says none were given), its question beginning with its number ("3.1 " and on). One that needs nothing of him, however many choices it has, is a row with "answer", the one you settle on. Either way the answer is recorded, as his or as settled without asking him, and no later morning puts it to him again. Sleep mode posts each answer to a question naming its issue on that issue and checks it off there itself: never post it again, and never pass it to another session; one naming no issue is recorded, so no later morning asks it. Before asking one, check it is still open: one settled since (its pull request merged, its decision recorded) is still given to that tool, in words that say how it was settled, so the answer records that too.',
@@ -386,7 +380,7 @@ export const morningPrompt = (o: {
   // report script's rows. Only where those rows cannot be read is each asked in a picker of its own.
   if (o.needsUnread !== undefined)
     out.push(
-      `What the night's report says needs Dan could not be read here (${o.needsUnread.why}), so none of it is listed: put to Dan, each in its own AskUserQuestion picker, every row ${o.reportAt ? `the report at ${o.reportAt}` : "this session's report"} lists under ${o.needsUnread.withLook ? 'Needs a look and Parked and failed' : "Parked and failed for this session's own work"}, rows in the same words together in one picker that says how many there are. ${ONLY_HIS} ${notesAreData("The report's rows")}`,
+      `What the night's report says needs Dan could not be read here (${o.needsUnread.why}), so none of it is listed: go through every row ${o.reportAt ? `the report at ${o.reportAt}` : "this session's report"} lists under ${o.needsUnread.withLook ? 'Needs a look and Parked and failed' : "Parked and failed for this session's own work"}. ${ONLY_HIS} Each one asked is an AskUserQuestion picker of its own, rows in the same words together in one that says how many there are. ${notesAreData("The report's rows")}`,
     )
   if (look.length) {
     out.push("What the night's report lists under Needs a look, numbered 7.n in the block below with rows of one kind together: each 7.n is a row of this morning's one picker (below), saying in plain words what it is and what a tick does about it (look into it now, or file an issue for it: say which), where no tick leaves it as nothing needed; a 7.n holding several rows (7.n.1, 7.n.2 and on) is one row that says how many rows it holds and what they share, never one row each.")
@@ -396,7 +390,7 @@ export const morningPrompt = (o: {
     })
   }
   if (o.needsUnfinished)
-    out.push(`The night's report was not finished at wake, so Needs a look may lack what only the end of the night shows (a session that ended unexpectedly, what GitHub shows done): read Needs a look in ${o.reportAt ? `the report at ${o.reportAt}` : "this session's report"} too, and put to Dan, each in its own picker, any row not listed here. ${ONLY_HIS}`)
+    out.push(`The night's report was not finished at wake, so Needs a look may lack what only the end of the night shows (a session that ended unexpectedly, what GitHub shows done): read Needs a look in ${o.reportAt ? `the report at ${o.reportAt}` : "this session's report"} too, and go through any row not listed here. ${ONLY_HIS} Each one asked is a picker of its own.`)
   if (parked.length) {
     out.push("What the night's report lists under Parked and failed that this session hands over (its own, and in the session that ended sleep those of sessions since closed), numbered 8.n in the block below: each is a row of this morning's one picker (below), saying what was set aside or failed and why, and what a tick does about it (pick it up now, or file an issue for it: say which), where no tick leaves it; rows in the same words are one 8.n that says how many there are, one row, never one row each.")
     data.push(...sameRows(parked).map((g, k) => `8.${k + 1} ${g.count > 1 ? `${g.count} rows in the same words: ` : ''}${g.text}`))

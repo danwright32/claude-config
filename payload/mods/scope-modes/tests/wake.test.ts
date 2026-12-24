@@ -257,7 +257,7 @@ describe("proposalsIn reads the night's questions for Dan too (#1285)", () => {
 describe('othersSaid: what the wake reply says of the other sessions (#1285)', () => {
   test('the open ones each put their own morning to Dan within a minute; what needs him of one that worked and closed is put to him here (#4613)', () => {
     expect(othersSaid({ open: 2, closed: 1 })).toBe(
-      'Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers. One session that worked overnight has closed since, so what of its night needs you is put to you here.',
+      'Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you. One session that worked overnight has closed since, so what of its night needs you is put to you here.',
     )
     expect(othersSaid({ open: 0, closed: 2 })).toBe('2 sessions that worked overnight have closed since, so what of their night needs you is put to you here.')
     expect(othersSaid({ open: 1, closed: 0 })).toMatch(/^The other open session puts to you within a minute/)
@@ -351,7 +351,7 @@ describe('morningPrompt in every session: its own questions and approvals as pic
   })
   test("notes it could not read are said, sending it to the report for its own questions, never read as none", () => {
     const u = morningPrompt({ worker: false, offers: false, issues: [], lessons: [], unread: 'EACCES' })
-    expect(u).toMatch(/The night's notes could not be read \(EACCES\), so any question this session noted for Dan is not listed here: put to him, each in its own AskUserQuestion picker, those the night's report lists under Questions for you as asked in this session's folder\./)
+    expect(u).toMatch(/The night's notes could not be read \(EACCES\), so any question this session noted for Dan is not listed here: read those the night's report lists under Questions for you as asked in this session's folder\. Put to him only what needs him/)
   })
 })
 
@@ -532,10 +532,10 @@ describe('morningPrompt puts what the report says needs Dan, and what sleep mode
   test('a file that could not be read is said, sending the session to its report for both sections, never read as nothing', () => {
     const u = morningPrompt({ worker: true, issues: [], lessons: [], needsUnread: { why: 'it is not JSON', withLook: true } })
     expect(u).toMatch(
-      /What the night's report says needs Dan could not be read here \(it is not JSON\), so none of it is listed: put to Dan, each in its own AskUserQuestion picker, every row this session's report lists under Needs a look and Parked and failed, rows in the same words together in one picker that says how many there are\./,
+      /What the night's report says needs Dan could not be read here \(it is not JSON\), so none of it is listed: go through every row this session's report lists under Needs a look and Parked and failed\. Put to him only what needs him[^]*Each one asked is an AskUserQuestion picker of its own, rows in the same words together in one that says how many there are\./,
     )
     const own = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], needsUnread: { why: 'EACCES', withLook: false } })
-    expect(own).toMatch(/every row this session's report lists under Parked and failed for this session's own work, rows in the same words together in one picker that says how many there are\./)
+    expect(own).toMatch(/every row this session's report lists under Parked and failed for this session's own work\. Put to him only what needs him/)
   })
   test('a report not finished at wake is said, so Needs a look may lack the end of the night', () => {
     const u = morningPrompt({ worker: true, issues: [], lessons: [], look: ['Not checked overnight: deploy runs in o/r'], needsUnfinished: true })

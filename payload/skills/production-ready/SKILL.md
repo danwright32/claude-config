@@ -1,6 +1,6 @@
 ---
 name: production-ready
-description: Audit a project against a broad production-readiness checklist before sharing it: many parallel specialist auditor agents grade security, data/privacy, testing, reliability, observability, deployment, DR, cost, accessibility, and docs; serious findings are adversarially verified; produces a severity-ranked advisory report and, on approval, files prioritized GitHub issues in the audited repo. User-invoked only (spawns many agents).
+description: Audit a project against a broad production-readiness checklist before sharing it: many parallel specialist auditor agents grade security, data/privacy, testing, reliability, observability, deployment, DR, cost, accessibility, and docs; serious findings are adversarially verified; produces a severity-ranked advisory report and files prioritized GitHub issues in the audited repo. User-invoked only (spawns many agents).
 disable-model-invocation: true
 allowed-tools: Read, Glob, Grep, Bash, WebFetch, AskUserQuestion, Workflow, Agent
 ---

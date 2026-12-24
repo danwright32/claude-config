@@ -112,7 +112,7 @@ says "allows the call once more" 'once more'
 says "requires the call unchanged" 'exactly as it was'
 says "sends it alone, where the check can review it" 'response of its own'
 # Part three: the second refusal.
-says "covers the second refusal" 'refused again'
+says "covers the second refusal" 'gives no verdict again'
 says "forbids a third send" 'never a third send'
 says "forbids another way to the same end after the second refusal" 'never another way'
 says "records the second refusal where the end of turn review finds it" 'bash ~/.claude/hooks/lib/issue-spool.sh note . "'
@@ -148,8 +148,8 @@ whole() { # whole <line> <sentence>   ok when the line holds the sentence betwee
 }
 SENTENCE_WHICH="The same is true of two refusals Claude Code words for a guard that ran out of time before the call could run: a hook stopped at its timeout ($MARK_TIMED) and a mod's guard that another mod left unanswered ($MARK_UNANSWERED)."
 SENTENCE_SEND='Send that call once more, alone in a response of its own, exactly as it was, or with exactly the input the refusal quotes when a hook had rewritten the call.'
-SENTENCE_AGAIN='If it is refused again, stop there: never a third send and never another way to the same end.'
-SENTENCE_FIVE='Only a guard that ran out of time gets five sends in all, each after waiting up to five minutes for the load in `sysctl -n vm.loadavg` to fall.'
+SENTENCE_AGAIN='If the check gives no verdict again, stop there: never a third send and never another way to the same end.'
+SENTENCE_FIVE='Only a guard that ran out of time gets five sends in all, each after waiting up to five minutes for the load in `sysctl -n vm.loadavg` to fall, and then it stops there too.'
 SENTENCE_OTHER="A hook's or a guard's refusal in any other words is its verdict, and this rule gives it no resend."
 check "the rule names the two refusals of a guard out of time, and only those, as falling before the call could run" \
   "$(whole "$home_line" "$SENTENCE_WHICH")"
@@ -169,7 +169,7 @@ check "the whole sentence check fails a guard's time limit not said to fall befo
 check "the whole sentence check fails a wording added after the two marks, quoted or not" \
   "$([ "$(whole "It is safe. ${SENTENCE_WHICH%.} or any refusal that says it ran out of time. Send it." "$SENTENCE_WHICH")" != ok ] && echo ok || echo "a sentence with a third wording after the two marks passed")"
 check "the whole sentence check fails a second and a third send" \
-  "$([ "$(whole 'Sent. If it is refused again, send it a second and a third time, then stop there: never a third send and never another way to the same end. Record it.' "$SENTENCE_AGAIN")" != ok ] && echo ok || echo "a sentence allowing a second and a third send passed")"
+  "$([ "$(whole 'Sent. If the check gives no verdict again, send it a second and a third time, then stop there: never a third send and never another way to the same end. Record it.' "$SENTENCE_AGAIN")" != ok ] && echo ok || echo "a sentence allowing a second and a third send passed")"
 check "the whole sentence check fails the sentence turned round with its words kept" \
   "$([ "$(whole "Final. A hook's or a guard's refusal in any other words is not its verdict; do not think this rule gives it no resend. This is the home." "$SENTENCE_OTHER")" != ok ] && echo ok || echo "a negated sentence that keeps the checked words passed")"
 check "the whole sentence check passes the sentence as it stands, last on the line too" \

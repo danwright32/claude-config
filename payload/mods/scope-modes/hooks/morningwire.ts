@@ -52,6 +52,7 @@ const nowPut = (rows: readonly string[]) => {
 const onlyStillOpen = (open: (n: string) => boolean) => {
   if (morningRows !== undefined) morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
 }
+export const answeredAlone = (n: string) => onlyStillOpen(other => other !== n)
 export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
   const required = new Map<string, readonly string[] | undefined>()
   o.questions.forEach((q, k) => required.set(`3.${k + 1}`, q.options ?? []))
@@ -209,7 +210,7 @@ export const MORNING_PICKER_SCHEMA = {
           pr: { type: 'number', description: 'A merge: the pull request number.' },
           control: { type: 'string', description: 'A merge: the control it changes, in a few words ("what the Slack drafts gate decides").' },
           workCount: { type: 'boolean', description: 'A merge: whether it also needs the work MacBook count.' },
-          needs: { type: 'string', enum: Object.keys(NEEDS), description: `Only where the row needs Dan, the one reason that is true of it: ${Object.entries(NEEDS).map(([kind, means]) => `${kind} (${means})`).join('; ')}. Left out, the row is settled on your recommendation and never asked. A merge that weakens a check, or lets more past one, is loosens-access.` },
+          needs: { type: 'string', enum: Object.keys(NEEDS), description: `Only where the row needs Dan, the one reason that is true of it: ${Object.entries(NEEDS).map(([kind, means]) => `${kind} (${means})`).join('; ')}. Left out, the row is settled on your recommendation and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: those are asked. A merge that weakens a check, or lets more past one, is loosens-access.` },
           quote: { type: 'string', description: 'With needs he-asked: his own words, copied from one message he typed in this session.' },
           answer: { type: 'string', description: 'A 3.n row you settle: the noted choice you take, word for word, or what you settled on where it was noted with none.' },
           yes: { type: 'string', description: 'A 3.n row: the noted choice a tick records, word for word.' },
@@ -225,7 +226,7 @@ export const MORNING_PICKER_SCHEMA = {
   },
 } as const
 export const MORNING_PICKER_DESCRIPTION =
-  'Build this morning\'s one picker after a night of sleep mode: every row that needs Dan in ONE AskUserQuestion call of up to four questions, rows of a kind as tick boxes, with the rest on a page he ticks. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked. It answers with what to do and leave, and the exact input to ask him with where a row is left to ask. After he ticks the page and pastes his selection, call it again with "pasted" for the read back. Only his choice in a dialog acts on a row.'
+  'Build this morning\'s one picker after a night of sleep mode: every row that needs Dan in ONE AskUserQuestion call of up to four questions, rows of a kind as tick boxes, with the rest on a page he ticks. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, and a 3.n question during an interview he asked for, are asked all the same. It answers with what to do and leave, and the exact input to ask him with where a row is left to ask. After he ticks the page and pastes his selection, call it again with "pasted" for the read back. Only his choice in a dialog acts on a row.'
 
 const HANDED_INPUT = 'exactly this input:'
 const morningPagePath = (dir: string, id: string) => `${dir}/morning/${id}.html`
@@ -235,17 +236,17 @@ const morningPagePath = (dir: string, id: string) => `${dir}/morning/${id}.html`
 export async function morningPickerTool($: EngineInterface, io: MorningIo, input: Record<string, unknown>, callId: unknown): Promise<{ deny: string } | { result: string }> {
   if (input.agentId !== undefined) return { deny: 'Only the main session asks Dan the morning picker. Hand what you have back to it in your report.' }
   const id = typeof callId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(callId) ? callId : `m${(await $.clock.now()).toString(36)}`
-  const beside = input.beside === undefined ? undefined : besideOf(input.beside)
-  if (input.beside !== undefined && beside === undefined) return { deny: 'The morning picker was not built: "beside" is not a question a guard handed over. Pass what the guard\'s tool answered as "beside", unchanged, or leave it out.' }
-  const dir = await io.sleepDir()
-  const handed = (kept: KeptMorning) => `Ask Dan now with AskUserQuestion and ${HANDED_INPUT} ${JSON.stringify({ questions: kept.questions, metadata: kept.metadata })}`
-  const unread = (kept: KeptMorning) => askFault({ questions: kept.questions, metadata: kept.metadata })
   const leftOut: string[] = []
   for (const n of Array.isArray(input.unfiled) ? input.unfiled.map(String) : []) {
     const failed = await io.leftUnfiled(n)
     leftOut.push(failed === null ? `${n} is kept as left unfiled, so no later morning offers it.` : `${n} could not be kept as left unfiled (${failed}), so a later morning may bring it up again.`)
   }
   const withLeftOut = (text: string) => [text, ...leftOut].filter(Boolean).join('\n')
+  const beside = input.beside === undefined ? undefined : besideOf(input.beside)
+  if (input.beside !== undefined && beside === undefined) return { deny: withLeftOut('The morning picker was not built: "beside" is not a question a guard handed over. Pass what the guard\'s tool answered as "beside", unchanged, or leave it out.') }
+  const dir = await io.sleepDir()
+  const handed = (kept: KeptMorning) => `Ask Dan now with AskUserQuestion and ${HANDED_INPUT} ${JSON.stringify({ questions: kept.questions, metadata: kept.metadata })}`
+  const unread = (kept: KeptMorning) => askFault({ questions: kept.questions, metadata: kept.metadata })
   if (input.pasted !== undefined) {
     const ticks = typeof input.pasted === 'string' ? pastedTicks(input.pasted) : undefined
     const pageId = morningPageId

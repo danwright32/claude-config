@@ -119,6 +119,7 @@ import {
   morningRecorded,
   noteMorningCount,
   addMorningQuestions,
+  answeredAlone,
   setMorningRows,
   type MorningIo,
   type Recorded,
@@ -2731,7 +2732,11 @@ const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, 
   if (!found.length) return []
   const dir = (await sleepPaths($)).dir
   const said: string[] = []
-  for (const { n, answer } of found) said.push(...(await questionAnswered($, dir, n, answer)))
+  for (const { n, answer } of found) {
+    const recorded = await recordQuestion($, dir, n, answer)
+    said.push(...recorded.said)
+    if (recorded.kept) answeredAlone(n)
+  }
   return said
 }
 
@@ -2739,7 +2744,7 @@ const questionAnswered = async ($: EngineInterface, dir: string, n: string, answ
 
 const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<Recorded> => {
   const a = askedByNumber.get(n)
-  if (!a) return { said: [`${n} is recorded for no question: this session gave that number to two. "${answer}" stands here only, so a later morning may offer either again.`], kept: true }
+  if (!a) return { said: [`${n} is recorded for no question: this session gave that number to two, or its mods were reloaded since. "${answer}" stands here only, so a later morning may offer either again.`], kept: true }
   const by = await $.session.id()
   if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by, settled)
   const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by, ...(settled ? { how: 'settled' } : {}) }
@@ -2753,6 +2758,13 @@ const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer
 // A morning answer on its issue (#4377), posted under a claim linked into place first, so of every
 // session that asks the question and is answered exactly one posts it, and never twice: the claim
 // stays once posted, and is taken away only when the post failed, so it can be posted when asked again.
+const hisAnswerLanded = async ($: EngineInterface, path: string): Promise<boolean> => {
+  try {
+    return (JSON.parse(await $.fs.read(path)) as { how?: unknown }).how !== 'settled'
+  } catch {
+    return false
+  }
+}
 const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, repo: string, issue: number, q: NightQuestion, answer: string, by: string, settled = false): Promise<Recorded> => {
   const his = settled ? 'What this session settled for' : "Dan's answer to"
   const yours = settled ? 'What the session settled for you on' : 'Your answer on'
@@ -2765,7 +2777,12 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     $.ui.toast(s)
     return { said: [s], kept: false }
   }
-  if (settled && (await $.fs.exists(`${claims}/${hisClaim}`).catch(() => false))) return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true }
+  if (settled) {
+    const begun = await $.fs.exists(`${claims}/${hisClaim}`).catch((err: unknown) => ({ unread: msg(err) }))
+    if (typeof begun !== 'boolean') return failed(`whether Dan answered it himself could not be read: ${begun.unread}`)
+    if (begun && (await hisAnswerLanded($, answeredQuestionPath(dir, repo, q)))) return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true }
+    if (begun) return { said: [`Another session began posting Dan's own answer to ${n} on ${where}, and no record says his answer landed, so what this session settled is not posted. Check ${where}, then name row ${n} to this tool again.`], kept: false }
+  }
   const linked = await linkInto($, claims, name, by)
   // A claim proves only that a post began; the answered record, written once the post landed, is
   // what says it is on the issue.
