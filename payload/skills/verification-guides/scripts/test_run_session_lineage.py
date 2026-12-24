@@ -212,6 +212,24 @@ class LineageTests(unittest.TestCase):
         self.assertEqual((sorted(pinned), why, measured), ([SERVE], None, None))
         self.assertIn("a stand in", short)
 
+    def test_a_process_the_record_pinned_is_not_also_named_as_one_nothing_pinned(self):
+        table = self.table
+        table.spawn(300, SERVE)
+
+        class MonitorThatMissedAStart:
+            mark_unread = []
+
+            def still_running(inner):
+                return [({"pid": 300, "name": "helper"}, "run")]
+
+        lineage = self.lineage()
+        lineage.tie(SERVE, "run", "serve")
+        with unittest.mock.patch.dict(run_session.LINEAGES, {self.rdir: lineage}), \
+                unittest.mock.patch.object(run_session, "process_started", table.started):
+            pinned, entries, unread = run_session.list_started(self.rdir, MonitorThatMissedAStart())[:3]
+        self.assertEqual(pinned.get(300), table.starts[300])
+        self.assertEqual(unread, [])
+
     def test_two_writers_of_one_record_keep_each_others_processes(self):
         self.table.spawn(500, SUPERVISOR, "sh")
         supervisor, start = self.lineage(), self.lineage()
@@ -482,7 +500,7 @@ class LineageTests(unittest.TestCase):
 
     def test_an_unpinned_process_whose_number_a_later_process_holds_is_no_longer_named(self):
         me = os.getpid()
-        started = float(run_session.process_started(me))
+        started = run_session.os_clock.on_wall(float(run_session.process_started(me)))
         before = {"pid": me, "process": "sleep", "why": "a stand in", "seen": started - 100}
         after = {"pid": me, "process": "sleep", "why": "a stand in", "seen": started + 1}
         self.assertEqual(run_session.still_unread([before]), [])
@@ -554,6 +572,122 @@ class LineageTests(unittest.TestCase):
         lineage = self.lineage()
         lineage.grow()
         self.assertEqual((lineage.listed(), lineage.failure()), ([], None))
+
+
+WALL_CLOCKS = (("the same as the kernel's", 0.0), ("a year ahead of the kernel's", 365 * 86400.0),
+               ("a day behind the kernel's", -86400.0))
+
+
+class WallClockApartFromTheKernelsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.runs = 0
+
+    def a_run(self):
+        self.runs += 1
+        rdir = os.path.join(self.tmp.name, "receipts", "20260101T000000Z-%07x-abcdef" % self.runs)
+        os.makedirs(run_session.egress.kept_folder(rdir))
+        return rdir, Table()
+
+    def kernel_at(self, moment):
+        return unittest.mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "%.6f" % moment})
+
+    tied = LineageTests.tied
+
+    def test_a_child_that_started_before_the_look_is_tied_whatever_the_wall_clock_reads(self):
+        for words, ahead in WALL_CLOCKS:
+            with self.subTest(wall_clock=words), self.kernel_at(NOW):
+                rdir, table = self.a_run()
+                lineage = run_session.Lineage(rdir, table=table.listing, started=table.started,
+                                              clock=lambda: NOW + ahead)
+                lineage.tie(SERVE, "run", "serve")
+                table.spawn(300, SERVE)
+                lineage.grow()
+                self.assertEqual(self.tied(lineage), [(SERVE, "run"), (300, "run")])
+
+    def test_a_child_that_started_while_the_listing_was_taken_is_not_tied_whatever_the_wall_clock_reads(self):
+        for words, ahead in WALL_CLOCKS:
+            with self.subTest(wall_clock=words), self.kernel_at(NOW):
+                rdir, table = self.a_run()
+                kernel = [NOW]
+
+                def listing():
+                    table.spawn(800, SERVE, started="%.6f" % (NOW + 0.5))
+                    kernel[0] = NOW + 1
+                    os.environ["OS_CLOCK_NOW"] = "%.6f" % kernel[0]
+                    return dict(table.procs)
+
+                lineage = run_session.Lineage(rdir, table=listing, started=table.started,
+                                              clock=lambda: kernel[0] + ahead)
+                lineage.tie(SERVE, "run", "serve")
+                lineage.grow()
+                self.assertEqual(self.tied(lineage), [(SERVE, "run")])
+
+    def a_root_named_unread(self, ahead):
+        rdir, table = self.a_run()
+        lineage = run_session.Lineage(rdir, table=table.listing, started=table.started, clock=lambda: NOW + ahead)
+        table.spawn(950, SUPERVISOR, "sh", started="%.6f" % (NOW - 5))
+        table.unreadable.add(950)
+        lineage.tie(SERVE, "run", "serve")
+        lineage.tie(950, "setup", "setup")
+        table.unreadable.discard(950)
+        return table, lineage
+
+    def test_a_root_named_unread_stays_named_while_its_process_is_there_whatever_the_wall_clock_reads(self):
+        for words, ahead in WALL_CLOCKS:
+            with self.subTest(wall_clock=words), self.kernel_at(NOW):
+                table, lineage = self.a_root_named_unread(ahead)
+                lineage.grow()
+                self.assertEqual([u["pid"] for u in lineage.unread], [950])
+
+    def test_a_root_named_unread_is_dropped_once_a_later_process_holds_its_number_whatever_the_wall_clock_reads(self):
+        for words, ahead in WALL_CLOCKS:
+            with self.subTest(wall_clock=words), self.kernel_at(NOW):
+                table, lineage = self.a_root_named_unread(ahead)
+                table.starts[950] = "%.6f" % (NOW + 30)
+                lineage.grow()
+                self.assertEqual(lineage.unread, [])
+
+    def test_an_unpinned_process_at_a_later_stop_is_judged_on_the_kernels_clock_whatever_the_wall_clock_reads(self):
+        me = os.getpid()
+        for words, ahead in WALL_CLOCKS:
+            wall = run_session.time.time()
+            kernel = wall - ahead
+            entry = {"pid": me, "process": "a stand in", "why": "a stand in", "seen": wall - 100}
+            with self.subTest(wall_clock=words), self.kernel_at(kernel):
+                with unittest.mock.patch.object(run_session, "process_started", lambda pid: "%.6f" % (kernel - 1000)):
+                    self.assertEqual(run_session.still_unread([entry]), [entry], "the process it was is still there")
+                with unittest.mock.patch.object(run_session, "process_started", lambda pid: "%.6f" % (kernel - 10)):
+                    self.assertEqual(run_session.still_unread([entry]), [], "a later process holds the number")
+
+    def kernel_unreadable(self):
+        return unittest.mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "not a time"})
+
+    def test_a_child_is_named_and_never_tied_where_the_systems_clock_cannot_be_read(self):
+        with self.kernel_unreadable():
+            rdir, table = self.a_run()
+            lineage = run_session.Lineage(rdir, table=table.listing, started=table.started, clock=lambda: NOW)
+            lineage.tie(SERVE, "run", "serve")
+            table.spawn(300, SERVE)
+            lineage.grow()
+            self.assertEqual(self.tied(lineage), [(SERVE, "run")])
+            self.assertEqual([u["pid"] for u in lineage.unread], [300])
+
+    def test_a_root_named_unread_stays_named_where_the_systems_clock_cannot_be_read(self):
+        with self.kernel_at(NOW):
+            table, lineage = self.a_root_named_unread(0.0)
+        table.starts[950] = "%.6f" % (NOW + 30)
+        with self.kernel_unreadable():
+            lineage.grow()
+            self.assertEqual([u["pid"] for u in lineage.unread], [950])
+
+    def test_an_unpinned_process_at_a_later_stop_stays_named_where_the_systems_clock_cannot_be_read(self):
+        wall = run_session.time.time()
+        entry = {"pid": os.getpid(), "process": "a stand in", "why": "a stand in", "seen": wall - 100}
+        with self.kernel_unreadable(), \
+                unittest.mock.patch.object(run_session, "process_started", lambda pid: "%.6f" % (wall - 10)):
+            self.assertEqual(run_session.still_unread([entry]), [entry])
 
 
 if __name__ == "__main__":

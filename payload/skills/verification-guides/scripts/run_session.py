@@ -239,6 +239,7 @@ NAMING_A_RUN = (("drive",), ("stop",), ("status",), ("screenshots",), ("compare"
 if __name__ == "__main__":
     pinned.hand_off(__file__, sys.argv[1:], NAMING_A_RUN, options=SHARED)
 import egress  # noqa: E402
+import os_clock  # noqa: E402
 import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
 
@@ -1223,12 +1224,6 @@ def wait_ended(pinned, there, limit_s):
 
 
 def pin_started(monitor):
-    """What the monitor lists as started by the run and still in the process table, each pinned by
-    the time it started. Returns (start time by pid, record entry by pid, the entries of those
-    whose start could not be read, None), or (None, None, None, why) when no list could be made.
-
-    A number whose process started after the table first showed it is another program's by now,
-    and is left out, as is one no process has any longer."""
     lister = getattr(monitor, "still_running", None)
     if lister is None:
         return None, None, None, NOT_WATCHED
@@ -1246,7 +1241,13 @@ def pin_started(monitor):
             unread.append(dict(entry, why="when it started could not be read, so nothing pinned its number and it"
                                           " was not signalled: %s" % e))
             continue
-        if started is None or float(started) > rec["seen"] + egress.TIE_EARLY_S or rec.get("started", started) != started:
+        if started is None:
+            continue
+        if rec.get("started") is None:
+            unread.append(dict(entry, why="when it started was not read as the process table first showed it, so"
+                                          " nothing pinned its number and it was not signaled"))
+            continue
+        if rec["started"] != started:
             continue
         pinned[pid], entries[pid] = started, entry
     return pinned, entries, unread, None
@@ -1268,8 +1269,8 @@ class LastList:
         if why:
             raise egress.Unavailable(LIST_UNMADE % why)
         try:
-            listed = [({"pid": e["pid"], "name": e["process"], "seen": float(e["started"]), "started": e["started"]},
-                       e["whose"]) for e in said["processes"]]
+            listed = [({"pid": e["pid"], "name": e["process"], "started": e["started"]}, e["whose"])
+                      for e in said["processes"]]
             if not all(isinstance(rec["pid"], int) and rec["pid"] > 1 and isinstance(rec["name"], str)
                        and isinstance(rec["started"], str) and whose in egress.MARK_PARTS for rec, whose in listed):
                 raise ValueError("an entry that is not a process the run started")
@@ -1301,9 +1302,10 @@ def still_unread(entries):
         elif isinstance(e.get("seen"), (int, float)) and type(e["seen"]) is not bool:
             try:
                 now = process_started(e["pid"])
-            except (OSError, ValueError):
-                now = None
-            if now is not None and float(now) > e["seen"] + egress.TIE_EARLY_S:
+                later = now is not None and os_clock.on_wall(float(now)) > e["seen"] + egress.TIE_EARLY_S
+            except (OSError, ValueError, os_clock.Unread):
+                later = False
+            if later:
                 continue
         there.append(e)
     return there
@@ -1425,10 +1427,11 @@ class Lineage:
                 continue
             try:
                 now = self.started(u["pid"])
-            except (OSError, ValueError):
-                now = None
-            if now is not None and isinstance(u.get("seen"), (int, float)) and \
-                    float(now) > u["seen"] + egress.TIE_EARLY_S:
+                later = now is not None and isinstance(u.get("seen"), (int, float)) and \
+                    os_clock.on_wall_by(float(now), self.clock) > u["seen"] + egress.TIE_EARLY_S
+            except (OSError, ValueError, os_clock.Unread):
+                later = False
+            if later:
                 continue
             there.append(u)
         return there
@@ -1476,12 +1479,14 @@ class Lineage:
                     name = table[pid][1] or "a process with no name"
                     try:
                         started = self.started(pid)
-                    except (OSError, ValueError) as e:
+                        after = started is not None and \
+                            os_clock.on_wall_by(float(started), self.clock) > at + egress.TIE_EARLY_S
+                    except (OSError, ValueError, os_clock.Unread) as e:
                         if pid not in {u["pid"] for u in unread}:
                             unread.append({"pid": pid, "process": name, "whose": self.members[parent]["whose"],
                                            "why": NO_START % e, "seen": at})
                         continue
-                    if started is None or float(started) > at + egress.TIE_EARLY_S:
+                    if started is None or after:
                         continue
                     self.members[pid] = {"pid": pid, "process": name, "started": started,
                                          "whose": self.members[parent]["whose"]}
@@ -1552,6 +1557,7 @@ def list_started(rdir, monitor):
     for m in members:
         if m["pid"] not in pinned:
             pinned[m["pid"]], entries[m["pid"]] = m["started"], {k: m[k] for k in ("pid", "process", "whose")}
+    unread = [u for u in unread if u["pid"] not in pinned]
     named_now = set(pinned) | {e["pid"] for e in unread}
     unread.extend({k: u[k] for k in ("pid", "process", "whose", "why") if k in u}
                   for u in lineage.unread if u.get("pid") not in named_now)
