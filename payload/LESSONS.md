@@ -5933,6 +5933,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L1045. A diff a reviewer or gate judges must be made with --text, --no-ext-diff and --no-textconv; otherwise the repository under review decides what is shown, and a code file git calls binary is read by nobody.**
+  (claude-config#5718, 2026-12-24)
+  NO CHECK: which git diff calls feed a reviewer is a design fact no scan can see
+  SHORT: A diff a reviewer or gate judges is made with --text --no-ext-diff --no-textconv, or the repo decides what is shown.
 - **L942. Every credential put in a hosting platform's environment settings is stored as its encrypted secret type, never plain text, because the dashboard shows plain text values to everyone with access and nothing in the repository records which type a value has.**
   (project-enrollment-tracker#2194, 2026-12-21)
   NO CHECK: the type lives in the hosting dashboard, not the repository; a type check is filed as PET #2194
