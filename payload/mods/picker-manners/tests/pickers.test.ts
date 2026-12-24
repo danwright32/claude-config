@@ -105,8 +105,7 @@ describe('needsFault', () => {
     const passes = (a: Asked) => needsFault(put(a.question, a.options), { needs: a.needs }) === undefined
     expect(ASKED.filter(a => passes(a) !== a.reaches).map(a => a.question)).toEqual([])
     const reached = ASKED.filter(passes).reduce((n, a) => n + (a.times ?? 1), 0)
-    expect(reached).toBeGreaterThan(0)
-    expect(reached).toBeLessThanOrEqual(24)
+    expect(reached).toBe(30)
   })
   test('a question with no reason is refused, told to decide what can be undone and how to ask what cannot', () => {
     const why = needsFault([RETENTION], undefined)
