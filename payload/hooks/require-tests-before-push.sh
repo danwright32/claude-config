@@ -548,6 +548,7 @@ COMMENT_EXCLUDES=(); comment_list=""; COMMENT_UNREAD=""; comment_does="remove"; 
 leave_out_comment_only() {
   local every names f f_diff rc kept_list="" kept_paths="" offer=candidates ask=check
   [ "$1" = changes ] && { offer=changed-candidates; ask=check-changes; comment_does="change"; comment_doing="changing"; }
+  case "$source_paths"$'\n' in *.[pP][yY]$'\n'*) ;; *) return 0 ;; esac
   local -a paths=()
   while IFS= read -r f; do
     [ -n "$f" ] && paths+=(":(literal)$f")

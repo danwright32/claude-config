@@ -249,6 +249,22 @@ if [ "$(calls_holding "$JUDGE_LOG" "stale line one")" = 0 ]; then ok; else bad "
 if [ "$(ledger_last 4)" = pass ]; then ok; else bad "#5703 the push was not recorded as a pass: [$(ledger_last 4)]"; fi
 case "$(ledger_last 14)" in *"lib/limit.py"*) ok ;; *) bad "#5703 the record does not name the file left out: [$(ledger_last 14)]" ;; esac
 
+PYLOG="$TMPROOT/python-calls"; PYWRAP="$TMPROOT/pywrap"; mkdir -p "$PYWRAP"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$PYLOG" "$(PATH="$PATH_NOCLAUDE" command -v python3)" > "$PYWRAP/python3"; chmod +x "$PYWRAP/python3"
+W="$(mk_repo)"; seed_base "$W"; change_calc "$W"
+( cd "$W" && git commit -qm "add two, with its test" ) >/dev/null 2>&1
+: > "$PYLOG"
+STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$PYWRAP:$PATH_STUB"
+want_code 0 "#5703 (control) a tested javascript change passes with every python3 start logged"
+if [ -s "$PYLOG" ]; then ok; else bad "#5703 (control) the stand in python3 logged no start at all, so the row after this one proves nothing"; fi
+case "$(cat "$PYLOG")" in *comment-removals.py*) bad "#5703 the comment reader, which reads python files only, was started for a push with no python source file" ;; *) ok ;; esac
+W="$(mk_repo)"; seed_base "$W"; change_calc "$W"
+( cd "$W" && printf 'LIMIT = 3\n' > lib/limit.py && git add lib/limit.py && git commit -qm "add two and drop a stale note" ) >/dev/null 2>&1
+: > "$PYLOG"
+STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$PYWRAP:$PATH_STUB"
+case "$(cat "$PYLOG")" in *"comment-removals.py candidates"*) ok ;; *) bad "#5703 (control) the comment reader was not started for a push with a python source file" ;; esac
+case "$(ledger_last 14)" in *"lib/limit.py"*) ok ;; *) bad "#5703 (control) with python3 logged, the comment removal in a python file was not left out: [$(ledger_last 14)]" ;; esac
+
 W="$(mk_repo)"; seed_base "$W"; change_calc "$W"
 ( cd "$W" && printf 'LIMIT = 4\n' > lib/limit.py && git add lib/limit.py && git commit -qm "add two and raise the limit" ) >/dev/null 2>&1
 STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
