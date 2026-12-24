@@ -10492,6 +10492,16 @@ a file the push does not carry, or any other kind stands as the judge gave it. A
 is listed under its own heading beside a block, and recorded in the row's detail as `withdrawn:`
 beside a pass, so how often it fires is read from the record.
 
+The gate works from cheap to expensive: a command that is no push, or one carrying the
+override, is let through; so is a push that changes no source file; a push that changes source
+with no test in it and none pushed earlier on its branch is refused with no judge asked; and a
+push with tests is read by the judge, change by change. When the gate wanted to decide and could
+not (the payload did not parse, git failed, the judge gave no answer) it fails open, and never
+quietly: the push is let through and told why, since refusing over trouble in the gate's own
+machinery is worse than allowing, the refusal for no test still guarantees that a test rides with
+the code, and a push that was never judged must not look like one the gate approved. The paths
+that refuse as could not judge are each described below.
+
 A push carrying no test whose every changed source line is blank or documentation is not refused
 for having no test (#733). Until #5703 it was let through without asking the judge; since #5703
 only a Python file is settled without the judge, by Python's own parser (below), and every other
@@ -10633,7 +10643,8 @@ reading the push had taken, and on a push carrying a 1.6 MB generated line the f
 alone took 99 seconds (measured 2026-11-04), so the call ran past 120, the hook was killed, and the push was refused with
 no reason. That scan now takes time in proportion to a line's length, and the first call is not
 started with fewer than 20 seconds left, is given only what is left when that is under 90, and is
-refused as could not judge when it runs to that shortened limit. A full length first call that fails
+refused as could not judge when it runs to that shortened limit. The 20 and the 90 are settings, not
+measured. A full length first call that fails
 still fails open, as before, except for a comment push that carries no test and has none earlier on
 its branch, which is refused as could not judge (#5703, above).
 

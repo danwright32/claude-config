@@ -11,40 +11,8 @@
 # present this hook asks a model (sonnet, via the local `claude` CLI) to grade
 # whether each distinct change is covered, and blocks if any is not.
 #
-# Pipeline (cheap to expensive):
-#   1. Not a `git push`, or SKIP_TEST_CHECK=1 override .......... allow
-#   2. No source files changed in the pushed commits ........... allow
-#   3. Source changed but ZERO tests in the push and none pushed
-#      earlier on the branch since it left the default branch .. BLOCK (no model)
-#      unless every changed line looks like a comment (#5703): Python's own parser settles a
-#      Python file, and the model reads the rest with no test to show it.
-#   4. Source + some tests -> model grades per-change coverage . allow / BLOCK
-#      The tests the branch pushed earlier count beside the push's own (#2153, step 4b below),
-#      except on a stacked branch judged from its base (#3444), which counts no earlier tests, in
-#      step 3 or here.
-#      A commit this gate passed on an earlier push of the same branch is not judged again: the
-#      range starts after it, from the record lib/push-changes.sh keeps (#4555, step 3 below).
-#
 # Override: SKIP_TEST_CHECK=1 git push ...   (docs/config/copy-only, or a
 # refactor already covered by existing tests; state why).
-#
-# Fails OPEN, but never quietly: any parse/git/model error allows the push (the
-# floor in step 3 still guarantees at least one test accompanies source changes)
-# AND says why, via fail_open() below. The comment push step 3 sends to the model
-# carries no test, so for it the same errors refuse as could not judge (#5703). Blocking on infrastructure trouble is
-# worse than allowing, but a push that was never gated must not look identical
-# to a push the gate approved. (#735)
-# Two exceptions refuse, as could not judge. A further call reading tests past the first call's
-# cut refuses when it fails: at once, with no second try, when it timed out, found no claude to run
-# or could not start, and after READ_TRIES tries (fewer when the time runs out) when its answer
-# could not be read (#3327). The first call has already called a change untested by then, and
-# before #1998 that alone refused the push, so failing open there would loosen the gate. And the
-# first call refuses when too little time is left to start it, or when it runs to a timeout the
-# deadline shortened (#2249): the hook used to be killed there, which refused with no reason.
-# One more refuses before anything is read: a lib/push-scope.sh that is missing, or in place and
-# leaving a function this gate calls undefined, empty or cut short, where the gate cannot tell a
-# push from any other command. A command naming a push is refused then, naming the file, with no
-# override (#4117). Any other library missing is still let through saying so.
 #
 # Every push it reaches is recorded, override included, in the ledger the simplify gate writes too
 # (claude-config#1075, #1077): lib/push-gate-report.py reads it.
@@ -1294,20 +1262,6 @@ except Exception:
   return 0
 }
 
-# One isolated model call, shared with the simplify gate (lib/push-changes.sh, which carries the
-# measurement behind its flags). It names a judge that was missing, timed out (they have different
-# fixes from one that is down), returned nothing, an error envelope or no JSON object, and this gate
-# fails open on each, saying which.
-#
-# It keeps to the hook's deadline like the further readings (claude-config#2249): everything above,
-# the failure handling scan of a large push most of all, takes time before it starts, and a call
-# given the full JUDGE_TIMEOUT that late ran past the 120 second hook limit, so the hook was killed
-# and the push refused with no reason. So it is not started with less than PART_MIN_SECONDS left,
-# its timeout is what is left when that is shorter, and a call that ran to that SHORTENED limit is
-# refused as could not judge. Each changed outcome is a refusal where the old one was a kill or a
-# call answering in the hook's last seconds; a full length call that fails still fails open (but for a
-# comment push with no test, #5703). Every
-# number in this paragraph is a setting, not measured.
 judge_code() {
 first_left=$(( TESTS_DEADLINE - $(gate_clock) ))
 first_t=$JUDGE_TIMEOUT; [ "$first_left" -lt "$first_t" ] && first_t=$first_left
