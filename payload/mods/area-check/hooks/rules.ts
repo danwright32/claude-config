@@ -542,11 +542,6 @@ export const repoIssues = (issues: readonly CachedIssue[]): Match[] =>
     .map(i => ({ n: i.n, how: 'repo' as const, structural: i.structural, priority: i.priority }))
     .sort((a, b) => a.n - b.n)
 
-/**
- * A command's own key, so its unchanged resend after a decision runs and any other command is judged:
- * a full SHA-256 of its whole text, since a short hash lets another command sharing it pass unjudged
- * (#2142 lessons review: two commands differing in one number shared the 32 bit one first used).
- */
 export const shellKey = async (command: string): Promise<string> => `shell:${await sha256(command)}`
 
 /** The SHA-256 of a text as 64 hex digits, the one hash every key here is made with. */
@@ -1096,7 +1091,7 @@ export const readerProblem = (input: { decision?: unknown }, h: Held, unread?: s
 }
 
 export const onceProblem = (h: Held): string | undefined =>
-  h.command ? undefined : 'This hold was taken before the area check kept which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.'
+  h.command ? undefined : 'This hold does not record which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.'
 
 export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}${noDecideTool(h)}`
 

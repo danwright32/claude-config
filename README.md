@@ -17366,7 +17366,7 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   Write, lets a command it proceeds on through once and clears no file for a later write, holds
   an agent whose type it cannot read to the same rule, and logs each decision with the agent's
   type (`docs/mods-design.md`, the area check, #5706). The suite's budget for the rendered reader
-  rose from 41,250 to 42,620 bytes to hold that paragraph, set just over the 42,587 the payload
+  rose from 41,250 to 42,620 bytes to hold that paragraph, set just over the 42,607 the payload
   rendered to on 2026-12-24. It carries
   every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
@@ -21074,11 +21074,14 @@ each account gh is logged in to, all under one 7 second deadline, and an edit wi
 whose issues or growth could not be read passes without settling the file, so the next edit to it
 tries again. When the mod itself fails the call is held as not judged (#4469): the refusal says the
 check could not judge it and to send it again unchanged, a second failure in a row also offers
-`decide` with `proceed` and a reason (let through once, and logged as not judged), the error goes
+`decide` with `proceed` and a reason (let through once, and logged as not judged; a reader, or an
+agent whose type cannot be read, may take it only on a command, never on an Edit or Write, #5706),
+the error goes
 to `errors.jsonl` beside the log, and the first each session is one dim line saying so. `node
 tools/area-check-replay.ts <checkout> --repo <owner/name>` replays a repository's last 30 days
 through the same rules. Every pull request then carries an area check line for each file decided on
-its branch, `Area check: <file>: <decision>, <reason>` (a fold line also names `Refs #N`): `gh pr
+its branch, `Area check: <file>: <decision>, <reason>` (a fold line also names `Refs #N`; a reader's
+one time `proceed` on a held command asks for no line, #5706): `gh pr
 create`, `gh pr edit` given a description, and `gh pr merge` (by itself, `--auto` or through the
 merge helper) are refused while the description lacks one, with the lines to paste. Decisions are
 matched by repository, branch and merge base, read from this Mac's log only: every decisions file,
@@ -21101,7 +21104,8 @@ one line of this Mac's counts for the last 7 days (sessions loaded, first writes
 decisions by kind, judgements with the issue list unread, edits not judged, errors), never a path,
 and a missing or unreadable log is said as that rather than as zeros. The week restarts in
 `~/.claude-area-check/weekly-line.stamp` only once the review carrying the line went out. A file in
-the review's own repository that five sessions proceeded past in 30 days, whose newest judgement
+the review's own repository that five sessions proceeded past in 30 days (a reader's one time
+`proceed` does not count, #5706), whose newest judgement
 read the whole issue list and found no issue naming it, gets one spool note asking for an issue
 about its structure, at most once per 30 days per file (a claim file in `escalated/` there). A
 runner that fails is said in the review at most once a week. A suite never reaches the real log:

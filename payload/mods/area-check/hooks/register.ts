@@ -108,16 +108,6 @@ import { COMMAND_WHAT, decidable, nextUnjudged, notJudgedProblem, passOf, procee
 // session is held at tool.check, beneath the settings hooks; a subagent at tool.call, for itself
 // (decision 8). The facts are read on the call's path under one deadline below 75% of a hook's 10
 // second budget (L743); a read past it is UNREAD, and only growth can then hold.
-//
-// The log, one JSON record a line, this Mac only (decision 10): ~/.claude-area-check/log.jsonl, or
-// for one run the folder CLAUDE_AREA_CHECK_DIR names (#2906, areaFolder in prline.ts). A
-// `loaded` record per session start, so a week with none reads as the mod never loading rather than
-// as nothing firing (L90); then `judged` per file, or `unjudged` with why. Its own failures go to a
-// separate file, errors.jsonl, by a different write than the one that failed (L561), and the first
-// each session is one dim line. A failure of the check while it judges holds the call (#4469,
-// hooks/unjudged.ts): sent again it is judged, and one that fails twice may be decided by whoever
-// was held, so the call is never let through unjudged without a decision on record, and never held
-// for good.
 
 const MOD = 'area-check'
 const judgedRef = { plugin: 'area-check', key: 'judged' } as const
@@ -370,13 +360,6 @@ const goalOf = async ($: EngineInterface, d: Deadline): Promise<GoalFacts> => {
     return { state: `unread: ${err instanceof Late ? LATE : msg(err)}`, issues: [] }
   }
 }
-
-// ---- Once per file per session (decision 2), a subagent judged for itself (decision 8) ----
-//
-// A file is claimed once the session (or a subagent, under its own id) is done with it: a quiet edit
-// whose issues AND growth were both read, or a held edit once it is decided. A held edit is never
-// claimed by being held, so sending it again before deciding is held again; a quiet edit with a read
-// that failed passes unclaimed, so the next edit tries again (decision 12).
 
 const keyOf = (main: string, rel: string, agent: string | null) => [main, rel, agent ?? ''].join('\n')
 
@@ -747,9 +730,6 @@ const judgedNow = async ($: EngineInterface, key: string) => {
   }
 }
 
-// The decision on a call that failed twice: proceed alone, with a reason, by whoever was held. It
-// is recorded where the call is kept: aside for one kept there, and for one the store holds but
-// cannot now write.
 const decideUnjudged = async ($: EngineInterface, u: Unjudged, input: Record<string, unknown>, who: Who, narrow: Narrow): Promise<{ deny: string } | { result: string }> => {
   const barred = narrow ? unjudgedReaderProblem(u, narrow.unread) : undefined
   if (barred !== undefined) return { deny: barred }
@@ -796,14 +776,6 @@ const tryGate = async ($: EngineInterface, tool: string, id: string, path: strin
     return { threw: err }
   }
 }
-
-// ---- A shell command's writes (#2142) ----
-//
-// A file a command names is judged as its first edit would be, under the same claim, so whichever
-// tool writes it next is let through once decided. A write whose file cannot be named before the
-// command runs is judged by the checkout it lands in (the session's, where the reader names no
-// folder): it passes where there is no checkout on GitHub or nothing there could hold a file, and is
-// otherwise held, claimed by its command once decided, so only that unchanged command then runs.
 
 const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { unread: string }>, command: string, agent: string | null, declined?: string): Promise<Verdict> => {
   const started = await $.clock.now()
@@ -1397,15 +1369,6 @@ const warm = async ($: EngineInterface) => {
   await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo)])
 }
 
-// ---- The area check line in a pull request (#1510) ----
-//
-// gh pr create, gh pr edit given a description, and gh pr merge (by itself or through the merge
-// helper, --auto included) are refused while the description lacks a line for a file decided on the
-// branch they act on, with the lines to paste (prline.ts holds the rules and the words). The log
-// and its rotated decision files are read by READ_SCRIPT, once per repository and branch in a Bash
-// call (#2143); a log that cannot be read refuses, never reads as no decisions. A check that cannot be made for want of a fact the command does not depend on
-// (no checkout, no GitHub repository, GitHub not answering for a merge) lets the command through.
-
 type PrCall = { g: ModKitGh; c: ModKitCommand; folder: string | null; viaHelper: boolean }
 type PrVerdict = { deny: string } | { dim: string } | null
 
@@ -1624,13 +1587,6 @@ export const register: Register = on => {
     // here fails (hold.ts), so for the main session's call it leaves the answer to the catch below.
   }).catch(($, e, next) => cutCall('the area check', e, next, { mine: () => e.agentId !== undefined }))
 
-  // A pull request command, the main session's or a subagent's (#1510): refused while its
-  // description lacks an area check line for a file decided on its branch. Its own failure holds a
-  // command that could be one, with why, kept in the error file, as every guard's failure holds its
-  // call (#2148, #2173): the check at merge time is no backstop, since a merge is the last check there
-  // is, it runs the same code, and only on this Mac. A command whose words hold no gh pr create, edit
-  // or merge cannot be one it refuses, so it goes ahead with one dim line, as before. Should the hook
-  // fail before its own catch, the registration catch answers the same way through neverThrows.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const command = (e as unknown as Record<string, unknown>).command
     if (typeof command !== 'string' || !/\bgh\b|merge-when-ready/.test(command)) return next(e)

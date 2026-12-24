@@ -585,7 +585,7 @@ test('a repository could hold a file only when something there would: a fast gro
   expect(couldHold({ issues: [issue(1, 'p3'), issue(2, 'p1', []), issue(3, 'p1'), issue(4, 'p0', ['refactor'], [])], own: [3], top: [] })).toBe(false)
 })
 
-test("an unchanged resend is one key, and another command another, so a decided command is not held again", async () => {
+test("an unchanged resend is one key, and another command another", async () => {
   expect(await shellKey('python3 gen.py')).toBe(await shellKey('python3 gen.py'))
   expect(await shellKey('python3 gen.py')).not.toBe(await shellKey('python3 gen.py x'))
   expect((await shellKey('python3 gen.py')).startsWith('shell:')).toBe(true)
@@ -1054,9 +1054,11 @@ test('an agent whose type could not be read is told so, and why, before the rule
   expect(readerProblem({ decision: 'proceed' }, { ...SHELL, agent: 'ag1' }, 'the agent list could not be read')).toBe(undefined)
 })
 
-test('a held command is let through once only where the hold kept which command it was for (#5706)', () => {
+test('a held command is let through once only where the hold kept which command it was for, and the refusal claims nothing about why it did not (#5706)', () => {
   expect(onceProblem({ ...SHELL, agent: 'ag1', command: 'shell:1\nag1' })).toBe(undefined)
-  expect(onceProblem({ ...SHELL, agent: 'ag1' })).toBe('This hold was taken before the area check kept which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.')
+  const no = onceProblem({ ...SHELL, agent: 'ag1' })
+  expect(no).toBe('This hold does not record which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.')
+  expect(no).not.toMatch(/before|older|earlier|version/)
 })
 
 test("Dan is offered Fold in only where whoever is held can fold: never on the hold of a reader, or of an agent whose type could not be read (#5706)", () => {

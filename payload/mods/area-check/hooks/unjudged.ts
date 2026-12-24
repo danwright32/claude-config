@@ -1,14 +1,3 @@
-// An edit or command the area check could not judge (#4469): what each failure leaves behind, and
-// the words its hold is said in. Pure, so every rule here is tested without the engine.
-//
-// The check failing says nothing about the call, so the call is held, never let through and never
-// refused for good. A first failure is held with one way on: send it again, and the check judges it
-// then. A failure of the same call again inside RETRY_WINDOW_MS stays held and adds a second way,
-// so nobody is left with a call that can never run: whoever was held may decide proceed with a
-// reason, and the call is then let through once, with a line in the log saying it was not judged.
-// That one pass is used only if the check fails once more; a check that answers judges the call as
-// any other, and the decision is dropped.
-
 import { DECIDE_TOOL, unreadTypeLead, type AgentKind } from './rules.ts'
 
 /** How long one failure is remembered: a failure later than this after the last is a first one again. */

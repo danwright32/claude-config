@@ -149,13 +149,6 @@ export const lineDue = (stamp: string | null, nowMs: number): boolean => {
 
 export type Escalation = { repo: string; path: string; sessions: number }
 
-/**
- * The files of one repository that sessions proceeded past in at least ESCALATE_SESSIONS distinct
- * sessions in ESCALATE_WINDOW_MS (subagents share their session's id, so four agents count once),
- * where the newest judgement of the file in the window read the whole issue list and found no issue
- * naming it. A list read unread or truncated cannot say no issue names it, so it does not escalate.
- * Dan's standing answer is not a session deciding, so it never counts.
- */
 export const escalations = (records: readonly Rec[], repo: string, nowMs: number): Escalation[] => {
   const want = repo.toLowerCase()
   const since = nowMs - ESCALATE_WINDOW_MS

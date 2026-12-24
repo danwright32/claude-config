@@ -1,18 +1,5 @@
 import { DECISIONS, READER_TYPE, type Decision } from './rules.ts'
 
-// The area check line in a pull request description (#1510, plan phase 5.2). Every file the area
-// check decided on a branch, at the merge base that branch had with the default branch, carries one
-// line in the pull request made from it: `Area check: <file>: <decision>, <reason>`. Pure: register.ts
-// reads the log (the live file plus every rotated decisions file, filtered to one repository and
-// branch by READ_SCRIPT below), the command through mod-kit's readers and GitHub for a merge; this
-// says which decisions the branch holds, which lines the description lacks, and the words of a
-// refusal. ROTATE_SCRIPT, run at session start, keeps the live file small without deleting anything.
-//
-// The match is by repository, branch and merge base, so a branch name used again later starts clean.
-// A rebase moves the merge base, so decisions taken before it stop matching (a known gap, named in
-// the README and the design record). Where either merge base could not be read, the branch alone
-// decides, and the refusal says so.
-
 /** One decision as the log keeps it: a `decided` record (version 3), or Dan's standing answer applied to a `judged` one. */
 export type PrDecision = {
   repo: string
@@ -32,13 +19,6 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0
 const baseOf = (x: unknown): string | null | undefined => (x === null ? null : typeof x === 'string' && x ? x : undefined)
 
-/**
- * The decisions in the lines the read gave (each holding `"kind":"decided"` or `"applied":`), in log
- * order. A line that is not JSON, or a decision missing a field it must carry, is MALFORMED: skipped
- * and returned, so the caller can name it (never read as no decision). A `decided` record older
- * than version 3 carries no branch and is left out, not malformed; so is a record of another kind
- * the marks happened to match, and a judged record with no answer applied.
- */
 export const readDecisions = (out: string): { decisions: PrDecision[]; malformed: string[] } => {
   const decisions: PrDecision[] = []
   const malformed: string[] = []
@@ -253,7 +233,7 @@ export const mayActOnPr = (command: string): boolean =>
 // `kept` is keepError's sentence saying where the error went (#2906); without one, as when the hook
 // failed before its own catch could keep anything, the refusal claims nothing about it.
 export const checkFailedRefusal = (why: string, kept?: string): string =>
-  `The area check refused this pull request command: its check failed (${shorten(why)}), so it cannot tell whether the description carries a line for each file decided on this branch. Run the command again; if it fails the same way, the area check itself needs fixing${kept ? `, and ${kept}` : ''}.`
+  `The area check refused this pull request command: its check failed (${shorten(why)}), so it cannot tell whether the description carries a line for each file whose decision on this branch asks for one. Run the command again; if it fails the same way, the area check itself needs fixing${kept ? `, and ${kept}` : ''}.`
 
 /** The log could not be read: named, with why and the way back, never read as no decisions. */
 export const logUnreadableRefusal = (verb: string, why: string, log: string = LOG_SHOWN): string =>
