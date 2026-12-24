@@ -29,7 +29,8 @@ const quotesHim = (quote: unknown, said: readonly string[]): boolean => {
 
 const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:\S+\s+){0,4}branch(?:es)?\b|\bbranch(?:es)?\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
 const BRANCH_IS_ONLY_COPY = /\bunmerged\b|\bnot merged\b|\bnowhere else\b|\bonly copy\b|\b(?:never|not) pushed\b|\bdatabase\b/i
-const RAN_OUT = /\btimed out\b|\bran out of time\b|\bno verdict\b/i
+const RAN_OUT = /\btimed out\b|\bran out of time\b/i
+const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i
 const SENT_AGAIN = /\bagain\b|\bretry\b|\bresend\b/i
 
@@ -48,9 +49,13 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
       ? 'He gave a standing answer for Supabase and Snowflake statements: run it, and say how many rows it changed.'
       : undefined,
   'loosens-access': c =>
-    RAN_OUT.test(c.whole) && GUARD.test(c.whole) && SENT_AGAIN.test(c.whole)
-      ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
-      : undefined,
+    !GUARD.test(c.whole) || !SENT_AGAIN.test(c.whole)
+      ? undefined
+      : NO_VERDICT.test(c.whole)
+        ? "A call auto mode's check gave no verdict on gets one unchanged resend. Refused again, it stops there: record it and go on with work that does not need it."
+        : RAN_OUT.test(c.whole)
+          ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
+          : undefined,
   'message-to-people': c => (/\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i.test(c.question) ? 'Saving a draft sends nothing: save it, and tell him where it is.' : undefined),
   plan: c => (/\bplans?\b/i.test(c.question) ? undefined : 'It names no plan he would be approving.'),
   'he-asked': c =>

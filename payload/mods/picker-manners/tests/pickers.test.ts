@@ -79,6 +79,11 @@ describe('needsFault', () => {
     for (const q of ['The guard timed out. Send it again?', 'The check ran out of time. May I retry?']) expect(needsFault(put(q), { needs })).toContain('up to five times')
     for (const q of ['Let the contractor read the reports?', 'Let the retry job read every account?', 'The invite timed out. Give them access for a year?']) expect(needsFault(put(q), { needs })).toBeUndefined()
   })
+  test('a call the safety check gave no verdict on is told of its one resend, never of the five a guard out of time gets', () => {
+    const said = needsFault(put('The check gave no verdict on the push. Send it again?'), { needs: 'loosens-access' })
+    expect(said).toContain('one unchanged resend')
+    expect(said).not.toContain('up to five times')
+  })
   test('a draft is saved without asking, and what it says can still be asked', () => {
     const needs = 'message-to-people'
     expect(needsFault(put('Save the reply above as a draft?'), { needs })).toContain('draft')
