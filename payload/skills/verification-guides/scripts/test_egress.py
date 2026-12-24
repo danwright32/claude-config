@@ -6,7 +6,9 @@ report stream written here, so the rules hold wherever the suite runs.
 """
 
 import contextlib
+import ctypes
 import datetime
+import errno
 import io
 import json
 import os
@@ -3666,6 +3668,32 @@ class KernelLateTies(KernelFixture):
         self.assertEqual([e["pid"] for e in self.k.mark_unread], [260])
         self.assertIn("sysctl said no", self.k.mark_unread[0]["why"])
 
+    def test_an_environment_the_kernel_refuses_to_read_is_not_taken_for_one_with_no_mark(self):
+        table = egress.ProcessTable.__new__(egress.ProcessTable)
+
+        class Refusing:
+            def sysctl(inner, *args):
+                ctypes.set_errno(errno.EINVAL)
+                return -1
+
+        table.libc = Refusing()
+        table.started = lambda pid: "1767225600.000001" if pid == 260 else None
+        with self.assertRaises(OSError) as raised:
+            table.mark(260)
+        self.assertIn(os.strerror(errno.EINVAL), str(raised.exception))
+        self.assertIsNone(table.mark(261), "a process that has gone was named as one whose mark could not be read")
+
+    def test_a_list_that_cannot_be_made_leaves_no_earlier_mark_unread_standing(self):
+        self.orphan(260, egress.MARK_HIDDEN)
+        self.exits(SERVE)
+        self.m.still_running()
+        self.assertEqual([e["pid"] for e in self.m.mark_unread], [260])
+        self.k.procs.failure = "the process table could not be read: a stand in"
+        with self.assertRaises(egress.Unavailable):
+            self.m.still_running()
+        self.assertIsNone(self.k.mark_unread)
+        self.assertIsNone(self.m.mark_unread)
+
     def test_a_process_the_kernel_shows_no_environment_for_is_not_listed_and_is_named_as_unread(self):
         self.orphan(260, egress.MARK_HIDDEN)
         self.orphan(261)
@@ -3739,7 +3767,8 @@ class KernelLateTies(KernelFixture):
             time.sleep(0.02)
         self.assertEqual(table.info(pid)[0], 1, "the fixture's daemon still has the process that started it")
         self.assertEqual(table.mark(pid), RUN_MARK + ":run")
-        self.assertIsNone(table.mark(1))
+        with self.assertRaises(OSError):
+            table.mark(1)
         with children.started(["/usr/bin/true"]) as gone:
             gone.wait(timeout=30)
         self.assertIsNone(table.mark(gone.pid))
@@ -4586,7 +4615,7 @@ class KernelSetup(KernelFixture):
     def test_a_stop_ends_what_setup_left_and_signals_no_stranger_given_setups_or_serves_number(self):
         strangers = self.strangers_take_setups_and_serves_numbers()
         with self.signals_by_table() as sent:
-            ended, left, unread = run_session.end_started(self.tmp.name + "/stop", self.m, 0.0)
+            ended, left, unread, _ = run_session.end_started(self.tmp.name + "/stop", self.m, 0.0)
         self.assertEqual(sent, [(182, "SIGTERM")], "the stop signaled a process the run never started: %s"
                          % (strangers,))
         self.assertEqual(([e["pid"] for e in ended], left, unread), ([182], [], None))

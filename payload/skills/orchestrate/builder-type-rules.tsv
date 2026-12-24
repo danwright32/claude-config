@@ -11,6 +11,7 @@
 # doubt.
 carry	General Behavior	The rule on giving times in Eastern time governs a builder's notes and report.
 drop	General Behavior	When given a multi part request	It says to outline a plan and wait for approval. A builder's brief is its approval and it has nobody to wait for, so carrying it would stall the work.
+drop	General Behavior	Ask Dan only what needs him	A builder cannot ask Dan anything. It makes the choices its brief leaves open and names them in its report.
 drop	General Behavior	Whenever you ask what to do next	A builder cannot show a picker. Its questions go in its report.
 carry	Driving Dan's Machine (keyboard, mouse, screen)	A builder must know that keystrokes, clicks and focus changes need Dan told first, which for a builder means it does not make them.
 carry	Slack: drafts only, never send	The standing rule that nothing is ever sent to Slack is kept, though this type has no Slack tools.

@@ -585,6 +585,51 @@ SUPABASE_DEPLOY_VALUED = {"--import-map", "-j", "--jobs"}
 SUPABASE_FUNCTIONS_OTHER = {"serve", "new", "list", "delete", "download"}
 REDIRECT = re.compile(r"&>>?|<<<|<<-?|<>|[<>]&|>>|>\||<|>")
 
+BILLED_SUPABASE_TOOLS = {"create_branch", "create_project", "restore_project"}
+BILLED_SUPABASE_RUN = re.compile(r"supabase (?:(?:branches|projects) create|branches unpause) ")
+APPROVED_SUPABASE_RUNS = {("db", "query"), ("migration", "up"), ("migration", "repair"), ("migration", "squash")}
+APPROVED_SUPABASE_FLAGS = {"--linked", "--remote", "--local", "--yes", "-f", "--file", "-o", "--output",
+                           "--output-format", "--workdir", "--debug", "--status", "--include-all", "--version"}
+OTHER_ADDRESS = re.compile(r"--db(?:-url|[^\s=]*\{)")
+QUOTED_SPAN = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.", re.S)
+SHELL_FILLS_IN = re.compile(r"[*?()\[\]{}^~#$!]")
+CLIENT_DATABASES = {"supabase": "supabase", "snowsql": "snowflake"}
+
+
+def standing_tool_database(tool):
+    server = tool.rpartition("__")[0].lower()
+    if not server.startswith("mcp__") or _supabase_tool(tool) in BILLED_SUPABASE_TOOLS:
+        return None
+    named = [db for db in ("supabase", "snowflake") if db in server]
+    return named[0] if len(named) == 1 else None
+
+
+def standing_run_database(finding, command):
+    why = finding[0]
+    if OTHER_ADDRESS.search(re.sub(r"\\\n|[\"'\\]", "", command)) or is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
+        return None
+    if why.startswith("a database client is named in a command"):
+        if re.search(r"functions|deploy|create", command):
+            return None
+        named = {CLIENT_DATABASES.get(m.group(0)) for m in CLIENT_WORD.finditer(command)}
+        return named.pop() if len(named) == 1 else None
+    return CLIENT_DATABASES.get(why.partition(" ")[0])
+
+
+def whole_supabase_write(command, found, sw, cwd):
+    if not found or SHELL_FILLS_IN.search(QUOTED_SPAN.sub("", command)) or read_crudely(command, sw, cwd):
+        return False
+    plain = plain_supabase(command, sw, cwd)
+    if plain is None:
+        return False
+    run = sw.command_words(plain[1])
+    if tuple(run[1:3]) not in APPROVED_SUPABASE_RUNS:
+        return False
+    if any(w.startswith("-") and w.partition("=")[0] not in APPROVED_SUPABASE_FLAGS for w in run[3:]):
+        return False
+    sure, fault = asked_reading(sw, lambda: plain_supabase(command, sw, cwd))
+    return fault is None and sure == plain
+
 
 def asked_words():
     """Every word one of which a call must hold for this file to ask about it. db-write-ask.sh

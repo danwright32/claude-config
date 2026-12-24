@@ -110,8 +110,8 @@ while IFS='|' read -r lib suites; do
       "[ $rc -eq 0 ] && [ '$got' = chosen ]" "rc=$rc; chosen: $(tr '\t' ' ' < "$R/chosen")"
   done
 done <<'PAIRS'
-lib/merge-ahead.sh|test-merge-ahead-line.sh test-merge-ahead-line-turn.sh test-merge-ahead-line-kills-record.sh test-merge-ahead-line-kills.sh test-merge-ahead-line-kills-sweep.sh
-lib/merge-ahead-line-harness.sh|test-merge-ahead-line.sh test-merge-ahead-line-turn.sh test-merge-ahead-line-kills-record.sh test-merge-ahead-line-kills.sh test-merge-ahead-line-kills-sweep.sh
+lib/merge-ahead.sh|test-merge-ahead-line.sh test-merge-ahead-line-turn.sh test-merge-ahead-line-kills-record.sh test-merge-ahead-line-kills.sh test-merge-ahead-line-kills-sweep.sh test-merge-ahead-line-opening.sh
+lib/merge-ahead-line-harness.sh|test-merge-ahead-line.sh test-merge-ahead-line-turn.sh test-merge-ahead-line-kills-record.sh test-merge-ahead-line-kills.sh test-merge-ahead-line-kills-sweep.sh test-merge-ahead-line-opening.sh
 lib/merge-push-route-harness.sh|test-merge-push-route-gates-front.sh test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh
 lib/merge-script-route-harness.sh|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh
 lib/merge-target.sh|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh

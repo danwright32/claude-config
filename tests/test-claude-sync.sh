@@ -539,33 +539,30 @@ section_title(){   # $1 = a `section "..."` line -> the heading text
 
 SUITE_PRELUDE_END="sync (two-way) over a local fake remote"
 
-# ---- parts (claude-config#3594, #3680) ----
-# The sections after the prelude are several suites to the runner: part 1 is this file, and part
-# k, from the heading SUITE_PARTS_FROM names for it up to the next one named, is
-# tests/test-claude-sync-part<k>.sh, which runs this file with SUITE_PART=<k>. One file, so the
-# harness, the prelude and every helper stay in one place; several suites, so each is budgeted,
-# timed and dealt by its own cost. The section time budget further down holds the work of ONE run.
-#
-# #3594 made it two halves, when the whole suite sat at that budget on CI. #3680 made it five,
-# when on 2026-11-25 the first half read 453s on a runner against the 600s line run-all-tests.sh
-# holds every suite to on CI (#3575), and the same half had read 240s that day. The cuts were put by
-# measured seconds, never by count: the median of each section's CI readings (the timing records
-# of run 45730080306, up to ten readings a section), dealt so the parts carry as near equal
-# section time as contiguous runs of sections allow, about 265s each of 1320s. That run read its
-# first half at 1.34 times those medians, and a part runs as two shards there, so a part of 270s
-# reads about 190s of wall clock on a run that slow. A section that declares it needs another stays
-# in that one's part.
-#
-# Named by heading TEXT, like the prelude's boundary, so inserting a section cannot move a cut,
-# and each is asserted to match exactly one heading, in this order, wherever it is used. A section
-# added anywhere lands in the part whose range it falls in, so none is ever left out of every part.
-# Only a run that deals shards reads these, and every top level run does (the fan out below), so
-# no part's sections run in another.
 SUITE_PARTS_FROM=(
-  "a brief outage is logged, a sustained one alerts (#22)"
-  "a set-aside copy is judged by its words, not its line breaks (#212)"
-  "status sees a verdict the other clone on this Mac recorded (#187)"
-  "a fixed failure can be cleared, by the command the message names (claude-config#305)"
+  "a broken pulled script must not be handed control, and must not restart the daemon (#10)"
+  "a pull says what .syncbak copies it left behind (#158)"
+  "#14: rule files merge entry by entry"
+  "#257: an exact duplicate is dropped, but must not be called a renumber"
+  "outage decisions are recorded so the threshold can be judged (#24)"
+  "a head still being tested does not hold back an older commit whose tests passed (#2230)"
+  "a snapshot the shared repo already holds is dropped, not rebased into a conflict (#362)"
+  "the deadline kills a run that STOPPED, not one that is merely slow (#152)"
+  "a section is never run twice to satisfy a needs declaration (#151)"
+  "a lesson number either copy holds is never minted again (claude-config#1140)"
+  "held whole, and status names it until a send gets through (claude-config#3465)"
+  "a pull never promises to send local files a send will refuse (#388)"
+  "a lesson keeps an identity a renumber cannot move (claude-config#199)"
+  "a two sided lesson does not stop on the derived index (claude-config#200)"
+  "the coverage figures agree with the real runner"
+  "how much WORK this run is, against a budget that scales with its ceiling (claude-config#492)"
+  "output is kept, and a standing hold is said once (claude-config#3176, #3179)"
+  "a derived file that DOES conflict is regenerated rather than handed to the operator (claude-config#282)"
+  "a changed field of a registration both sides hold is carried, in both directions (onFailure)"
+  "two Macs appending to one lessons section are combined, not handed over (claude-config#315)"
+  "the lessons index is one file per section, and with no core list every one of them loads (claude-config#473)"
+  "a file left at an earlier release is stale, never a local edit (#638)"
+  "change after an offline sync (claude-config#855)"
 )
 SUITE_PART_COUNT=$(( ${#SUITE_PARTS_FROM[@]} + 1 ))
 SUITE_PART="${SUITE_PART:-1}"
@@ -2803,11 +2800,31 @@ suite_cpu_read(){   # sets SUITE_CPU_SECONDS to whole seconds, or to nothing
   SUITE_CPU_SECONDS="$_cs_tot"
 }
 
+suite_shards_filled(){
+  SUITE_SHARD="1/$1" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 SUITE_PART="$SUITE_PART" \
+    SUITE_DEPTH="$SUITE_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>/dev/null \
+    | awk '/^SUITE-SHARD-COVERAGE / { for (i = 2; i <= NF; i++) if ($i ~ /^sections=[0-9]/) n++ } END { print n + 0 }'
+}
+suite_fan_jobs(){
+  local _fj_n="$1" _fj_got
+  while [ "$_fj_n" -gt 1 ]; do
+    _fj_got="$(suite_shards_filled "$_fj_n")"
+    case "$_fj_got" in ''|*[!0-9]*) break ;; esac
+    if [ "$_fj_got" -ge 1 ] && [ "$_fj_got" -lt "$_fj_n" ]; then _fj_n="$_fj_got"; else break; fi
+  done
+  printf '%s' "$_fj_n"
+}
+
 # A top level run fans out even to ONE shard (claude-config#3594): the shard selector is the only
 # thing that knows which part a section is in, so a run reading the file top to bottom would run
 # every part, and each of them is also its own suite. A fixture run replaces the sections and has
 # no parts, so it still runs in one process unless it asks for shards.
 if [ "$SUITE_DEPTH" -eq 0 ] && [ -z "${SUITE_FILTERED:-}" ] && [ -z "${SUITE_SHARD:-}" ] && { [ "$SUITE_JOBS" -gt 1 ] || [ -z "${SUITE_FIXTURE_SECTIONS:-}" ]; }; then
+  _fan_jobs="$(suite_fan_jobs "$SUITE_JOBS")"
+  if [ "$_fan_jobs" != "$SUITE_JOBS" ]; then
+    echo "test suite: part $SUITE_PART deals its sections to only $_fan_jobs shard(s), so it runs as $_fan_jobs rather than the $SUITE_JOBS $_sj_src gave, since a shard with no section is refused."
+    SUITE_JOBS="$_fan_jobs"
+  fi
   _fan_dir="$(mktemp -d "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
   _fan_pids=""
   _fan_i=1
@@ -11823,16 +11840,51 @@ check "#204 one launch answers for every shard exactly as launching each one doe
 check "#204 and that comparison read four real coverage lines from each ($_bw_fast_n and $_bw_slow_n)" \
   "[ '$_bw_fast_n' = '4' ] && [ '$_bw_slow_n' = '4' ]"
 
-for _bw_n in 2 4 6 8; do
-  _bw_out="$(_bw_lines "$_bw_n")"
-  check "#151 the real selector's $_bw_n shards each print what they would borrow" \
-    "[ \"\$(printf '%s\n' \"\$_bw_out\" | grep -c ' borrowed=')\" = $_bw_n ]"
-  check "#151 and at $_bw_n shards no section is borrowed from another shard" \
-    "[ -z \"\$(_bw_borrowed \"\$_bw_out\")\" ]"
-  # Still a partition: pinning a dependent to its prerequisite's shard must not lose a section or
-  # give one to two shards, which is exactly what #137 asks (L204).
-  check "#151 and at $_bw_n shards the sections are still divided between them" \
-    "printf '%s\\n' \"\$_bw_out\" | shard_coverage_verdict $_bw_n >/dev/null"
+_bw_from_lines=()
+for _bw_from in ${SUITE_PARTS_FROM[@]+"${SUITE_PARTS_FROM[@]}"}; do
+  _bw_from_lines+=("$(grep -n '^section "' "$SCRIPT_SELF" | grep -i -F -- "$_bw_from" | awk -F: 'NR == 1 { print $1 }')")
+done
+_bw_part_of(){
+  local _bp_p=1 _bp_from_line
+  for _bp_from_line in ${_bw_from_lines[@]+"${_bw_from_lines[@]}"}; do
+    if [ -n "$_bp_from_line" ] && [ "$_bp_from_line" -lt "$1" ]; then _bp_p=$(( _bp_p + 1 )); fi
+  done
+  printf '%s' "$_bp_p"
+}
+_bw_lines_part(){
+  SUITE_PART="$1" SUITE_SHARD="1/$2" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 \
+    SUITE_SECTION_TIMINGS="$ST_BW_PIN" \
+    SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>&1
+}
+_bw_needs_parts=" "
+while IFS=: read -r _bw_needs_line _; do
+  [ -n "$_bw_needs_line" ] || continue
+  _bw_p="$(_bw_part_of "$_bw_needs_line")"
+  case "$_bw_needs_parts" in *" $_bw_p "*) ;; *) _bw_needs_parts="$_bw_needs_parts$_bw_p " ;; esac
+done <<BWNEEDS
+$(grep -n '^# needs: ' "$SCRIPT_SELF")
+BWNEEDS
+_bw_needs_parts="$(printf '%s' "$_bw_needs_parts" | sed 's/^ //; s/ $//')"
+check "#151 at least one part of this file holds a needs declaration to deal (parts: ${_bw_needs_parts:-none})" \
+  "[ -n \"\$_bw_needs_parts\" ]"
+for _bw_p in $_bw_needs_parts; do
+  _bw_dealt=""
+  for _bw_n in 2 4 6 8; do
+    _bw_out="$(_bw_lines_part "$_bw_p" "$_bw_n")"
+    _bw_filled="$(printf '%s\n' "$_bw_out" | grep '^SUITE-SHARD-COVERAGE ' | grep -c ' sections=[0-9]' | tr -d ' ')"
+    [ "$_bw_filled" = "$_bw_n" ] || continue
+    _bw_dealt="$_bw_dealt $_bw_n"
+    check "#151 the real selector's $_bw_n shards of part $_bw_p each print what they would borrow" \
+      "[ \"\$(printf '%s\n' \"\$_bw_out\" | grep -c ' borrowed=')\" = $_bw_n ]"
+    check "#151 and each of those $_bw_n coverage lines names part $_bw_p" \
+      "[ \"\$(printf '%s\n' \"\$_bw_out\" | grep '^SUITE-SHARD-COVERAGE ' | grep -c \" part=$_bw_p\\\$\")\" = $_bw_n ]"
+    check "#151 and at $_bw_n shards of part $_bw_p no section is borrowed from another shard" \
+      "[ -z \"\$(_bw_borrowed \"\$_bw_out\")\" ]"
+    check "#151 and at $_bw_n shards of part $_bw_p the sections are still divided between them" \
+      "printf '%s\\n' \"\$_bw_out\" | shard_coverage_verdict $_bw_n >/dev/null"
+  done
+  check "#151 part $_bw_p, which holds a needs declaration, was dealt at a count whose every shard holds a section (${_bw_dealt# })" \
+    "[ -n \"\$_bw_dealt\" ]"
 done
 
 # The balance, measured rather than assumed. Pinning dependents to their prerequisite's shard can
@@ -11911,12 +11963,16 @@ fi
 # (the smallest number every count from two to eight divides) one of them always does.
 ST_BW_EMPTY="$WORK/bw-empty"; mkdir -p "$ST_BW_EMPTY"
 _bw_old=""; _bw_old_n=""
+_bw_part=1
+[ -z "$_bw_dep" ] || _bw_part="$(_bw_part_of "$_bw_dep")"
 for _bw_try in 2 3 4 5 6 7 8; do
-  _bw_old="$(SUITE_SHARD_NO_GROUPING=1 SUITE_SHARD="1/$_bw_try" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 \
+  _bw_old="$(SUITE_PART="$_bw_part" SUITE_SHARD_NO_GROUPING=1 SUITE_SHARD="1/$_bw_try" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 \
     SUITE_SECTION_TIMINGS="$ST_BW_EMPTY" \
     SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>&1)"
   if [ -n "$(_bw_borrowed "$_bw_old")" ]; then _bw_old_n="$_bw_try"; break; fi
 done
+check "#151 that deal is of the part holding the needs declaration (part $_bw_part)" \
+  "[ -n \"\$_bw_dep\" ] && printf '%s\\n' \"\$_bw_old\" | grep '^SUITE-SHARD-COVERAGE ' | awk 'NR == 1' | grep -q \" part=\$_bw_part\\\$\""
 check "#151 dealt out the old way, a section really is borrowed by a shard that does not own it (at ${_bw_old_n:-no} shards)" \
   "[ -n \"\$_bw_old_n\" ] && [ -n \"\$(_bw_borrowed \"\$_bw_old\")\" ]"
 # The deal really was the count based one, so the result above cannot have come from a timings
@@ -12673,6 +12729,37 @@ for _pt_wf in "$_pt_dir"/test-claude-sync-part*.sh; do
 done
 [ -z "$_pt_diff" ] || echo "  parts or files that broke the next check:$_pt_diff"
 check "#3680 every part's suite file is the same file" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_diff\" ]"
+_pt_small=""; _pt_small_n=""
+_pt_k=1
+while [ "$_pt_k" -le "$_pt_n" ]; do
+  if [ -n "${_pt_first[$_pt_k]:-}" ] && [ -n "${_pt_last[$_pt_k]:-}" ]; then
+    _pt_c=$(( ${_pt_last[$_pt_k]} - ${_pt_first[$_pt_k]} + 1 ))
+    if [ -z "$_pt_small_n" ] || [ "$_pt_c" -lt "$_pt_small_n" ]; then _pt_small="$_pt_k"; _pt_small_n="$_pt_c"; fi
+  fi
+  _pt_k=$(( _pt_k + 1 ))
+done
+_pt_small_got="$(SUITE_PART="${_pt_small:-1}" SUITE_DEPTH="$SUITE_CHILD_DEPTH" suite_fan_jobs "$(( ${_pt_small_n:-1} + 3 ))")"
+check "#5660 a top level run fans its smallest part out to no more shards than its sections (part ${_pt_small:-none}, ${_pt_small_n:-no} sections)" \
+  "[ -n \"\$_pt_small_n\" ] && [ \"\$_pt_small_got\" = \"\$_pt_small_n\" ]"
+_pt_dep_line="$(grep -n '^# needs: ' "$SCRIPT_SELF" | awk -F: 'NR == 1 { print $1 }')"
+_pt_dep_title="$(awk -v n="${_pt_dep_line:-0}" 'NR < n && /^section "/ { last = $0 } NR == n { print last }' "$SCRIPT_SELF" | sed 's/^section "//; s/"$//')"
+_pt_dep_idx="$(printf '%s\n' "$_pt_list" | grep -n -F -- "$_pt_dep_title" | awk -F: 'NR == 1 { print $1 }')"
+_pt_dep_part=""; _pt_k=1
+while [ "$_pt_k" -le "$_pt_n" ]; do
+  if [ -n "$_pt_dep_idx" ] && [ -n "${_pt_first[$_pt_k]:-}" ] && [ "$_pt_dep_idx" -ge "${_pt_first[$_pt_k]}" ] && [ "$_pt_dep_idx" -le "${_pt_last[$_pt_k]:-0}" ]; then _pt_dep_part="$_pt_k"; fi
+  _pt_k=$(( _pt_k + 1 ))
+done
+_pt_dep_secs=$(( ${_pt_last[${_pt_dep_part:-1}]:-0} - ${_pt_first[${_pt_dep_part:-1}]:-0} + 1 ))
+_pt_dep_got="$(SUITE_PART="${_pt_dep_part:-1}" SUITE_DEPTH="$SUITE_CHILD_DEPTH" suite_fan_jobs "$_pt_dep_secs")"
+check "#5660 a part whose needs declaration keeps two sections in one shard fans out to fewer shards than its sections (part ${_pt_dep_part:-none}, $_pt_dep_secs sections, $_pt_dep_got shards)" \
+  "[ -n \"\$_pt_dep_part\" ] && [ \"\$_pt_dep_secs\" -gt 1 ] && [ \"\$_pt_dep_got\" -ge 1 ] && [ \"\$_pt_dep_got\" -lt \"\$_pt_dep_secs\" ]"
+_pt_big_got="$(SUITE_PART="${_pt_dep_part:-1}" SUITE_DEPTH="$SUITE_CHILD_DEPTH" suite_fan_jobs 2)"
+check "#5660 and a part with sections for every shard keeps the shards it was given" "[ \"\$_pt_big_got\" = 2 ]"
+_pt_fj(){ ( suite_shards_filled(){ case "$_pt_fj_mode" in none) printf '' ;; word) printf 'x' ;; zero) printf '0' ;; stack) [ "$1" -gt 3 ] && printf '2' || printf '%s' "$(( $1 - 1 ))" ;; esac; }; suite_fan_jobs "$1" ); }
+check "#5660 a shard count the selector could not answer leaves the shards as given" \
+  "[ \"\$(_pt_fj_mode=none _pt_fj 4)\" = 4 ] && [ \"\$(_pt_fj_mode=word _pt_fj 4)\" = 4 ] && [ \"\$(_pt_fj_mode=zero _pt_fj 4)\" = 4 ]"
+check "#5660 and a smaller count that still leaves a shard empty is asked again until every shard has a section" \
+  "[ \"\$(_pt_fj_mode=stack _pt_fj 6)\" = 1 ]"
 # The CI step that checks the sync suite divided its own work looks for it in the deal by FILE
 # NAME (.github/workflows/tests.yml). Naming only the first part's file, it would pass a CI part
 # holding only a later part as having nothing to divide, so every part's file is put through that

@@ -14,31 +14,6 @@
 # Sourced. Defines functions and their settings, and runs nothing.
 # shellcheck shell=bash disable=SC2034,SC2154
 
-# SLEEP MODE OUTRANKS THE BYPASS (Dan, 2026-11-24: "Respect sleep mode first"). Overnight, sleep
-# mode allows a typed `gh pr merge --admin` only in a repository whose entry in its lists, as
-# settled at bedtime, is merge only and either says a merge there does not deploy and adminMerge
-# green-pinned, or says a merge there deploys and deployingMerge green-pinned
-# (mods/scope-modes/hooks/adminmerge.ts), and refuses it everywhere else. The bypass
-# merge here is sent inside this run, where no hook sees it, so it asks the same question itself,
-# twice, because a run started before bedtime can still be running after it. First as the last
-# thing bypass_judge does, so a night that refuses stops before the checks gate is asked for
-# nothing. Then again (`bypass_sleep again`) as the very last thing before the merge is sent, after
-# the checks gate: that gate reads GitHub under a budget of its own (MWR_GATE_READ_BUDGET_SECONDS),
-# so a sleep that began while it was asked would otherwise go unseen. The second ask is the one the
-# merge rests on, and says nothing when it allows, the first having said it.
-# Sleep mode is one record for the whole Mac and holds every session on it, so "on" here means
-# what it means there: this Mac's record reads as asleep now.
-# Nothing of the judgement is written here. lib/sleep-admin-merge.mjs, under node, hands the record
-# to the mod's own readSleep and adminMergeNightRefusal, the function the mod's judge of a typed
-# admin merge asks first, so the two cannot drift apart (L370). What this adds is only what to do
-# with each answer: `awake` (no record, one that has ended, one from another boot) and `allowed`
-# send the bypass merge; `refused` stops in sleep mode's words; a record that cannot be read, a
-# node that is missing or cannot run the mod's files, and any answer that is none of those stop
-# too, since none is permission and none is sleep mode being off (L42). No record at all is the
-# mod's first answer and is settled before node is started, so a Mac that is awake runs nothing new.
-# What the mod's judge also holds a typed admin merge to, and this does not ask of it: a squash, and
-# a base branch that requires at least one check. Here the merge method is the caller's, judged
-# against the ruleset above, and the checks are block-red-merge.sh's to judge, as for every merge.
 SLEEP_ENTRY="$MWR_LIB/sleep-admin-merge.mjs"
 BY_SLEEP_AGAIN=" Run the same command again once that can be read or sleep mode is off, or have it approved first."
 bypass_sleep(){   # bypass_sleep [again]: returns 0 when the bypass merge may be sent; every other outcome stops
@@ -55,7 +30,7 @@ bypass_sleep(){   # bypass_sleep [again]: returns 0 when the bypass merge may be
   case "$verdict" in
     awake) return 0 ;;
     allowed)
-      [ "${1:-}" = again ] || say "Sleep mode is on, and it allows a merge past an approving review in $slug tonight (adminMerge or deployingMerge on its entry in sleep mode's lists, as settled at bedtime)."
+      [ "${1:-}" = again ] || say "Sleep mode is on, and it allows a merge past an approving review in $slug tonight (as its lists were settled at bedtime)."
       return 0 ;;
     refused) bypass_refuse "sleep mode is on and does not allow a merge past that review in $slug tonight (sleep mode will not ${why:-say why})" " Have it approved, or run the same command again once sleep mode is off." ;;
     unreadable) bypass_refuse "sleep mode's record on this Mac could not be read (${why:-it did not say why}), so whether it allows a merge past that review in $slug tonight is not known, and $BY_UNREAD" "$BY_SLEEP_AGAIN" ;;

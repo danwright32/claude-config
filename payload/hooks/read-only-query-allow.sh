@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # read-only-query-allow.sh
-# Claude Code PreToolUse(mcp__claude_ai_Supabase__execute_sql|mcp__claude_ai_Snowflake__sql_exec_tool|mcp__claude_ai_SFDC_-_Read_Only__(find|getObjectSchema|getRelatedRecords|getUserInfo|listRecentSobjectRecords|soqlQuery)|Bash) hook: approve a read only query by itself, so auto mode does not refuse it (claude-config#2343).
+# Claude Code PreToolUse(Bash|mcp__.*) hook: approve a read by itself, so auto mode does not refuse it (claude-config#2343).
 #
 # On 2026-11-05 auto mode's classifier refused a plain select against a production database, with
 # the reason "[Production Reads]": its default soft deny list carries that category, and nothing
@@ -17,13 +17,12 @@
 #
 # WHAT IS APPROVED
 #   1. The six tools of the claude.ai Salesforce connection named "Read Only", by exact name. That
-#      connection cannot write. A tool added to it later is NOT approved until it is named here, so
-#      a write tool arriving on it is never approved by default. The writable Salesforce connection
-#      is never approved, its query tool included.
+#      connection cannot write. Of any connector, a tool that lib/connector-reads.py says only
+#      reads, so one added later is approved where its name says it reads and left alone otherwise.
 #   2. execute_sql when its query is ONE statement that can be shown to be a read, judged on the raw
 #      text by judge() in lib/sql-read-only.py. That file is the one predicate for "read only", and
-#      db-write-ask.sh loads it too, to ask Dan about every database call this hook does not approve
-#      (claude-config#2521). Any one of these leaves it to the usual check (and so to that question):
+#      db-write-ask.sh loads it too, to ask Dan about the database calls this hook does not approve
+#      (claude-config#2521), but for the ones his standing answer covers. Any one of these leaves it to the usual check (and so to that question):
 #        - it does not start with select, with, explain or show;
 #        - it holds a semicolon anywhere but at the very end (several statements);
 #        - it holds a comment, since a comment between a function name and its bracket still calls it;
@@ -139,6 +138,13 @@ if tool == "Bash":
     ok, why = calls.cli_read_approval(command, d.get("cwd"), ro.judge, sw)
     print(("allow\t" if ok else "leave\t") + why); sys.exit()
 ok, why = ro.read_only_approval(tool, d.get("tool_input"))
+if not ok and tool.startswith("mcp__"):
+    try:
+        reads = load("connector_reads_shared", "connector-reads.py")
+    except Exception as e:
+        print("nolib\tconnector-reads.py, " + type(e).__name__); sys.exit()
+    if reads.is_read(tool, d.get("tool_input"), ro.judge):
+        ok, why = True, "by its name this connector tool only reads"
 print(("allow\t" if ok else "leave\t") + why)
 ' "$HOOK_DIR" 2>&1)"
 

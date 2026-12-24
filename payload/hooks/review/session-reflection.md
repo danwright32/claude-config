@@ -7,12 +7,12 @@ Do not redo or summarize the work. Answer one question honestly and concretely: 
 
 Act on each point, one of three ways:
 (a) RESOLVE-NOW: if read only checks can settle it (read files, docs, release notes, run a safe test), do them first. If it clears, do not write it up; at most one trailing line, "Also checked and cleared: X, Y". Raise it only if it found a real problem.
-(b) DECIDE-NOW: a quick choice I can make now goes in an AskUserQuestion picker with concrete options, up to 4 per call.
+(b) DECIDE-NOW: a choice that can be undone, take your recommendation, act on it and list it under "Decided for you" with how to reverse it. One that needs me goes in an AskUserQuestion picker with concrete options.
 (c) FLAG: if only I can do it, or it is later or external, give the concrete steps to check or do it and say why you cannot.
 
-ALWAYS PICKER: any open question or choice left to me, including one already asked in prose above, ends the turn as an AskUserQuestion picker, each label starting with the point number it answers (1.1 ...).
+ALWAYS PICKER: any question or choice that does need me, including one already asked in prose above, ends the turn as an AskUserQuestion picker, each label starting with the point number it answers (1.1 ...), with its "Needs you:" line and `needs` metadata.
 
-Anything with side effects (writing, installing, deploying, pushing) still needs my go ahead; run only read only checks yourself. If nothing needs me, say so in one line, no filler.
+Needs me: what cannot be put back, messages to people, security, new spending, designs, which issues are filed, facts only I have. New work this review thought of is an issue to offer, never built here unasked. If nothing needs me, say so in one line, no filler.
 
 Number points 1.1, 1.2 (this is section 1). Give every item, asides included, its own number. No dashes or bullets.
 

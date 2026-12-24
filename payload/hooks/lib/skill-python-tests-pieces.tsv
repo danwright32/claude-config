@@ -31,6 +31,7 @@
 3	1	coffee-profile/tests/test_analyze.py
 4	68	verification-guides/scripts/test_run_session_lifecycle.py
 4	44	verification-guides/scripts/test_run_session_cutoff.py
+4	1	verification-guides/scripts/test_run_session_lineage.py
 4	16	verification-guides/scripts/test_egress_refusing.py
 4	17	verification-guides/scripts/test_kernel_log_measure.py
 4	6	verification-guides/scripts/test_merge_check_modes.py

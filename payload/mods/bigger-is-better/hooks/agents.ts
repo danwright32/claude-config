@@ -37,6 +37,7 @@ import {
   pickedHere,
   placed,
   placedThere,
+  pickName,
   refusal,
   refused,
   replacedBy,
@@ -474,7 +475,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     const v = versionOf(stored)
     to = {
       next: { ...common, kindOfWork: stored.offer.kindOfWork, whatItIsFor: stored.offer.whatItIsFor, offer: id },
-      line: `Dispatching an agent under your pick, ${v.name} (chosen ${ago(Date.parse(stored.picked?.at ?? stored.at), now)}): ${bare(v.what)}. For ${where}, offer ${stored.id}.`,
+      line: `Dispatching an agent under your ${pickName(stored)}, ${v.name} (chosen ${ago(Date.parse(stored.picked?.at ?? stored.at), now)}): ${bare(v.what)}. For ${where}, offer ${stored.id}.`,
       record: { issue, subject: name, offer: stored.id, picked: stored.picked?.picked, kindOfWork: stored.offer.kindOfWork, whatItIsFor: stored.offer.whatItIsFor },
       result: `${of} is recorded as dispatched under offer ${stored.id}, ${asked(stored)}, and Dan was shown a line saying so. Put that version, and no other, in the brief. ${first}`,
     }

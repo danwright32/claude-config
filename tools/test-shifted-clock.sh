@@ -17,14 +17,12 @@ suite_deadline_arm || exit $?
 # is cleared here, and a case that leaves one unset gets the default rather than the caller's. The
 # night runs this suite from the step that names its report in SHIFTED_CLOCK_REPORT, and a git hook
 # hands it GIT_DIR and GIT_INDEX_FILE, which outrank every -C below; inherited, the cases would write
-# to that report and stage their fixtures in that repository. The git names are the ones
-# payload/hooks/test-merge-override-scope.sh clears. Kept: the platform's settings, the preload the
-# suite is judged under, its own deadline's, and the guards the runner sets to keep a suite off real
-# state; the case at the end names each one kept and fails on any other read and not cleared here.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
-  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
-  GIT_CONFIG_COUNT \
-  SHIFTED_CLOCK_CONFINED SHIFTED_CLOCK_READER SHIFTED_CLOCK_REPORT SHIFTED_CLOCK_ROOT \
+# to that report and stage their fixtures in that repository. Arming above has already cleared git's
+# names (suite_isolation_no_git_repo, lib/suite-isolation.sh, claude-config#5058). Kept: the
+# platform's settings, the preload the suite is judged under, its own deadline's, and the guards the
+# runner sets to keep a suite off real state; the case at the end names each one kept and fails on any
+# other read and not cleared here or by arming.
+unset SHIFTED_CLOCK_CONFINED SHIFTED_CLOCK_READER SHIFTED_CLOCK_REPORT SHIFTED_CLOCK_ROOT \
   SHIFTED_CLOCK_RUNNER CLOCK_SHIFT CLOCK_SHIFT_SECONDS FAKETIME_LIB \
   GITHUB_ACTIONS GITHUB_JOB GITHUB_STEP_SUMMARY GITHUB_WORKFLOW_REF GITHUB_WORKSPACE \
   HOOK_KILL_TREE LOAD_AVERAGE_CMD LOAD_AVERAGE_CORES RUN_ALL_TESTS_CHECKOUT SUITE_NOTE_MAX \
@@ -519,11 +517,11 @@ has "... into the parts its cap allows" "count=2" "$out"
 # The night runs this suite from the step that set SHIFTED_CLOCK_REPORT, and a git hook hands it
 # GIT_DIR and GIT_INDEX_FILE, which outrank a git -C elsewhere. Each setting cleared at the top, and
 # each the tool and the runner read that it may not keep, is planted here naming a place outside the
-# suite, the git ones a decoy repository, and the suite run
-# again must leave every one of them as it found it, and still pass.
+# suite, the git ones a decoy repository, and the suite run again must leave every one of them as it
+# found it, and still pass. The git names are the ones arming clears, read from the library.
 if [ -z "${SHIFTED_CLOCK_SUITE_NESTED:-}" ]; then
-  cleared="$(awk '/^unset GIT_DIR / { on = 1 } on { print } on && !/\\$/ { exit }' "$DIR/test-shifted-clock.sh" \
-    | tr ' \\' '\n\n' | grep -E '^[A-Z][A-Z0-9_]+$' | sort -u)"
+  cleared="$( { awk '/^unset SHIFTED_CLOCK_CONFINED / { on = 1 } on { print } on && !/\\$/ { exit }' "$DIR/test-shifted-clock.sh"
+    suite_isolation_git_repo_vars; } | tr ' \\' '\n\n' | grep -E '^[A-Z][A-Z0-9_]+$' | sort -u)"
   # Every setting the tool and the runner read from outside is cleared, but these, which the suite
   # may inherit: the platform's, the preload it is judged under, its own deadline's, and the guards
   # the runner sets to keep a suite off real state. A setting either reads later is named here until

@@ -95,7 +95,7 @@ else
   [ "$(printf '%s\n' "$out" | grep '^home=')" = "home=1" ] && check "the address word stands on one line, the one that declares GITHUB_GRAPHQL" ok \
     || check "the address word stands on one line, the one that declares GITHUB_GRAPHQL" "$(printf '%s\n' "$out" | grep '^home=') in $HOME_FILE, so this scan no longer knows the line it leaves alone"
   # Each judge asks the one reader: a reader no judge calls guards nothing.
-  for f in hooks/nobuild.ts hooks/mergedeploy.ts hooks/overnight.ts; do
+  for f in hooks/nobuild.ts hooks/mergedeploy.ts hooks/nightbans.ts; do
     n="$(grep -cE '= graphqlCall\(' "$TMP/real/$MOD/$f" 2>/dev/null)"
     [ "${n:-0}" -ge 1 ] && check "$f asks graphqlCall" ok || check "$f asks graphqlCall" "it calls it ${n:-0} times"
   done

@@ -12,14 +12,15 @@
 #
 # THE OPENING CHECK IS READ FIRST (claude-config#5136), from a record this hook does not write.
 # lib/pr-opening-check.sh is the command a session runs before opening: it brings the branch up to
-# date with its base and runs the whole repository checks CI runs on that head, which take minutes
-# where this hook has one. Its `verdict` verb answers for the pull request's exact head, and a head
+# date with its base and runs on that head what CI would. In a repository with whole repository
+# checks that is those checks. In one with none it is the repository's own pull request CI,
+# started on the base plus the head through the merge line (claude-config#5640), and a repository
+# with neither is asked for nothing. Either takes minutes where this hook has one. Its `verdict` verb answers for the pull request's exact head, and a head
 # with no pass is refused before either review below is asked, since that head is about to change.
 # A pass is for one commit, and the pull request opens on origin's copy of the branch, so the pass
 # counts only while origin's copy, as last fetched, is that commit. It is also for one base: the
 # verdict is asked for the base the command names with --base, and when it names none judges
 # against the one gh opens on: the branch's gh-merge-base setting, else origin's default branch.
-# A repository with no whole repository checks is asked for nothing (that command's NEEDED).
 #
 # TWO REVIEWS ARE READ, each from a record this hook does not write.
 #   The lessons review of the head (lib/pr-review.sh). `check --gate push` is the push gate's
@@ -536,7 +537,7 @@ oc_how="bash ~/.claude/hooks/lib/pr-opening-check.sh --dir ${oc_dir:-<a folder s
 oc_args=(verdict --dir "$top" --sha "$head" --branch "$branch")
 [ -z "$oc_dir" ] || oc_args+=(--from "$oc_dir")
 [ -z "$base_flag" ] || oc_args+=(--base "$base_flag")
-OC_WHY="CI and the merge read the branch brought up to date with its base, and CI runs every whole repository check on it, so the same is run before the pull request opens and what it finds is fixed before the opening, not by a push after it (claude-config#5136)."
+OC_WHY="CI and the merge read the branch brought up to date with its base, and CI runs its checks on that, so the same is run before the pull request opens (the whole repository checks, or where the repository has none its own CI on the base plus this head, claude-config#5640) and what it finds is fixed before the opening, not by a push after it (claude-config#5136)."
 gb_phase "reading the opening check's record of $branch at $short (lib/pr-opening-check.sh verdict)"
 oc_said="$(bash "$HOOK_DIR/lib/pr-opening-check.sh" "${oc_args[@]}" 2>&1 </dev/null)"; oc_rc=$?
 case "$oc_rc" in
@@ -555,9 +556,11 @@ What to do next: Push $short, the commit that passed, $(push_from). Run this gh 
 $OC_WHY"
     fi
     # A pass that set a failure aside because the base fails the same way is said as it opens.
-    oc_red="$(awk '/^MAIN IS RED: / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    oc_red="$(awk '/^(MAIN IS RED|NOT RUN BEFORE OPENING): / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
     [ -z "$oc_red" ] || said+="${said:+ }$oc_red" ;;
-  10) ;;
+  10)
+    oc_unrun="$(awk '/^NOT RUN BEFORE OPENING: / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    [ -z "$oc_unrun" ] || said+="${said:+ }$oc_unrun" ;;
   3)
     led_cases="STILL RUNNING"
     refuse "Refusing to open the pull request for $branch: its opening check is not done.

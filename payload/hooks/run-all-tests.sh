@@ -193,6 +193,11 @@ pid_not_gone(){ pid_running "$1"; [ "$?" -ne 1 ]; }
 # importing from lib/ beside test-work-names.sh failed that suite on an unrelated pull request
 # (claude-config#2751). Same list, same file, as a suite started on its own gets when it arms.
 suite_isolation_no_bytecode
+# None of git's own repository settings either, before this run's first git call: a git hook hands
+# them down, a GIT_DIR outranks every git -C, and with one inherited the folders this run lists were
+# another repository's and every suite's fixture checkouts landed in it (claude-config#5058). The same
+# list a suite started on its own clears when it arms.
+suite_isolation_no_git_repo
 
 # How long a suite may wait for a lock another run holds (claude-config#1297). The sync suite
 # refuses at once when started by hand, and reporting that refusal as NOT RUN is honest, but on

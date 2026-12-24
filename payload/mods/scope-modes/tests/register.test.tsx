@@ -5,8 +5,6 @@ import type {} from '../types/index.d.ts'
 import { repoQuestion } from '../hooks/mergedeploy.ts'
 import { adminEndpoints } from '../hooks/adminmerge.ts'
 import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
-import { gateArgv } from '../hooks/requiredlabel.ts'
-import { GATE_LABEL_FIXTURES } from './gate-label-fixtures.ts'
 import { answerKey, GO_TO_SLEEP, goalQuestion, goalUnreadQuestion, NO_GOAL, SKIP_QUESTION } from '../hooks/bedtime.ts'
 import { overnightRules, REST_RESUME, SLEEP_START } from '../hooks/driver.ts'
 import { CLAIM_MS, proposalPath } from '../hooks/proposals.ts'
@@ -1065,105 +1063,28 @@ test("a PR link mod-kit cannot read refuses the turn end rather than finish wind
   expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: the finish check failed \(.*mod-kit is not loaded/)
 })
 
-test('asleep, GH_REPO is read as gh reads it, and one that cannot be read refuses a write naming no repository (#961)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s9'] }) }, ghRepoEnv: 'https://github.com/Other/X.git' })
+test('asleep, a merge naming no repository is refused while GH_REPO sends gh to another one, or cannot be read (#961)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], closed: [] }), ghRepoEnv: 'https://github.com/Other/X.git' })
   await start($ as never, clock)
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to other\/x from a checkout of o\/r/)
+  const said = /did not merge a pull request while GH_REPO names another repository than the checkout of o\/r/
+  expect(await call($ as never, bash('gh pr merge 5 --squash'))).toMatch(said)
   w.o.ghRepoEnv = 'git@github.com:O/R.git'
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toBe('ran')
+  expect(await call($ as never, bash('gh pr merge 5 --squash'))).toBe('ran')
   w.o.ghRepoEnv = 'nonsense'
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub with GH_REPO set to what gh reads as no repository on github\.com\./)
+  expect(await call($ as never, bash('gh pr merge 5 --squash'))).toMatch(said)
   w.o.ghRepoEnv = 'o/r'
   w.o.ghRepoReaderFails = true
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub with GH_REPO set to what gh reads as no repository on github\.com\./)
+  expect(await call($ as never, bash('gh pr merge 5 --squash'))).toMatch(said)
+  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toBe('ran')
 })
 
-// /home is no checkout here, as the home folder a read only job starts in is: mod-kit's walk finds
-// none, and git reads no remotes.
-const NO_CHECKOUT = { cwd: '/home', trees: { '/home': null } }
-const OPEN_NIGHT = { mayDeploy: ['o/r'], mergeOnly: [{ repo: 'o/quiet', mergeDeploys: false }], closed: [{ repo: 'shut/x', why: 'the question about shut/x was not answered in 10 minutes' }] }
-test('asleep, a night worker in no checkout posts a comment or a new issue to a repository the night holds open, and is told the true cause of every other refusal (#4382)', withDeps, async ($, on) => {
-  // /other is a folder on the disk, with a file in it.
-  const { clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }), '/other/notes.txt': '' } })
+test("asleep, a merge is refused while GH_HOST in the session's own environment names another host (#4382)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], closed: [] }), ghHostEnv: 'ghe.example.com' })
   await start($ as never, clock)
-  expect(await call($ as never, bash('gh pr comment 5 --repo o/r --body x'))).toBe('ran')
-  expect(await call($ as never, bash('gh issue comment https://github.com/o/quiet/issues/5 --body x'))).toBe('ran')
-  expect(await call($ as never, bash('gh issue create -R o/r --title x --body y'))).toBe('ran')
-  const where = 'from a folder that is no checkout \\(/home\\)'
-  const closed = (repo: string, why: string) => new RegExp(`did not write to ${repo} ${where}, which only a night worker does, and only to a repository open tonight: ${why}\\. `)
-  expect(await call($ as never, bash('gh pr comment 5 --repo other/x --body x'))).toMatch(closed('other/x', 'other/x is on neither list in mods/sleep-repos\\.local\\.json'))
-  expect(await call($ as never, bash('gh issue create -R shut/x --title x --body y'))).toMatch(closed('shut/x', 'the question about shut/x was not answered in 10 minutes'))
-  expect(await call($ as never, bash('gh pr merge 5 --repo o/r --squash'))).toMatch(new RegExp(`did not run gh pr merge ${where}, where only a comment or a new issue is posted\\. `))
-  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toMatch(new RegExp(`did not write to GitHub ${where}, naming no repository in the command itself\\. `))
-  // A checkout whose remotes git cannot read as one repository is a checkout: the lists open nothing there.
-  expect(await call($ as never, bash('cd /other && gh pr comment 5 --repo o/r --body x'))).toMatch(/did not write to GitHub from a checkout whose remotes could not be read as one GitHub repository \(\/other\)\. /)
-})
-
-test('asleep, a post from no checkout is refused for a session that is not a night worker, on a night with no lists, and where the folder cannot be read (#4382)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s9'], repos: OPEN_NIGHT }) } })
-  await start($ as never, clock)
-  const post = bash('gh pr comment 5 --repo o/r --body x')
-  const closed = (why: string) => new RegExp(`did not write to o/r from a folder that is no checkout \\(/home\\), which only a night worker does, and only to a repository open tonight: ${why}\\. `)
-  expect(await call($ as never, post)).toMatch(closed("this session is not one of the night's workers"))
-  w.files[CURRENT] = asleepRecord({ workers: ['s1'] })
-  expect(await call($ as never, post)).toMatch(closed('the sleep record carries no merge and deploy lists'))
-  w.files[CURRENT] = asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT })
-  expect(await call($ as never, post)).toBe('ran')
-  // A walk that fails is said as that, never read as no checkout.
-  w.o.workingTreeFails = 'EACCES: permission denied'
-  expect(await call($ as never, post)).toMatch(/did not write to GitHub from \/home, which could not be read as a checkout or as none\. /)
-})
-
-// A cd to a path the shell cannot stand in fails, and gh then runs where the shell already was,
-// here the session's own checkout of o/r. mod-kit's walk finds no .git above such a path, as it
-// finds none above a folder in no checkout.
-test('asleep, a post from a path that is no folder on the disk is refused in its own words, never taken for a folder in no checkout (#4382)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { trees: { '/no/': null, '/tmp': null }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }), '/tmp/notes.txt': '' } })
-  await start($ as never, clock)
-  const from = (path: string) => bash(`cd ${path}; gh issue comment 5 --repo o/quiet --body x`)
-  expect(await call($ as never, from('/no/such/folder'))).toMatch(/did not write to GitHub from \/no\/such\/folder, a folder that does not exist, so where gh runs cannot be told\. /)
-  expect(await call($ as never, from('/tmp/notes.txt'))).toMatch(/did not write to GitHub from \/tmp\/notes\.txt, which is a file and no folder, so where gh runs cannot be told\. /)
-  // A folder that is there, in no checkout, is still posted from.
-  expect(await call($ as never, from('/tmp'))).toBe('ran')
-  // Whether anything is at the path could not be read: said as that, never as a missing folder.
-  w.o.existsFails = ['/no/such/folder']
-  expect(await call($ as never, from('/no/such/folder'))).toMatch(/did not write to GitHub from \/no\/such\/folder, which could not be read as a checkout or as none\. /)
-})
-
-test("asleep, a GitHub write is refused while GH_HOST in the session's own environment names another host (#4382)", withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) }, ghHostEnv: 'ghe.example.com' })
-  await start($ as never, clock)
-  const said = /did not write to GitHub with GH_HOST set to ghe\.example\.com in this session's environment, where gh sends every call that names no host of its own\. /
-  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toMatch(said)
-  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toMatch(said)
-  expect(await call($ as never, bash('gh pr view 5 -R o/r'))).toBe('ran')
+  expect(await call($ as never, bash('gh pr merge 5 -R o/r --squash'))).toMatch(/did not merge a pull request with GH_HOST set to ghe\.example\.com in this session's environment\. /)
+  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toBe('ran')
   w.o.ghHostEnv = 'github.com'
-  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toBe('ran')
-  w.o.ghHostEnv = undefined
-  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toBe('ran')
-})
-
-test('/sleep says in one line where a worker in no checkout can post tonight, and says nothing of it for a worker in a checkout (#4382)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { noRepo: true, files: { [LISTS_PATH]: listsFile([{ repo: 'o/quiet', mergeDeploys: false }], ['o/r']) }, githubRepos: { default: ['o/r', 'o/quiet'] } })
-  await start($ as never, clock)
-  const r = await command($ as never, 'sleep')
-  expect(r.text).toContain(' In no checkout tonight: this session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/r, o/quiet.')
-  expect(w.asked).toEqual([])
-})
-
-test('/sleep says a worker in no checkout cannot write to GitHub on a night with no repository open (#4382)', withDeps, async ($, on) => {
-  const { clock } = world(on, { noRepo: true, files: { [LISTS_PATH]: listsFile([]) } })
-  await start($ as never, clock)
-  const r = await command($ as never, 'sleep')
-  expect(r.text).toContain(' In no checkout tonight: this session. No repository is open tonight, so nothing can be written to GitHub from there.')
-})
-
-test('/sleep from a checkout says nothing about a session in no checkout (#4382)', withDeps, async ($, on) => {
-  const { clock } = world(on, { files: { [LISTS_PATH]: listsFile([], ['o/r']) }, githubRepos: { default: ['o/r'] } })
-  await start($ as never, clock)
-  const r = await command($ as never, 'sleep')
-  expect(r.text).toMatch(/^Sleep mode is on until /)
-  expect(r.text).not.toMatch(/In no checkout tonight/)
+  expect(await call($ as never, bash('gh pr merge 5 -R o/r --squash'))).toBe('ran')
 })
 
 // #961: the deploy verdict is asked for under the repository the PR's link names, read by mod-kit's
@@ -1700,274 +1621,7 @@ test('asleep, the same: focus, files, browser automation and a test build run; a
   expect(await call($ as never, { tool: 'Artifact', action: 'open', url: 'https://claude.ai/artifact/abc', tool_use_id: 's6' } as never)).toMatch(/^Held until Dan wakes: /)
   expect(w.cards.map(c => c.toolUseId)).toEqual(['s4', 's5', 's6'])
 })
-// #2064: overnight, a session checks its own work in Chrome, in a tab it created and on a test host.
-// The tab is recorded from its tool result row, as the conversation keeps it, and where each tab is
-// from the Tab Context the extension appends to every result.
 const CHROME = 'mcp__claude-in-chrome__'
-const tabContext = (id: number, url: string) => `Tab Context:\n- Executed on tabId: ${id}\n- Available tabs:\n  • tabId 3: "Mail" ("https://mail.example.com/")\n  • tabId ${id}: "Page" ("${url}")`
-const chromeResult = async ($: $T, id: string, text: string) => {
-  try {
-    await ($ as unknown as { session: { append: (e: never) => Promise<unknown> } }).session.append({
-      door: 'tool-result',
-      origin: { kind: 'tool', tool: 'x' },
-      uuid: `row-${id}`,
-      message: { type: 'user', role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] },
-    } as never)
-  } catch (err) {
-    if (!/no implementation for session.append/.test(String(err))) throw err
-  }
-}
-test('asleep, Chrome runs in a tab the session created once its page is on a test host; Dan\'s own tabs and other hosts are refused (#2064)', withDeps, async ($, on) => {
-  const { w, clock } = world(on)
-  await start($ as never, clock)
-  // Recorded while awake too, so a tab made before bed is still the session's own.
-  expect(await call($ as never, { tool: `${CHROME}tabs_create_mcp`, tool_use_id: 'b1' } as never)).toBe('ran')
-  await chromeResult($ as never, 'b1', `Created new tab. Tab ID: 7\n${tabContext(7, 'chrome://newtab/')}`)
-  w.files[CURRENT] = asleepRecord()
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 3, tool_use_id: 'b2' } as never)).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not use mcp__claude-in-chrome__read_page on tab 3, which this session did not create/)
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'b3' } as never)).toMatch(/did not use mcp__claude-in-chrome__read_page on tab 7, whose page is not on a test host/)
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'https://bank.example.com/', tool_use_id: 'b4' } as never)).toMatch(/did not open bank\.example\.com in the browser, which is not a test host/)
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'localhost:3000', tool_use_id: 'b5' } as never)).toBe('ran')
-  await chromeResult($ as never, 'b5', `Navigated to http://localhost:3000\n${tabContext(7, 'http://localhost:3000/')}`)
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'b6' } as never)).toBe('ran')
-  expect(await call($ as never, { tool: `${CHROME}computer`, tabId: 7, action: 'left_click', coordinate: [1, 2], tool_use_id: 'b7' } as never)).toBe('ran')
-  // Sent at once with the click, before its result: judged as though the click had moved the page.
-  expect(await call($ as never, { tool: `${CHROME}get_page_text`, tabId: 7, tool_use_id: 'b7a' } as never)).toMatch(/on tab 7, whose page is not on a test host/)
-  // The click left the test host: its result's context says so, and the next read is refused.
-  await chromeResult($ as never, 'b7', `Clicked\n${tabContext(7, 'https://accounts.example.com/signin')}`)
-  expect(await call($ as never, { tool: `${CHROME}get_page_text`, tabId: 7, tool_use_id: 'b8' } as never)).toMatch(/on tab 7, whose page is on accounts\.example\.com, which is not a test host/)
-  // Bringing Chrome forward on Dan's screen, or running his saved workflows, still waits.
-  expect(await call($ as never, { tool: `${CHROME}switch_browser`, tool_use_id: 'b9' } as never)).toMatch(/did not use mcp__claude-in-chrome__switch_browser/)
-  expect(await call($ as never, { tool: `${CHROME}shortcuts_execute`, tabId: 7, tool_use_id: 'b10' } as never)).toMatch(/did not use mcp__claude-in-chrome__shortcuts_execute/)
-  // A closed tab is no longer the session's.
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 7, tool_use_id: 'b11' } as never)).toBe('ran')
-  await chromeResult($ as never, 'b11', 'Closed tab 7')
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'localhost', tool_use_id: 'b12' } as never)).toMatch(/on tab 7, which this session did not create/)
-  expect(w.reached.filter(r => r.startsWith(CHROME))).toEqual([`${CHROME}tabs_create_mcp`, `${CHROME}navigate`, `${CHROME}read_page`, `${CHROME}computer`, `${CHROME}tabs_close_mcp`])
-})
-// #3099: a link the session clicks in its own tab can open a second tab in its group, which it has
-// to be able to close. Tab 3 was in the group before the session did anything, tab 12 is first
-// listed in its click's result, and tab 13 turns up later with no action of the session behind it.
-test("asleep, a tab the session's own click opened can be closed and nothing more; a tab it never touched is still refused (#3099)", withDeps, async ($, on) => {
-  const { w, clock } = world(on)
-  await start($ as never, clock)
-  const group = (also: string[] = []) =>
-    `Tab Context:\n- Executed on tabId: 7\n- Available tabs:\n  • tabId 3: "Mail" ("https://mail.example.com/")\n  • tabId 7: "App" ("http://localhost:3000/")${also.map(t => `\n  • tabId ${t}: "Docs" ("https://docs.example.com/")`).join('')}`
-  const NEVER = /did not use mcp__claude-in-chrome__tabs_close_mcp on tab \d+, which this session did not create and did not see appear in its tab group after its own action/
-  expect(await call($ as never, { tool: `${CHROME}tabs_create_mcp`, tool_use_id: 'o1' } as never)).toBe('ran')
-  await chromeResult($ as never, 'o1', `Created new tab. Tab ID: 7\n${group()}`)
-  w.files[CURRENT] = asleepRecord()
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'localhost:3000', tool_use_id: 'o2' } as never)).toBe('ran')
-  await chromeResult($ as never, 'o2', `Navigated to http://localhost:3000\n${group()}`)
-  // Nothing opened yet: neither the tab that was there nor one not yet seen can be closed.
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 3, tool_use_id: 'o3' } as never)).toMatch(NEVER)
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 12, tool_use_id: 'o4' } as never)).toMatch(NEVER)
-  // The click opens tab 12: its result is the first to list it.
-  expect(await call($ as never, { tool: `${CHROME}computer`, tabId: 7, action: 'left_click', coordinate: [1, 2], tool_use_id: 'o5' } as never)).toBe('ran')
-  await chromeResult($ as never, 'o5', `Clicked\n${group(['12'])}`)
-  // It can be closed, and that is all: its page is wherever the link led.
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 12, tool_use_id: 'o6' } as never)).toMatch(/did not use mcp__claude-in-chrome__read_page on tab 12, which this session did not create/)
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 12, url: 'localhost:3000', tool_use_id: 'o7' } as never)).toMatch(/did not use mcp__claude-in-chrome__navigate on tab 12, which this session did not create/)
-  // The tab that was there before the click is still not the session's to close.
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 3, tool_use_id: 'o8' } as never)).toMatch(NEVER)
-  // Tab 13 appears two lists later, with no click behind it: not the session's either.
-  expect(await call($ as never, { tool: `${CHROME}tabs_context_mcp`, tool_use_id: 'o9' } as never)).toBe('ran')
-  await chromeResult($ as never, 'o9', group(['12']))
-  expect(await call($ as never, { tool: `${CHROME}tabs_context_mcp`, tool_use_id: 'o10' } as never)).toBe('ran')
-  await chromeResult($ as never, 'o10', group(['12', '13']))
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 13, tool_use_id: 'o11' } as never)).toMatch(NEVER)
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 12, tool_use_id: 'o12' } as never)).toBe('ran')
-  await chromeResult($ as never, 'o12', `Closed tab 12\n${group(['13'])}`)
-  // Closed, it is no longer the session's.
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 12, tool_use_id: 'o13' } as never)).toMatch(NEVER)
-  expect(w.reached.filter(r => r.startsWith(CHROME))).toEqual([`${CHROME}tabs_create_mcp`, `${CHROME}navigate`, `${CHROME}computer`, `${CHROME}tabs_context_mcp`, `${CHROME}tabs_context_mcp`, `${CHROME}tabs_close_mcp`])
-})
-// #3107: a batch that clicks in the session's own tab and then closes it runs. Closing reaches no
-// host, so the close is the one item the tab still takes after the click; a read after the click,
-// and a close of a tab that is not the session's, still refuse the whole batch.
-test('asleep, a batch that clicks in its own tab and then closes it runs; a read after the click, or a close of a tab it never touched, still refuses the batch (#3107)', withDeps, async ($, on) => {
-  const { w, clock } = world(on)
-  await start($ as never, clock)
-  expect(await call($ as never, { tool: `${CHROME}tabs_create_mcp`, tool_use_id: 'k1' } as never)).toBe('ran')
-  await chromeResult($ as never, 'k1', `Created new tab. Tab ID: 7\n${tabContext(7, 'chrome://newtab/')}`)
-  w.files[CURRENT] = asleepRecord()
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'localhost:3000', tool_use_id: 'k2' } as never)).toBe('ran')
-  await chromeResult($ as never, 'k2', `Navigated to http://localhost:3000\n${tabContext(7, 'http://localhost:3000/')}`)
-  const click = { name: 'computer', input: { tabId: 7, action: 'left_click', coordinate: [1, 2] } }
-  const close = (tabId: number) => ({ name: 'tabs_close_mcp', input: { tabId } })
-  const batch = (id: string, actions: object[]) => call($ as never, { tool: `${CHROME}browser_batch`, actions, tool_use_id: id } as never)
-  expect(await batch('k3', [click, { name: 'get_page_text', input: { tabId: 7 } }, close(7)])).toMatch(/did not use mcp__claude-in-chrome__get_page_text on tab 7 after an action in the same batch that may have left the test host/)
-  expect(await batch('k4', [click, close(7), { name: 'get_page_text', input: { tabId: 7 } }])).toMatch(/did not use mcp__claude-in-chrome__get_page_text on tab 7 after an action in the same batch that may have left the test host/)
-  expect(await batch('k5', [click, close(3)])).toMatch(/did not use mcp__claude-in-chrome__tabs_close_mcp on tab 3, which this session did not create and did not see appear in its tab group after its own action/)
-  expect(await batch('k6', [click, close(7)])).toBe('ran')
-  expect(w.reached.filter(r => r.startsWith(CHROME))).toEqual([`${CHROME}tabs_create_mcp`, `${CHROME}navigate`, `${CHROME}browser_batch`])
-})
-// #3121: once that batch's result lists the group without the tab it closed, the tab is no longer
-// the session's, as after a close alone. The tab its click opened (12) is still the session's to
-// close, and only to close, so the two records are written from one reading of the tabs it had.
-// The close's own line in a batch result is a guess (no such batch had run); only the list is read.
-const batchGroup = (ids: number[]) => `Tab Context:\n- Executed on tabId: 3\n- Available tabs:\n  • tabId 3: "Mail" ("https://mail.example.com/")${ids.map(t => `\n  • tabId ${t}: "Page" ("${t === 7 ? 'http://localhost:3000/' : 'https://docs.example.com/'}")`).join('')}`
-const batchClosing = async ($: $T, on: Parameters<typeof world>[0], result: string) => {
-  const { w, clock } = world(on)
-  await start($ as never, clock)
-  expect(await call($ as never, { tool: `${CHROME}tabs_create_mcp`, tool_use_id: 'c1' } as never)).toBe('ran')
-  await chromeResult($ as never, 'c1', `Created new tab. Tab ID: 7\n${tabContext(7, 'chrome://newtab/')}`)
-  w.files[CURRENT] = asleepRecord()
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'localhost:3000', tool_use_id: 'c2' } as never)).toBe('ran')
-  await chromeResult($ as never, 'c2', `Navigated to http://localhost:3000\n${tabContext(7, 'http://localhost:3000/')}`)
-  const actions = [{ name: 'computer', input: { tabId: 7, action: 'left_click', coordinate: [1, 2] } }, { name: 'tabs_close_mcp', input: { tabId: 7 } }]
-  expect(await call($ as never, { tool: `${CHROME}browser_batch`, actions, tool_use_id: 'c3' } as never)).toBe('ran')
-  await chromeResult($ as never, 'c3', result)
-  return w
-}
-test("asleep, a tab a batch closed is no longer the session's once its result lists the group without it, and the tab its click opened can still be closed and nothing more (#3121)", withDeps, async ($, on) => {
-  const w = await batchClosing($ as never, on, `[computer:left_click] Clicked on element ref_1\n[tabs_close_mcp] Closed tab 7.\n\n\n${batchGroup([12])}`)
-  const GONE = /did not use mcp__claude-in-chrome__tabs_close_mcp on tab 7, which this session did not create and did not see appear in its tab group after its own action/
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'localhost:3000', tool_use_id: 'c4' } as never)).toMatch(/did not use mcp__claude-in-chrome__navigate on tab 7, which this session did not create/)
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'c5' } as never)).toMatch(/did not use mcp__claude-in-chrome__read_page on tab 7, which this session did not create/)
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 7, tool_use_id: 'c6' } as never)).toMatch(GONE)
-  expect(await call($ as never, { tool: `${CHROME}browser_batch`, actions: [{ name: 'navigate', input: { tabId: 7, url: 'localhost' } }, { name: 'tabs_close_mcp', input: { tabId: 7 } }], tool_use_id: 'c7' } as never)).toMatch(/did not use mcp__claude-in-chrome__navigate on tab 7, which this session did not create/)
-  // The tab the batch's click opened: closable, and nothing more. The tab that was there: neither.
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 12, tool_use_id: 'c8' } as never)).toMatch(/did not use mcp__claude-in-chrome__read_page on tab 12, which this session did not create/)
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 12, url: 'localhost:3000', tool_use_id: 'c9' } as never)).toMatch(/did not use mcp__claude-in-chrome__navigate on tab 12, which this session did not create/)
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 3, tool_use_id: 'c10' } as never)).toMatch(/did not use mcp__claude-in-chrome__tabs_close_mcp on tab 3, which this session did not create/)
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 12, tool_use_id: 'c11' } as never)).toBe('ran')
-  expect(w.reached.filter(r => r.startsWith(CHROME))).toEqual([`${CHROME}tabs_create_mcp`, `${CHROME}navigate`, `${CHROME}browser_batch`, `${CHROME}tabs_close_mcp`])
-})
-test("asleep, a batch whose result lists no group leaves the tab it would have closed the session's (#3121)", withDeps, async ($, on) => {
-  // Refused elsewhere, or failed before the browser: nothing says the tab is gone, so it can be closed.
-  const denied = await batchClosing($ as never, on, 'Permission to use the browser was denied')
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'c4' } as never)).toMatch(/on tab 7, whose page is not on a test host/)
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 7, tool_use_id: 'c5' } as never)).toBe('ran')
-  expect(denied.reached.filter(r => r.startsWith(CHROME))).toEqual([`${CHROME}tabs_create_mcp`, `${CHROME}navigate`, `${CHROME}browser_batch`, `${CHROME}tabs_close_mcp`])
-})
-test("asleep, a batch whose close did not take leaves the tab the session's, on the host its result's list shows (#3121)", withDeps, async ($, on) => {
-  const w = await batchClosing($ as never, on, `[computer:left_click] Clicked on element ref_1\n[tabs_close_mcp] Error: could not close\n\n\n${batchGroup([7])}`)
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'c4' } as never)).toBe('ran')
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 7, tool_use_id: 'c5' } as never)).toBe('ran')
-  expect(w.reached.filter(r => r.startsWith(CHROME))).toEqual([`${CHROME}tabs_create_mcp`, `${CHROME}navigate`, `${CHROME}browser_batch`, `${CHROME}read_page`, `${CHROME}tabs_close_mcp`])
-})
-// #3132: a created tab that leaves the group with no close of the session's (Dan closes it by hand,
-// Chrome restarts) is no longer the session's once a list of the group stops naming it, and its
-// number listed again later does not bring it back. Tabs 7 and 8 are the session's own.
-test("asleep, a created tab the group no longer lists is no longer the session's, a result with no list drops nothing, and the first list after a restart drops the rest (#3132)", withDeps, async ($, on) => {
-  const { w, clock } = world(on)
-  await start($ as never, clock)
-  const list = (ids: number[]) => `Tab Context:\n- Available tabs:\n  • tabId 3: "Mail" ("https://mail.example.com/")${ids.map(t => `\n  • tabId ${t}: "App" ("http://localhost:3000/")`).join('')}`
-  const NOT_OWN = (tool: string, tab: number) => new RegExp(`did not use mcp__claude-in-chrome__${tool} on tab ${tab}, which this session did not create`)
-  expect(await call($ as never, { tool: `${CHROME}tabs_create_mcp`, tool_use_id: 'r1' } as never)).toBe('ran')
-  await chromeResult($ as never, 'r1', `Created new tab. Tab ID: 7\n${list([7])}`)
-  expect(await call($ as never, { tool: `${CHROME}tabs_create_mcp`, tool_use_id: 'r2' } as never)).toBe('ran')
-  await chromeResult($ as never, 'r2', `Created new tab. Tab ID: 8\n${list([7, 8])}`)
-  w.files[CURRENT] = asleepRecord()
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'r3' } as never)).toBe('ran')
-  await chromeResult($ as never, 'r3', `page\n${list([7, 8])}`)
-  // Dan closes tab 7 by hand. The next result, a read in tab 8, lists the group without it.
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 8, tool_use_id: 'r4' } as never)).toBe('ran')
-  await chromeResult($ as never, 'r4', `page\n${list([8])}`)
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'r5' } as never)).toMatch(NOT_OWN('read_page', 7))
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'localhost:3000', tool_use_id: 'r6' } as never)).toMatch(NOT_OWN('navigate', 7))
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 7, tool_use_id: 'r7' } as never)).toMatch(NOT_OWN('tabs_close_mcp', 7))
-  // The number 7 in a later list is some other tab: still not the session's, to use or to close.
-  expect(await call($ as never, { tool: `${CHROME}tabs_context_mcp`, tool_use_id: 'r8' } as never)).toBe('ran')
-  await chromeResult($ as never, 'r8', `{"availableTabs":[],"tabGroupId":1}\n\n\n${list([7, 8])}`)
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'r9' } as never)).toMatch(NOT_OWN('read_page', 7))
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 7, tool_use_id: 'r10' } as never)).toMatch(NOT_OWN('tabs_close_mcp', 7))
-  // Chrome quits: a result with no list says nothing about the tabs, so tab 8 is still the session's.
-  expect(await call($ as never, { tool: `${CHROME}tabs_context_mcp`, tool_use_id: 'r11' } as never)).toBe('ran')
-  await chromeResult($ as never, 'r11', 'Browser extension is not connected. Please ensure the Claude browser extension is installed and running (https://claude.ai/chrome)')
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 8, tool_use_id: 'r12' } as never)).toBe('ran')
-  // It comes back with a new group of one tab the session did not create: tab 8 is gone with the old one.
-  expect(await call($ as never, { tool: `${CHROME}tabs_context_mcp`, tool_use_id: 'r13' } as never)).toBe('ran')
-  await chromeResult($ as never, 'r13', '{"availableTabs":[],"tabGroupId":2}\n\n\nTab Context:\n- Available tabs:\n  • tabId 23: "New Tab" ("chrome://newtab/")')
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 8, tool_use_id: 'r14' } as never)).toMatch(NOT_OWN('read_page', 8))
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 23, url: 'localhost:3000', tool_use_id: 'r15' } as never)).toMatch(NOT_OWN('navigate', 23))
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 23, tool_use_id: 'r16' } as never)).toMatch(NOT_OWN('tabs_close_mcp', 23))
-  expect(w.reached.filter(r => r.startsWith(CHROME))).toEqual([
-    `${CHROME}tabs_create_mcp`,
-    `${CHROME}tabs_create_mcp`,
-    `${CHROME}read_page`,
-    `${CHROME}read_page`,
-    `${CHROME}tabs_context_mcp`,
-    `${CHROME}tabs_context_mcp`,
-    `${CHROME}read_page`,
-    `${CHROME}tabs_context_mcp`,
-  ])
-})
-// The failure paths of that record (#3099): both end with the tab not closable, never closable by default.
-const ownGroup = (also: string[] = []) => `Tab Context:\n- Executed on tabId: 7\n- Available tabs:\n  • tabId 7: "App" ("http://localhost:3000/")${also.map(t => `\n  • tabId ${t}: "Docs" ("https://docs.example.com/")`).join('')}`
-const NOT_OPENED = /did not use mcp__claude-in-chrome__tabs_close_mcp on tab 12, which this session did not create and did not see appear in its tab group after its own action/
-const clickOpensTab12 = async ($: $T, w: { files: Record<string, string> }) => {
-  expect(await call($ as never, { tool: `${CHROME}tabs_create_mcp`, tool_use_id: 'f1' } as never)).toBe('ran')
-  await chromeResult($ as never, 'f1', `Created new tab. Tab ID: 7\n${ownGroup()}`)
-  w.files[CURRENT] = asleepRecord()
-  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'localhost:3000', tool_use_id: 'f2' } as never)).toBe('ran')
-  await chromeResult($ as never, 'f2', `Navigated to http://localhost:3000\n${ownGroup()}`)
-  expect(await call($ as never, { tool: `${CHROME}computer`, tabId: 7, action: 'left_click', coordinate: [1, 2], tool_use_id: 'f3' } as never)).toBe('ran')
-  await chromeResult($ as never, 'f3', `Clicked\n${ownGroup(['12'])}`)
-}
-test('asleep, a record of the tabs its click opened that cannot be read closes none of them, and closes them again once it can (#3099)', withDeps, async ($, on) => {
-  const unreadable = { on: false }
-  on('state.get', async ($, e, next) => (unreadable.on && (e as { key?: string }).key === 'browserGroup' ? ({ deny: 'state store unavailable' } as never) : next(e)))
-  const { w, clock } = world(on)
-  await start($ as never, clock)
-  await clickOpensTab12($ as never, w)
-  unreadable.on = true
-  // Said as not known, with why, never as a tab it did not open (L11).
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 12, tool_use_id: 'f4' } as never)).toContain(
-    'did not use mcp__claude-in-chrome__tabs_close_mcp on tab 12, which this session did not create, and whether its own action opened it is not known, because the record of the tabs its own action opened could not be read (state store unavailable)',
-  )
-  // The tabs it created are a record of their own, read as before.
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'f5' } as never)).toBe('ran')
-  // A result that arrives meanwhile cannot be recorded, which is logged with why, never dropped silently.
-  await chromeResult($ as never, 'f5', `text\n${ownGroup(['12'])}`)
-  expect(w.logs.filter(l => l.includes('the record of Chrome tabs could not be updated') && l.includes('state store unavailable')).length).toBe(1)
-  unreadable.on = false
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 12, tool_use_id: 'f6' } as never)).toBe('ran')
-})
-test('asleep, a record of opened tabs that keeps changing underneath its write is logged and opens nothing, while the created tabs are still recorded (#3099)', withDeps, async ($, on) => {
-  const writes = { n: 0 }
-  on('state.set', async ($, e, next) => {
-    if ((e as { key?: string }).key !== 'browserGroup') return next(e)
-    writes.n++
-    return { value: { isSet: false } } as never
-  })
-  const { w, clock } = world(on)
-  await start($ as never, clock)
-  await clickOpensTab12($ as never, w)
-  // Three results, each tried five times and each logged.
-  expect(writes.n).toBe(15)
-  expect(w.logs.filter(l => l.includes("the record of Chrome tabs could not be updated: the record of the tabs this session's own action opened kept changing underneath five writes in a row")).length).toBe(3)
-  expect(await call($ as never, { tool: `${CHROME}tabs_close_mcp`, tabId: 12, tool_use_id: 'f4' } as never)).toMatch(NOT_OPENED)
-  // Tab 7 was recorded as created and on localhost by the first record, written before this one.
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 7, tool_use_id: 'f5' } as never)).toBe('ran')
-})
-test('asleep, a hosted test host counts only when the default branch\'s CLAUDE.md lists it, never the working copy (#2064)', withDeps, async ($, on) => {
-  const LISTED = 'Sleep mode test hosts: qa.example.dev\n'
-  // The working copy lists the host throughout; only what the default branch says decides.
-  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), '/repo/CLAUDE.md': LISTED } })
-  await start($ as never, clock)
-  expect(await call($ as never, { tool: `${CHROME}tabs_create_mcp`, tool_use_id: 'c1' } as never)).toBe('ran')
-  await chromeResult($ as never, 'c1', `Created new tab. Tab ID: 7\n${tabContext(7, 'chrome://newtab/')}`)
-  const go = async (committed: Opts['committedClaudeMd'], id: string) => {
-    w.o.committedClaudeMd = committed
-    return call($ as never, { tool: `${CHROME}navigate`, tabId: 7, url: 'https://qa.example.dev/', tool_use_id: id } as never)
-  }
-  // The default branch is the one origin/HEAD names, as mod-kit reads it (main in this world).
-  expect(await go({ main: LISTED }, 'n1')).toBe('ran')
-  expect(w.runs.some(r => r.join(' ') === 'git -C /repo show origin/main:CLAUDE.md')).toBe(true)
-  // Only in the working copy, or a default branch whose CLAUDE.md does not list it: refused.
-  expect(await go(undefined, 'n3')).toMatch(/did not open qa\.example\.dev in the browser, which is not a test host/)
-  expect(await go({ main: '# Project\n' }, 'n4')).toMatch(/which is not a test host \(.*Sleep mode test hosts:/)
-  // A CLAUDE.md git cannot read is refused too, saying so rather than that the host is unlisted (#2146).
-  w.o.committedClaudeMdUnreadable = 'fatal: unable to read tree 1234abcd'
-  const UNKNOWN = 'which is not a local test host, and whether the project lists it as a hosted one is not known, because'
-  expect(await go({ main: LISTED }, 'n4a')).toContain(`did not open qa.example.dev in the browser, ${UNKNOWN} CLAUDE.md on origin/main in /repo could not be read (fatal: unable to read tree 1234abcd)`)
-  w.o.committedClaudeMdUnreadable = undefined
-  // origin/HEAD naming no branch is no listed hosts, with no guess at main (Dan, 2026-11-03).
-  w.o.defaultBranch = ''
-  expect(await go({ head: LISTED, main: LISTED }, 'n5')).toContain(`${UNKNOWN} /repo names no default branch for origin, so its CLAUDE.md was not read`)
-})
 test("asleep, the keystroke guard's test build is not held through the noun either, though place is home (#1269)", { plugins: [deps, isItLive, guardStandIn] }, async ($, on) => {
   const { w, clock } = world(on)
   await start($ as never, clock)
@@ -2305,8 +1959,7 @@ test('/sleep writes the record whole, enrols the interactive sessions, and the b
   )
   expect(w.files[`${SLEEP}/unanswered/${T0}-s1`]).toBe('')
   expect(lastModes(w)).toEqual(['ASLEEP'])
-  // The other worker's session record names no repository, so where it can post is said (#4382).
-  expect(r.text).toBe(`Sleep mode is on until noon ET tomorrow (Thu Jan 1). Enrolled to work overnight: this session and 1 other. Not enrolled: 2 sessions that are not interactive or have not said. Tonight's goals: this session, "Close #7"; another session, "Close #7". Told to start now: another session. In no checkout tonight: another session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/r.`)
+  expect(r.text).toBe(`Sleep mode is on until noon ET tomorrow (Thu Jan 1). Enrolled to work overnight: this session and 1 other. Not enrolled: 2 sessions that are not interactive or have not said. Tonight's goals: this session, "Close #7"; another session, "Close #7". Told to start now: another session.`)
   // A goal already set is asked about by nobody: no question, and every worker's transcript read.
   expect(w.asked).toEqual([])
   expect(w.goalReads).toEqual([`${'/Users'}/x/.claude/projects/-repo/s1.jsonl`, `${'/Users'}/x/.claude/projects/-repo/s2.jsonl`])
@@ -3556,9 +3209,9 @@ test('a report whose wake render did not finish has its earlier rows handed over
 test('an action Dan bans while he sleeps, refused overnight, is put to Dan as a picker in that session\'s morning, once each (#1665)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
-  expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete a branch\. This session keeps it and asks Dan about it when sleep mode ends/)
+  expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete the branch replaced-fix, and whether its work is merged could not be told\. This session keeps it and asks Dan about it when sleep mode ends/)
   expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b2'))).toMatch(/^Refused: sleep mode is on/)
-  expect(await call($ as never, bash('gh pr close 44', 'b3'))).toMatch(/^Refused: sleep mode is on/)
+  expect(await call($ as never, bash('gh issue delete 44 --yes', 'b3'))).toMatch(/^Refused: sleep mode is on/)
   await clock.advance(MIN)
   delete w.files[CURRENT]
   await clock.advance(MIN)
@@ -3566,8 +3219,8 @@ test('an action Dan bans while he sleeps, refused overnight, is put to Dan as a 
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
   expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: each is a row of this morning's one picker \(below\), where a tick does it now, and only what he ticks is done/)
-  expect(m).toContain('9.1 delete a branch. The call refused: git push origin --delete replaced-fix')
-  expect(m).toContain('9.2 run gh pr close. The call refused: gh pr close 44')
+  expect(m).toContain('9.1 delete the branch replaced-fix, and whether its work is merged could not be told. The call refused: git push origin --delete replaced-fix')
+  expect(m).toContain('9.2 run gh issue delete. The call refused: gh issue delete 44 --yes')
   expect(m).not.toContain('9.3 ')
   // Never as a merge the night's lists held.
   expect(m).not.toContain('4.1 ')
@@ -3580,13 +3233,13 @@ test('an action Dan bans while he sleeps, refused overnight, is put to Dan as a 
 test('a banned call that is not a shell command is kept for the morning by its own arguments, never the keys the engine carries beside them (#3190)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
-  expect(await call($ as never, { tool: `${CHROME}read_page`, tabId: 3, tool_use_id: 'k1', consent: 'granted' } as never)).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(await call($ as never, { tool: 'mcp__monitors__delete_monitor', id: 3, tool_use_id: 'k1', consent: 'granted' } as never)).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
   await clock.advance(MIN)
   delete w.files[CURRENT]
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
-  expect(m).toContain(`The call refused: ${CHROME}read_page {"tabId":3}`)
+  expect(m).toContain('The call refused: mcp__monitors__delete_monitor {"id":3}')
   expect(m).not.toContain('tool_use_id')
   expect(m).not.toContain('consent')
 })
@@ -4842,7 +4495,7 @@ test('an entry GitHub does not know under any account is closed for the night', 
 // #2125: an admin merge overnight is judged by the night's lists and by GitHub, read through gh api.
 const ADMIN_SHA = 'a'.repeat(40)
 const ADMIN_MERGE_CMD = `gh pr merge 7 --admin --squash --match-head-commit ${ADMIN_SHA}`
-const OPTED_NIGHT = { mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: false, adminMerge: 'green-pinned' }], closed: [] }
+const MERGE_ONLY_NIGHT = { mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], closed: [] }
 const adminGithub = (conclusion: string): Record<string, string> => ({
   'gh api repos/o/r/pulls/7': JSON.stringify({ state: 'open', draft: false, head: { sha: ADMIN_SHA }, base: { ref: 'main' } }),
   'gh api repos/o/r/rules/branches/main?per_page=100': JSON.stringify([{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'test' }] } }]),
@@ -4851,24 +4504,17 @@ const adminGithub = (conclusion: string): Record<string, string> => ({
   [`gh api repos/o/r/commits/${ADMIN_SHA}/status?per_page=100`]: JSON.stringify({ state: 'pending', total_count: 0, statuses: [] }),
 })
 
-test('an admin merge overnight runs where the night opts in and GitHub shows its pinned commit green (#2125)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...night(OPTED_NIGHT), night: adminGithub('success') })
+test('an admin merge overnight runs when GitHub shows its pinned commit green (#2125)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: adminGithub('success') })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
   expect(w.runs.filter(r => r[0] === 'gh' && r[1] === 'api' && r[2]?.startsWith('repos/o/r/')).map(r => r[2])).toEqual(adminEndpoints('o/r', 7, ADMIN_SHA, 'main'))
 })
 
 test('an admin merge overnight is refused when its required check failed on the pinned commit (#2125)', withDeps, async ($, on) => {
-  const { clock } = world(on, { ...night(OPTED_NIGHT), night: adminGithub('failure') })
+  const { clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: adminGithub('failure') })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toMatch(asRegExp('Refused: sleep mode is on and Dan bans this while he sleeps, so this did not admin merge PR #7 in o/r, whose required check test is failure on its head commit.'))
-})
-
-test('an admin merge overnight is refused in a repository whose entry does not opt in, and GitHub is never asked (#2125)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], closed: [] }), night: adminGithub('success') })
-  await start($ as never, clock)
-  expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toMatch(asRegExp('Refused: sleep mode is on and Dan bans this while he sleeps, so this did not admin merge a PR in o/r, which does not allow admin merges overnight'))
-  expect(w.runs.some(r => r[0] === 'gh' && r[1] === 'api' && r[2]?.startsWith('repos/o/r/pulls/'))).toBe(false)
 })
 
 // #4920: where a merge deploys and its entry says deployingMerge, each merge let through overnight is
@@ -5055,7 +4701,7 @@ test('/sleep says so when an entry in the lists file says deployingMerge and lis
 })
 
 test('asleep, a repository whose entry does not say deployingMerge is judged as before: the record of tonight\'s deploys is neither read nor written (#4920)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { ...night(OPTED_NIGHT).files, ...earlierEntry(5) }, night: { ...adminGithub('success'), ...earlierDeploy('failure') } })
+  const { w, clock } = world(on, { files: { ...night(MERGE_ONLY_NIGHT).files, ...earlierEntry(5) }, night: { ...adminGithub('success'), ...earlierDeploy('failure') } })
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
   expect(w.runs.some(r => r.join(' ') === 'gh api repos/o/r/pulls/5')).toBe(false)
@@ -5105,64 +4751,13 @@ test('asleep, where a merge deploys and its entry lets one run overnight, an adm
   expect(await call($ as never, bash('bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash ${HOME::=/tmp/x}', 'd7'))).toMatch(asRegExp(`Blocked overnight: this would merge a PR with merge-when-ready.sh, and ${forms}`))
 })
 
-// #3439: a label set on a PR overnight is judged by the repository's own merge gate, asked through
-// its library in the installed hooks, and by this session's own record of the PRs it opened. The
-// gate's answer is the committed one its own suite holds it to (gate-label-fixtures.ts).
-const GATE_ASKED = gateArgv(`${'/Users'}/x`, 'o/r')
-const gateSays = (answer: unknown): Record<string, string> => ({ [GATE_ASKED.join(' ')]: `${JSON.stringify(answer)}\n` })
-const GATED = { ...GATE_LABEL_FIXTURES[0]?.answer, why: '' }
-const LABEL_REFUSED = 'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not set labels or a milestone on a PR'
-
-test('asleep, the label the merge gate requires goes on a PR this session opens, and by gh pr edit only on a PR it opened (#3439)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...night(OPTED_NIGHT), created: 'https://github.com/o/r/pull/31\n', night: gateSays(GATED) })
+test('asleep, labels, milestones, issue edits, reruns and any page in the browser go ahead, in the repository of the checkout or any other (#4583)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, night(MERGE_ONLY_NIGHT))
   await start($ as never, clock)
-  // Before it has opened anything, no PR is its own.
-  expect(await call($ as never, bash('gh pr edit 31 --add-label changelog/none', 'p0'))).toMatch(asRegExp(`${LABEL_REFUSED} (PR #31 in o/r is not one this session opened).`))
-  expect(await call($ as never, bash('gh pr create --fill --label changelog/technical', 'p1'))).toBe('https://github.com/o/r/pull/31\n')
-  expect(w.runs.filter(r => r[0] === 'node' && r[2] === 'required-labels')).toEqual([GATE_ASKED, GATE_ASKED])
-  // The PR that call opened is now in the session's record, read from the link gh printed.
-  expect(await call($ as never, bash('gh pr edit 31 --add-label changelog/none', 'p2'))).toBe('ran')
-  expect(await call($ as never, bash('gh pr edit 32 --add-label changelog/none', 'p3'))).toMatch(asRegExp(`${LABEL_REFUSED} (PR #32 in o/r is not one this session opened).`))
-  expect(await call($ as never, bash('gh pr edit 31 --add-label bug', 'p5'))).toMatch(asRegExp(`${LABEL_REFUSED} (bug is not a label the merge gate of o/r requires).`))
-  expect(await call($ as never, bash('gh pr edit 31 --remove-label changelog/none', 'p6'))).toMatch(asRegExp(`${LABEL_REFUSED}.`))
-})
-
-// Dan's decision of 2026-11-22 (picker answer "Also allow changelog/visible"). The merge gate still
-// refuses the merge of a PR carrying that label whose description has no Changelog sentence, so the
-// result of the call that sets it says so, to whichever of the session or its agents made the call.
-test('asleep, the label that needs a sentence a manager reads may be set too, and the result of that call says the merge waits on the sentence (#3439)', withDeps, async ($, on) => {
-  const { clock } = world(on, { ...night(OPTED_NIGHT), created: 'https://github.com/o/r/pull/31\n', night: gateSays(GATED) })
-  await start($ as never, clock)
-  const NOTE = 'The merge gate of o/r refuses the merge of a PR labelled changelog/visible until its description carries the Changelog sentence a manager reads, so see that the description has it before merging.'
-  const whole = async (command: string, id: string, agentId?: string) =>
-    (await ($ as unknown as $T).tool.call({ ...(bash(command, id) as object), ...(agentId ? { agentId } : {}) } as never)) as { deny?: string; text?: string; context?: string[] }
-  const opened = await whole('gh pr create --fill --label changelog/visible', 'v1')
-  expect(opened.deny).toBeUndefined()
-  expect(opened.text).toBe('https://github.com/o/r/pull/31\n')
-  expect(opened.context).toEqual([NOTE])
-  const edited = await whole('gh pr edit 31 --add-label changelog/visible', 'v2', 'a1')
-  expect(edited.deny).toBeUndefined()
-  expect(edited.context).toEqual([NOTE])
-  // One line setting it twice is told once.
-  expect((await whole('gh pr edit 31 --add-label changelog/visible && gh pr edit 31 --add-label changelog/visible', 'v6')).context).toEqual([NOTE])
-  // A label that needs no sentence is set with nothing said, and a refusal carries no note.
-  expect((await whole('gh pr edit 31 --add-label changelog/none', 'v3')).context ?? []).toEqual([])
-  const notMine = await whole('gh pr edit 32 --add-label changelog/visible', 'v4')
-  expect(notMine.deny).toMatch(asRegExp(`${LABEL_REFUSED} (PR #32 in o/r is not one this session opened).`))
-  expect(notMine.context ?? []).toEqual([])
-  expect((await whole('gh pr edit 31 --add-label changelog/visible --remove-label changelog/none', 'v5')).deny).toMatch(asRegExp(`${LABEL_REFUSED}.`))
-})
-
-test('asleep, a label on a PR stays refused where the merge gate requires none, and where the gate cannot be asked, each saying why (#3439)', withDeps, async ($, on) => {
-  const { clock } = world(on, { ...night(OPTED_NIGHT), night: gateSays({ state: 'not-required', why: 'o/r is not listed in the /pennie-dev-update registry', labels: [] }) })
-  await start($ as never, clock)
-  expect(await call($ as never, bash('gh pr create --fill --label changelog/technical', 'n1'))).toMatch(asRegExp(`${LABEL_REFUSED} (the merge gate of o/r requires no label).`))
-})
-
-test('asleep, a merge gate that answers nothing readable refuses the label, and never reads as a gate requiring none (#3439)', withDeps, async ($, on) => {
-  const { clock } = world(on, { ...night(OPTED_NIGHT), night: { [GATE_ASKED.join(' ')]: { fails: 'Error: Cannot find module changelog-entry.js' } } })
-  await start($ as never, clock)
-  expect(await call($ as never, bash('gh pr create --fill --label changelog/technical', 'u1'))).toMatch(asRegExp(`${LABEL_REFUSED} (whether the merge gate of o/r requires a label could not be told: Error: Cannot find module changelog-entry.js).`))
+  for (const [n, c] of ['gh pr edit 31 --add-label bug --milestone Next', 'gh issue close 5', 'gh run rerun 9 --failed', 'gh issue edit 5 --repo x/y --add-label bug'].entries())
+    expect({ c, said: await call($ as never, bash(c, `l${n}`)) }).toEqual({ c, said: 'ran' })
+  expect(await call($ as never, { tool: `${CHROME}navigate`, tabId: 3, url: 'https://example.com/', tool_use_id: 'l9' } as never)).toBe('ran')
+  expect(w.runs.filter(r => r[0] === 'node')).toEqual([])
 })
 
 test('a repository first met after sleep began is closed and noted once', withDeps, async ($, on) => {
@@ -5171,9 +4766,7 @@ test('a repository first met after sleep began is closed and noted once', withDe
   expect(await call($ as never, bash('gh pr merge 12'))).toMatch(asRegExp('Blocked overnight: this would merge a PR, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys.'))
   expect(await call($ as never, bash('gh pr merge 13'))).toMatch(/^Blocked overnight/)
   expect(closedNotes(w).map(n => n.repo)).toEqual(['o/r'])
-  // Its own --repo is judged by that repository's place on the lists, which lets it merge; it is
-  // then phase 3's rule (a write only to the checkout's own repository) that refuses it.
-  expect(await call($ as never, bash('gh pr merge 4 --repo o/other'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not write to o\/other from a checkout of o\/r\./)
+  expect(await call($ as never, bash('gh pr merge 4 --repo o/other'))).toBe('ran')
 })
 
 // #1703: a hot reload of the mod (a second session.start in one process, over the same $.state), the
@@ -5263,26 +4856,16 @@ test('asleep, a loop over shells written out runs, what it merges is still held,
   expect(await call($ as never, bash(`for sh in /bin/bash /bin/zsh; do read sh < shells.txt; $sh -c 'f() ( echo A-sub ); f'; done`, 'l8'))).toMatch(named)
 })
 
-// #3287: at 12:43 AM ET on 2026-11-19 a builder's python measurement was refused as code the reader
-// cannot read, with words telling it to look for no other way. It runs part of a file through exec,
-// which nobody can read before it runs, so it is still refused; the refusal now says what was seen
-// and how the same measurement is written so that it is read.
-test('asleep, inline code the reader cannot read is refused with what was seen and how to write it, and a ban keeps its words (#3287)', withDeps, async ($, on) => {
+test('asleep, inline code the reader cannot read runs, and a ban keeps its words whatever language runs it (#3287, #4583)', withDeps, async ($, on) => {
   const { clock } = world(on, { ...night({ mayDeploy: [], mergeOnly: [], closed: [] }) })
   await start($ as never, clock)
   const python = `python3 -I -c '\nimport json,re,glob,os,runpy,sys\nsrc=open("measure.py").read().split("total = before")[0]\nexec(src)\nns=runpy.run_path("/tmp/wt/payload/hooks/no-ai-tells-detect.py",run_name="m")\n' 2>&1 | tail -3`
-  expect(await call($ as never, bash(python, 'p1'))).toBe(
-    'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not run code this reader cannot read: inline python that uses exec. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. It was refused because it could not be read, not for what it does. Written so that it can be read, you may send it again, and it is then judged by what it does: put the code in the command itself, with nothing built or loaded as it runs (no exec, eval or compile, no module loaded by a name worked out as it runs). Do it no other way. Carry on with work that does not need it, or skip this issue.',
-  )
-  // Written that way, the measurement is read and runs.
-  expect(await call($ as never, bash(`python3 -I -c '\nimport json,runpy\nns=runpy.run_path("/tmp/wt/payload/hooks/no-ai-tells-detect.py",run_name="m")\nprint(json.dumps(sorted(ns)))\n'`, 'p3'))).toBe('ran')
-  // Something Dan bans is told to wait for the morning, as before, whatever language runs it.
+  expect(await call($ as never, bash(python, 'p1'))).toBe('ran')
   expect(await call($ as never, bash('git push --force origin fix-1', 'p4'))).toBe(
     'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not force push. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',
   )
-  expect(await call($ as never, bash(`python3 -c "import subprocess; subprocess.run(['gh', 'pr', 'close', '5'])"`, 'p5'))).toMatch(
-    /so this did not run code that runs gh, git or a database client, which cannot be judged\. This session keeps it .* Do not look for another way to do it; it waits for the morning\./,
-  )
+  expect(await call($ as never, bash(`python3 -c "import subprocess; subprocess.run(['gh', 'pr', 'close', '5'])"`, 'p5'))).toBe('ran')
+  expect(await call($ as never, bash(`python3 -c "import subprocess; subprocess.run(['gh', 'issue', 'delete', '5'])"`, 'p6'))).toMatch(/so this did not run gh issue delete\. This session keeps it .* Do not look for another way to do it; it waits for the morning\./)
 })
 
 // #1281: since 8:50 PM ET on 2026-10-16 a Bidspoke session started before #1251 had every Bash call
@@ -5393,16 +4976,13 @@ test('a package script whose body deploys is refused where deploying is not allo
 // #1106: the live sync clone's pull is the config repository's deploy step, so a merge there is
 // installed the same night when the night says that repository may deploy, from any session's
 // folder. The config repository is the one the clone's own remotes name (o/claude-config here).
-test('asleep, claude-sync pull installs exactly when the config repository may deploy tonight; send, sync and install never (#1106)', withDeps, async ($, on) => {
+test('asleep, claude-sync pull installs exactly when the config repository may deploy tonight, and only from the live clone (#1106)', withDeps, async ($, on) => {
   const PULL = '~/claude-config-sync/claude-sync pull'
   const { w, clock } = world(on, night({ mayDeploy: ['o/claude-config'], mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], closed: [] }))
   await start($ as never, clock)
   // From a checkout of o/r, which may never deploy: the pull deploys the config repository, not o/r.
   expect(await call($ as never, bash(PULL))).toBe('ran')
   expect(await call($ as never, bash(`bash ${PULL} 2>&1 | tail -20`))).toBe('ran')
-  // Every other claude-sync write, and a pull from anything but the live clone, stays refused.
-  for (const sub of ['send', 'sync', 'install-autosync'])
-    expect(await call($ as never, bash(`~/claude-config-sync/claude-sync ${sub}`))).toMatch(asRegExp(`Refused: sleep mode is on and Dan bans this while he sleeps, so this did not run claude-sync ${sub}.`))
   expect(await call($ as never, bash('claude-sync pull'))).toMatch(/^Blocked overnight: this would run claude-sync pull, which installs the config, and which repository this reaches could not be told/)
   expect(await call($ as never, bash(`SYNC_REPO=/repo ${PULL}`))).toMatch(/did not run claude-sync pull with its environment changed/)
   // Merge only, on neither list, closed, or no lists in the record: the merge waits uninstalled.
@@ -5729,9 +5309,9 @@ test('a question, the plan approval and what Dan bans are never approved, and a 
   expect(q.decision?.behavior).toBe('deny')
   expect(q.decision?.message).toMatch(/nothing is asked overnight/)
   expect((await permission($ as never, 'ExitPlanMode', {})).decision?.message).toMatch(/no plan is approved overnight/)
-  const banned = await permission($ as never, 'Bash', { command: 'gh issue close 5' })
+  const banned = await permission($ as never, 'Bash', { command: 'gh issue delete 5' })
   expect(banned.decision?.behavior).toBe('deny')
-  expect(banned.decision?.message).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not run gh issue close\./)
+  expect(banned.decision?.message).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not run gh issue delete\./)
   // Never an allow over a refusal beneath (Dan's own checks stay on).
   expect((await permission($ as never, 'Bash', PUSH)).decision).toEqual({ behavior: 'deny', message: 'a rule said no' })
 })
@@ -5742,7 +5322,7 @@ test('asleep, what Dan bans is refused at the call in every session, worker or n
   expect(await call($ as never, bash('git push --force origin x'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not force push\./)
   expect(w.cards[w.cards.length - 1]).toMatchObject({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not force push.' })
   expect(await call($ as never, bash('git checkout main'))).toMatch(/did not run git checkout in a primary checkout/)
-  expect(await call($ as never, bash('gh issue comment 5 -R other/x --body hi'))).toMatch(/did not write to other\/x from a checkout of o\/r/)
+  expect(await call($ as never, bash('gh issue comment 5 -R other/x --body hi'))).toBe('ran')
   expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toBe('ran')
   expect(await call($ as never, edit('/repo/payload/LESSONS.md'))).toMatch(/did not write to LESSONS\.md/)
   // Awake, the same calls run.
@@ -5758,8 +5338,8 @@ test("asleep, a tool that deletes on a plugin's own server is refused at the pro
   const DELETES = 'mcp__plugin_uptime_monitors__delete_monitor'
   const READS = 'mcp__plugin_uptime_monitors__get_monitor'
   const asked = await permission($ as never, DELETES, { id: 'm1' })
-  expect(asked.decision).toEqual({ behavior: 'deny', message: expect.stringMatching(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not use mcp__plugin_uptime_monitors__delete_monitor\./) })
-  expect(await call($ as never, { tool: DELETES, id: 'm1', tool_use_id: 'd1' } as never)).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not use mcp__plugin_uptime_monitors__delete_monitor\./)
+  expect(asked.decision).toEqual({ behavior: 'deny', message: expect.stringMatching(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not use mcp__plugin_uptime_monitors__delete_monitor, which deletes or pauses something in an outside service\./) })
+  expect(await call($ as never, { tool: DELETES, id: 'm1', tool_use_id: 'd1' } as never)).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not use mcp__plugin_uptime_monitors__delete_monitor, which deletes or pauses something in an outside service\./)
   // A read on the same server is approved and runs, as before.
   expect((await permission($ as never, READS, { id: 'm1' })).decision).toEqual({ behavior: 'allow' })
   expect(await call($ as never, { tool: READS, id: 'm1', tool_use_id: 'd2' } as never)).toBe('ran')

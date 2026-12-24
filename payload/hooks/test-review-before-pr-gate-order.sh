@@ -351,5 +351,128 @@ check_eq "with lib/pr-opening-check.sh missing an opening is refused, not passed
 check "naming the file" "lib/pr-opening-check.sh is missing" "$err"
 check_eq "and no lessons review was started" "0" "$(calls)"
 
+echo "where a repository has no suites and its CI takes the merge line's ahead start, the opening check's record is read too (#5640)"
+CIR="$WORKDIR/cirepo"; mkdir -p "$CIR/.github/workflows" "$CIR/engine"
+git init -q "$CIR"
+C(){ git -C "$CIR" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+C symbolic-ref HEAD refs/heads/main
+printf 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      ahead:\n        type: boolean\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"
+printf 'def create_event():\n    pass\n' > "$CIR/engine/sync.py"
+C add -A; C commit -q -m seed
+C remote add origin https://github.com/acme/sprocket.git
+C update-ref refs/remotes/origin/main "$(C rev-parse HEAD)"
+C symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+C checkout -q -b feat/sprocket
+printf 'def create_event():\n    raise OSError\n' > "$CIR/engine/sync.py"; C commit -q -am one
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+OC_KEY="$(bash -c ". '$DIR/lib/ai-review-common.sh'; ar_repo_key '$CIR'")"
+OC_BASE="$(C rev-parse refs/remotes/origin/main)"
+ci_review(){
+  KEY_WAS="$KEY"; KEY="$OC_KEY"
+  FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" start --gate push --dir "$CIR" --sha "$OC_SHA" --branch feat/sprocket >/dev/null 2>&1
+  wait_final "$OC_SHA" || bad "the fixture's clean review of the head never finished"
+  KEY="$KEY_WAS"
+}
+CI_CREATE='gh pr create --title "Sprocket fix" --body-file body.md'
+CIBIN="$WORKDIR/cibin"; mkdir -p "$CIBIN"
+cat > "$CIBIN/gh" <<'EOS'
+#!/usr/bin/env bash
+case "$*" in
+  "api repos/acme/sprocket"|"api repos/acme/sprocket/contents/.github/workflows?ref=main")
+    printf '%s\n' "$*" >> "$CI_GH_LOG"
+    [ ! -e "$CI_GH_DOWN" ] || { echo "gh: could not resolve host: api.github.com" >&2; exit 1; } ;;
+esac
+case "$*" in
+  "api repos/acme/sprocket") printf '{"default_branch":"main"}\n'; exit 0 ;;
+  "api repos/acme/sprocket/contents/.github/workflows?ref=main") printf '[{"name":"ci.yml","type":"file"}]\n'; exit 0 ;;
+esac
+exec "$CI_GH_REST" "$@"
+EOS
+chmod +x "$CIBIN/gh"
+export CI_GH_LOG="$WORKDIR/ci-gh-calls" CI_GH_DOWN="$WORKDIR/github-down" CI_GH_REST="$FAKEBIN/gh"
+export GH_ALLOWANCE_STATE_DIR="$WORKDIR/gha"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+export PATH="$CIBIN:$PATH"
+: > "$CI_GH_LOG"
+
+reset_state; new_tx
+fire "$CIR" "$CI_CREATE"
+check_eq "R1 a head whose repository's CI has not passed on it is refused" "2" "$rc"
+check "R1 as a check not passed, in the check's own words" "CHECK NOT PASSED: No opening check has run on $OC_SHORT" "$err"
+check "R1 naming the command that runs it" "lib/pr-opening-check.sh --dir " "$err"
+check_eq "R1 and no lessons review was started" "0" "$(calls)"
+
+reset_state; new_tx
+oc_record "state\tfailed\nstarted\t1000\nfailed\tci.yml\trun 777 of $OC_SHORT ended as failure: web tests (failure).\n"
+fire "$CIR" "$CI_CREATE"
+check_eq "R1 a head whose CI run failed is refused" "2" "$rc"
+check "R1 naming the workflow and the job that failed" "ci.yml: run 777 of $OC_SHORT ended as failure: web tests (failure)." "$err"
+
+reset_state; new_tx
+oc_record "state\tfailed\nstarted\t1000\nfailed\tci.yml\tno run of it for exactly $OC_SHORT was found\n"
+fire "$CIR" "$CI_CREATE"
+check_eq "R2 a head whose CI run could not be found for the exact commit is refused" "2" "$rc"
+check "R2 naming the workflow whose run was not found" "ci.yml: no run of it for exactly $OC_SHORT was found" "$err"
+
+reset_state; new_tx
+oc_record "state\tpassed\nbranch\tfeat/sprocket\nbase\tmain\t$OC_BASE\nstarted\t$(date +%s)\nended\t$(date +%s)\nnote\tci.yml passed as run 501\n"
+ci_review
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+fire "$CIR" "$CI_CREATE"
+check_eq "R1 a head its repository's CI passed on, origin holding it and its lessons review clean, opens" "0" "$rc"
+
+printf 'on:\n  pull_request:\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"; C commit -q -am "its CI has no hand start"
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE"
+check_eq "control: a head whose repository's CI cannot be started by hand opens with no opening check, as before" "0" "$rc"
+check "and the workflow that could not be run before the opening is said as it opens" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and has no workflow_dispatch trigger" "$out"
+
+printf 'on:\n  pull_request:\n  workflow_dispatch:\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"; C commit -q -am "its hand start declares no ahead input"
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE"
+check_eq "a head whose repository's CI has a hand start with no ahead input opens with no opening check: such a workflow is never started" "0" "$rc"
+check "and it is said as it opens" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and its workflow_dispatch declares no ahead input" "$out"
+
+printf 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      ahead:\n        type: boolean\njobs: {}\n' > "$CIR/.github/workflows/fresh.yml"; C add -A; C commit -q -m "a new workflow with the ahead input"
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE"
+check_eq "a head whose only ahead workflow is new on its branch opens with no opening check: GitHub cannot start it before it is on the default branch" "0" "$rc"
+check "and it is said as it opens" "NOT RUN BEFORE OPENING: fresh.yml runs on pull requests and is new on this branch" "$out"
+check "which workflows the default branch holds was read from GitHub (#5640)" "api repos/acme/sprocket/contents/.github/workflows?ref=main" "$(cat "$CI_GH_LOG")"
+
+printf 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      ahead:\n        type: boolean\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"
+C rm -q .github/workflows/fresh.yml; C add -A; C commit -q -m "its CI takes the ahead start, under the name the default branch holds"
+C update-ref refs/remotes/origin/old "$(C commit-tree "$(C hash-object -t tree /dev/null)" -m "from before any workflow")"
+C symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/old
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE --base main"
+check_eq "a stale origin/HEAD in the folder does not make a workflow new: GitHub's default branch holds it, so the head needs its pass (#5640)" "2" "$rc"
+check "said as a check not passed" "CHECK NOT PASSED: No opening check has run on $OC_SHORT" "$err"
+C symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+printf 'on:\n  pull_request:\n  workflow_dispatch:\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"
+printf 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      ahead:\n        type: boolean\njobs: {}\n' > "$CIR/.github/workflows/fresh.yml"
+C add -A; C commit -q -m "a new workflow with the ahead input, again"
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+: > "$CI_GH_DOWN"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE"
+check_eq "where GitHub cannot be read, a workflow is not taken for new on its branch and the opening is refused (#5640)" "2" "$rc"
+check "as a check not passed, saying what could not be read" "Which workflows the default branch holds could not be read from GitHub (GitHub did not answer for acme/sprocket: gh: could not resolve host" "$err"
+rm -f "$CI_GH_DOWN"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

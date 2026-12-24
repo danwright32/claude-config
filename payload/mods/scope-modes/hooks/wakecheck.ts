@@ -53,8 +53,6 @@ export const ROW_KINDS = {
   // Only one that needs him: filed without a required field, in a repository no session worked
   // tonight (a public one is seen by other people), or with the title of an open issue there.
   issue: 'Issue created overnight',
-  // The night's own work and changes from his own accounts are left out above, so what is left is
-  // another person's change or the milestone itself, which the overnight rules refuse.
   milestone: 'Milestone touched overnight',
   // Kept as they were: whether either can be dropped is Dan's to say (#3273). The
   // overnight rules refuse a write to LESSONS.md, but a night's merge of a branch written in the day,

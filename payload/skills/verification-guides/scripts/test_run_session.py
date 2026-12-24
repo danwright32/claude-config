@@ -261,11 +261,9 @@ class RunSessionTests(RunFixture):
             self.assertNotIn("Traceback", f.read(), "the second signal broke out of the stop")
 
     def test_a_stop_that_hung_is_cut_off_once_the_caller_is_gone(self):
-        # The state process 77733 was left in on 2026-11-26 (claude-config#3820): a stop was asked
-        # for, the supervisor began it and never finished. Here the stop hangs because the first ps
-        # the supervisor runs, to see whether serve's group is empty, is held by this test.
-        self.stand_in("ps", HELD_FIRST % {"python": sys.executable, "name": "ps", "before": "pass",
-                                          "then": 'os.execv("/bin/ps", ["ps"] + sys.argv[1:])'})
+        held = self.stand_in("ps-of-groups", HELD_FIRST % {"python": sys.executable, "name": "ps", "before": "pass",
+                                                           "then": 'os.execv("/bin/ps", ["ps"] + sys.argv[1:])'})
+        self.stand_in("ps", '#!/bin/sh\ncase "$*" in *pgid=*) exec "%s" "$@" ;; esac\nexec /bin/ps "$@"\n' % held)
         self.hold()
         # The scale makes a supervisor whose caller is gone give the stop no time at all before it
         # cuts the run off: this stop can never finish, so nothing is lost by not waiting for it.
