@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
-[ -r "${MA:-}" ] || { echo "FAIL: $(basename "$0"): MA [${MA:-}] is no readable merge line helper; the suite names the helper it tests in MA before loading this harness."; return 1; }
-WORKDIR="$(mktemp -d)"
+[ -r "${MA:-}" ] || {
+  echo "FAIL: $(basename "$0"): MA [${MA:-}] is no readable merge line helper; the suite names the helper it tests in MA before loading this harness. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/merge-ahead.XXXXXX")" && [ -d "$WORKDIR" ] && WORKDIR="$(cd "$WORKDIR" && pwd -P)" && [ -n "$WORKDIR" ] || {
+  echo "FAIL: $(basename "$0"): no scratch folder could be made under ${TMPDIR:-/tmp}, so there is nowhere to work. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 trap 'rm -rf "$WORKDIR"' EXIT
 
 pass=0; fail=0
@@ -30,8 +38,6 @@ done
 [ "$ep" = graphql ] && ep="graphql_$p"
 key="$(printf '%s_%s' "$m" "$ep" | tr -c 'A-Za-z0-9' '_')"
 n=$(( $(cat "$FX/$key.count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/$key.count"
-# <key>.snap names a file copied to <key>.snapped as it stood when this call came: what was on disk
-# before the write.
 [ -e "$FX/$key.snap" ] && cp "$(cat "$FX/$key.snap")" "$FX/$key.snapped" 2>/dev/null
 if [ -e "$FX/$key.status" ]; then
   [ -e "$FX/$key" ] && cat "$FX/$key"

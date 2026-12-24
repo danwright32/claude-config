@@ -17,7 +17,8 @@
 # stand in gh, a scratch home, gate, gate_bare, refused, as_merge and merge_gates, the merge gates
 # listed from the hooks block. mpr_zsh_words, mpr_zsh_forms and mpr_write_quiet_script are lines
 # of test-merge-push-route-zsh.sh, for it, -zsh-counts, -zsh-gates, -zsh-gates-push,
-# -zsh-gates-words, -zsh-gates-quoted, -zsh-gates-quoted-push and -zsh-gates-untold. Bodies are not indented, which keeps each
+# -zsh-gates-words, -zsh-gates-quoted, -zsh-gates-quoted-curl, -zsh-gates-quoted-push and
+# -zsh-gates-untold. Bodies are not indented, which keeps each
 # heredoc's end marker at the left margin, where bash looks for it.
 #
 # USE, in a suite:
@@ -48,8 +49,11 @@ case "$MPR_SUITE_SRC" in
   "") MPR_SUITE_FILE="" ;;
   *) MPR_SUITE_FILE="$PWD/$MPR_SUITE_SRC" ;;
 esac
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-push.XXXXXX")"
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-push.XXXXXX")" && [ -d "$WORK" ] && WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || {
+  echo "FAIL: $(basename "$0"): no scratch folder could be made under ${TMPDIR:-/tmp}, so there is nowhere to work. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 MPR_RESULT_DONE=0
 # A suite that ends with success before mpr_harness_result has rows that never ran, and says
 # nothing of them, so it ends failing and naming them. One that ends failing keeps its own code.

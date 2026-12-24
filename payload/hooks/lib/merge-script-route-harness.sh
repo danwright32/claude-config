@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 MSR_LIB="${BASH_SOURCE[0]%/*}"; [ "$MSR_LIB" != "${BASH_SOURCE[0]}" ] || MSR_LIB=.; MSR_LIB="$(cd "${MSR_LIB:-/}" && pwd)"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-script.XXXXXX")"
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-script.XXXXXX")" && [ -d "$WORK" ] && WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || {
+  echo "FAIL: $(basename "$0"): no scratch folder could be made under ${TMPDIR:-/tmp}, so there is nowhere to work. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 trap 'rm -rf "$WORK"' EXIT
 export MT_SIGNIN_LEDGER_DIR="$WORK/ledger"
 # shellcheck source=merge-target.sh

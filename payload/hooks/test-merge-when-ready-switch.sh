@@ -393,8 +393,7 @@ check_not "#4770 a branch that only holds merge-line/ further in is not refused 
 #     date (its hint). Once it takes the turn it asks how that test stands; once its own head's
 #     runs have finished it asks whether they stood on it. Every one of those is a child process
 #     call of the line's script, made only with the switch on, so these cases answer each from a
-#     stand in and check what the helper does with the answer. What the script itself does is
-#     test-merge-ahead-line.sh's, -turn.sh's, -kills-record.sh's, -kills.sh's and -kills-sweep.sh's.
+#     stand in and check what the helper does with the answer.
 # =================================================================================================
 # The stand in answers a subcommand from ls-<subcommand> in the world, one line a call and its last
 # line again once they run out, and runs the real script for any subcommand with no answers. Every
