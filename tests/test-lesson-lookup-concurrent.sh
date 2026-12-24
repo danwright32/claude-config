@@ -148,6 +148,19 @@ check "no hasher: refused, not exit 0" [ "$rc" -ne 0 ]
 check "no hasher: says the lookup failed" has "$out" "could not be looked up"
 check "no hasher: does not say no lesson has the id" bash -c '! grep -qF -- "has the id" <<< "$1"' _ "$out"
 
+num_home="$WORK/numeric-home"
+mkdir -p "$num_home"
+printf '# Build-time lessons\n\n## Proof over green\n\n- **L1. Rule 106 keeps its words when re wrapped.** Body.\n  (someproject#1)\n- **L2. Rule 2940 keeps its words when re wrapped.** Body.\n  (someproject#2)\n' > "$num_home/LESSONS.md"
+first_id="$(id_of "Rule 106 keeps its words when re wrapped.")"
+second_id="$(id_of "Rule 2940 keeps its words when re wrapped.")"
+check "control: both ids read as a number too large to hold ($first_id, $second_id)" \
+  bash -c '[[ "$1" =~ ^[0-9]+e[0-9]+$ && "$2" =~ ^[0-9]+e[0-9]+$ ]]' _ "$first_id" "$second_id"
+kept_home="$CHOME"; CHOME="$num_home"
+out="$(lookup lesson "$second_id" 2>&1)"
+CHOME="$kept_home"
+check "numeric looking ids: the second lesson is found by its own id ($second_id)" has "$out" "id: $second_id "
+check "numeric looking ids: and it is the second lesson's words, not the first's" has "$out" "Rule 2940 keeps its words"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
