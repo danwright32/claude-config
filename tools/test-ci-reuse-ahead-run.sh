@@ -16,6 +16,7 @@ pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
 check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:800}"; fi; }
+check_not(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must not contain: $2"; echo "  actual: ${3:0:800}"; fi; }
 check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '${3:0:400}')"; fi; }
 
 command -v jq > /dev/null 2>&1 || {
@@ -64,6 +65,7 @@ GH
 chmod +x "$TMPROOT/bin/gh"
 
 n=0
+STEPS='steps: [{name: "Set up job", conclusion: "success"}, {name: "run the tests", conclusion: "success"}]'
 commit_json(){ jq -nc --arg s "$1" --arg t "$2" --args '{sha: $s, tree: {sha: $t}, parents: [$ARGS.positional[2:][] | {sha: .}]}' "$@"; }
 fresh(){
   n=$((n + 1)); C="$TMPROOT/case-$n"; mkdir -p "$C"; : > "$C/calls"
@@ -75,7 +77,7 @@ fresh(){
     '{id: 900, status: "completed", conclusion: "success", path: $wf, repository: {full_name: "owner/repo"}, head_repository: {full_name: "owner/repo"},
       head_sha: $a, head_branch: $b, event: "workflow_dispatch", run_attempt: 1, created_at: $at, actor: {login: "dan"}, triggering_actor: {login: "dan"},
       html_url: "https://github.com/owner/repo/actions/runs/900"}' > "$C/run-900.json"
-  jq -nc '{total_count: 2, jobs: [{name: "reuse", conclusion: "success"}, {name: "test", conclusion: "success"}]}' > "$C/jobs-900.json"
+  jq -nc "{total_count: 2, jobs: [{name: \"reuse\", conclusion: \"success\", $STEPS}, {name: \"test\", conclusion: \"success\", $STEPS}]}" > "$C/jobs-900.json"
 }
 edit(){ local f="$1"; shift; jq -c "$@" "$C/$f" > "$C/$f.new" && mv "$C/$f.new" "$C/$f"; }
 decide(){
@@ -97,6 +99,7 @@ fresh
 decide
 check_eq "the valid proof exits 0" "0" "$RC"
 check "the valid proof says reused" "reused=true" "$OUT"
+check "and which jobs it stands for" "reused-jobs=,test," "$OUT"
 check "and names the run" "reused-run=$RUN" "$OUT"
 check "and the commit that run tested" "reused-sha=$A" "$OUT"
 check "and where the run is" "reused-url=https://github.com/owner/repo/actions/runs/$RUN" "$OUT"
@@ -170,13 +173,29 @@ fresh; edit jobs-900.json '.jobs[1].conclusion = "skipped"'
 full "a job the run started ahead skipped" "job 'test' ended as skipped"
 fresh; edit jobs-900.json '.jobs = [.jobs[0]] | .total_count = 1'
 full "a job the run started ahead does not have" "has no job named 'test'"
-fresh; edit jobs-900.json '.jobs = [{name: "reuse", conclusion: "success"}, {name: "test (macos-26)", conclusion: "success"}, {name: "test (ubuntu)", conclusion: "skipped"}] | .total_count = 3'
+fresh; edit jobs-900.json "[{$STEPS}][0] as \$s | .jobs = [{name: \"reuse\", conclusion: \"success\"} + \$s, {name: \"test (macos-26)\", conclusion: \"success\"} + \$s, {name: \"test (ubuntu)\", conclusion: \"skipped\"} + \$s] | .total_count = 3"
 full "one of a job's matrix of runs skipped" "job 'test (ubuntu)' ended as skipped"
-fresh; edit jobs-900.json '.jobs = [{name: "reuse", conclusion: "success"}, {name: "test (macos-26)", conclusion: "success"}, {name: "test (ubuntu)", conclusion: "success"}, {name: "lint / eslint", conclusion: "success"}] | .total_count = 4'
+fresh; edit jobs-900.json "[{$STEPS}][0] as \$s | .jobs = [{name: \"reuse\", conclusion: \"success\"} + \$s, {name: \"test (macos-26)\", conclusion: \"success\"} + \$s, {name: \"test (ubuntu)\", conclusion: \"success\"} + \$s, {name: \"lint / eslint\", conclusion: \"success\"} + \$s] | .total_count = 4"
 REUSE_JOBS="test, lint" decide
 check "every run of a job's matrix passed, and a job called through another workflow: reused" "reused=true" "$OUT"
+check "and the jobs stood for are named one by one, for each job's own condition to read" "reused-jobs=,test,lint," "$OUT"
 fresh; REUSE_JOBS="test,lint" full "one of two jobs named is not in the run started ahead" "has no job named 'lint'"
 fresh; REUSE_JOBS="" full "no job named to stand for" "names no job"
+
+echo "nor for a job that passed with a step it did not run: a step a start by hand skips runs in neither run otherwise"
+fresh; edit jobs-900.json '.jobs[1].steps += [{name: "check the pull request base and head", conclusion: "skipped"}]'
+full "a job that passed with a step skipped" "job 'test' did not run its step 'check the pull request base and head' (skipped)"
+fresh; edit jobs-900.json "[{$STEPS}][0] as \$s | .jobs = [{name: \"reuse\", conclusion: \"success\"} + \$s, {name: \"test (macos-26)\", conclusion: \"success\"} + \$s, {name: \"test (ubuntu)\", conclusion: \"success\", steps: [{name: \"Set up job\", conclusion: \"success\"}, {name: \"upload the log\", conclusion: \"skipped\"}]}] | .total_count = 3"
+full "one of a job's matrix of runs passed with a step skipped" "job 'test (ubuntu)' did not run its step 'upload the log' (skipped)"
+fresh; edit jobs-900.json '.jobs[1].steps[1].conclusion = null'
+full "a job with a step that has no result" "job 'test' did not run its step 'run the tests' (no result)"
+fresh; edit jobs-900.json 'del(.jobs[1].steps)'
+full "a job whose steps the answer does not name" "names no step of job 'test'"
+fresh; edit jobs-900.json '.jobs[1].steps = []'
+full "a job with no steps" "names no step of job 'test'"
+fresh; edit jobs-900.json '.jobs[0].steps += [{name: "a step of another job", conclusion: "skipped"}]'
+decide
+check "a step skipped in a job that is not named does not count: reused" "reused=true" "$OUT"
 fresh; edit jobs-900.json '.total_count = 140'
 full "a run with more jobs than one page" "do not fit the one page read"
 fresh; edit jobs-900.json '.jobs = [{name: "reuse", conclusion: "success"}, {name: "testing", conclusion: "success"}] | .total_count = 2'
@@ -224,6 +243,10 @@ for pair in 'REUSE_REPO: ${{ github.repository }}' 'REUSE_EVENT: ${{ github.even
   check "it passes ${pair%%:*}" "$pair" "$action"
 done
 check "its reused output is the helper's" 'value: ${{ steps.decide.outputs.reused }}' "$action"
+check "and so is the list of jobs stood for" 'value: ${{ steps.decide.outputs.reused-jobs }}' "$action"
+check "it tells a workflow to gate each job on its own name" "!contains(needs.reuse.outputs.reused-jobs, ',<the job>,')" "$action"
+check "and to run the job when the decision itself failed or timed out" '!cancelled() && ' "$action"
+check_not "it no longer tells a workflow to gate on the one word, which skips a job nobody named" "reused != 'true'" "$action"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

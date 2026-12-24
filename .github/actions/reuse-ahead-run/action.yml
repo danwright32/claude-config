@@ -2,10 +2,15 @@ name: Reuse the run started ahead of this pull request
 description: >-
   Says whether this pull request run may stand on the run the opening check started ahead of the
   pull request, for exactly this head on exactly this base (tools/ci-reuse-ahead-run.sh,
-  danwright32/claude-config#5694). Gate each job named in jobs on reused != 'true'.
+  danwright32/claude-config#5694). Gate each job named in jobs on its own name, with the condition
+  !cancelled() && !contains(needs.reuse.outputs.reused-jobs, ',<the job>,')
+  so that a job left out of jobs still runs, and so does every job when this decision fails or
+  times out. A job is stood for only when every step of it ran to success in the run started
+  ahead, so a job with a step that a start by hand skips, or one that runs only on a failure, is
+  run again in full: put such a step in a job of its own to have the rest reused.
 inputs:
   jobs:
-    description: The names of the jobs this decision is for, separated by commas. Each must have run to success in the run started ahead.
+    description: The names of the jobs this decision is for, separated by commas. Each must have run every one of its steps to success in the run started ahead.
     required: true
   github-token:
     description: A token that can read this repository's Actions runs and its commits (actions read, contents read).
@@ -14,6 +19,9 @@ outputs:
   reused:
     description: The word true when the jobs named already passed for this exact head and base, and nothing otherwise.
     value: ${{ steps.decide.outputs.reused }}
+  reused-jobs:
+    description: The jobs stood for, each between commas (",test,lint,"), and nothing when none is. A job's own condition reads its name here.
+    value: ${{ steps.decide.outputs.reused-jobs }}
   reused-run:
     description: The id of the run stood on.
     value: ${{ steps.decide.outputs.reused-run }}

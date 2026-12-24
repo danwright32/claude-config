@@ -289,7 +289,9 @@ The work's GitHub organisations are never named in this repository (#1568), whic
 lesson's provenance is `name#123`, never `owner/name#123`, and a fixture invents its owner.
 `hooks/lib/work-names.py` is the one scanner for them. It holds the two organisation names only as
 sha256 hashes, and on a Mac with the dev update registry also checks the owner of every repository
-in it. It never prints a name it found, only where. It runs over the whole tree before every push
+in it. It never prints a name it found, only where. The one place a name is let through is a
+repository's own line in the list of repositories whose opening hold is on
+(`payload/hooks/lib/pr-opening-hold.tsv`, Dan's decision of 2026-12-23, under "The hold" below). It runs over the whole tree before every push
 and in CI (`tests/test-work-names-tree.sh`), and over what every send is about to publish: a send
 carrying a name is refused, naming the file and line, until it is gone. A send that cannot run the
 scanner is refused as well (#1621): python3 missing, the files it would publish not listable, or
@@ -8339,9 +8341,12 @@ workflow with no `workflow_dispatch` trigger, or with one that declares no `ahea
 the opening in a repository whose hold is switched on: `verdict` exits 8 and says
 `HELD BEFORE OPENING` for each, naming the file and what to add (under `on:`, a
 `workflow_dispatch:` whose `inputs:` declare `ahead`, `type: boolean`, `default: false`), the
-gate refuses the `gh pr create`, and a run of the check stops before it starts any CI. A workflow
-new on the branch, and one a pull request of the branch would not start, are still named and never
-held. A branch that adds the trigger is not held: the hold reads the head's own copy of each file.
+gate refuses the `gh pr create`, and a run of the check stops before it starts any CI. What is
+held is a workflow that lacks the trigger or the input, whether it is new on the branch or one a
+pull request of the branch would not start: that stops the pull request that adds such a
+workflow. One that has both is never held, and where it is new on the branch, or a pull request
+of the branch would not start it, it is named as not run, as before. A branch that adds the
+trigger is not held: the hold reads the head's own copy of each file.
 
 The hold is switched on one repository at a time, in `hooks/lib/pr-opening-hold.tsv`: one line a
 repository, holding its `<owner>/<name>`, the day it was switched on, the commit of its default
@@ -8350,6 +8355,23 @@ A repository with no line is not held, and the list ships empty, so on the day t
 was held anywhere. The list is read only where a head has a workflow to hold. One that is missing,
 or holds a line in any other shape, is never read as off: the verdict exits 2 and the run stops,
 naming the list and the line.
+
+Which repository a checkout is comes from origin's address as git holds it, in any form that
+names one: `https://` with or without a user, `ssh://` with or without a port, `git@host:` with
+GitHub's own host or an alias for it, with or without `.git` or a slash at the end. The owner and
+name are compared with the list without regard to case. While the list holds a line, an address
+that names no repository (a folder on disk, an owner alone, a longer path), or no origin at all,
+is never read as off either: the verdict exits 2 and the run stops, naming the address without
+any user or password in it.
+
+The list names every repository switched on in plain words, a work repository included. Dan,
+2026-12-23, asked where a work repository's switch on should be recorded given that this
+repository is public: "I don't care if repo names are public". So the work names scanner
+(`hooks/lib/work-names.py`) lets one thing through that it otherwise refuses: a line of
+`payload/hooks/lib/pr-opening-hold.tsv`, named from the root the scan was given, that is exactly
+a repository, a day, a commit and a count. Any other line of that file, the same line in any
+other file, and a work name in a commit message, a pull request or an issue are refused as
+before (`tests/test-work-names-tree.sh`).
 
 A line is written by the count, never by hand, and only once the repository's count reads zero:
 
@@ -8423,7 +8445,7 @@ above runs a repository's CI before the pull request opens, and opening it then 
 workflows again on the same two commits. `tools/ci-reuse-ahead-run.sh` decides, inside the pull
 request's own run, whether the jobs it is asked about already passed in the run the opening check
 started, and `.github/actions/reuse-ahead-run` is the action another repository's workflow calls
-to ask it (inputs `jobs` and `github-token`, output `reused`). It says yes only on proof, each
+to ask it (inputs `jobs` and `github-token`, outputs `reused` and `reused-jobs`). It says yes only on proof, each
 part read from GitHub at the moment of deciding, and every other answer, a call that fails
 included, is the run in full:
 
@@ -8437,8 +8459,19 @@ included, is the run in full:
    its head, in that order, and it holds exactly this run's tree. A run of another head, or of
    this head on another base, is never stood on;
 4. every job named in `jobs` is in that run and ended as success there, each run of a matrix
-   included. A job that run skipped, as a step that reads the pull request itself is skipped on a
-   start by hand, is never stood for, so the workflow names in `jobs` only the jobs it gates.
+   included, and every step of each ran to success. A job that passed with a step skipped is not
+   stood for: a step that reads the pull request itself is skipped on a start by hand, and stood
+   for it would run in neither run. GitHub's answer does not say why a step was skipped, so a
+   step that runs only on a failure counts the same, and a job that has one runs again in full
+   on every pull request. A workflow that wants the rest reused puts such a step in a job of its
+   own and leaves that job out of `jobs`.
+
+`reused-jobs` holds the jobs stood for, each between commas (`,test,lint,`), and a workflow gates
+each job on its own name: `if: ${{ !cancelled() && !contains(needs.reuse.outputs.reused-jobs,
+',test,') }}`. A job gated that way and left out of `jobs` runs, where a gate on the one word
+`reused` would skip it unread. `!cancelled()` is there because GitHub skips a job whose needed
+job failed unless its condition says otherwise, and a skipped required check counts as passed:
+with it, a decision that fails or times out is a run in full.
 
 A run started by hand never stands on another, so a reuse never chains. On a reuse the helper
 prints the line `lib/reuse-outcome.sh` matches, so the merge helper follows it to the run stood

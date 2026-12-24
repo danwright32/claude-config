@@ -104,15 +104,23 @@ jq -e '(.total_count | type) == "number" and (.jobs | type) == "array" and .tota
   || full "the jobs of run $run_id do not fit the one page read, so what it ran itself cannot be told."
 for name in "${wanted[@]}"; do
   ran="$(jq -r --arg n "$name" '[.jobs[] | select((.name // "") as $j | $j == $n or ($j | startswith($n + " (")) or ($j | startswith($n + " / ")))]
-    | if length == 0 then "none" else (map(select(.conclusion != "success")) | if length == 0 then "ran" else "\(.[0].name)\u001f\(.[0].conclusion // "no result")" end) end' <<< "$jobs" 2> /dev/null)" \
+    | if length == 0 then "none"
+      elif any(.[]; .conclusion != "success") then (map(select(.conclusion != "success"))[0] | "ended\u001f\(.name)\u001f\(.conclusion // "no result")")
+      elif any(.[]; (.steps | type) != "array" or (.steps | length) == 0) then (map(select((.steps | type) != "array" or (.steps | length) == 0))[0] | "nosteps\u001f\(.name)\u001f")
+      else ([.[] | .name as $j | .steps[] | select(.conclusion != "success") | "step\u001f\($j)\u001f\(.name // "with no name")\u001f\(.conclusion // "no result")"] | if length == 0 then "ran" else .[0] end)
+      end' <<< "$jobs" 2> /dev/null)" \
     || full "could not read the answer for the jobs of run $run_id."
-  case "$ran" in
+  IFS=$'\x1f' read -r how job what result <<< "$ran"
+  case "$how" in
     ran) ;;
     none) full "run $run_id has no job named '$name', so it did not run what this run would." ;;
-    *) full "in run $run_id job '${ran%%$'\x1f'*}' ended as ${ran##*$'\x1f'}, and a reuse stands only for jobs that run ran to success itself." ;;
+    ended) full "in run $run_id job '$job' ended as $what, and a reuse stands only for jobs that run ran to success itself." ;;
+    nosteps) full "the answer for run $run_id names no step of job '$job', so whether it ran every step this run would cannot be told." ;;
+    step) full "in run $run_id job '$job' did not run its step '$what' ($result), and a step a run started by hand leaves out would then run in neither run. A reuse stands only for a job whose every step ran to success." ;;
+    *) full "could not read the answer for the jobs of run $run_id." ;;
   esac
 done
 
 url="https://github.com/$repo/actions/runs/$run_id"
 echo "NOT RUN AGAIN. Tree $tree already passed in run $url on commit $run_head, which the opening check started ahead of this pull request on $branch for exactly head $head on base $base. These jobs are not run again in this run: $(IFS=,; printf '%s' "${wanted[*]}")." >&2
-printf 'reused=true\nreused-run=%s\nreused-sha=%s\nreused-url=%s\n' "$run_id" "$run_head" "$url"
+printf 'reused=true\nreused-jobs=,%s,\nreused-run=%s\nreused-sha=%s\nreused-url=%s\n' "$(IFS=,; printf '%s' "${wanted[*]}")" "$run_id" "$run_head" "$url"

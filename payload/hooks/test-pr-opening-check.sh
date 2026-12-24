@@ -2366,6 +2366,14 @@ check "H4 and so is the one this branch would not start" "Not run before the ope
 check_not "H4 neither is held" "HELD BEFORE OPENING" "$OUT"
 verdict
 check_eq "H4 and the verdict is a pass" "0" "$VRC"
+ci_workflow_plain > "$REPO/.github/workflows/fresh-plain.yml"
+printf 'on:\n  pull_request:\n    paths: [db/**]\njobs: {}\n' > "$REPO/.github/workflows/fresh-db.yml"
+G add -A; G commit -q -m "two more new workflows, neither of which takes the ahead start"
+verdict
+check_eq "H4 a workflow new on the branch that lacks the trigger or the input is held: only one that has both is let through" "8" "$VRC"
+check "H4 naming the new one with no ahead input" "HELD BEFORE OPENING: fresh-plain.yml runs on pull requests and its workflow_dispatch declares no ahead input" "$VOUT"
+check "H4 and the new one with no trigger, though this branch would not start it" "HELD BEFORE OPENING: fresh-db.yml runs on pull requests and has no workflow_dispatch trigger" "$VOUT"
+check_not "H4 the new one that has both is still not held" "HELD BEFORE OPENING: fresh.yml" "$VOUT"
 
 echo "H5 a branch that adds the trigger to each workflow is no longer held"
 mk_hold hold-fixed
@@ -2392,6 +2400,45 @@ check "H6 and the line is named" "line 1" "$VOUT"
 mk_ci hold-unneeded
 verdict
 check_eq "H6 a head with no workflow to hold never reads the list, so a bad list does not stop it" "4" "$VRC"
+export PR_OPENING_CHECK_HOLD_LIST="$HOLD_NONE"
+
+echo "H7 a repository on the list is held however origin spells its address, and an address that names no repository is never read as off"
+mk plain-forms bare
+mkdir -p "$REPO/.github/workflows"; printf 'on:\n  pull_request:\njobs: {}\n' > "$REPO/.github/workflows/tests.yml"
+G add -A; G commit -q -m "its workflow"
+LOCAL_ORIGIN="$(G config --get remote.origin.url)"
+export PR_OPENING_CHECK_HOLD_LIST="$HOLD_ON"
+for form in "https://github.com/acme/widget.git" "https://github.com/acme/widget" "https://github.com/acme/widget/" "https://github.com/acme/widget.git/" \
+  "https://dan@github.com/acme/widget.git" "ssh://git@github.com/Acme/Widget" "ssh://git@github.com/acme/widget.git" "ssh://git@github.com:22/acme/widget.git" \
+  "git@github.com:acme/widget.git" "git@github.com:acme/widget" "git@github-work:acme/widget.git" "github-work:acme/widget.git" "git@github.com:/acme/widget.git" "git://github.com/acme/widget.git"; do
+  G remote set-url origin "$form"
+  verdict
+  check_eq "H7 held with origin written as $form" "8" "$VRC"
+done
+G remote set-url origin "ssh://git@github.com/acme/other.git"
+verdict
+check_eq "H7 another repository, written the same way, is not held" "10" "$VRC"
+for form in "$LOCAL_ORIGIN" "file://$LOCAL_ORIGIN" "https://github.com/acme" "https://github.com/acme/widget/tree/main" "git@github.com:widget.git"; do
+  G remote set-url origin "$form"
+  verdict
+  check_eq "H7 an origin that names no repository ($form) is not read as off" "2" "$VRC"
+  check "H7 and the address is named ($form)" "$form" "$VOUT"
+  check_not "H7 nor is it said that no check is asked for ($form)" "no opening check is asked for" "$VOUT"
+done
+G remote remove origin
+verdict
+check_eq "H7 no origin at all is not read as off" "2" "$VRC"
+check "H7 saying there is none" "has no origin" "$VOUT"
+G remote add origin "$LOCAL_ORIGIN"
+export PR_OPENING_CHECK_HOLD_LIST="$HOLD_NONE"
+verdict
+check_eq "H7 while the list holds no repository, nothing can be held, so no address is asked for" "10" "$VRC"
+mk_hold hold-form
+G remote set-url origin "https://github.com/acme"
+export PR_OPENING_CHECK_HOLD_LIST="$HOLD_ON"
+ci_run
+check_eq "H7 the run stops too on an origin that names no repository" "2" "$RC"
+check_eq "H7 starting no CI" "0" "$(starts)"
 export PR_OPENING_CHECK_HOLD_LIST="$HOLD_NONE"
 
 

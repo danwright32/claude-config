@@ -1,159 +1,4 @@
 #!/usr/bin/env bash
-#
-# pr-opening-check.sh: before a pull request opens, bring its branch up to date with its base and
-# run on that head what would otherwise be found after it opened (claude-config#5136).
-#
-#   bash ~/.claude/hooks/lib/pr-opening-check.sh [--dir <folder standing on the branch>] [--base <branch>] [--ci-trial]
-#   bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir <checkout> --sha <commit> [--from <folder>] [--base <branch>] [--branch <branch>]
-#   bash ~/.claude/hooks/lib/pr-opening-check.sh count [--repo <owner>/<name>]... [--switch-on <owner>/<name>]
-#
-# Run it from the folder standing on the branch, or name that folder with --dir, in the background:
-# a round takes minutes, longer than one Bash call may run. review-before-pr-gate.sh refuses a
-# gh pr create whose head has no pass recorded here.
-#
-# WHY. A fix pushed after a pull request opened starts every check again. What sent a branch back
-# after opening was mostly known the moment it opened: a whole repository check that CI runs and the
-# push gate did not, a base that had moved, and the lessons review of the head the merge helper
-# makes when it brings the base in. A PreToolUse hook has a minute, and these take several, so the
-# work is this command's and the gate reads only its record.
-#
-# WHAT IT DOES, in order:
-#   1. Fetches the base (--base, else the branch's gh-merge-base setting, else origin's default
-#      branch, else main) and, where the branch does not hold its tip, merges it in. A merge that
-#      conflicts is undone and named: the branch is left as it was.
-#   2. Makes a throwaway clone of that head, borrowing this checkout's objects, told what is
-#      published the way the merge helper tells its own, so every check reads the commit and
-#      nothing a folder happens to hold beside it.
-#   3. Where the repository has whole repository checks (its checkout holds the push gate's own
-#      marker, payload/hooks/run-all-tests.sh, beside payload/hooks/scanners-before-push.sh), runs
-#      them there, all DERIVED, none listed here:
-#        every suite the head's own push gate selects (payload/hooks/scanners-before-push.sh asked
-#          for its listing), the ones it runs only when a push changes a suite included, since
-#          nothing here has that gate's minute to fit in, and the ones it lists AT-OPENING, too
-#          slow for every push and run here alone (claude-config#5161), and the suites the branch
-#          changes or that name a file it changes (WHAT READS THE BRANCH'S CHANGES), and the suites
-#          marked to run when a folder the branch changes does (A SUITE THAT READS A WHOLE FOLDER).
-#          The head's own runner
-#          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does, unless
-#          their cost is past what a run takes on (THE CEILING);
-#        the floor (.claude/scanners-floor.txt) against that listing, by the head's gate's own
-#          comparison, asked for in the same call: a floor that differs, or that the gate could
-#          not judge, fails with each line named, unless the base's own gate says the same of
-#          the base, which is main being red;
-#        every script a pull request workflow step runs on the pull request's base, or its base
-#          and head (lib/ci-direct-checks.py reads .github/workflows for them).
-#      Where it has none, starts the repository's own pull request CI in their place
-#      (claude-config#5640): each workflow of the head that runs on pull requests and whose
-#      workflow_dispatch declares the merge line's ahead input is started by
-#      lib/merge-ahead.sh opening on a commit of the base's tip and the exact head, on a branch
-#      under merge-line/, and waited for. A pull request workflow that cannot be started that way
-#      is named and not held, unless the repository's hold is on (README "The hold",
-#      claude-config#5694), and a repository with neither suites nor such a workflow is asked
-#      for nothing: `verdict` answers that no check is needed.
-#   4. Asks the lessons review of the head, the question the push gate asks, and waits for it.
-#   5. Records the result of step 3 for the exact head, and says what failed, each by name.
-#
-# The lessons review is asked and waited for here, and its answer is this command's exit, but it is
-# not in the record: the gate asks the review itself, in the one place that rule lives.
-#
-# MAIN ITSELF RED. A suite that fails on the head for a reason the base's own tip fails for is not
-# this branch's to fix, and holding the branch for it would hold every branch until main is
-# mended. So such a suite is run again on the base's tip, and its failure is set aside, named as
-# main being red in the record and by the gate as the pull request opens, only when all of this
-# holds: both runs printed a result line with a count of what failed; the runner named every check
-# that failed in each; and every check failing on the head fails on the base too, compared by the
-# checks' own FAIL lines (the clone each ran in read as one folder), never by how many failed. A
-# head run that crashed, printed no result line, was stopped at its wall clock, or could not be
-# measured is held against the branch whatever the base does: nothing says what it would have
-# found. The runner names a result by the suite's file name, so a failure is matched to a suite
-# only where one suite the push gate lists has that name; where two share it, it is held.
-# A failure set aside leaves the pass resting on the suites the report does not name as failed,
-# so every suite listed must have a result line of its own in the report (one left out is held),
-# and with nothing else held the runner must have exited as a run with failed suites does and
-# given a total of those failures out of every suite listed.
-#
-# THE RECORD is written and read through lib/ai-review-common.sh, signed under the secret the
-# lessons review keeps, so a file written by hand is never read as a pass; `verdict` says so when
-# it finds one. A run takes a lock on its head's record from reading it to writing that it is
-# running, so two runs started together cannot both find nothing running. The lock is
-# lib/pid-lock.sh's, a file naming its holder: it is taken over only once that holder has gone,
-# whatever its age, and by one waiter at a time. While a run goes, the record names the folder its
-# clones are in and the process group of everything it started.
-#
-# HOW LONG A PASS STANDS. `verdict` answers passed while the pass is under 24 hours old and the
-# head still merges cleanly with origin's base as this Mac last fetched it (git merge-tree, which
-# writes nothing into the repository here). It does not ask that the head hold the base's newest
-# commit: the base moves too often for a pass to outlive that. A run on a head that already holds
-# a pass, and still holds the base it has just fetched, runs no suite again and renews the pass.
-# A pass is for the base it was made against: `verdict --base <branch>` is asked for the base the
-# pull request names, so a pass made against another base is not one, and a run against another
-# base runs the checks again. With no base named, the run and `verdict` take the one gh opens a
-# pull request on (default_base): the gh-merge-base setting of the branch it opens from, which
-# `verdict --branch` names and which is otherwise the branch the run recorded, else origin's
-# default branch, else main. A pass stamped later than the clock reads now has no age to go by
-# and is not one.
-#
-# WHAT IT SAYS WHILE IT RUNS, each line beginning with how long it has run:
-#   STARTED         once, naming the branch, the head and what will run
-#   STILL RUNNING   every PR_OPENING_CHECK_BEAT_SECONDS, with how many suites have finished
-#   PASSED          the record holds a pass for the head
-#   FAILED          one line a check that failed, then one saying nothing was recorded as passed
-#   NOT READ        one line a check whose exit could not be read: held against the branch as a
-#                   failure is, and never said as one
-#   STOPPED         it ended its own run at PR_OPENING_CHECK_DEADLINE_SECONDS, naming what it was
-#                   waiting on; everything it started is stopped, and nothing counts as passed
-#                   or it was ended by a signal it could answer: the same, as its last line
-# A run killed outright can stop nothing. Its record still says running, under a process that is
-# gone: `verdict` reads that as stopped without finishing, never as running, and it and the next
-# run in the repository stop the process groups that record names, remove its clones, and write
-# the record again as stopped with no process or group in it, under the head's lock, so nobody
-# tests those numbers again after the system has handed them to something else. A group is stopped
-# only while its first process is the one recorded, by when it began. One whose first process is
-# gone with others left is known by its number alone, so it is stopped only while the run that
-# named it began no longer ago than a run's own deadline and ten minutes; past that it is left.
-# Group 0, group 1 and the group the reader itself is in are never signaled. A first process the
-# reader could not look at (another account's) is there, so its group is left. Each group is
-# judged again, the same way, just before it is killed: a number can come to name another group
-# after the first look. One thing more says a group is still the one that was asked to end: a
-# process that was in it before it was asked is in it still. So a group whose first process went
-# when asked, leaving one that did not, is killed however old its record is, and one that holds
-# only processes never seen in it is left to the age above. A run killed in the moment between
-# starting a group and recording it leaves that one group.
-#
-# A run signals a job of its own only while the shell's table of jobs says it is running. The
-# shell collects a job the moment it ends, before the wait on it here, and from then its number
-# is free for any process. A job that ended when asked may leave a member of its group that did
-# not: the group alone is then killed, while the number names no process. A job that had ended
-# before the run stopped is signaled by nothing from this shell. What it left running in its
-# group is stopped by the watcher every job is started with, a process in the job's own group
-# that waits for the job to end, asks whatever else the group holds to end, and kills the group,
-# itself included, if something is still there five seconds later. It is not the job's child,
-# so the runner's own cleanup of its children on its way out (lib/kill-tree.sh) does not end it.
-# So a workflow script or a runner that exits and leaves a process behind has it stopped then,
-# whatever the script's exit was, and that exit is still the one the run reads. That exit is read
-# from a file the first process of the job's group writes, never from the shell's copy alone,
-# which the shell drops once it hands the job's number to a later child of its own. Where ps cannot
-# be read the watcher cannot tell whether anything was left, and it stops its group all the
-# same: that group holds only what the job started. Each thing it finds and does it says in the
-# job's output. A process that left the group (a session or
-# a group of its own) is out of the watcher's reach, as it is out of every stop's here, and a
-# watcher that was itself killed stops nothing: what its job leaves is then left, as before.
-#
-# EXIT: 0 passed, with the lessons review passed or ended as no review (too large, failed, timed
-# out), which the PASSED line then says. 1 a check failed or the review has findings.
-# 2 it could not run (no branch, uncommitted changes, no fetch, a conflict, the lock held).
-# 3 another run of the same head is going. `verdict` exits 0 passed, 1 failed, 3 running, 4 never
-# run, 5 stopped without finishing, 6 passed but the pass no longer stands or is for another base,
-# 7 a record is there that this command did not write, 8 held on a workflow nothing can run
-# before the opening, 10 not needed here, 2 the record could not be read. `count` exits 0 when
-# every repository was read and none has a workflow that is not ready, 1 when one has, 2 when a
-# repository or a list could not be read.
-#
-# The deadline, the beat, the poll, the 24 hours, the wait for a lock, the ten minutes and the
-# watcher's five seconds are settings, not measurements. A record is kept RECORD_KEEP_DAYS and removed by a later run. That is the age
-# lib/ai-review-common.sh removes the lessons review's own files at: the gate reads the two
-# together for one head, so a pass that left first would send a head back for a check while its
-# review still stood.
 
 set -uo pipefail
 case "${BASH_SOURCE[0]}" in */*) LIB_DIR="${BASH_SOURCE[0]%/*}" ;; *) LIB_DIR=. ;; esac
@@ -217,6 +62,28 @@ if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
   case "${PR_OPENING_CHECK_NOW:-}" in ''|*[!0-9]*) ;; *) now(){ printf '%s' "$PR_OPENING_CHECK_NOW"; } ;; esac
 fi
 
+usage(){
+  cat <<'USAGE'
+pr-opening-check.sh: before a pull request opens, bring its branch up to date with its base and
+run on that head what would otherwise be found after it opened (claude-config#5136).
+
+  bash ~/.claude/hooks/lib/pr-opening-check.sh [--dir <folder standing on the branch>] [--base <branch>] [--ci-trial]
+  bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir <checkout> --sha <commit> [--from <folder>] [--base <branch>] [--branch <branch>]
+  bash ~/.claude/hooks/lib/pr-opening-check.sh count [--repo <owner>/<name>]... [--switch-on <owner>/<name>]
+
+Run the first in the background: a round takes minutes. It exits 0 when the head passed, 1 when a
+check failed, the lessons review has findings or the head is held, 2 when it could not run, and
+3 when another run of the same head is going.
+verdict exits 0 passed, 1 failed, 2 the record could not be read, 3 running, 4 never run,
+5 stopped without finishing, 6 passed but the pass no longer stands or is for another base,
+7 a record this command did not write, 8 held on a workflow nothing can run before the opening,
+10 no check is needed here.
+count exits 0 when every repository was read and none has a workflow that is not ready, 1 when
+one has, 2 when a repository or a list could not be read.
+What each step does is in the README, under "A pull request opens only on a head its opening
+check passed".
+USAGE
+}
 verb=run; dir=""; base=""; sha=""; from=""; opens_from=""; ci_trial=""; count_repos=""; switch_on=""
 case "${1:-}" in verdict|run|count) verb="$1"; shift ;; esac
 while [ "$#" -gt 0 ]; do
@@ -236,7 +103,7 @@ while [ "$#" -gt 0 ]; do
     --repo=*) count_repos+="${1#--repo=}"$'\n'; shift ;;
     --switch-on) switch_on="${2:-}"; shift 2 || shift ;;
     --switch-on=*) switch_on="${1#--switch-on=}"; shift ;;
-    -h|--help) sed -n '3,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) printf '%s: unknown argument %s\n' "$SELF" "$1" >&2; exit 2 ;;
   esac
 done
@@ -479,10 +346,10 @@ ci_workflows(){
   return "$rc"
 }
 ci_unready(){ grep -E $'^(unstartable|noahead)\t' <<< "$1"; }
-ci_hold=""; ci_hold_since=""; ci_hold_why=""; ci_hold_slug=""
+ci_hold=""; ci_hold_since=""; ci_hold_why=""; ci_hold_slug=""; ci_hold_lines=0
 hold_lines(){
   local n=0 line
-  ci_hold_why=""
+  ci_hold_why=""; ci_hold_lines=0
   if ! [ -f "$HOLD_LIST" ] || ! [ -r "$HOLD_LIST" ]; then
     ci_hold_why="the list of the repositories whose hold is on, $HOLD_LIST, is missing or cannot be read. Reinstall the hooks with claude-sync pull"
     return 1
@@ -494,7 +361,23 @@ hold_lines(){
       ci_hold_why="line $n of the list of the repositories whose hold is on, $HOLD_LIST, is not a repository, the day it was switched on, the commit counted and how many workflows it had, separated by tabs. A line is written by this command's count --switch-on alone"
       return 1
     fi
+    ci_hold_lines=$(( ci_hold_lines + 1 ))
   done < "$HOLD_LIST"
+  return 0
+}
+hold_slug_of(){
+  local u="$1"
+  case "$u" in file://*) return 1 ;; esac
+  while [ "${u%/}" != "$u" ]; do u="${u%/}"; done
+  u="${u%.git}"
+  case "$u" in
+    *://*) u="${u#*://}"; case "$u" in */*) u="${u#*/}" ;; *) return 1 ;; esac ;;
+    /*|.*) return 1 ;;
+    *:*) u="${u#*:}"; u="${u#/}" ;;
+    *) return 1 ;;
+  esac
+  [[ "$u" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+  printf '%s' "$u"
 }
 hold_of(){
   ci_hold=""; ci_hold_since=""
@@ -503,14 +386,21 @@ hold_of(){
   [ -z "$ci_hold_since" ] || ci_hold=on
 }
 ci_hold_read(){
+  local url shown
   ci_hold=""; ci_hold_since=""; ci_hold_why=""; ci_hold_slug=""
   [ -n "$(ci_unready "$ci_plan")" ] || return 0
-  if ! ci_libs; then
-    ci_hold_why="lib/gh-poll.sh, lib/gh-allowance.sh, lib/merge-read.sh or lib/bounded-run.sh is missing beside this command, and origin's repository is read through them. Reinstall the hooks with claude-sync pull"
+  hold_lines || return 1
+  [ "$ci_hold_lines" -gt 0 ] || return 0
+  url="$(git -C "$1" config --get remote.origin.url 2>/dev/null)"
+  if [ -z "$url" ]; then
+    ci_hold_why="this checkout has no origin, so which repository it is cannot be told, and the list of repositories whose hold is on, $HOLD_LIST, is not empty. Give it the repository's address on GitHub: git remote add origin <address>"
     return 1
   fi
-  ci_hold_slug="$(cd "$1" && mt_remote_slug)"
-  [[ "$ci_hold_slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 0
+  if ! ci_hold_slug="$(hold_slug_of "$url")"; then
+    shown="$(sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#' <<< "$url")"
+    ci_hold_why="origin's address, $shown, does not name a repository as <owner>/<name>, so whether this is one of the repositories whose hold is on cannot be told ($HOLD_LIST). Set it to the repository's address on GitHub: git remote set-url origin <address>"
+    return 1
+  fi
   hold_of "$ci_hold_slug"
 }
 ci_held_words(){
