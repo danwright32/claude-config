@@ -1,7 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ASKED, type Asked } from './asked-questions.ts'
-import { NEEDS, asksQuiet, heldToReadable, issuesNamedIn, needsFault, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, withoutNeeds, writtenOnIssue } from '../hooks/pickers.ts'
+import { NEEDS } from '../hooks/mod-kit/needsdan.ts'
+import { asksQuiet, heldToReadable, issuesNamedIn, needsFault, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, withoutNeeds, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",

@@ -64,6 +64,7 @@ import {
   BEDTIME_HEADER,
   type Decision,
   decisionComment,
+  settledComment,
   decisionsIn,
   GO_TO_SLEEP,
   goalAnswer,
@@ -1040,12 +1041,13 @@ const postAnswer = async (
   issue: number,
   text: string,
   answer: string,
-  morning?: { by: string },
+  morning?: { by: string; settled?: boolean },
 ): Promise<{ posted: true; unkept?: string } | { failed: string }> => {
-  const body = decisionComment(text, answer, etDate(await $.clock.now()), morning ? 'morning' : 'bedtime')
+  const date = etDate(await $.clock.now())
+  const body = morning?.settled ? settledComment(text, answer, date) : decisionComment(text, answer, date, morning ? 'morning' : 'bedtime')
   const r = await ghAnyAccount($, ['issue', 'comment', String(issue), '--repo', repo, '--body', body], notFoundOnGitHub)
   if (!('stdout' in r)) return { failed: ghSaid(r.failures.find(f => !notFoundOnGitHub(f)) ?? (r.failures[0] as GhRun)) }
-  const kept = await writeWhole($, answeredPath(dir, repo, issue, text), `${JSON.stringify({ repo, issue, text, answer, at: await $.clock.now(), comment: r.stdout.trim(), ...(morning ? { by: morning.by } : {}) })}\n`)
+  const kept = await writeWhole($, answeredPath(dir, repo, issue, text), `${JSON.stringify({ repo, issue, text, answer, at: await $.clock.now(), comment: r.stdout.trim(), ...(morning ? { by: morning.by, ...(morning.settled ? { how: 'settled' } : {}) } : {}) })}\n`)
   return kept ? { posted: true, unkept: kept } : { posted: true }
 }
 
@@ -2193,6 +2195,18 @@ const morningIo = ($: EngineInterface): MorningIo => ({
     return { issues: there.issues, own: there.main === here.main }
   },
   questionAnswered: (dir, n, answer) => questionAnswered($, dir, n, answer),
+  questionSettled: (dir, n, answer) => questionAnswered($, dir, n, answer, true),
+  leftUnfiled: n => leaveUnfiled($, n),
+  his: async () => {
+    try {
+      const said = (await $.state.get({ plugin: 'picker-manners', key: 'said' })).value as unknown
+      const interview = (await $.state.get({ plugin: 'picker-manners', key: 'interview' })).value as unknown
+      return { said: Array.isArray(said) ? said.filter((x): x is string => typeof x === 'string') : [], interview: interview === true }
+    } catch (err) {
+      $.ui.log(`scope-modes: whether an interview is running could not be read (${msg(err)}), so every question noted overnight is asked`, { to: 'debug' })
+      return { said: [], interview: true }
+    }
+  },
 })
 
 // Phase 9 (#837), every session since #1285: a session's own morning, from the night's notes: its
@@ -2610,6 +2624,14 @@ const noteDeclined = async ($: EngineInterface, input: Record<string, unknown>, 
   }
 }
 
+const leaveUnfiled = async ($: EngineInterface, n: string): Promise<string | null> => {
+  const dir = offeredByNumber.get(n)
+  if (dir === undefined) return 'it is no proposed issue this morning offered'
+  const r = await addEntry($, dir, null, (at, by) => declinedEntry(by, at), s => s.state === 'filed' || s.state === 'declined')
+  if ('error' in r) return r.error
+  return !r.added && r.state.state === 'filed' ? 'it is filed already' : null
+}
+
 // ---- #3018: an overnight question is offered only while it is still open (decided in settled.ts) ----
 
 // Where a question's answer is kept: the answered folder the before bed round keeps its answers in.
@@ -2719,26 +2741,28 @@ const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, 
 }
 
 // One answer to question `n` of this morning, recorded: posted on its issue where it names one, else kept in the answered folder.
-const questionAnswered = async ($: EngineInterface, dir: string, n: string, answer: string): Promise<string[]> => {
+const questionAnswered = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<string[]> => {
   const a = askedByNumber.get(n)
   if (!a) return []
   const by = await $.session.id()
-  if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by)
-  const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by }
+  if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by, settled)
+  const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by, ...(settled ? { how: 'settled' } : {}) }
   const failed = await writeWhole($, answeredQuestionPath(dir, a.repo, a.q), `${JSON.stringify(record)}\n`)
-  if (failed) $.ui.log(`scope-modes: Dan's answer to "${a.q.text}" could not be recorded (${failed}), so a later morning may offer it again`, { to: 'debug' })
+  if (failed) $.ui.log(`scope-modes: ${settled ? 'what was settled on' : "Dan's answer to"} "${a.q.text}" could not be recorded (${failed}), so a later morning may offer it again`, { to: 'debug' })
   return []
 }
 
 // A morning answer on its issue (#4377), posted under a claim linked into place first, so of every
 // session that asks the question and is answered exactly one posts it, and never twice: the claim
 // stays once posted, and is taken away only when the post failed, so it can be posted when asked again.
-const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, repo: string, issue: number, q: NightQuestion, answer: string, by: string): Promise<string[]> => {
+const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, repo: string, issue: number, q: NightQuestion, answer: string, by: string, settled = false): Promise<string[]> => {
+  const his = settled ? 'What this session settled for' : "Dan's answer to"
+  const yours = settled ? 'What the session settled for you on' : 'Your answer on'
   const where = `${repo}#${issue}`
   const claims = `${dir}/morning-posts`
   const name = settledKey(repo, q)
   const failed = (why: string) => {
-    const s = `Your answer on ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), so it is not recorded as answered and is asked again.`
+    const s = `${yours} ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), so it is not recorded as answered and is asked again.`
     $.ui.toast(s)
     return [s]
   }
@@ -2751,24 +2775,24 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     const landed = await $.fs.exists(answeredQuestionPath(dir, repo, q)).catch(() => false)
     return [
       landed
-        ? `Dan's answer to ${n} is posted on ${where} already, by ${who}, so it is not posted again here.`
-        : `Dan's answer to ${n} was claimed for posting on ${where} by ${who}, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check ${where} for the decision.`,
+        ? `${his} ${n} is posted on ${where} already, by ${who}, so it is not posted again here.`
+        : `${his} ${n} was claimed for posting on ${where} by ${who}, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check ${where} for the decision.`,
     ]
   }
   if (linked !== 'linked') return failed(`the claim that keeps two sessions from posting it could not be written: ${linked.error}`)
-  const p = await postAnswer($, dir, repo, issue, q.text, answer, { by })
+  const p = await postAnswer($, dir, repo, issue, q.text, answer, { by, settled })
   if ('failed' in p) {
     const rm = await run($, ['rm', '-f', `${claims}/${name}`])
     return failed(rm.exitCode === 0 ? p.failed : `${p.failed}; its claim could not be taken away either (${rm.stderr.trim() || `rm exited ${rm.exitCode}`}), so it is not posted when asked again until ${claims}/${name} is removed`)
   }
-  const off = await checkOff($, repo, issue, q.text, answer)
-  const out = [`Dan's answer to ${n} ("${answer}") is posted on ${where} as his dated decision${off ? '' : ' and checked off in its Open questions'} by sleep mode: never post it again, and never pass it to another session.`]
+  const off = await checkOff($, repo, issue, q.text, settled ? `${answer}, settled without asking Dan` : answer)
+  const out = [`${his} ${n} ("${answer}") is posted on ${where} as ${settled ? 'settled without asking him' : 'his dated decision'}${off ? '' : ' and checked off in its Open questions'} by sleep mode: never post it again, and never pass it to another session.`]
   if (off) {
-    const s = `Your answer on ${where} is posted, but it could not be checked off in its Open questions (${off}), so the issue still shows it open.`
+    const s = `${yours} ${where} is posted, but it could not be checked off in its Open questions (${off}), so the issue still shows it open.`
     $.ui.toast(s)
     out.push(s)
   }
-  if (p.unkept) out.push(`Your answer on ${where} is posted, but the record that it was could not be kept (${p.unkept}), so a later morning may offer it again; it is not posted a second time.`)
+  if (p.unkept) out.push(`${yours} ${where} is posted, but the record that it was could not be kept (${p.unkept}), so a later morning may offer it again; it is not posted a second time.`)
   return out
 }
 
@@ -6049,7 +6073,7 @@ const sleepPromptNote = (r: SleepRecord, self: string, now: number) =>
   `Sleep mode is on until ${endSaid(r.until, now)}. ${r.workers?.includes(self) ? `This session is enrolled to work overnight. ${WORKER_NOTE}` : 'This session is not one of the overnight workers.'} ${ASLEEP_DELIVERY}`
 // What phase 3 (#834) does for a worker, and only that (L703).
 const WORKER_NOTE =
-  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. The one exception is a refusal that says auto mode's safety check gave no verdict: follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md."
+  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. The one exception is a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time: follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md."
 const HOME_NOTE = `Dan is back at the Mac: ${MODE_DEF.home.will} (${PAGE_TOOL}).`
 
 // Whether a prompt is Dan's own words, asked of mod-kit's one reader (#1135). One that cannot answer

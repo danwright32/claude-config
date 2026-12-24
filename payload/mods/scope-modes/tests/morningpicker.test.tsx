@@ -66,7 +66,7 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
   await clock.settle()
   const m = morningOf(w)[0] as string
   // One picker, built by the tool, in place of a picker a row.
-  expect(m).toContain("This morning's one picker: every row above that needs Dan is asked in ONE AskUserQuestion call, never a picker a row.")
+  expect(m).toContain("This morning's one picker: every row above that needs Dan is asked in ONE AskUserQuestion call, never a picker a row, and every other row is settled on your recommendation.")
   expect(m).not.toMatch(/in its own AskUserQuestion picker, one at a time, whether to do each now/)
   // The guard's sixteen are asked through the guard, and are no rows of this mod's.
   expect(m).toContain("16 of the night's questions are the bigger is better guard's own")
@@ -87,14 +87,14 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
 
   await turnStart($, 'morning')
   const rows = [
-    ...[1, 2, 3, 4, 5, 6, 7, 8].map(k => ({ n: `3.${k}`, kind: 'merge', says: `Pull request ${4520 + k} changes gate ${k}`, recommend: true, pr: 4520 + k, control: `what gate ${k} decides`, workCount: k === 2, yes: SIGN_OFF[0], no: SIGN_OFF[1] })),
-    ...[1, 2, 3, 4].map(k => ({ n: `4.${k}`, kind: 'do', says: `Merge pull request ${4602 + k}, held overnight`, recommend: false })),
-    { n: '7.1', kind: 'look', says: 'A milestone was touched overnight: look into it now', recommend: false },
-    { n: '9.1', kind: 'do', says: 'Delete the branch replaced-fix', recommend: false },
-    { n: '9.2', kind: 'do', says: 'Turn off the ci.yml workflow', recommend: false },
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(k => ({ n: `3.${k}`, kind: 'merge', says: `Pull request ${4520 + k} changes gate ${k}`, recommend: true, pr: 4520 + k, control: `what gate ${k} decides`, workCount: k === 2, needs: 'loosens-access', yes: SIGN_OFF[0], no: SIGN_OFF[1] })),
+    ...[1, 2, 3, 4].map(k => ({ n: `4.${k}`, kind: 'do', says: `Merge pull request ${4602 + k}, held overnight`, recommend: false, needs: 'spending' })),
+    { n: '7.1', kind: 'look', says: 'A milestone was touched overnight: look into it now', recommend: false, needs: 'design' },
+    { n: '9.1', kind: 'do', says: 'Delete the branch replaced-fix, the only copy of its work', recommend: false, needs: 'cannot-be-undone' },
+    { n: '9.2', kind: 'do', says: 'Turn off the ci.yml workflow', recommend: false, needs: 'spending' },
   ]
   // A row left out is refused: nothing that needs Dan is dropped.
-  expect((await tool4561($, { rows: rows.slice(1), beside: GUARD_BESIDE }, 'm0')).deny).toContain('every row that needs Dan is asked: 3.1 is missing')
+  expect((await tool4561($, { rows: rows.slice(1), beside: GUARD_BESIDE }, 'm0')).deny).toContain('every row this morning offered is asked or settled: 3.1 is missing')
   const made = await tool4561($, { rows, beside: GUARD_BESIDE }, 'm1')
   expect(made.deny).toBeUndefined()
   const built = inputIn(made)
@@ -178,12 +178,12 @@ test('a night whose only rows are questions asked alone gets an answer from the 
   expect(m).toContain('3.1 /repo: Which locale does the export use? (choices: US English / UK English / Decide later)')
   expect(m).toContain('3.2 /repo: What should the archive be called? (noted with no choices)')
   // Named as rows they are still refused, each sent to its own picker.
-  expect((await tool4561($, { rows: [{ n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: false, yes: 'US English', no: 'UK English' }], alone: ['3.2'] }, 'm0')).deny).toContain('row 3.1 was noted with 3 choices')
+  expect((await tool4561($, { rows: [{ n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: false, needs: 'only-dan-knows', yes: 'US English', no: 'UK English' }], alone: ['3.2'] }, 'm0')).deny).toContain('row 3.1 was noted with 3 choices')
   const told = await tool4561($, { rows: [], alone: ['3.1', '3.2'] }, 'm1')
   expect(told.deny).toBeUndefined()
   expect(told.result).toBe('No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask 3.1 and 3.2 now, each in its own AskUserQuestion picker, as the morning says.')
   // A call that names no row at all is still refused: every row that needs Dan is asked.
-  expect((await tool4561($, { rows: [] }, 'm2')).deny).toContain('every row that needs Dan is asked: 3.1 and 3.2 are missing')
+  expect((await tool4561($, { rows: [] }, 'm2')).deny).toContain('every row this morning offered is asked or settled: 3.1 and 3.2 are missing')
   const own = { questions: [{ question: '3.1 Which locale does the export use?', header: 'Locale', multiSelect: false, options: ['US English', 'UK English', 'Decide later'].map(label => ({ label, description: 'As noted overnight.' })) }] }
   answers[own.questions[0]?.question as string] = 'UK English'
   expect((await askPicker($, own as never, 'q1')).deny).toBeUndefined()
@@ -196,10 +196,10 @@ test('a subagent, a picker of several questions this mod did not build, and a ro
   expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
   await command($ as never, 'wake')
   await clock.settle()
-  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }], agentId: 'a1' }, 'm1')).deny).toContain('Only the main session')
-  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: '', recommend: false }] }, 'm1')).deny).toContain('row 4.1 needs "says"')
-  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }], beside: { source: 'scope-modes-morning:x', question: {} } }, 'm1')).deny).toContain('"beside" is not a question a guard handed over')
-  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }] }, 'm1')
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'spending' }], agentId: 'a1' }, 'm1')).deny).toContain('Only the main session')
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: '', recommend: false, needs: 'spending' }] }, 'm1')).deny).toContain('row 4.1 needs "says"')
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'spending' }], beside: { source: 'scope-modes-morning:x', question: {} } }, 'm1')).deny).toContain('"beside" is not a question a guard handed over')
+  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'spending' }] }, 'm1')
   const built = inputIn(made)
   expect(built.questions[0]?.options.map(o => o.label)).toEqual(['None: run nothing (Recommended)', '4.1 Merge pull request 4603'])
   // A call of several questions under the morning's source that is not the one this mod built and keeps.
@@ -214,7 +214,7 @@ test("a page that holds only the other guard's rows, pasted with none ticked, is
   expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
   await command($ as never, 'wake')
   await clock.settle()
-  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }], beside: GUARD_BESIDE }, 'm1')
+  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'spending' }], beside: GUARD_BESIDE }, 'm1')
   expect(made.deny).toBeUndefined()
   expect(made.result).toContain("The other guard's rows are on a page")
   const back = await tool4561($, { pasted: 'Morning ticks m1: none | other: none' }, 'm2')
@@ -238,5 +238,46 @@ test('a merge held in a worktree that is gone by the morning is still asked, and
   expect(m).toContain('4.2 ')
   expect(m).not.toContain('is gone')
 })
+test('a morning whose rows all settle asks Dan nothing: the session is told what to do and what to leave, and each question is recorded as settled by the session, never as his answer (#5715)', withDeps, async ($, on) => {
+  const notes = [noted4561({ cwd: '/repo', text: 'Which locale does the export use?', options: ['US English', 'UK English'] })]
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const rows = [
+    { n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: true, yes: 'US English', no: 'UK English' },
+    { n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: true },
+  ]
+  const made = await tool4561($, { rows }, 'm1')
+  expect(made.deny).toBeUndefined()
+  expect(made.result).toContain('No row of this morning needs Dan, so there is no picker to ask.')
+  expect(made.result).toContain('Do now, checking first that each is still needed: 3.1 (Which locale the export uses): US English; 4.1 (Merge pull request 4603).')
+  expect(made.result).toContain('"Decided for you"')
+  expect(made.result).not.toContain('exactly this input:')
+  const recorded = Object.entries(w.files).filter(([path]) => path.startsWith(`${SLEEP}/answered/`)).map(([, text]) => JSON.parse(String(text)) as { answer: string; how?: string })
+  expect(recorded.map(r => [r.answer, r.how])).toEqual([['US English', 'settled']])
+  expect(w.asked).toEqual([])
+  expect((await tool4561($, { rows }, 'm2')).deny).toContain('row 3.1 is no row this morning offered')
+})
+
+test('a morning with one row that needs him asks that row alone, and says what was settled beside it (#5715)', withDeps, async ($, on) => {
+  const answers: Record<string, unknown> = {}
+  const { w, clock } = world(on, { pickerAnswers: answers, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  expect(await call($ as never, bash('gh pr merge 4604 --squash', 'm2'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }, { n: '4.2', kind: 'do', says: 'Merge pull request 4604, which emails every customer', recommend: false, needs: 'message-to-people' }] }, 'm1')
+  expect(made.result).toContain('Leave as they are: 4.1 (Merge pull request 4603).')
+  const built = inputIn(made)
+  expect(built.questions).toHaveLength(1)
+  expect(built.questions[0]?.options.map(o => o.label)).toEqual(['None: run nothing (Recommended)', '4.2 Merge pull request 4604, which emails eve...'])
+  answers[String(built.questions[0]?.question)] = 'None: run nothing (Recommended)'
+  expect((await askPicker($, built, 'q1')).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+})
+
 // The last line of the file (#3446): its closing checks read every world above.
 closingChecks({ holds: ['morning'] })

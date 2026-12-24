@@ -138,12 +138,18 @@ test('what Dan ticked on the page is read back to him, and only his choice to re
   expect(askFault({ questions: back.questions, metadata: back.metadata })).toBeUndefined()
 })
 
+const mergeRow = merge
+const heldRow = held
+const his = (r: TickRow, needs: string) => ({ ...r, needs })
+
 test('the tool takes rows only where every row that needs Dan is there once, each said in plain words with a recommendation, a merge naming its control and the work MacBook count', () => {
+  const merge = (k: number) => his(mergeRow(k), 'loosens-access')
+  const held = (k: number) => his(heldRow(k), 'spending')
   const rows = [merge(1), held(1)]
   const offered = offeredFor(rows)
-  expect(rowsOf({ rows }, offered)).toEqual({ rows, alone: [] })
+  expect(rowsOf({ rows }, offered)).toEqual({ rows: [mergeRow(1), heldRow(1)], alone: [], settled: [] })
   const problem = (input: Record<string, unknown>, of: Offered = offered) => (rowsOf(input, of) as { problem?: string }).problem ?? ''
-  expect(problem({ rows: [merge(1)] })).toContain('every row that needs Dan is asked: 4.1 is missing')
+  expect(problem({ rows: [merge(1)] })).toContain('every row this morning offered is asked or settled: 4.1 is missing')
   expect(problem({ rows: [...rows, held(2)] })).toContain('row 4.2 is no row this morning offered')
   expect(problem({ rows: [merge(1), merge(1), held(1)] })).toContain('row 3.1 is given twice')
   expect(problem({ rows: [{ ...merge(1), control: undefined }, held(1)] })).toContain('row 3.1, a merge, needs "pr"')
@@ -154,7 +160,7 @@ test('the tool takes rows only where every row that needs Dan is there once, eac
   expect(problem({ rows: 'x' })).toContain('"rows" must be a list of rows')
   // A question noted with more or fewer than two choices is asked alone, and one with two is always a row.
   const three: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', ['A', 'B', 'C']], ['3.2', MERGE_CHOICES]]) }
-  expect(rowsOf({ rows: [merge(2)], alone: ['3.1'] }, three)).toEqual({ rows: [merge(2)], alone: ['3.1'] })
+  expect(rowsOf({ rows: [merge(2)], alone: ['3.1'] }, three)).toEqual({ rows: [mergeRow(2)], alone: ['3.1'], settled: [] })
   expect(problem({ rows: [merge(1), merge(2)] }, three)).toContain('row 3.1 was noted with 3 choices')
   expect(problem({ rows: [], alone: ['3.1', '3.2'] }, three)).toContain('row 3.2 has two choices, so it is a row to tick')
 })
@@ -162,13 +168,69 @@ test('the tool takes rows only where every row that needs Dan is there once, eac
 test('a question noted with no choices is never a row to tick: a tick would record words the session chose, so it is asked alone', () => {
   const open: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', []], ['3.2', MERGE_CHOICES]]) }
   const problem = (input: Record<string, unknown>) => (rowsOf(input, open) as { problem?: string }).problem ?? ''
-  const made = { n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: true, yes: 'US English', no: 'Leave it' }
+  const merge = (k: number) => his(mergeRow(k), 'loosens-access')
+  const made = { n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: false, needs: 'only-dan-knows', yes: 'US English', no: 'Leave it' }
   expect(problem({ rows: [made, merge(2)] })).toContain('row 3.1 was noted with no choices, so it is no row to tick: name it in "alone" and ask it in its own picker')
-  expect(rowsOf({ rows: [merge(2)], alone: ['3.1'] }, open)).toEqual({ rows: [merge(2)], alone: ['3.1'] })
+  expect(rowsOf({ rows: [merge(2)], alone: ['3.1'] }, open)).toEqual({ rows: [mergeRow(2)], alone: ['3.1'], settled: [] })
 })
 
 test('a question another guard worded is carried only where it reads as one under that guard\'s own source', () => {
   expect(besideOf(JSON.parse(JSON.stringify(BESIDE)))).toEqual(BESIDE)
   expect(besideOf({ ...BESIDE, rows: undefined })).toEqual({ source: BESIDE.source, question: BESIDE.question })
   for (const bad of [undefined, 'x', { ...BESIDE, source: 'scope-modes-morning:m9' }, { ...BESIDE, source: 'next issue' }, { ...BESIDE, question: { ...BESIDE.question, preview: 'x' } }, { ...BESIDE, question: 'x' }, { ...BESIDE, rows: [{ key: 't 1' }] }]) expect(besideOf(bad)).toBeUndefined()
+})
+
+const row = (n: string, more: Record<string, unknown> = {}) => ({ n, kind: 'look', says: `Report row ${n}`, recommend: true, ...more })
+const offers = (...ns: string[]): Offered => ({ required: new Map(ns.map(n => [n, n.startsWith('3.') ? ['US English', 'UK English'] : undefined])) })
+const ok = (input: Record<string, unknown>, offered: Offered, his?: { said: readonly string[]; interview: boolean }) => {
+  const read = rowsOf(input, offered, his)
+  if ('problem' in read) throw new Error(read.problem)
+  return read
+}
+const problem = (input: Record<string, unknown>, offered: Offered, his?: { said: readonly string[]; interview: boolean }) => {
+  const read = rowsOf(input, offered, his)
+  return 'problem' in read ? read.problem : ''
+}
+
+test('a row with no reason to ask Dan is settled on the recommendation given, however many are recommended, and only a row with one is asked (#5715)', () => {
+  const read = ok({ rows: [row('7.1'), row('7.2'), row('7.3', { recommend: false }), row('8.1', { needs: 'design' })] }, offers('7.1', '7.2', '7.3', '8.1'))
+  expect(read.settled).toEqual([
+    { n: '7.1', says: 'Report row 7.1', does: true },
+    { n: '7.2', says: 'Report row 7.2', does: true },
+    { n: '7.3', says: 'Report row 7.3', does: false },
+  ])
+  expect(read.rows.map(r => r.n)).toEqual(['8.1'])
+})
+
+test('a question noted overnight is settled with one of its noted choices, or in words where it was noted with none (#5715)', () => {
+  const pair = { yes: 'US English', no: 'UK English' }
+  expect(ok({ rows: [row('3.1', pair), row('3.2', { ...pair, recommend: false }), row('3.3', { answer: 'UK English' })] }, offers('3.1', '3.2', '3.3')).settled.map(s => s.answer)).toEqual(['US English', 'UK English', 'UK English'])
+  const many: Offered = { required: new Map([['3.1', ['A', 'B', 'C']], ['3.2', []]]) }
+  expect(ok({ rows: [row('3.1', { answer: 'C' }), row('3.2', { answer: 'Call it archive' })] }, many).settled.map(s => s.answer)).toEqual(['C', 'Call it archive'])
+  expect(problem({ rows: [row('3.1', { answer: 'D' }), row('3.2')] }, many)).toContain('row 3.1, a question noted overnight that you settle, needs "answer": one of its noted choices, word for word (A / B / C)')
+  expect(problem({ rows: [row('3.1', { answer: 'A' }), row('3.2')] }, many)).toContain('row 3.2, a question noted overnight that you settle, needs "answer": what you settled on, in one plain line')
+})
+
+test('a row whose reason is not on the short list, or is not true of it, is not asked (#5715)', () => {
+  expect(problem({ rows: [row('7.1', { needs: 'security' })] }, offers('7.1'))).toContain('row 7.1 gives "needs" as "security", which is no reason to ask Dan')
+  expect(problem({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix' })] }, offers('9.1'))).toContain('restore')
+  expect(problem({ rows: [row('7.1', { needs: 'only-dan-knows' })] }, offers('7.1'))).toContain('recommends an answer')
+  expect(ok({ rows: [row('7.1', { needs: 'only-dan-knows', recommend: false })] }, offers('7.1')).rows).toHaveLength(1)
+  expect(problem({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date' })] }, offers('7.1'))).toContain('"quote"')
+  expect(ok({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date' })] }, offers('7.1'), { said: ['No, let me pick the date.'], interview: false }).rows).toHaveLength(1)
+})
+
+test('while an interview he asked for is running, every question noted overnight is still his (#5715)', () => {
+  const his = { said: [], interview: true }
+  const read = ok({ rows: [row('3.1', { yes: 'US English', no: 'UK English' }), row('7.1')] }, offers('3.1', '7.1'), his)
+  expect(read.rows.map(r => r.n)).toEqual(['3.1'])
+  expect(read.settled.map(r => r.n)).toEqual(['7.1'])
+  expect(problem({ rows: [row('3.1', { answer: 'US English' })] }, offers('3.1'), his)).toContain('needs "yes" and "no"')
+})
+
+test('a row settled is held to the same facts as one asked: it is one this morning offered, given once, in plain words (#5715)', () => {
+  expect(problem({ rows: [row('7.9')] }, offers('7.1'))).toContain('row 7.9 is no row this morning offered')
+  expect(problem({ rows: [row('7.1'), row('7.1')] }, offers('7.1'))).toContain('row 7.1 is given twice')
+  expect(problem({ rows: [row('7.1', { says: '' })] }, offers('7.1'))).toContain('row 7.1 needs "says"')
+  expect(problem({ rows: [row('7.1')] }, offers('7.1', '7.2'))).toContain('7.2 is missing')
 })

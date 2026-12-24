@@ -9,6 +9,7 @@
 // is ticked or left only by an answer he gave: a question with no answer, words he typed, and a row
 // ticked beside the answer that ticks none leave every row of that question still to ask.
 import { MORNING_QUESTIONS, MORNING_SOURCE, TICK_ROWS, sameQuestion, ticksIn, type MorningCall, type MorningQuestion } from './mod-kit/morningpicker.ts'
+import { NEEDS, isNeedsKind, untrueReason } from './mod-kit/needsdan.ts'
 
 export const MORNING_TOOL = 'mcp__scope-modes__morning_picker'
 export const RECORD_TICKS = 'Record these ticks'
@@ -16,6 +17,7 @@ export const CHANGE_TICKS = 'Change the ticks'
 const RECOMMENDED = ' (Recommended)'
 const SAYS_MAX = 160
 const LABEL_SAYS = 44
+const ANSWER_MAX = 300
 const READ_BACK_ROWS = 8
 const KINDS = ['merge', 'do', 'look'] as const
 export type RowKind = (typeof KINDS)[number]
@@ -26,6 +28,9 @@ export type RowKind = (typeof KINDS)[number]
  * changes and whether it also needs the work MacBook count. A row that is a question noted
  * overnight (3.n) names the noted choice a tick records (`yes`) and the one no tick records (`no`).
  */
+export type SettledRow = { n: string; says: string; does: boolean; answer?: string }
+/** What only the session holds that a row's reason is checked against: what Dan typed, and whether an interview he asked for is running. */
+export type HisWords = { said: readonly string[]; interview: boolean }
 export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string }
 /** A question another guard worded, with the rows it offers on the page where it has more than it can list. */
 export type Beside = { source: string; question: MorningQuestion; rows?: { key: string; label: string; description: string }[] }
@@ -54,14 +59,26 @@ export const besideOf = (v: unknown): Beside | undefined => {
   return { source: v.source, question: q, ...(rows !== undefined ? { rows: (rows as { key: string; label: string; description: string }[]).map(r => ({ key: r.key, label: r.label, description: r.description })) } : {}) }
 }
 
-/** The rows a call to the tool names, or what is wrong with them: every row the morning must ask is there once, as a row to tick or as one asked alone. */
-export const rowsOf = (input: Record<string, unknown>, offered: Offered): { rows: TickRow[]; alone: string[] } | { problem: string } => {
+const reasonFault = (r: Record<string, unknown>, n: string, said: readonly string[]): string | undefined => {
+  if (!isNeedsKind(r.needs)) return `row ${n} gives "needs" as ${JSON.stringify(r.needs)}, which is no reason to ask Dan (the reasons are ${Object.keys(NEEDS).join(', ')}): leave "needs" out and the row is settled on your recommendation`
+  const says = String(r.says ?? '')
+  const untrue = untrueReason(r.needs, { question: says, labels: r.recommend === true ? [RECOMMENDED] : [], whole: [says, r.control, r.yes, r.no].filter(x => typeof x === 'string').join('\n'), quote: r.quote, said })
+  return untrue === undefined ? undefined : `row ${n}: "${r.needs}" is not true of it. ${untrue} Leave "needs" out and the row is settled on your recommendation`
+}
+
+/**
+ * The rows a call to the tool names, or what is wrong with them: every row the morning offered is
+ * there once, as a row to tick, as one asked alone, or as one settled without Dan because nothing
+ * about it needs him.
+ */
+export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: HisWords = { said: [], interview: false }): { rows: TickRow[]; alone: string[]; settled: SettledRow[] } | { problem: string } => {
   const faults: string[] = []
   const given: unknown[] = Array.isArray(input.rows) ? input.rows : []
   const alone = Array.isArray(input.alone) && input.alone.every(a => typeof a === 'string') ? (input.alone as string[]) : input.alone === undefined ? [] : null
   if (!Array.isArray(input.rows)) faults.push('"rows" must be a list of rows')
   if (alone === null) faults.push('"alone" must be a list of row numbers')
   const rows: TickRow[] = []
+  const settled: SettledRow[] = []
   const seen = new Set<string>()
   for (const r of given) {
     const n = isFields(r) && typeof r.n === 'string' ? r.n : ''
@@ -79,7 +96,18 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered): { rows
     if (merge && !(typeof r.pr === 'number' && Number.isInteger(r.pr) && r.pr > 0 && oneLine(r.control, 80) && typeof r.workCount === 'boolean'))
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
     // A row that is no row this morning offered is refused above.
-    if (n.startsWith('3.') && offered.required.has(n)) {
+    const noted = n.startsWith('3.')
+    if (r.needs === undefined && !(noted && his.interview)) {
+      const choices = offered.required.get(n) ?? []
+      const answer = r.answer ?? (r.recommend === true ? r.yes : r.no)
+      if (noted && offered.required.has(n) && !(oneLine(answer, ANSWER_MAX) && (!choices.length || choices.includes(answer))))
+        faults.push(`row ${n}, a question noted overnight that you settle, needs "answer": ${choices.length ? `one of its noted choices, word for word (${choices.join(' / ')})` : 'what you settled on, in one plain line'}`)
+      settled.push({ n, says: String(r.says ?? '').trim(), does: r.recommend === true, ...(noted ? { answer: String(answer ?? '').trim() } : {}) })
+      continue
+    }
+    const reason = r.needs === undefined ? undefined : reasonFault(r, n, his.said)
+    if (reason !== undefined) faults.push(reason)
+    if (noted && offered.required.has(n)) {
       // A tick records one of the two choices the note itself gave, and a question noted with none
       // has no words of its own to record.
       const choices = offered.required.get(n) ?? []
@@ -102,8 +130,25 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered): { rows
     else if (choices?.length === 2) faults.push(`row ${a} has two choices, so it is a row to tick, not one asked alone`)
   }
   const missing = [...offered.required.keys()].filter(n => !seen.has(n) && !(alone ?? []).includes(n))
-  if (missing.length) faults.push(`every row that needs Dan is asked: ${listOf(missing)} ${missing.length === 1 ? 'is' : 'are'} missing`)
-  return faults.length ? { problem: `The morning picker was not built: ${[...new Set(faults)].join('; ')}.` } : { rows, alone: alone ?? [] }
+  if (missing.length) faults.push(`every row this morning offered is asked or settled: ${listOf(missing)} ${missing.length === 1 ? 'is' : 'are'} missing`)
+  return faults.length ? { problem: `The morning picker was not built: ${[...new Set(faults)].join('; ')}.` } : { rows, alone: alone ?? [], settled }
+}
+
+const settledRow = (s: SettledRow): string => `${s.n} (${s.says})${s.answer === undefined ? '' : `: ${s.answer}`}`
+
+/** What the session is told of the rows settled without Dan: which to do, which to leave, and that he is told. */
+export const settledSaid = (settled: readonly SettledRow[]): string => {
+  if (!settled.length) return ''
+  const does = settled.filter(s => s.does)
+  const left = settled.filter(s => !s.does)
+  return [
+    `${settled.length === 1 ? 'One row is' : `${settled.length} rows are`} settled on your own recommendation, since nothing about ${settled.length === 1 ? 'it' : 'them'} needs Dan.`,
+    does.length ? `Do now, checking first that each is still needed: ${does.map(settledRow).join('; ')}.` : '',
+    left.length ? `Leave as they are: ${left.map(settledRow).join('; ')}.` : '',
+    'Tell him each under "Decided for you" in your reply, with what was not chosen and how to reverse it. If doing one turns out to delete something for good, reach other people or cost money, stop and ask him about that one.',
+  ]
+    .filter(Boolean)
+    .join(' ')
 }
 
 const NONE: Record<RowKind, (n: number) => string> = {

@@ -3218,7 +3218,7 @@ test('an action Dan bans while he sleeps, refused overnight, is put to Dan as a 
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: each is a row of this morning's one picker \(below\), where a tick does it now, and only what he ticks is done/)
+  expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: each is a row of this morning's one picker \(below\), done now where Dan ticks it, or where it needs nothing of him and you recommend it/)
   expect(m).toContain('9.1 delete the branch replaced-fix, and whether its work is merged could not be told. The call refused: git push origin --delete replaced-fix')
   expect(m).toContain('9.2 run gh issue delete. The call refused: gh issue delete 44 --yes')
   expect(m).not.toContain('9.3 ')

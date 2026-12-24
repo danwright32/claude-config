@@ -67,11 +67,12 @@ describe('morningPrompt: the summary and the morning pickers, on the session tha
   test('a worker summarises its own night first, once it has written Dan its first line', () => {
     expect(both).toMatch(/^Dan is up: sleep mode is off\.\nBefore you read anything, [^\n]+\nSummarise for him in a few plain lines what this session did overnight/)
   })
-  test("the issues go to the end of turn issue review's own multi select picker, each with what was proposed", () => {
+  test('the session files the proposed issues itself, each with what was proposed, and says which it left (#5715)', () => {
     expect(both).toContain('~/.claude/hooks/review/issue-review.md')
-    expect(both).toMatch(/ONE AskUserQuestion multiSelect picker/)
+    expect(both).not.toMatch(/multiSelect/)
+    expect(both).toContain('Name the ones you leave out in "unfiled" of mcp__scope-modes__morning_picker')
     expect(both).toContain('1.1 o/r: Date parse drops the zone [p1, bug + data-integrity, Ungrouped]')
-    expect(both).toMatch(/File only what he selects/)
+    expect(both).toMatch(/file each one worth filing yourself, without asking Dan/)
   })
   test('each lesson goes to the durable lesson picker, carrying its metadata word for word', () => {
     expect(both).toContain('~/.claude/hooks/durable-lesson-check.sh')
@@ -168,8 +169,8 @@ describe('morningPrompt sets what the overnight sessions wrote apart as data (#9
     expect(JSON.parse(meta)).toEqual({ source: 'durable-lesson', rule })
     expect(q.split(CLOSE).length - 1).toBe(1)
   })
-  test('the sentence names the two pickers the proposals may be offered through, and nothing else', () => {
-    expect(lines[open - 1]).toContain("the end of turn issue review's AskUserQuestion multiSelect picker")
+  test('the sentence names what may be done with the proposals, and nothing else', () => {
+    expect(lines[open - 1]).toContain('filed by you where you would file it (the issues, numbered 1.n)')
     expect(lines[open - 1]).toContain('the durable lesson picker')
   })
   // The summary is the line after the first line it writes Dan (#4384).
@@ -276,19 +277,19 @@ describe('morningPrompt in every session: its own questions and approvals as pic
     expect(morningPrompt({ worker: false, issues: [], lessons: [] }).split('\n')[0]).toBe('Dan is up: sleep mode is off. This session was not enrolled overnight, so it has nothing of its own to summarise.')
   })
   test('each question it noted with two choices is a row of the one picker, and any other is asked alone after it, from the data block (#4561)', () => {
-    expect(p).toContain('Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: each noted with two choices is a row of this morning\'s one picker (below), where a tick records one of its choices and no tick the other, word for word; one noted with more or fewer than two choices is named in that tool\'s "alone" and put to him in its own AskUserQuestion picker after the one picker')
+    expect(p).toContain('Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: each noted with two choices is a row of this morning\'s one picker (below), where a tick records one of its choices and no tick the other, word for word; one noted with more or fewer than two choices that needs him is named in that tool\'s "alone" and put to him in its own AskUserQuestion picker after the one picker')
     expect(p).not.toMatch(/put each to him in its own AskUserQuestion picker, one at a time/)
     expect(p).toContain('3.1 o/r #7: Which date format does the export want?')
   })
-  test('each merge or deploy the night held in it is a row of the one picker too, done only where he ticks it (#4561)', () => {
-    expect(p).toContain('What the night\'s merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning\'s one picker (below), where a tick does it now, and only what he ticks is done. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.')
+  test('each merge or deploy the night held in it is a row of the one picker too, done where he ticks it or where it needs nothing of him (#4561, #5715)', () => {
+    expect(p).toContain('What the night\'s merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning\'s one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.')
     expect(p).toContain('4.1 merge a pull request (o/r waits overnight: no merge). The call held: gh pr merge 31 --squash')
   })
   test('every row that needs Dan is asked in one call the morning picker tool builds, never a picker a row (#4561)', () => {
-    expect(p).toContain('This morning\'s one picker: every row above that needs Dan is asked in ONE AskUserQuestion call, never a picker a row. First tell him the night in a short summary. Then call mcp__scope-modes__morning_picker (load it with ToolSearch first: query "select:mcp__scope-modes__morning_picker") with "rows"')
+    expect(p).toContain('This morning\'s one picker: every row above that needs Dan is asked in ONE AskUserQuestion call, never a picker a row, and every other row is settled on your recommendation. First tell him the night in a short summary. Then call mcp__scope-modes__morning_picker (load it with ToolSearch first: query "select:mcp__scope-modes__morning_picker") with "rows"')
     expect(p).toContain('A merge also carries "pr", "control" (the control it changes, in a few words) and "workCount" (true where it also needs the work MacBook count)')
-    expect(p).toContain('It hands back the exact input to ask him with: send that and nothing else.')
-    expect(p).toContain('Only his choice in a dialog acts on a row, and one he leaves unticked is left.')
+    expect(p).toContain('Where a row is left to ask, it hands back the exact input to ask him with: send that and nothing else.')
+    expect(p).toContain('Only his choice in a dialog acts on a row asked, and one he leaves unticked is left.')
     expect(p).not.toContain('mcp__bigger-is-better__batch')
     // A morning with no row to ask names no picker tool.
     expect(morningPrompt({ worker: true, offers: false, issues: [], lessons: [] })).not.toContain('morning_picker')
@@ -346,7 +347,7 @@ describe('morningPrompt in every session: its own questions and approvals as pic
   })
   test("proposals read from the report are only this session's repository's and the lessons, where it names its repository (#1286 lessons review)", () => {
     const u = morningPrompt({ worker: true, issues: [], lessons: [], unread: 'EACCES', forRepo: 'acme/slate' })
-    expect(u).toMatch(/offer from there only the issues for acme\/slate, and the lessons/)
+    expect(u).toMatch(/take from there only the issues for acme\/slate, and the lessons/)
   })
   test("notes it could not read are said, sending it to the report for its own questions, never read as none", () => {
     const u = morningPrompt({ worker: false, offers: false, issues: [], lessons: [], unread: 'EACCES' })
@@ -397,11 +398,11 @@ describe('morningPrompt: proposals already handled are not offered again (#1389)
   test('one whose filing could not be checked is offered with the reason, and checked before filing', () => {
     const p = morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [], unchecked: 'gh: HTTP 502' })
     expect(p).toContain('1.1 o/r: T')
-    expect(p).toMatch(/Whether these proposed issues were already filed could not be checked \(gh: HTTP 502\): before filing each one Dan selects, run milestone-candidates\.sh as issue-review\.md says and drop any already filed\./)
+    expect(p).toMatch(/Whether these proposed issues were already filed could not be checked \(gh: HTTP 502\): before filing each one, run milestone-candidates\.sh as issue-review\.md says and drop any already filed\./)
   })
-  test('each selected issue is filed with its title exactly as proposed, so its claim is found', () => {
+  test('each issue filed is filed with its title exactly as proposed, so its claim is found', () => {
     const p = morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [] })
-    expect(p).toMatch(/File only what he selects, in the repository named, with gh issue create, each with its title exactly as proposed, so no other session files it again\./)
+    expect(p).toMatch(/File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again\./)
   })
   test('one Dan declined on an earlier morning is listed as declined, never as an option', () => {
     const p = morningPrompt({ worker: false, issues: [], lessons: [], declined: [issue({ repo: 'acme/bidspoke', title: 'Bid totals round twice' })], forRepo: 'acme/bidspoke' })
@@ -510,7 +511,7 @@ describe('morningPrompt puts what the report says needs Dan, and what sleep mode
     expect(q.split(same).length - 1).toBe(1)
   })
   test('each action sleep mode refused as banned is a row of the one picker, with the call it would make (#4561)', () => {
-    expect(p).toContain('numbered 9.n in the block below: each is a row of this morning\'s one picker (below), where a tick does it now, and only what he ticks is done. Sleep mode checked first whether each is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one he ticked.')
+    expect(p).toContain('numbered 9.n in the block below: each is a row of this morning\'s one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.')
     expect(p).toContain('9.1 delete a branch. The call refused: git push origin --delete replaced-fix')
     expect(p).toContain('9.2 close a pull request. The call refused: gh pr close 44')
   })
@@ -541,7 +542,7 @@ describe('morningPrompt puts what the report says needs Dan, and what sleep mode
   })
   test('anything a session kept for the morning outside the notes is to be delivered too', () => {
     expect(morningPrompt({ worker: true, issues: [], lessons: [] })).toMatch(
-      /Anything this session kept for Dan's morning outside the night's notes \(a scratchpad file of actions refused overnight, a list of things to ask him\) is his too: put each item to him now, as a picker of its own, one at a time\./,
+      /Anything this session kept for Dan's morning outside the night's notes \(a scratchpad file of actions refused overnight, a list of things to ask him\) is delivered now too\. Put to him only what needs him, .+ Each one asked is a picker of its own, one at a time\./,
     )
   })
   test('with nothing of this kind, nothing of it is said', () => {
@@ -601,7 +602,7 @@ describe('a woken session writes Dan a first line before anything else (#4384)',
     const first = m.search(FIRST)
     expect(first).toBeGreaterThan(-1)
     expect(first).toBeLessThan(m.indexOf('Summarise for him'))
-    expect(FIRST.exec(m)?.[1]).toBe("Sleep mode is off. This session's summary of the night is coming next, then what needs your answer.")
+    expect(FIRST.exec(m)?.[1]).toBe("Sleep mode is off. This session's summary of the night is coming next, then anything that needs your answer.")
   })
   test('a session not enrolled overnight is told its own line, first after the opening', () => {
     const m = morningPrompt({ worker: false, issues: [issue()], lessons: [] })
