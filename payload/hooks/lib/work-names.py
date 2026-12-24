@@ -143,6 +143,8 @@ WORK_PROJECTS = {
 # The two documents at the root a stranger reads first, which the file scan holds to the hashed
 # projects and the domains as well (claude-config#2252), as paths relative to the root.
 PUBLISHED_DOCS = ("README.md", "DESIGN.md")
+HOLD_LIST = os.path.join("payload", "hooks", "lib", "pr-opening-hold.tsv")
+HOLD_LIST_LINE = re.compile(r"[a-z0-9_.-]+/[a-z0-9_.-]+\t[0-9]{4}-[0-9]{2}-[0-9]{2}\t[0-9a-f]{40}\t[0-9]+")
 TOKEN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # The one remedy, said the same for a file and for a message (claude-config#1995).
 REMEDY = ("Replace the organisation with an invented one in a fixture, or drop it from prose and "
@@ -626,15 +628,15 @@ class Matcher:
         return found
 
 
-def scan_file(path, shown, matcher, hits):
+def scan_file(path, shown, matcher, hits, let_through=None):
     with open(path, "rb") as fh:
         data = fh.read()
     if b"\0" in data[:8192]:
         return
-    scan_text(data.decode("utf-8", errors="replace"), shown, matcher, hits)
+    scan_text(data.decode("utf-8", errors="replace"), shown, matcher, hits, let_through=let_through)
 
 
-def scan_text(text, shown, matcher, hits, odd=()):
+def scan_text(text, shown, matcher, hits, odd=(), let_through=None):
     """One file's or one message's text: a hit is `shown:line: source`, never the text itself. odd:
     listed names that are not one plain token (work_repo_names), found by odd_hit line by line."""
     text = text.lower()
@@ -642,6 +644,8 @@ def scan_text(text, shown, matcher, hits, odd=()):
     if not any(matcher.kind(t) for t in tokens) and not odd_hit(text, odd) and not matcher.domain(text):
         return
     for no, line in enumerate(text.splitlines(), 1):
+        if let_through is not None and let_through.fullmatch(line):
+            continue
         k = next((matcher.kind(t) for t in TOKEN.findall(line) if matcher.kind(t)), None)
         if not k and odd_hit(line, odd):
             k = "a work repository or owner name"
@@ -742,7 +746,8 @@ def main(argv):
         doc = published_doc(f, root)
         saw_doc = saw_doc or doc
         try:
-            scan_file(path, f, docs if doc else matcher, hits)
+            scan_file(path, f, docs if doc else matcher, hits,
+                      let_through=HOLD_LIST_LINE if root and at_root(f, root) == HOLD_LIST else None)
         except OSError as e:
             unreadable.append("%s (%s)" % (f, e.strerror or e))
     if saw_doc:
@@ -754,8 +759,12 @@ def main(argv):
 
 def published_doc(f, root):
     """True when the listed file is README.md or DESIGN.md at the root (claude-config#2252)."""
+    return at_root(f, root) in PUBLISHED_DOCS
+
+
+def at_root(f, root):
     rel = os.path.relpath(f, root) if root and os.path.isabs(f) else f
-    return os.path.normpath(rel) in PUBLISHED_DOCS
+    return os.path.normpath(rel)
 
 
 def read_texts(raw):

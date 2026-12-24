@@ -1,0 +1,52 @@
+name: Reuse the run started ahead of this pull request
+description: >-
+  Says whether this pull request run may stand on the run the opening check started ahead of the
+  pull request, for exactly this head on exactly this base (tools/ci-reuse-ahead-run.sh,
+  danwright32/claude-config#5694). Gate each job named in jobs on its own name, with the condition
+  !cancelled() && !contains(needs.reuse.outputs.reused-jobs, ',<the job>,')
+  so that a job left out of jobs still runs, and so does every job when this decision fails.
+  Put timeout-minutes on the step that calls this action, below the job's own. With it
+  a step stopped at its limit fails the job, and the gated jobs then run, where a job stopped at
+  the job's own limit ends as cancelled and the gated jobs are skipped, which a required check
+  counts as passed. A job is stood for only when every step of it ran to success in the run started
+  ahead, so a job with a step that a start by hand skips, or one that runs only on a failure, is
+  run again in full: put such a step in a job of its own to have the rest reused.
+inputs:
+  jobs:
+    description: The names of the jobs this decision is for, separated by commas. Each must have run every one of its steps to success in the run started ahead.
+    required: true
+  github-token:
+    description: A token that can read this repository's Actions runs and its commits (actions read, contents read).
+    required: true
+outputs:
+  reused:
+    description: The word true when the jobs named already passed for this exact head and base, and nothing otherwise.
+    value: ${{ steps.decide.outputs.reused }}
+  reused-jobs:
+    description: The jobs stood for, each between commas (",test,lint,"), and nothing when none is. A job's own condition reads its name here.
+    value: ${{ steps.decide.outputs.reused-jobs }}
+  reused-run:
+    description: The id of the run stood on.
+    value: ${{ steps.decide.outputs.reused-run }}
+  reused-sha:
+    description: The commit that run tested, a merge of this run's base and head.
+    value: ${{ steps.decide.outputs.reused-sha }}
+  reused-url:
+    description: Where that run is.
+    value: ${{ steps.decide.outputs.reused-url }}
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REUSE_REPO: ${{ github.repository }}
+        REUSE_EVENT: ${{ github.event_name }}
+        REUSE_SHA: ${{ github.sha }}
+        REUSE_HEAD: ${{ github.event.pull_request.head.sha }}
+        REUSE_AUTHOR: ${{ github.event.pull_request.user.login }}
+        REUSE_WORKFLOW_REF: ${{ github.workflow_ref }}
+        REUSE_RUN_ID: ${{ github.run_id }}
+        REUSE_JOBS: ${{ inputs.jobs }}
+      run: bash "$GITHUB_ACTION_PATH/../../../tools/ci-reuse-ahead-run.sh" >> "$GITHUB_OUTPUT"
