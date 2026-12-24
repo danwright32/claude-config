@@ -9217,7 +9217,7 @@ KEEP
     # payload copy git wrote before it, older than the next version git writes. A file left alone
     # can be OLDER than a payload copy git rewrote with the same bytes; that function returns early
     # on identical content, and an untouched old release is still judged stale once the repo moves
-    # on (both held in the #638 section of tests/test-claude-sync.sh, #790).
+    # on (#790).
     # kex is anchored paths here (held back files, new mod folders, refused skills), plus skills'
     # bare names, which mirror_rsync_add_any_depth keeps to the skills tree.
     mirror_rsync_add_any_depth "$d" "$(apply_source_dir "$d")" ${kex[@]+"${kex[@]}"}
@@ -17806,7 +17806,7 @@ report_account_limits_app(){
 # it level while it is behind.
 #
 # PRECONDITION, and it is what makes the missing commit case readable: this runs AFTER
-# pull_from_repo_or_die, from do_pull and from nowhere else. test-claude-sync.sh pins that, because
+# pull_from_repo_or_die, from do_pull and from nowhere else. Held to that, because
 # a caller added before the pull would make every message below claim something it had not
 # measured (L407, L11).
 #

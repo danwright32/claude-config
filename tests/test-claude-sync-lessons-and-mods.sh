@@ -796,11 +796,6 @@ MDB_LISTED=eps-mod CLAUDE_HOME="$MD2HB" SYNC_REPO="$MD2BB" SYNC_CLAUDE_BIN="$MDF
 check "#606 so the other Mac keeps its mod" "[ -f '$MD2HB/mods/eps-mod/.claude-plugin/plugin.json' ]"
 
 section "== a mod check that timed out notifies only on the fifth sync in a row for that mod (#3759) =="
-# The row for SYNC_MOD_CHECK_TIMEOUTS_TO_NOTIFY in DESIGN.md is proved here, at the shipped default:
-# four time outs in a row notify nobody, the fifth does, and in words that never say not loading.
-# Everything else about the record (status, an unreadable record, the outcomes that still notify at
-# once) is tests/test-sync-mod-check-timeouts.sh, kept out of this file for its length (#2463).
-# The stand in answers late the way the bound ends a validation: it raises the alarm it inherited.
 M59R="$WORK/mods3759-repo"; M59H="$WORK/mods3759-home"
 mkdir -p "$M59R/payload/mods/late-mod/.claude-plugin" "$M59H/mods/late-mod/.claude-plugin"
 printf '{ "name": "late-mod" }\n' > "$M59R/payload/mods/late-mod/.claude-plugin/plugin.json"

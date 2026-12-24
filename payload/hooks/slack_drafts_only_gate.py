@@ -8856,14 +8856,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             and not re.search(r"[$`'\"\\*?\[{~]", rest[0])
 
 
-# Where a judgement's time goes, for the suites that hold its cost (claude-config#3170). With
-# SLACK_GATE_PHASE_LOG naming a file, each of PHASES is timed, and one line is appended to that file
-# after the verdict is printed: each phase's time with the timed phases it called taken out ("self"),
-# its time as the outermost call of that name ("in"), and how many times it ran. Nothing else changes:
-# stdout carries the verdict as always, and nothing is written to stderr, which the wrapper reads
-# together with stdout (2>&1). Unset, nothing is timed at all. "Judge.x" names a method of Judge,
-# "sw.x" a function of the shell reader, and a bare name a function of this file; finer points are
-# added here, never with a profiler run beside the gate.
 PHASES = ("load_reader", "Judge.line", "Judge.judge_written", "Judge.sh_walk", "Judge.note_writes",
           "Judge.script", "Judge.every_file", "Judge.acts", "Judge.py_acts", "Judge.shell_acts",
           "Judge.content", "Judge.sh_known", "Judge.sh_bound_in", "Judge.made_from", "Judge.curl_defaults",
@@ -8871,8 +8863,6 @@ PHASES = ("load_reader", "Judge.line", "Judge.judge_written", "Judge.sh_walk", "
 
 
 class PhaseTimes:
-    """The timings PHASES asks for, kept while the gate runs and written once at the end."""
-
     def __init__(self, log):
         self.log = log
         self.started, self.cpu = time.perf_counter(), time.process_time()

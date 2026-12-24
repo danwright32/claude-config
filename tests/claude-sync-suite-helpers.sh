@@ -54,20 +54,6 @@ check(){
   if eval "$2"; then ok "$1"; else bad "$1 (expr: $2)"; fi
 }
 
-# Is this second argument shaped like an EXPRESSION this file can eval, rather than like the other
-# suite's result argument? Sets CHECK_SHAPE_WHY and returns 1 when it is not.
-#
-# A predicate rather than inline, so the probes below can watch it give BOTH answers without
-# failing the suite to do it (L1, L151).
-#
-# Refusing a leading `word=` was the first rule here and it was WRONG: an environment prefix is
-# exactly that shape, and this file writes `check "..." "CLAUDE_HOME=... bash ... pull"`
-# constantly. It rejected seven legitimate checks on the first full run. A rule that describes the
-# mistake must not also describe the commonest correct form (L104: a filter is tested against what
-# it has to PRESERVE, not only against what it has to catch).
-#
-# What is left is unambiguous, and it is the dangerous half: `eval` on captured output is arbitrary
-# execution rather than a wrong answer.
 CHECK_SHAPE_WHY=""
 check_expr_shape(){   # $1 = the expression
   CHECK_SHAPE_WHY=""
@@ -109,22 +95,6 @@ line_has(){   # $1 = captured output   $2.. = patterns that must ALL appear on O
   [ -n "$_lh_cur" ]
 }
 
-# out_lacks <captured output> <ERE> [i] : true when the output does NOT match.
-#
-# Two hazards in one helper, because the four call sites below had both.
-#
-# First, `printf %s "$out" | grep -q PATTERN` under `set -o pipefail` can report a
-# failure that never happened: grep -q leaves on its first match, printf is killed by
-# SIGPIPE, and the pipeline takes its status. Measured on this hardware by
-# test-pipefail-shortcircuit.sh: exit 141 over a 3.7MB producer while a direct read of
-# the same content found the match, clean at 64KB and firing at 256KB. A herestring
-# has no producer process to kill, so there is nothing for SIGPIPE to reach.
-#
-# Second, and worse for a NEGATED check, empty output makes the match fail and the
-# negation therefore succeed, so the assertion passes while proving nothing about a
-# message that was never produced (L98). Empty output refuses here instead, and says
-# so, because a vacuous pass on "no line claims X" is indistinguishable from the line
-# genuinely being absent.
 out_lacks(){   # $1 = captured output   $2 = ERE   $3 = "i" for case-insensitive
   local _ol_out="$1" _ol_pat="$2" _ol_ci="${3:-}"
   if [ -z "$_ol_out" ]; then
@@ -163,10 +133,6 @@ date_minus_days_stamp(){   # $1 = days
   date -v-"${1}"d '+%Y%m%d%H%M' 2>/dev/null || date -d "${1} days ago" '+%Y%m%d%H%M' 2>/dev/null
 }
 
-# A settings.json registering the given commands, for the sections about hook registrations (#300,
-# #359, #360). Here rather than in the first of them, because a sharded run puts the later two in
-# shards that never run #300, and there each call said `command not found` and its case never ran
-# while the suite stayed green (claude-config#1044).
 sh_settings(){ # sh_settings <home> <command...>   -> a settings.json registering those commands
   local home="$1"; shift
   python3 - "$home/settings.json" "$@" <<'PY_SET'
@@ -257,16 +223,7 @@ suite_guard_seams(){
   # that does not exist, so no run reads the operator's own ~/.claude.json;
   # tests/test-status-deferred-plugin-servers.sh is the suite about that check.
   export SYNC_CLAUDE_JSON="$WORK/no-such-directory/claude.json"
-  # No trap here any more. It used to remove WORK and would now REPLACE suite_cleanup, silently
-  # leaving the deadline watchdog running after every run, which is the precise defect #21 shipped
-  # once already. suite_cleanup removes WORK as well, so this is one handler doing all of it.
 
-  # Redirect the shell rc for the WHOLE suite, not just the alias tests. install-autosync
-  # installs the claudesync alias, and the older autosync tests below call it without
-  # setting this, so a default of ~/.zshrc means the suite edits the real shell config of
-  # whoever runs it. It did exactly that, appending aliases pointing at temp dirs. A test
-  # must be structurally unable to touch live config, so the safe value is the default
-  # here and individual tests override it only to point at another throwaway file.
   export SYNC_ZSHRC="$WORK/zshrc-guard"
   # The tool's scratch root, for the WHOLE suite, and for the same reason as the two seams around it
   # (claude-config#314). It defaults to the shared temp directory, which belongs to the machine, and

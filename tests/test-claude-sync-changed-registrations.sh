@@ -17,17 +17,6 @@ SCRIPT="$_suite_root/claude-sync"
 export SCRIPT
 
 section "== a changed field of a registration both sides hold is carried, in both directions (onFailure) =="
-# merge_hook_blocks named a registration by its command and nothing else, and kept PRIMARY's copy of
-# every command primary held. So a change to any other field of a registration both sides already
-# had was invisible to it, and the side that ran first won. On 2026-10-29 PR #1889 added
-# "onFailure": "block" to the scanners gate; this Mac had pulled that commit but held it unapplied
-# while its tests ran, and at 05:00 the watcher's send merged this Mac's config (primary, without
-# the field) over the payload (secondary, with it) and pushed 62f2b1c4, deleting exactly that line
-# from main. The #300 and #409 sections above only ever add or remove a whole registration, so
-# neither could see it.
-#
-# The field is carried whatever it is called: a field nothing in claude-sync has heard of travels
-# the same way, so the next one Claude Code adds is not dropped either (L620).
 unset SYNC_NO_GIT
 OFB="$WORK/onfailure-bare.git"; git init -q --bare "$OFB"
 OFA_R="$WORK/onfailure-repoA"; git clone -q "$OFB" "$OFA_R" 2>/dev/null

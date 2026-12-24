@@ -10397,23 +10397,6 @@ check "#41 and one a heading shares, in either position" \
 check "#41 and does not answer a shorter number with a longer one" \
   "! _cite_found '#16' \"\$_cite_probes\" && ! _cite_found '#4' \"\$_cite_probes\""
 check "#41 the heading scan really read the headings" "[ \"\$_sec_seen\" -ge 40 ]"
-# Every default of the shape a threshold has, from BOTH files, as "NAME VALUE" pairs. Comments are
-# stripped first, or prose quoting a number satisfies the check that the number is current, and a
-# guard that is green on its own explanation is indistinguishable from one that works (L103).
-# POLL_INTERVAL is in the list since #206. Both poll intervals are thresholds in every sense that
-# matters here: each is a default in the code that this table describes, and each was a hard coded
-# constant before it was a setting, which is the state the table exists to end. The value may now
-# carry a decimal point, because one of them is a tenth of a second and an integer only pattern
-# would have skipped it silently rather than reporting it as undocumented (L98).
-#
-# POLL_INTERVAL and not INTERVAL, and the reason is written here rather than left to be inferred
-# (L233). Widening to INTERVAL also catches SYNC_INTERVAL, the receive timer's period, which is a
-# product decision about how often to sync and not a multiple of anything anybody measured. Every
-# row in this table states what its number is derived FROM, so a row for that one would have to
-# invent a derivation. It is tracked separately as its own README accuracy question rather than
-# being quietly exempt.
-# The suite pile library is read too: its two limits are status's thresholds, moved there so the
-# per prompt notice could share them (#466), and leaving it out would exempt them.
 _thresholds(){
   sed 's/#.*//' "$SCRIPT" "${SUITE_SOURCES[@]}" "$(dirname "$SCRIPT")/payload/hooks/lib/suite-pile.sh" \
     | grep -ohE '\$\{(SYNC|SUITE)_[A-Z_]*(MAX_AGE|TIMEOUT|MAX_DEPTH|RETIRE_AFTER|POLL_INTERVAL)[A-Z_]*:-[0-9]+(\.[0-9]+)?\}' \
@@ -10688,22 +10671,6 @@ _scr_status >/dev/null 2>&1; _scr_st_rc=$?
 check "#36 and status still exits cleanly beside one" "[ '$_scr_st_rc' -eq 0 ]"
 check "#36 and the live mark is still there"      "[ -f '$_SCR/claude-sync-suite-section.LIVE' ]"
 
-# Derived from the code, because a sweep by name protects only the names somebody remembered, and
-# a scratch path added later is exempt from the very check meant to reclaim it (L96). Any mktemp
-# in either file that does not name itself is unattributable the moment its run is killed.
-# It asks whether the template NAMES this tool, and no longer whether the line mentions TMPDIR.
-# Those agreed while every scratch path was written out of TMPDIR directly; once the directory
-# scratch lives in moved behind a helper (#116) the TMPDIR reading answered about the spelling of
-# the line rather than about the property it exists to protect, and it would have reported every
-# correctly named path as unnamed (L63).
-# Comments are STRIPPED before matching, or the prose explaining this rule satisfies it, and a
-# guard that is green on its own explanation is indistinguishable from one that works (L103). The
-# first version of this check read `grep -n` output, whose line-number prefix defeated the comment
-# filter entirely, so eight sentences about mktemp were reported as eight unnamed scratch paths.
-# Lines that SPLICE a literal out of pieces are dropped as well as comments. Those are search
-# patterns, not calls, and the splice exists precisely so a guard cannot match its own assertion.
-# Without this, the #38 guard's pattern list reads to this one as an unnamed scratch path, and two
-# derived checks that are each correct report a defect that exists in neither.
 _scr_code(){ sed 's/#.*//' "$SCRIPT" "${SUITE_SOURCES[@]}" | grep -vF '""'; }
 _scr_unnamed=""
 while IFS= read -r _ml; do
@@ -15194,10 +15161,15 @@ weak_bare="$(printf '%s' "$weak_real" | awk -F'\t' '$1=="totals"{print $4}')"
 weak_word="$(printf '%s' "$weak_real" | awk -F'\t' '$1=="totals"{print $5}')"
 echo "  (#55 weak assertions in this suite: $weak_twice grep the same output twice, $weak_bare match only a path, $weak_word match one bare word, out of $weak_total checks)"
 printf '%s\n' "$weak_real" | grep -E '^(twice|bare|word)' | sed 's/^/    /'
-check "#55 the scan really read this suite" "[ \"\${weak_total:-0}\" -ge 500 ]"
-weak_alone="$(awk -f "$WEAK_AWK" ${SUITE_ALONE[@]+"${SUITE_ALONE[@]}"} < /dev/null | awk -F'\t' '$1=="totals"{print $2}')"
-check "#5724 and the ${#SUITE_ALONE[@]} suites of sections on their own" \
-  "[ \"\${#SUITE_ALONE[@]}\" -ge 2 ] && [ \"\${weak_alone:-0}\" -ge 500 ]"
+weak_own="$(awk -f "$WEAK_AWK" "$SCRIPT_SELF" | awk -F'\t' '$1=="totals"{print $2}')"
+check "#55 the scan really read this suite" "[ \"\${weak_own:-0}\" -ge 500 ]"
+alone_missed=""
+for _sa_f in "${SCRIPT%/*}"/tests/test-claude-sync-*.sh; do
+  case "$_sa_f" in */test-claude-sync-part[0-9]*.sh) continue ;; esac
+  case " ${SUITE_ALONE[*]-} " in *" $_sa_f "*) ;; *) alone_missed="$alone_missed ${_sa_f##*/}" ;; esac
+done
+check "#5724 every claude-sync suite of its own is read by these checks (${#SUITE_ALONE[@]} are)" \
+  "[ \"\${#SUITE_ALONE[@]}\" -ge 2 ] && [ -z \"\$alone_missed\" ] || { echo \"    not read:\$alone_missed\" >&2; false; }"
 check "#55 no check greps one captured output twice" "[ \"\${weak_twice:-999}\" -le 0 ]"
 check "#55 no check matches only a bare path" "[ \"\${weak_bare:-999}\" -le 0 ]"
 # The third family (#71) started as a ratchet at the 40 measured when the pass was added, not a
@@ -20723,19 +20695,6 @@ check "#220 and the watcher marker points inside this run's own directory" \
   "case \"\$SYNC_WATCH_PID_FILE\" in \"$WORK\"/*) true ;; *) false ;; esac"
 
 section "== this file's check cannot be handed the other suite's argument (#231) =="
-# tests/test-claude-sync.sh defines `check <description> <expression>` and EVALS the second
-# argument. payload/hooks/test-run-all-tests.sh defines `check <description> <result>` and compares
-# it against the literal `ok`. Same name, opposite meaning, one repo, and a shared name is read as
-# evidence of shared behaviour so the two are never compared (L263).
-#
-# Walked into on 2026-08-30: a case block written in the runner suite's convention was pasted here,
-# so a page of captured suite output went to `eval`. It RAN, produced a confusing failure inside an
-# unrelated helper, and killed the run with an unbound variable error naming the `bad` helper
-# rather than anything to do with the mistake. The failure mode is arbitrary execution of captured
-# output, not a wrong answer, which is why this refuses rather than merely reporting.
-#
-# Watched giving BOTH answers, through the predicate `check` itself uses, so the probes exercise
-# the shipped rule rather than a second copy of it (L107, L151).
 check_expr_shape "[ 1 = 1 ]" \
   && check "#231 an ordinary expression is accepted" "true" \
   || check "#231 an ordinary expression is accepted" "false"
@@ -20767,29 +20726,6 @@ check "SYNC_ZSHRC is redirected suite-wide"  "[ \"\$SYNC_ZSHRC\" = '$WORK/zshrc-
 check "the guard file stayed inside the temp dir" "[ ! -e \"\$HOME/.zshrc.claude-sync-test\" ]"
 check "SYNC_LAUNCHAGENTS is redirected suite-wide" "[ \"\$SYNC_LAUNCHAGENTS\" = '$WORK/launchagents-guard' ]"
 
-# THE RATCHET, derived from the tool rather than from a list kept beside it (L41, L96).
-#
-# other_sync_clones finds sibling clones from $SYNC_LAUNCHAGENTS, which defaults to the operator's
-# real one. That seam was not exported here, so every section calling `status` outside the two that
-# are ABOUT clone discovery read the real launch agents, found the real scheduled clone, and read
-# its real .hook-tests and its real position against the remote. On 2026-09-03 one stale
-# `outcome=failed` record there turned a green tree into four failures describing a machine nobody
-# had touched, and deleting a file OUTSIDE the repository is what made them pass.
-#
-# The prelude already states the rule (a suite that seams SOME of a script's collaborators runs the
-# rest for real, and the real ones are the dangerous ones, L284) and this one slipped through
-# anyway, so the list is now derived: every seam whose DEFAULT points into the operator's home is
-# one this file has to redirect. A new one added to the tool and forgotten here goes red instead of
-# quietly reading live data.
-# WIDENED to the shared temp directory as well (claude-config#314). It is not the operator's home,
-# and it is just as much theirs: SYNC_SCRATCH_ROOT defaults into it and the automatic sweep REMOVES
-# what it finds, so a seam left unset here means every mutating run in this suite reclaims the
-# operator's own scratch. The rule is "a default pointing at a store the machine shares", and
-# writing it as two patterns rather than one is what keeps that rule derived instead of a list.
-# And the third spelling, since #1470: a store that belongs to the Mac hands its seam and its real
-# default to store_for_this_home, which uses the default only for this user's own ~/.claude. A
-# fixture run that forgot one of those writes nothing real, but it also reads and writes nothing at
-# all where a test meant it to, so the suite still has to name each one.
 HOMESEAMS="$( { grep -oE '\$\{(SYNC|CLAUDE)_[A-Z_]+:-\$HOME/' "$SCRIPT" 2>/dev/null \
                  | sed 's/^\${//; s/:-\$HOME\/$//'
                grep -oE 'store_for_this_home "\$\{(SYNC|CLAUDE)_[A-Z_]+:-\}" "\$HOME/' "$SCRIPT" 2>/dev/null \
@@ -20812,6 +20748,11 @@ $HOMESEAMS
 HOME_SEAMS
 dbg "#301 seams not exported by this suite:${unseamed:- none}"
 check "#301 every seam defaulting into a store the machine shares is redirected by this suite" "[ -z \"\$unseamed\" ]"
+uncalled=""
+for _hs_f in test-claude-sync.sh claude-sync-suite-alone.sh; do
+  grep -qx 'suite_guard_seams' "${SCRIPT%/*}/tests/$_hs_f" 2>/dev/null || uncalled="$uncalled $_hs_f"
+done
+check "#5724 and both files a claude-sync suite starts from call the shared redirects" "[ -z \"\$uncalled\" ]"
 # And the one whose default is not a PATH in the home but a command on the PATH, which that
 # derivation cannot see: the operator's own authenticated GitHub CLI (claude-config#340).
 check "#301 the GitHub CLI is redirected suite-wide too" \

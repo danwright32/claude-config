@@ -163,19 +163,6 @@ section "== a burst of edits is one send, and a session can hold the watcher off
 # do_send, because what is under test is the SHAPE of the loop: how many times it acts on a burst.
 WT="$WORK/watch-debounce"; mkdir -p "$WT"
 WT_FS="$WT/fake-fswatch"; WT_HITS="$WT/hits"
-# A burst: one event, then four more that arrive WHILE the first send is being handled. That
-# separation is what makes this a test of the drain rather than of end-of-input, because with all
-# five already sitting in the pipe a loop with no debounce at all would read them together.
-#
-# It waits on the CONDITION (the first send has happened, so the loop is now in its drain window)
-# rather than on a fixed pause. A `sleep 0.3` here would have been a bet that the machine gets
-# round to the send inside the drain window, which is a bet about load, and it is judged hardest
-# exactly when the machine is busiest (L290).
-# The path is baked in when this is WRITTEN (claude-config#341). It is a separate process, so it
-# used to read the name from the environment, which meant exporting it, and an export made in a
-# section is inherited by every section after it in the same worker. Removing that export without
-# this left the loop below comparing against an empty name, which is always true, so it spun for
-# ever: the export was load bearing in a way nothing said out loud.
 cat > "$WT_FS" <<FSEOF
 #!/usr/bin/env bash
 echo one
@@ -1228,8 +1215,6 @@ wl_fresh(){
   : > "$WL_HITS"; : > "$WL_NOTES"
 }
 wl_watch(){   # $1 = the clock, as an epoch
-  # The bound at the tool's own default: the lift the top of this file applies to every other
-  # section is removed, so what is tested is what ships.
   env -u SYNC_WATCH_LOOP_MAX -u SYNC_WATCH_LOOP_WINDOW SYNC_WATCH_NOW="$1" SYNC_WATCH_PARK_POLL=0.1 \
     SYNC_FSWATCH="$WL_FS" SYNC_WATCH_SEND="printf 'x\n' >> '$WL_HITS'" CLAUDE_HOME="$WL/home" \
     SYNC_REPO="$WL/clone" SYNC_NO_NOTIFY=0 SYNC_NOTIFIER="$WL_NOTIFIER" SYNC_HOSTNAME=wl-mac \

@@ -564,8 +564,6 @@ SHA_H="$WORK/sendhooks-homeA"; mkdir -p "$SHA_H/hooks"
 SHB_R="$WORK/sendhooks-repoB"
 SHB_H="$WORK/sendhooks-homeB"; mkdir -p "$SHB_H/hooks"
 
-# sh_settings is defined in the preamble: three sections call it, and two of them ran in shards
-# that never ran this one (claude-config#1044).
 sh_registers(){ # sh_registers <settings-or-fragment file> <command> -> 0 when it names it
   grep -qF "$2" "$1" 2>/dev/null
 }

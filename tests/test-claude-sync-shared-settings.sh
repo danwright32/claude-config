@@ -567,7 +567,6 @@ printf '{"type":"system","subtype":"init","model":"%s"}\n' "$full"
 printf '{"type":"result","subtype":"success","result":"Current model","total_cost_usd":0}\n'
 STUB
 chmod +x "$ME_FAKE"
-# Its own fixtures, so the section runs alone (SECTION_ONLY) as well as after the one above.
 me_repo(){ mkdir -p "$1/payload"; printf '%s\n' "$2" > "$1/payload/settings.shared.json"; }
 ME_ORIG='{"model":"opus","permissions":{"allow":["Bash(ls)"]}}'
 ME_R="$WORK/me828-repo"; me_repo "$ME_R" '{"ultracode": false, "modelSettings": {"claude-opus-5-5": {"effortLevel": "high"}}}'
@@ -748,10 +747,6 @@ check "#876 and a file that is not valid JSON" \
   "line_has \"\$out_ms5\" 'not valid JSON' 'ms876/managed settings.json'"
 
 section "== an apply leaves no expanded copy of the payload behind (#641) =="
-# apply_source_dir set EXPANDED_ROOT inside a command substitution at every call site, so the parent
-# never saw it and cleanup_expanded removed nothing: every apply left a claude-sync-expand copy of the
-# tokenized trees in the scratch home, 12 of them found on 2026-10-04. A scratch root of its own, so
-# a sibling shard's run cannot put one there while this looks (L134).
 E41R="$WORK/e641-repo"; git init -q "$E41R"; mkdir -p "$E41R/payload/hooks" "$E41R/payload/agents"
 printf '#!/usr/bin/env bash\n# runs __CLAUDE_HOME__/hooks/x.sh\n' > "$E41R/payload/hooks/tok.sh"
 printf 'an agent that reads __CLAUDE_HOME__/agents/notes.md\n' > "$E41R/payload/agents/tok.md"
