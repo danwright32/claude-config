@@ -6819,7 +6819,53 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   not held.** Nothing here can start the first, and starting the second is what review found
   wrong. Holding would close every opening in that repository until its workflow file changed,
   which is another repository's change. The gate says `NOT RUN BEFORE OPENING` as the pull
-  request opens. Recorded under the standing rule for this repository.
+  request opens. Recorded under the standing rule for this repository. Reversed by Dan on
+  2026-12-23 for a repository whose hold is switched on (#5694, next).
+- **Such a workflow holds the opening, one repository at a time, once that repository's count
+  reads zero (#5694).** Dan, 2026-12-23: "Hold until the workflow gets a trigger". Measured that
+  day with the check's own reading: his six personal repositories with CI hold 16 pull request
+  workflows and none is ready (10 have no manual trigger, 6 have one with no `ahead` input). The
+  count itself, once built, read all twelve repositories on the repo digest's lists that day,
+  the five work repositories among them: 25 pull request workflows, 21 not ready. A hold switched
+  on for everything would have refused every opening in eleven of the twelve. So the hold reads a list, a repository joins it only through
+  `count --switch-on`, which refuses unless that repository's count reads zero, and the list
+  ships empty: nothing is held on the day it lands, and each repository is switched on by a
+  commit here after its own pull request adds the triggers. The switch is a recorded line and not
+  derived from the default branch at each look, because a derived switch turns itself off the day
+  a workflow without the trigger reaches the default branch, which is the day the hold is for.
+  It lives in the payload and not in each Mac's state, so both Macs hold the same repositories
+  and the list is reviewed like any other change. A list that cannot be read stops the check
+  rather than reading as off, and so does an origin whose address names no repository while the
+  list holds a line: review found a listed repository reading as not held when origin was written
+  as `ssh://`, through a host alias, with a user or with a slash at the end.
+- **A work repository is switched on in the same public list, by name (#5694).** Dan, 2026-12-23,
+  asked where a work repository's switch on should be recorded, given that this repository is
+  public and the work names scanner refuses the name: "I don't care if repo names are public". A
+  list on each Mac, hashed names and never holding a work repository were the choices he was
+  given and passed over. So the scanner lets through exactly a repository's own line in that one
+  file, by the line's whole shape and the file's path from the scan's root, and nothing else: a
+  work name anywhere else in the tree, or in anything posted, is refused as before.
+- **The pull request's run stands on the run started ahead, on proof of the exact head and base
+  (#5694).** Running CI before the opening and again after it doubles CI per pull request (23
+  minutes a run in ovation, measured 2026-12-23). The reuse is decided inside the pull request's
+  own run, since only that run can decline to run its jobs. It is by the two parents of the
+  commit each run tested and by the tree, never by the tree alone: the same tree on another base
+  is another change as a CI that reads the change from its first parent sees it. The account
+  rule is the pull request's own author, where this repository's `tests.yml` reads a list from
+  its merge line switch: the other repositories have no switch file, and the opening check runs
+  as the account that then opens the pull request. A job the ahead run skipped is never stood
+  for, and neither is a job that passed with a step it did not run, because a workflow that
+  reads the pull request itself skips those steps on a start by hand (Dan's decision of
+  2026-12-23: skip them, no exemption) and a job with a skipped step still ends as success.
+  Review found the first build read the job's result alone, so such a step ran in neither run.
+  GitHub's answer does not say why a step was skipped, so the rule is strict: any step not run
+  to success, one that runs only on a failure included, means the job runs again. That costs a
+  reuse for such a job and never a check. Each job is gated on its own name in `reused-jobs`
+  with `!cancelled()`, so a job nobody named, and every job when the decision itself fails,
+  runs. The decision's time limit goes on the step that calls the action, below the job's own:
+  a step stopped at its limit fails the job, where a job stopped at the job's own ends as
+  `cancelled` (L853), and the gated jobs would then be skipped and read as passed. Review found
+  the first recipe had the limit on the job.
 - **A workflow with the `ahead` input that is new on the branch is named, not held (decided
   2026-12-22 under the standing rule for this repository).** GitHub starts a workflow by hand only
   once its file is on the default branch, so the start of a new one is refused, and a hold would
