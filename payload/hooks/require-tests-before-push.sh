@@ -74,20 +74,21 @@ TG_DIR="$(cd "${TG_DIR:-/}" && pwd)"
 # everyone to tune the notice out. Recorded first once the command is known to be a push.
 fail_open() {   # $1 = why  $2 = judged, when a judge was called
   [ "${comments_to_read:-0}" -eq 0 ] || first_cut "The gate could not have this push read ($1)" "${2:-}" \
-    "Nothing in the push needs to change for this: the reviewer or git did not answer, so send the same push again."
+    "Nothing in the push needs to change for this: send the same push again."
   if [ "${PC_PUSH:-0}" = 1 ]; then pc_record failopen "$1" "${2:-}" || :; fi
   hook_allow_notice "TEST GATE DID NOT RUN ($1). Push allowed ungated."
 }
 
 with_left_out() {
-  local detail="$1"
+  local detail="$1" reading="so it was sent to the reviewer"
+  [ -n "${2:-}" ] || reading="and no reading of it was made"
   [ -z "${comment_list:-}" ] || detail="${detail:+$detail; }left out for only ${comment_doing:-removing} comment or blank lines: $(printf '%s' "$comment_list" | sed 's/^  - //' | paste -sd ',' -)"
-  [ "${comments_to_read:-0}" -eq 0 ] || detail="${detail:+$detail; }no test in the push, and every changed line looked like a comment, so it was sent to the reviewer"
+  [ "${comments_to_read:-0}" -eq 0 ] || detail="${detail:+$detail; }no test in the push, and every changed line looked like a comment, $reading"
   printf '%s' "$detail"
 }
 allow() {   # $1 = outcome  $2 = detail  $3 = judged
   local passed_written=1 detail
-  detail="$(with_left_out "${2:-}")"
+  detail="$(with_left_out "${2:-}" "${3:-}")"
   if declare -F pc_passed_record >/dev/null 2>&1; then
     pc_passed_record "$1" || passed_written=0
   fi
@@ -109,7 +110,7 @@ refuse() {   # $1 = outcome  $2 = detail  $3 = judged
     echo "Note: the judge was shown this push's commit subjects with no note on how to read them" >&2
     echo "and no list of the paths changed in the range this gate judges, because $PC_NOTE_OFF." >&2
   fi
-  pc_record "$1" "$(with_left_out "${2:-}")" "${3:-}" || echo "(This refusal could not be written to the gate's record, $(pc_ledger_path).)" >&2
+  pc_record "$1" "$(with_left_out "${2:-}" "${3:-}")" "${3:-}" || echo "(This refusal could not be written to the gate's record, $(pc_ledger_path).)" >&2
   exit 2
 }
 
@@ -545,8 +546,14 @@ EOF
   "$([ -n "$modkit_list" ] && printf 'mod-kit copies counted as tested: %s' "$(printf '%s' "$modkit_list" | sed 's/^  - //' | paste -sd ',' -)")"
 
 COMMENT_EXCLUDES=(); comment_list=""; COMMENT_UNREAD=""; comment_does="remove"; comment_doing="removing"
+comment_search_failed() {
+  COMMENT_SEARCHED=0
+  COMMENT_UNREAD="${COMMENT_UNREAD}Note: the gate could not check which files only $comment_does comment or blank lines, because"$'\n'"$1, so every file was judged as code."$'\n\n'
+}
+COMMENT_SEARCHED=1
 leave_out_comment_only() {
   local every names f f_diff rc kept_list="" kept_paths="" offer=candidates ask=check
+  [ "$COMMENT_SEARCHED" -eq 1 ] || return 0
   [ "$1" = changes ] && { offer=changed-candidates; ask=check-changes; comment_does="change"; comment_doing="changing"; }
   case "$source_paths"$'\n' in *.[pP][yY]$'\n'*) ;; *) return 0 ;; esac
   local -a paths=()
@@ -555,8 +562,16 @@ leave_out_comment_only() {
   done <<SOURCE_PATHS_EOF
 $source_paths
 SOURCE_PATHS_EOF
-  every="$(pc_diff "${paths[@]}")" || return 0
-  names="$(printf '%s' "$every" | python3 "$HOOK_DIR/lib/comment-removals.py" "$offer" 2>/dev/null)" || return 0
+  every="$(pc_diff "${paths[@]}")" || {
+    rc=$?
+    comment_search_failed "git failed reading $(pc_diff_failure "$rc")"
+    return 0
+  }
+  names="$(printf '%s' "$every" | python3 "$HOOK_DIR/lib/comment-removals.py" "$offer" 2>/dev/null)" || {
+    rc=$?
+    comment_search_failed "its reader of comment changes, lib/comment-removals.py, failed with status $rc"
+    return 0
+  }
   [ -n "$names" ] || return 0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -567,7 +582,16 @@ SOURCE_PATHS_EOF
       COMMENT_UNREAD="${COMMENT_UNREAD}Note: the gate could not check whether $f only ${comment_does}s comment or blank lines, because"$'\n'"git failed reading $(pc_diff_failure "$rc"), so the file was judged as code."$'\n\n'
       continue
     }
-    printf '%s' "$f_diff" | python3 "$HOOK_DIR/lib/comment-removals.py" "$ask" "$f" 2>/dev/null || continue
+    printf '%s' "$f_diff" | python3 "$HOOK_DIR/lib/comment-removals.py" "$ask" "$f" 2>/dev/null
+    case $? in
+      0) ;;
+      1)
+        [ "$ask" = check-changes ] && [ "${#EARLIER_TESTS[@]}" -eq 0 ] && break
+        continue ;;
+      *)
+        COMMENT_UNREAD="${COMMENT_UNREAD}Note: the gate could not check whether $f only ${comment_does}s comment or blank lines, because"$'\n'"its reader of comment changes, lib/comment-removals.py, failed, so the file was judged as code."$'\n\n'
+        continue ;;
+    esac
     COMMENT_EXCLUDES+=(":(exclude,literal)$f")
     comment_list="${comment_list}  - ${f}"$'\n'
   done <<CANDIDATES_EOF
@@ -653,7 +677,7 @@ NAMES_EOF
   # Read here, before the zero test floor, so an earlier test whose diff cannot be shown (git
   # failing, or every one of them generated content the judge is never shown) counts for nothing
   # rather than sending the judge a push with no test in front of it.
-  if ! EARLIER_DIFF="$(git diff "$BRANCH_BASE" HEAD -- "${EARLIER_TESTS[@]}" "${PC_EXCLUDES[@]}" 2>/dev/null)" \
+  if ! EARLIER_DIFF="$(git diff ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} "$BRANCH_BASE" HEAD -- "${EARLIER_TESTS[@]}" "${PC_EXCLUDES[@]}" 2>/dev/null)" \
      || [ -z "$EARLIER_DIFF" ]; then
     EARLIER_TESTS=(); earlier_list=""; EARLIER_DIFF=""; BRANCH_BASE=""
     BRANCH_NOTE="git could not show the diff of the tests this branch changed since it left $BRANCH_DEF"
@@ -736,12 +760,13 @@ override_ask() {
 first_cut() {
   local advice="Nothing in the push needs to change for this: how long the gate takes
 depends on how busy the Mac is, so send the same push again, when fewer test suites are
-running if you can."
-  [ -z "${3:-}" ] || advice="$3"
+running if you can." answered=", so the reviewer never answered"
+  STOP_CAUSE=time
+  [ -z "${3:-}" ] || { advice="$3"; answered=""; STOP_CAUSE=""; }
   refuse cantjudge "$1" "${2:-}" <<REFUSAL
 PUSH BLOCKED: the test gate could not judge this push.
 
-$1, so the reviewer never answered. A gate that could not read the push does
+$1$answered. A gate that could not read the push does
 not approve it. $advice
 $(range_note)
 $(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
@@ -786,10 +811,39 @@ for tp in "${TEST_PATHSPEC[@]}"; do TEST_EXCLUDES+=(":(exclude)$tp"); done
 diff_code="$(pc_diff . "${TEST_EXCLUDES[@]}" ${MODKIT_EXCLUDES[@]+"${MODKIT_EXCLUDES[@]}"} ${COMMENT_EXCLUDES[@]+"${COMMENT_EXCLUDES[@]}"})" \
   || { rc=$?; fail_open "could not read the diff of the code this push carries: git failed reading $(pc_diff_failure "$rc")"; }
 
+SECTION_NAME_PY='
+def section_name(lines, at):
+    def path(line, skip):
+        found = line[skip:].rstrip(b"\r\n")
+        return found[:-1] if b" " in found and found.endswith(b"\t") else found
+    name = None
+    for i in range(at + 1, len(lines)):
+        line = lines[i]
+        if line.startswith((b"@@", b"diff --git ")):
+            break
+        if line.startswith(b"rename to "):
+            name = path(line, 10)
+        elif line.startswith(b"copy to "):
+            name = path(line, 8)
+        elif line.startswith(b"+++ b/"):
+            name = path(line, 6)
+            break
+        elif line.startswith(b"--- a/") and name is None:
+            name = path(line, 6)
+    if name is not None:
+        return name
+    rest = lines[at][len(b"diff --git "):].rstrip(b"\r\n")
+    half = (len(rest) - 5) // 2
+    if len(rest) == 2 * half + 5 and rest[:2] == b"a/" and rest[2 + half:5 + half] == b" b/" and rest[2:2 + half] == rest[5 + half:]:
+        return rest[2:2 + half]
+    words = lines[at].split()
+    last = words[-1] if words else b""
+    return last[2:] if last.startswith((b"a/", b"b/")) else last
+'
 source_files_first() {
   local dir f n=0 first="" rest=""
   dir="$(mktemp -d)" || return 0
-  if printf '%s' "$diff_code" | python3 -c '
+  if printf '%s' "$diff_code" | python3 -c "$SECTION_NAME_PY"'
 import sys
 out = sys.argv[1]
 sections = []
@@ -799,17 +853,7 @@ for line in sys.stdin.buffer.read().splitlines(keepends=True):
     sections[-1].append(line)
 names = []
 for n, lines in enumerate(sections, 1):
-    name = lines[0].split()[-1] if lines[0].split() else b""
-    for line in lines[1:]:
-        if line.startswith(b"@@"):
-            break
-        if line.startswith(b"+++ b/") or (line.startswith(b"--- a/") and name.startswith(b"b/")):
-            name = line[4:].rstrip(b"\r\n")
-        if line.startswith(b"+++ b/"):
-            break
-    if name.startswith((b"a/", b"b/")):
-        name = name[2:]
-    names.append(name)
+    names.append(section_name(lines, 0))
     body = b"".join(lines)
     with open("%s/section.%d" % (out, n), "wb") as f:
         f.write(body if body.endswith(b"\n") else body + b"\n")
@@ -926,13 +970,6 @@ source_list_str="$source_list"; [ -n "$source_list_str" ] || source_list_str="  
 # can tell which changes it is judging (only the push's) from which tests it may count (both).
 earlier_str=""
 [ -n "$earlier_list" ] && earlier_str="$(printf 'TEST FILES ALREADY ON THIS BRANCH, pushed earlier (they count as tests too):\n%s' "$earlier_list")"$'\n'
-# The note on how to read the subjects sits right under them, with the list of every path it rests
-# on (lib/push-changes.sh, #3901). Only this first reading names changes, so the further readings,
-# which judge its numbered list, do not carry it. Where the list could not be built whole and true
-# (pc_paths says when: among them a push holding a copy counted as tested, which is never named to
-# the judge), or the library beside this gate is older than the gate and has no note, the judge is
-# shown neither, and PC_NOTE_OFF says why: every record and refusal after this carries it, and a
-# pass says it too when it is a fault (PC_NOTE_FAULT).
 PC_NOTE_BLOCK=""; PC_NOTE_FAULT=1
 PC_NOTE_OFF="lib/push-changes.sh beside this gate is older than the gate and holds no note"
 if declare -F pc_subjects_note_set >/dev/null 2>&1; then
@@ -966,14 +1003,6 @@ set_judge_input
 # They were not chosen: a test that reaches a file through another (an index, a script run by path)
 # names nothing, so the pair leaves it out and the refusal rests on a test the reviewer never saw.
 #
-# Cost. The limit: at most 1 + TEST_PARTS_MAX calls for any push, each of at most DIFF_BUDGET bytes
-# of diff, the further ones made only when the first call says untested. The issue's push, as the
-# issue recorded it on 2026-10-31, carried 34,407 bytes of test changes beside more than DIFF_BUDGET
-# / 2 of code, so the first call shows half the budget of each and the test bytes past that, plus up
-# to PART_OVERLAP repeated, fit one further call. Measured on 2026-11-01 with the suite's stub judge
-# on a push of that shape (35,072 bytes of test changes, about 31 KB of code): two calls, sent
-# 60,781 and 39,788 bytes.
-#
 # The cap was 3 further calls until claude-config#2153, when a 436 KB batch needed 15 and four tested
 # issues in it were refused as untested. It is now 40 (about 2.3 MB of test changes), read in waves
 # of PARTS_AT_ONCE made at once so they fit the deadline, and no further wave starts once every
@@ -982,8 +1011,11 @@ set_judge_input
 # which commits came from which branch that the gate could rely on, and reading every part already
 # answers for all of them.
 
+EARLIER_FIT_SAYS="The tests this branch pushed earlier are read with every push of it, so a smaller
+push does not make them smaller; if they alone are too many, split the branch."
+
 split_diff() {
-  python3 -c '
+  python3 -c "$SECTION_NAME_PY"'
 import sys
 cut, limit, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 overlap = min(int(sys.argv[4]), limit // 4)
@@ -1000,12 +1032,7 @@ for i, l in enumerate(lines):
         cur = i
     hdr.append(cur)
 def name(h):
-    rest = lines[h][len(b"diff --git "):].rstrip(b"\r\n")
-    half = (len(rest) - 5) // 2
-    if len(rest) == 2 * half + 5 and rest[:2] == b"a/" and rest[2 + half:5 + half] == b" b/" and rest[2:2 + half] == rest[5 + half:]:
-        return rest[2:2 + half].decode("utf-8", "replace")
-    w = lines[h].split()[-1].decode("utf-8", "replace")
-    return w[2:] if w.startswith("b/") else w
+    return section_name(lines, h).decode("utf-8", "replace")
 whole = sys.argv[5] == "files"
 ends = {}
 last = None
@@ -1143,7 +1170,9 @@ MISSING_EOF
   while [ "$k" -le "$n" ] && [ -n "$nums" ]; do
     if [ "$k" -gt "$TEST_PARTS_MAX" ]; then
       RT_CAUSE=cap
-      RT_WHY="the test changes needed $((n + 1)) readings and the gate makes at most $((TEST_PARTS_MAX + 1)) for one push"; break
+      local cap_of="for one push"
+      [ -z "${CP_I:-}" ] || cap_of="beside one part of the code"
+      RT_WHY="the test changes needed $((n + 1)) readings and the gate makes at most $((TEST_PARTS_MAX + 1)) $cap_of"; break
     fi
     left=$(( TESTS_DEADLINE - $(gate_clock) ))
     if [ "$left" -lt "$PART_MIN_SECONDS" ]; then
@@ -1353,8 +1382,7 @@ for the changes above."$'\n\n' ;;
       # (#3333): the other stops are the reviewer, the clock or the gate's own scratch work, which
       # splitting the branch does not get past, and the same push sent again can.
       earlier_fit=""
-      [ "$RT_CAUSE" = cap ] && [ "${#EARLIER_TESTS[@]}" -gt 0 ] && earlier_fit="The tests this branch pushed earlier are read with every push of it, so a smaller
-push does not make them smaller; if they alone are too many, split the branch."$'\n'
+      [ "$RT_CAUSE" = cap ] && [ "${#EARLIER_TESTS[@]}" -gt 0 ] && earlier_fit="$EARLIER_FIT_SAYS"$'\n'
       # What to do, by why the gate stopped (#3327). Only the cap is about the push's size; the rest
       # are the reviewer or the clock, which the same push sent again can get past.
       case "$RT_CAUSE" in
@@ -1463,32 +1491,37 @@ judge_code_part() {
   [ -n "$failure_files" ] || failure_files="  none: no file in this part adds error handling or retry code"
   set_judge_input
   PARTS_AT_ONCE=$(( PARTS_AT_ONCE / wave_size )); [ "$PARTS_AT_ONCE" -ge 1 ] || PARTS_AT_ONCE=1
-  RT_READINGS=""; RT_WHY=""; RT_UNSEEN=""; missing_shown=""
+  RT_READINGS=""; RT_WHY=""; RT_UNSEEN=""; RT_CAUSE=""; STOP_CAUSE=""; missing_shown=""
   allow() { leave_part pass "" "${3:-}"; }
   refuse() {
     cat > /dev/null
     printf '%s' "$missing_shown" > "$CP_DIR/missing.$CP_I"
     printf '%s' "$RT_UNSEEN" > "$CP_DIR/unseen.$CP_I"
+    case "$1:${STOP_CAUSE:-${RT_CAUSE:-}}" in cantjudge:time|cantjudge:notime) : > "$CP_DIR/time.$CP_I" ;; esac
     leave_part "$1" "${RT_WHY:-${2:-}}" "${3:-}"
   }
   fail_open() {
     case "$1" in
-      "judge timed out"*) leave_part cantjudge "its reading had no answer in time ($1)" "${2:-}" ;;
+      "judge timed out"*)
+        : > "$CP_DIR/time.$CP_I"
+        leave_part cantjudge "its reading had no answer in time ($1)" "${2:-}" ;;
       *) leave_part failopen "$1" "${2:-}" ;;
     esac
   }
   judge_code
 }
 refuse_unread() {
-  local stopped="$1" advice="$2" missing="$3" judged="$4"
-  refuse cantjudge "$(printf '%s' "$stopped" | tr '\n' ' ')" "$judged" <<REFUSAL
+  local stopped="$1" advice="$2" missing="$3" judged="$4" made="${5:-}" cause="${6:-}"
+  local unjudged="Judging the parts named above did not finish, so the changes in their files were not
+judged in full."
+  [ "$made" != none ] || unjudged="The gate made no reading, so nothing in this push was judged."
+  refuse cantjudge "$cause$(printf '%s' "$stopped" | tr '\n' ' ')" "$judged" <<REFUSAL
 PUSH BLOCKED: the test gate could not judge this push in full.
 
 The code this push changes is $c_len bytes, more than one reading holds beside the tests, so
 the gate reads it in parts, source files first, each part beside the tests. It stopped short:
 $stopped
-The changes in the files named above were in front of no reading that finished, so they were
-not judged. A gate that could not read the push does not approve it.
+$unjudged A gate that could not read the push does not approve it.
 $( [ -z "$missing" ] || printf 'In the parts it did read, the reviewer said these changes have no test:\n%s\n' "$missing" )
 $advice
 $(range_note)
@@ -1508,7 +1541,7 @@ if ! [ "$code_parts" -ge 1 ] 2>/dev/null; then
   [ -z "$CP_DIR" ] || rm -rf "$CP_DIR"
   refuse_unread "  - every file of this push that is not a test: the gate could not split the code into parts" \
     "That was the gate's own scratch work failing, not a finding about the push. Nothing in it
-needs to change: send the same push again." "" ""
+needs to change: send the same push again." "" "" none
 fi
 files_of_parts() {
   local i="$1" names count shown
@@ -1524,7 +1557,7 @@ if [ "$code_parts" -gt "$CODE_PARTS_MAX" ]; then
   rm -rf "$CP_DIR"
   refuse_unread "  - the code needs $code_parts readings and the gate makes at most $CODE_PARTS_MAX of them for one push, so it made none. Past that many readings: $past_cap" \
     "The branch changes more code than the gate reads for one push. Move a self contained part
-of the work to its own branch cut from ${PC_BASE:-its base} and push that first." "" ""
+of the work to its own branch cut from ${PC_BASE:-its base} and push that first." "" "" none
 fi
 
 i=1
@@ -1543,7 +1576,7 @@ done
 parts_started=$(( i - 1 ))
 
 J_BYTES=0; J_MS=""; J_COST=""; J_START=""; J_END=""
-parts_readings=0; parts_judged=""; parts_failopen=0; parts_stopped=""; parts_missing=""; parts_first_why=""
+parts_readings=0; parts_judged=""; parts_failopen=0; parts_stopped=""; parts_missing=""; parts_first_why=""; parts_cause="ran out of time while reading the code in parts: "
 if [ "$parts_started" -lt "$code_parts" ]; then
   parts_stopped="  - parts $((parts_started + 1)) to $code_parts of $code_parts ($(files_of_parts "$((parts_started + 1))" "$code_parts")): the gate ran out of time before their wave started, $(gate_clock) seconds having gone and the hook having to finish inside 120"$'\n'
   parts_first_why="the gate ran out of time before a wave of the code was read"
@@ -1568,11 +1601,12 @@ META_EOF
     block) parts_missing="${parts_missing}${part_missing}"$'\n' ;;
     *)
       [ "$part_state" = failopen ] && parts_failopen=$(( parts_failopen + 1 ))
+      [ -e "$CP_DIR/time.$i" ] || parts_cause=""
       [ -n "$part_state$part_why" ] || part_why="its reading left no result behind"
       part_unseen="$(cat "$CP_DIR/unseen.$i" 2>/dev/null)"
       part_open=""
       [ -z "$part_missing" ] || part_open="$(printf '%s\n' "$part_missing" | sed 's/^  - //' | paste -sd '|' -)"
-      parts_stopped="${parts_stopped}  - part $i of $code_parts ($(part_files "$i")): ${part_why}${part_unseen:+; test files not shown in full to a reading that answered beside it: $part_unseen}${part_open:+; its first reading found no test for these in the tests it was shown, and they were not judged beside every test change: $part_open}"$'\n'
+      parts_stopped="${parts_stopped}  - part $i of $code_parts ($(files_of_parts "$i" "$i")): ${part_why}${part_unseen:+; test files not shown in full to a reading that answered beside it: $part_unseen}${part_open:+; its first reading found no test for these in the tests it was shown, and they were not judged beside every test change: $part_open}"$'\n'
       [ -n "$parts_first_why" ] || parts_first_why="$part_why" ;;
   esac
   i=$((i + 1))
@@ -1588,8 +1622,9 @@ if [ -n "$parts_stopped" ]; then
   parts_advice="Nothing in the push needs to change for a reading that failed or ran out of time: send the
 same push again, when fewer test suites are running if you can, and every part is read afresh."
   case "$parts_stopped" in *"and the gate makes at most"*) parts_advice="The branch's test changes are more than the gate reads beside one part of the code. Move a
-self contained part of the work to its own branch cut from ${PC_BASE:-its base} and push that first." ;; esac
-  refuse_unread "${parts_stopped%$'\n'}" "$parts_advice" "$parts_missing" "$parts_judged"
+self contained part of the work to its own branch cut from ${PC_BASE:-its base} and push that first."
+    [ "${#EARLIER_TESTS[@]}" -eq 0 ] || parts_advice="$parts_advice"$'\n'"$EARLIER_FIT_SAYS" ;; esac
+  refuse_unread "${parts_stopped%$'\n'}" "$parts_advice" "$parts_missing" "$parts_judged" some "$parts_cause"
 fi
 if [ -n "$parts_missing" ]; then
   refuse block "$(printf '%s\n' "$parts_missing" | sed 's/^  - //' | paste -sd '|' -)" judged <<REFUSAL

@@ -4,6 +4,7 @@ import io
 import re
 import sys
 import tokenize
+import traceback
 
 USAGE = """usage: comment-removals.py candidates < a diff of several files
        comment-removals.py check <path> < that file's diff with the whole file as context
@@ -14,7 +15,7 @@ candidates prints, one a line, each Python path whose diff removes lines and add
 check exits 0 only when the path is a Python file, the diff adds no line, and every removed line is
 a whole comment line or a blank line to Python's own tokenizer and parser, reading the file's bytes
 as Python does, its encoding line included. It exits 1 for anything else, anything it is unsure of
-and every other language included.
+and every other language included, and 3 when this reader itself failed.
 changed-candidates and check-changes are the same two questions for a diff that may also add or
 reword whole comment lines and blank lines."""
 
@@ -65,15 +66,20 @@ def split_section(section):
     return section, []
 
 
+def header_path(line):
+    path = line[6:]
+    return path[:-1] if " " in path and path.endswith("\t") else path
+
+
 def same_path(header):
     old = new = None
     for line in header:
         if any(line.startswith(word) for word in REFUSED_HEADERS):
             return None
         if line.startswith("--- a/"):
-            old = line[6:]
+            old = header_path(line)
         elif line.startswith("+++ b/"):
-            new = line[6:]
+            new = header_path(line)
     return old if old is not None and old == new else None
 
 
@@ -204,4 +210,9 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        status = main(sys.argv)
+    except Exception:
+        traceback.print_exc()
+        status = 3
+    sys.exit(status)

@@ -10639,7 +10639,9 @@ beside a pass, so how often it fires is read from the record.
 
 The gate works from cheap to expensive: a command that is no push, or one carrying the
 override, is let through; so is a push that changes no source file; a push that changes source
-with no test in it and none pushed earlier on its branch is refused with no judge asked; and a
+with no test in it and none pushed earlier on its branch is refused with no judge asked, unless
+every line it changes looks like a comment or a blank line, which Python's own parser settles or
+the judge reads (#5703, below); and a
 push with tests is read by the judge, change by change. When the gate wanted to decide and could
 not (the payload did not parse, git failed, the judge gave no answer) it fails open, and never
 quietly: the push is let through and told why, since refusing over trouble in the gate's own
@@ -10696,7 +10698,7 @@ once (a median of 10 seconds, at most 26) and none at 16, so the time at 16 at o
 `REQUIRE_TESTS_MAX_PARTS` can lower the cap, never raise it. Whatever was not read, and a further
 call that fails, is refused as could not judge, naming the test files no reading was shown in full.
 That path refused before, so it fails closed where the
-first call fails open. A push of the issue's shape cost two calls, sent 60,781 and 39,788 bytes,
+first call of a push that carries tests, and whose code fits one reading, fails open. A push of the issue's shape cost two calls, sent 60,781 and 39,788 bytes,
 measured on 2026-11-01 with the suite's stub judge (these limits are settings, not measured); the first
 call is now told the rest is read separately and to judge only what it was shown, where it used to
 be told not to call untested anything whose test might be past the cut, which invited a pass over
@@ -10734,8 +10736,15 @@ loud fail open one failed reading is, and not for a comment push with no test, w
 is refused as could not judge before any reading is made. In the gate's record on 2026-12-23, 198
 passes were over cut code; at 45,000 bytes a part (an estimate, their size over the part size, so
 a little low), 192 of them need 26 parts or fewer and 6 need 80 to 333 (3.6 MB to 15 MB of changes
-that are not tests), so those 6 would be refused. A refusal for size or for a wave that never
-started names the first 12 files and counts the rest. Measured on 2026-12-23 with the real judge
+that are not tests), so those 6 would be refused. A refusal for size, for a wave that never
+started or for a part that stopped names the first 12 files and counts the rest. It says that
+judging the parts it names did not finish, or, where the gate made no reading at all (the cap on
+parts, or its own split failing), that nothing in the push was judged. The 41 readings of the
+tests are a limit for each part of the code, and a refusal at that limit says so, and says that
+tests pushed earlier do not get smaller with a smaller push when the branch has some. The stops
+counted as time are the gate's own deadline (a wave that never started, a first reading cut short
+by it, the rest of the tests stopped by it) and a part's first reading timing out; a later reading
+of the tests that timed out is counted as a failed reading, as it is for code read whole. Measured on 2026-12-23 with the real judge
 on a stand in push of real files at the cap (1,281,810 bytes of code in 96 files, 8 KB of tests):
 32 parts in two waves of 16, each reading 9 to 13 seconds, the waves 12 and 13, 27 seconds in all
 of the 110, 1.72 MB sent, $2.15 (one run, the Mac's other load not recorded). Files kept whole
@@ -10767,13 +10776,30 @@ tag, or starting with a word and a colon that is not a note to people (`TODO:`, 
 and a few more), since the list of tools can never be whole; a file holding a `[[[cog` block is
 exempted nothing. In a push with tests an added or changed comment is still judged; in a push with
 no test the same reader also settles a Python file whose whole comment lines were added or
-reworded, under the same rules, so that push passes with no judge as it did before. Every file in any other language is judged,
+reworded, under the same rules, so that push passes with no judge as it did before. Such a push,
+with no test earlier on its branch either, stops asking the reader at the first file it calls
+code: the push can no longer pass without a reading, so the files after that one are judged with
+it and are not left out, where the reader was started for every one of them before anything could
+refuse. Every file in any other language is judged,
 whatever its change: the first two versions of this read JavaScript, TypeScript and Swift with a reader
 written by hand, and two reviews each measured files where it called real code a comment (a false
 `/*`, a Swift raw string, text between JSX tags, a regex read as a division), so only the language
 whose own tokenizer can be asked is exempt, and the reader is started only for a push with a source
-file whose name ends in `.py`. When git fails reading a file the file is judged as
-code and the refusal says so. The older check above, for a push with no test at all, still
+file whose name ends in `.py`. When git fails reading a file, the reader fails on it (it exits 3
+for its own failure and 1 for a no), or the search for such files fails (git on the diff it reads,
+or the reader), what could not be checked is judged as code and the refusal says so, naming what
+failed. A path that holds a space is read like any other: git ends such a path's header lines with
+a tab, which the reader and the gate's reading of file names drop, and a renamed file is named by
+its new path, so it is ordered with the source files and listed in its part. Every diff the gate
+judges, the ones this search reads included, is made with `--text --no-ext-diff --no-textconv`
+(`PC_DIFF_AS_WRITTEN` in `lib/push-changes.sh`, so the simplify gate's diffs too). Without them the
+repository under review decided what the gate saw (L1045): with a textconv program a code change
+read as a comment removal and was left out unjudged, with an external diff program that prints
+nothing the push read as empty and passed, and a file its attributes call binary was shown to no
+reading (each measured with a row on 2026-12-24). The cost is that a binary file that is no image
+(a PDF, a font, an archive) is shown as its bytes where it was one line, so a large one is read in
+parts and can pass the cap of 32 parts, which refuses naming it; how many pushes carry one was not
+measured. The older check above, for a push with no test at all, still
 spares a comment or a docstring change the refusal for having no test, as #733 and #2247 decided,
 but it no longer passes one itself: what Python's own parser cannot settle goes to the judge, so
 no verdict is given over code that no reading saw. One thing still goes through unread, and it is
@@ -10794,8 +10820,10 @@ no reason. That scan now takes time in proportion to a line's length, and the fi
 started with fewer than 20 seconds left, is given only what is left when that is under 90, and is
 refused as could not judge when it runs to that shortened limit. The 20 and the 90 are settings, not
 measured. A full length first call that fails
-still fails open, as before, except for a comment push that carries no test and has none earlier on
-its branch, which is refused as could not judge (#5703, above).
+still fails open, as before, with two exceptions, each refused as could not judge (#5703, above): a
+comment push that carries no test and has none earlier on its branch, and a push whose code is read
+in parts, where a part's first call that timed out, or that failed while another part's answered,
+refuses the push.
 
 The test gate's own cases were one suite, `test-require-tests-before-push.sh`, until two opening
 checks on 2026-12-24 timed it at 831 and 841 seconds, past the 600 second cost ceiling, with every
@@ -10811,7 +10839,13 @@ all seven 747 at load averages of 30 to 97, and 90 and 466 at load averages of 1
 the Mac's load more than the gate: the seven make about 170 gate runs between them, and one run of a
 small tested push took 1.62 seconds on main's gate and 1.65 on this one (means of six runs each,
 measured 2026-12-24 at a load average near 30). The cases of #5703 itself are in
-`test-require-tests-before-push-code.sh`.
+`test-require-tests-before-push-code.sh`. The helpers that check a reading was not shown
+something (`unshown` in the harness, `in_no_call` in the merged suite) search every reading's log:
+parts are read at once, so the first log is whichever part wrote first. The split left the first
+suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
+suite now joins the harness and every `test-require-tests-*.sh` into one suite of its own to hand
+the lessons merge gate (543 lines naming push on 2026-12-24), and fails its control if they ever
+come to 300 or fewer.
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one
 branch was refused as could not judge twice and passed on a resend of the same head, minutes apart.
@@ -10829,7 +10863,8 @@ a reading that timed out or could not start is not asked again, since it would f
 It is never a pass: a further reading still unreadable after that refuses as could not judge as
 before, saying how many times it was asked and which test files it held, and a first reading still
 unreadable fails open as before, saying how many times it was asked (a comment push with no test
-is refused there, #5703). Every could not judge refusal
+is refused there, and so is a push whose code is read in parts unless every part's first reading
+failed that way, #5703). Every could not judge refusal
 now says what the gate reads (every commit the checked out commit adds to its base, whichever
 commits the push command names, so pushing one commit at a time reads the same) and gives advice
 by why it stopped: send the same push again when a reading failed or time ran out, and move a self
@@ -10868,9 +10903,10 @@ list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and neither its nam
 says that the push changes each path. The note tells the judge how to read the
 subjects: they are context only, work a subject describes that is in none of the listed paths is
 treated as context and asked nothing, and every change in a listed path must be judged whatever a
-subject says. The note rests on that list and not on the code shown, because the code is cut at a
-size limit and the gates' other lists name only test and source files: a script or a deleted file
-past the cut is in the list of paths. The test gate's judge is told that such a path changed in
+subject says. The note rests on that list and not on the code shown, because the simplify gate
+cuts the code at a size limit, the test gate cuts the tests of its first reading and reads the
+code in parts (#5703), a part to a reading, and the gates' other lists name only test and source
+files: a script or a deleted file past a cut, or in another part, is in the list of paths. The test gate's judge is told that such a path changed in
 the range and that its changes are not shown, and nothing about how to count it. The intent is
 that it judges what it is shown, as it did before there was a note. That is not measured: no real
 judge has read the wording, a stand in that reads it to the letter refuses two honest long pushes
@@ -10883,7 +10919,9 @@ whole working tree is then counted, so a listed path could be one the commit doe
 path's own name ends in the words of one of the list's marks, or in those words and then only
 blanks or the closing quote git puts round a name it prints in quotes (its line would read as
 another path carrying that mark), the
-push holds a copy the test gate counted as tested (#2258, never named to the judge), or the gates
+push holds a copy the test gate counted as tested (#2258, never named to the judge), the push
+holds a Python file the test gate left out because its only change is to comment or blank lines
+(#5703, never named to the judge either, and no fault), or the gates
 read the push as other paths than it delivers (a file a commit adds and the command's own commit
 removes again, or a working tree change that commit does not take). The
 judge then reads exactly what it read before there was a note, and the gate says so under a
@@ -11077,7 +11115,17 @@ the pass rested on, so they leave the range where the record put it. When the ga
 
 Every push either gate reaches is recorded, overrides included (#1075), one line each in
 `~/.claude/state/push-gates/push-gates.tsv`: never synced, never swept, so it outlives temp
-cleaning (the lessons review keeps its outcome ledger beside it for the same reason). Read it with:
+cleaning (the lessons review keeps its outcome ledger beside it for the same reason). Its outcome
+column holds one of nine words, which the gates and the report spell one way (`PC_OUTCOMES` in
+`lib/push-changes.sh`): `override` (the skip variable on the push), `nosource` (no source file,
+nothing to judge), `empty` (nothing judgeable), `docsonly` (the test gate: every source file's
+only change is to comment or blank lines, by Python's own parser), `untested` (the test gate: source with no
+test at all, refused with no judge asked), `pass` and `block` (the judge's verdicts), `failopen`
+(the gate wanted to decide and could not, and let the push through saying why) and `cantjudge`
+(refused as could not judge: a gate ran out of time, or the test gate could not show every test
+change beside a change called untested, could not read every part of the code, whether for the
+cap on parts, its own split failing or a part's reading failing or timing out, or could not have
+a comment push with no test read). Read it with:
 
 ```bash
 python3 ~/.claude/hooks/lib/push-gate-report.py [--days 30]
@@ -11091,7 +11139,9 @@ sonnet), the judge's time and cost, and on how many pushes both judges were call
 two calls ran at the same time (#1077). A refusal because a gate ran out of time has a line of its
 own and counts neither as a block nor toward the false positive rate (#4969): it is read from the
 start of the record's detail, so a new wording for such a refusal is added to `TIME_CUTS` in the
-report. A rate over fewer than five pushes prints as UNMEASURED. The
+report. A push whose code is read in parts, and every stopped part of which stopped for time,
+starts its detail with one of those wordings (#5703); with any part stopped for another reason it
+does not, and counts with the blocks. A rate over fewer than five pushes prints as UNMEASURED. The
 suites point the gates at a throwaway ledger (`PUSH_GATE_LEDGER_DIR`, which `run-all-tests.sh` and
 `tools/time-push-gates.sh` also set), so no test push is ever counted.
 

@@ -19,9 +19,14 @@ HOOK="$DIR/require-tests-before-push.sh"
 
 MERGE_RULES="$TMPROOT/judge-rules-2028"
 printf 'BIG_MAIN_MARKER\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"main big change\"]}"}' > "$MERGE_RULES"
-not_in_call() {
-  if [ -f "$1" ] && ! grep -q "$2" "$1"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2028 $3: the judge was shown $2 (or never called)"; fi
+in_no_call() {
+  if [ -f "$1/call.1" ] && ! grep -q "$2" "$1"/call.* 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2028 $3: a reading was shown $2 (or the judge was never called)"; fi
 }
+LATER_ONLY="$TMPROOT/judge-log-later-only"; mkdir -p "$LATER_ONLY"
+printf 'the first reading\n' > "$LATER_ONLY/call.1"
+printf 'ONLY_A_LATER_READING_HOLDS_THIS\n' > "$LATER_ONLY/call.2"
+if ( fail=0; in_no_call "$LATER_ONLY" "ONLY_A_LATER_READING_HOLDS_THIS" "a check of the check" >/dev/null; [ "$fail" = 1 ] ); then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #5703 (control) in_no_call passes text that a later reading was shown, so a leak of main's change into a later part of the code goes unseen"; fi
 in_call() {
   if [ -f "$1" ] && grep -q "$2" "$1"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2028 $3: the judge was not shown $2"; fi
 }
@@ -38,8 +43,8 @@ STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$
 want_code 0 "#2028 a branch that merged a large main and carries its own tested change passes"
 in_call "$JUDGE_LOG/call.1" "lib/own.js" "the branch's own change is judged"
 in_call "$JUDGE_LOG/call.1" "tests/own.test.js" "the branch's own test is shown"
-not_in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "main's merged change is left out of the diff"
-not_in_call "$JUDGE_LOG/call.1" "MAIN_COMMIT_SUBJECT" "main's commit subjects are left out of the messages"
+in_no_call "$JUDGE_LOG" "BIG_MAIN_MARKER" "main's merged change is left out of the diff"
+in_no_call "$JUDGE_LOG" "MAIN_COMMIT_SUBJECT" "main's commit subjects are left out of the messages"
 if [ "$(calls_in "$JUDGE_LOG")" = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2028 expected one judge call, got $(calls_in "$JUDGE_LOG")"; fi
 
 merge_block_rules() {
@@ -55,7 +60,7 @@ want_code 2 "#2028 a branch that merged main with its own untested change is ref
 want_stderr "lib/own\.js" "#2028 the refusal names the branch's change"
 not_in_stderr "lib/big\.js" "the refusal does not name main's change"
 in_call "$JUDGE_LOG/call.1" "tests/shared.test.js" "the untested push is judged against the test the branch pushed earlier"
-not_in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "the untested push is judged without main's change"
+in_no_call "$JUDGE_LOG" "BIG_MAIN_MARKER" "the untested push is judged without main's change"
 
 JUDGE_LOG="$TMPROOT/judge-log-2028c"; mkdir -p "$JUDGE_LOG"
 merge_block_rules lib/shared.js
@@ -64,14 +69,16 @@ STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$
 want_code 2 "#2028 an untested conflict resolution is refused"
 want_stderr "lib/shared\.js" "#2028 the refusal names the resolved file"
 not_in_stderr "lib/big\.js" "the conflict refusal does not name main's change"
-not_in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "the conflict resolution is judged without main's change"
+in_no_call "$JUDGE_LOG" "BIG_MAIN_MARKER" "the conflict resolution is judged without main's change"
 
+JUDGE_LOG="$TMPROOT/judge-log-2028d"; mkdir -p "$JUDGE_LOG"
 merge_block_rules lib/evil.js
 W="$(mk_repo)"; mk_merged_main "$W" evil
-STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 2 "#2028 an untested edit made inside a merge commit is refused"
 want_stderr "lib/evil\.js" "#2028 the refusal names the edit made in the merge"
 not_in_stderr "lib/big\.js" "the merge edit refusal does not name main's change"
+in_no_call "$JUDGE_LOG" "BIG_MAIN_MARKER" "the edit made in the merge is judged without main's change"
 printf 'BIG_MAIN_MARKER\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"main big change\"]}"}' > "$MERGE_RULES"
 
 JUDGE_LOG="$TMPROOT/judge-log-2028e"; mkdir -p "$JUDGE_LOG"

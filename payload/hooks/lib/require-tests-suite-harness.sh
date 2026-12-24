@@ -253,7 +253,7 @@ shown() {
   if [ -f "$JUDGE_LOG/call.1" ] && grep -q "$1" "$JUDGE_LOG/call.1"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 $2: the judge was not shown $1 (or never called)"; fi
 }
 unshown() {
-  if [ -f "$JUDGE_LOG/call.1" ] && ! grep -q "$1" "$JUDGE_LOG/call.1"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 $2: the judge was shown $1 (or never called)"; fi
+  if [ -f "$JUDGE_LOG/call.1" ] && ! grep -q "$1" "$JUDGE_LOG"/call.* 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 $2: a reading was shown $1 (or the judge was never called)"; fi
 }
 NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.
 PATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):'

@@ -225,9 +225,17 @@ want_stderr "have no test covering them" "#4555 as missing a test"
 want_stderr "the stand in reading the new field" "#4555 naming the change that lacks one"
 case "$ERR" in *'shown to no reading'*) fail=$((fail+1)); echo "FAIL: #4555 code every reading was shown whole was called unseen" ;; *) pass=$((pass+1)) ;; esac
 W="$(mk_repo)"; seed_late_source "$W" 80 90
-STUB_CLAUDE_BOTH="$BOTH" STUB_CLAUDE_RULES="$RULES" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git push"
-want_code 2 "#5703 code past one reading, each part of which the judge calls untested, is refused"
-want_stderr "the stand in reading the new field" "#5703 the refusal names the change"
+LATE_RULES="$TMPROOT/judge-rules-5703-late"
+printf '%s\t%s\nLATE_SOURCE_MARKER\t%s\n' "$LATER_CALL" "$COVERED_NONE" '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"the late field\"]}"}' > "$LATE_RULES"
+JUDGE_LOG="$TMPROOT/judge-log-5703-late"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_BOTH="$BOTH" STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$LATE_RULES" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git push"
+want_code 2 "#5703 code past one reading is refused for the parts whose change no test covers, the stand in calling the late part covered only where it is shown beside the late test"
+want_stderr "the stand in reading the new field" "#5703 the refusal names the change of the parts no test covers"
+case "$ERR" in *"  - the late field"*) fail=$((fail+1)); echo "FAIL: #5703 the late part of the code was left untested, so it was not read beside the later part of the tests that covers it" ;; *) pass=$((pass+1)) ;; esac
+beside=0; for f in "$JUDGE_LOG"/call.*; do [ -e "$f" ] && grep -q LATE_SOURCE_MARKER "$f" && grep -q LATE_TEST_MARKER "$f" && beside=1; done
+if [ "$beside" = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5703 no reading held the late part of the code beside the late test"; fi
+late_first=0; for f in "$JUDGE_LOG"/call.*; do [ -e "$f" ] && grep -q LATE_SOURCE_MARKER "$f" && ! grep -q LATE_TEST_MARKER "$f" && ! grep -q "$LATER_CALL" "$f" && late_first=1; done
+if [ "$late_first" = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5703 (control) no first reading held the late part of the code without its test, so the late part was never called untested and the row above proves nothing"; fi
 want_stderr "every byte of it" "#5703 and says every byte of the code was read"
 case "$ERR" in *'shown to no reading'*) fail=$((fail+1)); echo "FAIL: #5703 a refusal still says code was shown to no reading" ;; *) pass=$((pass+1)) ;; esac
 

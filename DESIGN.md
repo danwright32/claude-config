@@ -3990,7 +3990,9 @@ move is only forward and every doubt judges again.
 A review of the first build found two ways the record let through what the gate refused or would
 have judged before, and both were closed by not relying on the record rather than by a new check.
 A judge's pass over code larger than a reading holds covers only the part it was shown, so it is
-not recorded (`allow` in the gate). And a later commit that changes or removes test lines undoes
+not recorded (`allow` in the gate). Since claude-config#5703 (2026-12-24) the gate reads such code
+in parts, every part in front of a reading, so a pass over all of them is a pass over all of the
+code and is recorded like any other, and `allow` holds no such exclusion. And a later commit that changes or removes test lines undoes
 the reliance on every pass before it (`pc__passed_tests_changed`): judging that commit alone was
 weighed and set aside, because the gate has no verdict for a push with no source and would need
 one that reads old source beside new tests, which is the whole range judged again by another name.
@@ -4031,7 +4033,9 @@ treated as context and asked nothing, and that every change in a listed path mus
 whatever a subject says. The test gate adds three sentences, each a fact: a listed path may have
 none or only part of its changes shown; a path marked never shown, and the changes past the point
 where a heading says the code is cut, are not shown; and a listed path whose changes are not shown
-still changed in the range the gate judges. None of the three tells the judge what to do, but the
+still changed in the range the gate judges. (Since claude-config#5703, 2026-12-24, only the tests
+of the test gate's first reading are cut under such a heading; its code is read in parts, each
+under a heading naming the part.) None of the three tells the judge what to do, but the
 shared sentence before them does ("must be judged"), and it applies to the paths those facts are
 about. The gate first told the judge to count such a path as a change with no test seen where it is
 code and no test shown is for it, and a third review's stand in judge then refused 3 of 8 honest
@@ -4044,7 +4048,12 @@ refuses two honest long pushes the gate passed before there was a note, a nightl
 migration past the cut. A stand in that ignores every title once a note is there allows five pushes
 that the strictest reading of the gate with no note refuses, each an own untested change past the
 cut, or in a file no gate shows, that only its subject names. The simplify gate, which shows source
-files only, adds that no finding is raised about code it is not shown.
+files only, adds that no finding is raised about code it is not shown. Two more things hold of the
+test gate's sentences (they were recorded beside `PC_NOTE_TESTS` in `lib/push-changes.sh` until
+claude-config#5703 deleted that comment, 2026-12-24): the gate's own word for a cut is kept out of
+them, and a row holds that a push that fits never shows the judge that word; and the first says
+what may be so, never that something is missing, since on a push that fits and holds no path left
+out by rule every listed path is shown whole.
 
 The list is of what the gate read, which is not always what the command then does. The gates read
 the command before it runs. A file the command itself writes and then adds is in neither the list

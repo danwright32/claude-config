@@ -60,6 +60,7 @@ PC_PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps
 PC_EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
   ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.svg'
   ':(exclude)*.png' ':(exclude)*.jpg' ':(exclude)*.jpeg' ':(exclude)*.gif')
+PC_DIFF_AS_WRITTEN=(--text --no-ext-diff --no-textconv)
 
 # ---- which files the push carries ----
 # The files added, copied, modified or renamed between $1 (a commit or tree) and HEAD, one per line,
@@ -304,8 +305,7 @@ pc_base_judged() {   # $1 = the base's head  $2 = where the base's own range sta
 # passed. Anything else judges again: no record, a file or a line that cannot be read, a line older
 # than PC_PASSED_DAYS, another branch, a detached HEAD, a range of more than PC_BASE_JUDGED_MAX
 # commits, git failing any of the readings, or anything after the passed commit changing or
-# removing lines of a test file (pc__passed_tests_changed). And a gate records no pass it knows to
-# be partial: the test gate leaves out one made over code no reading was shown whole.
+# removing lines of a test file (pc__passed_tests_changed).
 PC_PASSED_NAME="passed-pushes.tsv"
 # Days a line is believed. A setting, not measured: longer than a branch is usually under review,
 # short enough that the file stays small and a pass is not relied on for ever.
@@ -492,10 +492,10 @@ pc_diff() {   # $@ = pathspecs (a path, ".", or ":(exclude)..." items)
   local -a ctx=()
   [ -n "${PC_DIFF_CONTEXT:-}" ] && ctx=("-U$PC_DIFF_CONTEXT")
   if [ -n "${PC_FROM:-}" ]; then
-    git diff ${ctx[@]+"${ctx[@]}"} "$PC_FROM" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 3
+    git diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" "$PC_FROM" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 3
   fi
   [ "${PC_COMMIT_IN_CHAIN:-0}" -eq 1 ] || return 0
-  git diff ${ctx[@]+"${ctx[@]}"} HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4
+  git diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4
   # One join against PC_FILES rather than a search per untracked file: a tree can hold hundreds of
   # untracked files the push has nothing to do with. The list goes in through the environment, never
   # as a first file, so an empty list cannot be mistaken for the stream (test-two-file-awk.sh). It is
@@ -507,7 +507,7 @@ pc_diff() {   # $@ = pathspecs (a path, ".", or ":(exclude)..." items)
     [ -f "$u" ] || continue
     # --no-index exits 1 when the files differ, which against /dev/null they always do; only above
     # 1 is git failing.
-    git diff --no-index -- /dev/null "$u" 2>/dev/null; rc=$?
+    git diff "${PC_DIFF_AS_WRITTEN[@]}" --no-index -- /dev/null "$u" 2>/dev/null; rc=$?
     [ "$rc" -le 1 ] || return 6
   done <<LOOP_INPUT
 $loop_input
@@ -536,29 +536,11 @@ pc_diff_failure() {   # $1 = pc_diff's status
 # Each gate prints the note right under the subjects it shows (pc_subjects_note), so the wording has
 # one home.
 #
-# The note rests on a list, never on the code shown. The code is cut at a size limit, and the gates'
-# own file lists name only test and source files, so a script, a template or a deleted file past the
-# cut is named by its subject alone, and a note resting on the code shown would tell the judge to
-# disregard that change. So the judge is given every path of the range judged (pc_paths), and the note
-# says a subject is context only where its work is in none of them. Each sentence has to be true
-# whenever the note is printed, so where that list cannot be built whole, or cannot be true of the
-# push and of the code read at once, the gate prints no note and no list, and the judge reads
-# exactly what it read before there was a note.
 # The list is as right as git's reading of the range: a local merge driver that keeps an edit out
 # of the code keeps its path out of the list too (claude-config#3908). The last sentence of
 # PC_MESSAGES_NOTE is the one that must never be lost: the note narrows what a subject can make the
 # judge ask for, and never what the judge reads in the paths.
 PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
-# What each gate adds, since they show different parts of the push. The test gate shows the tests and
-# the rest of the diff, each cut at a size limit under a heading that then gives the bytes shown.
-# The gate's own word for a cut is kept out of the note: a row holds that a push that fits never
-# shows the judge that word. Its sentences state facts only. They never say how to count a path
-# whose changes are not shown, as tested or as untested: told to count it as untested, a judge
-# refuses a long push for a migration or a template past the cut that it passed before there was a
-# note. The intent is that it judges what it is shown, as it did then; whether a judge reads these
-# sentences that way is not something a suite with a stand in can show. The first sentence says
-# what may be so and never that something is missing: on a push that fits and holds no path left
-# out by rule, every listed path is shown whole.
 PC_NOTE_TESTS='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.'
 # The simplify gate shows the source files only, so most listed paths are never in front of it.
 PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.'
@@ -898,18 +880,6 @@ except Exception:
 # on: a blocked chain and an override of the same content after the commit was made on its own
 # carried different HEADs, and two different chains from one commit carried the same one. The tree
 # is the same content either way (pc_push_tree).
-#
-# The outcomes are this list and nothing else, so the report and the gates spell them one way:
-#   override   SKIP_*_CHECK=1 on the push
-#   nosource   no source file in the push, nothing to judge (a correct, silent pass)
-#   empty      the push carries nothing judgeable
-#   docsonly   the test gate: every changed source line is a comment or blank
-#   untested   the test gate: source with no test at all, refused without a model
-#   pass       the judge passed it
-#   block      the judge refused it
-#   cantjudge  refused as could not judge: the test gate's judge said untested over test changes it
-#              could not see all of, or either gate ran out of time before its deadline (#4969)
-#   failopen   the gate wanted to decide and could not; the detail says why
 PC_OUTCOMES="override nosource empty docsonly untested pass block cantjudge failopen"
 PC_LEDGER_NAME="push-gates.tsv"
 

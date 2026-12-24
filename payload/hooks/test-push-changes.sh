@@ -238,7 +238,7 @@ pcd_case() {   # <label> <stand in dir> <command> <pattern the named part must m
 GF_RANGE="$TMPROOT/gitfail-range"; GF_PENDING="$TMPROOT/gitfail-pending"
 GF_UNTRACKED="$TMPROOT/gitfail-untracked"; GF_NEWFILE="$TMPROOT/gitfail-newfile"
 failing_git_listing "$GF_RANGE" diff '*" diff "*" HEAD -- "*' || no "the failing git diff stand in could not be written"
-failing_git_listing "$GF_PENDING" diff '*" diff HEAD -- "*' || no "the failing git diff stand in could not be written"
+failing_git_listing "$GF_PENDING" diff '*" diff --text --no-ext-diff --no-textconv HEAD -- "*' || no "the failing git diff stand in could not be written"
 failing_git_listing "$GF_UNTRACKED" untracked || no "the failing git ls-files stand in could not be written"
 failing_git_listing "$GF_NEWFILE" diff '*" --no-index "*' || no "the failing git diff stand in could not be written"
 W="$(mk_repo)"
@@ -257,9 +257,6 @@ if [ "$(head -1 "$TMPROOT/rc")" = "0 0" ] && [ "$(tail -1 "$TMPROOT/rc")" = 0 ] 
 else no "(control) a real empty diff should be 0 and empty, and the real diff should show new.js, got [$(tr '\n' ' ' < "$TMPROOT/rc")]"; fi
 
 # ---- pc_messages: every subject is listed, and a note says how to read them (claude-config#3901) ----
-# test-require-tests-before-push.sh drives every shape through the gate. These rows hold the library's
-# part: pc_messages lists the subject of a commit the default branch already holds like any other,
-# nothing in the library chooses subjects to leave out, and the note the gates print is whole.
 # The repository: feature is cut from base (two commits), main takes base as one squash commit,
 # feature merges main and adds a commit. It has no upstream, so its range starts on main.
 H="$(mk_repo)"

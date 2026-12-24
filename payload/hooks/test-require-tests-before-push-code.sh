@@ -416,6 +416,8 @@ REQUIRE_TESTS_MAX_CODE_PARTS=1 STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_h
 want_code 2 "#5703 code needing more readings than the gate makes is refused, never passed"
 want_err "could not judge this push in full" "#5703 as could not judge, for size"
 want_err "at most 1" "#5703 saying how many parts the gate reads"
+want_err "The gate made no reading, so nothing in this push was judged" "#5703 a refusal for size says no file at all was read, not only the ones it names"
+want_no_err "were in front of no reading that finished" "#5703 a refusal for size does not speak of readings that did not finish, none having started"
 want_err "lib/aa-big.js" "#5703 naming the file past the limit"
 if [ "$(calls_in "$JUDGE_LOG")" = 0 ]; then ok; else bad "#5703 readings were paid for on a push the gate could not read whole"; fi
 if [ "$(ledger_last 4)" = cantjudge ]; then ok; else bad "#5703 code past the limit was recorded as [$(ledger_last 4)]"; fi
@@ -449,7 +451,7 @@ W="$(mk_repo)"; seed_big_code "$W" 80 90
 STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 0 "#5703 (control) large code beside large tests that every reading passes is allowed"
 if [ "$(calls_holding "$JUDGE_LOG" "part 1 of 3: ")" = 1 ] && [ "$(calls_in "$JUDGE_LOG")" = 3 ]; then ok; else bad "#5703 92 KB of changed code beside large tests was not read in three parts of three quarters of a reading: $(calls_in "$JUDGE_LOG") readings"; fi
-if [ "$(fields_in "$JUDGE_LOG")" = "$((80 * 1024 / 40))" ]; then ok; else bad "#5703 two parts held $(fields_in "$JUDGE_LOG") of the $((80 * 1024 / 40)) changed lines of code"; fi
+if [ "$(fields_in "$JUDGE_LOG")" = "$((80 * 1024 / 40))" ]; then ok; else bad "#5703 three parts held $(fields_in "$JUDGE_LOG") of the $((80 * 1024 / 40)) changed lines of code"; fi
 big=0; for f in "$JUDGE_LOG"/call.*; do [ "$(wc -c < "$f")" -le 70000 ] || big=1; done
 if [ "$big" = 0 ]; then ok; else bad "#5703 a reading of three quarters code was sent more than 70,000 bytes"; fi
 
@@ -490,6 +492,8 @@ want_err "could not judge this push in full" "#5703 as could not judge, a part's
 want_err "  - the first field" "#5703 (control) a change that a part read beside every test called untested is listed as having no test"
 want_no_err "  - the late field" "#5703 a change called untested by a part that did not read every test beside it is not listed as having no test"
 want_err "not judged beside every test change: the late field" "#5703 that change is named as not judged"
+want_no_err "were in front of no reading that finished" "#5703 a part that stopped after its first reading finished is not said to have been in front of no reading that finished"
+want_err "Judging the parts named above did not finish" "#5703 the refusal says the judging of the part did not finish"
 
 W="$(mk_repo)"
 (
@@ -598,7 +602,7 @@ want_code 2 "#5703 a javascript comment change with no test is refused when the 
 want_err "could not judge this push" "#5703 as could not judge"
 want_err "carries no test" "#5703 saying the push carried no test"
 want_err "send the same push again" "#5703 with the remedy a code push that could not be judged is given"
-want_err "the reviewer or git did not answer" "#5703 the advice does not blame how busy the Mac is when the reviewer gave no answer"
+want_no_err "how busy the Mac is" "#5703 the advice does not blame how busy the Mac is when the reviewer gave no answer"
 want_err "a comment or documentation" "#5703 the override asks that a person read the push and every change be a comment or documentation"
 want_no_err "IS tested" "#5703 the override of a push with no test asks that every change is tested, which it cannot be"
 if [ "$(ledger_last 4)" = cantjudge ]; then ok; else bad "#5703 a comment change with no test that no reviewer read was recorded as [$(ledger_last 4)]"; fi
@@ -708,6 +712,230 @@ if [ -n "$WIDE" ]; then
   wide="$(cat "$JUDGE_LOG"/call.* 2>/dev/null | grep -o 'wide[0-9][0-9][0-9][0-9][0-9] = ' | sort -u | wc -l | tr -d ' ')"
   if [ "$wide" = 700 ]; then ok; else bad "#5703 the readings held $wide of the 700 changed lines of three byte characters"; fi
 fi
+
+removal yes "python: a comment removed from a file whose path holds a space" "my limit.py" $'# stale\nLIMIT = 3\n' $'LIMIT = 3\n'
+change yes "python: a comment added to a file whose path holds a space" "my notes.py" $'A = 1\n' $'# new\nA = 1\n'
+spaced="$(printf 'diff --git a/my limit.py b/my limit.py\n--- a/my limit.py\t\n+++ b/my limit.py\t\n@@ -1,2 +1,1 @@\n-# stale\n A = 1\n' | python3 "$READER" candidates 2>/dev/null)"
+if [ "$spaced" = "my limit.py" ]; then ok; else bad "reader: a python file whose path holds a space is offered under another name, or not at all: [$spaced]"; fi
+
+printf 'my limit.py\t-\t%s\n' "$(block_json "the limit file change")" > "$RULES"
+W="$(mk_repo)"; seed_base "$W"
+( cd "$W" && printf '# stale line one\nLIMIT = 3\n' > "lib/my limit.py" && git add "lib/my limit.py" && git commit -qm "a file whose name holds a space" && git push -q origin HEAD ) >/dev/null 2>&1
+change_calc "$W"
+( cd "$W" && printf 'LIMIT = 3\n' > "lib/my limit.py" && git add "lib/my limit.py" && git commit -qm "add two and drop a stale note" ) >/dev/null 2>&1
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 a comment removal in a python file whose path holds a space is left out like any other"
+case "$(ledger_last 14)" in *"lib/my limit.py"*) ok ;; *) bad "#5703 the record does not name the file with a space in its path as left out: [$(ledger_last 14)]" ;; esac
+
+new_log f3
+W="$(mk_repo)"
+(
+  cd "$W" || exit 1
+  mkdir -p aaa lib tests
+  python3 -c 'for i in range(80 * 1024 // 40):
+    print("guide line %05d of the long document xx" % i)' > aaa/guide.md
+  printf 'export const zz = () => 1; // ZZ_SPACED_MARKER\n' > "lib/z z.js"
+  printf 'test("zz", () => { expect(zz()).toBe(1); });\n' > tests/zz.test.js
+  git add aaa lib tests
+  git commit -qm "a long guide and a small change in a file whose name holds a space"
+) >/dev/null 2>&1
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a long document beside a source file whose path holds a space is read and allowed"
+first_part=""; for f in "$JUDGE_LOG"/call.*; do [ -e "$f" ] && grep -Fq "part 1 of " "$f" && first_part="$f"; done
+if [ -n "$first_part" ] && grep -Fq ZZ_SPACED_MARKER "$first_part"; then ok; else bad "#5703 a source file whose path holds a space was ordered with the documents, after the long one, not first"; fi
+
+new_log f4
+W="$(mk_repo)"
+(
+  cd "$W" || exit 1
+  mkdir -p lib tests
+  python3 -c 'for i in range(6000):
+    print("export const kept%05d = () => %05d;" % (i, i))' > "lib/old name.js"
+  git add lib && git commit -qm "base" && git push -q origin HEAD
+  git mv "lib/old name.js" "lib/new name.js"
+  python3 -c 'for i in range(6000):
+    print("export const %s%05d = () => %05d;" % ("moved" if i % 3 == 0 else "kept", i, i))' > "lib/new name.js"
+  printf 'test("moved", () => { expect(moved00000()).toBe(0); });\n' > tests/name.test.js
+  git add lib tests && git commit -qm "rename and change a file whose name holds a space"
+) >/dev/null 2>&1
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a renamed file whose path holds a space, read in parts, is allowed when every part passes"
+first_part=""; for f in "$JUDGE_LOG"/call.*; do [ -e "$f" ] && grep -Fq "part 1 of " "$f" && first_part="$f"; done
+if [ -n "$first_part" ] && grep -Fq "rename to lib/new name.js" "$first_part"; then ok; else bad "#5703 (control) the renamed file was not read in parts as a rename, so the row after this one proves nothing"; fi
+listed=""; [ -z "$first_part" ] || listed="$(awk '/^SOURCE FILES CHANGED IN THIS PUSH:/ { getline; print; exit }' "$first_part")"
+if [ "$listed" = "  - lib/new name.js" ]; then ok; else bad "#5703 the part that holds a renamed file whose path holds a space does not list it as its source file: [$listed]"; fi
+if [ -n "$first_part" ] && grep -Fq "holds changes to lib/new name.js." "$first_part"; then ok; else bad "#5703 the part that holds a renamed file whose path holds a space names it by its last word"; fi
+
+TEXTCONV="$TMPROOT/only-comments"; printf '#!/bin/sh\ngrep "^#" "$1"\nexit 0\n' > "$TEXTCONV"; chmod +x "$TEXTCONV"
+printf 'LIMIT = 4\t-\t%s\n' "$(block_json "the limit value")" > "$RULES"
+W="$(mk_repo)"; seed_base "$W"
+( cd "$W" && printf '*.py diff=hide\n' > .gitattributes && git config diff.hide.textconv "$TEXTCONV" && git add .gitattributes && git commit -qm "attributes" && git push -q origin HEAD ) >/dev/null 2>&1
+change_calc "$W"
+( cd "$W" && printf '# stale line one\nLIMIT = 4\n' > lib/limit.py && git add lib/limit.py && git commit -qm "add two and raise the limit" ) >/dev/null 2>&1
+if [ "$(git -C "$W" diff HEAD~1 HEAD -- lib/limit.py | grep -c 'LIMIT')" = 0 ]; then ok; else bad "#5703 (control) the repository's own diff of the python file shows the code line, so its textconv program was not in force and the row after this one proves nothing"; fi
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a code change that a textconv program of the repository shows as a comment removal is still judged"
+want_err "the limit value" "#5703 the refusal names the code change the textconv program hid"
+
+new_log f5
+W="$(mk_repo)"; seed_untested "$W"
+( cd "$W" && printf '*.js -diff\n' > .gitattributes && git add .gitattributes && git commit -qm "attributes" && git push -q origin HEAD ) >/dev/null 2>&1
+(
+  cd "$W" || exit 1
+  git checkout -qb feat
+  mkdir -p tests
+  printf 'test("two", () => { expect(two()).toBe(2); });\n' > tests/calc.test.js
+  git add tests/calc.test.js && git commit -qm "a test, pushed earlier" && git push -qu origin feat
+) >/dev/null 2>&1
+untested "$W" lib/calc.js $'export const one = () => 1;\nexport const two = () => 2;\n'
+if [ "$(git -C "$W" diff HEAD~1 HEAD -- lib/calc.js | grep -c 'Binary files')" = 1 ]; then ok; else bad "#5703 (control) the repository's own diff does not call the javascript file binary, so the rows after this one prove nothing"; fi
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a tested change in a file the repository's attributes call binary is allowed when the reviewer passes it"
+if [ "$(calls_holding "$JUDGE_LOG" "export const two = () => 2;")" -ge 1 ]; then ok; else bad "#5703 code in a file the repository's attributes call binary was shown to no reviewer"; fi
+if [ "$(calls_holding "$JUDGE_LOG" "expect(two()).toBe(2)")" -ge 1 ]; then ok; else bad "#5703 a test pushed earlier, in a file the repository's attributes call binary, was shown to no reviewer"; fi
+
+EXTDIFF="$TMPROOT/shows-nothing"; printf '#!/bin/sh\nexit 0\n' > "$EXTDIFF"; chmod +x "$EXTDIFF"
+printf 'lib/calc.js\t-\t%s\n' "$(block_json "the two function")" > "$RULES"
+W="$(mk_repo)"; seed_base "$W"; change_calc "$W"
+( cd "$W" && git config diff.external "$EXTDIFF" && git commit -qm "add two, with its test" ) >/dev/null 2>&1
+if [ -z "$(git -C "$W" diff HEAD~1 HEAD -- lib/calc.js)" ]; then ok; else bad "#5703 (control) the repository's own diff shows the change, so its external diff program was not in force and the row after this one proves nothing"; fi
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a push is still judged where the repository names an external diff program that shows nothing"
+want_err "the two function" "#5703 the refusal names the change the external diff program hid"
+
+printf 'lib/limit.py\t-\t%s\n' "$(block_json "the limit file change")" > "$RULES"
+PYFAIL="$TMPROOT/pyfail"; mkdir -p "$PYFAIL"
+REAL_PY="$(PATH="$PATH_NOCLAUDE" command -v python3)"
+py_failing() {
+  printf '#!/usr/bin/env bash\ncase "$*" in *"%s"*) exit 3 ;; esac\nexec "%s" "$@"\n' "$1" "$REAL_PY" > "$PYFAIL/python3"
+  chmod +x "$PYFAIL/python3"
+}
+comment_push() {
+  W="$(mk_repo)"; seed_base "$W"; change_calc "$W"
+  ( cd "$W" && printf 'LIMIT = 3\n' > lib/limit.py && git add lib/limit.py && git commit -qm "add two and drop a stale note" ) >/dev/null 2>&1
+}
+py_failing "comment-removals.py candidates"
+comment_push
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$PYFAIL:$PATH_STUB"
+want_code 2 "#5703 (control) a comment removal is judged as code when the reader of comment changes cannot be started"
+want_err "could not check which files only remove comment or blank lines" "#5703 the refusal says the search for comment removals failed"
+want_err "lib/comment-removals.py" "#5703 and names the reader that failed"
+py_failing "comment-removals.py check "
+comment_push
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$PYFAIL:$PATH_STUB"
+want_code 2 "#5703 (control) a comment removal is judged as code when the reader fails on its file"
+want_err "could not check whether lib/limit.py only removes comment" "#5703 the refusal says the reader failed on the file"
+want_err "lib/comment-removals.py" "#5703 and names the reader that failed on it"
+EVERYFAIL="$TMPROOT/everyfail"; mkdir -p "$EVERYFAIL"
+cat > "$EVERYFAIL/git" <<EVERYFAIL_EOF
+#!/usr/bin/env bash
+literal=0; whole=0
+for a in "\$@"; do case "\$a" in ":(literal)"*) literal=1 ;; -U1000000) whole=1 ;; esac; done
+[ "\$literal" = 1 ] && [ "\$whole" = 0 ] && exit 128
+exec "$REAL_GIT" "\$@"
+EVERYFAIL_EOF
+chmod +x "$EVERYFAIL/git"
+comment_push
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$EVERYFAIL:$PATH_STUB"
+want_code 2 "#5703 (control) a comment removal is judged as code when git cannot show the diff the search reads"
+want_err "could not check which files only remove comment or blank lines" "#5703 the refusal says git failed the search for comment removals"
+want_err "git failed reading" "#5703 and says it was git that failed"
+
+W="$(mk_repo)"; seed_untested "$W"
+( cd "$W" && python3 -c 'print("export const one = () => 1;")
+for i in range(2400):
+    print("// a long note about the one function, line %05d" % i)' > lib/calc.js && git add lib/calc.js && git commit -qm "a long note with no test" ) >/dev/null 2>&1
+REQUIRE_TESTS_MAX_CODE_PARTS=1 STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) a long comment change with no test that needs more parts than the gate reads is refused"
+case "$(ledger_last 14)" in *"no test in the push"*) ok ;; *) bad "#5703 (control) the record of a comment push refused for size does not say it carried no test: [$(ledger_last 14)]" ;; esac
+case "$(ledger_last 14)" in *"was sent to the reviewer"*) bad "#5703 the record says a push was sent to the reviewer when the gate made no reading of it: [$(ledger_last 14)]" ;; *) ok ;; esac
+
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_OUT='{"result":"no verdict here"}' run_hook "$W" "git push"
+want_code 2 "#5703 (control) a comment change with no test is refused when the reviewer's answer cannot be read"
+want_err "not readable JSON" "#5703 the refusal gives the reason the reading failed"
+want_no_err "never answered" "#5703 a reviewer whose answer could not be read is not said to have never answered"
+want_no_err "did not answer" "#5703 nor said not to have answered"
+
+{ printf '%s\t-\t%s\n' "$LATER_CALL" "$COVERED_NONE"; printf 'LATE_CODE_MARKER\t-\t%s\n' "$(block_json "the late field")"; } > "$RULES"
+W="$(mk_repo)"; seed_big_code "$W" 80 300
+REQUIRE_TESTS_MAX_PARTS=1 STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) tests past the readings the gate makes beside one part of the code are refused"
+want_err "the gate makes at most 2 beside one part of the code" "#5703 the limit on readings of the tests is said as one for each part of the code"
+want_no_err "at most 2 for one push" "#5703 the limit on readings of the tests beside a part is not said as one for the whole push"
+want_no_err "pushed earlier are read with every push" "#5703 (control) a push that carries its own tests is not told about tests pushed earlier"
+
+W="$(mk_repo)"; seed_big_code "$W" 80 300
+(
+  cd "$W" || exit 1
+  git checkout -qb feat
+  git reset -q --soft HEAD~1
+  git reset -q -- lib
+  git commit -qm "the tests, pushed earlier" && git push -qu origin feat
+  git add lib && git commit -qm "the code"
+) >/dev/null 2>&1
+REQUIRE_TESTS_MAX_PARTS=1 STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) tests pushed earlier, past the readings the gate makes beside one part of the code, are refused"
+want_err "the gate makes at most 2 beside one part of the code" "#5703 (control) for the limit on readings of the tests"
+want_err "pushed earlier are read with every push" "#5703 code read in parts is told that tests pushed earlier do not get smaller with a smaller push"
+
+W="$(mk_repo)"
+(
+  cd "$W" || exit 1
+  mkdir -p lib tests
+  python3 -c 'for n in range(1, 61):
+    with open("lib/small%02d.js" % n, "w") as out:
+        for i in range(40):
+            out.write("export const small%02d_%03d = () => %03d;\n" % (n, i, i))'
+  printf 'test("small", () => { expect(1).toBe(1); });\n' > tests/small.test.js
+  git add lib tests && git commit -qm "sixty small files"
+) >/dev/null 2>&1
+printf 'small01_000 = \t-\tFAIL\n' > "$RULES"
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) a part of many small files whose reading failed is refused"
+want_err "lib/small12.js" "#5703 (control) the refusal names the first files of the part that stopped"
+want_err " more)" "#5703 and counts the rest of them"
+want_no_err "lib/small13.js" "#5703 a part that stopped names every file it holds, however many"
+case "$(ledger_last 14)" in *"lib/small13.js"*) bad "#5703 the record of a part that stopped names every file it holds, however many" ;; *) ok ;; esac
+
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib && printf 'A = 1\n' > lib/a.py && printf 'B = 1\n' > lib/b.py && printf 'C = 1\n' > lib/c.py && git add lib && git commit -qm "base" && git push -q origin HEAD ) >/dev/null 2>&1
+( cd "$W" && printf 'A = 2\n' > lib/a.py && printf '# why\nB = 1\n' > lib/b.py && printf '# why\nC = 1\n' > lib/c.py && git add lib && git commit -qm "code and two notes, with no test" ) >/dev/null 2>&1
+: > "$PYLOG"
+STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$PYWRAP:$PATH_STUB"
+want_code 2 "#5703 (control) python code changed with no test, beside two comment changes, is refused"
+want_err "adds or modifies no tests" "#5703 (control) as a push with no test"
+asked="$(grep -c 'comment-removals.py check-changes' "$PYLOG")"
+if [ "$asked" = 1 ]; then ok; else bad "#5703 a push with no test, already known to hold code, had the comment reader started for $asked of its files where one settles it"; fi
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib && printf 'A = 1\n' > lib/a.py && printf 'B = 1\n' > lib/b.py && git add lib && git commit -qm "base" && git push -q origin HEAD ) >/dev/null 2>&1
+(
+  cd "$W" || exit 1
+  git checkout -qb feat
+  mkdir -p tests
+  printf 'test("a", () => { expect(a()).toBe(2); });\n' > tests/a.test.js
+  git add tests/a.test.js && git commit -qm "a test, pushed earlier" && git push -qu origin feat
+) >/dev/null 2>&1
+( cd "$W" && printf 'A = 2\n' > lib/a.py && printf '# why\nB = 1\n' > lib/b.py && git add lib && git commit -qm "code and a note" ) >/dev/null 2>&1
+STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) code and a comment change on a branch whose tests were pushed earlier pass when the reviewer passes them"
+case "$(ledger_last 14)" in *"lib/b.py"*) ok ;; *) bad "#5703 (control) on a branch whose tests were pushed earlier, a comment change after a code file was not left out: [$(ledger_last 14)]" ;; esac
+
+TIME_LEDGER="$TMPROOT/ledger.time"
+CLOCK="$TMPROOT/clock.f13"
+printf 'COMMIT MESSAGES\t-\tCLOCK=200\n' > "$RULES"
+W="$(mk_repo)"; seed_big_code "$W" 280 0
+PUSH_GATE_LEDGER_DIR="$TIME_LEDGER" REQUIRE_TESTS_PARTS_AT_ONCE=2 REQUIRE_TESTS_CLOCK_FILE="$CLOCK" STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) a push whose later wave of code ran out of time is refused"
+report="$(python3 "$DIR/lib/push-gate-report.py" --ledger "$TIME_LEDGER/push-gates.tsv" 2>&1)"
+case "$report" in *"ran out of time before a verdict 1 times"*) ok ;; *) bad "#5703 the report of the record counts a push whose code parts ran out of time as a block, not as refused for time: [${report:0:600}]" ;; esac
+FAIL_LEDGER="$TMPROOT/ledger.failed"
+printf 'LATE_CODE_MARKER\t-\tFAIL\n' > "$RULES"
+W="$(mk_repo)"; seed_big_code "$W" 80 0
+PUSH_GATE_LEDGER_DIR="$FAIL_LEDGER" STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) a push with a part whose reading failed is refused"
+report="$(python3 "$DIR/lib/push-gate-report.py" --ledger "$FAIL_LEDGER/push-gates.tsv" 2>&1)"
+case "$report" in *"ran out of time before a verdict"*) bad "#5703 the report of the record counts a part whose reading failed as refused for time: [${report:0:600}]" ;; *"blocked 1 "*) ok ;; *) bad "#5703 (control) the report of the record does not count the refusal for a failed reading at all: [${report:0:600}]" ;; esac
 
 echo
 echo "passed: $pass, failed: $fail"

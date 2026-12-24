@@ -17,6 +17,12 @@ HOOK="$DIR/require-tests-before-push.sh"
   exit 1
 }
 
+LATER_ONLY="$TMPROOT/judge-log-later-only"; mkdir -p "$LATER_ONLY"
+printf 'the first reading\n' > "$LATER_ONLY/call.1"
+printf 'ONLY_A_LATER_READING_HOLDS_THIS\n' > "$LATER_ONLY/call.2"
+if ( JUDGE_LOG="$LATER_ONLY"; fail=0; unshown "ONLY_A_LATER_READING_HOLDS_THIS" "a check of the check" >/dev/null; [ "$fail" = 1 ] ); then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #5703 (control) unshown passes text that a later reading was shown, so a leak into a later part of the code goes unseen"; fi
+
 mk_cut_push() {
   (
     cd "$1" || exit 1
@@ -36,9 +42,9 @@ W="$(mk_repo)"; mk_cut_push "$W"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 shown "THE REST OF THE DIFF (everything that is not a test file; part " "(control) the code is past one reading, so it is shown in parts"
 if grep -q "LATE_SCRIPT_CODE" "$JUDGE_LOG"/call.* 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5703 the script's code past the first reading was shown to no reading"; fi
-shown "CUT_LATE_SUBJECT" "the subject of the commit past the cut is shown"
-note_shown "the note is shown on a push whose code is cut"
-listed "zz/tool.sh" "a script past the cut, which no file list names"
+shown "CUT_LATE_SUBJECT" "the subject of the commit past the first reading is shown"
+note_shown "the note is shown on a push whose code is read in parts"
+listed "zz/tool.sh" "a script past the first reading, which no file list names"
 listed "README.md (deleted)" "a file the push removes"
 listed "yarn.lock (never shown: a generated, lock or image file)" "a file no gate shows"
 listed "lib/aa.js" "the source file"
@@ -46,7 +52,7 @@ listed "tests/aa.test.js" "the test file"
 unshown "and nothing else" "the note does not say the push changes nothing but what is shown"
 held_rules "  - zz/tool.sh=zz/tool.sh has no test"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
-want_code 2 "#3901 a judge that reads the list refuses an untested script past the cut"
+want_code 2 "#3901 a judge that reads the list refuses an untested script past the first reading"
 
 held_rules "NOTHING_MATCHES=none"
 JUDGE_LOG="$TMPROOT/judge-log-3901-apart"; mkdir -p "$JUDGE_LOG"
