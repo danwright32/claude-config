@@ -6819,7 +6819,33 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   not held.** Nothing here can start the first, and starting the second is what review found
   wrong. Holding would close every opening in that repository until its workflow file changed,
   which is another repository's change. The gate says `NOT RUN BEFORE OPENING` as the pull
-  request opens. Recorded under the standing rule for this repository.
+  request opens. Recorded under the standing rule for this repository. Reversed by Dan on
+  2026-12-23 for a repository whose hold is switched on (#5694, next).
+- **Such a workflow holds the opening, one repository at a time, once that repository's count
+  reads zero (#5694).** Dan, 2026-12-23: "Hold until the workflow gets a trigger". Measured that
+  day with the check's own reading: his six personal repositories with CI hold 16 pull request
+  workflows and none is ready (10 have no manual trigger, 6 have one with no `ahead` input), and
+  the five work repositories could not be read. A hold switched on for everything would have
+  refused every opening in all six. So the hold reads a list, a repository joins it only through
+  `count --switch-on`, which refuses unless that repository's count reads zero, and the list
+  ships empty: nothing is held on the day it lands, and each repository is switched on by a
+  commit here after its own pull request adds the triggers. The switch is a recorded line and not
+  derived from the default branch at each look, because a derived switch turns itself off the day
+  a workflow without the trigger reaches the default branch, which is the day the hold is for.
+  It lives in the payload and not in each Mac's state, so both Macs hold the same repositories
+  and the list is reviewed like any other change. A list that cannot be read stops the check
+  rather than reading as off.
+- **The pull request's run stands on the run started ahead, on proof of the exact head and base
+  (#5694).** Running CI before the opening and again after it doubles CI per pull request (23
+  minutes a run in ovation, measured 2026-12-23). The reuse is decided inside the pull request's
+  own run, since only that run can decline to run its jobs. It is by the two parents of the
+  commit each run tested and by the tree, never by the tree alone: the same tree on another base
+  is another change as a CI that reads the change from its first parent sees it. The account
+  rule is the pull request's own author, where this repository's `tests.yml` reads a list from
+  its merge line switch: the other repositories have no switch file, and the opening check runs
+  as the account that then opens the pull request. A job the ahead run skipped is never stood
+  for, because a workflow that reads the pull request itself skips those steps on a start by
+  hand (Dan's decision of 2026-12-23: skip them, no exemption).
 - **A workflow with the `ahead` input that is new on the branch is named, not held (decided
   2026-12-22 under the standing rule for this repository).** GitHub starts a workflow by hand only
   once its file is on the default branch, so the start of a new one is refused, and a hold would

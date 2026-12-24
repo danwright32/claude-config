@@ -474,5 +474,27 @@ check_eq "where GitHub cannot be read, a workflow is not taken for new on its br
 check "as a check not passed, saying what could not be read" "Which workflows the default branch holds could not be read from GitHub (GitHub did not answer for acme/sprocket: gh: could not resolve host" "$err"
 rm -f "$CI_GH_DOWN"
 
+HELD_LIB="$WORKDIR/hooks-held"; mkdir -p "$HELD_LIB"
+cp "$GATE" "$HELD_LIB/"; cp -RL "$DIR/lib" "$HELD_LIB/lib"
+printf 'acme/sprocket\t2026-12-23\t%s\t1\n' "0123456789abcdef0123456789abcdef01234567" > "$HELD_LIB/lib/pr-opening-hold.tsv"
+printf 'on:\n  pull_request:\njobs: {}\n' > "$CIR/.github/workflows/ci.yml"
+C rm -q .github/workflows/fresh.yml; C add -A; C commit -q -m "its CI has no hand start, in a repository whose hold is on"
+OC_SHA="$(C rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+C update-ref refs/remotes/origin/feat/sprocket "$OC_SHA"
+reset_state; new_tx
+ci_review
+GATE_WHOLE="$GATE"; GATE="$HELD_LIB/review-before-pr-gate.sh"
+fire "$CIR" "$CI_CREATE"
+GATE="$GATE_WHOLE"
+check_eq "a head whose CI cannot be run before the opening, in a repository whose hold is on, is refused (#5694)" "2" "$rc"
+check "as a check not passed, naming the workflow held" "HELD BEFORE OPENING: ci.yml runs on pull requests and has no workflow_dispatch trigger" "$err"
+check "saying what to do next" "What to do next: Add the trigger each line above names" "$err"
+check_not "and it is never read as a record that could not be read" "RECORD NOT READ" "$err"
+reset_state; new_tx
+ci_review
+fire "$CIR" "$CI_CREATE"
+check_eq "control: the same head, with the list this repository ships, opens as before" "0" "$rc"
+check "named as not run" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and has no workflow_dispatch trigger" "$out"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

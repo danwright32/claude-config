@@ -1,0 +1,38 @@
+name: Reuse the run started ahead of this pull request
+description: >-
+  Says whether this pull request run may stand on the run the opening check started ahead of the
+  pull request, for exactly this head on exactly this base (tools/ci-reuse-ahead-run.sh,
+  danwright32/claude-config#5694). Gate each job named in jobs on reused != 'true'.
+inputs:
+  jobs:
+    description: The names of the jobs this decision is for, separated by commas. Each must have run to success in the run started ahead.
+    required: true
+  github-token:
+    description: A token that can read this repository's Actions runs and its commits (actions read, contents read).
+    required: true
+outputs:
+  reused:
+    description: The word true when the jobs named already passed for this exact head and base, and nothing otherwise.
+    value: ${{ steps.decide.outputs.reused }}
+  reused-run:
+    description: The id of the run stood on.
+    value: ${{ steps.decide.outputs.reused-run }}
+  reused-url:
+    description: Where that run is.
+    value: ${{ steps.decide.outputs.reused-url }}
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REUSE_REPO: ${{ github.repository }}
+        REUSE_EVENT: ${{ github.event_name }}
+        REUSE_SHA: ${{ github.sha }}
+        REUSE_HEAD: ${{ github.event.pull_request.head.sha }}
+        REUSE_AUTHOR: ${{ github.event.pull_request.user.login }}
+        REUSE_WORKFLOW_REF: ${{ github.workflow_ref }}
+        REUSE_RUN_ID: ${{ github.run_id }}
+        REUSE_JOBS: ${{ inputs.jobs }}
+      run: bash "$GITHUB_ACTION_PATH/../../../tools/ci-reuse-ahead-run.sh" >> "$GITHUB_OUTPUT"

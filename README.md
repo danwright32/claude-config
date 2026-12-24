@@ -8311,8 +8311,9 @@ A workflow is not started where a pull request of this branch would not start it
 changes match (`branches-ignore` and `paths-ignore` likewise, by GitHub's filter patterns), or
 `types` that leave `opened` out. It is named as `Not run before the opening`. So is a workflow
 that runs on pull requests and has no `workflow_dispatch` trigger, and one whose
-`workflow_dispatch` declares no `ahead` input: neither is ever started, with no list of
-repositories and no exemption, and the gate says each as the pull request opens. A workflow that
+`workflow_dispatch` declares no `ahead` input: neither is ever started, and where the
+repository's hold is off the gate says each as the pull request opens (where it is on, each holds
+the opening: "The hold", below). A workflow that
 declares the input and is new on the branch is named the same way and not held (decided
 2026-12-22 under the standing rule for this repository): GitHub starts a workflow by hand only
 once its file is on the default branch, so holding it would refuse every opening of the branch
@@ -8332,6 +8333,48 @@ exit, `null`, an object) is not read: only a list GitHub answered, an empty one 
 rule for this repository). A repository whose pull request workflows are
 all of those three kinds is asked for nothing, as before, and the gate says
 `NOT RUN BEFORE OPENING` for each. Workflows that cannot be read refuse the opening.
+
+**The hold (#5694).** Dan, 2026-12-23: "Hold until the workflow gets a trigger". A pull request
+workflow with no `workflow_dispatch` trigger, or with one that declares no `ahead` input, holds
+the opening in a repository whose hold is switched on: `verdict` exits 8 and says
+`HELD BEFORE OPENING` for each, naming the file and what to add (under `on:`, a
+`workflow_dispatch:` whose `inputs:` declare `ahead`, `type: boolean`, `default: false`), the
+gate refuses the `gh pr create`, and a run of the check stops before it starts any CI. A workflow
+new on the branch, and one a pull request of the branch would not start, are still named and never
+held. A branch that adds the trigger is not held: the hold reads the head's own copy of each file.
+
+The hold is switched on one repository at a time, in `hooks/lib/pr-opening-hold.tsv`: one line a
+repository, holding its `<owner>/<name>`, the day it was switched on, the commit of its default
+branch that was counted and how many pull request workflows that commit had, separated by tabs.
+A repository with no line is not held, and the list ships empty, so on the day this landed nothing
+was held anywhere. The list is read only where a head has a workflow to hold. One that is missing,
+or holds a line in any other shape, is never read as off: the verdict exits 2 and the run stops,
+naming the list and the line.
+
+A line is written by the count, never by hand, and only once the repository's count reads zero:
+
+    bash payload/hooks/lib/pr-opening-check.sh count
+    bash payload/hooks/lib/pr-opening-check.sh count --repo <owner>/<name>
+    bash payload/hooks/lib/pr-opening-check.sh count --switch-on <owner>/<name>
+
+`count` lists, for every repository the repo digest lists (`repos.json` and `repos-weekly.json`
+of `dwright-pennie/repo-digest`, read live, or the repositories named with `--repo`), each
+workflow of its default branch that runs on pull requests and whether the opening check can run
+it ahead, by the same reading the hold uses (`lib/ci-direct-checks.py --dispatch`, then
+`lib/merge-ahead.sh declares-ahead`), so what the count calls not ready is what the hold would
+refuse. It reads the tip of the default branch once and every file at that commit, through the
+shared allowance and under the bound on a call, as the account that can read the repository. It
+exits 0 only when every repository was read and none has a workflow that is not ready, 1 when
+one has, and 2 when a repository or either list could not be read: a repository not read is never
+counted as zero, and a list not read counts nothing. A repository whose opening check runs its
+own whole repository checks (both marker files on its default branch) is named and left out of
+the total, since the hold never reads its workflows; it is never switched on.
+`count --switch-on` counts the one repository and appends its line only at zero, only to a list
+that is a tracked file of a checkout of this repository (a line written into `~/.claude` would be
+undone by the sync), so switching on is a commit and a pull request here. Run it from a worktree.
+
+Switching a repository on makes its opening gate stricter: from then on a workflow added there
+without the trigger holds every opening in it until the trigger is added.
 
 A trial by hand: `bash ~/.claude/hooks/lib/pr-opening-check.sh --dir <a checkout standing on a
 pushed branch> --ci-trial` runs only this CI step for the branch's head as it stands, with no base
@@ -8373,11 +8416,40 @@ and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails t
 line saying to run it again. A workflow step that runs something other than `bash <script>` with
 the pull request's base, or base and head, as its arguments is not read. A repository without
 the two marker files, and with no pull request workflow that takes the ahead start, is asked for
-nothing.
+nothing, unless its hold is on and it has a workflow the hold refuses.
+
+**CI once for a head: the pull request's run stands on the run started ahead (#5694).** The check
+above runs a repository's CI before the pull request opens, and opening it then runs the same
+workflows again on the same two commits. `tools/ci-reuse-ahead-run.sh` decides, inside the pull
+request's own run, whether the jobs it is asked about already passed in the run the opening check
+started, and `.github/actions/reuse-ahead-run` is the action another repository's workflow calls
+to ask it (inputs `jobs` and `github-token`, output `reused`). It says yes only on proof, each
+part read from GitHub at the moment of deciding, and every other answer, a call that fails
+included, is the run in full:
+
+1. this run is a pull request's, and the commit it tests is a merge of exactly two parents, the
+   base and then the pull request's head;
+2. a run of this same workflow file, started by hand on a `merge-line/` branch, completed as
+   success on its first attempt, in this repository and not a fork, started and run by the
+   account that opened the pull request, and no more than 24 hours old, which is as long as the
+   opening check's pass stands;
+3. the commit that run tested, read by its id: its parents are exactly this run's base and then
+   its head, in that order, and it holds exactly this run's tree. A run of another head, or of
+   this head on another base, is never stood on;
+4. every job named in `jobs` is in that run and ended as success there, each run of a matrix
+   included. A job that run skipped, as a step that reads the pull request itself is skipped on a
+   start by hand, is never stood for, so the workflow names in `jobs` only the jobs it gates.
+
+A run started by hand never stands on another, so a reuse never chains. On a reuse the helper
+prints the line `lib/reuse-outcome.sh` matches, so the merge helper follows it to the run stood
+on. This decides when CI is skipped in a repository that calls it. No workflow calls it yet: the
+triggers and the reuse step are added to each repository by its own pull request (#5694, phase 2).
+Suite: `tools/test-ci-reuse-ahead-run.sh`.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
 origin is a bare clone on disk, with gh and the merge line's script stand ins for the CI cases and
-one case through the real script), the `#5640` rows of `payload/hooks/test-merge-ahead-line.sh`
+one case through the real script; its H rows are the hold), `payload/hooks/test-pr-workflow-count.sh`
+(the count and the switch on, against a stand in for gh), the `#5640` rows of `payload/hooks/test-merge-ahead-line.sh`
 (`opening`, `declares-ahead` and `sweep --only opening`), the last two sections of
 `payload/hooks/test-review-before-pr-gate-order.sh`
 (the gate's reading of each record, and of what origin holds), and the last section of

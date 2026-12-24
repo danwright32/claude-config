@@ -579,6 +579,12 @@ $OC_WHY" ;;
 CHECK NOT PASSED: $oc_said
 What to do next: Run the command named above, in the background${oc_dir:+, as it is}${oc_none}. It brings the branch up to date with its base, so the head it passes may be a new one. Run this gh pr create again once it prints PASSED.
 $OC_WHY" ;;
+  8)
+    led_cases="CHECK NOT PASSED"
+    refuse "Refusing to open the pull request for $branch: a pull request workflow of it cannot be run before the opening, and this repository holds an opening on that.
+CHECK NOT PASSED: $oc_said
+What to do next: Add the trigger each line above names to its workflow file with a new commit and push it, then run the opening check, in the background: $oc_how. Run this gh pr create again once it prints PASSED.
+$OC_WHY" ;;
   *) not_read "the opening check's record of $label $branch at $short could not be read (lib/pr-opening-check.sh verdict exited $oc_rc): ${oc_said:0:600}" ;;
 esac
 
