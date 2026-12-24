@@ -36,6 +36,7 @@ payload/hooks/test-hook-coverage.sh
 payload/hooks/test-lib-bytecode-importers.sh
 payload/hooks/test-lib-self-locate.sh
 payload/hooks/test-merge-helper-sources.sh
+payload/hooks/test-os-clock.sh
 payload/hooks/test-payload-filter-shape.sh
 payload/hooks/test-pipefail-shortcircuit.sh
 payload/hooks/test-push-changes.sh
@@ -86,4 +87,5 @@ WHEN-A-SUITE-CHANGES payload/hooks/test-skill-helper-exits.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-skill-integrity.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-skill-python-tests.sh
 WHEN-A-SUITE-CHANGES payload/skills/design-rounds/test-headless-chrome.sh
+AT-OPENING payload/hooks/test-merge-file-word.sh
 AT-OPENING tests/test-sleep-silence.sh

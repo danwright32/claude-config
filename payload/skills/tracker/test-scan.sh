@@ -53,7 +53,6 @@ mkdir -p "$HOME"
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig"
 printf '[init]\n\tdefaultBranch = main\n[protocol "file"]\n\tallow = always\n' > "$GIT_CONFIG_GLOBAL"
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 # The reference now every scan is given: 2026-06-15 12:00 UTC, a fixed instant.
 NOW="$(python3 -c 'import calendar; print(calendar.timegm((2026, 6, 15, 12, 0, 0)))')"

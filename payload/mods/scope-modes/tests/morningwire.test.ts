@@ -26,6 +26,7 @@ type Case = {
   slug?: string | null
   home?: string | null
   cmds?: unknown[] | Error
+  reads?: true
   branches?: Record<string, { issues: number[]; own: boolean } | null>
   asked?: string[]
 }
@@ -49,15 +50,22 @@ const settledBy = (c: Case, label: string, call = 'the call as written') => {
       if (c.home === null) throw new Error('HOME is not set')
       return c.home ?? HOME
     },
-    commands: async () => {
+    commands: async raw => {
       if (c.cmds instanceof Error) throw c.cmds
-      return (c.cmds ?? []) as never
+      return (c.cmds ?? (c.reads ? readCommands(raw) : [])) as never
     },
     branchOf: async dir => c.branches?.[dir] ?? null,
   }
   const $ = { fs: { exists: async (p: string) => (c.folders ?? [ROOT]).some(f => f === p) } }
   return heldSettled($ as never, io, { label, call })
 }
+
+test('a merge behind a wrapper or in inline code is still asked about once the item beside it closed (review of #4583)', async () => {
+  const states = { 'o/r#10': 'closed' as const, 'o/r#5': 'open' as const }
+  for (const merge of ['noglob gh pr merge 5', `python3 -c 'import os; os.system("gh pr merge 5")'`])
+    expect(await settledBy({ reads: true, states }, 'merge a PR', `gh issue close 10 && ${merge}`)).toBeNull()
+  expect(await settledBy({ reads: true, states }, 'merge a PR', 'gh issue close 10')).toMatch(/#10/)
+})
 
 // A call read as a session reads it: its commands by mod-kit's reader, each in the folder the call itself moves to.
 const settledAsRead = (c: Case, label: string, call: string) => settledBy({ ...c, cmds: readCommands(call) }, label, call)
@@ -68,6 +76,7 @@ test('a held call whose effect could not be told, every command of which ran in 
   expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE} && bash payload/hooks/test-sleep-report.sh`)).toBe(GONE_SAID)
   expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE}/payload/mods/scope-modes && git status && bun test`)).toBe(GONE_SAID)
   expect(await settledAsRead({ folders: [] }, UNREAD_SCRIPT, 'cd ~/apps/x/.claude/worktrees/fix-4605 && bun test')).toBe(GONE_SAID)
+  for (const merge of ['noglob gh pr merge "$N"', `python3 -c 'import os; os.system("gh pr merge 5")'`]) expect(await settledBy({ ...gone, reads: true }, UNREAD_SCRIPT, `cd ${TREE} && ${merge}`)).toBeNull()
   // A worktree that stands is not gone.
   expect(await settledAsRead({ folders: [ROOT, TREE] }, UNREAD_SCRIPT, `cd ${TREE} && bun test`)).toBeNull()
 })

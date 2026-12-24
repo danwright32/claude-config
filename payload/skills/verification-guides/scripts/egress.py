@@ -299,6 +299,7 @@ import time
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 import kernel_readings  # noqa: E402
+import os_clock  # noqa: E402
 import verification as v  # noqa: E402
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -1373,12 +1374,10 @@ KERNEL_STOOD_IN = (". Sandbox reports were lost in this run (%s), so that readin
                    " so one whose report was lost was seen by nobody")
 
 
-def stamp_time(stamp):
-    """When a line of the stream was written, by its own stamp, in seconds on the wall clock, or
-    None for a line that carries no stamp this reader can read."""
+def stamp_time(stamp, clock):
     try:
-        return datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
-    except (TypeError, ValueError):
+        return os_clock.on_wall_by(datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f%z").timestamp(), clock)
+    except (TypeError, ValueError, os_clock.Unread):
         return None
 
 
@@ -1572,19 +1571,13 @@ def linux_process_started(pid, proc="/proc"):
     return "%d.%06d" % (boot + ticks // hz, (ticks % hz) * 1000000 // hz)
 
 
-def process_started(pid):
-    """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
-    process has that pid. A pid with its start time names one process for good: the system hands
-    a freed number to a new process with a later start time. Raises OSError when it cannot be read,
-    and on Linux ValueError for a /proc line it cannot parse.
-
-    On Linux it is read from /proc, to the clock tick, so that a run there pins its numbers too:
-    every signal to a number the run recorded waits on this reading (run_session.why_unpinned)."""
+def process_started(pid, libc=None):
     if sys.platform.startswith("linux"):
         return linux_process_started(pid)
     if sys.platform != "darwin":
         raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS and Linux")
-    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    if libc is None:
+        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
     mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
     info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
     size = ctypes.c_size_t(len(info))
@@ -1641,17 +1634,16 @@ class ProcessTable:
         return short.parent, short.group, short.name.decode(errors="replace")
 
     def started(self, pid):
-        """When the process `pid` started (process_started), or None when no process has it."""
-        return process_started(pid)
+        return process_started(pid, self.libc)
 
     def mark(self, pid):
         mib = (ctypes.c_int * 3)(*KERN_PROCARGS2, pid)
         size = ctypes.c_size_t(0)
         if self.libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
-            return None
+            return self._unread_mark(pid, ctypes.get_errno())
         args = ctypes.create_string_buffer(size.value)
         if self.libc.sysctl(mib, 3, args, ctypes.byref(size), None, 0) != 0:
-            return None
+            return self._unread_mark(pid, ctypes.get_errno())
         raw = args.raw[:size.value]
         argc = int.from_bytes(raw[:4], sys.byteorder)
         words = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")
@@ -1661,6 +1653,11 @@ class ProcessTable:
             if word.startswith(key):
                 return word[len(key):].decode(errors="replace")
         return None if environment else MARK_HIDDEN
+
+    def _unread_mark(self, pid, err):
+        if self.started(pid) is None:
+            return None
+        raise OSError(err, "sysctl could not read its environment: %s" % (os.strerror(err) if err else "it said nothing"))
 
     def responsible(self, pid):
         said = self.answerable(pid) if self.answerable is not None else -1
@@ -1677,8 +1674,12 @@ class ProcessTable:
 class Processes:
     """Who held which pid, and when: the process table looked at every PROCESS_POLL_S, so a process
     that has exited by the time its line is read can still be tied to its parent. A record is the
-    pid, its parent and group as first seen, when it was first seen, when it was found gone, and
-    whether it was there at the first look. Never raises: a table that cannot be read is `failure`."""
+    pid, its parent and group as first seen, when it was first seen, when it was found gone,
+    whether it was there at the first look, and `started`, the kernel's own start time for the
+    process, read as the record is made. `started` is absent when it could not be read or when the
+    readings before and after the record's other fields differed, which is a number that changed
+    hands meanwhile; a stopped run pins a number only by it. Never raises: a table that cannot be
+    read is `failure`."""
 
     def __init__(self, table, clock=time.time):
         self.table, self.clock = table, clock
@@ -1726,7 +1727,14 @@ class Processes:
         if recs and recs[-1]["gone"] is None:
             recs[-1]["gone"] = at
 
+    def _start_if_read(self, pid):
+        try:
+            return self.table.started(pid)
+        except (OSError, ValueError):
+            return None
+
     def _note(self, pid, at, pre=False):
+        before = None if pid in self.pinned else self._start_if_read(pid)
         info = self.table.info(pid)
         if info is None:
             return None
@@ -1735,6 +1743,8 @@ class Processes:
         rec = {"pid": pid, "parent": info[0], "group": info[1], "name": info[2], "seen": at, "gone": None, "pre": pre}
         if pid in self.pinned:
             rec["started"] = self.table.started(pid)
+        elif before is not None and before == self._start_if_read(pid):
+            rec["started"] = before
         self.recs.setdefault(pid, []).append(rec)
         self.live.add(pid)
         self.count += 1
@@ -2027,6 +2037,7 @@ class Kernel:
             self.procs.poll()
 
     def still_running(self):
+        self.mark_unread = None
         if self.procs is None:
             raise Unavailable(self.failure or "the process table was not being read in this run")
         self.procs.poll()
@@ -2146,8 +2157,7 @@ class Kernel:
             self._fail("a line of the kernel's connection log could not be handled: %s: %s" % (type(e).__name__, e))
 
     def _when(self, stamp):
-        """When the kernel wrote a line, by its own stamp, or now for a line that carries none."""
-        at = stamp_time(stamp)
+        at = stamp_time(stamp, self.clock)
         return self.clock() if at is None else at
 
     def _connect(self, got, stamp):
@@ -2949,7 +2959,7 @@ class Monitor:
                     # Under setup's profile. When the kernel wrote the line, by the line's own
                     # stamp, is what tells a connection made while setup ran from one a process
                     # setup left running made later (see _placed): null where no stamp can be read.
-                    rec["by"], rec["t"] = "setup", stamp_time(ev.get("timestamp"))
+                    rec["by"], rec["t"] = "setup", stamp_time(ev.get("timestamp"), self.clock)
                 if mismatch:
                     # Recorded by the kernel's word and marked, and judge() never calls it clean.
                     rec["mismatch"] = True
@@ -3364,9 +3374,10 @@ class Monitor:
     def still_running(self):
         """The processes the run started that are there now, for the stop to end (Kernel.still_running).
         Raises Unavailable where the process table was not read for the whole run."""
-        found = self.kernel.still_running()
-        self.mark_unread = self.kernel.mark_unread
-        return found
+        try:
+            return self.kernel.still_running()
+        finally:
+            self.mark_unread = self.kernel.mark_unread
 
     def setup_started(self, pid):
         """Setup's own process, which leads its process group, and the moment it was started: the

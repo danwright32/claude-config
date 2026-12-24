@@ -160,6 +160,33 @@ out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME="$(( now - 120 ))" MEMORY
 check "overdue: a Mac that woke 2 minutes ago is given time to run ($out)" lacks "$out" "memory-backup-overdue"
 out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME=0 MEMORY_BACKUP_BOOTTIME="$(( now - 120 ))" mb stuck-records 2>&1)"
 check "overdue: a Mac started 2 minutes ago that has never slept is given time to run ($out)" lacks "$out" "memory-backup-overdue"
+mkdir -p "$WORK/sysctl-says"
+cat > "$WORK/sysctl-says/sysctl" <<'EOS'
+#!/usr/bin/env bash
+[ "${1:-}" = "-n" ] || exit 3
+shift
+for key in "$@"; do
+  case "$key" in
+    kern.wake*) printf '{ sec = %s, usec = 743212 } Fri Dec 18 09:39:13 2026\n' "$STAND_IN_WOKE" ;;
+    kern.boottime) printf '{ sec = %s, usec = 196712 } Thu Dec 17 20:56:57 2026\n' "$STAND_IN_BOOTED" ;;
+    *) exit 3 ;;
+  esac
+done
+EOS
+chmod +x "$WORK/sysctl-says/sysctl"
+for apart in "the same as the system's:0" "a year ahead:31536000" "a day behind:-86400"; do
+  words="${apart%%:*}"; ahead="${apart##*:}"; system=$(( now - ahead ))
+  out="$(PATH="$WORK/sysctl-says:$PATH" OS_CLOCK_NOW="$system" STAND_IN_WOKE="$(( system - 120 ))" STAND_IN_BOOTED="$(( system - 9 * 3600 ))" \
+    MEMORY_BACKUP_NOW="$now" mb stuck-records 2>&1)"
+  check "overdue, wall clock $words: a Mac sysctl says woke 2 minutes ago is given time to run ($out)" lacks "$out" "memory-backup-overdue"
+  out="$(PATH="$WORK/sysctl-says:$PATH" OS_CLOCK_NOW="$system" STAND_IN_WOKE="$(( system - 5 * 3600 ))" STAND_IN_BOOTED="$(( system - 9 * 3600 ))" \
+    MEMORY_BACKUP_NOW="$now" mb stuck-records 2>&1)"
+  check "overdue, wall clock $words: no backup in 3 hours on a Mac sysctl says has been awake for 5 says so ($out)" has "$out" "memory-backup-overdue"
+done
+out="$(PATH="$WORK/sysctl-says:$PATH" OS_CLOCK_NOW="no clock" STAND_IN_WOKE="$(( now - 120 ))" STAND_IN_BOOTED="$(( now - 9 * 3600 ))" \
+  MEMORY_BACKUP_NOW="$now" mb stuck-records 2>&1)"
+check "overdue, a system clock that cannot be read: the wake 2 minutes ago cannot be placed, so no time is given and the overdue backup is said ($out)" has "$out" "memory-backup-overdue"
+check "overdue, a system clock that cannot be read: nothing else is written, no error of the shell's among it ($out)" lacks "$out" "os-clock.sh"
 printf '%s\tfailed\tthe push to the private repository failed: no route\t1\t%s\n' "$(( now - 3 * 3600 ))" "$(( now - 3 * 3600 ))" > "$STATE/last-run"
 out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME=0 MEMORY_BACKUP_BOOTTIME="$(( now - 9 * 3600 ))" mb stuck-records 2>&1)"
 check "overdue: gives what the last pass said ($out)" has "$out" "no route"
