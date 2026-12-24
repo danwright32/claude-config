@@ -7552,8 +7552,16 @@ each from a record it does not write:
   prints what the record holds (none, running or finished; the finished review's status; seconds;
   deadline) and starts nothing. The push gate always names the base the review reads from (the
   branch it is stacked on, else the default branch); this hook names one only when the command
-  does, with `--base`. A review that has not finished is STILL RUNNING, and one that did not exist
-  is started. A finished review whose findings no push or merge has read is FINDINGS UNREAD, shown
+  does, with `--base`. The check's exit says which case it is: 0 passes, 3 is a review that has
+  not finished, and 1 is told apart by the status the record holds, `ok` for findings and any
+  other for a review that did not end as one. A review that has not finished is STILL RUNNING,
+  and one that did not exist is started in a process of its own and not waited for, so the step
+  answers at once (#5410): a start made inside the gate would be stopped with it at the gate's
+  limit on every try, for a branch whose start takes longer. Where the push of that head skipped
+  the review (`SKIP_PR_REVIEW=1`), the refusal says so by name, `REVIEW SKIPPED AT PUSH`. Where
+  the start before died it says `START FAILED`, and names the file that keeps what that start
+  last wrote and its error output.
+  A finished review whose findings no push or merge has read is FINDINGS UNREAD, shown
   with the findings and their read key as the push gate words them, and with the push that reads
   them: the push gate judges a push by its folder's own head, so the refusal names the folder
   standing on the branch (`git -C <that folder> push origin HEAD:<branch>`), or says that none
@@ -7686,7 +7694,8 @@ each from a record it does not write:
   none.
 
 Which branch: the pull request's own, never the folder's. `--head` is resolved in a checkout of the
-repository the command names (`mt_review_checkout`, the merge gate's lookup), and with no `--head`
+repository the command names (`po_checkout_slug` in `lib/pr-opening.sh`, over
+`mt_review_checkout`, the merge gate's lookup), and with no `--head`
 the folder's branch is the one. `gh` is read in any letter case, since the file system a Mac ships
 with runs gh for `GH` and `Gh` too. A `gh pr create` that only prints (`--help`, `-h` or
 `--dry-run` standing as a flag of its own, where no flag before it could take it as a value) opens
@@ -7695,7 +7704,8 @@ to another flag as its value (`--title --help`), switched off (`--dry-run=false`
 value or in a cluster (`--dry-run=true`, `-dh`), after a bare `--`, or in a call any word of which
 the shell expands first (`$X --dry-run`), is read as an opening, the reading that holds more.
 
-What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
+What it cannot read it refuses as RECORD NOT READ, never as one of the three cases (STILL
+RUNNING, FINDINGS UNREAD and, for the opening check below, CHECK NOT PASSED): a payload naming
 no transcript or carrying no id for the call, an opening whose payload names no folder (an empty
 one or none, which would otherwise be judged in the folder the hook's own process stands in), a
 payload carrying no session id, a transcript that cannot be opened, that is not named for the
@@ -7713,7 +7723,7 @@ reading's word file `lib/shell-words.py` among them, without which that reading 
 `gh pr` command for an opening) or both of jq and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
 the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
 "this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
-is refused by it too. STILL RUNNING and FINDINGS UNREAD say what to do next in the command's own
+is refused by it too. The three cases say what to do next in the command's own
 words; RECORD NOT READ says what could not be read, and the next step where there is one. There
 is no override: an agent that will never report, because the session was restarted under it, is
 ended with a `TaskStop` naming its agent id, read from the answer as above.
@@ -7801,7 +7811,11 @@ clock set past the stop before the run starts, and once across two real seconds,
 that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
 it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
 can end nothing itself, has its run ended the same way by its timer, which looks for the gate
-four times a second while it waits for the stop and then ends itself (#4359).
+four times a second while it waits for the stop and then ends itself (#4359). The suites reach
+the stop through two settings the gate takes only under the hooks' test marker
+(`HOOK_TESTS_RUNNING=1`, which no session's call carries): `REVIEW_BEFORE_PR_BUDGET_SECONDS`, a
+shorter time for the gate's waits, and `REVIEW_BEFORE_PR_STOP_WHEN`, a file whose presence
+brings the stop. Each can only end the gate's time sooner, which can only refuse.
 
 The run is started by `lib/own-group.sh` (#5163), which `pr-merge-quiz.sh` uses for its label
 read too. A start under job control makes bash call `setpgid`
