@@ -14539,7 +14539,9 @@ perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
 
 It lists each hook's runs, median and longest time and limit, and marks with `yes` every one whose
 longest run passed a third of its limit. `test-hook-time.sh` refuses a hook registered for Bash
-that does not source the helper.
+that does not source the helper. `test-hook-time-supervised.sh` drives the two gates that supervise
+their own run (`lib/gate-budget.sh` and `scanners-before-push.sh`) with the timing on and off, and
+refuses one that hangs or answers differently with it on.
 
 ### Measuring the section time budget's margin
 
