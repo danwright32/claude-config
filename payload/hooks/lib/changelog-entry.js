@@ -706,34 +706,6 @@ function repoScope(registry, slug, today) {
   return scope;
 }
 
-// Which label does this gate require on a pull request of this repository?
-//
-// Asked by sleep mode (mods/scope-modes/hooks/requiredlabel.ts, claude-config#3439). Overnight a
-// session may set no label on a pull request, with one exception: the label this gate will refuse
-// the merge without, on a pull request that session opened. On 2026-11-21 that ban had no exception,
-// so a pull request opened overnight in a gated repository could not carry its label, and it sat
-// green and unmerged for ten and a half hours. Which labels those are is answered HERE, from KINDS
-// and parseEntry, so the mod holds no second list of them to drift from this one.
-//
-// `read` is what dev-update-registry.js's readRegistry returned. Three answers, kept apart as the
-// gate keeps them apart (L11, L98):
-//   required      the repository is gated today. `labels` is every label the gate takes, each with
-//                 `needsSentence`: whether the gate refuses it on a pull request whose description
-//                 carries no Changelog block. That is asked of parseEntry itself, never restated.
-//   not-required  somebody chose not to gate it: not listed, or its start date has not arrived.
-//   unknown       it cannot be told: the registry is missing or unreadable, the repository is listed
-//                 with no start date or one that is not a date, its announcements channel is not a
-//                 channel id, or no repository was named. The merge gate refuses or cannot judge a
-//                 merge there, so nothing is promised about it.
-//
-// The labels are the ones in use in THAT repository (kindsValidFor), so the announce label is listed
-// only where the entry names an announcements channel. And a label whose wording is Dan's to approve
-// (`needsDan`) is listed only to a caller that says it understands that field, with
-// `options.needsDan`: a session still running the mod as it was before the announce label would
-// otherwise be handed a label it would let a session set overnight with nothing said. Such a caller
-// gets the answer it has always had, in the shape it has always had. One that passes the option
-// gets, on every label, `needsAnnouncement` (the gate refuses it on a description carrying the
-// sentence and no post for agents, again asked of parseEntry) and `needsDan`.
 function requiredLabels(read, slug, today, options) {
   if (!read || read.state !== 'ok') {
     return { state: 'unknown', why: (read && read.why) || 'the dev update registry could not be read', labels: [] };

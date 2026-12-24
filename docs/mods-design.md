@@ -2146,63 +2146,75 @@ the ban list knowing that an action it does not name is approved.
   --get`. Each is a read only in that form: `gh pr view` with `--json` and nothing but `--repo` or
   `-R` beside it, and `git config` with `--get` as its only option and one or two words after it.
   `gh issue view`, `sed -n` and `awk` stay off: no night listed one.
-- The ban list (`hooks/overnight.ts`), judged by effect through mod-kit's readers and by the
-  repository a call reaches, and refused at `tool.call` in every session while asleep: issue,
-  label and milestone writes by gh or gh api. Every other gh call is judged by two short lists,
-  read by one parser, mod-kit's `hooks/gh.ts` (`$.modkit.gh`, moved from scope-modes in #961), as gh reads it (`--flag=value`, `-XDELETE`, `-Rowner/x`,
-  clustered `-sd`, global flags before the subcommand, a dotted owner): a known read (view, list,
-  status, diff, checks, watch, search, a GET to the API) goes ahead anywhere; the writes overnight
-  work needs (an issue or PR comment, `pr create`, `pr edit` of title or body, `pr ready`, `pr
-  merge`, a POST to an issue or PR comment endpoint) go only to the repository the checkout is,
-  resolved from `-R`, a link, the endpoint, `GH_REPO` and the folder after any `cd`; everything
-  else, on any repository, is refused (repo delete, release, secret, a workflow run, `pr close`,
-  any other API write, every GraphQL mutation). A write whose repository cannot be told is refused
-  (L75): a gh whose operands xargs feeds, text `eval` or `source` runs, gh named with a gh
-  subcommand after it by any other command (a wrapper mod-kit's reader does not read past), any
-  `GH_` variable or GitHub token set, another `--hostname`, a flag before the subcommand or its
-  action that gh does not know, a folder the line does not spell out, or a folder whose remotes
-  name two repositories. Each is refused in the words of its own cause (#4382): until then one
-  sentence, "the repository it reaches could not be resolved", stood for all of them, and for a
-  write that named its repository from a folder that is no checkout, which the rule never read.
-  `GH_HOST` set in the session's own environment is read too (#4382): gh sends every call that
-  names no host of its own there, so while it names any host but github.com every write is
-  refused, where before `-R owner/name` passed as a write to that repository on github.com.
-  From a folder that is no checkout (#4382; the disk shows a folder is there and in no working
-  tree, by mod-kit's walk, and a walk that fails is said as that and refuses; a path with nothing
-  at it, or with a file at it, is refused as that, since the walk finds no `.git` above it either
-  and a `cd` to it fails, leaving gh to run where the shell already was), one thing is allowed: a
-  post, which is
-  an issue or PR comment, a POST to a comment endpoint, or `issue create`, to the repository the
-  command itself names (`-R`, a link or the endpoint; `GH_REPO` alone does not count), where the
-  session is one of the night's workers and the night's lists hold that repository open
-  (`postRefusal` in `hooks/mergedeploy.ts`: `policyOf` answers deploy or merge only). `pr create`,
-  `pr edit`, `pr ready` and `pr merge` stay tied to a checkout, since they act on a branch and
-  their judges read one. The choices recorded on #4382's pull request: the tie to the night is the
-  lists, never the goal's words, and only those two kinds of post. A repository open on the lists
-  is one a worker in a checkout of it may already post to, whatever a merge there does (a
-  `mergeOnly` entry whose merge deploys, or does not say, is open for a post while its merges stay
-  refused), so nothing outside tonight's lists becomes writable; what widens is that a worker in
-  no checkout reaches every open repository, with or without a checkout of it on the Mac. `/sleep`
-  says so in one line when a worker with a goal stands in no checkout, naming the repositories
-  open tonight or saying there are none (`noCheckoutSaid`). A runner the reader
-  reads past (`env`, `nohup`, `sudo`, `timeout`, a shell's `-c`) changes nothing about where gh
-  goes, so the gh it runs meets the same lists. Every command is read by mod-kit's reader, never a
-  quote reader of the mod's own. The lessons file by any write route; every
-  claude.ai, Chrome and PostHog MCP tool whose name does not say it only reads (a read only tool
-  whose name has no read word is refused too, which fails closed);
-  Supabase and psql writes; `git checkout` or `switch` in a primary checkout (H7); force pushes and
-  branch deletes in every spelling git takes (`--forc` is `--force`; a merge with `--delete-branch`
-  included); `claude-sync` send, sync, apply-only and install (install-autosync, install-schedule),
-  by any path to the script, a shell's own options before it read past (`bash -x`, `-o pipefail`,
-  `--rcfile F`); a claude-sync a shell names after an option this cannot read or a script of its
-  own is refused whatever its subcommand. `claude-sync pull` is not on this list when it is the live sync
-  clone's (`~/claude-config-sync/claude-sync`, by that path, `bash` and the path, or `./claude-sync`
-  after a `cd` there): that pull is claude-config's deploy step, judged by phase 7 below (#1106).
+- The ban list (`hooks/overnight.ts`), refused at `tool.call` in every session while asleep and the
+  same in every repository. Rewritten on 2026-12-22 (#4583, Dan: "The goal of sleep mode is to work
+  autonomously and not ask me questions. I don't want to hobble that work with restrictions"): it
+  had grown into a short list of what was allowed, with everything else and everything unreadable
+  refused. It now names what is banned, and a call it does not name goes ahead, one it cannot read
+  included. `hooks/nightbans.ts` holds the four bans Dan approved:
+  1. A message to a person. Every Slack tool but drafts, canvases and lists; a calendar change; a tool
+     on any connector whose name sends, shares, invites, notifies or replies, or changes a status
+     page, a team member, an incident or a campaign; a mail program and `git send-email`; curl that
+     posts to a message service, to a chat webhook, or to a variable whose name says it is a
+     webhook. A read from a message service (`conversations.history`, a GET) is not a send.
+  2. A force push in every spelling git takes, by the API, `gh pr update-branch --rebase` and
+     `gh repo sync --force` included, and the delete of a branch whose work is not merged.
+     `hooks/branchmerged.ts` answers that: the branch's last commit is on the default branch, or is
+     the head of a merged pull request whose head is that branch (a squash merge leaves no trace in
+     git). When it cannot be told the delete is refused, saying so. A branch GitHub answers "not
+     found" for counts as gone only when the repository itself reads, since a repository gh cannot
+     see answers the same. A delete pushed to an address, or to a remote other than origin, is
+     judged in the repository that remote is. A tag is not a branch. `gh pr merge --delete-branch`
+     deletes only what it merged; `gh pr close --delete-branch` is refused.
+  3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
+     changes none), a service's own secret commands by any package runner, `kubectl create secret`,
+     a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to
+     a secrets address. A tool's settings on this Mac (`gcloud config set`, `sf config set`,
+     `kubectl config delete-context`) and a key in a key value store are not secrets.
+  4. A delete, archive, disable or pause in an outside service, by gh, a service's command line tool
+     (through a package runner too), a connector or curl. The verbs that stop a service count:
+     `terminate-` and `stop-` in aws, `stop` and `deallocate` in gcloud and az, a scale to zero in
+     fly, heroku and kubectl, `terraform apply -destroy`, `pulumi down`, `railway down`,
+     `aws s3 sync --delete`, a connector update whose input sets `paused`, `api.delete(` in a
+     connector's code, and a curl that writes to a `/pause` address. The words for deleting and
+     pausing (`disable`, `deactivate` and `suspend` among them) are one list, read by a connector's
+     tool names and a command line tool's subcommands alike.
+     Rows and tables in a database are not in this ban, a row deleted by its REST address included:
+     Dan allowed live database changes in the same answer. The one exception is `supabase db reset`
+     with `--linked` or `--db-url`, which empties a live database. Rerunning a check
+     (`check-suites/N/rerequest`) is not a write to what green checks rest on.
+  Green checks stay a condition of every merge, so a merge through the GitHub API is refused
+  (`gh pr merge` and the merge helper are the routes the checks gate reads), and so are writes to
+  branch protection, rulesets, commit statuses and check runs. A merge whose repository cannot be
+  told, or that `GH_HOST` or `GH_REPO` sends elsewhere, is refused too. An admin merge is allowed
+  wherever a merge is, held to a squash pinned to a head whose required checks are green
+  (`hooks/adminmerge.ts`). A write sent to `api.github.com` by curl or wget is read again as the
+  `gh api` call that sends the same thing (`hooks/webrequest.ts`), so every rule for `gh api` judges
+  it. Each call's commands are expanded once, by `expandCommands` in `hooks/nightbans.ts`, and that
+  one list is what the bans, the admin merge judge and phase 7's lists all judge (the review of
+  #4583 found each of the three reading a different list). The expansion adds, inside a subshell so
+  a `cd` in it moves nothing after it, the git, gh, claude-sync and service commands written out in
+  inline code, and the command handed to a program the reader does not look past (`noglob`,
+  `chronic`, `unbuffer`, `script`, `op run --`, `mise exec --`, `doppler run --`, `builtin command`,
+  a package runner): where a later word names gh, git, claude-sync, the merge helper or a service
+  tool, the words from there on are read again as a command. What `find -exec` runs is read by
+  mod-kit's own reader; any other searcher or printer is taken to run none of its words, so a call
+  inside `awk 'BEGIN{system(...)}'` is not seen. Of a package manager's words only those after
+  `exec`, `dlx`, `x`, `run` or `--`, or with no subcommand before the tool, are read, `gha_gh` (the
+  shared allowance helper) is read as gh, and a program that runs its command on another machine
+  (ssh, docker) is left alone. The expansion only adds
+  commands to judge: nothing is refused for being wrapped. A call code builds as it runs is not
+  seen: that is the known gap this list accepts.
+  Beside the four stay LESSONS.md, the awake marks, a branch switch in a primary checkout (H7), and
+  every `claude-sync pull`, or other subcommand that installs or sends, but the live sync clone's
+  (`~/claude-config-sync/claude-sync`), which is claude-config's deploy step, judged by phase 7
+  below (#1106).
   Any other pull is refused here: a bare `claude-sync` (whichever copy PATH finds), another clone
   or a development checkout (which installs whatever branch it is on), and a pull whose
-  environment the line changes where the words do not show it (any assignment, since the reader
-  takes it off the words and claude-sync reads `SYNC_REPO` and `CLAUDE_HOME`; `env` with a flag;
-  `sudo`; a file sourced in the line).
+  environment the line changes where the words do not show it (a setting named in
+  capitals or `path`, since the reader takes it off the words and claude-sync reads `SYNC_REPO` and
+  `CLAUDE_HOME`; `env` with a flag; `sudo`; a file sourced in the line). `echo exit=$?` after a pull
+  is none.
   Both hooks are classic events, listed in `tools/sec-default-bypassed-hooks.tsv`: without the
   managed settings file (#876) nothing is approved overnight.
 - Git is judged by where its writes land (#1124). On 2026-10-13 sleep mode refused suites that
@@ -2228,21 +2240,10 @@ the ban list knowing that an action it does not name is approved.
   folder or built by the shell, TMPDIR set in the line, and git given `--git-dir`, `--work-tree`
   or `GIT_DIR` in the line. Not followed: a symlink under the temp folder, and GIT_DIR in the
   session's own environment; the wake check reads what really happened. A suite run from its file
-  is not read at all, as before. Inline code that can run a process is refused for git only where
-  git would run: starting a quoted string or a shell command inside one (`['git', ...]`,
-  `'/usr/bin/git'`, `"cd x && git push"`, a backtick), or followed by a git subcommand or option;
-  a git repository, the .gitignore or `--git-dir` in prose runs nothing. gh in such code is judged
-  the same way, by the same reading with gh's subcommands (#1132); the database clients and
-  claude-sync are still refused by the word in such code.
-- A line that sources a file is judged by where gh would run in it, never by the word anywhere in
-  it (#1132). On 2026-10-12 and 13 sleep mode refused `source ~/.claude/hooks/lib/sleep.sh &&
-  sleep_note '{...}'` calls whose JSON text named `gh run rerun` and `gh pr edit`. The file can
-  still set where a gh in the line goes, so a gh the line runs is refused as before; and text the
-  line runs as code is still refused when it names gh at all (what `eval` or `source` is given,
-  the string `env -S` splits). A word handed to any other command counts only when mod-kit's
-  reader, reading it as a command line of its own, finds gh in command position (`retry "gh pr
-  merge 5"`, `retry 'cd /x && sudo gh issue close 5'`), since a function the file defines may run
-  it; a note or JSON naming gh in prose runs nothing, as it does in a line that sources nothing.
+  is not read at all, as before.
+- A merge in a line that sources a file, sets a `GH_` variable or a GitHub token, feeds gh through
+  xargs or runs text through `eval` is refused (#1132), since any of those can send it to a
+  repository the words do not show.
 - The wake check (`hooks/wakecheck.ts`), at `/wake` and when the record ends by itself: issues
   created (events and search, since either can lag), milestones touched and deploy runs in each
   repository with an event overnight, each repository the night's notes name (a private one the

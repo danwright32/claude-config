@@ -15,7 +15,7 @@ import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, OfferUnread, WHAT_IT_IS_FOR, s
 import { handedOf } from './handed.ts'
 import { SEEK_AT_START, mergedLooked, mergedSaid, picksMerged } from './merged.ts'
 import { PARTS_SCHEMA, partsFaults, readParts, verdictFrom, type PromisePart } from './promise-parts.ts'
-import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
+import { OFFER_FIRST, RECOMMEND_TOOL, QuestionUnread, QuestionUnworded, absence, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
 import {
   CLAIM_TOOL,
   COVER_TOOL,
@@ -52,9 +52,10 @@ import {
 import { FolderGone } from './programs.ts'
 import { DECISIONS, TooOld, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
-import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
+import { namedBy, offeredAgain, pickListed, pickNamed, picksBy, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
 import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
+import { judgedBy, whosePick, standingKept, standingSince, whoChose, type ByStanding, type Since } from './standing-answers.ts'
 import { behind, expands, mergeOf, originOf, readable, type MergeCommand } from './watcher.ts'
 
 // ---- The bars and the limits ----
@@ -93,7 +94,7 @@ const UNRECORDED = 'unrecorded'
 const RESULT_LABELS = [...TOOL_LABELS, UNRECORDED] as const
 const VERDICTS = ['met', 'short', 'unjudged', 'pending'] as const
 
-type Chosen = { at: string; chose: string }
+type Chosen = { at: string; chose: string } & Partial<ByStanding>
 
 /**
  * A result as the store holds it, one an offer. `promised` is the picked version's promise as the
@@ -153,7 +154,7 @@ const promisedIn = (v: unknown): Promises | undefined => {
   if (typeof v.number !== 'number' || !Number.isFinite(v.number) || !words(v.unit) || !among(DIRECTIONS, v.direction)) return undefined
   return { text: v.text, number: v.number, unit: v.unit, direction: v.direction }
 }
-const chosenIn = (v: unknown): Chosen | undefined => (isFields(v) && isTime(v.at) && typeof v.chose === 'string' && CHOSE.test(v.chose) ? { at: v.at, chose: v.chose } : undefined)
+const chosenIn = (v: unknown): Chosen | undefined => (isFields(v) && isTime(v.at) && typeof v.chose === 'string' && CHOSE.test(v.chose) ? { at: v.at, chose: v.chose, ...standingKept(v) } : undefined)
 const isId = (v: unknown): v is string => typeof v === 'string' && OFFER_ID.test(v)
 const texts = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every(words) ? v.filter(words) : undefined)
 
@@ -290,7 +291,7 @@ export type ResultAsked = {
   v: 1
   offer: string
   about: About
-  judge?: { question: string; answer?: { at: string; session: string; chose: (typeof JUDGED)[number]; wording: number; recommended?: string } }
+  judge?: { question: string; answer?: { at: string; session: string; chose: (typeof JUDGED)[number]; wording: number; recommended?: string } & Partial<ByStanding> }
   typed: (Typed & { step: Step })[]
 }
 
@@ -312,7 +313,7 @@ const readResultAsked1: ResultAskedReader = (offer, x) => {
       const a = isFields(j.answer) ? j.answer : {}
       if (!isTime(a.at) || !words(a.session) || !isCount(a.wording) || !among(JUDGED, a.chose) || (a.recommended !== undefined && !among(JUDGED, a.recommended)))
         return { unread: "its record of Dan's answer at the judge step does not read" }
-      out.judge.answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording, ...(a.recommended !== undefined ? { recommended: a.recommended } : {}) }
+      out.judge.answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording, ...(a.recommended !== undefined ? { recommended: a.recommended } : {}), ...standingKept(a) }
     }
   }
   const typed: unknown[] = Array.isArray(x.typed) ? x.typed : []
@@ -415,7 +416,7 @@ const shortFigures = (r: Result, parts: readonly PromisePart[]): string[] => {
  * guard judged it short by its number, with the parts marked short where it was judged from its
  * parts, and with the day Dan judged it (`judgedDay`) where he did.
  */
-export const resultParts = (r: Result, step: Step, opening: Opening, askedWhat: string | undefined, judgedDay?: string): Parts => {
+export const resultParts = (r: Result, step: Step, opening: Opening, askedWhat: string | undefined, judgedDay?: string, judgedSince?: string): Parts => {
   const state = r.shipped ? 'is live' : 'is not live yet'
   if (step === 'judge')
     return {
@@ -433,7 +434,7 @@ export const resultParts = (r: Result, step: Step, opening: Opening, askedWhat: 
     }
   const what = `${opening.name} ${state} and short of its promise`
   const answers = decideAnswers(r.shipped, askedWhat)
-  if (judgedDay !== undefined) return { header: 'Result', about: { kind: 'happened', what, day: judgedDay }, facts: [`You judged it partly or not met on ${judgedDay}.`], question: 'What now?', step, answers }
+  if (judgedDay !== undefined) return { header: 'Result', about: { kind: 'happened', what, day: judgedDay }, facts: [`${judgedBy(judgedSince)} it partly or not met on ${judgedDay}.`], question: 'What now?', step, answers }
   return { header: 'Result', about: { kind: 'happened', what, day: opening.day }, facts: [opening.fact, ...(r.parts !== undefined ? shortFigures(r, r.parts) : figures(r))], question: 'What now?', step, answers }
 }
 
@@ -642,8 +643,16 @@ async function twoVersions($: EngineInterface, offer: string): Promise<StoredTwo
   return s !== undefined && 'bigger' in s.offer ? (s as StoredTwo) : undefined
 }
 
-// Whether the stored offer says Dan picked something other than its bigger version. An offer that
-// is gone or cannot be read says nothing, so the pick is taken as the bigger one, which owes a result.
+async function chosenSince($: EngineInterface, offer: string | undefined): Promise<Since> {
+  if (offer === undefined) return undefined
+  try {
+    const kept = await storedOffer($, offer)
+    return kept === undefined ? null : standingSince(kept.picked)
+  } catch {
+    return null
+  }
+}
+
 async function noBiggerPick($: EngineInterface, offer: string): Promise<boolean> {
   try {
     const pick = (await storedOffer($, offer))?.picked?.picked
@@ -714,7 +723,8 @@ const openingOf =(r: Result, stored: StoredTwo | undefined): Opening => {
   const name = subject !== undefined ? `The bigger version of ${subject}` : `The bigger version for ${r.shown}`
   if (isTime(picked)) {
     const day = dayOf(Date.parse(picked))
-    return { name, fact: `You picked its bigger version on ${day}.`, day }
+    const took = standingSince((stored as { picked?: unknown } | undefined)?.picked) === undefined ? 'You picked' : 'Your standing answer took'
+    return { name, fact: `${took} its bigger version on ${day}.`, day }
   }
   const day = dayOf(Date.parse(r.at))
   return { name, fact: `Its result was recorded on ${day}.`, day }
@@ -745,10 +755,10 @@ const placeOf = (r: Result, from?: Owed): Place => {
  * the record beside the result, a decide step on the result itself. Throws where the question
  * cannot be worded or kept, with nothing left half written.
  */
-async function oweStep($: EngineInterface, callId: unknown, r: Result, place: Place, stored: StoredTwo | undefined, judgedDay?: string): Promise<{ result: Result; owed: Owed }> {
+async function oweStep($: EngineInterface, callId: unknown, r: Result, place: Place, stored: StoredTwo | undefined, judgedDay?: string, judgedSince?: string): Promise<{ result: Result; owed: Owed }> {
   const which: Step = r.verdict === 'unjudged' && judgedDay === undefined ? 'judge' : 'decide'
   const opening = openingOf(r, stored)
-  const owed = await oweAsked($, { id: idOf(callId), ...place, offer: r.offer, called: calledOf(r, which), parts: resultParts(r, which, opening, stored?.offer.asked.what, judgedDay) })
+  const owed = await oweAsked($, { id: idOf(callId), ...place, offer: r.offer, called: calledOf(r, which), parts: resultParts(r, which, opening, stored?.offer.asked.what, judgedDay, judgedSince) })
   try {
     if (which === 'judge') {
       // Written over whatever stands there: a record beside a result this one replaced names a question about that result.
@@ -788,14 +798,14 @@ async function judgeSettled($: EngineInterface, callId: unknown, r: Result): Pro
     const a = q?.answer
     if (q === undefined || a === undefined || judgedBefore(q.at, r)) return { result: r }
     // An answer of a question asked whole, before the judge step was its own, settles the result as it did then.
-    if (a.chose !== 'met' && a.chose !== 'not-met') return { result: (await changedResult($, r.offer, was => (was.answer !== undefined ? undefined : { ...was, answer: { at: a.at, chose: a.chose } }))) ?? r }
-    answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording ?? 0, ...(a.recommended === 'met' || a.recommended === 'not-met' ? { recommended: a.recommended } : {}) }
+    if (a.chose !== 'met' && a.chose !== 'not-met') return { result: (await changedResult($, r.offer, was => (was.answer !== undefined ? undefined : { ...was, answer: { at: a.at, chose: a.chose, ...standingKept(a) } }))) ?? r }
+    answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording ?? 0, ...(a.recommended === 'met' || a.recommended === 'not-met' ? { recommended: a.recommended } : {}), ...standingKept(a) }
     const typed = [...beside.asked.typed, ...(q?.parts?.typed ?? []).map(t => ({ ...t, step: 'judge' as const }))].slice(-TYPED_KEPT)
     if (!(await storeWrite($, resultAskedKey(r.offer), { ...beside.asked, judge: { question: judge.question, answer }, typed }, beside.version))) throw new Error('another write got there first')
   }
   const at = answer.at
-  if (answer.chose === 'met') return { result: (await changedResult($, r.offer, was => (was.answer !== undefined ? undefined : { ...was, answer: { at, chose: 'met' } }))) ?? r }
-  const made = await oweStep($, callId, r, placeOf(r, q), await offerFor($, r.offer), dayOf(Date.parse(at)))
+  if (answer.chose === 'met') return { result: (await changedResult($, r.offer, was => (was.answer !== undefined ? undefined : { ...was, answer: { at, chose: 'met', ...standingKept(answer) } }))) ?? r }
+  const made = await oweStep($, callId, r, placeOf(r, q), await offerFor($, r.offer), dayOf(Date.parse(at)), standingSince(answer))
   return { result: made.result, decide: made.owed }
 }
 
@@ -825,7 +835,7 @@ async function openQuestion($: EngineInterface, callId: unknown, r: Result, plac
     // this one: the record beside the result is written over below, so its answer changes nothing.
     if (q !== undefined && q.answer === undefined) await step($, `take back question ${q.id}, asked of the result this one replaced`, 'that question still stands, and its answer changes nothing', () => withdrawn($, q.id))
   }
-  return oweStep($, callId, r, place, await offer(), judge?.answer?.chose === 'not-met' ? dayOf(Date.parse(judge.answer.at)) : undefined)
+  return oweStep($, callId, r, place, await offer(), judge?.answer?.chose === 'not-met' ? dayOf(Date.parse(judge.answer.at)) : undefined, standingSince(judge?.answer))
 }
 
 /**
@@ -905,7 +915,7 @@ async function synced($: EngineInterface, r: Result, callId?: unknown, removalUn
     if (q?.answer === undefined) continue
     // Before his answer is kept on the result, after which this question is read no more.
     if (id === mine) await typedBeside($, r, q)
-    answers.set(id, { at: q.answer.at, chose: q.answer.chose })
+    answers.set(id, { at: q.answer.at, chose: q.answer.chose, ...standingKept(q.answer) })
   }
   if (!answers.size) return r
   return (await changedResult($, r.offer, was => withAnswers(was, answers))) ?? r
@@ -1497,7 +1507,7 @@ const jobsAmong = (mine: readonly Standing[], subjects: ReadonlySet<string>): St
  * second send can clear, a Claude Code too old for the guard: it is never told to send the merge
  * again either, and its `safe` is empty, so its card shows no safe way.
  */
-export type Hold = { offer: string; pr: number | null; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null; note?: string; unclaimed?: readonly string[]; handedBack?: true; unmended?: true; maybe?: string }
+export type Hold = { offer: string; pr: number | null; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null; note?: string; unclaimed?: readonly string[]; handedBack?: true; unmended?: true; maybe?: string; since?: Since }
 
 const SAFE_ASK ='The session asks you the question, then sends the same merge again.'
 const SAFE_TOLD = 'The session tells you what failed, then sends the same merge again.'
@@ -1548,7 +1558,8 @@ async function removalJudged(
     })
   }
   if (!unlisted.length) return []
-  const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe })
+  const since = await chosenSince($, job.offer)
+  const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe, ...(since !== undefined ? { since } : {}) })
   const count = many(unlisted.length, 'file')
   const words = fileWords(unlisted.length)
   if (was !== undefined && same && was.answer?.chose === 'keep-files')
@@ -1615,7 +1626,8 @@ async function resultForMerge($: EngineInterface, offer: string): Promise<{ held
 // One job under a bigger pick, judged for the merge of its pull request: every reason to hold it.
 async function jobJudged($: EngineInterface, callId: unknown, job: Standing, main: string, pull: Pull): Promise<Hold[]> {
   const at = placedIn(job.subject, main) ?? { branch: null, shown: clip(job.subject) }
-  const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe, ...(job.earlier ? { earlier: job.by ?? null } : {}) })
+  const since = await chosenSince($, job.offer)
+  const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe, ...(since !== undefined ? { since } : {}), ...(job.earlier ? { earlier: job.by ?? null } : {}) })
   // The result holds its own copy of the promise, so only the files the offer lists as deleted are lost with it.
   let stored: Awaited<ReturnType<typeof twoVersions>>
   let offerUnread: unknown
@@ -1647,7 +1659,7 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
       hold(
         'no-result',
         `No result is recorded for it. Record what was measured beside what was promised${promise} with ${RESULT_TOOL}, or, where it can only be measured after it ships, with the label after-ship and its date.`,
-        `no result is recorded for ${at.shown}, built under your pick of the bigger version.`,
+        `no result is recorded for ${at.shown}, built under ${whosePick(since).yours} of the bigger version.`,
         'The session records the result, then sends the same merge again.',
       ),
     ]
@@ -1694,19 +1706,21 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
       )
     } else if (r.answer === undefined && open !== undefined) {
       const q = open
+      const judged = q.parts?.step === 'decide' ? await step($, `read who judged the result for ${at.shown}`, 'the hold names Dan as the one who judged it', async () => standingSince((await besideAt($, r.offer)).asked?.judge?.answer)) : undefined
+      const since = judged !== undefined && 'value' in judged ? judged.value : undefined
       holds.push(
         short
           ? hold('short-unanswered', `Its result came in short of what was promised and Dan has not answered. ${askSaid(q)}\n`, `the result for ${at.shown} came in short of what was promised and you have not answered.`, SAFE_ASK)
           : q.parts?.step === 'decide'
-            ? hold('decide-unanswered', `Dan judged its result partly or not met and has not said what happens next. ${askSaid(q)}\n`, `you judged the result for ${at.shown} partly or not met, and have not said what happens next.`, SAFE_ASK)
+            ? hold('decide-unanswered', `${since === undefined ? 'Dan' : `Dan's standing answer of ${since}`} judged its result partly or not met, and what happens next is not settled. ${askSaid(q)}\n`, `${since === undefined ? 'you' : 'your standing answer'} judged the result for ${at.shown} partly or not met, and what happens next is not settled.`, SAFE_ASK)
             : hold('unjudged-unanswered', `The guard could not judge its result against what was promised, and Dan has not answered. ${askSaid(q)}\n`, `the guard could not judge the result for ${at.shown} against what was promised, and you have not answered.`, SAFE_ASK),
       )
     } else if (r.answer?.chose === 'keep-going' && !r.shipped) {
       holds.push(
         hold(
           'keep-going',
-          `Dan chose ${KEEP_BUILDING} on its ${short ? 'short ' : ''}result, so it is held until a new result is recorded with ${RESULT_TOOL}.`,
-          `you chose ${KEEP_BUILDING} on the ${short ? 'short ' : ''}result for ${at.shown}, and no new result is recorded.`,
+          `${whoChose(r.answer)} ${KEEP_BUILDING} on its ${short ? 'short ' : ''}result, so it is held until a new result is recorded with ${RESULT_TOOL}.`,
+          `${standingSince(r.answer) === undefined ? 'you chose' : 'your standing answer chose'} ${KEEP_BUILDING} on the ${short ? 'short ' : ''}result for ${at.shown}, and no new result is recorded.`,
           'The session records a new result, then sends the same merge again.',
         ),
       )
@@ -1880,9 +1894,9 @@ const unpassed = (subjects: ReadonlySet<string>, passes: readonly Pass[], sessio
 // The picks as a hold of a pull request under no pass names them: each by its job, its offer and how long ago Dan picked.
 const picksListed = (u: Unnamed): string => {
   const said = u.picks.slice(0, LISTED_MAX).map(p => pickListed(p, u.now))
-  if (u.picks.length === 1) return `Dan's pick of ${said[0] ?? ''}`
+  if (u.picks.length === 1) return `${whosePick(u.picks[0]?.since).his} of ${said[0] ?? ''}`
   const more = u.picks.length > LISTED_MAX ? [`${u.picks.length - LISTED_MAX} more`] : []
-  return `Dan's picks of ${[...said.map((s, i) => (i ? `of ${s}` : s)), ...more].join(', and ')},`
+  return `${u.picks.every(p => p.since === undefined) ? "Dan's picks" : 'the picks Dan or his standing answer made'} of ${[...said.map((s, i) => (i ? `of ${s}` : s)), ...more].join(', and ')},`
 }
 
 // The picks as what is at stake where the guard cannot place a merge: one named, or their count and the newest.
@@ -1890,8 +1904,8 @@ const pickStaked = (u: Unnamed): string => {
   const newest = u.picks[0]
   if (newest === undefined) return ''
   return u.picks.length === 1
-    ? `this session holds Dan's pick of ${pickNamed(newest)} (offer ${newest.offer}) with no claim and no dispatch under it`
-    : `this session holds ${u.picks.length} of Dan's picks of a bigger version with no claim and no dispatch under them, the newest ${newest.subject !== undefined ? `of ${bare(clip(newest.subject, QUOTED_TIGHT))} ` : ''}(offer ${newest.offer})`
+    ? `this session holds ${whosePick(newest.since).his} of ${pickNamed(newest)} (offer ${newest.offer}) with no claim and no dispatch under it`
+    : `this session holds ${picksBy(u.picks).his} of a bigger version with no claim and no dispatch under them, the newest ${newest.subject !== undefined ? `of ${bare(clip(newest.subject, QUOTED_TIGHT))} ` : ''}(offer ${newest.offer})`
 }
 
 // The same on the card Dan reads.
@@ -1899,8 +1913,8 @@ const pickCard = (u: Unnamed): string => {
   const newest = u.picks[0]
   if (newest === undefined) return ''
   return u.picks.length === 1
-    ? `your pick of ${pickNamed(newest)} (offer ${newest.offer}) has no job claimed under it`
-    : `${u.picks.length} of your picks of a bigger version have no job claimed under them, the newest ${newest.subject !== undefined ? `of ${bare(clip(newest.subject, QUOTED_TIGHT))} ` : ''}(offer ${newest.offer})`
+    ? `${whosePick(newest.since).yours} of ${pickNamed(newest)} (offer ${newest.offer}) has no job claimed under it`
+    : `${picksBy(u.picks).yours} of a bigger version have no job claimed under them, the newest ${newest.subject !== undefined ? `of ${bare(clip(newest.subject, QUOTED_TIGHT))} ` : ''}(offer ${newest.offer})`
 }
 
 /**
@@ -1913,8 +1927,8 @@ export async function picksUnnamed($: EngineInterface): Promise<{ picks: Unclaim
   return { picks: read.picks, session: read.session }
 }
 
-const SAFE_CLAIMED = 'The session claims the job under your pick, or records what this pull request is built under, then sends the same merge again.'
-const SAFE_ELSEWHERE = 'The session claims the job your pick is for, from a checkout of the repository where this pull request is that job, then sends the same merge again.'
+const safeClaimed = (pick: string): string => `The session claims the job under ${pick}, or records what this pull request is built under, then sends the same merge again.`
+const safeElsewhere = (pick: string): string => `The session claims the job ${pick} is for, from a checkout of the repository where this pull request is that job, then sends the same merge again.`
 
 // The hold of an open pull request under no pass while the session holds a bigger pick nothing
 // names. Its ways out are the guard's own records: a claim or a cover under the pick, after which
@@ -1940,7 +1954,7 @@ const unclaimedHold = (u: Unnamed, shown: string, pull: Pull, elsewhere?: string
     why: 'unclaimed-pick',
     said: `${held} ${way}`,
     card: `nothing on record says which version ${shown} builds, and ${pickCard(u)}.`,
-    safe: elsewhere !== undefined ? SAFE_ELSEWHERE : SAFE_CLAIMED,
+    safe: (elsewhere !== undefined ? safeElsewhere : safeClaimed)(u.picks.every(p => p.since === undefined) ? 'your pick' : 'that pick'),
     unclaimed: u.picks.map(p => p.offer),
     ...(u.agent ? { handedBack: true as const } : {}),
   }
@@ -2230,7 +2244,7 @@ async function givesSets($: EngineInterface): Promise<boolean> {
  * a record's that does not read, and marked `unpassed` where it is neither and is under no pass
  * while the session holds a bigger pick nothing names.
  */
-type Could = { number: number; shown: string; offer?: string; records?: string[]; unpassed?: true }
+type Could = { number: number; shown: string; offer?: string; records?: string[]; unpassed?: true; since?: Since }
 
 // The open pull requests of a repository that are the work of a job under a bigger pick, kept
 // under a record that does not read, or under no pass while the session holds a bigger pick
@@ -2252,7 +2266,7 @@ async function couldBe($: EngineInterface, at: Repo, passes: readonly Pass[], ms
     pulls.push({
       number: row.number,
       shown: shownIn(job?.subject ?? `${at.main}@${row.headRefName}`, at.main),
-      ...(job !== undefined ? { offer: job.offer } : {}),
+      ...(job !== undefined ? { offer: job.offer, since: await chosenSince($, job.offer) } : {}),
       ...(records.length ? { records } : {}),
       ...(noPass ? { unpassed: true as const } : {}),
     })
@@ -2279,7 +2293,7 @@ async function anyHeld($: EngineInterface, at: Repo, passes: readonly Pass[], wh
   if ('unread' in could) {
     const job = jobs[0]
     const staked =
-      job !== undefined ? `${shownIn(job.subject, at.main)} is a job built under Dan's pick of the bigger version there` : at.lost.length ? 'it keeps a record there that it cannot read' : pickStaked(at.unnamed)
+      job !== undefined ? `${shownIn(job.subject, at.main)} is a job built under ${whosePick(await chosenSince($, job.offer)).his} of the bigger version there` : at.lost.length ? 'it keeps a record there that it cannot read' : pickStaked(at.unnamed)
     // Which record an open pull request is kept under cannot be told, so the hold is for each kept for the repository.
     for (const record of at.lost) heldFor.add(record.key)
     return held(
@@ -2297,14 +2311,14 @@ async function anyHeld($: EngineInterface, at: Repo, passes: readonly Pass[], wh
   for (const p of could.pulls) for (const key of p.records ?? []) heldFor.add(key)
   const one = could.pulls.length === 1
   const noPass = could.pulls.some(p => p.unpassed)
-  const under = (p: Could, whose: string) => (p.offer !== undefined ? `built under ${whose} pick of the bigger version` : p.unpassed ? 'under no pass' : 'kept under a record the guard cannot read')
-  const listed = could.pulls.slice(0, PULLS_SAID).map(p => `#${p.number} (${p.shown}, ${under(p, "Dan's")})`)
+  const under = (p: Could, said: 'his' | 'yours') => (p.offer !== undefined ? `built under ${whosePick(p.since)[said]} of the bigger version` : p.unpassed ? 'under no pass' : 'kept under a record the guard cannot read')
+  const listed = could.pulls.slice(0, PULLS_SAID).map(p => `#${p.number} (${p.shown}, ${under(p, 'his')})`)
   const more = could.pulls.length > PULLS_SAID ? ` and ${could.pulls.length - PULLS_SAID} more` : ''
   const offers = once(could.pulls.flatMap(p => (p.offer !== undefined ? [p.offer] : [])))
   return held(
     offers.length || !noPass ? offers : picks.map(p => p.offer),
     `${one ? 'Pull request' : 'Pull requests'} ${listed.join(', ')}${more} ${one ? 'is' : 'are'} open, and ${one ? 'its merge is' : 'the merge of each is'} judged before it runs.${noPass ? ` A merge of one under no pass is held while ${pickStaked(at.unnamed)}.` : ''}`,
-    `pull request #${first.number} is open for ${first.shown}, ${under(first, 'your')}${first.unpassed ? `, while ${pickCard(at.unnamed)}` : ''}`,
+    `pull request #${first.number} is open for ${first.shown}, ${under(first, 'yours')}${first.unpassed ? `, while ${pickCard(at.unnamed)}` : ''}`,
     { pulls: could.pulls.map(p => p.number) },
   )
 }
@@ -2357,9 +2371,10 @@ async function unnamedHeld(
   }
   const where = branch === null ? 'the folder it runs in, which is on no branch' : `the branch ${clip(branch, 120)}`
   const shown = stake !== undefined ? shownIn(stake.subject, main) : ''
+  const by = whosePick(await chosenSince($, stake?.offer))
   const staked =
     stake !== undefined
-      ? `${shown} is a job built under Dan's pick of the bigger version (offer ${stake.offer})${branch === null || known.has(stake.subject) ? '' : ', which its pull request may close'}`
+      ? `${shown} is a job built under ${by.his} of the bigger version (offer ${stake.offer})${branch === null || known.has(stake.subject) ? '' : ', which its pull request may close'}`
       : record !== undefined
         ? `The guard keeps a record it cannot read that may be for it (in its store as ${record.key})`
         : `No pass is on record for that ${branch === null ? 'folder' : 'branch'} while ${pickStaked(at.unnamed)}`
@@ -2378,7 +2393,7 @@ async function unnamedHeld(
       shown,
       why: 'pull-unfound',
       said: `${GUARD_SAID} is holding this merge. It names no pull request, and gh finds none for ${where} (${why}). ${staked}, and its merge is judged before it runs. Send the merge again naming the pull request by its number, once it is open: ${JUDGES_IT}.`,
-      card: `This merge is held: it names no pull request, and gh finds none for ${where}, while ${stake !== undefined ? `${shown} is built under your pick of the bigger version` : record !== undefined ? 'the guard keeps a record it cannot read that may be for it' : pickCard(at.unnamed)}.`,
+      card: `This merge is held: it names no pull request, and gh finds none for ${where}, while ${stake !== undefined ? `${shown} is built under ${by.yours} of the bigger version` : record !== undefined ? 'the guard keeps a record it cannot read that may be for it' : pickCard(at.unnamed)}.`,
       safe: 'The session sends the merge again naming the pull request by its number.',
     },
   ]
@@ -2452,9 +2467,10 @@ async function unfollowedHeld($: EngineInterface, callId: unknown, gh: MergeComm
     const found = await pullRead($, at.root, at.main, gh, await left())
     const where = base(at.main)
     const job = bigger(at.mine)[0]
+    const by = whosePick(await chosenSince($, job?.offer))
     if ('pull' in found) {
       read = found.pull.number
-      const note = `${lost.could}, so it read pull request ${clip(named, 80)} in ${where}, where it keeps ${job !== undefined ? "a job built under Dan's pick of the bigger version" : 'a record it cannot read'}. ${lost.again}`
+      const note = `${lost.could}, so it read pull request ${clip(named, 80)} in ${where}, where it keeps ${job !== undefined ? `a job built under ${by.his} of the bigger version` : 'a record it cannot read'}. ${lost.again}`
       holds.push(...(await pullJudged($, callId, at, gh, found.pull, kept.passes, after, heldFor)).map(h => ({ ...h, note })))
       continue
     }
@@ -2467,7 +2483,7 @@ async function unfollowedHeld($: EngineInterface, callId: unknown, gh: MergeComm
       pr: null,
       shown: '',
       why: lost.why,
-      said: `${GUARD_SAID} is holding this merge. ${lost.cannot}, so it cannot tell which repository pull request ${clip(named, 80)} is in, and it could not read that pull request in ${where} (${found.unread}), where ${job !== undefined ? `${shownIn(job.subject, at.main)} is a job built under Dan's pick of the bigger version` : 'it keeps a record it cannot read'}. ${lost.way}`,
+      said: `${GUARD_SAID} is holding this merge. ${lost.cannot}, so it cannot tell which repository pull request ${clip(named, 80)} is in, and it could not read that pull request in ${where} (${found.unread}), where ${job !== undefined ? `${shownIn(job.subject, at.main)} is a job built under ${by.his} of the bigger version` : 'it keeps a record it cannot read'}. ${lost.way}`,
       card: `This merge is held: ${lost.card}, and it could not read pull request ${clip(named, 80)} in ${where}.`,
       safe: lost.safe,
     })
@@ -2688,13 +2704,14 @@ async function namedUnread($: EngineInterface, at: Repo, named: string, error: s
   const pull = branch !== undefined ? `the pull request open from the branch ${clip(branch, 80)}` : `pull request ${clip(named, 80)}`
   for (const record of at.lost) heldFor.add(record.key)
   await event($, 'merge-held', { pr: null, named, offers, why: ['pull-unread'], error })
+  const by = whosePick(await chosenSince($, job?.offer))
   const staked =
     job !== undefined
-      ? `${shown} is a job built under Dan's pick of the bigger version (offer ${job.offer}) in the same repository`
+      ? `${shown} is a job built under ${by.his} of the bigger version (offer ${job.offer}) in the same repository`
       : kept
         ? 'The guard keeps a record it cannot read in the same repository'
         : `It may be built under no pass, and ${pickStaked(at.unnamed)}`
-  const card = job !== undefined ? `${shown} is built under your pick of the bigger version in the same repository` : kept ? 'the guard keeps a record it cannot read in the same repository' : pickCard(at.unnamed)
+  const card = job !== undefined ? `${shown} is built under ${by.yours} of the bigger version in the same repository` : kept ? 'the guard keeps a record it cannot read in the same repository' : pickCard(at.unnamed)
   return [
     {
       offer: job?.offer ?? '',
@@ -2721,8 +2738,8 @@ const heldSaid = (holds: readonly Hold[]): string => {
       h.offer === ''
         ? ':'
         : h.earlier === undefined
-          ? `, a job built under Dan's pick of the bigger version (offer ${h.offer}).`
-          : `, a job claimed under Dan's pick of the bigger version (offer ${h.offer}) before its branch was claimed ${h.earlier === null ? 'again' : `under offer ${h.earlier}`}. A result is owed for every bigger pick a branch was claimed under.`
+          ? `, a job built under ${whosePick(h.since).his} of the bigger version (offer ${h.offer}).`
+          : `, a job claimed under ${whosePick(h.since).his} of the bigger version (offer ${h.offer}) before its branch was claimed ${h.earlier === null ? 'again' : `under offer ${h.earlier}`}. A result is owed for every bigger pick a branch was claimed under.`
     blocks.push(`${GUARD_SAID} is holding this merge of pull request #${h.pr} (${h.shown})${job} ${reasons.join(' ')}`)
   }
   const notes = once(holds.flatMap(h => (h.note !== undefined ? [h.note] : [])))
@@ -2959,12 +2976,12 @@ const answeredLine = (step: Step, asked: ResultAsked, r: Result | undefined): st
   const unread = 'How you answered it could not be read.'
   if (step === 'judge') {
     const a = asked.judge?.answer
-    return a === undefined ? unread : `You judged it ${a.chose === 'met' ? 'met' : 'partly or not met'} on ${dayOf(Date.parse(a.at))}.`
+    return a === undefined ? unread : `${judgedBy(standingSince(a))} it ${a.chose === 'met' ? 'met' : 'partly or not met'} on ${dayOf(Date.parse(a.at))}.`
   }
   const a = r?.answer
   if (r === undefined || a === undefined) return unread
   const label = [...decideAnswers(r.shipped, undefined), ...decideAnswers(!r.shipped, undefined)].find(c => c.chose === a.chose)?.label
-  return label === undefined ? unread : `You chose "${label}" on ${dayOf(Date.parse(a.at))}.`
+  return label === undefined ? unread : `${standingSince(a) === undefined ? 'You chose' : 'Your standing answer chose'} "${label}" on ${dayOf(Date.parse(a.at))}.`
 }
 
 type TypedQuestion = { ids: string[]; first: number; lines: string[] }
@@ -3223,7 +3240,7 @@ async function carriedOn($: EngineInterface, callId: unknown, id: string): Promi
     await synced($, judged.result)
     return undefined
   }
-  return `His judgment is recorded, and the guard now owes him the next step: what happens to it. ${askSaid(judged.decide)}`
+  return `${standingSince(q.answer) === undefined ? 'His judgment' : 'The judgment'} is recorded, and the guard now owes him the next step: what happens to it. ${askSaid(judged.decide)}`
 }
 
 /** The results feature: the result tool, the two steps of a result's question, and the hook that holds a merge for a job under a bigger pick and sizes its pull request once it has merged. */
@@ -3246,6 +3263,15 @@ export const results = (on: On, tool: OffersTool) => {
     )
     return 'value' in s && s.value !== undefined ? { ...r, context: [...(r.context ?? []), s.value] } : r
   }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedIn(e) !== undefined }))
+
+  on('tool.call', { tool: RECOMMEND_TOOL }, async ($, e, next) => {
+    const r = await next(e)
+    const x = e as unknown as Record<string, unknown>
+    const id = toolArgs(x).question
+    if (r.deny !== undefined || r.isError || typeof id !== 'string' || !OFFER_ID.test(id)) return r
+    const s = await step($, `carry on from what was settled on ${id}`, 'what follows it is asked at the next session start or merge', () => carriedOn($, x.tool_use_id, id))
+    return 'value' in s && s.value !== undefined ? { ...r, context: [...(r.context ?? []), s.value] } : r
+  }).catch(($, e, next) => cutOwn(GUARD, next))
 
   on('tool.call', { tool: RESULT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

@@ -132,6 +132,12 @@ if [ -f "$SUITE_PILE_LIB" ]; then
   # shellcheck source=payload/hooks/lib/suite-pile.sh
   . "$SUITE_PILE_LIB"
 fi
+OS_CLOCK_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/os-clock.sh"
+[ -f "$OS_CLOCK_LIB" ] || OS_CLOCK_LIB="$CLAUDE_HOME/hooks/lib/os-clock.sh"
+if [ -f "$OS_CLOCK_LIB" ]; then
+  # shellcheck source=payload/hooks/lib/os-clock.sh
+  . "$OS_CLOCK_LIB"
+fi
 # The full suite slot's queue reader, which the pile check asks so that a run waiting its turn
 # behind a live holder is not called stuck (#4676). Resolved the same way; read only by status's
 # pile report, in a subshell there. Missing, no run is spared and every run is judged as before.
@@ -150,6 +156,14 @@ if [ -f "$HOLD_RECORD_LIB" ]; then
   # shellcheck source=payload/hooks/lib/hold-record.sh
   . "$HOLD_RECORD_LIB"
 fi
+SHARED_TURN_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/shared-turn.sh"
+[ -f "$SHARED_TURN_LIB" ] || SHARED_TURN_LIB="$CLAUDE_HOME/hooks/lib/shared-turn.sh"
+if [ -f "$SHARED_TURN_LIB" ]; then
+  # shellcheck source=payload/hooks/lib/shared-turn.sh
+  . "$SHARED_TURN_LIB"
+fi
+DRAFTS_SWITCH_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/drafts_until_turn.py"
+[ -f "$DRAFTS_SWITCH_LIB" ] || DRAFTS_SWITCH_LIB="$CLAUDE_HOME/hooks/lib/drafts_until_turn.py"
 # The lock the lesson reservations and the watcher hold record are taken under, shared with the
 # scanners gate (L370). Resolved the same way as the four above. Missing, there is no lock to take,
 # so take_pid_lock refuses as one that could not be written, and each caller stops in its own words
@@ -272,6 +286,8 @@ SEND_REFUSED_FILE="$SYNC_REPO/.send-refused"   # the secret scan's last refusal,
 # The sync pull request this clone's commits are waiting in, until it merges (#4675): one line, tab
 # separated, "<number> <sync branch> <head sent> <opened> <state> <state since> <asked> <told> <why>".
 SYNC_PR_FILE="$SYNC_REPO/.sync-pr"
+SYNC_TURN_FILE="$SYNC_REPO/.sync-pr-turn"
+SYNC_TURN_DIR="$SYNC_REPO/.sync-pr-turn.d"
 # Why the last push of this clone's commits was refused, until one gets through (#4675): one line,
 # tab separated, "<first refused> <last refused> <kind> <ref or -> <detail>".
 SEND_PUSH_REFUSED_FILE="$SYNC_REPO/.send-push-refused"
@@ -7048,9 +7064,16 @@ sync_pr_open(){   # $1 = the commit sent  $2 = the shared branch  $3 = 0 when th
   case "$n" in *[!0-9]*) n="" ;; esac
   if [ -z "$n" ]; then
     sync_pr_say_gone "$gh" "$slug" "$sb"
+    local draft=()
+    sync_turn_switch "$gh" "$slug"
+    case "$SYNC_TURN_SWITCH" in
+      on) draft=(--draft) ;;
+      "off "*) ;;
+      *) echo "claude-sync: $(sync_turn_switch_words "$slug"), so the sync pull request opens ready for review, tested on its push; it merges only once the switch reads again." >&2 ;;
+    esac
     rc=0
     out="$(pr_bounded "$gh" pr create --repo "$slug" --base "$base" --head "$sb" --title "sync from $(sync_hostname)" \
-      --body "Sent by claude-sync from $(sync_hostname). It merges itself with a merge commit, keeping each sync commit, once the suite check passes." 2>&1)" || rc=$?
+      --body "Sent by claude-sync from $(sync_hostname). It merges itself with a merge commit, keeping each sync commit, once the suite check passes." ${draft[@]+"${draft[@]}"} 2>&1)" || rc=$?
     # One that was opened all the same is found by the next run's list, never opened twice.
     [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "whether the pull request was opened")"
     n="$(awk '/\/pull\/[0-9]+/ { sub(/.*\/pull\//, ""); sub(/[^0-9].*/, ""); print; exit }' <<< "$out")"
@@ -7102,11 +7125,131 @@ sync_pr_say_gone(){   # $1 = gh  $2 = owner/name  $3 = the branch
   return 0
 }
 
+SYNC_TURN_TTL="${SYNC_TURN_TTL_SECONDS:-1800}"
+SYNC_TURN_HOLD="${SYNC_TURN_HOLD_SECONDS:-3600}"
+SYNC_TURN_READY_GRACE="${SYNC_TURN_READY_GRACE_SECONDS:-900}"
+sync_turn_now(){
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${SYNC_TURN_NOW:-}" ]; then printf '%s' "$SYNC_TURN_NOW"; else date +%s; fi
+}
+
+sync_turn_switch(){
+  local out rc=0 errf="$SYNC_TURN_FILE.err" ans
+  if [ ! -f "$DRAFTS_SWITCH_LIB" ]; then
+    SYNC_TURN_SWITCH="unread its reader drafts_until_turn.py is in neither $SYNC_SELF_PAYLOAD/hooks/lib nor $CLAUDE_HOME/hooks/lib"
+    return 0
+  fi
+  out="$(pr_bounded "$1" api "repos/$2/contents/.claude/drafts-until-turn.json" -H "Accept: application/vnd.github.raw" 2>"$errf")" || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    SYNC_TURN_SWITCH="unread $(pr_unanswered_words "the drafts switch")"; rm -f "$errf"; return 0
+  fi
+  [ "$rc" -eq 0 ] || out="$out${out:+$'\n'}$(cat "$errf" 2>/dev/null)"
+  rm -f "$errf"
+  ans="$(printf '%s' "$out" | python3 "$DRAFTS_SWITCH_LIB" judge --rc "$rc" 2>&1)" || true
+  case "$ans" in
+    on|"off "*|"broken "*|"unread "*) SYNC_TURN_SWITCH="$ans" ;;
+    *) SYNC_TURN_SWITCH="unread its reader said: $(printf '%s' "$ans" | tr '\n' ' ')" ;;
+  esac
+}
+sync_turn_switch_words(){
+  case "$SYNC_TURN_SWITCH" in
+    "broken "*) printf "%s's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off: %s" "$1" "${SYNC_TURN_SWITCH#broken }" ;;
+    *) printf "%s's drafts switch (.claude/drafts-until-turn.json on its default branch) could not be read: %s" "$1" "${SYNC_TURN_SWITCH#unread }" ;;
+  esac
+}
+sync_turn_open(){
+  local url
+  if ! declare -F st_open >/dev/null 2>&1; then
+    SYNC_TURN_WHY="its library shared-turn.sh is in neither $SYNC_SELF_PAYLOAD/hooks/lib nor $CLAUDE_HOME/hooks/lib"
+    return 1
+  fi
+  url="$(git -C "$SYNC_REPO" remote get-url origin 2>/dev/null)"
+  [ -n "$url" ] || { SYNC_TURN_WHY="origin's address could not be read"; return 1; }
+  SHARED_TURN_HOST="$(sync_hostname)"
+  st_open "$1" "$url" "$SYNC_TURN_DIR" || { SYNC_TURN_WHY="$ST_ERR"; return 1; }
+}
+sync_turn_hold(){
+  local now rc=0 why
+  now="$(sync_turn_now)"
+  if ! sync_turn_open "$1"; then
+    echo "claude-sync: sync pull request #$SPR_N was not merged on this run, because the turn both Macs share to merge in $1 could not be read: $SYNC_TURN_WHY." >&2
+    sync_pr_set_state unreadable "the turn both Macs share could not be read: $SYNC_TURN_WHY"
+    return 1
+  fi
+  if st_load "$SYNC_TURN_FILE"; then
+    st_renew "$now"; rc=$?
+    if [ "$rc" -eq 0 ]; then st_save "$SYNC_TURN_FILE"; st_close; return 0; fi
+    if [ "$rc" -eq 1 ]; then rm -f "$SYNC_TURN_FILE"; echo "claude-sync: the lease sync pull request #$SPR_N kept on the turn both Macs share to merge in $1 is no longer the one on GitHub, so it asks for the turn again." >&2; fi
+  fi
+  [ "$rc" -eq 2 ] || { st_take "$now" "sync from $(sync_hostname) #$SPR_N" "$SYNC_TURN_TTL" "$SYNC_TURN_HOLD"; rc=$?; }
+  case "$rc" in
+    0)
+      st_save "$SYNC_TURN_FILE"
+      if [ -n "$ST_MINE" ]; then
+        echo "Sync pull request #$SPR_N holds the turn both Macs share to merge in $1: the lease it asked for earlier, which it could not confirm then, had reached GitHub."
+      elif [ -n "$ST_HOLDER" ] && [ -z "$ST_EXPIRED" ]; then
+        echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N, from $ST_HOLDER, which had held it past the $(duration_in_words "$SYNC_TURN_HOLD") one pull request may hold it while another waits."
+      elif [ -n "$ST_HOLDER" ]; then
+        echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N, from $ST_HOLDER, whose lease had lapsed."
+      else
+        echo "Took the turn both Macs share to merge in $1 for sync pull request #$SPR_N."
+      fi
+      st_close; return 0 ;;
+    1)
+      why="waits for the turn both Macs share to merge in $1, which $ST_HOLDER on $ST_HOST holds (its lease lapses at $(st_et "$ST_LAPSE_AT") unless it is renewed)"
+      echo "Sync pull request #$SPR_N $why."
+      sync_pr_set_state waiting-turn "$why"
+      st_close; return 1 ;;
+    *)
+      echo "claude-sync: sync pull request #$SPR_N was not merged on this run, because the turn both Macs share to merge in $1 could not be read or written: $ST_ERR." >&2
+      sync_pr_set_state unreadable "the turn both Macs share could not be read or written: $ST_ERR"
+      [ -z "$ST_MY_SHA$ST_MY_TRY" ] || st_save "$SYNC_TURN_FILE"
+      st_close; return 1 ;;
+  esac
+}
+sync_turn_leave(){
+  local rc=0
+  [ -f "$SYNC_TURN_FILE" ] || return 0
+  if ! sync_turn_open "$1"; then
+    echo "claude-sync: the turn both Macs share to merge in $1 could not be given back: $SYNC_TURN_WHY. Its lease lapses by itself within $(duration_in_words "$SYNC_TURN_TTL")." >&2
+    rm -f "$SYNC_TURN_FILE"; return 0
+  fi
+  if ! st_load "$SYNC_TURN_FILE"; then
+    echo "claude-sync: the record of the lease this clone kept on the turn both Macs share to merge in $1 could not be read, so nothing was given back. A lease it held lapses by itself within $(duration_in_words "$SYNC_TURN_TTL")." >&2
+    rm -f "$SYNC_TURN_FILE"; st_close; return 0
+  fi
+  st_leave || rc=$?
+  case "$rc" in
+    0) echo "Gave back the turn both Macs share to merge in $1." ;;
+    1) echo "Left the turn both Macs share to merge in $1 where it stands: another had taken it over." ;;
+    *) echo "claude-sync: the turn both Macs share to merge in $1 could not be given back: $ST_ERR. Its lease lapses by itself within $(duration_in_words "$SYNC_TURN_TTL")." >&2 ;;
+  esac
+  rm -f "$SYNC_TURN_FILE"; st_close
+}
+sync_pr_mark_ready(){
+  local out rc=0
+  out="$(pr_bounded "$2" pr ready "$SPR_N" --repo "$1" 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "marking #$SPR_N ready for review")"
+  if [ "$rc" -ne 0 ]; then
+    out="$(printf '%s' "$out" | tr '\n' ' ')"
+    echo "claude-sync: sync pull request #$SPR_N could not be marked ready for review, so its tests have not started; the next run tries again. gh said: $out" >&2
+    sync_pr_set_state unreadable "could not be marked ready for review (gh said: ${out:0:300})"
+    return 1
+  fi
+  sync_pr_set_state "$3" ""
+}
+sync_turn_drop(){
+  local out rc=0
+  sync_turn_leave "$1"
+  out="$(pr_bounded "$2" pr ready "$SPR_N" --repo "$1" --undo 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "making #$SPR_N a draft again")"
+  [ "$rc" -eq 0 ] || echo "claude-sync: sync pull request #$SPR_N could not be made a draft again, so a fix sent to it is tested on its push rather than at its turn: $(printf '%s' "$out" | tr '\n' ' ')" >&2
+}
+
 # What became of the sync pull request, on the path every mutating run takes, and the merge once its
 # tests passed. SYNC_PR_ASK_EVERY spaces out how often GitHub is asked.
 sync_pr_advance(){
   have_git || return 0
-  local rc=0 now slug gh out st oid mg ci every="${SYNC_PR_ASK_EVERY:-60}"
+  local rc=0 now slug gh out st oid mg dr ci turn="" every="${SYNC_PR_ASK_EVERY:-60}"
   sync_pr_read || rc=$?
   [ "$rc" -ne 1 ] || return 0
   if [ "$rc" -ne 0 ]; then
@@ -7124,7 +7267,7 @@ sync_pr_advance(){
     return 0
   fi
   rc=0
-  out="$(pr_bounded "$gh" pr view "$SPR_N" --repo "$slug" --json state,headRefOid,mergeable --jq '.state + " " + .headRefOid + " " + .mergeable' 2>&1)" || rc=$?
+  out="$(pr_bounded "$gh" pr view "$SPR_N" --repo "$slug" --json state,headRefOid,mergeable,isDraft --jq '.state + " " + .headRefOid + " " + .mergeable + " " + (.isDraft | tostring)' 2>&1)" || rc=$?
   if [ "$rc" -eq 124 ]; then
     out="$(pr_unanswered_words "what became of #$SPR_N")"
     echo "claude-sync: whether sync pull request #$SPR_N has merged could not be read, so it was neither merged nor checked on this run: $out." >&2
@@ -7132,7 +7275,8 @@ sync_pr_advance(){
     return 0
   fi
   st=""; oid=""; mg=""
-  [ "$rc" -ne 0 ] || read -r st oid mg _ <<< "$out" || true
+  dr=""
+  [ "$rc" -ne 0 ] || read -r st oid mg dr _ <<< "$out" || true
   if [ "$rc" -ne 0 ] || ! is_object_id "$oid"; then
     out="$(printf '%s' "$out" | tr '\n' ' ')"
     echo "claude-sync: whether sync pull request #$SPR_N has merged could not be read, so it was neither merged nor checked on this run. gh said: ${out:-<no output>}" >&2
@@ -7140,10 +7284,11 @@ sync_pr_advance(){
     return 0
   fi
   case "$st" in
-    MERGED) sync_pr_landed "$slug" "$oid"; return 0 ;;
+    MERGED) sync_pr_landed "$slug" "$oid"; sync_turn_leave "$slug"; return 0 ;;
     CLOSED)
       echo "claude-sync: sync pull request #$SPR_N was closed without merging, so the commits it carried are not on main. They are still in this clone, and the next send opens a new pull request for them." >&2
       notify "sync pull request #$SPR_N was closed without merging"
+      sync_turn_leave "$slug"
       rm -f "$SYNC_PR_FILE" 2>/dev/null || true
       return 0 ;;
     OPEN) ;;
@@ -7155,9 +7300,48 @@ sync_pr_advance(){
   SPR_HEAD="$oid"
   # GitHub runs no checks on a pull request it cannot merge, so this is said rather than waited on.
   if [ "$mg" = CONFLICTING ]; then
+    sync_turn_leave "$slug"
     sync_pr_set_state conflict "cannot be merged into main, because it conflicts with what main now holds"
     sync_pr_tell
     return 0
+  fi
+  sync_turn_switch "$gh" "$slug"
+  case "$SYNC_TURN_SWITCH" in
+    on) turn=1 ;;
+    "off "*)
+      sync_turn_leave "$slug"
+      if [ "$dr" = true ]; then
+        if [ "$SPR_STATE" = failed ]; then sync_pr_set_state failed "$SPR_WHY"; sync_pr_tell; return 0; fi
+        if [ -n "${CLAUDECODE:-}" ]; then
+          sync_pr_set_state open ""
+          echo "Sync pull request #$SPR_N is a draft, and drafts no longer wait for their turn in $slug. The change watcher marks it ready for review, since a Claude session does not."
+          return 0
+        fi
+        sync_pr_mark_ready "$slug" "$gh" readied || return 0
+        echo "Sync pull request #$SPR_N was a draft, and drafts no longer wait for their turn in $slug, so it was marked ready for review, which starts the run that tests it."
+        return 0
+      fi ;;
+    *)
+      out="$(sync_turn_switch_words "$slug")"
+      echo "claude-sync: sync pull request #$SPR_N was not merged on this run, because $out." >&2
+      sync_pr_set_state unreadable "$out"
+      return 0 ;;
+  esac
+  if [ -n "$turn" ] && [ "$dr" = true ]; then
+    if [ "$SPR_STATE" = failed ]; then sync_pr_set_state failed "$SPR_WHY"; sync_pr_tell; return 0; fi
+    if [ -n "${CLAUDECODE:-}" ]; then
+      sync_pr_set_state open ""
+      echo "Sync pull request #$SPR_N is a draft waiting for its turn. The change watcher takes the turn both Macs share and marks it ready, since a Claude session does neither."
+      return 0
+    fi
+  fi
+  if [ -n "$turn" ] && [ -z "${CLAUDECODE:-}" ]; then
+    sync_turn_hold "$slug" || return 0
+    if [ "$dr" = true ]; then
+      sync_pr_mark_ready "$slug" "$gh" turn || return 0
+      echo "Sync pull request #$SPR_N holds the turn both Macs share and was marked ready for review, which starts the run that tests it."
+      return 0
+    fi
   fi
   # Only the fan in's check is a verdict, since its pass is what posts the status main's rules
   # require: another check passing first is not.
@@ -7182,18 +7366,30 @@ sync_pr_advance(){
       fi
       if [ "$rc" -ne 0 ]; then
         out="$(printf '%s' "$out" | tr '\n' ' ')"
+        sync_turn_leave "$slug"
         sync_pr_set_state merge-refused "passed its tests, but the merge was refused (gh said: ${out:0:300})"
         sync_pr_tell
         return 0
       fi
-      sync_pr_landed "$slug" "$oid" ;;
+      sync_pr_landed "$slug" "$oid"
+      sync_turn_leave "$slug" ;;
     red)
+      [ -z "$turn" ] || sync_turn_drop "$slug" "$gh"
       sync_pr_set_state failed "failed its tests"
       sync_pr_tell ;;
     cancelled)
+      now="$(date +%s)"
+      if { [ "$SPR_STATE" = turn ] || [ "$SPR_STATE" = readied ]; } && [ "$(( now - SPR_SINCE ))" -lt "$SYNC_TURN_READY_GRACE" ]; then
+        sync_pr_set_state "$SPR_STATE" ""
+        return 0
+      fi
+      [ -z "$turn" ] || sync_turn_drop "$slug" "$gh"
       sync_pr_set_state failed "had its tests canceled, so no verdict is coming for it"
       sync_pr_tell ;;
-    pending|none) sync_pr_set_state open "" ;;
+    pending|none)
+      if [ -n "$turn" ] && [ -z "${CLAUDECODE:-}" ]; then sync_pr_set_state turn ""
+      elif [ "$SPR_STATE" = readied ]; then sync_pr_set_state readied ""
+      else sync_pr_set_state open ""; fi ;;
     rate-limited|rate-limited-secondary)
       sync_pr_set_state unreadable "$(ci_rate_limit_note "$ci")" ;;
     timed-out)
@@ -16890,6 +17086,7 @@ sync_pr_stuck_record(){   # $1 = now
     *)
       [ "$(( now - SPR_OPENED ))" -ge "$SEND_STUCK_AFTER" ] || return 0
       if [ "$SPR_STATE" = unreadable ]; then why="whether it can merge could not be read on the last try (${SPR_WHY:-no reason was recorded})"
+      elif [ "$SPR_STATE" = waiting-turn ]; then why="it ${SPR_WHY:-waits for the turn both Macs share to merge}"
       else why="its tests have not passed yet"; fi
       printf 'sync-pr-waiting\t-\t%s\t%s\n' "$SPR_OPENED" \
         "sending is slow: sync pull request #$SPR_N, which carries this Mac's changes to main, was opened $(age_in_words "$(( now - SPR_OPENED ))") and has not merged: $why. It merges on the first sync after its tests pass, and '$look' shows where they stand." ;;
@@ -19472,14 +19669,10 @@ PROCESSES_LABEL="com.claudesync.processes"
 # busy Mac's slow poll never reads as a dead counter.
 PROCESSES_STALE=600
 
-# When this Mac last started being awake: the later of its boot and its last wake, so a counter that
-# could not poll while the Mac slept is not reported as stopped. Nothing when neither can be read.
-# sysctl exits non zero when either key is unreadable (always on Linux), while still printing the
-# other, so its status is dropped here: under pipefail it would otherwise end the caller.
 mac_awake_since(){
   if [ -n "${SYNC_WAKE_TIME:-}" ]; then printf '%s' "$SYNC_WAKE_TIME"; return 0; fi
-  { sysctl -n kern.waketime kern.boottime 2>/dev/null || true; } \
-    | sed -n 's/^[^0-9]*sec *= *\([0-9][0-9]*\).*/\1/p' | sort -n | awk 'END { if (NR) print }'
+  declare -F os_clock_awake_since >/dev/null || return 0
+  os_clock_awake_since "${1:-}" || true
 }
 
 # A failed start, written by this script because the program that would write it did not run (L561).
@@ -19523,7 +19716,7 @@ processes_stuck_records(){   # $1 = now
     fi
     return 0
   fi
-  awake="$(mac_awake_since)"
+  awake="$(mac_awake_since "$now")"
   case "$awake" in ''|*[!0-9]*) awake=0 ;; esac
   hb="$(processes_dir)/heartbeat"
   if [ ! -f "$hb" ]; then

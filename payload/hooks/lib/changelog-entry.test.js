@@ -192,13 +192,6 @@ s = entry.repoScope(null, 'Acme-Corp/enrollment-board');
 check(s.inScope === false && s.unreadable === true,
   'an unreadable registry read as a deliberate opt out: ' + JSON.stringify(s));
 
-// ------------------------------------- which label this gate requires, for sleep mode
-//
-// Sleep mode lets a session working overnight set the one label this gate requires on a pull
-// request it opened, and asks THIS file which labels those are, so there is no second list of them
-// in the mod to drift from this one (claude-config#3439). The cases are the committed set the mod's
-// reader of this answer is held to as well (L58): mods/scope-modes/tests/gate-label-fixtures.ts.
-
 const fs = require('fs');
 const os = require('os');
 const childProcess = require('child_process');
@@ -234,7 +227,6 @@ gateCases.forEach(function (c) {
   const got = requiredLabels(read, c.repo, c.today, { needsDan: (c.flags || []).indexOf('--needs-dan') !== -1 });
   check(got.state === c.answer.state && JSON.stringify(got.labels) === JSON.stringify(c.answer.labels),
     'required labels, ' + c.name + ': wanted ' + JSON.stringify(c.answer) + ', got ' + JSON.stringify(got));
-  // Whatever is not a plain "required" says why, since sleep mode puts that sentence in its refusal.
   if (c.answer.state !== 'required') {
     check(typeof got.why === 'string' && got.why.length > 0, 'required labels, ' + c.name + ': no reason given: ' + JSON.stringify(got));
   }
@@ -257,8 +249,6 @@ check(g.state === 'required' && g.labels.length === entry.KINDS.length, 'a gated
   check(bare.ok === !l.needsSentence, l.label + ' is marked needsSentence=' + l.needsSentence + ' while parseEntry says ok=' + bare.ok + ' with no block');
 });
 
-// The command line sleep mode runs: `node changelog-entry.js required-labels <owner/name> [file]`.
-// Run for real against a registry file on disk, with dates far either side of any clock.
 const cliDir = fs.mkdtempSync(path.join(os.tmpdir(), 'changelog-required-'));
 const cliRegistry = path.join(cliDir, 'repos.local.json');
 fs.writeFileSync(cliRegistry, JSON.stringify({ repos: [

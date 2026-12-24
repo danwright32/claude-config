@@ -2886,20 +2886,32 @@ test('#2948: mentionedModHookFiles reads four times a base64 run in under six ti
   }, 4000)
   expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
 })
-test('#2948: each name reader reads four times as many distinct names in under six times as long', () => {
+test('#2948: each name reader reads six thousand distinct names in one text in under three times as long as the same names in 120 texts of fifty, the fastest of fifteen rounds each', () => {
   for (const [name, read, named] of [
     ['mentionedLookFiles', mentionedLookFiles, (i: number) => `app/p${i}.css`],
     ['mentionedModHookFiles', mentionedModHookFiles, (i: number) => `mods/m/hooks/h${i}.ts`],
   ] as const) {
-    const middle = growth(n => {
-      const text = Array.from({ length: n }, (_, i) => named(i)).join(' ')
+    const names = Array.from({ length: 6000 }, (_, i) => named(i))
+    const one = [names.join(' ')]
+    const fifties = Array.from({ length: 120 }, (_, k) => names.slice(k * 50, (k + 1) * 50).join(' '))
+    const timed = (texts: readonly string[]): number => {
+      let found = 0
       const start = performance.now()
-      expect(read(text).length).toBe(n)
-      return performance.now() - start
-      // 5,000 names, not 2,000: at 2,000 a reading took a few ms, and once at load 49 on 12 cores
-      // (2026-11-15) the median ratio went over six with nothing changed.
-    }, 5000)
-    expect({ name, under: middle < 6 }).toEqual({ name, under: true })
+      for (const text of texts) found += read(text).length
+      const took = performance.now() - start
+      expect(found).toBe(names.length)
+      return took
+    }
+    timed(fifties)
+    timed(one)
+    let short = Infinity
+    let long = Infinity
+    for (let round = 0; round < 15; round++) {
+      short = Math.min(short, timed(fifties))
+      long = Math.min(long, timed(one))
+    }
+    const ratio = long / Math.max(short, 0.05)
+    expect({ name, ratio: Math.round(ratio * 10) / 10, under: ratio < 3 }).toEqual({ name, ratio: expect.any(Number), under: true })
   }
 })
 
@@ -4499,28 +4511,20 @@ const ownCost = async (text: string): Promise<{ held: number; runs: number; hand
   return { held: handedToUnknown(left).length, runs: runs.length, handed }
 }
 
-test('#3416: reading a long suite\'s own calls hands the reader a few times its text, however many helpers it defines', async () => {
-  // 2026-11-22: finding each helper reread the whole script before it, once a helper, so this
-  // suite's 308,214 characters cost 6,711,692 handed to the reader (21.8 times the text, 6.4 to 7.4
-  // seconds in five readings), in a hook that runs before the command does.
-  const text = longSuite(40, 25)
-  expect(text.split('\n').length).toBeGreaterThan(6000)
+test('#3416: reading a suite\'s own calls hands the reader a few times its text, no more with 40 helpers than with 10', async () => {
+  const fewHelpers = longSuite(10, 2)
+  const fewHelpersCost = await ownCost(fewHelpers)
+  expect({ runs: fewHelpersCost.runs, held: fewHelpersCost.held }).toEqual({ runs: 21, held: 0 })
+  expect(fewHelpersCost.handed / fewHelpers.length).toBeLessThan(4)
+  const text = longSuite(40, 2)
   const cost = await ownCost(text)
-  // Every call was read and left out: the cost below is the work done, not the work skipped. The one
-  // run more than the calls is `bash "$ROOT/gate.sh"`, a script run handed no word (#4332), which is
-  // no call of a helper and hands on no file to hold.
-  expect({ runs: cost.runs, held: cost.held }).toEqual({ runs: 1001, held: 0 })
+  expect({ runs: cost.runs, held: cost.held }).toEqual({ runs: 81, held: 0 })
   expect(cost.handed / text.length).toBeLessThan(4)
-  // The same suite reading in a file the guard cannot read at its top, as the repository's long
-  // suites do. Whether that command stands at the top is asked in the reading that places the
-  // definitions, not in one of its own: asked apart it handed the reader the whole text once more
-  // (the Slack gate's suite, 449,087 characters: 1,355,198 handed before, 1,806,612 with it).
+  expect(cost.handed / text.length - fewHelpersCost.handed / fewHelpers.length).toBeLessThan(0.5)
   const reading = text.replace('set -u\n', 'set -u\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {\n  exit 1\n}\n')
   expect(reading.length).toBeGreaterThan(text.length)
   const withRead = await ownCost(reading)
-  // Two runs more, and one left: the file read in, a run handed no word (#4332), and the `exit` after
-  // it, which is no call of a helper.
-  expect({ runs: withRead.runs, held: withRead.held }).toEqual({ runs: 1003, held: 1 })
+  expect({ runs: withRead.runs, held: withRead.held }).toEqual({ runs: 83, held: 1 })
   expect(withRead.handed / reading.length).toBeLessThan(4)
   expect(withRead.handed - cost.handed).toBeLessThan(reading.length / 2)
 })

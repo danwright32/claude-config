@@ -6,7 +6,9 @@ report stream written here, so the rules hold wherever the suite runs.
 """
 
 import contextlib
+import ctypes
 import datetime
+import errno
 import io
 import json
 import os
@@ -37,6 +39,10 @@ RID = "20261023T230000Z-1234567-abcdef"
 # which real runs read (claude-config#3576): the suite keeps one of its own.
 LEDGERS = tempfile.TemporaryDirectory()
 os.environ["VERIFICATION_EGRESS_LEDGER"] = LEDGERS.name
+
+
+WALL_CLOCKS = (("the same as the kernel's", 0.0), ("a year ahead of the kernel's", 365 * 86400.0),
+               ("a day behind the kernel's", -86400.0))
 
 
 def stamped(at):
@@ -809,6 +815,32 @@ class SetupStep(unittest.TestCase):
             setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])).judge()
         self.assertEqual(allowed["verdict"], "clean", allowed)
         self.assertEqual([(d["allowed"], d["when"]) for d in allowed["destinations"]], [(True, "after")])
+
+    def placed_with_the_wall_clock(self, ahead, at):
+        self.now[0] = 1000.0
+        m = self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+        m.clock = lambda: self.now[0] + ahead
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "1010.0"}):
+            out = self.set_up([report(300, 443, m.setup_tag, at=at)], {300: [REGISTRY]}, m=m).judge()
+        return [(d["by"], d["when"]) for d in out["destinations"]]
+
+    def test_a_report_stamped_while_setup_ran_is_setups_whatever_the_wall_clock_reads(self):
+        for words, ahead in WALL_CLOCKS:
+            with self.subTest(wall_clock=words):
+                self.assertEqual(self.placed_with_the_wall_clock(ahead, 1005.0), [("setup", "during")])
+
+    def test_a_report_stamped_after_setup_ended_is_the_apps_whatever_the_wall_clock_reads(self):
+        for words, ahead in WALL_CLOCKS:
+            with self.subTest(wall_clock=words):
+                self.assertEqual(self.placed_with_the_wall_clock(ahead, 1012.5), [("setup", "after")])
+
+    def test_a_report_is_given_no_time_and_is_never_clean_where_the_systems_clock_cannot_be_read(self):
+        self.now[0] = 1000.0
+        m = self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "not a time"}):
+            out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}, m=m).judge()
+        self.assertEqual([(d["by"], d["when"]) for d in out["destinations"]], [("setup", "unknown")])
+        self.assertEqual(out["verdict"], "not-clean", out)
 
     def test_a_connection_made_as_setup_ended_is_still_setups(self):
         out = self.set_up([report(300, 443, self.m.setup_tag, at=1010.0)], {300: [REGISTRY]}).judge()
@@ -3155,12 +3187,16 @@ class KernelFixture(unittest.TestCase):
         self.begin_reader()
 
     allow, monitor_args = v.EGRESS_LOCAL_HOSTS, {}
+    wall_ahead = 0.0
+
+    def wall(self):
+        return self.now[0] + self.wall_ahead
 
     def begin_reader(self):
         """A reader that begins now, on this Mac as it stands, before the beat program and serve start."""
         self.table.procs = dict(BASE)
         self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
-                                               routes6=self.routes, clock=lambda: self.now[0], me=ME,
+                                               routes6=self.routes, clock=self.wall, me=ME,
                                                reading=lambda: dict(self.reading))
         self.k.begin()
         self.k.attached = True
@@ -3666,6 +3702,32 @@ class KernelLateTies(KernelFixture):
         self.assertEqual([e["pid"] for e in self.k.mark_unread], [260])
         self.assertIn("sysctl said no", self.k.mark_unread[0]["why"])
 
+    def test_an_environment_the_kernel_refuses_to_read_is_not_taken_for_one_with_no_mark(self):
+        table = egress.ProcessTable.__new__(egress.ProcessTable)
+
+        class Refusing:
+            def sysctl(inner, *args):
+                ctypes.set_errno(errno.EINVAL)
+                return -1
+
+        table.libc = Refusing()
+        table.started = lambda pid: "1767225600.000001" if pid == 260 else None
+        with self.assertRaises(OSError) as raised:
+            table.mark(260)
+        self.assertIn(os.strerror(errno.EINVAL), str(raised.exception))
+        self.assertIsNone(table.mark(261), "a process that has gone was named as one whose mark could not be read")
+
+    def test_a_list_that_cannot_be_made_leaves_no_earlier_mark_unread_standing(self):
+        self.orphan(260, egress.MARK_HIDDEN)
+        self.exits(SERVE)
+        self.m.still_running()
+        self.assertEqual([e["pid"] for e in self.m.mark_unread], [260])
+        self.k.procs.failure = "the process table could not be read: a stand in"
+        with self.assertRaises(egress.Unavailable):
+            self.m.still_running()
+        self.assertIsNone(self.k.mark_unread)
+        self.assertIsNone(self.m.mark_unread)
+
     def test_a_process_the_kernel_shows_no_environment_for_is_not_listed_and_is_named_as_unread(self):
         self.orphan(260, egress.MARK_HIDDEN)
         self.orphan(261)
@@ -3739,7 +3801,8 @@ class KernelLateTies(KernelFixture):
             time.sleep(0.02)
         self.assertEqual(table.info(pid)[0], 1, "the fixture's daemon still has the process that started it")
         self.assertEqual(table.mark(pid), RUN_MARK + ":run")
-        self.assertIsNone(table.mark(1))
+        with self.assertRaises(OSError):
+            table.mark(1)
         with children.started(["/usr/bin/true"]) as gone:
             gone.wait(timeout=30)
         self.assertIsNone(table.mark(gone.pid))
@@ -4403,6 +4466,41 @@ class KernelRule(KernelFixture):
 SETUP = 180  # setup's own process in these tables, which leads its group
 
 
+class KernelStampsWithTheWallClockApart:
+    def test_a_line_is_timed_by_the_kernels_own_stamp_though_the_wall_clock_reads_another_time(self):
+        self.spawn(270, SERVE, name="curl")
+        then = self.now[0]
+        self.exits(270)
+        self.now[0] += 120
+        self.spawn(270, 160, name="make", free=True)
+        stamp = datetime.datetime.fromtimestamp(then, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        line = json.dumps({"eventMessage": kernel_connect(270, 443, process="curl", protocol="tcp"),
+                           "timestamp": stamp}).encode() + b"\n"
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "%.6f" % self.now[0]}):
+            out = self.judged(self.withheld() + [line])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([k["process"] for k in out["kernel"]["unreported"]], ["curl"])
+
+    def test_a_line_is_timed_as_read_now_where_the_systems_clock_cannot_be_read(self):
+        self.spawn(270, SERVE, name="curl")
+        stamp = datetime.datetime.fromtimestamp(self.now[0], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        line = json.dumps({"eventMessage": kernel_connect(270, 443, process="curl", protocol="tcp"),
+                           "timestamp": stamp}).encode() + b"\n"
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "not a time"}):
+            out = self.judged(self.withheld() + [line])
+        self.assertNotIn("could not be handled", json.dumps(out))
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([k["process"] for k in out["kernel"]["unreported"]], ["curl"])
+
+
+class KernelStampsWithTheWallClockAYearAhead(KernelStampsWithTheWallClockApart, KernelFixture):
+    wall_ahead = 365 * 86400.0
+
+
+class KernelStampsWithTheWallClockADayBehind(KernelStampsWithTheWallClockApart, KernelFixture):
+    wall_ahead = -86400.0
+
+
 class KernelSetup(KernelFixture):
     """Setup's connections in the kernel's connection log (claude-config#5343): tied to setup by its
     process, judged against setup's own hosts while setup ran, and as the app's once it had ended."""
@@ -4586,7 +4684,7 @@ class KernelSetup(KernelFixture):
     def test_a_stop_ends_what_setup_left_and_signals_no_stranger_given_setups_or_serves_number(self):
         strangers = self.strangers_take_setups_and_serves_numbers()
         with self.signals_by_table() as sent:
-            ended, left, unread = run_session.end_started(self.tmp.name + "/stop", self.m, 0.0)
+            ended, left, unread, _ = run_session.end_started(self.tmp.name + "/stop", self.m, 0.0)
         self.assertEqual(sent, [(182, "SIGTERM")], "the stop signaled a process the run never started: %s"
                          % (strangers,))
         self.assertEqual(([e["pid"] for e in ended], left, unread), ([182], [], None))

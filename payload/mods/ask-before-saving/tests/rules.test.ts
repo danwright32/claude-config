@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
-import { byShellOnly, lessonsByShell, pickerOnly } from '../hooks/rules.ts'
+import { againOf, approvalOf, byShellOnly, lessonsByShell, pickerOnly } from '../hooks/rules.ts'
 import { unknownRemedy, type HandedUnknown } from '../hooks/rules.ts'
 import { NO_FACTS, cannotHold, cannotName, coversFacts, entriesTouched, factNames, factsAsk, factsSaid, heldToFacts, lessonFacts, notCovered, unnamed, unshownName } from '../hooks/rules.ts'
 import { SHAPED, entryOf, without } from './lessons-shaped.ts'
@@ -909,10 +909,10 @@ test('an approval stands only while its time is a number still to come, and its 
   for (const bad of [undefined, null, Number.NaN, '2000']) expect(lapseWait(bad, 0)).toBe(0)
 })
 
-// Lessons review of #869: the toast for a lapse that cannot be timed said For good for a lesson
-// approval too. It names the answer Dan pressed. ($.clock.after refuses through the engine, so only a
-// wait it rejects at once reaches this toast, and no session test can make it; the builder is tested.)
-test('a lapse that cannot be timed names the answer Dan pressed', () => {
+test('a lapse that cannot be timed names the answer Dan pressed, or the standing answer that gave it', () => {
+  const standing = untimed({ id: 't', key: 'lesson:y', files: ['~/.claude/LESSONS.md'], until: 1, lesson: 'y', standing: '2026-12-22' }, 'no timer')
+  expect(standing).toContain('limit on the approval your standing answer of 2026-12-22 gave for saving to')
+  expect(standing).not.toContain('Add to LESSONS.md')
   const lesson = untimed({ id: 'l', key: 'lesson:x', files: ['~/.claude/LESSONS.md'], until: 1, lesson: 'x' }, 'the mod reloaded')
   expect(lesson).toContain('The 10 minute limit on Add to LESSONS.md for saving to ~/.claude/LESSONS.md could not be timed (the mod reloaded)')
   expect(lesson).not.toContain('For good')
@@ -2872,4 +2872,18 @@ test("Dan's Delete for a note said to be deleted outright does not cover the sam
   expect(coversRemoval(approval([lost]), [plain], [])).toBe(false)
   expect(coversRemoval(approval([lost]), [gone(`${MEM}/a.md`, { sharedAt: '~/Desktop/other/a.md' })], [])).toBe(false)
   expect(coversRemoval(approval([lost]), [lost], [])).toBe(true)
+})
+
+const LESSON_APPROVAL = { id: 'lesson-1', key: 'lesson:x', files: ['~/.claude/LESSONS.md'], until: 0, lesson: 'x' }
+test('an approval his standing answer gave is named as the standing answer, never as an answer he pressed', () => {
+  expect(approvalOf({ ...LESSON_APPROVAL, standing: '2026-12-01' }, 'you')).toBe('The approval your standing answer of 2026-12-01 gave')
+  expect(approvalOf({ ...LESSON_APPROVAL, standing: '2026-12-01' }, 'dan')).toBe("The approval Dan's standing answer of 2026-12-01 gave")
+})
+test('sending a lapsed save again asks him, except where his standing answer settles it', () => {
+  expect(againOf(LESSON_APPROVAL)).toBe('sending it again asks him again')
+  expect(againOf({ ...LESSON_APPROVAL, standing: '2026-12-01' })).toBe('it needs its picker sent again, which his standing answer settles without asking him')
+})
+test('an approval he pressed keeps the name of what he pressed', () => {
+  expect(approvalOf(LESSON_APPROVAL, 'you')).toBe(`The ${pressed(LESSON_APPROVAL)} you gave`)
+  expect(approvalOf(LESSON_APPROVAL, 'dan')).toBe(`Dan's ${pressed(LESSON_APPROVAL)}`)
 })

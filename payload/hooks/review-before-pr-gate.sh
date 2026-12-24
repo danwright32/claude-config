@@ -1,116 +1,4 @@
 #!/usr/bin/env bash
-#
-# review-before-pr-gate.sh
-# Claude Code PreToolUse(Bash) hook.
-#
-# Refuse `gh pr create` while a review of the branch it opens on is still running, or has findings
-# nobody has read (claude-config#4358). A fix for what a review finds, pushed after the pull
-# request opened, starts every check again, so every review a session runs on its own change
-# finishes before the first push and the pull request opens on commits already reviewed. One rule
-# for every change, with no size below which it does not apply. review-after-pr-nudge.sh meets the
-# same rule from the other side: a review agent started after the pull request opened.
-#
-# THE OPENING CHECK IS READ FIRST (claude-config#5136), from a record this hook does not write.
-# lib/pr-opening-check.sh is the command a session runs before opening: it brings the branch up to
-# date with its base and runs the whole repository checks CI runs on that head, which take minutes
-# where this hook has one. Its `verdict` verb answers for the pull request's exact head, and a head
-# with no pass is refused before either review below is asked, since that head is about to change.
-# A pass is for one commit, and the pull request opens on origin's copy of the branch, so the pass
-# counts only while origin's copy, as last fetched, is that commit. It is also for one base: the
-# verdict is asked for the base the command names with --base, and when it names none judges
-# against the one gh opens on: the branch's gh-merge-base setting, else origin's default branch.
-# A repository with no whole repository checks is asked for nothing (that command's NEEDED).
-#
-# TWO REVIEWS ARE READ, each from a record this hook does not write.
-#   The lessons review of the head (lib/pr-review.sh). `check --gate push` is the push gate's
-#     question, asked of the pull request's branch and head: exit 0 passes, exit 3 is a review not
-#     finished (one that did not exist is started, in the background and not waited for, so the
-#     step answers at once: claude-config#5410; where the push of that head skipped the review, the
-#     refusal says so by name, REVIEW SKIPPED AT PUSH, and where the start before died, START FAILED,
-#     naming the file that keeps why). The push gate always names the base the review
-#     reads from; this hook names one only when the command does, with --base. Exit 1 is two
-#     things, told apart by the record's status (the `outcome` verb): status ok is findings no
-#     push or merge has read; any other status, one this hook has never met included, is a review
-#     that did not finish as a review (too large, failed, timed out), which is neither of the two
-#     cases, so the pull request is not held for it and the hook says so. Findings are read where
-#     they always were, by a push presenting their key from a folder standing on the branch, so a
-#     refusal here names that push.
-#   The review agents the session declared for the branch (lib/review-agents.py), from the
-#     session's own transcript. No field of an Agent call says which branch it reviews, and a
-#     description holding "review" is as often a builder of review work, so a reviewer's brief
-#     carries the line `REVIEWS BRANCH: <branch>` and the reader takes only that, read past the
-#     marks a model puts around it. An agent is held for only while it has not reported: FINDINGS
-#     UNREAD, for an agent, is a report queued and not yet shown to the session, and a report shown
-#     and not acted on holds nothing. A reviewer that had finished and is then sent a message is
-#     running again, until the report of that run is shown. The reader's header has the rules and
-#     the record shapes they are read from.
-#
-# WHICH BRANCH. The pull request's own, never the folder's: an orchestrating session names it with
-# --head, from a folder standing on another branch. --head is resolved in a checkout of the
-# repository the command names (po_checkout_slug in lib/pr-opening.sh, over the merge gate's own
-# lookup), and with no --head the folder's branch is the one.
-#
-# THE ANSWERS, each in its own words:
-#   STILL RUNNING      refused: a review, or the opening check, has not finished
-#   FINDINGS UNREAD    refused: a review finished and what it found has not been read
-#   CHECK NOT PASSED   refused: the opening check of the head failed, naming each check that did,
-#                      or never ran, or stopped without finishing, or passed and the pass no
-#                      longer stands, or left a record the check did not write, or passed on a
-#                      commit that is not the one origin holds for the branch, each in its own
-#                      words
-#   RECORD NOT READ    refused: this hook could not read what it judges by (the transcript, which
-#                      must be the session's own, by its name and the id its lines carry, and
-#                      need not hold the call being judged yet; a brief with a line that BEGINS with the
-#                      label and names no one branch, while that agent has not reported (the
-#                      words anywhere else in a line are prose and are not read); the
-#                      folder the call runs in, where the payload names none; the
-#                      lessons review's files; the opening check's record; which branch or
-#                      repository the command names; a command opening more than one pull
-#                      request). It is never called one of the three cases.
-#   passed             everything else, in silence, unless a review ended without reporting or
-#                      the opening check set a failure aside as the base's own (MAIN IS RED, said
-#                      as the pull request opens). A gh pr create that only prints (--help, -h,
-#                      --dry-run) opens nothing and passes before anything is asked.
-# The three cases say what to do next. RECORD NOT READ says what could not be read, and the next
-# step where there is one.
-#
-# ITS OWN TIME (claude-config#4715). The gate ends its own run before the limit Claude Code gives
-# it, and refuses as RECORD NOT READ, naming the step it was in and how long it had run: ended at
-# that limit by Claude Code, nothing of the gate's is said. The numbers are where the run is split
-# off, below, and the mechanism is lib/gate-budget.sh. The reader's wait for the call is cut to
-# what is left of the time the gate gives its waits, and a call not in the record when that wait
-# was cut is RECORD NOT READ too, never passed as a record that is behind. For the suite, read
-# only under the hooks' test marker: REVIEW_BEFORE_PR_BUDGET_SECONDS, a shorter time for waits,
-# and REVIEW_BEFORE_PR_STOP_WHEN, a file whose presence brings the stop.
-#
-# A RECORD THAT HAS STOPPED changes the words of an answer and never the answer
-# (claude-config#4653). Claude Code can stop writing a session's calls to its record while the
-# session goes on working, and then no report, stop or later call of that session is ever read
-# here. The reader says so where the record does not hold the call and its newest line of the
-# conversation is older than the shared reader's margin. That is what was read, and not why, so
-# the words are that the record reads as stopped: a Mac that slept in the middle of a turn reads
-# the same way once. An opening that passes then says so, to the session and to Dan, in place of
-# saying the call was not written yet. One that is refused for a review agent is refused under
-# the same case, and where it would have named a wait or a stop it says to read the agent's
-# report, which reaches the session whatever the record holds, and to run the opening once more.
-# The remedy named for a record that still reads as stopped then is a new session.
-#
-# There is no override. A review agent that will never report (the session was restarted under it)
-# is ended with a TaskStop naming its agent id, read from TaskStop's ANSWER and never from the call
-# alone: an answer that it stopped the agent, or that no task by that id is there or running in
-# this session, ends the wait, and a TaskStop a hook refused, or one not yet answered, ends
-# nothing. Each refusal for an agent still running names the id to stop. A stop ends the hold only
-# for a run that has not reported: an agent whose report is queued and not shown, its first or a
-# later run's, stays FINDINGS UNREAD whatever a TaskStop answered, and its refusal names no stop:
-# that report is shown when the turn ends. A reviewer that reported, was sent another message and
-# was then stopped holds nothing. The notice a stop itself leaves queued is told from a report by
-# its status (killed) and holds nothing, so the stop a refusal names does pass the opening.
-# TaskStop takes a task's id and never a call's, so a call the record holds no agent id for (no
-# result line, or a launch in a shape the reader does not know that names none) is ended by
-# nothing a session can call: it ends when its result or its report is written to the record, or
-# when the notice of a stop that carries the call's id is shown. Where none of those ever will be,
-# or a queued report was lost with a restart of the session, the refusal names the one way left:
-# Dan opening the pull request from a new session.
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -536,7 +424,7 @@ oc_how="bash ~/.claude/hooks/lib/pr-opening-check.sh --dir ${oc_dir:-<a folder s
 oc_args=(verdict --dir "$top" --sha "$head" --branch "$branch")
 [ -z "$oc_dir" ] || oc_args+=(--from "$oc_dir")
 [ -z "$base_flag" ] || oc_args+=(--base "$base_flag")
-OC_WHY="CI and the merge read the branch brought up to date with its base, and CI runs every whole repository check on it, so the same is run before the pull request opens and what it finds is fixed before the opening, not by a push after it (claude-config#5136)."
+OC_WHY="CI and the merge read the branch brought up to date with its base, and CI runs its checks on that, so the same is run before the pull request opens (the whole repository checks, or where the repository has none its own CI on the base plus this head, claude-config#5640) and what it finds is fixed before the opening, not by a push after it (claude-config#5136)."
 gb_phase "reading the opening check's record of $branch at $short (lib/pr-opening-check.sh verdict)"
 oc_said="$(bash "$HOOK_DIR/lib/pr-opening-check.sh" "${oc_args[@]}" 2>&1 </dev/null)"; oc_rc=$?
 case "$oc_rc" in
@@ -555,9 +443,11 @@ What to do next: Push $short, the commit that passed, $(push_from). Run this gh 
 $OC_WHY"
     fi
     # A pass that set a failure aside because the base fails the same way is said as it opens.
-    oc_red="$(awk '/^MAIN IS RED: / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    oc_red="$(awk '/^(MAIN IS RED|NOT RUN BEFORE OPENING|NOT HELD): / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
     [ -z "$oc_red" ] || said+="${said:+ }$oc_red" ;;
-  10) ;;
+  10)
+    oc_unrun="$(awk '/^(NOT RUN BEFORE OPENING|NOT HELD): / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    [ -z "$oc_unrun" ] || said+="${said:+ }$oc_unrun" ;;
   3)
     led_cases="STILL RUNNING"
     refuse "Refusing to open the pull request for $branch: its opening check is not done.
@@ -575,6 +465,12 @@ $OC_WHY" ;;
     refuse "Refusing to open the pull request for $branch: its opening check has not passed.
 CHECK NOT PASSED: $oc_said
 What to do next: Run the command named above, in the background${oc_dir:+, as it is}${oc_none}. It brings the branch up to date with its base, so the head it passes may be a new one. Run this gh pr create again once it prints PASSED.
+$OC_WHY" ;;
+  8)
+    led_cases="CHECK NOT PASSED"
+    refuse "Refusing to open the pull request for $branch: a pull request workflow of it cannot be run before the opening, and this repository holds an opening on that.
+CHECK NOT PASSED: $oc_said
+What to do next: Add the trigger each line above names to its workflow file with a new commit and push it, then run the opening check, in the background: $oc_how. Run this gh pr create again once it prints PASSED.
 $OC_WHY" ;;
   *) not_read "the opening check's record of $label $branch at $short could not be read (lib/pr-opening-check.sh verdict exited $oc_rc): ${oc_said:0:600}" ;;
 esac

@@ -3883,6 +3883,81 @@ bc_seen="$(cat "$BC/bc.seen" 2>/dev/null)"
   || check "#2751 whatever the run inherited" "with it inherited empty, the suite's Python's flag read '$bc_seen'"
 
 # ---------------------------------------------------------------------------
+# NO SUITE THE RUNNER STARTS, AND NOTHING THE RUNNER ASKS GIT, FOLLOWS GIT'S OWN REPOSITORY SETTINGS
+# INHERITED FROM WHATEVER STARTED THE RUN (claude-config#5058).
+#
+# Git hands GIT_DIR and the rest to every hook it runs, and a GIT_DIR outranks every git -C, so a
+# suite started from a hook made its fixture checkouts' commits in the hook's repository. The names
+# are written out here, not read from lib/suite-isolation.sh, so one dropped there fails here. The
+# fixture suite does not arm its deadline, so what it sees is the runner's. GIT_ALLOW_PROTOCOL is
+# kept: it narrows what git may fetch, and clearing it would widen that.
+# ---------------------------------------------------------------------------
+GE="$TMPROOT/dir-git-env"
+GE_DECOY="$TMPROOT/git-env-decoy"
+GE_NAMES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE"
+mkdir -p "$GE"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'here="$(cd "$(dirname "$0")" && pwd)"\n'
+  printf 'for n in %s GIT_ALLOW_PROTOCOL; do printf "%%s=%%s\\n" "$n" "${!n-<unset>}"; done > "$here/env.seen"\n' "$GE_NAMES"
+  printf 'rm -rf "$here/fx"; mkdir -p "$here/fx"\n'
+  printf 'git -C "$here/fx" init -q\n'
+  printf 'git -C "$here/fx" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m fixture\n'
+  printf 'printf "%s passed=1 failed=0\\n"\n' "$MARK"
+} > "$GE/test-git-env.sh"
+chmod +x "$GE/test-git-env.sh"
+ge_git(){ ( for n in $GE_NAMES; do unset "$n"; done; git "$@" ); }
+# A control first (L1): the fixture suite's commit, run plainly with GIT_DIR naming the decoy, does
+# land there, so an untouched decoy below is the runner's doing and not a commit that never happens.
+ge_git init -q "$TMPROOT/git-env-control"
+ge_git -C "$TMPROOT/git-env-control" -c user.name=d -c user.email=d@d.invalid commit -q --allow-empty -m control
+ge_control_before="$(ge_git -C "$TMPROOT/git-env-control" rev-parse HEAD)"
+GIT_DIR="$TMPROOT/git-env-control/.git" bash "$GE/test-git-env.sh" > /dev/null 2>&1
+[ "$(ge_git -C "$TMPROOT/git-env-control" rev-parse HEAD)" != "$ge_control_before" ] \
+  && check "#5058 control: with GIT_DIR inherited, the fixture suite's commit lands in the repository it names" ok \
+  || check "#5058 control: with GIT_DIR inherited, the fixture suite's commit lands in the repository it names" "HEAD stayed at $ge_control_before"
+ge_git init -q "$GE_DECOY"
+ge_git -C "$GE_DECOY" -c user.name=d -c user.email=d@d.invalid commit -q --allow-empty -m decoy
+ge_state(){ ge_git -C "$GE_DECOY" for-each-ref --format='%(refname) %(objectname)'; find "$GE_DECOY/.git/objects" -type f | wc -l | tr -d ' '; }
+GIT_DIR="$GE_DECOY/.git" GIT_WORK_TREE="$GE_DECOY" GIT_INDEX_FILE="$GE_DECOY/.git/index" \
+  GIT_PREFIX=sub/ GIT_COMMON_DIR="$GE_DECOY/.git" GIT_OBJECT_DIRECTORY="$GE_DECOY/.git/objects" \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$GE_DECOY/.git/objects" GIT_QUARANTINE_PATH="$GE_DECOY/.git/objects" \
+  GIT_NAMESPACE=decoy GIT_CONFIG_PARAMETERS="'user.name'='decoy'" GIT_CONFIG_COUNT=1 \
+  GIT_CONFIG_KEY_0=user.email GIT_CONFIG_VALUE_0=decoy@d.invalid GIT_ALLOW_PROTOCOL=file \
+  GIT_CONFIG="$GE_DECOY/.git/config" GIT_SHALLOW_FILE="$GE_DECOY/.git/shallow" \
+  GIT_GRAFT_FILE="$GE_DECOY/.git/info/grafts" GIT_IMPLICIT_WORK_TREE=0 GIT_NO_REPLACE_OBJECTS=1 \
+  GIT_REPLACE_REF_BASE=refs/decoy/ \
+  HOOK_TESTS_TIMINGS= bash "$RUNNER" "$GE" > "$TMPROOT/git-env.out" 2>&1
+ge_seen="$(cat "$GE/env.seen" 2>/dev/null)"
+ge_left=""
+for n in $GE_NAMES; do
+  grep -qx "$n=<unset>" <<< "$ge_seen" || ge_left="$ge_left $n"
+done
+[ -n "$ge_seen" ] && [ -z "$ge_left" ] \
+  && check "#5058 a suite the runner starts inherits none of git's repository settings" ok \
+  || check "#5058 a suite the runner starts inherits none of git's repository settings" "still set:${ge_left:- (the suite recorded nothing)} seen=$ge_seen out=$(tail -n 5 "$TMPROOT/git-env.out")"
+grep -qx 'GIT_ALLOW_PROTOCOL=file' <<< "$ge_seen" \
+  && check "#5058 and keeps GIT_ALLOW_PROTOCOL, which only narrows what git may fetch" ok \
+  || check "#5058 and keeps GIT_ALLOW_PROTOCOL, which only narrows what git may fetch" "seen=$ge_seen"
+# Run again with only the three a hook most often hands down, since a quarantine path alone makes git
+# refuse every ref update and would hide the commit this looks for.
+ge_before="$(ge_state)"
+rm -f "$GE/env.seen"
+GIT_DIR="$GE_DECOY/.git" GIT_WORK_TREE="$GE_DECOY" GIT_INDEX_FILE="$GE_DECOY/.git/index" \
+  HOOK_TESTS_TIMINGS= bash "$RUNNER" "$GE" > "$TMPROOT/git-env-decoy.out" 2>&1
+ge_after="$(ge_state)"
+[ -s "$GE/env.seen" ] && [ "$ge_before" = "$ge_after" ] \
+  && check "#5058 so the commit its fixture checkout makes leaves the repository GIT_DIR named untouched" ok \
+  || check "#5058 so the commit its fixture checkout makes leaves the repository GIT_DIR named untouched" "before=$ge_before after=$ge_after"
+# The runner's own git calls too: which folders hold suites is asked of git, and with GIT_DIR naming
+# another repository that listing was the other repository's. Read the same with and without it.
+ge_list_plain="$(env -u HOOK_TESTS_ROOT HOOK_TESTS_LIST_ONLY=1 bash "$RUNNER" 2>&1)"
+ge_list_led="$(env -u HOOK_TESTS_ROOT GIT_DIR="$GE_DECOY/.git" HOOK_TESTS_LIST_ONLY=1 bash "$RUNNER" 2>&1)"
+[ -n "$ge_list_plain" ] && [ "$ge_list_plain" = "$ge_list_led" ] \
+  && check "#5058 the runner lists the same suite folders whatever repository an inherited GIT_DIR names" ok \
+  || check "#5058 the runner lists the same suite folders whatever repository an inherited GIT_DIR names" "plain=$(head -n 3 <<< "$ge_list_plain") led=$(head -n 3 <<< "$ge_list_led")"
+
+# ---------------------------------------------------------------------------
 # A LOCAL RUN ASKS EACH SUITE TO WAIT A BOUNDED TIME FOR ITS LOCK (claude-config#1297).
 #
 # NOT RUN is honest, and on 2026-10-17 it was all four overlapping builders got for the sync suite:

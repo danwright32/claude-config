@@ -147,6 +147,21 @@ out="$(wn_fire "$RD" "git push -u origin add-armed")"; rc=$?
 [ "$rc" -eq 0 ] && ! grep -q -F "$DL_WHY" <<< "$out" \
   && check "#2330 a push adding a suite that arms its deadline is let through" ok \
   || check "#2330 a push adding a suite that arms its deadline is let through" "exit=$rc out=$out"
+DL_GIT_WHY="before they call suite_deadline_arm"
+dl_branch add-git-early
+printf '#!/usr/bin/env bash\ngit init -q fx\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || exit 1\nsuite_deadline_arm || exit $?\n' > "$RD/tests/test-git-early.sh"
+commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin add-git-early")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "tests/test-git-early.sh line 2" <<< "$out" && grep -q -F "$DL_GIT_WHY" <<< "$out" \
+  && check "#5058 a push adding a suite that runs git before it arms is refused, naming the suite and line" ok \
+  || check "#5058 a push adding a suite that runs git before it arms is refused, naming the suite and line" "exit=$rc out=$out"
+dl_branch add-git-late
+printf '#!/usr/bin/env bash\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || exit 1\nsuite_deadline_arm || exit $?\ngit init -q fx\n' > "$RD/tests/test-git-late.sh"
+commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin add-git-late")"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q -F "$DL_GIT_WHY" <<< "$out" \
+  && check "#5058 a push adding a suite that runs git only after it arms is let through" ok \
+  || check "#5058 a push adding a suite that runs git only after it arms is let through" "exit=$rc out=$out"
 dl_branch change-old; printf 'echo changed\n' >> "$RD/tests/test-old.sh"; commit_all "$RD"
 out="$(wn_fire "$RD" "git push -u origin change-old")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "tests/test-old.sh" <<< "$out" \
