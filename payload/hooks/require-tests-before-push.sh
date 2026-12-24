@@ -105,7 +105,8 @@ TG_DIR="$(cd "${TG_DIR:-/}" && pwd)"
 # docs-only) are correct verdicts, not failures: making them talk would train
 # everyone to tune the notice out. Recorded first once the command is known to be a push.
 fail_open() {   # $1 = why  $2 = judged, when a judge was called
-  [ "${comments_to_read:-0}" -eq 0 ] || first_cut "The gate could not have this push read ($1)" "${2:-}"
+  [ "${comments_to_read:-0}" -eq 0 ] || first_cut "The gate could not have this push read ($1)" "${2:-}" \
+    "Nothing in the push needs to change for this: the reviewer or git did not answer, so send the same push again."
   if [ "${PC_PUSH:-0}" = 1 ]; then pc_record failopen "$1" "${2:-}" || :; fi
   hook_allow_notice "TEST GATE DID NOT RUN ($1). Push allowed ungated."
 }
@@ -754,17 +755,28 @@ range_note() {
   [ -n "${PC_PASSED:-}" ] && after=" after those it passed on an earlier push"
   printf 'The gate reads every commit the checked out commit adds to %s%s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "${PC_BASE:-its base}" "$after"
 }
+override_ask() {
+  if [ "${comments_to_read:-0}" -eq 1 ]; then
+    printf '%s\n%s\n%s' "OVERRIDE: this push carries no test, so the question is not whether it is tested." \
+      "If a person has read every change in it and each one is a comment or documentation" \
+      "that needs no test, re-run with:"
+  else
+    printf '%s' "OVERRIDE: if you have checked that every change in this push IS tested, re-run with:"
+  fi
+}
 first_cut() {
+  local advice="Nothing in the push needs to change for this: how long the gate takes
+depends on how busy the Mac is, so send the same push again, when fewer test suites are
+running if you can."
+  [ -z "${3:-}" ] || advice="$3"
   refuse cantjudge "$1" "${2:-}" <<REFUSAL
 PUSH BLOCKED: the test gate could not judge this push.
 
 $1, so the reviewer never answered. A gate that could not read the push does
-not approve it. Nothing in the push needs to change for this: how long the gate takes
-depends on how busy the Mac is, so send the same push again, when fewer test suites are
-running if you can.
+not approve it. $advice
 $(range_note)
 $(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
-OVERRIDE: if you have checked that every change in this push IS tested, re-run with:
+$(override_ask)
     SKIP_TEST_CHECK=1 <your original git push command>
 BEFORE overriding you MUST explain to the user, in plain non-technical
 language, WHY skipping is legitimate here so they can judge whether it
@@ -1293,7 +1305,8 @@ except Exception:
 # and the push refused with no reason. So it is not started with less than PART_MIN_SECONDS left,
 # its timeout is what is left when that is shorter, and a call that ran to that SHORTENED limit is
 # refused as could not judge. Each changed outcome is a refusal where the old one was a kill or a
-# call answering in the hook's last seconds; a full length call that fails still fails open. Every
+# call answering in the hook's last seconds; a full length call that fails still fails open (but for a
+# comment push with no test, #5703). Every
 # number in this paragraph is a setting, not measured.
 judge_code() {
 first_left=$(( TESTS_DEADLINE - $(gate_clock) ))
@@ -1525,7 +1538,7 @@ $( [ -z "$missing" ] || printf 'In the parts it did read, the reviewer said thes
 $advice
 $(range_note)
 $(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
-OVERRIDE: if you have checked that every change in this push IS tested, re-run with:
+$(override_ask)
     SKIP_TEST_CHECK=1 <your original git push command>
 BEFORE overriding you MUST explain to the user, in plain non-technical
 language, WHY skipping is legitimate here so they can judge whether it

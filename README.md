@@ -10507,9 +10507,10 @@ comment. The cost of one reading of a small diff was not measured; the three rea
 push measured below took 13 to 15 seconds and cost $0.14 to $0.20, so it is under that. Such a
 push carries no test, so it is never let through unread: when the reading fails, times out, gives
 no answer the gate can read, or git cannot show the diff, it is refused as could not judge, with
-the same advice a code push gets (send it again; `SKIP_TEST_CHECK=1` is the way through while the
-judge is down), where a push with tests is let through with a notice. In the same record 17 of the
-4,717 pushes a judge was called for ended that way, so it is about one comment push in 280. A
+advice to send it again and an override worded for it (a person has read every change and each
+is a comment or documentation that needs no test; `SKIP_TEST_CHECK=1` is the way through while
+the judge is down), where a push with tests is let through with a notice. In the same record 17 of the
+4,718 pushes a judge was called for ended that way, so it is about one comment push in 280. A
 comment push on a branch whose tests were pushed earlier is treated as a push with tests.
 Documentation is a comment in the file's own language: `#` in
 Python, Ruby and Elixir, `//` and `/* */` elsewhere, with a `*` line trusted only where the whole
@@ -10570,7 +10571,7 @@ push, the refusal listing what every part found. A part whose reading failed, ti
 out of the gate's time, or whose wave never started because the time had gone, is never passed
 over: the push is refused as could not judge, naming the files of that part. That holds when
 every part timed out too. Only a judge that is unreachable or unreadable for every part stays the
-loud fail open one failed reading is. At most 32 parts are read for one push
+loud fail open one failed reading is, and not for a comment push with no test, which is refused. At most 32 parts are read for one push
 (`REQUIRE_TESTS_MAX_CODE_PARTS` can lower that, never raise it), and a push whose code needs more
 is refused as could not judge before any reading is made. In the gate's record on 2026-12-23, 198
 passes were over cut code; at 45,000 bytes a part (an estimate, their size over the part size, so
@@ -10616,8 +10617,12 @@ whose own tokenizer can be asked is exempt. When git fails reading a file the fi
 code and the refusal says so. The older check above, for a push with no test at all, still
 spares a comment or a docstring change the refusal for having no test, as #733 and #2247 decided,
 but it no longer passes one itself: what Python's own parser cannot settle goes to the judge, so
-no push passes over code that no reading saw. A reworded docstring is one of those, since its text
-can be read by the running program.
+no verdict is given over code that no reading saw. One thing still goes through unread, and it is
+no verdict: a push with tests, in it or pushed earlier on its branch, whose reading gave no answer
+is let through with the did not run notice, as on main (17 of the 4,718 pushes a judge was called
+for). A comment push on a branch with earlier tests is one of those; refusing it there while plain
+code beside the same tests goes through would be incoherent. A reworded docstring goes to the
+judge too, since its text can be read by the running program.
 
 The gate counts the tests and the code in bytes, the unit it cuts them in. Until #5703 it counted
 characters, so code holding characters of more than one byte lost its tail while the reading was
@@ -10629,7 +10634,8 @@ alone took 99 seconds (measured 2026-11-04), so the call ran past 120, the hook 
 no reason. That scan now takes time in proportion to a line's length, and the first call is not
 started with fewer than 20 seconds left, is given only what is left when that is under 90, and is
 refused as could not judge when it runs to that shortened limit. A full length first call that fails
-still fails open, as before.
+still fails open, as before, except for a comment push that carries no test and has none earlier on
+its branch, which is refused as could not judge (#5703, above).
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one
 branch was refused as could not judge twice and passed on a resend of the same head, minutes apart.
@@ -10646,7 +10652,8 @@ three times in all, with no wait between tries and only while 20 seconds of the 
 a reading that timed out or could not start is not asked again, since it would fail the same way.
 It is never a pass: a further reading still unreadable after that refuses as could not judge as
 before, saying how many times it was asked and which test files it held, and a first reading still
-unreadable fails open as before, saying how many times it was asked. Every could not judge refusal
+unreadable fails open as before, saying how many times it was asked (a comment push with no test
+is refused there, #5703). Every could not judge refusal
 now says what the gate reads (every commit the checked out commit adds to its base, whichever
 commits the push command names, so pushing one commit at a time reads the same) and gives advice
 by why it stopped: send the same push again when a reading failed or time ran out, and move a self

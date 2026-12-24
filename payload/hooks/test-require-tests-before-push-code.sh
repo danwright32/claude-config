@@ -374,6 +374,7 @@ want_code 2 "#5703 a push with a part of the code whose reading failed is refuse
 want_err "could not judge this push in full" "#5703 as could not judge"
 want_err "lib/aa-big.js" "#5703 naming the file that was not read"
 want_err "returned nothing" "#5703 saying why the reading failed"
+want_err "every change in this push IS tested" "#5703 (control) a push with tests that could not be judged in full keeps the override for tested changes"
 if [ "$(ledger_last 4)" = cantjudge ]; then ok; else bad "#5703 a part that could not be read was recorded as [$(ledger_last 4)]"; fi
 case "$(cat "$PASSED_REC" 2>/dev/null)" in *$'\tfeat\t'*) bad "#5703 a push with an unread part was written to the record of passed pushes" ;; *) ok ;; esac
 
@@ -572,6 +573,9 @@ want_code 2 "#5703 a javascript comment change with no test is refused when the 
 want_err "could not judge this push" "#5703 as could not judge"
 want_err "carries no test" "#5703 saying the push carried no test"
 want_err "send the same push again" "#5703 with the remedy a code push that could not be judged is given"
+want_err "the reviewer or git did not answer" "#5703 the advice does not blame how busy the Mac is when the reviewer gave no answer"
+want_err "a comment or documentation" "#5703 the override asks that a person read the push and every change be a comment or documentation"
+want_no_err "IS tested" "#5703 the override of a push with no test asks that every change is tested, which it cannot be"
 if [ "$(ledger_last 4)" = cantjudge ]; then ok; else bad "#5703 a comment change with no test that no reviewer read was recorded as [$(ledger_last 4)]"; fi
 
 printf 'lib/calc.js\t-\tFAIL\n' > "$TMPROOT/rules.fail"
@@ -613,6 +617,8 @@ for i in range(2400):
 STUB_RULES="$TMPROOT/rules.fail" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 2 "#5703 a long comment change with no test, read in parts, is refused when every part's reading fails"
 want_err "could not judge this push" "#5703 as could not judge, every part having failed"
+want_no_err "IS tested" "#5703 the override of a long comment push with no test, read in parts, asks that every change is tested"
+want_err "a comment or documentation" "#5703 the override of a long comment push read in parts asks that every change be a comment or documentation"
 
 new_log e17
 W="$(mk_repo)"; seed_untested "$W"
@@ -625,7 +631,7 @@ W="$(mk_repo)"; seed_untested "$W"
 ) >/dev/null 2>&1
 untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
 STUB_OUT="" run_hook "$W" "git push"
-if [ "$CODE" = 0 ] && case "$OUT" in *"TEST GATE DID NOT RUN"*) true ;; *) false ;; esac; then ok; else bad "#5703 (control) a comment change on a branch whose tests were pushed earlier, with no reviewer answering, is not let through with the notice as a push with tests is: exit $CODE"; fi
+if [ "$CODE" = 0 ] && case "$OUT" in *"TEST GATE DID NOT RUN (judge unreachable"*) true ;; *) false ;; esac; then ok; else bad "#5703 (control) a comment change on a branch whose tests were pushed earlier, with no reviewer answering, is not let through with the notice as a push with tests is: exit $CODE"; fi
 
 new_log e11
 W="$(mk_repo)"; seed_untested "$W"
