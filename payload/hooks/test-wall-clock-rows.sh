@@ -59,8 +59,14 @@ r="$(run_row "$FOUR" 0 0.3 1.2)"
 [ "${r%%|*}" = 0 ] && [ ! -s "$TMPROOT/err" ] && check "a subject far under the fault passes on a slow run though the scaled ceiling reaches the fault: a fixed wait cannot end early" ok \
   || check "a subject far under the fault passes on a slow run though the scaled ceiling reaches the fault: a fixed wait cannot end early" "$r / $(cat "$TMPROOT/err")"
 r="$(run_row "$REF" 0.6 0.3 1.2)"
-[ "${r%%|*}" = 0 ] && [ ! -s "$TMPROOT/err" ] && check "a subject past its ceiling but short of the fault passes: it shows the fault did not happen" ok \
-  || check "a subject past its ceiling but short of the fault passes: it shows the fault did not happen" "$r / $(cat "$TMPROOT/err")"
+[ "${r%%|*}" = 1 ] && [ ! -s "$TMPROOT/err" ] && check "a subject past its ceiling on a quiet Mac fails though it stopped short of the fault's full wait: a subject that ignores its own shorter deadline is the fault too" ok \
+  || check "a subject past its ceiling on a quiet Mac fails though it stopped short of the fault's full wait: a subject that ignores its own shorter deadline is the fault too" "$r / $(cat "$TMPROOT/err")"
+r="$(run_row "$FOUR" 1 0.2 1.2)"
+[ "${r%%|*}" = 1 ] && [ ! -s "$TMPROOT/err" ] && check "and on a slow run, past the scaled ceiling and short of the fault, it fails too" ok \
+  || check "and on a slow run, past the scaled ceiling and short of the fault, it fails too" "$r / $(cat "$TMPROOT/err")"
+r="$(run_row "$FOUR" 0.6 0.3 1.2)"
+[ "${r%%|*}" = 0 ] && [ ! -s "$TMPROOT/err" ] && check "while the same 0.6 s on a run four times slower is inside its scaled 1.2 s ceiling and passes" ok \
+  || check "while the same 0.6 s on a run four times slower is inside its scaled 1.2 s ceiling and passes" "$r / $(cat "$TMPROOT/err")"
 r="$(run_row "$REF" 0 1 3)"
 [ "${r%%|*}" = 0 ] && [ ! -s "$TMPROOT/err" ] && check "and on a quiet Mac a quick subject passes and says nothing more" ok \
   || check "and on a quiet Mac a quick subject passes and says nothing more" "$r / $(cat "$TMPROOT/err")"
@@ -77,6 +83,13 @@ case "$r" in "1|1|0|"*"plus 0.3 s"*) check "#5677 a row judged against a run of 
 r="$(WALL_YARDSTICK_UNIT="$REF" bash -c '. "$1/lib/wall-yardstick.sh"; printf "%s|%s|%s" "$(wall_deadline 30)" "$(wall_deadline 0)" "0$(wall_deadline 5)"' _ "$DIR")|$(WALL_YARDSTICK_UNIT="$FOUR" bash -c '. "$1/lib/wall-yardstick.sh"; wall_deadline 30' _ "$DIR")"
 [ "$r" = "30|0|05|120" ] && check "#5677 a deadline kill's seconds are a quiet Mac's, scaled by a reading taken now and whole, and 0 stays 0" ok \
   || check "#5677 a deadline kill's seconds are a quiet Mac's, scaled by a reading taken now and whole, and 0 stays 0" "it said '$r' where 30|0|05|120 was wanted"
+r="$(WALL_YARDSTICK_UNIT="$FOUR" bash -c '. "$1/lib/wall-yardstick.sh"; printf "%s|%s" "$(wall_deadline 15 34 kill-row)" "$(wall_deadline 5 34 kill-row)"' _ "$DIR" 2> "$TMPROOT/err")"
+[ "$r" = "60|20" ] && [ "$(grep -c '^SUITE-PART-UNMEASURED kill-row: a kill at 60 s .*reaches the 34 s the fault it guards takes' "$TMPROOT/err")" = 1 ] \
+  && check "#5677 a deadline kill scaled to its fault's own time says UNMEASURED, since the kill can no longer catch the fault; one still short of it says nothing" ok \
+  || check "#5677 a deadline kill scaled to its fault's own time says UNMEASURED, since the kill can no longer catch the fault; one still short of it says nothing" "$r / $(cat "$TMPROOT/err")"
+r="$(WALL_YARDSTICK_UNIT="$REF" bash -c '. "$1/lib/wall-yardstick.sh"; wall_deadline 15 34 kill-row' _ "$DIR" 2> "$TMPROOT/err")"
+[ "$r" = 15 ] && [ ! -s "$TMPROOT/err" ] && check "and on a quiet Mac the same kill comes at its own seconds and says nothing" ok \
+  || check "and on a quiet Mac the same kill comes at its own seconds and says nothing" "$r / $(cat "$TMPROOT/err")"
 python3 "$YARD" within x 1 2 > /dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] && check "the yardstick refuses a clock it cannot read" ok || check "the yardstick refuses a clock it cannot read" "exit $rc"
 u="$(python3 "$YARD" unit)"
@@ -210,6 +223,76 @@ probe="$(printf 'payload/hooks/test-own-hang.sh\n' | python3 "$SCAN" --root "$TM
 [ "$probe_rc" = 1 ] && [ "$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')" = "3 " ] \
   && check "#5677 a suite that sets the hang ceiling to its own number is judged by that number" ok \
   || check "#5677 a suite that sets the hang ceiling to its own number is judged by that number" "exit $probe_rc: $probe"
+own_missed=""
+while IFS= read -r form; do
+  { printf '%s\n' "$form"; printf 't0=$%s\n' "$_SEC"; printf '[ $((%s - t0)) -lt "$HANG_S" ] || fail\n' "$_SEC"; } > "$TMPROOT/payload/hooks/test-own-hang.sh"
+  probe="$(printf 'payload/hooks/test-own-hang.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+  [ "$probe_rc" = 1 ] && [ "$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')" = "3 " ] || own_missed="$own_missed [$form]"
+done <<'FORMS'
+export HANG_S=5 OTHER=1
+HANG_S=5  # a short one
+: "${HANG_S:=5}"
+readonly HANG_S=5
+declare -i HANG_S=5
+if true; then HANG_S=5; fi
+for HANG_S in 5; do :; done
+FAKE_HANG_S=5 run_stand_in
+FORMS
+{ printf 'out="$(HANG_S=1 gate_wait never)"\n'; printf 't0=$%s\n' "$_SEC"; printf '[ $((%s - t0)) -lt "$HANG_S" ] || fail\n' "$_SEC"; } > "$TMPROOT/payload/hooks/test-own-hang.sh"
+probe="$(printf 'payload/hooks/test-own-hang.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+[ "$probe_rc" = 0 ] && check "#5677 a hang ceiling handed to one command of the lib under test is not the suite's own, so the suite's comparison still reads the shared one" ok \
+  || check "#5677 a hang ceiling handed to one command of the lib under test is not the suite's own, so the suite's comparison still reads the shared one" "exit $probe_rc: $probe"
+[ -z "$own_missed" ] && check "#5677 the hang ceiling set to a number of its own is seen however it is set: export beside another name, a trailing comment, :=, readonly, declare, after then, by for, and before a command" ok \
+  || check "#5677 the hang ceiling set to a number of its own is seen however it is set: export beside another name, a trailing comment, :=, readonly, declare, after then, by for, and before a command" "not seen:$own_missed"
+{ printf 'export HANG_S="${SUITE_HANG_SECONDS:-300}" OTHER=1\n'; printf 't0=$%s\n' "$_SEC"; printf '[ $((%s - t0)) -lt "$HANG_S" ] || fail\n' "$_SEC"; } > "$TMPROOT/payload/hooks/test-own-hang.sh"
+probe="$(printf 'payload/hooks/test-own-hang.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+[ "$probe_rc" = 0 ] && check "and one set from the shared ceiling beside another name is still the shared ceiling" ok \
+  || check "and one set from the shared ceiling beside another name is still the shared ceiling" "exit $probe_rc: $probe"
+own_missed=""
+while IFS= read -r form; do
+  { printf '%s perf_counter as pc\n' "$_FT"; printf '%s\n' "$form"; printf 't = pc()\n'; printf 'while not done() and pc() - t < float(os.environ.get("FAKE_HANG_S", "300")):\n'; } > "$TMPROOT/payload/hooks/test_own_hang.py"
+  probe="$(printf 'payload/hooks/test_own_hang.py\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+  [ "$probe_rc" = 1 ] && [ "$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')" = "4 " ] || own_missed="$own_missed [$form]"
+done <<'FORMS'
+os.environ["FAKE_HANG_S"] = "5"
+env = {"FAKE_HANG_S": "5", "PATH": path}
+os.environ.setdefault("FAKE_HANG_S", "5")
+FORMS
+[ -z "$own_missed" ] && check "#5677 and in python, a suite putting its own number in the environment as the hang ceiling is judged by that number" ok \
+  || check "#5677 and in python, a suite putting its own number in the environment as the hang ceiling is judged by that number" "not seen:$own_missed"
+{
+  printf 'if %s 5 run_it; then :; fi\n' "$_TO"
+  printf 'while %s 5 poll; do :; done\n' "$_TO"
+  printf '%s -s KILL 5 run_it\n' "$_TO"
+  printf '%s 5s run_it\n' "$_TO"
+  printf 'LC_ALL=C %s 5 run_it\n' "$_TO"
+  printf '%s -s KILL "$(wall_deadline 5)" run_it\n' "$_TO"
+  printf 'if %s "$(wall_deadline 5)" run; then :; fi\n' "$_TO"
+  printf '%s 0s run_it\n' "$_TO"
+} > "$TMPROOT/payload/hooks/test-forms.sh"
+probe="$(printf 'payload/hooks/test-forms.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "1 2 3 4 5 " ] \
+  && check "#5677 a deadline kill after if or while, with a signal option, in seconds with a unit, or behind a variable setting is reported, and a scaled or zero one is not" ok \
+  || check "#5677 a deadline kill after if or while, with a signal option, in seconds with a unit, or behind a variable setting is reported, and a scaled or zero one is not" "exit $probe_rc, lines '$probe_lines' where 1 2 3 4 5 were wanted:
+$probe"
+_IT='import ti''me as t'; _DT='from date''time import datetime'; _DN='date''time.now()'
+{
+  printf '%s\n' "$_IT"
+  printf 's = t.monotonic()\n'
+  printf 'run()\n'
+  printf 'assert t.monotonic() - s < 5\n'
+  printf '%s\n' "$_DT"
+  printf 'd0 = %s\n' "$_DN"
+  printf 'took = (%s - d0).total_seconds()\n' "$_DN"
+  printf 'assert took < 3\n'
+} > "$TMPROOT/payload/hooks/test_forms.py"
+probe="$(printf 'payload/hooks/test_forms.py\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "4 8 " ] \
+  && check "#5677 time imported under another name, and datetime.now(), are clocks too" ok \
+  || check "#5677 time imported under another name, and datetime.now(), are clocks too" "exit $probe_rc, lines '$probe_lines' where 4 8 were wanted:
+$probe"
 {
   printf 'const t = %s\n' "$_P"
   printf 'expect(%s - t).toBeLessThan(100)\n' "$_P"

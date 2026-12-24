@@ -36,7 +36,6 @@ _wall_judge(){
   fi
   case "$rc:$verdict" in
     0:within) return 0 ;;
-    0:short-of-fault) WALL_SAID="$WALL_SAID, short of the ${fault} s the fault it guards takes, so the fault did not happen"; return 0 ;;
     3:unmeasured)
       printf 'SUITE-PART-UNMEASURED %s: %s, which reaches the %s s the fault it guards takes, so this run cannot tell the two apart (claude-config#5677)\n' \
         "${WALL_NAME:-a timed row}" "$WALL_SAID" "$fault" >&2
@@ -56,12 +55,18 @@ wall_at_least(){
 }
 
 wall_deadline(){
-  local got
-  got="$(python3 "$_WY_LIB/wall_yardstick.py" deadline "$1")"
-  case "$got" in
-    ''|*[!0-9]*) echo "wall_deadline: the yardstick could not scale $1 s (said '$got'), so the kill comes at $1 s unscaled" >&2; printf '%s\n' "$1" ;;
-    *) printf '%s\n' "$got" ;;
+  local got rc
+  got="$(python3 "$_WY_LIB/wall_yardstick.py" deadline "$1" ${2:+"$2"})"; rc=$?
+  case "$rc:$got" in
+    0:|3:|0:*[!0-9]*|3:*[!0-9]*) ;;
+    0:*) printf '%s\n' "$got"; return 0 ;;
+    3:*)
+      printf 'SUITE-PART-UNMEASURED %s: a kill at %s s (%s s on a quiet Mac, scaled by this run'"'"'s yardstick) reaches the %s s the fault it guards takes, so this run cannot catch it (claude-config#5677)\n' \
+        "${3:-${WALL_NAME:-a deadline kill}}" "$got" "$1" "$2" >&2
+      printf '%s\n' "$got"; return 0 ;;
   esac
+  echo "wall_deadline: the yardstick could not scale $1 s (exit $rc, said '$got'), so the kill comes at $1 s unscaled" >&2
+  printf '%s\n' "$1"
 }
 
 wall_took(){

@@ -113,7 +113,7 @@ PY
 now(){ perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 load(){ { sysctl -n vm.loadavg 2>/dev/null || cat /proc/loadavg 2>/dev/null; } | tr -d '{}' | awk '{print $1}'; }
 
-answer(){ # answer <payload file> [<seconds>, BOUND unless given]
+answer(){
   local t0 t1
   t0="$(now)"
   bounded_run "$(wall_deadline "${2:-$BOUND}")" env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$FIX/hold" PAYLOAD_WRITE_REFUSAL_LOG=off bash "$HOOK" < "$1"

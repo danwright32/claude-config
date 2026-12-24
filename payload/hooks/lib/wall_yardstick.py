@@ -9,10 +9,10 @@ no slower than REF_UNIT judges by N itself, so a quiet Mac, or a runner faster t
 the row always did, and the slowdown a row guards still fails it.
 
 A row whose fault is a fixed wait (the subject waiting out a stand in that sleeps FAULT seconds)
-names that wait. A subject that took less than FAULT did not wait it out, at any load, so it passes,
-past its ceiling or not ("short of fault"). One that took FAULT or more failed, unless the scaled
-ceiling reaches FAULT too: then the run cannot tell the fault from the load, and the row is
-UNMEASURED, never passed or failed.
+names that wait. It is judged by its scaled ceiling like any other row, so a subject that ignores a
+shorter deadline of its own still fails. Only one that took FAULT or more, on a run whose scaled
+ceiling reaches FAULT too, is UNMEASURED, never passed or failed: that run cannot tell the fault
+from the load.
 
     wall_yardstick.py begin [<name>]
         prints "<clock> <unit>": the yardstick, then the clock. WALL_YARDSTICK_PLANT=<name>=<seconds>
@@ -26,10 +26,11 @@ UNMEASURED, never passed or failed.
         plus <slack> seconds, a bound that already carries this run's speed and is not scaled again.
     wall_yardstick.py atleast <clock> <seconds>
         prints the seconds since <clock>, exiting 0 when at least <seconds>, else 1.
-    wall_yardstick.py deadline <seconds>
+    wall_yardstick.py deadline <seconds> [<fault>]
         prints <seconds> times how much slower than a quiet Mac a reading taken now is, rounded up
         to a whole number: the deadline to hand timeout or bounded_run, so a kill comes at that
-        many seconds of a quiet Mac's work. 0 stays 0.
+        many seconds of a quiet Mac's work. 0 stays 0. With the seconds the fault the kill guards
+        takes, it exits 3 where the scaled deadline reaches them: a kill that late cannot catch it.
     wall_yardstick.py unit
         prints one reading of the yardstick, in seconds.
     wall_yardstick.py factor <unit> [<unit> ...]
@@ -103,9 +104,7 @@ def judge(t0, unit_before, ceiling, fault=None, took=None, name=None, reference=
     bound = ceiling * f if reference is None else reference + ceiling
     if took <= bound and (fault is None or took < fault):
         verdict = "within"
-    elif fault is not None and took < fault:
-        verdict = "short of fault"
-    elif fault is not None and bound >= fault:
+    elif fault is not None and took >= fault and bound >= fault:
         verdict = "unmeasured"
     else:
         verdict = "over"
@@ -135,8 +134,6 @@ def said(v):
             v["took"], v["bound"], v["reference"], v["ceiling"])
     if v["verdict"] == "unmeasured":
         text += ", which reaches the %g s the fault it guards takes, so this run cannot tell the two apart" % v["fault"]
-    elif v["verdict"] == "short of fault":
-        text += ", short of the %g s the fault it guards takes, so the fault did not happen" % v["fault"]
     return text
 
 
@@ -173,18 +170,19 @@ def main(argv):
         if cmd == "within" and len(argv) in (5, 6):
             v = judge(_num(argv[2]), _num(argv[3]), _num(argv[4]), _num(argv[5]) if len(argv) == 6 else None)
             print("%s %.2f %.2f %.2f" % (v["verdict"].replace(" ", "-"), v["took"], v["bound"], v["factor"]))
-            return {"within": 0, "short of fault": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
+            return {"within": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
         if cmd == "within-reference" and len(argv) in (6, 7):
             v = judge(_num(argv[2]), _num(argv[3]), _num(argv[5]), _num(argv[6]) if len(argv) == 7 else None, reference=_num(argv[4]))
             print("%s %.2f %.2f %.2f" % (v["verdict"].replace(" ", "-"), v["took"], v["bound"], v["factor"]))
-            return {"within": 0, "short of fault": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
+            return {"within": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
         if cmd == "atleast" and len(argv) == 4:
             took = _CLOCK() - _num(argv[2])
             print("%.2f" % took)
             return 0 if took >= _num(argv[3]) else 1
-        if cmd == "deadline" and len(argv) == 3:
-            print(deadline(_num(argv[2])))
-            return 0
+        if cmd == "deadline" and len(argv) in (3, 4):
+            d = deadline(_num(argv[2]))
+            print(d)
+            return 3 if len(argv) == 4 and d > 0 and d >= _num(argv[3]) else 0
         if cmd == "unit" and len(argv) == 2:
             print("%.4f" % unit())
             return 0

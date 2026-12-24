@@ -429,11 +429,13 @@ LONG_BOUND_ADDS=240
 # shell-words.py's splitter (4.2 at 3.3 MB). The bound is a setting with room for a loaded machine
 # (L290), and the fault, at 34 seconds, is past it.
 LONG_BOUND_READ_ADDS=15
+LONG_FAULT=475
+LONG_FAULT_READ_ADDS=34
 # shellcheck disable=SC2016  # the child shell expands these, not this one
 LONG_ASK='set -uo pipefail; . "$1" || exit 9; cmd="$(cat "$2")"; "$3" "$cmd" "$4" | tr "\n" "|"'
 long_within() { # long_within <seconds> <function> <command> <expected answer, lines joined by |> <description>
   printf '%s' "$3" > "$BR/long-cmd.txt"
-  bounded_run "$(wall_deadline "$1")" bash -c "$LONG_ASK" long "$LIB" "$BR/long-cmd.txt" "$2" "$BR/r"
+  bounded_run "$(wall_deadline "$1" "$LONG_FAULT" "$5")" bash -c "$LONG_ASK" long "$LIB" "$BR/long-cmd.txt" "$2" "$BR/r"
   if [ "$BOUNDED_RC" = 0 ] && [ "${BOUNDED_OUT%|}" = "$4" ]; then check "$5" ok
   else check "$5" "exit $BOUNDED_RC inside ${1}s of a quiet Mac's work over ${#3} bytes, answer [${BOUNDED_OUT:0:60}]"; fi
 }
@@ -460,7 +462,7 @@ EOF
   # named, which long_within's last argument (a repository directory) is not.
   printf '%s' "$long_cmd" > "$BR/long-cmd.txt"
   # shellcheck disable=SC2016  # the child shell expands these, not this one
-  bounded_run "$(wall_deadline "$LONG_BOUND_READ_ADDS")" bash -c 'set -uo pipefail; . "$1" || exit 9; ps__read_adds "$(cat "$2")" scope | tr "\n" "|"' \
+  bounded_run "$(wall_deadline "$LONG_BOUND_READ_ADDS" "$LONG_FAULT_READ_ADDS" "#3125 a $size command's adds")" bash -c 'set -uo pipefail; . "$1" || exit 9; ps__read_adds "$(cat "$2")" scope | tr "\n" "|"' \
     long "$LIB" "$BR/long-cmd.txt"
   if [ "$BOUNDED_RC" = 0 ] && [ "${BOUNDED_OUT%|}" = "PATHS|a.txt" ]; then
     check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s" ok
@@ -500,7 +502,7 @@ ps__word_end "$w;tail)"; printf "%s|" "${#PS__WORD}"
 ps__word_end ");$w"; printf "%s|" "${#PS__WORD}"
 ps__word_end "$w"; printf "%s" "${#PS__WORD}"'
 printf '%s' "$LONG_TAIL" > "$BR/long-word.txt"
-bounded_run "$(wall_deadline "$LONG_BOUND")" bash -c "$LONG_TRIM" long "$LIB" "$BR/long-word.txt"
+bounded_run "$(wall_deadline "$LONG_BOUND" "$LONG_FAULT" "#3111 a long word's trim")" bash -c "$LONG_TRIM" long "$LIB" "$BR/long-word.txt"
 [ "$BOUNDED_RC" = 0 ] && [ "$BOUNDED_OUT" = "${#LONG_TAIL}|${#LONG_TAIL}|0|${#LONG_TAIL}" ] \
   && check "#3111 a word of ${#LONG_TAIL} bytes is trimmed at its first closing mark inside the bound" ok \
   || check "#3111 a word of ${#LONG_TAIL} bytes is trimmed at its first closing mark inside the bound" "exit $BOUNDED_RC, lengths [${BOUNDED_OUT:0:60}]"

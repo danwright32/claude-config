@@ -16,23 +16,29 @@ writes included, on any line that is not a comment:
     call of a shell function whose body reads one of those. A span worked out by awk, bc or python
     from two clock readings is a span, and so is a name copied from a span. After `SECONDS=0`,
     $SECONDS is itself a span, compared with a bound as above;
-  - shell: a deadline kill, `timeout N`, `gtimeout N` or `bounded_run N`, run as a command, whose N
-    the yardstick did not scale (`$(wall_deadline N)` from lib/wall-yardstick.sh scales it);
-  - python: `time.monotonic()`, `time.time()`, `time.perf_counter()` (or their _ns twins), or one
-    of them imported from time by name, aliased or not, less a reading, compared with < <= > >= or
-    handed to assertLess, assertGreater and their kin, or held in a name compared so;
+  - shell: a deadline kill, `timeout N`, `gtimeout N` or `bounded_run N`, run as a command (after
+    if, while, a separator or variable settings too, with a signal or kill-after option, N with a
+    unit or not), whose N the yardstick did not scale (`$(wall_deadline N)` from
+    lib/wall-yardstick.sh scales it);
+  - python: `time.monotonic()`, `time.time()`, `time.perf_counter()` (or their _ns twins, with time
+    imported under another name too), one of them imported from time by name, aliased or not, or
+    `datetime.now()` or `utcnow()`, less a reading, compared with < <= > >= or handed to
+    assertLess, assertGreater and their kin, or held in a name compared so;
   - typescript, in a *.test.ts: `performance.now()` or `Date.now()` less a reading, compared with
     < <= > >= or handed to toBeLessThan or toBeGreaterThan, or held in a name expected so. A ratio
     of two spans is a same run yardstick and is not reported. A mod test a shell suite writes as a
     fixture is not read as typescript: it is a checker's input, run by nothing but that checker.
 It does not see a span returned from a function and compared where it is called, a span carried
-through arithmetic into another name, a span compared in a file named other than above, python's
-subprocess timeout= or a sleep counted in a poll loop.
+through arithmetic into another name, a start time handed to a separate program and compared there,
+a span compared in a file named other than above, python's subprocess timeout=, a sleep counted in
+a poll loop, or the output of `time` or TIMEFORMAT compared afterwards.
 A comparison against the one shared hang ceiling, lib/hang-wait.sh's HANG_S (300 s, a number only
 a hang reaches, claude-config#1620), or a stand in's copy of it, FAKE_HANG_S defaulting to the same
 300, times a whole number or not, is a wait's way out of a hang, not a judgement of speed, and is not
-reported; in a file that sets either to a number of its own it is. A bound merely named HANG is not
-that ceiling. A deadline kill of 0, or of a name only ever set to 0, sets no deadline.
+reported; in a file that sets either to a number of its own it is, however it is set (export,
+readonly, declare, local, :=, for, in front of a command for FAKE_HANG_S, or python's environment).
+HANG_S handed to one command of the lib under test is that command's, not the suite's. A bound
+merely named HANG is not that ceiling. A deadline kill of 0, or of a name only ever set to 0, sets no deadline.
 A reading compared with a moment rather than a span (`$SECONDS -ge $deadline`, the deadline set
 from $SECONDS) is not reported.
 A heredoc in a shell test is a program of its own (a stand in, or a fixture another checker reads):
@@ -58,13 +64,21 @@ PY_CMP = r"(?:<=|>=|<|>)"
 PY_ASSERT = r"assert(?:Less|Greater|LessEqual|GreaterEqual)\s*\("
 INLINE_CLOCK = re.compile(r"\bperl\b.*(?:Time::HiRes|\btime\b)|\bpython3?\b.*\btime\.(?:time|monotonic|perf_counter)(?:_ns)?\(|\bg?date\b[^;|]*%s")
 FUNC = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?(.*)$")
-DEADLINE = re.compile(r"(?:^\s*|[;&|(]\s*|\$\(\s*|\b(?:then|do|else|!)\s+)(g?timeout|bounded_run)\s+(?:-{1,2}[A-Za-z][\w-]*(?:=\S+)?\s+)*(\"[^\"]*\"|'[^']*'|\S+)")
+DEADLINE = re.compile(r"(?:^\s*|[;&|(]\s*|\$\(\s*|\b(?:then|do|else|if|elif|while|until|!)\s+)"
+                      r"(?:[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|\S*)\s+)*"
+                      r"(g?timeout|bounded_run)\s+"
+                      r"(?:(?:-s|-k|--signal|--kill-after)\s+\S+\s+|-{1,2}[A-Za-z][\w-]*(?:=\S+)?\s+)*"
+                      r"(\"[^\"]*\"|'[^']*'|\S+)")
 RESET = re.compile(r"(?:^|[;&]\s*)\s*(?:local\s+)?SECONDS=0\b")
 _HANG_REF = r"\\?\$(?:\{(?:FAKE_)?HANG_S(?::-300)?\}|(?:FAKE_)?HANG_S\b)"
 SHARED_HANG = re.compile(r"\s*\\?\"?(?:" + _HANG_REF + r"|\\?\$\(\(\s*(?:" + _HANG_REF + r"|(?:FAKE_)?HANG_S)\s*\*\s*\d+\s*\)\))\\?\"?(?=[\s\]);]|$)"
                          r"|\s*float\(\s*os\.environ\.get\(\s*[\"']FAKE_HANG_S[\"']\s*,\s*[\"']300[\"']\s*\)\s*\)")
-OWN_HANG = re.compile(r"(?:^|;|&&|\|\|)\s*(?:export\s+|local\s+)?(?:FAKE_)?HANG_S=([^\s;]*)\s*(?=;|&&|\|\||$)")
-SHARED_FROM = re.compile(r"\"?\$\{?(?:HANG_S\b|SUITE_HANG_SECONDS)")
+OWN_HANG = (re.compile(r"(?<![\w${])(?:FAKE_)?HANG_S=(\"[^\"]*\"|'[^']*'|[^\s;)]*)"),
+            re.compile(r"\$\{(?:FAKE_)?HANG_S:?=([^}]*)\}"),
+            re.compile(r"\bfor\s+(?:FAKE_)?HANG_S\s+in\s+([^;]*)"),
+            re.compile(r"[\"'](?:FAKE_)?HANG_S[\"']\s*(?:\]\s*=|:|,)\s*([^,)}\n]*)"))
+SHARED_FROM = re.compile(r"\s*\"?\$\{?(?:HANG_S\b|SUITE_HANG_SECONDS)"
+                         r"|\s*(?:int|float|str)?\(?\s*os\.environ(?:\.get\(|\[)\s*[\"'](?:HANG_S|SUITE_HANG_SECONDS)[\"']")
 
 
 def is_test(path):
@@ -130,7 +144,19 @@ def clock_functions(lines):
 
 def py_clock(lines):
     names = set()
+    modules = {"time"}
+    dates = {"datetime"}
     for ln in lines:
+        for m in re.finditer(r"\bimport\s+time\s+as\s+([A-Za-z_]\w*)", ln):
+            modules.add(m.group(1))
+        for m in re.finditer(r"\bimport\s+datetime\s+as\s+([A-Za-z_]\w*)", ln):
+            dates.add(m.group(1) + ".datetime")
+        m = re.match(r"\s*from\s+datetime\s+import\s+(.+)$", ln)
+        if m:
+            for item in m.group(1).strip("()").split(","):
+                parts = item.split()
+                if parts and parts[0] == "datetime":
+                    dates.add(parts[-1] if len(parts) == 3 and parts[1] == "as" else parts[0])
         m = re.match(r"\s*from\s+time\s+import\s+(.+)$", ln)
         if not m:
             continue
@@ -139,7 +165,10 @@ def py_clock(lines):
             if parts and parts[0] in PY_NAMES:
                 names.add(parts[-1] if len(parts) == 3 and parts[1] == "as" else parts[0])
     bare = "|".join(re.escape(n) for n in sorted(names))
-    base = r"\btime\.(?:monotonic|time|perf_counter)(?:_ns)?\(\)"
+    mods = "|".join(re.escape(n) for n in sorted(modules))
+    dts = "|".join(re.escape(n) for n in sorted(dates | set("datetime." + d for d in dates)))
+    base = (r"(?<![\w.])(?:" + mods + r")\.(?:monotonic|time|perf_counter)(?:_ns)?\(\)"
+            r"|(?<![\w.])(?:" + dts + r")\.(?:now|utcnow)\([^()]*\)")
     return r"(?:" + base + (r"|(?<![\w.])(?:" + bare + r")\(\)" if bare else "") + r")"
 
 
@@ -214,10 +243,23 @@ def hang_is_shared(lines):
     for ln in lines:
         if comment(ln):
             continue
-        for m in OWN_HANG.finditer(ln):
-            if not SHARED_FROM.match(m.group(1)):
-                return False
+        for pattern in OWN_HANG:
+            for m in pattern.finditer(ln):
+                if pattern is OWN_HANG[3] and re.search(r"\.get\(\s*$", ln[:m.start()]):
+                    continue
+                if pattern is OWN_HANG[0] and not m.group(0).startswith("FAKE_") and for_one_command(ln, m):
+                    continue
+                if not SHARED_FROM.match(m.group(1)):
+                    return False
     return True
+
+
+def for_one_command(ln, m):
+    before = re.split(r";|&&|\|\||\bthen\b|\bdo\b|\belse\b|\{|\(", ln[:m.start()])[-1]
+    if re.search(r"\b(?:export|readonly|declare|local|typeset)\b", before):
+        return False
+    rest = [w for w in statement(ln[m.end():]).split() if not re.match(r"[A-Za-z_]\w*=", w)]
+    return bool(rest) and not rest[0].startswith("#")
 
 
 def statement(rest):
@@ -240,7 +282,8 @@ def literal_values(lines, name):
 
 
 def positive(text):
-    return bool(re.fullmatch(r"\d+(?:\.\d*)?|\.\d+", text)) and float(text) > 0
+    m = re.fullmatch(r"(\d+(?:\.\d*)?|\.\d+)[smhd]?", text)
+    return bool(m) and float(m.group(1)) > 0
 
 
 def scaled_names(lines):
@@ -367,7 +410,7 @@ def main(argv):
     ap.add_argument("--root", required=True)
     args = ap.parse_args(argv[1:])
     bad = []
-    for rel in sys.stdin.read().split("\n"):
+    for rel in sys.stdin.buffer.read().decode("utf-8", errors="replace").split("\n"):
         rel = rel.strip()
         if not rel or not is_test(rel):
             continue
