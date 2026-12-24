@@ -237,6 +237,9 @@ declare -i HANG_S=5
 if true; then HANG_S=5; fi
 for HANG_S in 5; do :; done
 FAKE_HANG_S=5 run_stand_in
+HANG_S=5 && run
+HANG_S=5 || true
+HANG_S=5 | cat
 FORMS
 { printf 'out="$(HANG_S=1 gate_wait never)"\n'; printf 't0=$%s\n' "$_SEC"; printf '[ $((%s - t0)) -lt "$HANG_S" ] || fail\n' "$_SEC"; } > "$TMPROOT/payload/hooks/test-own-hang.sh"
 probe="$(printf 'payload/hooks/test-own-hang.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
@@ -275,6 +278,41 @@ probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
 [ "$probe_rc" = 1 ] && [ "$probe_lines" = "1 2 3 4 5 " ] \
   && check "#5677 a deadline kill after if or while, with a signal option, in seconds with a unit, or behind a variable setting is reported, and a scaled or zero one is not" ok \
   || check "#5677 a deadline kill after if or while, with a signal option, in seconds with a unit, or behind a variable setting is reported, and a scaled or zero one is not" "exit $probe_rc, lines '$probe_lines' where 1 2 3 4 5 were wanted:
+$probe"
+{
+  printf 'while ! %s 5 poll; do :; done\n' "$_TO"
+  printf 'if ! %s 5 run_it; then fail; fi\n' "$_TO"
+  printf '! %s 5 run_it\n' "$_TO"
+  printf 'until ! %s 5 poll; do :; done\n' "$_BR"
+  printf 'run || ! %s 5 run_it\n' "$_TO"
+  printf 'env LC_ALL=C %s 5 run_it\n' "$_TO"
+  printf 'command %s 5 run_it\n' "$_TO"
+  printf 'exec %s 5 run_it\n' "$_TO"
+  printf 'nice -n 5 %s 5 run_it\n' "$_TO"
+  printf 'T=5; %s "$T" run_it\n' "$_TO"
+  printf 'while ! %s "$(wall_deadline 5)" poll; do :; done\n' "$_TO"
+  printf 'Z=0; %s "$Z" run_it\n' "$_TO"
+} > "$TMPROOT/payload/hooks/test-forms.sh"
+probe="$(printf 'payload/hooks/test-forms.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "1 2 3 4 5 6 7 8 9 10 " ] \
+  && check "#5677 a deadline kill after !, behind env, command, exec or nice, or of a name set on the same line is reported, and a scaled or zero one is not" ok \
+  || check "#5677 a deadline kill after !, behind env, command, exec or nice, or of a name set on the same line is reported, and a scaled or zero one is not" "exit $probe_rc, lines '$probe_lines' where 1 2 3 4 5 6 7 8 9 10 were wanted:
+$probe"
+_IO='import os, ti''me as t'; _ST='from ti''me import *'
+{
+  printf '%s\n' "$_IO"
+  printf 's = t.monotonic()\n'
+  printf 'assert t.monotonic() - s < 5\n'
+  printf '%s\n' "$_ST"
+  printf 'p = perf_counter()\n'
+  printf 'assert perf_counter() - p < 5\n'
+} > "$TMPROOT/payload/hooks/test_forms.py"
+probe="$(printf 'payload/hooks/test_forms.py\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "3 6 " ] \
+  && check "#5677 time imported beside another module under another name, and every clock taken by from time import *, are clocks too" ok \
+  || check "#5677 time imported beside another module under another name, and every clock taken by from time import *, are clocks too" "exit $probe_rc, lines '$probe_lines' where 3 6 were wanted:
 $probe"
 _IT='import ti''me as t'; _DT='from date''time import datetime'; _DN='date''time.now()'
 {

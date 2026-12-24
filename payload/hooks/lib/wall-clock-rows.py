@@ -64,8 +64,10 @@ PY_CMP = r"(?:<=|>=|<|>)"
 PY_ASSERT = r"assert(?:Less|Greater|LessEqual|GreaterEqual)\s*\("
 INLINE_CLOCK = re.compile(r"\bperl\b.*(?:Time::HiRes|\btime\b)|\bpython3?\b.*\btime\.(?:time|monotonic|perf_counter)(?:_ns)?\(|\bg?date\b[^;|]*%s")
 FUNC = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?(.*)$")
-DEADLINE = re.compile(r"(?:^\s*|[;&|(]\s*|\$\(\s*|\b(?:then|do|else|if|elif|while|until|!)\s+)"
-                      r"(?:[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|\S*)\s+)*"
+DEADLINE = re.compile(r"(?:^\s*|[;&|(]\s*|\$\(\s*|\b(?:then|do|else|if|elif|while|until)\s+)"
+                      r"(?:!\s+)?"
+                      r"(?:(?:env|command|exec|nice|sudo)\s+(?:-[A-Za-z-]+(?:\s+\d+)?\s+)*"
+                      r"|[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|\S*)\s+)*"
                       r"(g?timeout|bounded_run)\s+"
                       r"(?:(?:-s|-k|--signal|--kill-after)\s+\S+\s+|-{1,2}[A-Za-z][\w-]*(?:=\S+)?\s+)*"
                       r"(\"[^\"]*\"|'[^']*'|\S+)")
@@ -147,8 +149,12 @@ def py_clock(lines):
     modules = {"time"}
     dates = {"datetime"}
     for ln in lines:
-        for m in re.finditer(r"\bimport\s+time\s+as\s+([A-Za-z_]\w*)", ln):
-            modules.add(m.group(1))
+        m = re.match(r"\s*import\s+(.+)$", ln)
+        if m:
+            for item in m.group(1).split(","):
+                parts = item.split()
+                if len(parts) == 3 and parts[0] == "time" and parts[1] == "as":
+                    modules.add(parts[2])
         for m in re.finditer(r"\bimport\s+datetime\s+as\s+([A-Za-z_]\w*)", ln):
             dates.add(m.group(1) + ".datetime")
         m = re.match(r"\s*from\s+datetime\s+import\s+(.+)$", ln)
@@ -162,7 +168,9 @@ def py_clock(lines):
             continue
         for item in m.group(1).strip("()").split(","):
             parts = item.split()
-            if parts and parts[0] in PY_NAMES:
+            if parts and parts[0] == "*":
+                names.update(PY_NAMES)
+            elif parts and parts[0] in PY_NAMES:
                 names.add(parts[-1] if len(parts) == 3 and parts[1] == "as" else parts[0])
     bare = "|".join(re.escape(n) for n in sorted(names))
     mods = "|".join(re.escape(n) for n in sorted(modules))
@@ -258,7 +266,7 @@ def for_one_command(ln, m):
     before = re.split(r";|&&|\|\||\bthen\b|\bdo\b|\belse\b|\{|\(", ln[:m.start()])[-1]
     if re.search(r"\b(?:export|readonly|declare|local|typeset)\b", before):
         return False
-    rest = [w for w in statement(ln[m.end():]).split() if not re.match(r"[A-Za-z_]\w*=", w)]
+    rest = [w for w in re.split(r"&&|\|\||[|&]", statement(ln[m.end():]))[0].split() if not re.match(r"[A-Za-z_]\w*=", w)]
     return bool(rest) and not rest[0].startswith("#")
 
 
@@ -274,7 +282,7 @@ def literal_values(lines, name):
     for ln in lines:
         if comment(ln):
             continue
-        for m in re.finditer(r"(?:^|[;&|]\s*|\b(?:then|do|else)\s+)\s*(?:local\s+|export\s+)?" + re.escape(name) + r"=(\S*)", ln):
+        for m in re.finditer(r"(?:^|[;&|]\s*|\b(?:then|do|else)\s+)\s*(?:local\s+|export\s+)?" + re.escape(name) + r"=([^\s;&|)]*)", ln):
             values.append(m.group(1).strip("\"'"))
         for m in re.finditer(r"\bfor\s+" + re.escape(name) + r"\s+in\s+([^;]*)", ln):
             values += [v.strip("\"'") for v in m.group(1).split()]
