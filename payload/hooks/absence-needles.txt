@@ -32,8 +32,9 @@
 tests/test-claude-sync.sh: 4
 
 # Five, from the sections that left test-claude-sync.sh for suites of their own (claude-config#5724).
-# The first two were counted there before; the other three had the same phrase in a section that
-# stayed. Each was moved unchanged and read again on 2026-12-24:
+# The first two were counted there before. The third has its positive twin in the clones suite, and
+# the last two have theirs in a section that stayed. Each was moved unchanged and read again on
+# 2026-12-24:
 #   holds     "unindentedcontinuation"  the glued form the generator must not produce. The unglued
 #             form is asserted positively one check above, in the same fixture.
 #   clones    "does not have the command"  added 2026-09-11 with claude-config#379, and caught by this
