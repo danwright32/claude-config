@@ -1,48 +1,6 @@
 #!/usr/bin/env bash
-# Tests for slack-drafts-only-gate.sh and its rule, slack_drafts_only_gate.py: the gate that leaves
-# sessions only able to save Slack drafts (claude-config#2302).
-#
-# On 2026-11-05 two sessions on the work MacBook each posted a Slack reply after Dan picked a "Post"
-# option in a picker, and he did not know either had gone out; one had reworded the text after he
-# chose. Dan: "it should only ever save as draft in slack, never send directly." The written rule
-# alone did not stop it, and a rule that lives only in a prompt is a hope (L27).
-#
-# The payloads are in the PreToolUse shape the Playwright gate's suite measured on Claude Code
-# 2.1.274 (session_id, transcript_path, cwd, permission_mode, hook_event_name, tool_name,
-# tool_input, tool_use_id). The Slack tool names are the ones the two integrations list today: the
-# Slack plugin's mcp__plugin_slack_slack__* and the claude.ai connector's mcp__claude_ai_Slack__*.
-#
-# Probing the gate by hand (claude-config#2794): drive it the way this suite does, by piping a
-# hook payload into the wrapper, never by importing slack_drafts_only_gate from a Python script.
-# The rule's own source names Slack's posting endpoints, so the gate refuses any script that
-# imports it as one that posts, and setting PYTHONPATH only changes which refusal comes back
-# (measured 2026-11-11). For example:
-#   jq -n --arg c 'node tools/x.mjs a.ts' '{hook_event_name:"PreToolUse",tool_name:"Bash",
-#     tool_input:{command:$c},cwd:"."}' | bash payload/hooks/slack-drafts-only-gate.sh; echo $?
-# Exit 0 is allowed and 2 is refused, with the reason on stderr.
-#
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs: one piece held against a fixed deadline
-# had grown to most of it (L315). Its sections are now six suites, each a run of them in their
-# order, dealt by their own measured cost (claude-config#3575): -scripts, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself (the gate as a whole: /nudge, a payload it
-# cannot read, its time budget, a crash, its wiring and its cost), -runners and -tools-cache. Every
-# check is as it was, and a comment saying "above" or "below" means in whichever of the six holds it.
-#
-# The world they all run in (the gate under test, the throwaway folder and its judgement cache, the
-# result line, and the fixtures one section makes and a section in another suite reads) is
-# lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
-# are the one thing each holds a copy of, below, because the gate reads functions only where they
-# are called.
-#
-# This suite now holds the gate as a whole: /nudge, a payload it cannot read, a call it cannot judge
-# in time, a crash inside its walk, its wiring, the merge helper's line, and its cost (the claude-sync
-# line and the command that starts this suite). The cost checks judge the command that starts this
-# suite, so it keeps this name and the sections whose text makes that command the costliest to judge.
 set -uo pipefail
 
-# Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -62,15 +20,10 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# The helpers every case is driven through, copied as they are into each of the six suites: the
-# gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
-# #3304), so with these in a sourced file it would read `run_bash "<a command that posts>"` as an
-# unknown program running that command, and refuse a plain run of this suite.
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
 
-# payload <tool name> <tool_input JSON> [cwd]: one PreToolUse payload in the measured shape.
 payload() {
   python3 -c '
 import json, sys
@@ -104,28 +57,8 @@ says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not s
 }
 echo "slack drafts only: a claude-sync line is judged in about the time it took at #2640 (claude-config#2784)"
 
-# The #2642 replay (2026-11-11) found `claude-sync lesson L174`, which CLAUDE.md tells every session
-# to run, judged in 7.9 seconds on average against 1.8 at #2640, and 48 lines running claude-sync two
-# or three times out of time and refused. Measured here the same day: 8.1 seconds of processor time
-# on main, 1.8 at #2640, 1.8 with the fix. Three causes: sh_binds' NAME= pattern opened on a
-# lookbehind, so re tried it at every character of claude-sync's 973,000 (16 ms a pass, once per local
-# the walk follows, 4 seconds); claude-sync was read into commands twice, by the line being judged and
-# by every_command (a second each under a profiler); and each of its 14,000 commands cut a copy of all
-# the text before it, split it into lines, and read its own words three times over.
-# Held two ways. The work itself, counted, which no load can move (L290): one reading of claude-sync
-# into commands and one of each command's words in a run, and the same answers from sh_binds as the
-# patterns it had. And the time, as processor time against a yardstick taken in the same run (L656):
-# on 2026-11-11 the reader's one reading of claude-sync (0.3 seconds), so one lesson line came to
-# about 6 readings with the fix and 27 on main, and three lesson lines to 11 with the fix, while main
-# ran out of its 11 seconds; since 2026-11-15 a fixed workload sharing nothing with the gate (cost.py,
-# #2918), the least of at least seven samples. The ceilings, 12 and 22 readings, became 36 and 66
-# units: the same seconds on the personal MacBook, where one unit took 0.095 s and the two lines 19.6
-# and 27.7 units on 2026-11-15. Each run's measurements are printed at the end of this part.
 limit_pair() { printf '%s/%s' "$(cost_limit "$1" Darwin 2>&1)" "$(cost_limit "$1" Linux 2>&1)"; }
 limit_is() { if [ "$(limit_pair "$1")" = "$2" ]; then echo ok; else echo "$1 has $(limit_pair "$1") on Darwin/Linux, not $2"; fi; }
-# Two limits that must be the same number on each platform. Both sides failing alike is no pass
-# (L98): the first has to be a pair of numbers before it is compared. Functions, since macOS's bash
-# 3.2 cannot read a case statement inside a command substitution (seen 2026-11-25).
 limit_tied() {
   local a b
   a="$(limit_pair "$1")"; b="$(limit_pair "$2")"
@@ -149,8 +82,6 @@ check "bash tests/test-claude-sync.sh is held to 67 units on macOS and, on Linux
 check "this tree's own copy of bash tests/test-claude-sync.sh is read against 74 units on macOS and, on Linux, 29.3 percent over the same line (#4870)" "$(limit_is suite-live 74/line:1.293:2.25:53.5:0.0768)"
 check "a limit is worded for a check's name as its units, or as the line it follows (#3863)" \
   "$(got="$(limit_words 67 least) | $(limit_words line:1.178:2.25:53.5:0.0768 median)"; want="67 units of the yardstick's least sample | 17.8 percent of the line by the runner's speed, 2.25 s and 53.5 units of the yardstick's median sample,"; [ "$got" = "$want" ] && echo ok || echo "it worded them '$got'")"
-# The yardstick sample each case's readings are divided by, asked for by platform name as the
-# limits are, so a Mac run holds the Linux choice too (#3406).
 unit_pair() { printf '%s/%s' "$(cost_unit "$1" Darwin 2>&1)" "$(cost_unit "$1" Linux 2>&1)"; }
 unit_is() { if [ "$(unit_pair "$1")" = "$2" ]; then echo ok; else echo "$1 divides by the $(unit_pair "$1") sample on Darwin/Linux, not $2"; fi; }
 check "bash tests/test-claude-sync.sh is divided by the least yardstick sample on macOS and the median on Linux (#3406)" "$(unit_is suite-cold least/median)"
@@ -165,7 +96,6 @@ check "a cost case's limit, asked for with no platform, is this machine's (#3170
   "$(limit_default one-lesson)"
 check "a cost case with no limit of its own is refused rather than given one (#3170)" \
   "$(if got="$(cost_limit no-such-case Linux 2>/dev/null)"; then echo "it was given '$got'"; else echo ok; fi)"
-# Functions, since macOS's bash 3.2 cannot read a case statement inside a command substitution.
 reference_commit_is_whole() {
   local got
   got="$(cost_reference commit 2>&1)"
@@ -189,7 +119,6 @@ check "where the gate's seconds run out it is held to one lesson's share over th
 check "a cost case with no share over the reference gate is refused rather than given one (#4054)" \
   "$(if got="$(cost_reference no-such-case 2>/dev/null)"; then echo "it was given '$got'"; else echo ok; fi)"
 if [ -z "$CS" ]; then
-  # L411: with no claude-sync on this Mac there is nothing to measure, and a red would read as the gate.
   echo "SUITE-PART-UNMEASURED #2784: no claude-sync in this checkout or at ~/claude-config-sync, so the time to judge a claude-sync line was not measured"
 else
   cat > "$T/work.py" <<'PY'
@@ -201,7 +130,6 @@ spec.loader.exec_module(gate)
 spec = importlib.util.spec_from_file_location("shell_words", os.path.join(os.path.dirname(gate_path), "lib", "shell-words.py"))
 sw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sw)
-# Counted beneath whatever the gate puts over the reader, so each count is a real reading.
 reads, rests = {}, {}
 plain, plain_rest = sw.commands, sw.command_rest
 def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, unsure=None):
@@ -229,12 +157,6 @@ if whole != 1:
 again = sorted(n for n in rests.values() if n > 1)
 if again:
     wrong.append("one command's words were read %d times" % again[-1])
-# sh_binds answers as the patterns it had did, over every name claude-sync binds or reads, on a
-# piece of it and on texts placed to catch a line's edges. Each pattern here runs over the whole text;
-# sh_binds reads only the lines holding the name. Since #2683 the rules are: printf binds only through
-# -v, a line that is only a comment binds nothing, and a builtin binds only in command position;
-# since #2538 a name inside a quoted string on its line binds nothing (sh_quoted_word_at), unless the
-# string is a word handed to export, local, declare, typeset or readonly, or a trap's.
 SH_BINDERS = (r"\b(?:read|for|select|local|declare|typeset|export|readonly|unset|getopts|mapfile|readarray|let)\b"
               r"[^\n;&|]*?(?<![\w$]){0}\b|\bprintf\b[^\n;&|]*?\s-v\s*['\"]?{0}\b|\$\{{{0}:?=")
 def comment(t, at):
@@ -267,7 +189,6 @@ edges = ["x=1", "\nx=1", "$x=1", "ax=1", "x[1]=a\n", "local\nx", "read -r a x", 
          "printf -v x %s", "y=x=1", "x+=1", "x\n=1", "readonly x;x=2", "# read x", "  # x=1", "printf 'x %s'",
          'echo "now read x"', "IFS= read -r x", "if read x", "a # read x\nread x", "f() { local x; }",
          "local top='x=1'", "printf '%s' 'x=1'", "export 'x=1'", "trap 'x=1' EXIT", "echo \"x=1\"; x=2"]
-# What the quoted string rule decides, said outright rather than only matched against itself.
 told = {t: gate.Judge.sh_binds("x", t) for t in ("local top='x=1'", "printf '%s' 'x=1'", "export 'x=1'",
                                                  "trap 'x=1' EXIT", "local a 'x=1'", "echo 'it''s' x=1")}
 if told != {"local top='x=1'": False, "printf '%s' 'x=1'": False, "export 'x=1'": True,
@@ -285,15 +206,11 @@ if len(names) < 500:
     wrong.append("only %d names were compared" % len(names))
 print("; ".join(wrong) or "ok")
 PY
-  # On the step clock: this counts readings, and the gate's seconds running out on a busy machine
-  # would end the count with nothing wrong in it (#4054).
   counted_work() {  # <the gate's Python file>: work.py's answer
     HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/work.py" "$1" "$CS" 2>&1
   }
   work="$(counted_work "$DIR/slack_drafts_only_gate.py")"
   check "claude-sync is read once in a run, and sh_binds answers as it did (#2784)" "$work"
-  # A busy machine can leave the gate's BUDGET_SECONDS too few to judge the line, and the count must
-  # hold there too, so it is seen on a copy whose seconds are far too few (#4054).
   few="$T/few-seconds"
   mkdir -p "$few" && cp -RL "$DIR/lib" "$few/lib" \
     && sed 's/^BUDGET_SECONDS = 11$/BUDGET_SECONDS = 0.05/' "$DIR/slack_drafts_only_gate.py" > "$few/slack_drafts_only_gate.py"
@@ -304,12 +221,10 @@ PY
     check "a copy of the gate with too few seconds is made for the count to be seen on (#4054)" "slack_drafts_only_gate.py has no line 'BUDGET_SECONDS = 11' to turn"
   fi
 
-  # The figure a record prints as "by the unit limit alone" is the limit a case is held to where
-  # there is no reference tree, so the two must be one answer for every limit and runner speed.
   one_limit="$(python3 -B - "$T/cost.py" <<'PY'
 import sys
 src = open(sys.argv[1]).read()
-start, end = src.find("def unit_ceiling_at("), src.find("# --line <command line>")
+start, end = src.find("def unit_ceiling_at("), src.find("line = sys.argv[5] if sys.argv[4] == \"--line\"")
 if start < 0 or end < start or "def ceiling_at(" not in src[start:end]:
     print("cost.py holds no unit_ceiling_at and ceiling_at before its --line reading, so the two could not be compared"); sys.exit()
 off = []
@@ -323,10 +238,6 @@ print("ok" if not off else "the limit a case falls back to with no reference gat
 PY
 )"
   check "with no reference gate a case is held to the very limit its records print as by the unit limit alone (#4054)" "$one_limit"
-  # Seen on kept judgements made up here: one that only asks whether a checkout file is there,
-  # lists a checkout folder and matches a pattern in one has still asked about the checkout, and a
-  # question kept with two parts, or one about a file elsewhere, is not counted and breaks nothing.
-  # Against a control that asked about one of those paths, two are left.
   if [ -n "$REPO" ]; then
     asked_dir="$(mktemp -d "$T/asked.XXXXXX")"; asked_ctl="$(mktemp -d "$T/asked-control.XXXXXX")"
     python3 -B -c 'import json, sys; r = sys.argv[1]; json.dump({"reads": [["isfile", [r + "/claude-sync"], ["ok", True]], ["listdir", [r + "/tests"], ["ok", []]], ["glob", [r + "/payload/hooks/*.sh"], ["ok", []]], ["read", ["/etc/hosts"], ["ok", "x"]], ["env", ["HOME"]]]}, open(sys.argv[2], "w"))' "$REPO" "$asked_dir/entry.json"
@@ -335,8 +246,6 @@ PY
     check "a judgement that only asks whether a checkout file is there, lists a checkout folder and matches a pattern in one is counted as asking about three checkout paths (#4870)" "$([ "$asked" = 3 ] && echo ok || echo "it counted '$asked'")"
     asked="$(reads_under "$asked_dir" "$REPO" count "$asked_ctl")/$(reads_under "$asked_dir" "$REPO" list "$asked_ctl")"
     check "a checkout path a control judgement also asked about is left out of that count, and the others are not (#4870)" "$([ "$asked" = "2/$(realpath "$REPO")/payload/hooks, $(realpath "$REPO")/tests" ] && echo ok || echo "it gave '$asked'")"
-    # Seen on a folder of kept caches made up here: only the one whose judgement asked about the named
-    # gate's folder is counted, so the reference gate's caches beside it are not (#4932).
     asked_row="$(mktemp -d "$T/asked-row.XXXXXX")"; asked_none="$(mktemp -d "$T/asked-none.XXXXXX")"; mkdir -p "$asked_row/tree" "$asked_row/reference"
     python3 -B -c 'import json, sys; r, g = sys.argv[1], sys.argv[2]; json.dump({"reads": [["exists", [g + "/lib"], ["ok", True]], ["read", [r + "/claude-sync"], ["ok", "x"]]]}, open(sys.argv[3], "w"))' "$REPO" "$asked_row/gate" "$asked_row/tree/entry.json"
     python3 -B -c 'import json, sys; r = sys.argv[1]; json.dump({"reads": [["read", [r + "/tests/x.sh"], ["ok", "x"]]]}, open(sys.argv[2], "w"))' "$REPO" "$asked_row/reference/entry.json"
@@ -357,13 +266,6 @@ PY
   cost_case "three claude-sync lessons in one line are judged within $(within three-lessons "66 units of the yardstick") (#2784, #4054)" "$cost" "#4054"
   frozen_reads three-lessons "$(dirname "$three_cache")" "$DIR"
   ref_off
-  # The rule itself, on records (SLACK_GATE_COST_REPLAY): each judgement carries its processor
-  # seconds and, as "reference", the reference gate's readings taken after it, in order. The tree's
-  # three readings in the first two are run 47220272296's own (2026-12-03, three lessons, the red
-  # this rule is for); every reference reading is made up, since no run had taken one.
-  # The gate judged is $replay_hook where a case sets it (a copy of the gate, as the short budget
-  # case judges), and the gate's folder in the checkout is named as $replay_gate, or not named
-  # where a case sets that to nothing.
   replay_ref() {  # <percent> <the changed list's lines after the checkout, or none, or @ and a list made by cost_changed_list> <the judgements, a JSON list> [<the checkout>]
     local d
     d="$(mktemp -d "$T/replay.XXXXXX")" && mkdir "$d/cache" || { echo "no folder to replay in"; return; }
@@ -422,10 +324,6 @@ PY
   answers "replayed, a reading inside the share on such a change is a pass, never an unmeasured part (#4054)" \
     "ok"$'\n'"logged: *" \
     "$(replay_ref 13 "0123abc"$'\n'"README.md" "[$(rr 6.151 "6.10, 6.14" "\"$here_root/claude-sync\"")]")"
-  # Where the reference gate cannot be had, the four cases are held to their limits in units and
-  # the run says so in an unmeasured line, which a passing run shows: silence there read as the
-  # shares having judged. Two causes, two wordings: no checkout holds the commit, or one does and
-  # its tree could not be unpacked (the folder asked for here is under a file, so none can be made).
   ref_tree_real="$ref_tree"
   check "this run prints the unmeasured line about the reference gate exactly when it has no reference tree (#4054)" \
     "$(said="$(grep -c '^SUITE-PART-UNMEASURED #4054: ' "$T/reference.out" || true)"; if { [ -n "$ref_tree" ] && [ "$said" = 0 ]; } || { [ -z "$ref_tree" ] && [ "$said" = 1 ]; }; then echo ok; else echo "the reference tree is '${ref_tree}' and $said such line(s) were printed"; fi)"
@@ -440,9 +338,6 @@ PY
     check "where the reference tree cannot be unpacked there is no reference tree (#4054)" "$([ -z "$ref_tree" ] && echo ok || echo "the reference tree is $ref_tree")"
   fi
   ref_tree="$ref_tree_real"
-  # The gate judged can be a copy outside the checkout (the short budget case's is), where no
-  # changed path can be. The gate's code in the checkout is what a change touches, so the case
-  # names that folder, and a copy judged with no folder named cannot show its code is unchanged.
   past="[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\""), $(rr 6.164 5.31), $(rr 6.354 5.33)]"
   answers "replayed, where the gate judged is a copy outside the checkout, a change to the gate's own code in the checkout fails (#4054)" \
     "judging it took at least 6.2 s*past 6.0*" \
@@ -459,11 +354,6 @@ PY
   answers "replayed, the same reading on a new file matching a pattern the judgement asked, its wildcard partway through a folder's name, fails (#4054)" \
     "judging it took at least 6.2 s*past 6.0*" \
     "$(replay_ref 13 "0123abc"$'\n'"tests/moved/new-file.sh" "[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", [\"glob\", \"$here_root/tests/mov*/*.sh\"]"), $(rr 6.164 5.31), $(rr 6.354 5.33)]")"
-  # A question that cannot be read as a path holds the reading, since no change can be shown to
-  # leave it alone: a kind of question that names no one path, an argument that is no text, and a
-  # path written from the directory the judgement ran in where it does not say which that was.
-  # Where it does say, the path is read under that directory. Every real judgement holds one such
-  # read, of the name CPython gives source that came from no file.
   asked_past() { printf '[%s, %s, %s]' "$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", $1")" "$(rr 6.164 5.31)" "$(rr 6.354 5.33)"; }
   answers "replayed, the same reading where the judgement asked a question that names no one path, a module looked for in a list of folders, fails (#4054)" \
     "judging it took at least 6.2 s*past 6.0*" \
@@ -480,8 +370,6 @@ PY
   answers "replayed, a judgement that read a path written from the directory it ran in, which it names, and asked of the environment and of a user's home, is not held against a change elsewhere (#4054)" \
     "unmeasured: this change touches nothing this judgement read (2 files read, 1 paths changed against 0123abc)*not held against this change*" \
     "$(replay_ref 13 "0123abc"$'\n'"README.md" "$(asked_past "[\"getcwd\", [], [\"ok\", \"$here_root\"]], [\"read\", [\"<unknown>\"], [\"raise\", \"FileNotFoundError\", 2]], [\"env\", [\"HOME\"], [\"ok\", \"/srv/someone\"]], [\"home\", [\"\"], [\"ok\", \"/srv/someone\"]]")")"
-  # The list itself, made by the suite's own commands in a made repository: a file renamed away, a
-  # name git prints in quotes, a link, and a push to main of several commits.
   probe="$T/probe"
   pg() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git -C "$probe" -c user.name=probe -c user.email=probe@example.invalid -c commit.gpgsign=false "$@"; }
   probe_made=""
@@ -513,22 +401,15 @@ PY
     answers "the same list on a judgement that asked about none of its paths is not held against that change (#4054)" \
       "unmeasured: this change touches nothing this judgement read*against ${probe_a:0:9})*not held against this change*" \
       "$(replay_ref 13 "@$T/probe-list.txt" "$(probe_past "\"$probe/stay.txt\"")")"
-    # Git's own word that a folder stood before, asked of the made repository, so it is asked on
-    # every run, in a checkout or not: its first commit holds tests, and tests/moved came in its
-    # second.
     answers "replayed, the same reading on a change under folders the judgement asked the presence and the listing of, which git says stood in the commit compared with, is not held against that change (#4054)" \
       "unmeasured: this change touches nothing this judgement read (1 files read, 1 paths changed against ${probe_a:0:9})*not held against this change*" \
       "$(replay_ref 13 "$probe_a"$'\n'"tests/a-made-note.md" "$(probe_past "\"$probe/stay.txt\", [\"isdir\", \"$probe/tests\"], [\"listdir\", \"$probe\"]")" "$probe")"
     answers "replayed, the same reading on a change under a folder the judgement asked the presence of, which git says did not stand in the commit compared with, fails (#4054)" \
       "judging it took at least 6.2 s*past 6.0*" \
       "$(replay_ref 13 "$probe_a"$'\n'"tests/moved/a-made-note.md" "$(probe_past "\"$probe/stay.txt\", [\"isdir\", \"$probe/tests/moved\"]")" "$probe")"
-    # On main itself the change is the whole push. The made repository's main holds three commits
-    # and its origin/main is the last, as after a push of the last two.
     printf '{"before": "%s", "after": "%s"}\n' "$probe_a" "$probe_c" > "$T/probe-push.json"
     printf '{"before": "%s", "after": "%s"}\n' "$probe_a" "$probe_b" > "$T/probe-push-other.json"
     printf '{"before": "0000000000000000000000000000000000000000", "after": "%s"}\n' "$probe_c" > "$T/probe-push-new.json"
-    # A forced push: the event names, as before, a commit main no longer descends from (here one
-    # made beside main, on no branch), or one this checkout does not hold at all.
     probe_side="$(pg commit-tree "$probe_a^{tree}" -p "$probe_a" -m side 2>/dev/null)"
     printf '{"before": "%s", "after": "%s"}\n' "$probe_side" "$probe_c" > "$T/probe-push-forced.json"
     printf '{"before": "0123456789abcdef0123456789abcdef01234567", "after": "%s"}\n' "$probe_c" > "$T/probe-push-gone.json"
@@ -542,15 +423,12 @@ PY
       "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push-new.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}'")"
     check "on main, an event of another kind than a push gives no commit to compare with (#4054)" \
       "$(got="$(GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH="$T/probe-push.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}'")"
-    # The forced push is only a test of the rule while its commit is one the made repository
-    # holds and main does not descend from, so that is checked before the rule is.
     check "the made repository holds a commit beside main, which main does not descend from (#4054)" \
       "$(if [ "${#probe_side}" = 40 ] && pg cat-file -e "$probe_side^{commit}" 2>/dev/null && ! pg merge-base --is-ancestor "$probe_side" "$probe_c" 2>/dev/null; then echo ok; else echo "git made '${probe_side:0:9}' and main is at ${probe_c:0:9}"; fi)"
     check "on main, a forced push, whose event names a commit main no longer descends from, gives no commit to compare with (#4054)" \
       "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push-forced.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}', which main at ${probe_c:0:9} does not descend from")"
     check "on main, a push event that names a commit this checkout does not hold gives no commit to compare with (#4054)" \
       "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push-gone.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}', which the made repository does not hold")"
-    # A branch that left main is compared with where it left, whatever event is in the air.
     if echo four > "$probe/four.txt" && pg add four.txt && pg commit -q -m four; then
       check "a branch ahead of main is compared with the commit it left main at (#4054)" \
         "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push.json" cost_base_of "$probe")"; [ "$got" = "$probe_c" ] && echo ok || echo "compared with '${got:0:9}', and it left main at ${probe_c:0:9}")"
@@ -560,10 +438,6 @@ PY
   else
     check "a made repository for the list of what a change touches (#4054)" "git could not make one at $probe"
   fi
-  # And on real judgements, so what a kept judgement says it read is read from a real one: a made
-  # script of a few thousand commands, judged by this gate against the same gate judging `true`, is
-  # past any share. Named as the one changed path it fails; with another path changed it is not
-  # held against that change. One reading and two of the reference each, about a second.
   mkdir -p "$T/planted" && awk 'BEGIN { for (i = 1; i <= 4000; i++) printf "printf \"%%s\\n\" line%d | tr a-z A-Z\n", i }' > "$T/planted/big.sh"
   planted_run() {  # <the changed path> [<the script judged, big.sh>] [<the checkout the path is in>] [<the gate judged>]: cost.py's answer
     printf '%s\0%s\0%s\0' "${3:-$T/planted}" "a made commit" "$1" > "$T/planted-changed.txt"
@@ -576,13 +450,9 @@ PY
     "judging it took*the reference gate took*" "$(planted_run big.sh)"
   answers "the same judgement where the change touches another file is not held against it, by what the kept judgement says it read (#4054)" \
     "unmeasured: this change touches nothing this judgement read (* files read, 1 paths changed against a made co)*not held against this change*" "$(planted_run other.txt)"
-  # A link to that script, judged by its own name, where the change is the link: the judgement's
-  # questions are about the link as it was asked for, and the file it leads to did not change.
   ln -s big.sh "$T/planted/link.sh"
   answers "a real judgement past its share, of a link this change adds to a script that stood before, fails (#4054)" \
     "judging it took*the reference gate took*" "$(planted_run link.sh link.sh)"
-  # A copy of the gate outside the checkout judging it, as the short budget case's copy does, where
-  # the change is to the gate's own Python file in the checkout.
   mkdir -p "$T/copy-gate" && cp "$HOOK" "$DIR/slack_drafts_only_gate.py" "$T/copy-gate/" && cp -RL "$DIR/lib" "$T/copy-gate/lib"
   answers "a real judgement past its share by a copy of the gate, on a change to the gate's own code in the checkout, fails (#4054)" \
     "judging it took*the reference gate took*" "$(planted_run "$(basename "$DIR")/slack_drafts_only_gate.py" big.sh "$here_root" "$T/copy-gate/slack-drafts-only-gate.sh")"
@@ -592,26 +462,10 @@ PY
   answers "a case held to a reference gate with no share to hold it to is refused, never given one (#4054)" \
     "SLACK_GATE_COST_OVER_REFERENCE is *so no limit could be placed (#4054)*" \
     "$(replay_ref "" none "[$(rr 6.151 "6.10, 6.14")]")"
-  # The yardstick must not move with the gate (#2918, Dan's decision of 2026-11-15). Measured by the
-  # gate's own reader, a cut to that reader shrank the yardstick with it and read as no change, and a
-  # reader made slower slowed both alike and read as no change either. So a copy of the gate whose
-  # reader burns ten times its own processor time again must read as at least a quarter dearer than
-  # the gate itself judging the same line, measured just above. Ten, not three: with three the slowed
-  # copy read 23.9 against a limit of 23.5 once the real reader got faster, a margin load could erase;
-  # with ten it read 36.2 to 41.8 against 21.9 to 24.1 (the gate 17.1 to 19.3), and its 3.4 to 4.2 s of
-  # processor time stays well inside the gate's 11 s budget, which sixteen times again (5.4 s) once
-  # ran past at a load of 35 (#3037, 2026-11-15).
   base="$(sed -n 's/^one-lesson .*: \([0-9.]*\) (.*/\1/p' "$T/cost.log")"
   base="${base%%$'\n'*}"
   if [ -n "$base" ]; then
     over="$(awk -v b="$base" 'BEGIN { printf "%.1f", b * 1.25 }')"
-    # On the step clock, as the slowed copy is measured for the suite line below: on CI's slowest
-    # runners its 3.4 to 4.2 s became 10.3 s, the gate's own 11 seconds refused it first, and this
-    # check failed for the runner's speed (run 44801153504, 2026-11-20, claude-config#3170).
-    # The same measurement is held twice. By the rule the cold cases are held to (#4054), a planted
-    # rise: the slowed copy against the gate itself as its reference, on this machine in this run,
-    # must fail, on every run, so the rule is seen to catch a rise wherever it is seen to pass one.
-    # And in units, as before: its reading must be past a quarter over the one lesson reading.
     slow_cache="$(row_cache)"
     cost="$(SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_OVER_REFERENCE="$(cost_reference one-lesson)" SLACK_GATE_COST_LABEL=slow-reader SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$slow_cache" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$slow/slack-drafts-only-gate.sh" "$lesson_cs" "$over" L174 2>&1)"
     case "$cost" in
