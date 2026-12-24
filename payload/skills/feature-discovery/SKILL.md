@@ -11,7 +11,7 @@ understand it. Do not jump to a plan or to code. Interview first.
 ## How to run it
 
 Conduct the interview by invoking the **`grilling`** skill. That skill owns the
-cadence: one question at a time, recommend an answer for each, explore the codebase
+cadence: one question at a time, recommend an answer for each and let Dan choose every one, explore the codebase
 to answer a question yourself rather than asking when you can.
 
 The list below is the **starting agenda**, not a script. It is a general checklist

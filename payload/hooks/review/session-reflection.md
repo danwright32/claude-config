@@ -12,7 +12,7 @@ Act on each point, one of three ways:
 
 ALWAYS PICKER: any question or choice that does need me, including one already asked in prose above, ends the turn as an AskUserQuestion picker, each label starting with the point number it answers (1.1 ...), with its "Needs you:" line and `needs` metadata.
 
-Needs me: what cannot be put back, messages to people, security, new spending, designs, which issues are filed, facts only I have. New work this review thought of is an issue to offer, never built here unasked. If nothing needs me, say so in one line, no filler.
+Needs me: what cannot be put back, messages to people, a real customer's record, letting somebody in, new spending, designs, facts only I have. New work this review thought of is an issue to file, never built here unasked. If nothing needs me, say so in one line, no filler.
 
 Number points 1.1, 1.2 (this is section 1). Give every item, asides included, its own number. No dashes or bullets.
 

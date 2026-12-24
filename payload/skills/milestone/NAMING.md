@@ -138,8 +138,9 @@ order:
    feature's name often does not mention the subject.
 2. **A new milestone**, when **2 or more issues would go into it at once.** Count
    the new issues being filed together plus the issues already in `Ungrouped` that
-   would be moved into it. Requires Dan's approval, which for the end of turn review
-   is his selecting it in the picker.
+   would be moved into it. For the issues a session files itself, Dan approved this once
+   for all (2026-12-24, #5715: sessions file issues without asking), so say the new
+   milestone under "Decided for you". Any other new milestone needs his approval.
 3. **`Ungrouped`**, for a genuinely standalone bug or chore with no siblings and no
    feature.
 
@@ -281,32 +282,10 @@ re-run, and it reports any leftover rival labels without deleting them:
 
 ### Who picks the level
 
-This is the part that is easy to get wrong, so it is explicit.
-
-**When Dan reported it himself**, meaning he was looking at the product, noticed
-something, and told you about it: **ask him**. Use an `AskUserQuestion` picker and
-put the meaning of each level in its option description, so the scale is in front of
-him as he chooses rather than something he has to remember. Do not guess on his
-behalf and do not ask in prose.
-
-A picker holds at most 4 options, so offer p0, p1, p2 and p3, and say in the
-question text that p4 (someday, maybe never) is available under Other. Those four
-are the realistic range for something he just noticed.
-
-    Question: "How urgent is this? (p4, someday, is available under Other)"
-      priority-p0   Broken now, drop everything
-      priority-p1   Important, do next
-      priority-p2   Normal, the default for real work
-      priority-p3   Nice to have
-
-Ask once per batch, not once per issue: if he reported three things in one message,
-one picker per issue is worse than a single pass where each option is an issue and
-he sets the level for each.
-
-**When you found it yourself**, meaning an audit, a sweep, the end of turn issue
-review, or something you noticed while working: **choose the level yourself** and
-say in one line which you chose and why. Do not make him arbitrate a backlog item
-he has not seen. Default to `priority-p2` unless there is a reason to go up or down.
+**You do, whoever noticed it** (Dan, 2026-12-24, #5715: sessions file issues without
+asking). Say the level in one line under "Decided for you", so he can change it after.
+Default to `priority-p2` unless there is a reason to go up or down, and take what he
+said about urgency as that reason when he reported it himself.
 
 ### The retired scales
 

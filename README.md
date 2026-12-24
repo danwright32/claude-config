@@ -13719,7 +13719,19 @@ means he is asked. The mods share `mod-kit/hooks/standing.ts`.
 
 Every other question has to say why it needs him: picker manners refuses one whose metadata carries no
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
-kinds, and the sources of the guards and skills that word their own pickers).
+sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
+questions like this and get it to just choose the recommend version without my input") the kinds are a
+short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes), and each reason is checked
+by plain rules, with no model: a fact only he has recommends no answer, a branch GitHub can restore is no
+deletion, a guard that ran out of time let nobody in, and "he asked to choose this himself" quotes three
+words or more he typed in that session. A "(Recommended)" label, or leaving it off, changes nothing. The
+end of turn issue review files its issues without a picker. What the check cannot see is a reason that is
+false in a way no rule names, and a question asked in prose.
+
+An interview he starts is the exception ("I want to see every question and make intentional choices"):
+from `/feature-discovery`, `/grilling`, `/grill-me`, `/grill-with-docs`, `/writing-prds`, `/reel-plan`,
+`/plan-lite` or `/plan-council` until a job is claimed or dispatched, no question is refused for its
+reason, and the session is told to settle none of them itself.
 
 ## Database writes ask Dan first
 
@@ -20334,11 +20346,10 @@ unread report to Dan with his next message in that session (`reportUnreadNote` i
 drops the watch, so that turn goes unchecked. That session asks
 each other worker still open for its own summary (one that closed or could not be told is said), and
 summarises its own night in a turn of its own after `/wake` or in the turn "I'm up" starts, then
-offers what the workers proposed, since nothing is filed and no lesson is added overnight: the
-proposed issues (`repo`, `title`, `priority`, `labels`, `milestone`, as the overnight rules ask
-workers to note them) in the end of turn issue review's multi select picker, each option ending with
-its proposed priority, labels and milestone so Dan can correct them, and each proposed lesson in the
-durable lesson picker with its `durable-lesson` metadata, filing or adding only what he selects
+takes up what the workers proposed, since nothing is filed and no lesson is added overnight: it files
+the proposed issues worth filing itself (#5715; `repo`, `title`, `priority`, `labels`, `milestone`, as
+the overnight rules ask workers to note them) and tells Dan which, and offers each proposed lesson in
+the durable lesson picker with its `durable-lesson` metadata, adding only what he selects
 (`hooks/wake.ts`). Each lesson is first asked what check holds it, as one proposed when an issue is
 filed is, and its picker carries the check line the session arrives at, never one taken from the
 night's notes (#3245). Text overnight sessions wrote reaches what Claude is told only through
@@ -22594,14 +22605,13 @@ reads the whole night's report for you and puts to you only what in it needs you
 went quiet, a limit reached, a check that failed, work that stopped partway), as pickers after the
 morning's own, saying nothing about the rest. If its turn ends without reading the report, it tells
 you so with your next message there and reads it then. That session then summarises its own night
-and offers what the overnight sessions proposed: new issues in one multi select picker, with the
-priority, labels and milestone each was proposed with so you can correct them, and new lessons one
-at a time. Nothing is filed and no lesson is added until you pick it. Ending sleep is the night's
+and takes up what the overnight sessions proposed: it files the new issues worth filing and tells you
+which (#5715), and offers new lessons one at a time. No lesson is added until you pick it. Ending sleep is the night's
 review (#1285), so you never need to read the report: every live session, worker or not, puts its
 own morning to you, the one you woke it in at once and every other at its next minute (the same
 when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
-it held, and asks as pickers, one at a time, every question it noted overnight and every merge or
-deploy the night's lists held in it, so nothing you have to answer, decide or approve exists only
+it held, and asks every question and held merge or deploy that needs you, settling the rest on its
+own recommendation, so nothing you have to answer, decide or approve exists only
 in the report. Each session offers only its own repository's proposed issues, and the questions of
 sessions that have since closed there (#1286); the session that ended sleep also offers the
 lessons and anything that names no repository. Each repository's proposals are claimed for the
@@ -22835,7 +22845,9 @@ The morning after, every row that needs Dan is asked in one picker (#4561): tick
 merges, the held actions and the report's rows, with rows that do not fit put on a page he ticks and
 a second picker that reads the page back before anything is done. A row a fact has settled since it
 was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
-is told to him in one line and not asked. Each report says how many pickers the morning before it
+is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715):
+any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
+was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
 asked, and lists it under Needs a look when one session asked more than two.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude

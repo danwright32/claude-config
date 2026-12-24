@@ -33,7 +33,7 @@
 #   1. the home exists exactly once and states all four parts: what no verdict looks like, in the
 #      words a session is shown; the one identical resend; what a second refusal means and where it
 #      is recorded; and that every other refusal stays final. It carries Dan's decision and date.
-#      The four sentences that decide which refusals get a resend and how many sends there are
+#      The five sentences that decide which refusals get a resend and how many sends there are
 #      are held whole, since a phrase check passes a sentence that keeps the phrase and turns its
 #      meaning round.
 #   2. the words the home quotes are words Claude Code really writes, held against the refusal a
@@ -148,12 +148,18 @@ whole() { # whole <line> <sentence>   ok when the line holds the sentence betwee
 SENTENCE_WHICH="The same is true of two refusals Claude Code words for a guard that ran out of time before the call could run: a hook stopped at its timeout ($MARK_TIMED) and a mod's guard that another mod left unanswered ($MARK_UNANSWERED)."
 SENTENCE_SEND='Send that call once more, alone in a response of its own, exactly as it was, or with exactly the input the refusal quotes when a hook had rewritten the call.'
 SENTENCE_AGAIN='If it is refused again, stop there: never a third send and never another way to the same end.'
+SENTENCE_FIVE='Only a guard that ran out of time gets more, five sends in all, each sent after waiting for the load in `sysctl -n vm.loadavg` to fall, for five minutes at most.'
 SENTENCE_OTHER="A hook's or a guard's refusal in any other words is its verdict, and this rule gives it no resend."
 check "the rule names the two refusals of a guard out of time, and only those, as falling before the call could run" \
   "$(whole "$home_line" "$SENTENCE_WHICH")"
 check "the rule's sentence on the one resend is whole" "$(whole "$home_line" "$SENTENCE_SEND")"
 check "the rule's sentence on a second refusal stops there, with no further send in it" \
   "$(whole "$home_line" "$SENTENCE_AGAIN")"
+check "the rule gives five sends to a guard out of time and to nothing else" "$(whole "$home_line" "$SENTENCE_FIVE")"
+check "the whole sentence check fails five sends given to auto mode's check too" \
+  "$([ "$(whole "Sent. ${SENTENCE_FIVE/Only a guard/Only a check or a guard} Record it." "$SENTENCE_FIVE")" != ok ] && echo ok || echo "a sentence that widens the five sends passed")"
+says "carries the date of the five sends" '2026-12-24'
+says "carries the issue of the five sends" 'claude-config#5715'
 check "the rule's sentence on a hook's or a guard's refusal in other words is whole, not turned round" \
   "$(whole "$home_line" "$SENTENCE_OTHER")"
 # Seen to fail (L1) on the changed sentences of that review, and to pass the sentence as it stands.
@@ -387,6 +393,8 @@ check "the lead in check fails a lead in that adds any refusal by a hook" \
   "$([ "$(lead_is "${KNOWN_LEAD/its timeout,/its timeout or refused the call for any reason,}")" != ok ] && echo ok || echo "a widened lead in passed")"
 check "the agent rules carry the issue that added the two refusals" \
   "$(grep -q -F -- '#3822' <<< "$exception" && echo ok || echo "the exception naming the rule does not carry #3822")"
+check "the agent rules carry the five sends of a guard out of time" \
+  "$(grep -q -F -- 'a fifth time, for a guard that ran out of time' <<< "$exception" && grep -q -F -- '#5715' <<< "$exception" && echo ok || echo "the exception does not say when a guard out of time is final, with #5715")"
 check "the agent rules leave the words that mark a hook out of time to the home" \
   "$(grep -q -F -- 'blocking because onFailure' "$RULES" 2>/dev/null && echo "the agent rules restate the home's words for a hook stopped at its timeout" || echo ok)"
 check "the agent rules leave the words that mark an unanswered guard to the home" \

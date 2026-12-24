@@ -2739,12 +2739,20 @@ morning offers what the night proposed, filing nothing he has not picked.
   every session writes in the same minute and a write replaces the whole file. The next night's
   report sums the files and says the count, as a Needs a look row when one session asked more than
   two, a file cannot be read, or the record of a night that may be the one before cannot be read
-  (`last_morning` in `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
+  (`last_morning` in `hooks/lib/sleep-report.py`). Since #5715 (Dan, 2026-12-24) a row is asked only
+  where it carries `needs`, a reason on the short list picker manners holds every question to
+  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. Every other row is settled
+  by the tool on the session's own `recommend`: the tool says which to do now and which to leave, and
+  the session lists each under "Decided for you". A 3.n question settled this way carries `answer`, one
+  of its noted choices or, where it was noted with none, what the session settled on; it is recorded with
+  `how: 'settled'` and posted by `settledComment`, whose heading `decisionIn` never reads as Dan's
+  decision. With no row left to ask, no call is built. While an interview he started is running, or
+  where that cannot be read, every 3.n question is asked. Proposed issues (1.n) are filed by the session,
+  and the ones it leaves out go in `unfiled`, which records them declined. `tests/morningpicker.test.tsx` replays a morning of that shape and
   counts 2 pickers.
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,
-  then the proposed issues in the end of turn issue review's multi select picker (each option ending
-  with its proposed priority, labels and milestone) and each proposed lesson in the durable lesson
+  then the proposed issues, which the session files itself since #5715, and each proposed lesson in the durable lesson
   picker. Notes that could not be read are said, and the proposals offered from the report instead.
   Since #3245 each lesson is asked the rungs first, as steps 3 to 5 of
   `hooks/durable-lesson-check.sh` describe, and its picker carries the check line the morning
