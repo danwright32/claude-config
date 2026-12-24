@@ -19373,13 +19373,16 @@ that mark too, whichever run is handed it (a program the reader does not know, a
 tool: `mystery "x \$(a | b) y"` runs), unless it names a look changing file anywhere in its text,
 where it is judged as before and held, as is a word with no mark or with anything but the reader's
 own `true` for one,
-and since #5709 a shell's syntax check of a script (`bash -n x.sh`, with only `-e`, `-u`, `-v` or
-`-x` beside the `-n`) read as running nothing, and a screen file name handed to a function of the
-script's own that the reading cannot follow left out where that file is neither on disk nor tracked
-by git where the script runs (a suite's fixture name, `removal no "jsx row" a.jsx`), while a name
-that is on disk or tracked, a helper followed to a write of the name or to a program handed it, a
-helper from a file read in, and a name that may run a program are judged as before (what this
-leaves open is in docs/mods-design.md under #5709),
+and since #5709 a shell's syntax check of a script (`bash -n x.sh`, with only `-e`, `-u` or
+`-x` beside the `-n`) read as running nothing, and in a suite (a script named `test-*.sh`) a screen
+file name handed to a function of the script's own, whose body is read whole and followed to no
+write of that name and no program the reader does not know, left out where no file on disk or
+tracked by git anywhere in the checkout has a path ending with that name (a suite's fixture name,
+`removal no "jsx row" a.jsx`), a `local` at the top of the body that only names what it was handed
+read through for it, while any other script, a name some file's path ends with (`page.tsx` beside
+any `app/page.tsx`), a helper followed to a write of the name or to a program handed it, a body
+not read whole, a helper from a file read in, and a name that may run a program are judged as
+before (what this leaves open is in docs/mods-design.md under #5709),
 while what the script itself was handed, passed on to such a program (`mystery "$1"`), is still not
 caught), a patch git apply, git am or patch reads from a file judged
 since #3022 by the files it changes (mod-kit's patch reader, placed as the command places them), and

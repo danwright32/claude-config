@@ -45,6 +45,7 @@ import {
   inSessionNotes,
   isModHook,
   isModHookTs,
+  isSuiteScript,
   drawnParts,
   drawsNothing,
   modHookTsChange,
@@ -1634,7 +1635,7 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
           continue
         }
         // #3602: with the reader's mark on a word whose every $ the shell hands on as written.
-        targets.push({ path: h.path, word: h.word, inScript: s.word, run: h.program, unknown: { why: h.why, remedy: h.remedy }, ...(h.unexpanded ? { unexpanded: true as const } : {}), ...(h.ownUnfollowed ? { ownUnfollowed: true as const } : {}) })
+        targets.push({ path: h.path, word: h.word, inScript: s.word, run: h.program, unknown: { why: h.why, remedy: h.remedy }, ...(h.unexpanded ? { unexpanded: true as const } : {}), ...(h.ownUnfollowed && isSuiteScript(s.word) ? { ownUnfollowed: true as const } : {}) })
       }
     }
     // #3036: a command in the script that mod-kit marks `unread` runs what its words do not say, so
@@ -2046,6 +2047,39 @@ const neverTracked = async ($: EngineInterface, paths: readonly string[], tree: 
       continue
     }
     for (const k of batch) if (!tracked.has((rels[k] as string).toLowerCase())) out.add(paths[k] as string)
+  }
+  return out
+}
+
+const endingOf = (name: string): string | undefined => {
+  const parts = name.split('/').filter(p => p !== '' && p !== '.')
+  return !name.startsWith('/') && parts.length > 0 && parts.every(p => p !== '..' && /^[A-Za-z0-9_@%+=,.-]+$/.test(p)) ? parts.join('/').toLowerCase() : undefined
+}
+
+const endsNoFile = async ($: EngineInterface, names: readonly string[], tree: string): Promise<Set<string>> => {
+  const out = new Set<string>()
+  const asked = names.flatMap(name => {
+    const ending = endingOf(name)
+    return ending === undefined ? [] : [{ name, ending }]
+  })
+  for (let i = 0; i < asked.length; ) {
+    const batch: typeof asked = []
+    for (let size = 0; i < asked.length && size < ARGS_CHARS; i++) {
+      const a = asked[i] as (typeof asked)[number]
+      batch.push(a)
+      size += a.ending.length + 24
+    }
+    try {
+      const r = await $.process.run(['git', '-C', tree, 'ls-files', '-z', '--cached', '--others', '--', ...batch.map(a => `:(top,glob,icase)**/${a.ending}`)], { timeoutMs: 5000 })
+      if (r.exitCode !== 0 || r.isStdoutTruncated) continue
+      const found = r.stdout
+        .split('\0')
+        .filter(Boolean)
+        .map(f => `/${f.toLowerCase()}/`)
+      for (const a of batch) if (!found.some(f => f.includes(`/${a.ending}/`))) out.add(a.name)
+    } catch {
+      continue
+    }
   }
   return out
 }
@@ -2703,6 +2737,16 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
     }
     return got
   }
+  const handedNames = [...new Set(targets.flatMap(t => (t.ownUnfollowed ? [t.word] : [])))]
+  const endingAsked = new Map<string, Promise<Set<string>>>()
+  const endsNoFileIn = (tree: string): Promise<Set<string>> => {
+    let got = endingAsked.get(tree)
+    if (!got) {
+      got = endsNoFile($, handedNames, tree)
+      endingAsked.set(tree, got)
+    }
+    return got
+  }
   for (const t of targets) {
     // A file or folder taken away in the session's scratchpad or the session notes folder (#2792)
     // takes no screen away: by its path, or for a pattern by the folder it is matched in, where the
@@ -2860,7 +2904,15 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
     // of the product, so taking it away (rm, or the source mv moves) passes. What the same command
     // writes, the destination of that mv included, is a target of its own, judged as ever.
     if (t.removes && (await untrackedIn(tree)).has(t.path)) continue
-    if (t.ownUnfollowed && !modTs && !isModHook(relTo(t.path, tree)) && !(await $.fs.exists(t.path).catch(() => true)) && (await untrackedIn(tree)).has(t.path)) continue
+    if (
+      t.ownUnfollowed &&
+      !modTs &&
+      !isModHook(relTo(t.path, tree)) &&
+      !(await $.fs.exists(t.path).catch(() => true)) &&
+      (await untrackedIn(tree)).has(t.path) &&
+      (await endsNoFileIn(tree)).has(t.word)
+    )
+      continue
     // #3280 (Dan, 2026-11-21, "Allow exact restore (Recommended)"): a file a git checkout or restore
     // puts back byte for byte as the default branch holds it changes no look that has not shipped,
     // and is not asked about, whatever kind of look changing file it is; the guard decides that

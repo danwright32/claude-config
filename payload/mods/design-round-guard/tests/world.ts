@@ -175,6 +175,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     storeSetFails: boolean
     settingsRefuse: boolean
     existsFails?: boolean
+    existsFailsAt?: (path: string) => boolean
     listFails?: boolean
     storeSetFailKey?: string
     hold?: Promise<void>
@@ -189,6 +190,8 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     gone?: string[]
     untracked?: string[]
     lsFilesFails?: boolean
+    tracked?: string[]
+    endingFails?: boolean
     readFailsAfterRun?: string
     unreadable?: string
     branchFails?: boolean
@@ -380,6 +383,14 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // Every file under a folder a write reaches whole (#2395): `git -C <tree> ls-files -z --cached
     // --others --exclude-standard -- :(top,literal)<folder>`, which names each file the test put under
     // it, tracked or not, and every file in the checkout for an empty folder (its top).
+    if (cmd === 'git' && args[0] === '-C' && args[2] === 'ls-files' && args[3] === '-z' && args[4] === '--cached' && args[5] === '--others' && args[6] === '--' && args.length >= 8) {
+      gitRuns.push(e.argv.join(' '))
+      if (ctl.endingFails) throw new Error('spawn git ENOENT')
+      const endings = args.slice(7).map(spec => String(spec).replace(/^:\(top,glob,icase\)\*\*\//, '').toLowerCase())
+      const under = `${args[1]}/`
+      const there = [...new Set([...Object.keys(files), ...(ctl.tracked ?? [])])].filter(f => f.startsWith(under)).map(f => f.slice(under.length))
+      return ok(there.filter(f => endings.some(ending => `/${f.toLowerCase()}/`.includes(`/${ending}/`))).map(f => `${f}\0`).join(''))
+    }
     if (cmd === 'git' && args[0] === '-C' && args[2] === 'ls-files' && args.length === 9 && args[4] === '--cached') {
       gitRuns.push(e.argv.join(' '))
       if (ctl.lsFilesFails) throw new Error('spawn git ENOENT')
@@ -428,7 +439,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   })
   on('fs.exists', ($, e) => {
     ctl.engineCall?.('fs.exists')
-    if (ctl.existsFails) throw new Error(`EIO: ${e.path}`)
+    if (ctl.existsFails || ctl.existsFailsAt?.(e.path)) throw new Error(`EIO: ${e.path}`)
     return { value: files[e.path] !== undefined || isOther(e.path) || Object.keys(files).some(f => f.startsWith(`${e.path}/`)) } as never
   })
   // What is at a path: a file the test put, a folder above one, or something else (#1765).

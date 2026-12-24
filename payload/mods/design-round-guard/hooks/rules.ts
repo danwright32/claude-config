@@ -1942,7 +1942,7 @@ export const MODULES_MAX = 32
 /** How deep shell scripts running scripts are followed (#2855): the script a command runs, and those it runs in turn. */
 export const SHELL_DEPTH = 2
 
-const SYNTAX_CHECK_FLAGS = /^-[enuvx]+$/
+const SYNTAX_CHECK_FLAGS = /^-[enux]+$/
 export const onlyChecksSyntax = (words: readonly string[], script: string): boolean => {
   const at = words.indexOf(script, 1)
   const flags = at < 0 ? [] : words.slice(1, at)
@@ -2531,7 +2531,13 @@ export const ownDefinitions = (commands: readonly RunCommand[], name: string): {
  * is read simply here, so the caller reads the result with mod-kit's pipeline and refuses any word
  * still naming what the function was handed.
  */
-export const calledWith = (body: string, values: readonly string[]): string | undefined => {
+export const calledWith = (body: string, values: readonly string[]): string | undefined =>
+  liveRewritten(body, /\$(?:([1-9])|\{([1-9])\}|[@*]|\{[@*]\})/y, m => {
+    const n = m[1] ?? m[2]
+    return n ? (values[Number(n) - 1] ?? OWN_NONE) : values.join(' ')
+  })
+
+const liveRewritten = (body: string, dollar: RegExp, put: (m: RegExpExecArray) => string | undefined): string | undefined => {
   let out = ''
   let quote: '"' | "'" | undefined
   for (let i = 0; i < body.length; i++) {
@@ -2555,18 +2561,66 @@ export const calledWith = (body: string, values: readonly string[]): string | un
     } else if (c === '<' && !quote && body[i + 1] === '<' && body[i + 2] !== '<' && body[i - 1] !== '<') {
       return undefined
     } else {
-      const m = c === '$' ? /^\$(?:([1-9])|\{([1-9])\}|[@*]|\{[@*]\})/.exec(body.slice(i, i + 4)) : null
-      if (!m) {
+      dollar.lastIndex = i
+      const m = c === '$' ? dollar.exec(body) : null
+      const text = m ? put(m) : undefined
+      if (!m || text === undefined) {
         out += c
         continue
       }
-      const n = m[1] ?? m[2]
-      out += n ? (values[Number(n) - 1] ?? OWN_NONE) : values.join(' ')
+      out += text
       i += m[0].length - 1
     }
   }
   return out
 }
+
+const LOCAL_TYPED = String.raw`(?:"[A-Za-z0-9_@%+:,./-]*"|[A-Za-z0-9_@%+:,./-]*)`
+const LOCAL_HANDED = String.raw`(?:"\$[1-9]"|"\$\{[1-9]\}"|\$[1-9]|\$\{[1-9]\})`
+const LOCALS_AT_TOP = new RegExp(String.raw`^(\s*)local((?:[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:=(?:${LOCAL_HANDED}|${LOCAL_TYPED}))?)+)[ \t]*(;|\n|$)`)
+const namedAlone = (name: string): RegExp => new RegExp(String.raw`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_])`)
+
+export const localsThrough = (body: string): { body: string; names: string[] } | undefined => {
+  const bound = new Map<string, string>()
+  let head = ''
+  let rest = body
+  for (let m = LOCALS_AT_TOP.exec(rest); m; m = LOCALS_AT_TOP.exec(rest)) {
+    const typed: string[] = []
+    for (const part of (m[2] as string).trim().split(/[ \t]+/)) {
+      const handed = /^([A-Za-z_][A-Za-z0-9_]*)="?\$\{?([1-9])\}?"?$/.exec(part)
+      if (!handed) typed.push(part)
+      else if (bound.has(handed[1] as string)) return undefined
+      else bound.set(handed[1] as string, handed[2] as string)
+    }
+    head += `${m[1]}${typed.length ? `local ${typed.join(' ')}` : ':'}${m[3]}`
+    rest = rest.slice(m[0].length)
+  }
+  if (!bound.size) return undefined
+  const written = liveRewritten(rest, /\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})/y, m => {
+    const n = bound.get((m[1] ?? m[2]) as string)
+    return n === undefined ? undefined : `\${${n}}`
+  })
+  if (written === undefined) return undefined
+  const counts = /\(\(|\$\[/.test(written)
+  for (const name of bound.keys()) {
+    if (new RegExp(String.raw`\$\{[#!]?${name}(?![A-Za-z0-9_])`).test(written)) return undefined
+    if (new RegExp(String.raw`\{${name}\}[<>]`).test(written)) return undefined
+    if (counts && namedAlone(name).test(written)) return undefined
+  }
+  return { body: head + written, names: [...bound.keys()] }
+}
+
+const setsName = (body: readonly RunCommand[], name: string): boolean => {
+  const assigns = new RegExp(String.raw`^${name}(?:\[[^\]]*\])?\+?=`)
+  return body.some(
+    c =>
+      [...c.words, ...(c.env ?? [])].some(w => assigns.test(w)) ||
+      ((OWN_SETS.has(c.words[0] ?? '') || OWN_SETS.has(ranBy(c))) && c.words.includes(name)) ||
+      (ranBy(c) === 'let' && c.words.some(w => namedAlone(name).test(w))),
+  )
+}
+
+export const isSuiteScript = (word: string): boolean => /^test-[^/]*\.sh$/.test(word.split('/').pop() ?? '')
 
 // Why a function's body is not read with a call's words in place (#3416), from mod-kit's pipeline
 // over it with bare assignments given as commands; undefined where it can be.
@@ -2622,44 +2676,6 @@ const wholeGroup = async (io: OwnCallIo, inner: string): Promise<readonly RunCom
  * at its own top, by the one reading and the same checks as a definition in the script (bodyOf). Its
  * calls count from that command on. A file read in is followed one file deep and no deeper.
  *
- * Everything this cannot tell is judged as before, as a run of a program the reader does not know:
- * - any name not defined exactly once, as `name() {` or `function name {` at the top of the text
- *   that holds it (in no branch, loop, group, case, subshell, substitution or function), as a
- *   command of its own (after no `&&`, `||` or `|`, which define it only sometimes or in a
- *   subshell), before every call; one the script unsets, or a script holding an alias; a name the
- *   script and a file it reads in both define, or two such files, in a function's body as much as
- *   at the top (a function that would define the name again once it is called);
- * - any name in a text whose reading for what stands at the top does not give back the commands
- *   the text gives read plain (#3461, `probe`, where the places a probe is written are listed): a
- *   probe written there changed how the text is read, so nothing in it is taken for the top;
- * - text that may run after the definition and that this reading cannot follow, wherever it is
- *   typed, since a function typed above the definition can be called below it: an eval anywhere in
- *   the script; a trap whose text the shell fills in (trapUnseen, #3460), anywhere in the script or
- *   in a file the guard read, on any signal, since which signals fire and when is not followed (a
- *   typed trap's text is read as the commands it runs, so it holds only where they do); a file the
- *   guard read, before the definition or after, that holds an eval, an
- *   alias, an unset or a file it reads in itself; a file the guard did not read, unless it is read
- *   in above the definition at the top of the script as a command of its own, where it has ended
- *   before the definition. NOT told: a function such a file defined under another name, called
- *   below the definition, could define the name again (docs/mods-design.md, "What may run after
- *   the definition", says what closing that was measured to cost);
- * - a helper from a file read in only sometimes (in a branch, a loop, a function, a subshell, after
- *   `&&`, in a pipe), read in twice, read in with words of its own, or from a file that may leave
- *   (`return`, `exit`) before the definition, or that holds an eval, an alias, an unset, a file it
- *   reads in itself or a trap whose text the shell fills in;
- * - a file read in by a path the guard cannot work out, from outside the script's folder, or one
- *   the command or a script it runs writes (readInFile);
- * - a call behind a program that runs its words (`timeout 5 run f`, `env`, `command`, `xargs`,
- *   `find -exec`, `bash -c`): that runs the program of that name, never the function. One such
- *   call, or one before the definition, among others with the same words holds them all;
- * - a body that is no `{ }` group this reading can find the end of, or is followed on its line by
- *   anything but a comment or a `;` (a redirect there is applied with each call's words), or holds a
- *   heredoc, a function, or shift, set, getopts, eval, source, trap, alias or unset;
- * - a body that keeps what it was handed in a variable (`local f="$1"`, `for f in "$@"`), names it
- *   in any other form (`${1:-x}`, `${@:2}`), runs it as a command, or hands it to a command the
- *   reader marks unread or one that runs its words later (RUNS_LATER);
- * - a word that joins what was handed to another value (`"$ROOT/$1"`), where the joined name has
- *   the shape of a file the guard holds.
  * `worth` says which paths the caller would hold: a run handing none of them is given back as it is.
  * What a body passes on through a pipe or standard input is not followed, as it is not in a line
  * typed whole. Not followed either: a command whose name is itself a variable, which could unset
@@ -2671,8 +2687,8 @@ const wholeGroup = async (io: OwnCallIo, inner: string): Promise<readonly RunCom
  * against the same limit, as each reading of it does: past the limit no more is read from the disk.
  */
 export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: readonly RunCommand[], runs: readonly HandedRun[] | undefined, worth: (path: string) => boolean): Promise<HandedRun[]> => {
-  type Own = { body?: string; end: number }
-  type Followed = Own & { body: string }
+  type Body = { body: string; end: number; through?: true }
+  type Own = Body & { mine: boolean }
   type Kept = { kept: Set<string>; firm: Set<string> }
   // Every text handed to a reader is counted against ownBudget, and past it nothing more is read.
   const budget = ownBudget(text)
@@ -3056,9 +3072,7 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
       } else if (first === 'eval') return undefined
     }
     const got = await bodyOf(from.unit, name, from.d)
-    if (!got) return undefined
-    if (got.body === undefined) return from.unit === script ? { end: got.end } : undefined
-    return { body: got.body, end: from.unit === script ? got.end : after }
+    return got && { ...got, end: from.unit === script ? got.end : after, mine: from.unit === script }
   }
   // Defined once, and by a command no pipe feeds: `echo x | run() { true; }` defines it in a subshell.
   const definedOnce = (u: Unit, name: string): number | undefined => {
@@ -3069,7 +3083,7 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
   // The body of the one definition of `name` a text types, `d` its place among that text's
   // commands, and the place of the brace that closes it; undefined where the body is not one this
   // reading reads with a call's words in place.
-  const bodyOf = async (u: Unit, name: string, d: number): Promise<Own | undefined> => {
+  const bodyOf = async (u: Unit, name: string, d: number): Promise<Body | undefined> => {
     const mine = u.typed.flatMap((t, i) => (t.name === name ? [i] : []))
     const t = mine.length === 1 ? u.typed[mine[0] as number] : undefined
     if (!t || !endsCommand(u.text, t.at) || !(await atTop(u)).has(mine[0] as number)) return undefined
@@ -3085,7 +3099,10 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
       if (inner === 'open' || !inner.every((c, i) => sameWords(u.commands[d + 1 + i]?.words, c.words)) || !sameWords(u.commands[d + 1 + inner.length]?.words, ['}'])) continue
       OWN_TAIL.lastIndex = p + 1
       if (!OWN_TAIL.test(u.text)) return undefined
-      return ownBodyRefused(await io.pipeline(body, true)) === undefined ? { body, end: d + 1 + inner.length } : { end: d + 1 + inner.length }
+      const through = localsThrough(body)
+      const read = await io.pipeline(through?.body ?? body, true)
+      if (ownBodyRefused(read) !== undefined || through?.names.some(n => setsName(read, n))) return undefined
+      return { body: through?.body ?? body, end: d + 1 + inner.length, ...(through ? { through: true as const } : {}) }
     }
     return undefined
   }
@@ -3110,8 +3127,8 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
     unread: undefined,
     runs,
   })
-  const kept = async (fn: Followed, values: readonly string[], marks: readonly string[], call: number, depth: number): Promise<Kept> => {
-    const all: Kept = { kept: new Set(marks), firm: new Set() }
+  const kept = async (fn: Own, values: readonly string[], marks: readonly string[], call: number, depth: number): Promise<Kept> => {
+    const all: Kept = { kept: new Set(marks), firm: new Set(marks) }
     const written = calledWith(fn.body, values)
     if (written === undefined) return all
     const cmds = await io.pipeline(written)
@@ -3133,16 +3150,8 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
     const read = await io.writes(written)
     const inner: HandedRun[] = []
     const rest: HandedRun[] = []
-    const loose: HandedRun[] = []
-    const callsIn = (r: HandedRun): RunCommand[] => cmds.filter(c => c.words[0] === r.script && r.args.every(a => c.words.slice(1).includes(a.word)))
-    for (const r of read.runs ?? []) {
-      const next = r.unknown && depth < OWN_DEPTH ? await own(r.script) : undefined
-      if (!next) rest.push(r)
-      else if (next.body !== undefined) inner.push(r)
-      else if (next.end < call && callsIn(r).length && callsIn(r).every(plainCall)) loose.push(r)
-      else rest.push(r)
-    }
-    for (const t of within(JSON.stringify({ ...read, runs: [...rest, ...loose] }), marks)) out.add(t)
+    for (const r of read.runs ?? []) (r.unknown && depth < OWN_DEPTH && (await own(r.script)) ? inner : rest).push(r)
+    for (const t of within(JSON.stringify({ ...read, runs: rest }), marks)) out.add(t)
     for (const t of within(
       JSON.stringify(
         followedTo(
@@ -3154,8 +3163,8 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
     ))
       firm.add(t)
     for (const r of inner) {
-      const next = (await own(r.script)) as Followed
-      const calls = callsIn(r)
+      const next = (await own(r.script)) as Own
+      const calls = cmds.filter(c => c.words[0] === r.script && r.args.every(a => c.words.slice(1).includes(a.word)))
       if (next.end >= call || !calls.length || !calls.every(plainCall)) {
         for (const t of within(JSON.stringify(r), marks)) {
           out.add(t)
@@ -3179,7 +3188,8 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
         for (const t of below.firm) firm.add(t)
       }
     }
-    return { kept: out, firm }
+    if (fn.through) for (const t of marks) if (values.includes(t)) out.add(t)
+    return { kept: out, firm: fn.mine ? firm : new Set(out) }
   }
   const keptWords = new Map<string, Promise<{ kept: string[]; firm: string[] }>>()
   // What is left of one run: itself where its program is no function of the script, or where one
@@ -3188,8 +3198,6 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
     const fn = r.unknown && r.args.some(a => a.path !== undefined && worth(a.path)) ? await own(r.script) : undefined
     const calls = fn ? callsOf(r) : []
     if (!fn || !calls.length || !calls.every(k => k > fn.end && plainCall(commands[k] as RunCommand))) return r
-    if (fn.body === undefined) return { ...r, args: r.args.map(a => (a.path === undefined ? a : { ...a, ownUnfollowed: true as const })) }
-    const followed = fn as Followed
     const keep = new Set<string>()
     const firm = new Set<string>()
     const said = r.args.map(a => `${a.word}\t${a.path ?? ''}`).join('\n')
@@ -3211,7 +3219,7 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
             of.set(mark, w)
             return mark
           })
-          const got = await kept(followed, values, marks, k, 0)
+          const got = await kept(fn, values, marks, k, 0)
           return { kept: [...got.kept].map(t => of.get(t) as string), firm: [...got.firm].map(t => of.get(t) as string) }
         })()
         keptWords.set(key, words)

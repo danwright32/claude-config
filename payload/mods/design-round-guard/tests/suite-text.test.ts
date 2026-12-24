@@ -242,7 +242,7 @@ test("#5709: a shell's -n syntax check of a script, which runs nothing, runs una
     'bash -n tools/writes.sh',
     'sh -n tools/writes.sh',
     'zsh -n tools/writes.sh',
-    'bash -nv tools/writes.sh',
+    'bash -nx tools/writes.sh',
     'bash -n payload/hooks/test-whole.sh',
     'cd payload/hooks && bash -n test-whole.sh && echo syntax ok',
   ]
@@ -250,10 +250,13 @@ test("#5709: a shell's -n syntax check of a script, which runs nothing, runs una
   expect(w.ran.length).toBe(commands.length)
 })
 
-test('#5709: a shell that runs the script is held as before, and so is -n beside +n, beside an option other than -e, -u, -v or -x, or with a run after the syntax check', withKit, async ($, on) => {
+test('#5709: a shell that runs the script is held as before, and so is -n beside +n, beside an option other than -e, -u or -x (-v prints the script, which a shell after a pipe would run), or with a run after the syntax check', withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n" } })
   for (const command of [
     'bash tools/writes.sh',
+    'bash -nv tools/writes.sh',
+    'bash -nv tools/writes.sh 2>&1 | bash',
+    'bash -n -v tools/writes.sh 2>&1 | sh',
     'bash -x tools/writes.sh',
     'bash -i -n tools/writes.sh',
     'bash -ni tools/writes.sh',
@@ -266,7 +269,11 @@ test('#5709: a shell that runs the script is held as before, and so is -n beside
   expect(w.ran).toEqual([])
 })
 
-test("#5709: a suite's own helper the guard cannot follow, handed a screen file name that is neither on disk nor tracked, runs unasked", withKit, async ($, on) => {
+const heldAll = async ($: Parameters<typeof call>[0], scripts: Record<string, string>) => {
+  for (const path of Object.keys(scripts)) expect({ path, held: (await run($, path)).includes(SKIP_QUESTION) }).toEqual({ path, held: true })
+}
+
+test("#5709: a suite's own helper, read whole and followed to no write of a screen file name it is handed, runs unasked where no file on disk or tracked in the checkout ends with that name", withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', ...REMOVAL_SUITES } })
   w.ctl.untracked = FIXTURE_NAMES.flatMap(n => [`${HOOKS}/${n}`, `/w/slate/${n}`])
   const commands = Object.keys(REMOVAL_BODIES).flatMap(name => [`cd payload/hooks && bash test-${name}.sh`, `bash payload/hooks/test-${name}.sh`])
@@ -274,7 +281,7 @@ test("#5709: a suite's own helper the guard cannot follow, handed a screen file 
   expect(w.ran.length).toBe(commands.length)
 })
 
-test('#5709: the same helper handed a screen file that is on disk is held for that file, and not for the name beside it that is neither on disk nor tracked', withKit, async ($, on) => {
+test('#5709: the same helper handed a screen file that is on disk is held for that file, and not for the name beside it that no file ends with', withKit, async ($, on) => {
   const names = Object.keys(REMOVAL_BODIES)
   const onDisk = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', ...REMOVAL_SUITES, [`${HOOKS}/a.jsx`]: 'export const A = 1\n' } })
   onDisk.ctl.untracked = FIXTURE_NAMES.map(n => `${HOOKS}/${n}`)
@@ -295,21 +302,108 @@ test('#5709: the same helper handed a screen file git tracks that is not on disk
   expect(w.ran).toEqual([])
 })
 
-test('#5709: the same helper is held where git cannot say whether the file is tracked', withKit, async ($, on) => {
-  const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', ...REMOVAL_SUITES } })
-  w.ctl.untracked = FIXTURE_NAMES.map(n => `${HOOKS}/${n}`)
-  w.ctl.lsFilesFails = true
-  for (const name of Object.keys(REMOVAL_BODIES)) expect(await heldOf($, `cd payload/hooks && bash test-${name}.sh`)).toEqual({ command: `cd payload/hooks && bash test-${name}.sh`, held: true })
+const ELSEWHERE: Record<string, { files?: Record<string, string>; tracked?: string[] }> = {
+  'tracked and not on disk': { tracked: ['/w/slate/src/components/a.jsx'] },
+  'on disk, in another case of letters': { files: { '/w/slate/build/out/A.JSX': 'x\n' } },
+}
+for (const [where, has] of Object.entries(ELSEWHERE))
+  test(`#5709: the same helper is held for a name that a file elsewhere in the checkout ends with (${where}), and not for the name beside it`, withKit, async ($, on) => {
+    const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', ...REMOVAL_SUITES, ...(has.files ?? {}) } })
+    w.ctl.untracked = FIXTURE_NAMES.map(n => `${HOOKS}/${n}`)
+    if (has.tracked) w.ctl.tracked = has.tracked
+    for (const name of Object.keys(REMOVAL_BODIES)) {
+      const said = refusalOf(await call($, { tool: 'Bash', command: `cd payload/hooks && bash test-${name}.sh` }))
+      expect({ name, held: said.includes(SKIP_QUESTION), names: said.includes('payload/hooks/a.jsx'), spares: !said.includes('a.swift') }).toEqual({ name, held: true, names: true, spares: true })
+    }
+    expect(w.ran).toEqual([])
+  })
+
+const CANNOT_SAY: Record<string, (w: ReturnType<typeof world>) => void> = {
+  'git cannot say whether the file is tracked': w => {
+    w.ctl.lsFilesFails = true
+  },
+  'git cannot say whether a file ends with the name': w => {
+    w.ctl.endingFails = true
+  },
+  'the disk cannot say whether the file is there': w => {
+    w.ctl.existsFailsAt = path => FIXTURE_NAMES.some(n => path === `${HOOKS}/${n}`)
+  },
+}
+for (const [what, set] of Object.entries(CANNOT_SAY))
+  test(`#5709: the same helper is held where ${what}`, withKit, async ($, on) => {
+    const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', ...REMOVAL_SUITES } })
+    w.ctl.untracked = FIXTURE_NAMES.map(n => `${HOOKS}/${n}`)
+    set(w)
+    for (const name of Object.keys(REMOVAL_BODIES)) expect(await heldOf($, `cd payload/hooks && bash test-${name}.sh`)).toEqual({ command: `cd payload/hooks && bash test-${name}.sh`, held: true })
+    expect(w.ran).toEqual([])
+  })
+
+const NEW_NAMES = ['app/new.css', 'app/new.tsx', 'new.css', 'new.tsx'].map(n => `/w/slate/${n}`)
+
+test('#5709: a helper that would change a screen file that is there, under a folder it types or holds in a variable, is held whatever name it is handed it by', withKit, async ($, on) => {
+  const scripts: Record<string, string> = {
+    'tools/test-typed-folder.sh': 'update(){ local f="$1"; prettier --write "src/components/$f"; }\nupdate Button.tsx',
+    'tools/test-typed-folder-sed.sh': 'save(){ local f="$1"; sed -i "" s/x/y/ "app/$f"; }\nsave page.tsx',
+    'tools/test-held-folder.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave page.tsx',
+    'tools/test-held-folder-local.sh': 'save(){ local f="$1"; sed -i "" s/x/y/ "$ROOT/$f"; }\nsave page.tsx',
+    'tools/test-held-folder-deep.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave components/Button.tsx',
+    'tools/test-drops.sh': 'drop(){ local f="$1"; rm -f "$ROOT/$f"; }\ndrop page.tsx',
+    'tools/test-puts-back.sh': 'back(){ local f="$1"; git -C "$ROOT" checkout HEAD~1 -- "$f"; }\nback page.tsx',
+    'tools/test-subshell-cd.sh': 'save(){ local f="$1"; (cd "$ROOT" && sed -i "" s/x/y/ "$f"); }\nsave page.tsx',
+    'tools/test-second-helper.sh': 'put(){ local f="$1"; sed -i "" s/x/y/ "$f"; }\nsave(){ put "app/$1"; }\nsave page.tsx',
+    'tools/test-second-helper-held.sh': 'put(){ local f="$1"; sed -i "" s/x/y/ "$f"; }\nsave(){ put "$ROOT/$1"; }\nsave page.tsx',
+    'tools/test-finds.sh': 'fix(){ local n="$1"; find "$ROOT" -name "$n" -exec sed -i "" s/x/y/ {} +; }\nfix page.tsx',
+    'tools/test-generates.sh': 'gen(){ node scripts/gen.mjs "$1"; }\ngen Button.tsx',
+    'tools/test-prints-existing.sh': 'say(){ local f="$1"; echo "row $f"; }\nsay app/page.tsx',
+  }
+  const w = world($, on, { files: { ...files(scripts), '/w/slate/src/components/Button.tsx': 'x\n' } })
+  w.ctl.untracked = ['Button.tsx', 'page.tsx', 'components/Button.tsx'].map(n => `/w/slate/${n}`)
+  await heldAll($, scripts)
   expect(w.ran).toEqual([])
 })
 
-const NEW_NAMES = ['app/new.css', 'app/new.tsx', 'new.css'].map(n => `/w/slate/${n}`)
-
-test('#5709, the accepted loosening: a helper the guard cannot follow that writes a new screen file by the name it was handed runs unasked', withKit, async ($, on) => {
+test('#5709: only a suite is read this way: the same helper in a script not named test-*.sh is held as before', withKit, async ($, on) => {
+  const body = 'save(){ printf x > "$ROOT/$1"; }\nsave app/new.css'
   const scripts: Record<string, string> = {
-    'tools/test-kept-new.sh': 'save(){ local f="$1"; printf x > "$f"; }\nsave app/new.css',
-    'tools/test-trimmed-new.sh': 'save(){ printf x > "${1%.bak}"; }\nsave app/new.css',
+    'tools/batch-edit.sh': body,
+    'tools/scaffold.sh': 'update(){ local f="$1"; printf x > "$ROOT/$f"; }\nupdate app/new.tsx',
+    'tests/helper.sh': body,
+    'tools/latest-x.sh': body,
+    'tools/test-x.bash': body,
+    'payload/hooks/removal.sh': suiteOf(REMOVAL_BODIES.whole as string[], REMOVAL_ROWS),
+  }
+  const w = world($, on, { files: files(scripts) })
+  w.ctl.untracked = [...NEW_NAMES, ...FIXTURE_NAMES.map(n => `/w/slate/${n}`)]
+  await heldAll($, scripts)
+  expect(w.ran).toEqual([])
+})
+
+test('#5709: a helper whose body is not read whole is held as before, whatever the disk and git hold', withKit, async ($, on) => {
+  const scripts: Record<string, string> = {
+    'tools/test-default.sh': 'save(){ printf x > "$ROOT/${1:-x}"; }\nsave app/new.css',
+    'tools/test-trimmed.sh': 'save(){ printf x > "$ROOT/${1%.bak}"; }\nsave app/new.css',
+    'tools/test-shifts.sh': 'save(){ local root="$1"; shift; printf x > "$root/$1"; }\nsave out app/new.css',
+    'tools/test-loops.sh': 'save(){ for f in "$@"; do printf x > "$ROOT/$f"; done; }\nsave app/new.css',
+    'tools/test-heredoc.sh': 'save(){\n  cat > "$ROOT/$1" <<EOF\nx\nEOF\n}\nsave app/new.css',
+    'tools/test-plain-variable.sh': 'save(){ f="$1"; printf x > "$ROOT/$f"; }\nsave app/new.css',
+    'tools/test-set-again.sh': 'save(){ local f="$1"; f=app/page.tsx; printf x > "$ROOT/$f"; }\nsave app/new.css',
+    'tools/test-read-over.sh': 'save(){ local f="$1"; read -r f < list.txt; printf x > "$ROOT/$f"; }\nsave app/new.css',
+    'tools/test-swaps-ending.sh': 'save(){ local f="$1"; sed -i "" s/x/y/ "$ROOT/${f%.css}.tsx"; }\nsave app/new.css',
+    'tools/test-local-late.sh': 'save(){ echo start; local f="$1"; printf x > "$ROOT/$f"; }\nsave app/new.css',
+    'tools/test-unread-inner.sh': 'put(){ for f in "$@"; do printf x > "$ROOT/$f"; done; }\nsave(){ put "$1"; }\nsave app/new.css',
+  }
+  const w = world($, on, { files: files(scripts) })
+  w.ctl.untracked = NEW_NAMES
+  await heldAll($, scripts)
+  expect(w.ran).toEqual([])
+})
+
+test('#5709, the accepted loosening: a suite helper that writes a new screen file by the name it was handed, under a folder the guard cannot read, or hands the name to a script, runs unasked', withKit, async ($, on) => {
+  const scripts: Record<string, string> = {
     'tools/test-joined-new.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave app/new.css',
+    'tools/test-kept-joined-new.sh': 'save(){ local f="$1" label="$2"; printf x > "$ROOT/$f"; echo "$label"; }\nsave app/new.css row',
+    'tools/test-script-new.sh': 'check(){ local f="$1"; python3 "$READER" check "$f"; }\ncheck app/new.tsx',
+    'tools/test-prints-new.sh': 'say(){ local f="$1"; echo "row $f"; }\nsay app/new.tsx',
   }
   const w = world($, on, { files: files(scripts) })
   w.ctl.untracked = NEW_NAMES
@@ -318,38 +412,51 @@ test('#5709, the accepted loosening: a helper the guard cannot follow that write
 })
 
 test('#5709: a new screen file name is held as before where the helper is followed to a write of it or to a program handed it, where a program is handed it, and where the name may run a program', withKit, async ($, on) => {
+  const soft = 'save(){ printf x > "$ROOT/$1"; }'
   const scripts: Record<string, string> = {
     'tools/test-writes-new.sh': 'save(){ printf x > "$1"; }\nsave app/new.css',
+    'tools/test-kept-writes-new.sh': 'save(){ local f="$1"; printf x > "$f"; }\nsave app/new.css',
     'tools/test-formats-new.sh': 'fmt(){ prettier --write "$1"; }\nfmt app/new.tsx',
+    'tools/test-kept-formats-new.sh': 'fmt(){ local f="$1"; prettier --write "$f"; }\nfmt app/new.tsx',
     'tools/test-typed-join-new.sh': 'save(){ printf x > "app/$1"; }\nsave new.css',
+    'tools/test-kept-typed-join-new.sh': 'save(){ local f="$1"; printf x > "app/$f"; }\nsave new.css',
     'tools/test-inner-writes-new.sh': 'put(){ printf x > "$1"; }\nsave(){ put "$1"; }\nsave app/new.css',
+    'tools/test-inner-typed-join-new.sh': 'put(){ local f="$1"; printf x > "$ROOT/$f"; }\nsave(){ put "app/$1"; }\nsave new.css',
     'tools/test-program-new.sh': 'prettier --write app/new.tsx',
     'tools/test-mystery-new.sh': 'mystery app/new.tsx',
-    'tools/test-before-new.sh': 'save app/new.css\nsave(){ local f="$1"; printf x > "$f"; }',
-    'tools/test-behind-new.sh': 'save(){ local f="$1"; printf x > "$f"; }\ntimeout 5 save app/new.css',
-    'tools/test-branch-new.sh': 'if [ -n "$X" ]; then\n  save(){ local f="$1"; printf x > "$f"; }\nfi\nsave app/new.css',
-    'tools/test-twice-new.sh': 'save(){ local f="$1"; printf x > "$f"; }\nsave(){ echo "$1"; }\nsave app/new.css',
-    'tools/test-subshell-new.sh': 'save(){ local f="$1"; printf x > "$f"; } | cat\nsave app/new.css',
-    'tools/test-eval-new.sh': 'save(){ local f="$1"; printf x > "$f"; }\neval "$LATER"\nsave app/new.css',
+    'tools/test-before-new.sh': `save app/new.css\n${soft}`,
+    'tools/test-behind-new.sh': `${soft}\ntimeout 5 save app/new.css`,
+    'tools/test-branch-new.sh': `if [ -n "$X" ]; then\n  ${soft}\nfi\nsave app/new.css`,
+    'tools/test-twice-new.sh': `${soft}\nsave(){ echo "$1"; }\nsave app/new.css`,
+    'tools/test-subshell-new.sh': `${soft} | cat\nsave app/new.css`,
+    'tools/test-eval-new.sh': `${soft}\neval "$LATER"\nsave app/new.css`,
   }
   const w = world($, on, { files: files(scripts) })
   w.ctl.untracked = NEW_NAMES
-  for (const path of Object.keys(scripts)) expect({ path, held: (await run($, path)).includes(SKIP_QUESTION) }).toEqual({ path, held: true })
+  await heldAll($, scripts)
   expect(w.ran).toEqual([])
 })
 
-test('#5709: a helper the guard cannot follow is held as before where the folder its script runs in cannot be followed', withKit, async ($, on) => {
-  const w = world($, on, { files: files({ 'tools/test-kept-new.sh': 'save(){ local f="$1"; printf x > "$f"; }\nsave app/new.css' }) })
+test('#5709: a helper from a file the suite reads in is held as before', withKit, async ($, on) => {
+  const scripts: Record<string, string> = { 'tools/test-read-in-new.sh': '. tools/lib-save.sh\nsave app/new.css', 'tools/lib-save.sh': 'save(){ printf x > "$ROOT/$1"; }' }
+  const w = world($, on, { files: files(scripts) })
   w.ctl.untracked = NEW_NAMES
-  expect(refusalOf(await call($, { tool: 'Bash', command: 'cd "$SOMEWHERE" && bash /w/slate/tools/test-kept-new.sh' }))).not.toBe('')
+  expect({ held: (await run($, 'tools/test-read-in-new.sh')).includes(SKIP_QUESTION) }).toEqual({ held: true })
   expect(w.ran).toEqual([])
 })
 
-test("#5709: a new file among a mod's hooks, handed to a helper the guard cannot follow, is judged as before, once the command ran", withKit, async ($, on) => {
+test('#5709: a suite helper is held as before where the folder its script runs in cannot be followed', withKit, async ($, on) => {
+  const w = world($, on, { files: files({ 'tools/test-joined-new.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave app/new.css' }) })
+  w.ctl.untracked = NEW_NAMES
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'cd "$SOMEWHERE" && bash /w/slate/tools/test-joined-new.sh' }))).not.toBe('')
+  expect(w.ran).toEqual([])
+})
+
+test("#5709: a new file among a mod's hooks, handed to a suite helper that is followed to no write of it, is judged as before, once the command ran", withKit, async ($, on) => {
   const hook = '/w/slate/payload/mods/demo/hooks/new.tsx'
-  const w = world($, on, { files: { ...files({ 'tools/test-kept-hook.sh': 'save(){ local f="$1"; printf x > "$f"; }\nsave payload/mods/demo/hooks/new.tsx' }), '/w/slate/payload/mods/demo/.claude-plugin/plugin.json': '{ "name": "demo" }\n' } })
+  const w = world($, on, { files: { ...files({ 'tools/test-joined-hook.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave payload/mods/demo/hooks/new.tsx' }), '/w/slate/payload/mods/demo/.claude-plugin/plugin.json': '{ "name": "demo" }\n' } })
   w.ctl.untracked = [hook]
   w.ctl.shell = { [hook]: 'export const New = () => <Text>new</Text>\n' }
-  const said = await run($, 'tools/test-kept-hook.sh')
+  const said = await run($, 'tools/test-joined-hook.sh')
   expect({ asked: said.includes(SKIP_QUESTION), names: said.includes('payload/mods/demo/hooks/new.tsx'), ran: w.ran.length }).toEqual({ asked: true, names: true, ran: 1 })
 })

@@ -4615,11 +4615,11 @@ test('#3017: a hook file of a mod that draws nothing is judged as code beside a 
   expect(changeOf(conflicted, 'row.ts', undefined, "export const row = (t: string) => [{ text: t, color: 'warning' }]\n", [])).toBe('look')
 })
 
-test("#5709: scriptOf reads a shell's -n syntax check, alone or beside -e, -u, -v or -x, as running no script, and every other shell command as before", () => {
+test("#5709: scriptOf reads a shell's -n syntax check, alone or beside -e, -u or -x, as running no script, and every other shell command as before", () => {
   const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c))
-  for (const command of ['bash -n x.sh', 'sh -n x.sh', 'zsh -n x.sh', 'dash -n x.sh', 'ksh -n x.sh', 'bash -nv x.sh', 'bash -e -n -x x.sh', 'bash -xnu x.sh arg', '/bin/bash -n ./x.sh'])
+  for (const command of ['bash -n x.sh', 'sh -n x.sh', 'zsh -n x.sh', 'dash -n x.sh', 'ksh -n x.sh', 'bash -nu x.sh', 'bash -e -n -x x.sh', 'bash -xnu x.sh arg', '/bin/bash -n ./x.sh'])
     expect({ command, runs: of(command).filter(r => r !== undefined) }).toEqual({ command, runs: [] })
-  for (const command of ['bash x.sh', 'bash -x x.sh', 'bash -e x.sh', 'bash +n x.sh', 'bash -n +n x.sh', 'bash -ni x.sh', 'bash -i -n x.sh', 'bash -n -- x.sh', 'bash -n -o posix x.sh', 'bash --norc -n x.sh', 'bash x.sh -n'])
+  for (const command of ['bash x.sh', 'bash -x x.sh', 'bash -e x.sh', 'bash -nv x.sh', 'bash -n -v x.sh', 'bash -vn x.sh', 'bash +n x.sh', 'bash -n +n x.sh', 'bash -ni x.sh', 'bash -i -n x.sh', 'bash -n -- x.sh', 'bash -n -o posix x.sh', 'bash --norc -n x.sh', 'bash x.sh -n'])
     expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
   expect(of('python3 -n x.py')).toEqual([{ word: 'x.py' }])
   expect(of('bash -n x.sh && bash x.sh').filter(r => r !== undefined)).toEqual([{ word: 'x.sh', shell: true }])
@@ -4637,31 +4637,29 @@ const ownMarked = async (text: string): Promise<string[]> => {
     .map(h => `${h.program} ${h.path}${h.ownUnfollowed ? ' unfollowed' : ''}`)
 }
 
-test("#5709: a name handed to the script's own function is marked unfollowed only where that function is surely the script's own and its body is not followed to a write or to a program", async () => {
+test("#5709: a name handed to the script's own function is marked unfollowed only where that function is the script's own, its body is read whole, and the reading follows the name to no write of it and no program the reader does not know", async () => {
   const unfollowed = ['run /s/app/page.tsx unfollowed']
   for (const text of [
-    'run() { local f="$1"; mystery "$f"; }\nrun app/page.tsx\n',
-    'run() {\n  f=$1\n  mystery "$f"\n}\nrun app/page.tsx\n',
-    'run() { for f in "$@"; do mystery "$f"; done; }\nrun app/page.tsx\n',
-    'run() { shift; mystery "$1"; }\nrun x app/page.tsx\n',
-    'run() { mystery "${1:-x}"; }\nrun app/page.tsx\n',
-    'run() { printf x > "${1%.bak}"; }\nrun app/page.tsx\n',
     'run() { printf x > "$ROOT/$1"; }\nrun app/page.tsx\n',
     'run() { rm -f "$ROOT/$1"; }\nrun app/page.tsx\n',
     'run() { python3 "$READER" check "$1"; }\nrun app/page.tsx\n',
     'run() { python3 lib/reads.py check "$1"; }\nrun app/page.tsx\n',
     'run() { git -C "$UNIT" diff -- "$1" | python3 "$READER" check "$1"; }\nrun app/page.tsx\n',
     'run() { npx prettier --write "$1"; }\nrun app/page.tsx\n',
-    'keep() { local f="$1"; mystery "$f"; }\nrun() { keep "$1"; }\nrun app/page.tsx\n',
-    'run() { later "$1"; }\nlater() { local f="$1"; mystery "$f"; }\nrun app/page.tsx\n',
     'run() { "$CMD" "$1"; }\nrun app/page.tsx\n',
     'run() { "$1" --fix; }\nrun app/page.tsx\n',
-    'run() {\n  cat > "$1" <<EOF\nx\nEOF\n}\nrun app/page.tsx\n',
+    'run() { local f="$1"; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() {\n  local f="$1" label="$2" got=no\n  printf x > "$ROOT/${f}"\n  echo "$label"\n}\nrun app/page.tsx row\n',
+    'run() {\n  local f=$1\n  local label=${2}\n  git -C "$UNIT" add -- "$f"\n}\nrun app/page.tsx row\n',
+    'run() { local f="$1"; echo "row $f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; rm -f "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'keep() { local f="$1"; printf x > "$ROOT/$f"; }\nrun() { keep "$1"; }\nrun app/page.tsx\n',
+    'later() { printf x > "$ROOT/$1"; }\nrun() { later "$1"; }\nrun app/page.tsx\n',
   ])
     expect({ text, left: await ownMarked(text) }).toEqual({ text, left: unfollowed })
 })
 
-test("#5709: a name handed to the script's own function is not marked where its body is followed to a write of it or to a program handed it, where the name is joined to typed text, or where the name may run a program", async () => {
+test("#5709: a name handed to the script's own function is not marked where its body is followed to a write of it or to a program handed it, where the body is not read whole, where the name is joined to typed text, or where the name may run a program", async () => {
   const held = ['run /s/app/page.tsx']
   for (const text of [
     'run() { someunknownprogram "$@"; }\nrun app/page.tsx\n',
@@ -4674,20 +4672,59 @@ test("#5709: a name handed to the script's own function is not marked where its 
     'run() { ROOT=app; echo x > "$ROOT/$1"; }\nrun app/page.tsx\n',
     'put() { echo x > "$1"; }\nrun() { put "$1"; }\nrun app/page.tsx\n',
     'run() { xargs touch "$1"; }\nrun app/page.tsx\n',
-    'run() { later "$1"; }\nrun app/page.tsx\nlater() { local f="$1"; mystery "$f"; }\n',
-    'run app/page.tsx\nrun() { local f="$1"; mystery "$f"; }\n',
-    'run() { local f="$1"; mystery "$f"; }\ntimeout 5 run app/page.tsx\n',
-    'if [ -n "$X" ]; then\n  run() { local f="$1"; mystery "$f"; }\nfi\nrun app/page.tsx\n',
-    'run() { local f="$1"; mystery "$f"; }\nrun() { echo "$1"; }\nrun app/page.tsx\n',
-    'run() { local f="$1"; mystery "$f"; } | cat\nrun app/page.tsx\n',
-    'run() { local f="$1"; mystery "$f"; } > "$1"\nrun app/page.tsx\n',
-    'run() { local f="$1"; mystery "$f"; }\neval "$LATER"\nrun app/page.tsx\n',
-    'run() { local f="$1"; mystery "$f"; }\nunset -f run\nrun app/page.tsx\n',
+    'run() { local f="$1"; mystery "$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; prettier --write "$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; echo x > "$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; rm -f "$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; git checkout HEAD~1 -- "$f"; }\nrun app/page.tsx\n',
+    'keep() { local f="$1"; mystery "$f"; }\nrun() { keep "$1"; }\nrun app/page.tsx\n',
+    'later() { local f="$1"; mystery "$f"; }\nrun() { later "$1"; }\nrun app/page.tsx\n',
+    'run() {\n  f=$1\n  printf x > "$ROOT/$f"\n}\nrun app/page.tsx\n',
+    'run() { for f in "$@"; do printf x > "$ROOT/$f"; done; }\nrun app/page.tsx\n',
+    'run() { shift; printf x > "$ROOT/$1"; }\nrun x app/page.tsx\n',
+    'run() { local root="$1"; shift; printf x > "$root/$1"; }\nrun x app/page.tsx\n',
+    'run() { printf x > "$ROOT/${1:-x}"; }\nrun app/page.tsx\n',
+    'run() { printf x > "$ROOT/${1%.bak}"; }\nrun app/page.tsx\n',
+    'run() {\n  cat > "$ROOT/$1" <<EOF\nx\nEOF\n}\nrun app/page.tsx\n',
+    'run() {\n  local f="$1"\n  cat > "$ROOT/$f" <<EOF\nx\nEOF\n}\nrun app/page.tsx\n',
+    'run() { local f="$1"; f=app/site.css; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; f+=.bak; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; read -r f < list.txt; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; while read -r f; do printf x > "$ROOT/$f"; done < list.txt; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; for f in a b; do printf x > "$ROOT/$f"; done; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; printf -v f %s x; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; local f; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; printf x > "$ROOT/${f%.jsx}.tsx"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; printf x > "$ROOT/${f:-x}"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; (( f = 1 )); printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1" f="$2"; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { echo start; local f="$1"; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local -r f="$1"; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local f="${1:-x}"; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local f="$1.bak"; printf x > "$ROOT/$f"; }\nrun app/page.tsx\n',
+    'run() { local all="$@"; printf x > "$ROOT/$all"; }\nrun app/page.tsx\n',
+    'run() { later "$1"; }\nrun app/page.tsx\nlater() { printf x > "$ROOT/$1"; }\n',
+    'run app/page.tsx\nrun() { printf x > "$ROOT/$1"; }\n',
+    'run() { printf x > "$ROOT/$1"; }\ntimeout 5 run app/page.tsx\n',
+    'if [ -n "$X" ]; then\n  run() { printf x > "$ROOT/$1"; }\nfi\nrun app/page.tsx\n',
+    'run() { printf x > "$ROOT/$1"; }\nrun() { echo "$1"; }\nrun app/page.tsx\n',
+    'run() { printf x > "$ROOT/$1"; } | cat\nrun app/page.tsx\n',
+    'run() { printf x > "$ROOT/$1"; } > "$1"\nrun app/page.tsx\n',
+    'run() { printf x > "$ROOT/$1"; }\neval "$LATER"\nrun app/page.tsx\n',
+    'run() { printf x > "$ROOT/$1"; }\nunset -f run\nrun app/page.tsx\n',
     'run() { eval "$1"; }\nrun app/page.tsx\n',
   ])
     expect({ text, left: await ownMarked(text) }).toEqual({ text, left: held })
-  expect(await ownMarked('run() { echo x > "app/$1"; }\nrun page.tsx\n')).toEqual(['run /s/page.tsx'])
+  for (const text of [
+    'run() { echo x > "app/$1"; }\nrun page.tsx\n',
+    'run() { local f="$1"; echo x > "app/$f"; }\nrun page.tsx\n',
+    'run() { local f="$1"; prettier --write "src/components/$f"; }\nrun page.tsx\n',
+    'put() { local f="$1"; sed -i s/a/b/ "$f"; }\nrun() { put "app/$1"; }\nrun page.tsx\n',
+    'put() { for f in "$@"; do echo x > "$f"; done; }\nrun() { put "app/$1"; }\nrun page.tsx\n',
+  ])
+    expect({ text, left: await ownMarked(text) }).toEqual({ text, left: ['run /s/page.tsx'] })
   expect(await ownMarked('prettier --write app/page.tsx\nmystery app/page.tsx\n')).toEqual(['prettier /s/app/page.tsx', 'mystery /s/app/page.tsx'])
+  expect(await ownMarked('run() { echo "row $1"; }\nrun app/page.tsx\n')).toEqual([])
 })
 
 test('#5709: a helper a file the script reads in defines is never marked unfollowed', async () => {
@@ -4701,6 +4738,39 @@ test('#5709: a helper a file the script reads in defines is never marked unfollo
     const runs = await withoutOwnCalls(io, text, pipelineIn(text, '/s', '/h') as readonly RunCommand[], commandWrites(text, '/s', '/h').runs as never, p => allRules.shapeKind(p) !== null)
     return handedToUnknown(runs).map(h => `${h.program} ${h.path}${h.ownUnfollowed ? ' unfollowed' : ''}`)
   }
+  expect(await left('run() { printf x > "$ROOT/$1"; }\n')).toEqual(['run /s/app/page.tsx'])
+  expect(await left('run() { local f="$1"; printf x > "$ROOT/$f"; }\n')).toEqual(['run /s/app/page.tsx'])
   expect(await left('run() { local f="$1"; mystery "$f"; }\n')).toEqual(['run /s/app/page.tsx'])
   expect(await left('run() { echo "$1"; }\n')).toEqual([])
+})
+
+test('#5709: localsThrough writes what a function was handed in place of a local that only names it, and gives nothing where the local may hold anything else', () => {
+  expect(allRules.localsThrough(' local f="$1"; printf x > "$ROOT/$f"; ')).toEqual({ body: ' :; printf x > "$ROOT/${1}"; ', names: ['f'] })
+  expect(allRules.localsThrough('\n  local want="$1" name=${3} got=no\n  local rc\n  echo "$want ${name} $got $names" \'$name\' # $name\n')).toEqual({
+    body: '\n  local got=no\n  local rc\n  echo "${1} ${3} $got $names" \'$name\' # $name\n',
+    names: ['want', 'name'],
+  })
+  for (const body of [
+    ' printf x > "$1"; ',
+    ' local got=no; echo "$got"; ',
+    ' echo start; local f="$1"; echo "$f"; ',
+    ' local f="$1" f="$2"; echo "$f"; ',
+    ' local f="$1"; echo "${f%.jsx}"; ',
+    ' local f="$1"; echo "${#f}"; ',
+    ' local f="$1"; echo "${!f}"; ',
+    ' local f="$1"; exec {f}>log; ',
+    ' local f="$1"; (( f++ )); ',
+    ' local f="$1.bak"; echo "$f"; ',
+    ' local -r f="$1"; echo "$f"; ',
+    ' local f="$@"; echo "$f"; ',
+    '\n  local f="$1"\n  cat <<EOF\n$f\nEOF\n',
+  ])
+    expect({ body, through: allRules.localsThrough(body) }).toEqual({ body, through: undefined })
+})
+
+test('#5709: isSuiteScript is a shell script named test-*.sh, in any folder, and no other file', () => {
+  for (const word of ['test-x.sh', 'payload/hooks/test-require-tests.sh', './tests/test-mods.sh', '/w/slate/tools/test-a.b.sh', '"$HERE"/test-x.sh'.replace(/"/g, '')])
+    expect({ word, suite: allRules.isSuiteScript(word) }).toEqual({ word, suite: true })
+  for (const word of ['x.sh', 'tools/batch-edit.sh', 'tests/helper.sh', 'test-x.bash', 'test-x.sh.bak', 'latest-x.sh', 'test-dir/x.sh', 'tools/test.sh', 'guard.test.ts', 'Test-x.sh', ''])
+    expect({ word, suite: allRules.isSuiteScript(word) }).toEqual({ word, suite: false })
 })
