@@ -1335,7 +1335,9 @@ KERNEL_KEPT = 2000  # how many lines that may be the run's a reader keeps to jud
 KERNEL_PROBE_PORT = 19000  # the reader's own connections go to the ports after this one
 KERNEL_PROBE_PORTS = 900
 PROCESS_POLL_S = 0.02  # how often the process table is looked at for processes that have started or gone
-PROCESSES_KEPT = 400000  # how many processes a reader keeps a record of
+PROCESSES_KEPT = 400000
+PROCESS_FORGET_S = 180.0
+PROCESS_FORGET_EVERY_S = 5.0
 TIE_LATE_S = 5.0  # how long after its connect a process may first have been seen in the process table
 TIE_EARLY_S = 0.05  # how far the clock that timed a line is trusted against the one that timed a look
 LAUNCHD = 1
@@ -1694,7 +1696,10 @@ class Processes:
         # time says which record is of which.
         self.pinned = set()
         self.live = set()
-        self.count = 0
+        self.ended = collections.deque()
+        self.still_needed, self.wanted = [], []
+        self.seen = self.kept = self.most = 0
+        self.forgot_at = None
         self.failure = None
         self.stop = threading.Event()
         self.thread = None
@@ -1711,6 +1716,7 @@ class Processes:
                     at = self.clock()
                     for pid in self.live - now:
                         self._gone(pid, at)
+                    self._forget(at)
                     for pid in now - self.live:
                         self._note(pid, at, first)
         except Exception as e:
@@ -1726,6 +1732,43 @@ class Processes:
         recs = self.recs.get(pid)
         if recs and recs[-1]["gone"] is None:
             recs[-1]["gone"] = at
+            self.ended.append(recs[-1])
+
+    def want(self, rec):
+        if rec is not None:
+            with self.lock:
+                self.wanted.append(rec)
+
+    def _forget(self, at):
+        if self.forgot_at is not None and 0 <= at - self.forgot_at < PROCESS_FORGET_EVERY_S:
+            return
+        self.forgot_at = at
+        roots = self.wanted + [self.recs[pid][-1] for pid in self.live]
+        for pid in self.pinned:
+            roots += self.recs.get(pid, ())
+        reached = set()
+        for rec in roots:
+            while rec is not None and id(rec) not in reached:
+                reached.add(id(rec))
+                if rec["gone"] is not None:
+                    rec["needed"] = at
+                rec = None if rec["pre"] else self._at(rec["parent"], rec["seen"])
+
+        def recent(rec):
+            return 0 <= at - max(rec["gone"], rec.get("needed", rec["gone"])) < PROCESS_FORGET_S
+        due, self.still_needed = self.still_needed, []
+        while self.ended and not 0 <= at - self.ended[0]["gone"] < PROCESS_FORGET_S:
+            due.append(self.ended.popleft())
+        for rec in due:
+            if id(rec) in reached or recent(rec):
+                self.still_needed.append(rec)
+                continue
+            left = [other for other in self.recs[rec["pid"]] if other is not rec]
+            if left:
+                self.recs[rec["pid"]] = left
+            else:
+                del self.recs[rec["pid"]]
+            self.kept -= 1
 
     def _start_if_read(self, pid):
         try:
@@ -1738,8 +1781,8 @@ class Processes:
         info = self.table.info(pid)
         if info is None:
             return None
-        if self.count >= PROCESSES_KEPT:
-            raise OSError("more than %d processes started during the run" % PROCESSES_KEPT)
+        if self.kept >= PROCESSES_KEPT:
+            raise OSError("more than %d processes had to be kept on record at once" % PROCESSES_KEPT)
         rec = {"pid": pid, "parent": info[0], "group": info[1], "name": info[2], "seen": at, "gone": None, "pre": pre}
         if pid in self.pinned:
             rec["started"] = self.table.started(pid)
@@ -1747,7 +1790,9 @@ class Processes:
             rec["started"] = before
         self.recs.setdefault(pid, []).append(rec)
         self.live.add(pid)
-        self.count += 1
+        self.seen += 1
+        self.kept += 1
+        self.most = max(self.most, self.kept)
         return rec
 
     def look(self, pid, pin=False):
@@ -1783,10 +1828,17 @@ class Processes:
         it did. A pid comes round again only after every other one has been handed out, which
         takes far longer than TIE_LATE_S, so two records of one pid are never both in reach."""
         with self.lock:
-            for rec in reversed(self.recs.get(pid, ())):
-                if rec["seen"] <= when + TIE_LATE_S and (rec["gone"] is None or rec["gone"] >= when - TIE_EARLY_S):
-                    return rec
+            return self._at(pid, when)
+
+    def _at(self, pid, when):
+        for rec in reversed(self.recs.get(pid, ())):
+            if rec["seen"] <= when + TIE_LATE_S and (rec["gone"] is None or rec["gone"] >= when - TIE_EARLY_S):
+                return rec
         return None
+
+    def said(self):
+        with self.lock:
+            return {"seen": self.seen, "most_kept": self.most}
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -2201,6 +2253,7 @@ class Kernel:
         entry = {key: got[key] for key in ("process", "pid", "port", "local_port", "protocol", "family", "interface")}
         entry.update(rec=rec, when=when, addresses=[], name_error=None, here=[], bytes_out=None,
                      packets_out=None)
+        self.procs.want(rec)
         self.kept.append(entry)
         self.by_socket[got["socket"]] = entry
         if kind != "own":
@@ -2656,6 +2709,9 @@ class Kernel:
             return {"state": "unmeasured", "stood_in": False, "reading": self.measured,
                     "why": "what the kernel's connection log showed could not be put together: %s: %s"
                            % (type(e).__name__, e)}
+
+    def processes(self):
+        return None if self.procs is None else self.procs.said()
 
     def reading_gap(self):
         """Why the reading taken by hand does not let the log stand in, or None. None only where
@@ -3878,6 +3934,7 @@ class Monitor:
                 "ledger": {"drive_beats": dict(self.ledger_found["drive"]),
                            "other_runs": dict(self.ledger_found["others"]),
                            "failure": self.ledger_failure or self.ledger_found["failure"]},
+                "processes": self.kernel.processes(),
                 # What the kernel's own connection log showed (claude-config#5236), and whether it
                 # stood in for sandbox reports that were lost.
                 "kernel": self.kernel.field()}
@@ -4636,6 +4693,7 @@ class RefusingMonitor(Monitor):
                 # Each run of the canary, so a run can be judged again later from its receipt alone.
                 "proof": proofs,
                 "refused": self.refused(), "refusals": self.refusal_log(),
+                "processes": self.kernel.processes(),
                 "let_through": list(let_through), "stream": self.stream_exit}
 
     def judge(self):
