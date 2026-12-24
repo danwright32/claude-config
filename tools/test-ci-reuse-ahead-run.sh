@@ -244,6 +244,9 @@ for pair in 'REUSE_REPO: ${{ github.repository }}' 'REUSE_EVENT: ${{ github.even
 done
 check "its reused output is the helper's" 'value: ${{ steps.decide.outputs.reused }}' "$action"
 check "and so is the list of jobs stood for" 'value: ${{ steps.decide.outputs.reused-jobs }}' "$action"
+for out in reused reused-jobs reused-run reused-sha reused-url; do
+  check "what the helper prints as $out is an output of the action" "value: \${{ steps.decide.outputs.$out }}" "$action"
+done
 check "it tells a workflow to gate each job on its own name" "!contains(needs.reuse.outputs.reused-jobs, ',<the job>,')" "$action"
 check "and to run the job when the decision itself failed" '!cancelled() && ' "$action"
 check "it tells a workflow to put the time limit on the step that calls it" 'Put timeout-minutes on the step that calls this action, below the job' "$action"

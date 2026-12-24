@@ -2419,7 +2419,9 @@ G remote set-url origin "ssh://git@github.com/acme/other.git"
 verdict
 check_eq "H7 another repository, written the same way, is not held" "10" "$VRC"
 check "H7 and it is said that it is not, and why, so a repository renamed since it was switched on is not let through in silence" "NOT HELD: acme/other has no line in the list of repositories whose hold is on" "$VOUT"
-check "H7 with what to do where it was renamed" "count --switch-on acme/other" "$VOUT"
+check "H7 with what to do where it was renamed, run from a worktree of claude-config and never as the installed copy, which refuses to write" "bash payload/hooks/lib/pr-opening-check.sh count --switch-on acme/other" "$VOUT"
+check_not "H7 so the installed command is not the one given" "bash ~/.claude/hooks/lib/pr-opening-check.sh count --switch-on" "$VOUT"
+check "H7 and which list was read here" "The list read here is $HOLD_ON" "$VOUT"
 for pair in "gitlab.com https://gitlab.com/acme/widget.git" "bitbucket.org git@bitbucket.org:acme/widget.git" "git.example.org ssh://git@git.example.org:2222/acme/widget.git"; do
   form="${pair#* }"
   G remote set-url origin "$form"
@@ -2472,6 +2474,23 @@ export PR_OPENING_CHECK_HOLD_LIST="$HOLD_ON"
 verdict
 check_not "H7 a listed name on another host is not held after its run either" "HELD BEFORE OPENING" "$VOUT"
 check "H7 and the verdict says which host origin is on" "NOT HELD: origin is on gitlab.com, which is not GitHub" "$VOUT"
+export PR_OPENING_CHECK_HOLD_LIST="$HOLD_NONE"
+
+echo "H9 a held run that brought the base in says the head is new and not pushed"
+mk_hold hold-merged
+export PR_OPENING_CHECK_HOLD_LIST="$HOLD_ON"
+ci_run
+check_eq "H9 control: a held run with nothing to bring in exits 1" "1" "$RC"
+check_not "H9 and says nothing of a merge commit" "merge commit" "$OUT"
+main_moves other.txt "from main"
+WAS="$(G rev-parse HEAD)"
+ci_run
+NOW="$(G rev-parse HEAD)"
+check_eq "H9 a held run that had to bring the base in exits 1" "1" "$RC"
+check_eq "H9 the base was brought in with a merge commit" "2" "$(G rev-list --parents -n 1 HEAD | awk '{ print NF - 1 }')"
+check "H9 and the run says so, with the head it made and the one it was" "origin/main was brought into feat/x with a merge commit just now, so ${NOW:0:7} is a new head (it was ${WAS:0:7}) that origin does not hold" "$OUT"
+check "H9 and to push it with the commit that adds the trigger" "Push it with the commit that adds the trigger" "$OUT"
+check_eq "H9 still starting no CI" "0" "$(starts)"
 export PR_OPENING_CHECK_HOLD_LIST="$HOLD_NONE"
 
 echo "H8 --help says how each form is run and what each exit means"

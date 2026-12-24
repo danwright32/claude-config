@@ -15,7 +15,8 @@
 # date with its base and runs on that head what CI would. In a repository with whole repository
 # checks that is those checks. In one with none it is the repository's own pull request CI,
 # started on the base plus the head through the merge line (claude-config#5640), and a repository
-# with neither is asked for nothing. Either takes minutes where this hook has one. Its `verdict` verb answers for the pull request's exact head, and a head
+# with neither is asked for nothing, unless its hold is switched on (claude-config#5694), where a
+# pull request workflow nothing can run before the opening holds it. Either takes minutes where this hook has one. Its `verdict` verb answers for the pull request's exact head, and a head
 # with no pass is refused before either review below is asked, since that head is about to change.
 # A pass is for one commit, and the pull request opens on origin's copy of the branch, so the pass
 # counts only while origin's copy, as last fetched, is that commit. It is also for one base: the
@@ -57,8 +58,9 @@
 #   CHECK NOT PASSED   refused: the opening check of the head failed, naming each check that did,
 #                      or never ran, or stopped without finishing, or passed and the pass no
 #                      longer stands, or left a record the check did not write, or passed on a
-#                      commit that is not the one origin holds for the branch, each in its own
-#                      words
+#                      commit that is not the one origin holds for the branch, or is held on a
+#                      workflow nothing can run before the opening (verdict 8), each in its
+#                      own words
 #   RECORD NOT READ    refused: this hook could not read what it judges by (the transcript, which
 #                      must be the session's own, by its name and the id its lines carry, and
 #                      need not hold the call being judged yet; a brief with a line that BEGINS with the
@@ -70,7 +72,9 @@
 #                      request). It is never called one of the three cases.
 #   passed             everything else, in silence, unless a review ended without reporting or
 #                      the opening check set a failure aside as the base's own (MAIN IS RED, said
-#                      as the pull request opens). A gh pr create that only prints (--help, -h,
+#                      as the pull request opens), or named a workflow it could not run ahead
+#                      (NOT RUN BEFORE OPENING) or a head the hold's list does not hold (NOT
+#                      HELD), said the same way. A gh pr create that only prints (--help, -h,
 #                      --dry-run) opens nothing and passes before anything is asked.
 # The three cases say what to do next. RECORD NOT READ says what could not be read, and the next
 # step where there is one.

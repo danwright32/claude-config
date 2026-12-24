@@ -8143,7 +8143,9 @@ of repository. One has whole repository checks: its checkout holds
 `payload/hooks/run-all-tests.sh` beside `payload/hooks/scanners-before-push.sh`. The other has
 none and a pull request workflow that takes the merge line's ahead start, where the check runs
 the repository's own CI instead (#5640, below). Anywhere else it asks for nothing and the gate is as it
-was. A head with no pass is refused as CHECK NOT PASSED,
+was, unless the repository's hold is switched on (#5694, below): there a head with a pull request
+workflow nothing can run before the opening is refused as held (`verdict` exits 8).
+A head with no pass is refused as CHECK NOT PASSED,
 in the words of what happened: no check has run on it, the check failed (each failed check named),
 the check stopped without finishing (its record says running and its process is gone), the pass
 no longer stands, the record there is not one the check wrote, or origin does not hold the commit
@@ -8334,7 +8336,8 @@ exit, `null`, an object) is not read: only a list GitHub answered, an empty one 
 404 for the folder says what the default branch holds (decided 2026-12-23 under the standing
 rule for this repository). A repository whose pull request workflows are
 all of those three kinds is asked for nothing, as before, and the gate says
-`NOT RUN BEFORE OPENING` for each. Workflows that cannot be read refuse the opening.
+`NOT RUN BEFORE OPENING` for each, and `NOT HELD` beside them where the hold's list has lines
+and none is this repository's. Workflows that cannot be read refuse the opening.
 
 **The hold (#5694).** Dan, 2026-12-23: "Hold until the workflow gets a trigger". A pull request
 workflow with no `workflow_dispatch` trigger, or with one that declares no `ahead` input, holds
@@ -8405,6 +8408,12 @@ the total, since the hold never reads its workflows; it is never switched on.
 `count --switch-on` counts the one repository and appends its line only at zero, only to a list
 that is a tracked file of a checkout of this repository (a line written into `~/.claude` would be
 undone by the sync), so switching on is a commit and a pull request here. Run it from a worktree.
+A `--repo` or a `--switch-on` given with no name is refused before anything is counted, where an
+empty one was dropped and the count went on over the other repositories, or over all of them.
+
+A held run that had to bring the base in first has made a merge commit origin does not hold. Its
+last line says so, with the new head and the one it was, so the commit that adds the trigger is
+pushed with it.
 
 Switching a repository on makes its opening gate stricter: from then on a workflow added there
 without the trigger holds every opening in it until the trigger is added.
@@ -8464,8 +8473,8 @@ included, is the run in full:
    base and then the pull request's head;
 2. a run of this same workflow file, started by hand on a `merge-line/` branch, completed as
    success on its first attempt, in this repository and not a fork, started and run by the
-   account that opened the pull request, and no more than 24 hours old, which is as long as the
-   opening check's pass stands;
+   account that opened the pull request, and no more than 24 hours old (a setting,
+   not a measurement: it is as long as the opening check's pass stands);
 3. the commit that run tested, read by its id: its parents are exactly this run's base and then
    its head, in that order, and it holds exactly this run's tree. A run of another head, or of
    this head on another base, is never stood on;

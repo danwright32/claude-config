@@ -84,7 +84,7 @@ What each step does is in the README, under "A pull request opens only on a head
 check passed".
 USAGE
 }
-verb=run; dir=""; base=""; sha=""; from=""; opens_from=""; ci_trial=""; count_repos=""; switch_on=""
+verb=run; dir=""; base=""; sha=""; from=""; opens_from=""; ci_trial=""; count_repos=""; switch_on=""; switch_given=""; repo_blank=""
 case "${1:-}" in verdict|run|count) verb="$1"; shift ;; esac
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -99,10 +99,10 @@ while [ "$#" -gt 0 ]; do
     --branch) opens_from="${2:-}"; shift 2 || shift ;;
     --branch=*) opens_from="${1#--branch=}"; shift ;;
     --ci-trial) ci_trial=1; shift ;;
-    --repo) count_repos+="${2:-}"$'\n'; shift 2 || shift ;;
-    --repo=*) count_repos+="${1#--repo=}"$'\n'; shift ;;
-    --switch-on) switch_on="${2:-}"; shift 2 || shift ;;
-    --switch-on=*) switch_on="${1#--switch-on=}"; shift ;;
+    --repo) count_repos+="${2:-}"$'\n'; [ -n "${2:-}" ] || repo_blank=1; shift 2 || shift ;;
+    --repo=*) count_repos+="${1#--repo=}"$'\n'; [ -n "${1#--repo=}" ] || repo_blank=1; shift ;;
+    --switch-on) switch_on="${2:-}"; switch_given=1; shift 2 || shift ;;
+    --switch-on=*) switch_on="${1#--switch-on=}"; switch_given=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf '%s: unknown argument %s\n' "$SELF" "$1" >&2; exit 2 ;;
   esac
@@ -415,7 +415,7 @@ ci_hold_read(){
     return 0
   fi
   hold_of "$ci_hold_slug" || return 1
-  [ -n "$ci_hold" ] || ci_hold_note="NOT HELD: $ci_hold_slug has no line in the list of repositories whose hold is on ($HOLD_LIST), so no workflow of this head is held. Where this repository was switched on under another name, count it again under this one, from a worktree of claude-config: bash ~/.claude/hooks/lib/$SELF count --switch-on $ci_hold_slug"
+  [ -n "$ci_hold" ] || ci_hold_note="NOT HELD: $ci_hold_slug has no line in the list of repositories whose hold is on, so no workflow of this head is held. The list read here is $HOLD_LIST. Where this repository was switched on under another name, switch it on under this one from a worktree of claude-config, where the line is written into that worktree's own copy of the list for a pull request to carry: bash payload/hooks/lib/$SELF count --switch-on $ci_hold_slug"
   return 0
 }
 ci_held_words(){
@@ -563,6 +563,8 @@ ci_mark_new(){
 
 if [ "$verb" = count ]; then
   count_cannot(){ printf '%s count: %s Nothing was counted.\n' "$SELF" "$1"; exit 2; }
+  [ -z "$repo_blank" ] || count_cannot "--repo takes a repository as <owner>/<name>, and one was given with no name."
+  [ -z "$switch_given" ] || [ -n "$switch_on" ] || count_cannot "--switch-on takes a repository as <owner>/<name>, and none was given."
   ci_libs || count_cannot "lib/gh-poll.sh, lib/gh-allowance.sh, lib/merge-read.sh or lib/bounded-run.sh is missing beside this command, and every look at GitHub goes through them. Reinstall the hooks with claude-sync pull."
   command -v jq >/dev/null 2>&1 || count_cannot "jq is not on PATH, and GitHub's answers are read with it."
   hold_lines || count_cannot "$ci_hold_why."
@@ -1308,7 +1310,9 @@ if [ -z "$has_checks" ]; then
   ci_hold_read "$top" || cannot "whether $branch at $short is held on a pull request workflow nothing can run before the opening could not be read: $ci_hold_why."
   if [ -n "$ci_hold" ]; then
     while IFS= read -r held_line; do say "$held_line"; done <<< "$(ci_held_words)"
-    say "FAILED: $branch at $short is not ready to open: $(ci_unready "$ci_plan" | grep -c .) of its pull request workflows cannot be run before the opening, and $ci_hold_slug has held an opening on each since $ci_hold_since (lib/pr-opening-hold.tsv, claude-config#5694). No CI was started and nothing is recorded as passed. Add the trigger to each with a new commit, then run this again."
+    held_new=""
+    [ -z "$merged" ] || held_new=" origin/$base was brought into $branch with a merge commit just now, so $short is a new head (it was ${before:0:7}) that origin does not hold. Push it with the commit that adds the trigger."
+    say "FAILED: $branch at $short is not ready to open: $(ci_unready "$ci_plan" | grep -c .) of its pull request workflows cannot be run before the opening, and $ci_hold_slug has held an opening on each since $ci_hold_since (lib/pr-opening-hold.tsv, claude-config#5694). No CI was started and nothing is recorded as passed.$held_new Add the trigger to each with a new commit, then run this again."
     exit 1
   fi
   [ -z "$ci_hold_note" ] || say "$ci_hold_note"

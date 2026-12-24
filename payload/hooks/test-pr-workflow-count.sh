@@ -248,5 +248,31 @@ check_eq "C9 the list is there" "yes" "$([ -f "$SHIPPED" ] && echo yes || echo n
 badline="$(awk -F'\t' 'NF && !(NF == 4 && $1 ~ /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/ && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && length($3) == 40 && $3 !~ /[^0-9a-f]/ && $4 ~ /^[0-9]+$/) { print NR ": " $0 }' "$SHIPPED" 2>/dev/null)"
 check_eq "C9 every line of it is a repository, a day, a commit and a count" "" "$badline"
 
+echo "C10 a repository option given with no name is refused, never dropped"
+world c10
+repo acme/ready ci.yml ready_wf
+lists '{"owner":"acme","name":"ready"}' ''
+: > "$GH_DIR/calls"
+count --switch-on ""
+check_eq "C10 --switch-on with an empty name exits 2, where it ran a plain count" "2" "$RC"
+check "C10 saying that none was given" "--switch-on takes a repository as <owner>/<name>, and none was given" "$OUT"
+check_not "C10 and nothing is counted" "COUNT:" "$OUT"
+count --switch-on
+check_eq "C10 --switch-on as the last word exits 2" "2" "$RC"
+check "C10 saying the same" "--switch-on takes a repository as <owner>/<name>, and none was given" "$OUT"
+count --switch-on=
+check_eq "C10 and so does --switch-on= with nothing after it" "2" "$RC"
+count --repo "" --repo acme/ready
+check_eq "C10 an empty --repo beside a named one exits 2, where the named one alone was counted" "2" "$RC"
+check "C10 saying that one was given with no name" "--repo takes a repository as <owner>/<name>, and one was given with no name" "$OUT"
+check_not "C10 and nothing is counted" "COUNT:" "$OUT"
+count --repo=
+check_eq "C10 --repo= with nothing after it exits 2" "2" "$RC"
+check "C10 with the same words, not that the digest lists none" "--repo takes a repository as <owner>/<name>, and one was given with no name" "$OUT"
+check_eq "C10 GitHub is never asked for any of these" "" "$(cat "$GH_DIR/calls")"
+check_eq "C10 and the list is left as it was" "" "$(cat "$PR_OPENING_CHECK_HOLD_LIST")"
+count --repo acme/ready
+check_eq "C10 control: the named repository alone is counted" "0" "$RC"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

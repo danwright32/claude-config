@@ -28,6 +28,9 @@ outputs:
   reused-run:
     description: The id of the run stood on.
     value: ${{ steps.decide.outputs.reused-run }}
+  reused-sha:
+    description: The commit that run tested, a merge of this run's base and head.
+    value: ${{ steps.decide.outputs.reused-sha }}
   reused-url:
     description: Where that run is.
     value: ${{ steps.decide.outputs.reused-url }}

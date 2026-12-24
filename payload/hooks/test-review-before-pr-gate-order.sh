@@ -495,6 +495,14 @@ ci_review
 fire "$CIR" "$CI_CREATE"
 check_eq "control: the same head, with the list this repository ships, opens as before" "0" "$rc"
 check "named as not run" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and has no workflow_dispatch trigger" "$out"
+: > "$HELD_LIB/lib/pr-opening-hold.tsv"
+reset_state; new_tx
+ci_review
+GATE="$HELD_LIB/review-before-pr-gate.sh"
+fire "$CIR" "$CI_CREATE"
+GATE="$GATE_WHOLE"
+check_eq "the same head, with a list that holds no repository, opens" "0" "$rc"
+check "named as not run" "NOT RUN BEFORE OPENING: ci.yml runs on pull requests and has no workflow_dispatch trigger" "$out"
 check_not "with nothing said about a hold while the list holds no repository" "NOT HELD" "$out"
 printf 'acme/renamed\t2026-12-23\t%s\t1\n' "0123456789abcdef0123456789abcdef01234567" > "$HELD_LIB/lib/pr-opening-hold.tsv"
 reset_state; new_tx
