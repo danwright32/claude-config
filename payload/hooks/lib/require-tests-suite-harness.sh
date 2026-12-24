@@ -241,7 +241,7 @@ for i in range(80 * 1024 // 48):
     esac
   ) >/dev/null 2>&1
 }
-GIT_REAL="$(command -v git)"
+GIT_REAL="$(command -v git 2>/dev/null)"
 HELD_RULES="$TMPROOT/judge-rules-3901"
 held_rules() {
   local r; : > "$HELD_RULES"
