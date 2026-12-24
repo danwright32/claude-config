@@ -1520,13 +1520,32 @@ mt__handed_inert() {  # $1 = the program as written
   case "$name" in /*) name="${name##*/}" ;; esac
   case "$name" in ''|*[[:space:]]*) return 1 ;; esac
   case "$MT_RUNS_NO_WORD" in *" $name "*) ;; *) return 1 ;; esac
-  j="${PS__M_FIRST[$PS__HIT]}"; end=$((j + PS__M_COUNT[PS__HIT]))
-  while [ "$j" -lt "$end" ]; do
-    case $'\x1d'"${PS__R_MOVE[$j]-}"$'\x1d' in *$'\x1d'"F:$name"$'\x1d'*) return 1 ;; esac
-    case "${PS__R_CMD[$j]}" in alias|alias[[:space:]]*) return 1 ;; esac
-    j=$((j + 1))
-  done
+  mt__fn_names
+  [ "$MT__FN_ALIAS" = 0 ] || return 1
+  case "$MT__FN_NAMES" in *" $name "*) return 1 ;; esac
   return 0
+}
+
+MT__FN_NAMES=" "; MT__FN_ALIAS=0; MT__FN_NAMES_OF=""
+mt__fn_names() {
+  local i end mv mark at="${PS__M_GEN-}:${PS__M_FIRST[$PS__HIT]}:${PS__M_COUNT[$PS__HIT]}"
+  [ "$at" != "$MT__FN_NAMES_OF" ] || return 0
+  MT__FN_NAMES=" "; MT__FN_ALIAS=0
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    mv="${PS__R_MOVE[$i]-}"
+    case "$mv" in
+      *F:*)
+        while [ -n "$mv" ]; do
+          mark="${mv%%$'\x1d'*}"
+          case "$mark" in F:?*) MT__FN_NAMES+="${mark#F:} " ;; esac
+          case "$mv" in *$'\x1d'*) mv="${mv#*$'\x1d'}" ;; *) mv="" ;; esac
+        done ;;
+    esac
+    case "${PS__R_CMD[$i]}" in alias|alias[[:space:]]*) MT__FN_ALIAS=1 ;; esac
+    i=$((i + 1))
+  done
+  MT__FN_NAMES_OF="$at"
 }
 
 # Does one record start inside the count of a runner whose count's end the reader could not
@@ -1735,7 +1754,8 @@ MT__FN_DEFS=" "; MT__FN_HANDS=" "; MT__FN_READ=0
 mt__fn_scan() {
   local i first end mv mark near firsts="" hand sub e k n w depth=0 opens edges="" fname text loose=""
   local -a own=() from=() fm=() asks=() askers=()
-  MT__FN_DEFS=" "; MT__FN_HANDS=" "; MT__FN_READ=0
+  mt__fn_names
+  MT__FN_DEFS="$MT__FN_NAMES"; MT__FN_HANDS=" "; MT__FN_READ=0
   first="${PS__M_FIRST[$PS__HIT]}"; end=$((first + PS__M_COUNT[PS__HIT])); i="$first"
   while [ "$i" -lt "$end" ]; do
     mv="${PS__R_MOVE[$i]-}"; hand=0; fname=""; opens=0; fm=()
@@ -1758,7 +1778,7 @@ mt__fn_scan() {
         while [ -n "$mv" ]; do
           mark="${mv%%$'\x1d'*}"
           case "$mark" in
-            F:?*) fm[${#fm[@]}]="${mark#F:}"; MT__FN_DEFS+="${mark#F:} " ;;
+            F:?*) fm[${#fm[@]}]="${mark#F:}" ;;
             V:*) hand=1 ;;
           esac
           case "$mv" in *$'\x1d'*) mv="${mv#*$'\x1d'}" ;; *) mv="" ;; esac

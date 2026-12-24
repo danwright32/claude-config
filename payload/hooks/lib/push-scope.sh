@@ -895,6 +895,7 @@ PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
 PS__M_ENV=""
 PS__HIT=0
 PS__REC=0
+PS__M_GEN=$((${PS__M_GEN:-0} + 1))
 PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=()
 PS__R_DIR=(); PS__R_TEXT=(); PS__R_WORDS=(); PS__R_GITDIR=(); PS__R_CMD=(); PS__R_ASSIGNS=(); PS__R_TOOL=(); PS__R_WRAP=()
 PS__R_AT=(); PS__R_MOVE=()
@@ -951,6 +952,7 @@ PS__M_MAX=256
 PS__M_ASKED=0
 
 ps__forget() {
+  PS__M_GEN=$((PS__M_GEN + 1))
   PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=(); PS__M_LEN=(); PS__M_KEYED=(); PS__M_ASKED=0
   PS__M_SPLIT=()
   unset PS__M_AT_00 PS__M_AT_01 PS__M_AT_02 PS__M_AT_03 PS__M_AT_04 PS__M_AT_05 PS__M_AT_06 PS__M_AT_07 \
