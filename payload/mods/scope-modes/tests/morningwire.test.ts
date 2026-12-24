@@ -46,6 +46,9 @@ const settledBy = (c: Case, label: string, call = 'the call as written') => {
     },
     repo: async () => ({ root: ROOT, slug: c.slug === undefined ? 'o/r' : c.slug }),
     questionAnswered: async () => [],
+    questionSettled: async () => [],
+    leftUnfiled: async () => null,
+    his: async () => ({ said: [], interview: false }),
     home: async () => {
       if (c.home === null) throw new Error('HOME is not set')
       return c.home ?? HOME

@@ -213,7 +213,8 @@ test('a question noted overnight is settled with one of its noted choices, or in
 
 test('a row whose reason is not on the short list, or is not true of it, is not asked (#5715)', () => {
   expect(problem({ rows: [row('7.1', { needs: 'security' })] }, offers('7.1'))).toContain('row 7.1 gives "needs" as "security", which is no reason to ask Dan')
-  expect(problem({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix' })] }, offers('9.1'))).toContain('restore')
+  expect(problem({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix, whose work was merged' })] }, offers('9.1'))).toContain('restore')
+  expect(ok({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix' })] }, offers('9.1')).rows).toHaveLength(1)
   expect(problem({ rows: [row('7.1', { needs: 'only-dan-knows' })] }, offers('7.1'))).toContain('recommends an answer')
   expect(ok({ rows: [row('7.1', { needs: 'only-dan-knows', recommend: false })] }, offers('7.1')).rows).toHaveLength(1)
   expect(problem({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date' })] }, offers('7.1'))).toContain('"quote"')
@@ -233,4 +234,14 @@ test('a row settled is held to the same facts as one asked: it is one this morni
   expect(problem({ rows: [row('7.1'), row('7.1')] }, offers('7.1'))).toContain('row 7.1 is given twice')
   expect(problem({ rows: [row('7.1', { says: '' })] }, offers('7.1'))).toContain('row 7.1 needs "says"')
   expect(problem({ rows: [row('7.1')] }, offers('7.1', '7.2'))).toContain('7.2 is missing')
+})
+
+test('a row already put to Dan is never settled without him after that, and can be asked again (#5715)', () => {
+  const put: Offered = { ...offers('4.1', '4.2'), put: new Set(['4.1']) }
+  const said = problem({ rows: [row('4.1'), row('4.2')] }, put)
+  expect(said).toContain('row 4.1 was already put to Dan')
+  expect(said).not.toContain('row 4.2')
+  const read = ok({ rows: [row('4.1', { needs: 'spending' }), row('4.2')] }, put)
+  expect(read.rows.map(r => r.n)).toEqual(['4.1'])
+  expect(read.settled.map(r => r.n)).toEqual(['4.2'])
 })

@@ -153,6 +153,9 @@ test('words he typed at a question count as his, and an answer he picked does no
   const labeled = { ...QUESTION, options: [{ label: 'keep it for 7 days' }, { label: '1 day' }], question: `${QUESTION.question}${WHY}` }
   await ask($ as never, labeled)
   expect(refused(await ask($ as never, HE_ASKED, quoting('keep it for 7 days')))).toContain('"quote"')
+  his.answer = 'keep it for 7 days, 1 day'
+  await ask($ as never, { ...labeled, multiSelect: true })
+  expect(refused(await ask($ as never, HE_ASKED, quoting('7 days, 1 day')))).toContain('"quote"')
   his.answer = 'not now, ask me again before launch'
   await ask($ as never, labeled)
   expect(refused(await ask($ as never, HE_ASKED, quoting('ask me again before launch')))).toBeUndefined()
@@ -173,12 +176,23 @@ for (const skill of ['feature-discovery', 'grilling', 'plan-lite', 'plan-council
   test(`every question of an interview is put to him, a recommended answer included: ${skill} (#5715)`, KIT, async ($, on) => {
     const w = world(on)
     expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
+    await type($ as never, 'Interview me about this first.')
     await loads($ as never, skill)
     expect((await ask($ as never, RECOMMENDS, {})).result?.answers).toEqual({ engine: 'picker' })
     expect((await ask($ as never, { ...RECOMMENDS, question: `Another?${WHY}` })).result?.answers).toEqual({ engine: 'picker' })
     expect(await memory($ as never)).toContain('An interview Dan asked for is running')
     expect(w.reachedEngine.filter(t => t === 'AskUserQuestion').length).toBe(2)
   })
+
+test('an interview the session starts unasked leaves every check on (#5715)', KIT, async ($, on) => {
+  world(on)
+  await type($ as never, 'Add a filter to the report.')
+  await loads($ as never, 'grilling')
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
+  await type($ as never, 'grill me on this', 'plugin')
+  await loads($ as never, 'grilling')
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
+})
 
 test('an interview he starts by typing its command counts, and one a plugin runs does not (#5715)', KIT, async ($, on) => {
   world(on)
@@ -193,6 +207,7 @@ test('an interview he starts by typing its command counts, and one a plugin runs
 
 test('an interview ends once a job is started, and an agent neither starts nor ends one (#5715)', KIT, async ($, on) => {
   world(on)
+  await type($ as never, 'grill me on this')
   await loads($ as never, 'grilling', { agentId: 'a1' })
   expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
   await loads($ as never, 'grilling')
@@ -206,6 +221,7 @@ test('an interview ends once a job is started, and an agent neither starts nor e
 
 test('an interview still asks one question at a time (#5715)', KIT, async ($, on) => {
   world(on)
+  await type($ as never, 'grill me on this')
   await loads($ as never, 'grilling')
   expect(refused((await $.tool.call({ tool: 'AskUserQuestion', questions: [RECOMMENDS, RECOMMENDS] } as never)) as Answered)).toBe('Ask one question per call: Dan answers pickers one at a time.')
 })

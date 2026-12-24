@@ -398,7 +398,6 @@ export const decisionComment = (question: string, answer: string, date: string, 
     `Answer: ${answer}`,
   ].join('\n')
 
-/** What a session settled itself, as posted on the issue: headed so that decisionIn never reads it back as Dan's decision (#5715). */
 export const settledComment = (question: string, answer: string, date: string) =>
   [`**Settled without asking Dan, ${date} (ET)**, on the recommendation of the session that noted it, since it can be undone.`, '', ...question.split('\n').map(l => `> ${l}`), '', `Settled on: ${answer}`].join('\n')
 

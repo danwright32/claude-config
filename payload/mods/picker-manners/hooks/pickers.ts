@@ -101,14 +101,35 @@ const WORDED_SOURCES = [
 const wordedElsewhere = (source: string): boolean => WORDED_SOURCES.includes(source) || HELD_CALL_SOURCES.some(guard => source.startsWith(`${guard}:`) && source.length > guard.length + 1)
 
 const NEEDS_LINE = /^Needs you: +(\S.*)$/m
+const REASON_SENTENCE = /^Needs you: +(?:.*?[.?!](?=\s)|.*$)/m
 const NEEDS_WORDS_MIN = 4
 
 export const withoutNeeds = (question: string): string => question.replace(new RegExp(`\\n*${NEEDS_LINE.source}`, 'm'), '').trim()
 
-const INTERVIEWS = ['feature-discovery', 'grill-me', 'grill-with-docs', 'grilling', 'plan-council', 'plan-lite', 'reel-plan', 'writing-prds']
+const GRILLS = /\bgrill/i
+const INTERVIEWS: Readonly<Record<string, RegExp>> = {
+  'feature-discovery': /\bfeature[ -]discovery\b/i,
+  'grill-me': GRILLS,
+  'grill-with-docs': GRILLS,
+  grilling: GRILLS,
+  'plan-council': /\bplan[ -]council\b/i,
+  'plan-lite': /\bplan[ -]lite\b/i,
+  'reel-plan': /\breel[ -]plan\b/i,
+  'writing-prds': /\bprds?\b/i,
+}
+const INTERVIEW_ME = /\binterview me\b/i
+const ASKED_LATELY = 3
 const JOB_STARTS = ['claim', 'dispatch', 'exempt', 'pairing', 'release', 'urgent'].map(tool => `mcp__bigger-is-better__${tool}`)
 
-export const isInterview = (skill: unknown): boolean => typeof skill === 'string' && INTERVIEWS.includes(skill.replace(/^\/|^.*:/, ''))
+const interviewNamed = (skill: unknown): RegExp | undefined => {
+  const name = typeof skill === 'string' ? skill.replace(/^\/|^.*:/, '') : ''
+  return Object.hasOwn(INTERVIEWS, name) ? INTERVIEWS[name] : undefined
+}
+export const isInterview = (skill: unknown): boolean => interviewNamed(skill) !== undefined
+export const asksToBeInterviewed = (skill: unknown, said: readonly string[]): boolean => {
+  const named = interviewNamed(skill)
+  return named !== undefined && said.slice(-ASKED_LATELY).some(words => named.test(words) || INTERVIEW_ME.test(words))
+}
 export const startsJob = (tool: unknown): boolean => typeof tool === 'string' && JOB_STARTS.includes(tool)
 
 const SAID_KEPT = 200
@@ -118,6 +139,18 @@ export const withSaid = (said: readonly string[], text: string): readonly string
   const his = text.replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>/g, '\n').trim().slice(0, SAID_LONGEST)
   return his === '' ? said : [...said, his].slice(-SAID_KEPT)
 }
+
+const withoutLabels = (given: string, labels: readonly string[]): string =>
+  [...labels]
+    .sort((a, b) => b.length - a.length)
+    .reduce((rest, label) => (label === '' ? rest : rest.split(`, ${label}, `).join(', ')), `, ${given}, `)
+    .replace(/^[,\s]+|[,\s]+$/g, '')
+
+export const typedIn = (given: unknown, labels: readonly string[]): string[] =>
+  (Array.isArray(given) ? given : [given])
+    .filter((answer): answer is string => typeof answer === 'string')
+    .map(answer => withoutLabels(answer, labels))
+    .filter(words => words !== '')
 
 const optionsOf = (question: unknown): { label: string; description: string }[] => {
   const options = (question as { options?: unknown } | undefined)?.options
@@ -131,7 +164,7 @@ export const needsFault = (questions: readonly unknown[], metadata: unknown, sai
   const reason = NEEDS_LINE.exec(question)?.[1]?.trim() ?? ''
   if (isNeedsKind(needs) && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) {
     const options = optionsOf(questions[0])
-    const asked = withoutNeeds(question)
+    const asked = question.replace(REASON_SENTENCE, '').trim()
     const untrue = untrueReason(needs, { question: asked, labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), quote, said })
     if (untrue === undefined) return undefined
     return `Nothing was asked: "${needs}" is not true of this question. ${untrue} List what you settle under "Decided for you" in your reply, with how to reverse it. Asking the same thing under another kind, or with the recommendation left off, is not a way past this.`

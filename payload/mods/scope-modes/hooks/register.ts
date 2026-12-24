@@ -141,12 +141,13 @@ import {
   unskipped,
   withoutQuiet,
   type FiledProposal,
+  type NotFiled,
   type NightNeeds,
   type GuardedQuestion,
   type NightQuestion,
   type ProposedIssue,
 } from './wake.ts'
-import { claimEntry, closeMatchIn, declinedEntry, declinedIn, filedEntry, issueLinkIn, judgeProposal, proposalPath, type ProposalState } from './proposals.ts'
+import { claimEntry, closeMatchIn, filedEntry, issueLinkIn, judgeProposal, proposalPath, unfiledEntry, type ProposalState } from './proposals.ts'
 import { answeredIn, distinctQuestions, judgeNamed, linkNumber, linksIn as questionLinks, namedItems, settledKey, type ItemState, type Named } from './settled.ts'
 import { ENDED_SAID, MORNING_HEADING, morningStep, pickerAnswered, reviewsIn, stalePending, withDone, withPending, type MorningReview } from './morning.ts'
 import { changeLeft, notedSaid, notePicked, picksSaid, placePicked, type PickedIo, type PlaceIo } from './closedecision.ts'
@@ -2199,8 +2200,8 @@ const morningIo = ($: EngineInterface): MorningIo => ({
   leftUnfiled: n => leaveUnfiled($, n),
   his: async () => {
     try {
-      const said = (await $.state.get({ plugin: 'picker-manners', key: 'said' })).value as unknown
-      const interview = (await $.state.get({ plugin: 'picker-manners', key: 'interview' })).value as unknown
+      const said = (await $.state.get({ plugin: 'picker-manners', key: 'said' } as never)).value as unknown
+      const interview = (await $.state.get({ plugin: 'picker-manners', key: 'interview' } as never)).value as unknown
       return { said: Array.isArray(said) ? said.filter((x): x is string => typeof x === 'string') : [], interview: interview === true }
     } catch (err) {
       $.ui.log(`scope-modes: whether an interview is running could not be read (${msg(err)}), so every question noted overnight is asked`, { to: 'debug' })
@@ -2373,7 +2374,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const skipped = read.skipped.filter(q => q.by === self || (orphaned(q.by) && claimed.has(repoKey(q.repo))))
   // "Nothing proposed" is said only where nothing was: proposals another session claimed are its to
   // offer, and this session says nothing of them (lessons review).
-  const offers = issues.length > 0 || lessons.length > 0 || sorted.filed.length > 0 || sorted.declined.length > 0 || sorted.elsewhere > 0 || (night.offers && ![...keys].some(has))
+  const offers = issues.length > 0 || lessons.length > 0 || sorted.filed.length > 0 || sorted.notFiled.length > 0 || sorted.elsewhere > 0 || (night.offers && ![...keys].some(has))
   const said = needsSaid()
   return {
     prompt: morningPrompt({
@@ -2392,7 +2393,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
       lessons,
       bad: read.bad,
       ...(sorted.filed.length ? { filed: sorted.filed } : {}),
-      ...(sorted.declined.length ? { declined: sorted.declined } : {}),
+      ...(sorted.notFiled.length ? { notFiled: sorted.notFiled } : {}),
       ...(sorted.elsewhere ? { elsewhere: sorted.elsewhere } : {}),
       ...(sorted.unchecked !== undefined ? { unchecked: sorted.unchecked } : {}),
       ...(mine ? { forRepo: mine } : {}),
@@ -2520,24 +2521,24 @@ const filedOnGitHub = async ($: EngineInterface, repo: string, title: string, si
   return m ? { number: m.number } : null
 }
 
-type SortedProposals = { offer: ProposedIssue[]; filed: FiledProposal[]; declined: ProposedIssue[]; elsewhere: number; unchecked?: string }
+type SortedProposals = { offer: ProposedIssue[]; filed: FiledProposal[]; notFiled: NotFiled[]; elsewhere: number; unchecked?: string }
 
 // The proposed issues a session is about to offer, sorted before it offers any (#1389): those filed
-// already (recorded here, or found on GitHub by a close match) are said and never offered; those Dan
-// declined on an earlier morning are said as declined; those another open session claimed are left
+// already (recorded here, or found on GitHub by a close match) are said and never offered; those left
+// unfiled on an earlier morning are said with who left them; those another open session claimed are left
 // to it; each of the rest is claimed for this session, so no second session offers it. `since` is
 // when the oldest of their nights began. A check or claim that cannot be made still offers the
 // proposal (losing it is the worse failure), says a check that failed, and logs a claim that failed:
-// filing claims it again. What is offered is remembered by its number, so a picker Dan answers
-// records the ones he left as declined.
+// filing claims it again. What is offered is remembered by its number, so the session can name the
+// ones it leaves unfiled.
 const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[], since: number): Promise<SortedProposals> => {
-  const out: SortedProposals = { offer: [], filed: [], declined: [], elsewhere: 0 }
+  const out: SortedProposals = { offer: [], filed: [], notFiled: [], elsewhere: 0 }
   if (!issues.length) return out
   const sleep = (await sleepPaths($)).dir
   const open = await openSessions($)
   // One proposal written twice (by two nights, or twice in one) is one proposal.
   const seen = new Set<string>()
-  type Sorted = { issue: ProposedIssue; dir: string | null; to: 'offer' | 'elsewhere' | 'declined'; why?: string } | { issue: ProposedIssue; filed: FiledProposal }
+  type Sorted = { issue: ProposedIssue; dir: string | null; to: 'offer' | 'elsewhere' | 'declined' | 'unfiled'; why?: string } | { issue: ProposedIssue; filed: FiledProposal }
   const each = await Promise.all(
     issues.map(async (issue): Promise<Sorted | null> => {
       const dir = proposalPath(sleep, issue.repo, issue.title)
@@ -2553,7 +2554,7 @@ const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[
         return { issue, dir, to: 'offer' }
       }
       const settled = (s: ProposalState): Sorted | null =>
-        s.state === 'filed' ? { issue, filed: { issue, number: s.number, url: s.url } } : s.state === 'declined' ? { issue, dir, to: 'declined' } : s.state === 'held' ? { issue, dir, to: 'elsewhere' } : null
+        s.state === 'filed' ? { issue, filed: { issue, number: s.number, url: s.url } } : s.state === 'declined' || s.state === 'unfiled' ? { issue, dir, to: s.state } : s.state === 'held' ? { issue, dir, to: 'elsewhere' } : null
       const now = settled(state)
       if (now) return now
       if (state.state === 'mine') return { issue, dir, to: 'offer' }
@@ -2581,7 +2582,7 @@ const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[
     if (e === null) continue
     if ('filed' in e) out.filed.push(e.filed)
     else if (e.to === 'elsewhere') out.elsewhere++
-    else if (e.to === 'declined') out.declined.push(e.issue)
+    else if (e.to !== 'offer') out.notFiled.push({ issue: e.issue, by: e.to === 'declined' ? 'Dan' : 'a session' })
     else {
       out.offer.push(e.issue)
       if (e.dir !== null) numbered.set(`1.${out.offer.length}`, e.dir)
@@ -2592,14 +2593,12 @@ const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[
   return out
 }
 
-// The proposed issues this session offered, by the number its prompt gave each (1.n), so the picker
-// Dan answers records the ones he left unselected as declined (#1389). Every offer numbers from 1.1,
-// so a second offer in the same session (the backlog's beside the morning's) can give a number to a
-// different proposal while the first picker still waits: such a number is dropped for the rest of
-// the session, since an answer cannot say which was meant, and a wrong decline would hide a
-// proposal for good where a missed one only offers it again. Held in memory: a reload before he
-// answers loses it, and those proposals are then neither declined nor lost (their claims expire,
-// and a later morning offers them again).
+// The proposed issues this session offered, by the number its prompt gave each (1.n), so the ones it
+// leaves unfiled are recorded. Every offer numbers from 1.1, so a second offer in the same session
+// (the backlog's beside the morning's) can give a number to a different proposal: such a number is
+// dropped for the rest of the session, since a wrong record would hide a proposal for good where a
+// missed one only offers it again. Held in memory: after a reload no number is known, and those
+// proposals are not lost (their claims expire, and a later morning offers them again).
 let offeredByNumber = new Map<string, string>()
 const ambiguousNumbers = new Set<string>()
 const rememberOffered = (numbered: ReadonlyMap<string, string>) => {
@@ -2613,21 +2612,10 @@ const rememberOffered = (numbered: ReadonlyMap<string, string>) => {
   }
 }
 
-// Each proposal Dan left unselected in a picker he answered, recorded declined for good.
-const noteDeclined = async ($: EngineInterface, input: Record<string, unknown>, result: { result?: unknown }) => {
-  if (!offeredByNumber.size) return
-  const answers = (result.result as { answers?: unknown } | undefined)?.answers
-  for (const n of declinedIn(input.questions, answers, new Set(offeredByNumber.keys()))) {
-    const dir = offeredByNumber.get(n) as string
-    const r = await addEntry($, dir, null, (at, by) => declinedEntry(by, at), s => s.state === 'filed' || s.state === 'declined')
-    if ('error' in r) $.ui.log(`scope-modes: a proposal Dan declined (${n}) could not be recorded as declined (${r.error}), so a later morning may offer it again`, { to: 'debug' })
-  }
-}
-
 const leaveUnfiled = async ($: EngineInterface, n: string): Promise<string | null> => {
   const dir = offeredByNumber.get(n)
-  if (dir === undefined) return 'it is no proposed issue this morning offered'
-  const r = await addEntry($, dir, null, (at, by) => declinedEntry(by, at), s => s.state === 'filed' || s.state === 'declined')
+  if (dir === undefined) return ambiguousNumbers.has(n) ? 'two offers in this session gave that number to different issues' : 'it is no proposed issue this session offered'
+  const r = await addEntry($, dir, null, (at, by) => unfiledEntry(by, at), s => s.state === 'filed' || s.state === 'declined' || s.state === 'unfiled')
   if ('error' in r) return r.error
   return !r.added && r.state.state === 'filed' ? 'it is filed already' : null
 }
@@ -2832,7 +2820,7 @@ const proposalFiling = async ($: EngineInterface, raw: string): Promise<{ dir: s
   if (s.state === 'filed')
     return { deny: `Not filed: this overnight proposal is already filed as ${s.url ?? `${repo}#${s.number ?? '?'}`}. Tell Dan in one line, and do not file it again.` }
   if (s.state === 'held')
-    return { deny: 'Not filed: another open session is offering this overnight proposal, so it is filed from there if Dan picks it there, never twice. Tell Dan in one line.' }
+    return { deny: 'Not filed: another open session is offering this overnight proposal, so it is filed from there or left, never twice. Tell Dan in one line.' }
   return { dir }
 }
 
@@ -2924,16 +2912,16 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   const asked = await stillOpen($, withoutQuiet(questions, quiet))
   rememberAsked(asked)
   const stillAsked = asked.map(a => a.q)
-  if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.declined.length) return
+  if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.notFiled.length) return
   const lead =
     issues.length || stillAsked.length
       ? `Proposals and questions for ${mine} from an earlier night were never put to Dan, since no session in it was open when that night ended: offer them now.`
-      : `Proposals for ${mine} from an earlier night, which no session in it was open to offer, turn out to be filed or declined already.`
+      : `Proposals for ${mine} from an earlier night, which no session in it was open to offer, turn out to be filed, or left unfiled, already.`
   try {
     await whileHeld(heldBy($, 'earlier night', "the prompt offering an earlier night's proposals"), () => $.prompt.submit({
       text: morningPrompt({
         worker: false,
-        offers: issues.length > 0 || sorted.filed.length > 0 || sorted.declined.length > 0,
+        offers: issues.length > 0 || sorted.filed.length > 0 || sorted.notFiled.length > 0,
         issues,
         lessons: [],
         questions: stillAsked,
@@ -2941,7 +2929,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
         lead,
         forRepo: mine,
         ...(sorted.filed.length ? { filed: sorted.filed } : {}),
-        ...(sorted.declined.length ? { declined: sorted.declined } : {}),
+        ...(sorted.notFiled.length ? { notFiled: sorted.notFiled } : {}),
         ...(sorted.elsewhere ? { elsewhere: sorted.elsewhere } : {}),
         ...(sorted.unchecked !== undefined ? { unchecked: sorted.unchecked } : {}),
         ...(bad ? { bad } : {}),
@@ -6844,7 +6832,7 @@ export const register: Register = on => {
       }
       // A picker whose answer is recorded below is asked only in words Dan can read (#3321, unread.ts);
       // a refused one never reached him and counts neither way, as any other refusal.
-      const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, new Set(askedByNumber.keys()), new Set(offeredByNumber.keys())) : undefined
+      const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, new Set(askedByNumber.keys())) : undefined
       if (unreadPicker !== undefined) return { deny: unreadPicker } as Awaited<ReturnType<typeof next>>
       // A stash a pop takes back is gone once it runs, so what it holds is read first (#1123).
       const stashed = raw ? await stashedFiles($, raw) : []
@@ -6865,11 +6853,9 @@ export const register: Register = on => {
       if (tool === 'Monitor' && input.agentId === undefined && !r.deny) await noteStartedMonitor($, r)
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
-      // A morning picker of proposals Dan answered: what he left is declined (#1389).
       let picked: string[] = []
       if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
-        await noteDeclined($, input, r)
-        // And each overnight question he answered (3.n) is recorded answered (#3018), and posted on
+        // Each overnight question he answered (3.n) is recorded answered (#3018), and posted on
         // its issue (#4377), which the session is told with this result, below.
         const answeredSaid = ownMorning ? await morningRecorded($, morningIo($), ownMorning, r) : await noteAnswered($, input, r)
         // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays

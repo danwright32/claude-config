@@ -159,8 +159,8 @@ since `--create-approved` is no longer enough on its own. A deliberately empty
 milestone (`--for-issues 0`, which `/milestone` uses to create a container before
 its issues exist) is allowed and announces itself.
 
-If the resolver exits 5, the title matches nothing and creating was not approved:
-either the cluster is real and needs approval first, or the answer is `Ungrouped`.
+If the resolver exits 5, the title matches nothing and `--create-approved` was not given:
+either the cluster is real, as choice 2 above says, or the answer is `Ungrouped`.
 
 ### Resolving a milestone
 
@@ -199,7 +199,7 @@ Then resolve through the helper, which reuses a match, refuses to create a near
 duplicate, and never creates without approval (except the catch-all):
 
     bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<title>"                    # reuse only
-    bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<title>" --create-approved --for-issues <n>  # after approval, n >= 2
+    bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<title>" --create-approved --for-issues <n>  # a real cluster, n >= 2
     bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "Ungrouped"                  # catch-all, no approval
 
 Pass the exact title it reports on the `MILESTONE-TITLE` line to

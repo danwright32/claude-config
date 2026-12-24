@@ -16,7 +16,8 @@
 # refusing mod carries inside its own sentence. Counted on 2026-11-27 over every session record
 # the personal MacBook held (32 days): 235 of the first and 31 of the second, 111 and 17 of them on
 # 2026-11-26, when that Mac ran at a load of 100 to 350. Dan decided on 2026-11-26 (his picker
-# answer: "2.2 Timed out gets one resend") that they get the same one unchanged resend. The words
+# answer: "2.2 Timed out gets one resend") that they get the same one unchanged resend, and on
+# 2026-12-24 that they get five sends in all (claude-config#5715). The words
 # are narrow on purpose. This repository prints look-alikes of three kinds: a dialog Dan left
 # unanswered ("Dan did not answer"), a merge gate that could not read GitHub ("GitHub did not answer
 # within this hook's read budget"), and a guard out of time in its OWN words, which the rule does
@@ -148,7 +149,7 @@ whole() { # whole <line> <sentence>   ok when the line holds the sentence betwee
 SENTENCE_WHICH="The same is true of two refusals Claude Code words for a guard that ran out of time before the call could run: a hook stopped at its timeout ($MARK_TIMED) and a mod's guard that another mod left unanswered ($MARK_UNANSWERED)."
 SENTENCE_SEND='Send that call once more, alone in a response of its own, exactly as it was, or with exactly the input the refusal quotes when a hook had rewritten the call.'
 SENTENCE_AGAIN='If it is refused again, stop there: never a third send and never another way to the same end.'
-SENTENCE_FIVE='Only a guard that ran out of time gets more, five sends in all, each sent after waiting for the load in `sysctl -n vm.loadavg` to fall, for five minutes at most.'
+SENTENCE_FIVE='Only a guard that ran out of time gets five sends in all, each after waiting up to five minutes for the load in `sysctl -n vm.loadavg` to fall.'
 SENTENCE_OTHER="A hook's or a guard's refusal in any other words is its verdict, and this rule gives it no resend."
 check "the rule names the two refusals of a guard out of time, and only those, as falling before the call could run" \
   "$(whole "$home_line" "$SENTENCE_WHICH")"

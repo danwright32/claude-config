@@ -22,20 +22,12 @@ const READ_BACK_ROWS = 8
 const KINDS = ['merge', 'do', 'look'] as const
 export type RowKind = (typeof KINDS)[number]
 
-/**
- * One row for Dan to tick: its number in the morning's block, what it is in plain words, and
- * whether the session recommends ticking it. A merge names its pull request, the control it
- * changes and whether it also needs the work MacBook count. A row that is a question noted
- * overnight (3.n) names the noted choice a tick records (`yes`) and the one no tick records (`no`).
- */
 export type SettledRow = { n: string; says: string; does: boolean; answer?: string }
-/** What only the session holds that a row's reason is checked against: what Dan typed, and whether an interview he asked for is running. */
 export type HisWords = { said: readonly string[]; interview: boolean }
 export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string }
 /** A question another guard worded, with the rows it offers on the page where it has more than it can list. */
 export type Beside = { source: string; question: MorningQuestion; rows?: { key: string; label: string; description: string }[] }
-/** What the morning offered: the rows that must be asked, a question noted overnight with the choices its note gave. */
-export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined> }
+export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; put?: ReadonlySet<string> }
 /**
  * The picker as scope modes keeps it while it is asked: the call to the letter, its rows, which
  * rows each question holds (none for a question that is another guard's), the rows on the page,
@@ -66,11 +58,6 @@ const reasonFault = (r: Record<string, unknown>, n: string, said: readonly strin
   return untrue === undefined ? undefined : `row ${n}: "${r.needs}" is not true of it. ${untrue} Leave "needs" out and the row is settled on your recommendation`
 }
 
-/**
- * The rows a call to the tool names, or what is wrong with them: every row the morning offered is
- * there once, as a row to tick, as one asked alone, or as one settled without Dan because nothing
- * about it needs him.
- */
 export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: HisWords = { said: [], interview: false }): { rows: TickRow[]; alone: string[]; settled: SettledRow[] } | { problem: string } => {
   const faults: string[] = []
   const given: unknown[] = Array.isArray(input.rows) ? input.rows : []
@@ -95,8 +82,11 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
     const merge = r.kind === 'merge'
     if (merge && !(typeof r.pr === 'number' && Number.isInteger(r.pr) && r.pr > 0 && oneLine(r.control, 80) && typeof r.workCount === 'boolean'))
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
-    // A row that is no row this morning offered is refused above.
     const noted = n.startsWith('3.')
+    if (r.needs === undefined && offered.put?.has(n)) {
+      faults.push(`row ${n} was already put to Dan, so it is his to answer: give it the "needs" it was asked with and ask him again`)
+      continue
+    }
     if (r.needs === undefined && !(noted && his.interview)) {
       const choices = offered.required.get(n) ?? []
       const answer = r.answer ?? (r.recommend === true ? r.yes : r.no)
@@ -136,7 +126,6 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
 
 const settledRow = (s: SettledRow): string => `${s.n} (${s.says})${s.answer === undefined ? '' : `: ${s.answer}`}`
 
-/** What the session is told of the rows settled without Dan: which to do, which to leave, and that he is told. */
 export const settledSaid = (settled: readonly SettledRow[]): string => {
   if (!settled.length) return ''
   const does = settled.filter(s => s.does)

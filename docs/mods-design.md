@@ -2623,7 +2623,8 @@ is still asked once at bedtime and closed if unanswered.
 ### Sleep mode phase 9: waking (#837), built
 
 Dan's decisions of 2026-10-07: only `/wake` or "I'm up" ends sleep, in every session, and the
-morning offers what the night proposed, filing nothing he has not picked.
+morning offers what the night proposed. Since 2026-12-24 the waking session files those worth
+filing itself and says which it left (#5715).
 
 - Nothing opens the report and no sentence tells Dan it exists or where it is (#4613; Dan,
   2026-12-07: "I literally never need to read this"). Each render also writes the whole night's

@@ -1,8 +1,8 @@
 import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
-import { cutCall } from './mod-kit/hold.ts'
+import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { asksQuiet, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, refusal, startsJob, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, refusal, startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -78,6 +78,11 @@ const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
     toldNotKept = true
     $.ui.log(`Picker manners could not keep what you typed (${errorText(err, 'picker-manners')}), so a question that quotes you may be refused in this session.`)
   }
+}
+
+const keepTyped = async ($: EngineInterface, questions: readonly { question?: unknown; options?: readonly { label?: unknown }[] }[], r: unknown): Promise<void> => {
+  const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
+  for (const q of questions) for (const words of typedIn(answers?.[String(q.question ?? '')], (q.options ?? []).map(o => String(o.label ?? '')))) await keepSaid($, words)
 }
 
 const setInterview = async ($: EngineInterface, running: boolean): Promise<void> => {
@@ -251,7 +256,11 @@ export const register: Register = on => {
     if (why) return { deny: why }
     // The guards that worded its questions judge and record them, each its own, so this mod writes
     // none of it onto an issue and adds none of it open for /sleep to ask again.
-    if (morning) return next(e)
+    if (morning) {
+      const asked = await next(e)
+      await keepTyped($, e.questions ?? [], asked)
+      return asked
+    }
     let question = String(e.questions?.[0]?.question ?? '')
     let sent = e
     // #3321: a checked box on an issue reads as settled by Dan, and his answer covers a question
@@ -309,7 +318,7 @@ export const register: Register = on => {
     const answer = picked !== null && leavesUnanswered(picked) ? null : picked
     // #1775: an item added open carries the answers the dialog offered, so /sleep offers them too.
     const choices = (e.questions?.[0]?.options ?? []).map(o => String(o.label ?? ''))
-    if (typeof given === 'string' && given !== '' && !choices.includes(given)) await keepSaid($, given)
+    await keepTyped($, sent.questions ?? [], r)
     if (r.deny || !question) return r
     // #2253: the design round guard counts only its own picker, so a question in its words asked
     // without its source is never written onto the issue, where a checked box reads as settled.
@@ -398,15 +407,15 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     const r = await next(e)
     const { agentId, skill } = e as { agentId?: unknown; skill?: unknown }
-    if (agentId === undefined && r.deny === undefined && isInterview(skill)) await setInterview($, true)
+    if (agentId === undefined && r.deny === undefined && asksToBeInterviewed(skill, (await $.state.get(saidRef)).value ?? [])) await setInterview($, true)
     return r
-  })
+  }).catch(watchesOnly)
 
   on('tool.call', async ($, e, next) => {
     const r = await next(e)
     if ((e as { agentId?: unknown }).agentId === undefined && r.deny === undefined && startsJob(e.tool)) await setInterview($, false)
     return r
-  })
+  }).catch(watchesOnly)
 
   on('command.run', async ($, e, next) => {
     const r = await next(e)

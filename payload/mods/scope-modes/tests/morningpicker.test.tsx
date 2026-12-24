@@ -182,7 +182,6 @@ test('a night whose only rows are questions asked alone gets an answer from the 
   const told = await tool4561($, { rows: [], alone: ['3.1', '3.2'] }, 'm1')
   expect(told.deny).toBeUndefined()
   expect(told.result).toBe('No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask 3.1 and 3.2 now, each in its own AskUserQuestion picker, as the morning says.')
-  // A call that names no row at all is still refused: every row that needs Dan is asked.
   expect((await tool4561($, { rows: [] }, 'm2')).deny).toContain('every row this morning offered is asked or settled: 3.1 and 3.2 are missing')
   const own = { questions: [{ question: '3.1 Which locale does the export use?', header: 'Locale', multiSelect: false, options: ['US English', 'UK English', 'Decide later'].map(label => ({ label, description: 'As noted overnight.' })) }] }
   answers[own.questions[0]?.question as string] = 'UK English'
@@ -277,6 +276,39 @@ test('a morning with one row that needs him asks that row alone, and says what w
   answers[String(built.questions[0]?.question)] = 'None: run nothing (Recommended)'
   expect((await askPicker($, built, 'q1')).deny).toBeUndefined()
   expect(w.asked).toHaveLength(1)
+})
+
+test('a row Dan left unanswered is his from then on: a later call cannot settle it (#5715)', withDeps, async ($, on) => {
+  const answers: Record<string, unknown> = {}
+  const { w, clock } = world(on, { pickerAnswers: answers, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const row = { n: '4.1', kind: 'do', says: 'Merge pull request 4603, which emails every customer', recommend: true }
+  const built = inputIn(await tool4561($, { rows: [{ ...row, needs: 'message-to-people' }] }, 'm1'))
+  answers[String(built.questions[0]?.question)] = 'who gets that email?'
+  expect((await askPicker($, built, 'q1')).context?.join('\n')).toContain('Nothing is recorded for 4.1')
+  expect((await tool4561($, { rows: [row] }, 'm2')).deny).toContain('row 4.1 was already put to Dan')
+  expect((await tool4561($, { rows: [{ ...row, needs: 'message-to-people' }] }, 'm3')).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+})
+
+test('naming the proposed issues left unfiled needs no row, and is kept even where the rows beside it are refused (#5715)', withDeps, async ($, on) => {
+  const issue = JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'issue', by: 's1', repo: 'o/r', title: 'Totals page is slow', priority: 'p3', labels: ['performance'], milestone: 'Ungrouped', text: 'Seen once.' })
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${issue}\n` } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain('1.1 o/r: Totals page is slow')
+  const alone = await tool4561($, { unfiled: ['1.1'] }, 'm1')
+  expect(alone.deny).toBeUndefined()
+  expect(alone.result).toContain('1.1 is kept as left unfiled')
+  expect(alone.result).toContain('4.1 still waits')
+  const refused = await tool4561($, { rows: [], unfiled: ['1.1'] }, 'm2')
+  expect(refused.deny).toContain('4.1 is missing')
+  expect(refused.deny).toContain('1.1 is kept as left unfiled')
 })
 
 // The last line of the file (#3446): its closing checks read every world above.

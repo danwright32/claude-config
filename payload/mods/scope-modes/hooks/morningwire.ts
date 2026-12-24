@@ -35,20 +35,21 @@ export type MorningIo = {
   commands: (raw: string) => Promise<readonly Cmd[]>
   /** Where a folder stands: the issues its branch names, and whether it is a checkout of the session's repository. Null when it cannot be read. */
   branchOf: (dir: string) => Promise<{ issues: number[]; own: boolean } | null>
-  /** Records Dan's answer to question `n` of this morning, and says what came of it. */
   questionAnswered: (dir: string, n: string, answer: string) => Promise<string[]>
-  /** Records what the session settled question `n` on without Dan, never as his answer, and says what came of it. */
   questionSettled: (dir: string, n: string, answer: string) => Promise<string[]>
-  /** Records a proposed issue (1.n) the session left unfiled, or says why it could not. */
   leftUnfiled: (n: string) => Promise<string | null>
-  /** What Dan typed in this session, and whether an interview he asked for is running. */
   his: () => Promise<HisWords>
 }
 
 const morningPickerRef = { plugin: 'scope-modes', key: 'morningPicker' } as const
 
-// The rows this session's morning offered that need Dan: the morning picker tool holds a call to them, so none is left out.
 let morningRows: Offered | undefined
+const nowPut = (rows: readonly string[]) => {
+  if (morningRows !== undefined) morningRows = { ...morningRows, put: new Set([...(morningRows.put ?? []), ...rows]) }
+}
+const onlyStillOpen = (open: (n: string) => boolean) => {
+  if (morningRows !== undefined) morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
+}
 export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
   const required = new Map<string, readonly string[] | undefined>()
   o.questions.forEach((q, k) => required.set(`3.${k + 1}`, q.options ?? []))
@@ -210,7 +211,7 @@ export const MORNING_PICKER_SCHEMA = {
       },
     },
     alone: { type: 'array', items: { type: 'string' }, description: 'The 3.n questions noted with more or fewer than two choices, which you ask in their own pickers after this one. Only ones that need Dan: settle any other as a row with an answer.' },
-    unfiled: { type: 'array', items: { type: 'string' }, description: 'The proposed issues (1.n) you did not file, so no later morning offers them again.' },
+    unfiled: { type: 'array', items: { type: 'string' }, description: 'The proposed issues (1.n) you did not file, so no later morning offers them again. Kept whatever becomes of the rows, and may be sent alone.' },
     beside: { type: 'object', description: 'What the bigger is better guard\'s batch tool answered as "beside", unchanged.' },
     pasted: { type: 'string', description: 'Only after Dan ticked the page: the line he pasted, as he pasted it. The tool reads it back to him, and only his choice there records anything.' },
   },
@@ -252,21 +253,26 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     await $.state.set(morningPickerRef, kept as never)
     return { result: `The read back of the page is built. ${handed(kept)}` }
   }
-  const unfiled = Array.isArray(input.unfiled) ? input.unfiled.map(String) : []
-  const offered: Offered | undefined = morningRows ?? (unfiled.length ? { required: new Map() } : undefined)
-  if (offered === undefined) return { deny: 'There is no morning to ask about in this session: sleep mode handed it no rows.' }
-  const read = rowsOf(input, offered, await io.his())
-  if ('problem' in read) return { deny: read.problem }
+  const leftOut: string[] = []
+  for (const n of Array.isArray(input.unfiled) ? input.unfiled.map(String) : []) {
+    const failed = await io.leftUnfiled(n)
+    leftOut.push(failed === null ? `${n} is kept as left unfiled, so no later morning offers it.` : `${n} could not be kept as left unfiled (${failed}), so a later morning may bring it up again.`)
+  }
+  const withLeftOut = (text: string) => [text, ...leftOut].filter(Boolean).join('\n')
+  if (leftOut.length && input.rows === undefined && input.alone === undefined && beside === undefined) {
+    const waiting = [...(morningRows?.required.keys() ?? [])]
+    return { result: withLeftOut(waiting.length ? `${waiting.join(', ')} still ${waiting.length === 1 ? 'waits' : 'wait'}: name every row in "rows" or "alone" of this tool.` : '') }
+  }
+  if (morningRows === undefined) return { deny: withLeftOut('There is no morning to ask about in this session: sleep mode handed it no rows.') }
+  const read = rowsOf(input, morningRows, await io.his())
+  if ('problem' in read) return { deny: withLeftOut(read.problem) }
   const settle = async (): Promise<string> => {
     const said: string[] = []
     for (const s of read.settled) if (s.answer !== undefined) said.push(...(await io.questionSettled(dir, s.n, s.answer)))
-    for (const n of unfiled) {
-      const failed = await io.leftUnfiled(n)
-      said.push(failed === null ? `${n} is kept as left unfiled, so no later morning offers it.` : `${n} could not be kept as left unfiled (${failed}), so a later morning may offer it again.`)
-    }
     const done = new Set(read.settled.map(s => s.n))
-    if (morningRows !== undefined) morningRows = { required: new Map([...morningRows.required].filter(([n]) => !done.has(n))) }
-    return [settledSaid(read.settled), ...said].filter(Boolean).join('\n')
+    onlyStillOpen(n => !done.has(n))
+    nowPut([...read.rows.map(r => r.n), ...read.alone])
+    return withLeftOut([settledSaid(read.settled), ...said].filter(Boolean).join('\n'))
   }
   // A night whose every row is a question asked alone has no call to build, and the morning sent
   // the session here all the same: it is answered with what to ask, never refused.
@@ -276,17 +282,17 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     return { result: `${settledFirst ? `${settledFirst}\n` : ''}No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask ${several ? `${read.alone.slice(0, -1).join(', ')} and ${read.alone.at(-1)}` : read.alone[0]} now, ${several ? 'each in its own AskUserQuestion picker' : 'in its own AskUserQuestion picker'}, as the morning says.` }
   }
   const kept = morningCall(id, read.rows, beside)
-  if (kept === undefined && (read.settled.length || unfiled.length)) return { result: `No row of this morning needs Dan, so there is no picker to ask.\n${await settle()}` }
-  if (kept === undefined) return { deny: 'The morning picker was not built: there is no row to ask and no question beside it.' }
+  if (kept === undefined && read.settled.length) return { result: `No row of this morning needs Dan, so there is no picker to ask.\n${await settle()}` }
+  if (kept === undefined) return { deny: withLeftOut('The morning picker was not built: there is no row to ask and no question beside it.') }
   const fault = unread(kept)
-  if (fault !== undefined) return { deny: `${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked. Say each row in fewer, plainer words.` }
+  if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked. Say each row in fewer, plainer words.`) }
   let page = ''
   morningPage = undefined
   morningPageId = undefined
   if (kept.page.length || kept.besideRows?.length) {
     const path = morningPagePath(dir, id)
     const failed = await io.writeWhole(path, pageOf(kept))
-    if (failed) return { deny: `The morning picker was not built: the page for the rows past it could not be written (${failed}). Send the call again, and if it fails again tell Dan.` }
+    if (failed) return { deny: withLeftOut(`The morning picker was not built: the page for the rows past it could not be written (${failed}). Send the call again, and if it fails again tell Dan.`) }
     morningPage = kept
     morningPageId = id
     page = ` ${kept.page.length ? `${kept.page.length} ${kept.page.length === 1 ? 'row does' : 'rows do'} not fit in the picker (${kept.page.join(', ')}) and ${kept.page.length === 1 ? 'is' : 'are'} on a page` : 'The other guard\'s rows are on a page, for where he chooses them himself'}: ${path}. Open it for him with: open -a "Google Chrome" "${path}". He ticks there, presses Copy selection and pastes the line to you; then call this tool again with "pasted". Nothing on the page is done until he confirms the read back.`
@@ -329,12 +335,8 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
     morningPage = undefined
     morningPageId = undefined
   }
-  // Rows still to ask are the only ones a later call must name.
-  if (morningRows !== undefined) {
-    const still = new Set(t.open.flatMap(o => o.rows))
-    const required = new Map([...morningRows.required].filter(([n]) => !(t.ticked.includes(n) || t.left.includes(n)) || still.has(n)))
-    morningRows = { required }
-  }
+  const still = new Set(t.open.flatMap(o => o.rows))
+  onlyStillOpen(n => !(t.ticked.includes(n) || t.left.includes(n)) || still.has(n))
   return said
 }
 

@@ -51,7 +51,7 @@ describe("proposalsIn: the proposed issues and lessons in the night's notes", ()
 
 const issue = (o: Partial<ProposedIssue> = {}): ProposedIssue => ({ repo: 'o/r', title: 'T', priority: 'p2', priorityAsWritten: 'p2', labels: ['bug'], milestone: 'Ungrouped', text: '', ...o })
 
-describe('pickerTags: the bracket the end of turn review ends each option with', () => {
+describe('pickerTags: the bracket each proposed issue is listed with', () => {
   test('priority, then categories, then milestone, as issue-review.md writes it', () => {
     expect(pickerTags(issue({ labels: ['tech-debt', 'accessibility'] }))).toBe('[p2, tech-debt + accessibility, Ungrouped]')
   })
@@ -119,7 +119,7 @@ describe('morningPrompt: the summary and the morning pickers, on the session tha
   test('proposals that could not be read are said, pointing at the report', () => {
     expect(morningPrompt({ worker: true, issues: [], lessons: [], unread: 'EACCES' })).toMatch(/The night's proposed issues and lessons could not be read \(EACCES\)\. They are in the night's report under Proposed issues and Proposed lessons/)
   })
-  test('proposals that could not be read still come with both pickers described, to be filled from the report', () => {
+  test('proposals that could not be read still come with how to file and offer them described, to be filled from the report', () => {
     const p = morningPrompt({ worker: true, issues: [], lessons: [], unread: 'EACCES' })
     expect(p).toContain('~/.claude/hooks/review/issue-review.md')
     expect(p).toContain('~/.claude/hooks/durable-lesson-check.sh')
@@ -395,7 +395,7 @@ describe('morningPrompt: proposals already handled are not offered again (#1389)
     expect(p).toMatch(/2 proposed issues for acme\/bidspoke are being offered in another open session, so they are left to it\./)
     expect(p).not.toMatch(/No issue or lesson was proposed/)
   })
-  test('one whose filing could not be checked is offered with the reason, and checked before filing', () => {
+  test('one whose filing could not be checked comes with the reason, and checked before filing', () => {
     const p = morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [], unchecked: 'gh: HTTP 502' })
     expect(p).toContain('1.1 o/r: T')
     expect(p).toMatch(/Whether these proposed issues were already filed could not be checked \(gh: HTTP 502\): before filing each one, run milestone-candidates\.sh as issue-review\.md says and drop any already filed\./)
@@ -404,10 +404,11 @@ describe('morningPrompt: proposals already handled are not offered again (#1389)
     const p = morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [] })
     expect(p).toMatch(/File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again\./)
   })
-  test('one Dan declined on an earlier morning is listed as declined, never as an option', () => {
-    const p = morningPrompt({ worker: false, issues: [], lessons: [], declined: [issue({ repo: 'acme/bidspoke', title: 'Bid totals round twice' })], forRepo: 'acme/bidspoke' })
-    expect(p).toContain('6.1 acme/bidspoke: Bid totals round twice')
-    expect(p).toMatch(/Proposed issues Dan declined on an earlier morning, numbered 6\.n in the block below: tell Dan in one line that each was declined before, and offer or file it only if he asks for it now\./)
+  test('one not filed on an earlier morning says who left it, and is never an option', () => {
+    const p = morningPrompt({ worker: false, issues: [], lessons: [], notFiled: [{ issue: issue({ repo: 'acme/bidspoke', title: 'Bid totals round twice' }), by: 'Dan' }, { issue: issue({ repo: 'acme/bidspoke', title: 'Export is slow' }), by: 'a session' }], forRepo: 'acme/bidspoke' })
+    expect(p).toContain('6.1 acme/bidspoke: Bid totals round twice (declined by Dan)')
+    expect(p).toContain('6.2 acme/bidspoke: Export is slow (left unfiled by a session)')
+    expect(p).toMatch(/Proposed issues not filed on an earlier morning, numbered 6\.n in the block below with who left each: tell Dan in one line that each was left before and by whom, and file it only if he asks for it now\./)
     expect(p).not.toContain('1.1 ')
     expect(p).not.toMatch(/No issue or lesson was proposed/)
     expect(p).not.toMatch(DASHES)

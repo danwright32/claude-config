@@ -353,7 +353,7 @@ except Exception:
       echo "  1. An existing open milestone from the list above, if the work ships with that feature."
       echo "  2. The catch-all milestone \"$CATCH_ALL\", which needs no approval. This is a REAL milestone that holds the standalone issues, not the absence of one:"
       echo "     bash ~/.claude/skills/milestone/ensure-milestone.sh \"$repo\" \"$CATCH_ALL\""
-      echo "Only if this genuinely is a feature being planned right now, ask the user first, then re-run with --create-approved."
+      echo "Only if two or more issues you are filing now belong in it, or the user approved a feature being planned right now, re-run with --create-approved --for-issues <n>. The rule is in ~/.claude/skills/milestone/NAMING.md."
       exit 5
     fi
     ;;

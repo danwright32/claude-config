@@ -80,7 +80,7 @@ needs=(
   "priority-p0"                     # the scale is spelled out, not assumed
   "priority-p2"
   "priority-p4"
-  "[p2, tech-debt, NEW Backlog grouping, moves #241 #242]"  # a new milestone is SHOWN as new, with what it moves
+  "[priority, categories, milestone]"  # each one filed is listed with where it went
   "Ungrouped"                       # the catch-all is still offered
   "milestone-candidates.sh"         # the backlog is READ before a milestone is chosen
   "READ THE TITLES"                 # the score ranks the shortlist, the reader decides (#265)
@@ -88,14 +88,15 @@ needs=(
   "CLOSE-MATCH"                     # and one whose title shares nothing still has to be read
   "CHECK THOSE BEFORE FILING"       # which only works if the lines are actually read
   "2 OR MORE issues would go into it at once"  # the bar for opening a new milestone
-  "--create-approved"               # which only happens after Dan selects it
+  "--create-approved"
   "--for-issues <n>"                # and the cluster size is stated, because the script now enforces it
   "gh issue edit"                   # and the siblings actually get moved
   "plan-council"                    # planning a feature still belongs there
   "ensure-priority-labels.sh"       # how to make the labels exist
   "severity:*"                      # the retired scale is named as retired
   "NAMING.md"                       # points at the shared rule
-  "AskUserQuestion"                 # the picker, not prose
+  "FILE THEM YOURSELF, no picker"   # Dan is not asked which to file (#5715)
+  "Decided for you"                 # and is told what was filed
   "claude-suggested"                # the forbidden attribution label
   "EVERY area label that genuinely applies"  # labels are many per issue, not one
   "STARTING POINT, not a closed set"         # the vocabulary is guidance, not a cage

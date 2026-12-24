@@ -7,8 +7,8 @@
 // the same proposal from two nights or two sessions is one folder. It holds numbered entries, each
 // linked into place whole, the way sleep-queue.sh keeps its claims (#842), so of two sessions
 // writing the same number exactly one succeeds: a claim, taken before the proposal is offered and
-// checked again before it is filed, a filed entry once it is, with the issue's link, and a declined
-// entry when Dan leaves it unselected in a picker he answered. One GitHub already holds is found by
+// checked again before it is filed, a filed entry once it is, with the issue's link, and an unfiled
+// entry when a session leaves it out (#5715). One GitHub already holds is found by
 // the duplicate check each morning it is proposed, and shown, never recorded. Only the decisions
 // live here; register.ts reads and writes the entries.
 
@@ -52,15 +52,10 @@ export const proposalPath = (sleepDir: string, repo: string | null, title: strin
 
 type Entry =
   | { kind: 'claim'; by: string; at: number }
-  | { kind: 'declined'; by: string; at: number }
+  | { kind: 'declined' | 'unfiled'; by: string; at: number }
   | { kind: 'filed'; by: string; at: number; url?: string; number?: number }
 
-/**
- * Dan left this proposal unselected in a morning picker he answered. Declined is his decision, so it
- * never expires the way a claim does: a later night proposing it again shows it as declined rather
- * than offering it. Filing it anyway, when he asks, still files it, and filed outranks declined.
- */
-export const declinedEntry = (by: string, at: number) => JSON.stringify({ kind: 'declined', by, at })
+export const unfiledEntry = (by: string, at: number) => JSON.stringify({ kind: 'unfiled', by, at })
 
 /** A claim on a proposal by this session, now. */
 export const claimEntry = (by: string, at: number) => JSON.stringify({ kind: 'claim', by, at })
@@ -76,7 +71,7 @@ const entryOf = (text: string): Entry | null => {
     const j = JSON.parse(text) as Record<string, unknown>
     if (!j || typeof j !== 'object' || typeof j.by !== 'string' || typeof j.at !== 'number' || !Number.isFinite(j.at)) return null
     if (j.kind === 'claim') return { kind: 'claim', by: j.by, at: j.at }
-    if (j.kind === 'declined') return { kind: 'declined', by: j.by, at: j.at }
+    if (j.kind === 'declined' || j.kind === 'unfiled') return { kind: j.kind, by: j.by, at: j.at }
     if (j.kind === 'filed')
       return {
         kind: 'filed',
@@ -93,7 +88,7 @@ const entryOf = (text: string): Entry | null => {
 
 export type ProposalState =
   | { state: 'filed'; number: number | null; url: string | null }
-  | { state: 'declined'; next: number }
+  | { state: 'declined' | 'unfiled'; next: number }
   | { state: 'mine'; next: number }
   | { state: 'held'; by: string; at: number; next: number }
   | { state: 'free'; next: number }
@@ -112,7 +107,7 @@ export const judgeProposal = (entries: Readonly<Record<string, string>>, self: s
   const next = (read.length ? (read[read.length - 1] as { n: number }).n : 0) + 1
   const filed = read.filter(x => x.e?.kind === 'filed').pop()?.e
   if (filed && filed.kind === 'filed') return { state: 'filed', number: filed.number ?? null, url: filed.url ?? null }
-  if (read.some(x => x.e?.kind === 'declined')) return { state: 'declined', next }
+  for (const kind of ['declined', 'unfiled'] as const) if (read.some(x => x.e?.kind === kind)) return { state: kind, next }
   const claim = read.filter(x => x.e?.kind === 'claim').pop()?.e
   if (!claim) return { state: 'free', next }
   if (claim.by === self) return { state: 'mine', next }
@@ -140,27 +135,4 @@ export const closeMatchIn = (stdout: string): { number: number; title: string; c
 export const issueLinkIn = (text: string): { url: string; number: number } | null => {
   const m = /https?:\/\/\S+?\/issues\/(\d+)/.exec(text)
   return m ? { url: m[0], number: Number(m[1]) } : null
-}
-
-/**
- * The proposals Dan declined in a picker he answered (#1389): the options numbered as this session
- * offered them (1.n) that he did not select, by number. A picker with no answer declines nothing:
- * it is put to him again (#1285), never read as a no. An answer is matched by each option's label,
- * whether the picker gave the selection as a list or as one string of labels.
- */
-export const declinedIn = (questions: unknown, answers: unknown, offered: ReadonlySet<string>): string[] => {
-  if (!Array.isArray(questions) || !answers || typeof answers !== 'object') return []
-  const out: string[] = []
-  for (const q of questions as { question?: unknown; options?: unknown }[]) {
-    const given = (answers as Record<string, unknown>)[String(q?.question ?? '')]
-    const picked = Array.isArray(given) ? given.map(String) : typeof given === 'string' ? [given] : []
-    if (!picked.some(p => p.trim() !== '')) continue
-    for (const o of Array.isArray(q.options) ? (q.options as { label?: unknown }[]) : []) {
-      const label = String(o?.label ?? '')
-      const n = /^(1\.\d+)\b/.exec(label)?.[1]
-      if (!n || !offered.has(n)) continue
-      if (!picked.some(p => p.includes(label))) out.push(n)
-    }
-  }
-  return out
 }

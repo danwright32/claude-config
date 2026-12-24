@@ -28,35 +28,37 @@ const quotesHim = (quote: unknown, said: readonly string[]): boolean => {
 }
 
 const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:\S+\s+){0,4}branch(?:es)?\b|\bbranch(?:es)?\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
-const BRANCH_IS_ONLY_COPY = /\bunmerged\b|\bnot merged\b|\bnowhere else\b|\bonly copy\b|\b(?:never|not) pushed\b|\bdatabase\b/i
+const WORK_IS_SAFE = /\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
+const WORK_MAY_BE_LOST = /\bun(?:merged|pushed|committed|saved)\b|\b(?:never|not|\w+n['\u2019]t)\s+(?:\S+\s+){0,2}(?:merged|pushed|committed|shipped|saved)\b|\bnowhere else\b|\bonly copy\b|\b(?:database|tables?|rows?)\b/i
 const RAN_OUT = /\btimed out\b|\bran out of time\b/i
 const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i
-const SENT_AGAIN = /\bagain\b|\bretry\b|\bresend\b/i
+const SENT_AGAIN = /\b(?:send|sent|run|try|make|go)\b[^.?!]*\bagain\b|\bretry\b|\bresend\b/i
+const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|disabl|loosen|remov|exempt|allowlist)\w*\b|\b(?:without|around|past)\b/i
+const SENDS_IT = /\b(?:send|post|publish|share|email)\b/i
 
-/** What a reason is checked against: the question alone, the answers offered, all of its words together, and what Dan typed in the session. */
 export type Checked = { question: string; labels: readonly string[]; whole: string; quote: unknown; said: readonly string[] }
 
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
     c.labels.some(l => /\(recommended\)/i.test(l)) ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
   'cannot-be-undone': c =>
-    BRANCH_GOES.test(c.whole) && !BRANCH_IS_ONLY_COPY.test(c.whole)
-      ? 'GitHub can restore a deleted branch, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
+    BRANCH_GOES.test(c.whole) && WORK_IS_SAFE.test(c.whole) && !WORK_MAY_BE_LOST.test(c.whole)
+      ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
       : undefined,
   'customer-record': c =>
-    /\b(?:supabase|snowflake|migrations?)\b/i.test(c.whole) && !/\b(?:salesforce|regal)\b/i.test(c.whole)
+    /\b(?:supabase|snowflake)\b/i.test(c.whole) && !/\b(?:salesforce|regal)\b/i.test(c.whole)
       ? 'He gave a standing answer for Supabase and Snowflake statements: run it, and say how many rows it changed.'
       : undefined,
   'loosens-access': c =>
-    !GUARD.test(c.whole) || !SENT_AGAIN.test(c.whole)
+    !GUARD.test(c.whole) || !SENT_AGAIN.test(c.whole) || GETS_PAST_GUARD.test(c.whole)
       ? undefined
       : NO_VERDICT.test(c.whole)
         ? "A call auto mode's check gave no verdict on gets one unchanged resend. Refused again, it stops there: record it and go on with work that does not need it."
         : RAN_OUT.test(c.whole)
           ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
           : undefined,
-  'message-to-people': c => (/\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i.test(c.question) ? 'Saving a draft sends nothing: save it, and tell him where it is.' : undefined),
+  'message-to-people': c => (/\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i.test(c.question) && !SENDS_IT.test([c.question, ...c.labels].join('\n')) ? 'Saving a draft sends nothing: save it, and tell him where it is.' : undefined),
   plan: c => (/\bplans?\b/i.test(c.question) ? undefined : 'It names no plan he would be approving.'),
   'he-asked': c =>
     quotesHim(c.quote, c.said) ? undefined : `Put his own words in metadata "quote", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`,

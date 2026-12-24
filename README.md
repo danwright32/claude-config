@@ -13728,10 +13728,11 @@ words or more he typed in that session. A "(Recommended)" label, or leaving it o
 end of turn issue review files its issues without a picker. What the check cannot see is a reason that is
 false in a way no rule names, and a question asked in prose.
 
-An interview he starts is the exception ("I want to see every question and make intentional choices"):
+An interview he asks for is the exception ("I want to see every question and make intentional choices"):
 from `/feature-discovery`, `/grilling`, `/grill-me`, `/grill-with-docs`, `/writing-prds`, `/reel-plan`,
-`/plan-lite` or `/plan-council` until a job is claimed or dispatched, no question is refused for its
-reason, and the session is told to settle none of them itself.
+`/plan-lite` or `/plan-council` until a job starts (its bigger is better claim, dispatch, exemption,
+exempt pairing, release or urgent patch), no question is refused for its reason, and the session is told
+to settle none of them itself. One a session starts that he did not ask for follows the short list.
 
 ## Database writes ask Dan first
 
@@ -20346,10 +20347,10 @@ unread report to Dan with his next message in that session (`reportUnreadNote` i
 drops the watch, so that turn goes unchecked. That session asks
 each other worker still open for its own summary (one that closed or could not be told is said), and
 summarises its own night in a turn of its own after `/wake` or in the turn "I'm up" starts, then
-takes up what the workers proposed, since nothing is filed and no lesson is added overnight: it files
-the proposed issues worth filing itself (#5715; `repo`, `title`, `priority`, `labels`, `milestone`, as
-the overnight rules ask workers to note them) and tells Dan which, and offers each proposed lesson in
-the durable lesson picker with its `durable-lesson` metadata, adding only what he selects
+takes up what the workers proposed, since nothing is filed and no lesson is added overnight: it
+files the proposed issues worth filing itself (#5715; `repo`, `title`, `priority`, `labels`,
+`milestone`, as noted overnight) and tells Dan which, and offers each proposed lesson
+in the durable lesson picker with its `durable-lesson` metadata, adding only what he selects
 (`hooks/wake.ts`). Each lesson is first asked what check holds it, as one proposed when an issue is
 filed is, and its picker carries the check line the session arrives at, never one taken from the
 night's notes (#3245). Text overnight sessions wrote reaches what Claude is told only through

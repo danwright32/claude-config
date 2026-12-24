@@ -71,7 +71,7 @@ Offer, via **AskUserQuestion**, to file the backlog as GitHub issues in the audi
 
    The scale and the rest of the rules live in `~/.claude/skills/milestone/NAMING.md`.
 
-2. **Resolve the milestone BEFORE filing anything.** Every issue belongs to a milestone, and a gate blocks any `gh issue create` without one. **The rule for which milestone lives in `~/.claude/skills/milestone/NAMING.md`, and it is not restated here.** It used to be, and the copy went stale: this skill said a milestone may never be opened from an audit while the file it cited had already been changed to allow it, so whoever read the skill got one rule and whoever read the file got the other (2026-09-02). Read NAMING.md and follow it. In short, three choices in this order: an existing open milestone when the finding ships with that feature, a NEW milestone when 2 or more findings would go into it at once (which an audit sweep produces often, since it reports clusters), or the catch-all `Ungrouped`. A new one needs the user's approval and is enforced by the helper, which refuses to create without `--for-issues <n>` and refuses a count of 1.
+2. **Resolve the milestone BEFORE filing anything.** Every issue belongs to a milestone, and a gate blocks any `gh issue create` without one. **The rule for which milestone lives in `~/.claude/skills/milestone/NAMING.md`, and it is not restated here.** It used to be, and the copy went stale: this skill said a milestone may never be opened from an audit while the file it cited had already been changed to allow it, so whoever read the skill got one rule and whoever read the file got the other (2026-09-02). Read NAMING.md and follow it. In short, three choices in this order: an existing open milestone when the finding ships with that feature, a NEW milestone when 2 or more findings would go into it at once (which an audit sweep produces often, since it reports clusters), or the catch-all `Ungrouped`. NAMING.md says when a new one needs the user's approval, and the helper refuses to create without `--for-issues <n>` and refuses a count of 1.
 
    Read what the repo already holds first, so the choice is made against the backlog rather than against milestone titles alone. This prints the open milestones with their descriptions and any findings already sitting in the catch-all that share words with this one:
 
@@ -81,7 +81,7 @@ Offer, via **AskUserQuestion**, to file the backlog as GitHub issues in the audi
 
        bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<existing milestone title>"   # reuse only
        bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "Ungrouped"                    # the catch-all, no approval
-       bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<new feature name>" --create-approved --for-issues <n>   # after approval, n >= 2
+       bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<new feature name>" --create-approved --for-issues <n>   # a real cluster, n >= 2
 
    Use the exact title it reports on the `MILESTONE-TITLE` line: `gh` matches milestones by name, so a case variant will not be found.
 

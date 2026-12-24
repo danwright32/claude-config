@@ -3798,19 +3798,18 @@ test('a proposal filed in one session is never offered on a later morning, and G
   expect(w.dupChecks).toEqual([])
 })
 
-test('a proposal Dan leaves unselected in the picker is recorded declined, and a later night proposing it again shows it declined, never offered (#1389)', withDeps, async ($, on) => {
-  const SLOW = proposal({ kind: 'issue', repo: 'Acme/Bidspoke', title: 'Totals page is slow', priority: 'p3', labels: ['performance'], milestone: 'Ungrouped', text: 'Seen on big bids.' })
-  const { w, clock } = world(on, { ...IN_BIDSPOKE, ask: '1.2 Totals page is slow', files: { [EARLIER]: `${BIDSPOKE}\n${SLOW}\n` } })
+const SLOW_BIDS = proposal({ kind: 'issue', repo: 'Acme/Bidspoke', title: 'Totals page is slow', priority: 'p3', labels: ['performance'], milestone: 'Ungrouped', text: 'Seen on big bids.' })
+const leaveUnfiled = async ($: unknown, unfiled: string[]) =>
+  String(((await ($ as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: 'u1', unfiled } as never)) as { result?: string }).result)
+
+test('a proposal the session leaves unfiled is recorded as left by a session, never as declined by Dan, and a later night proposing it again says so and never offers it (#5715)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [EARLIER]: `${BIDSPOKE}\n${SLOW_BIDS}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)
   await clock.settle()
   expect(offeredBids(w).length).toBe(1)
-  // Dan picks the second and leaves the first.
-  const pick = { tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: 'Which of these should be filed?', header: 'Issues', multiSelect: true, options: [{ label: `1.1 ${BIDS_TITLE}`, description: 'x' }, { label: '1.2 Totals page is slow', description: 'y' }] }] } as never
-  await call($ as never, pick)
-  expect(entriesOf(w)).toContainEqual({ kind: 'declined', by: 's1', at: T0 + MIN })
-  // A later night proposing it again shows it as declined, and neither offers it nor asks GitHub
-  // about it (that a declined entry never expires is proposals.test.ts's).
+  expect(await leaveUnfiled($, ['1.1'])).toContain('1.1 is kept as left unfiled')
+  expect(entriesOf(w)).toContainEqual({ kind: 'unfiled', by: 's1', at: T0 + MIN })
   const checksBefore = w.dupChecks.length
   w.files[CURRENT] = asleepRecord({ workers: ['s1'], generation: 'g1' })
   w.files[`${SLEEP}/notes/g1.jsonl`] = `${BIDSPOKE}\n`
@@ -3818,37 +3817,33 @@ test('a proposal Dan leaves unselected in the picker is recorded declined, and a
   await clock.settle()
   const m = morningOf(w)[0] as string
   expect(m).not.toContain(`1.1 Acme/Bidspoke: ${BIDS_TITLE}`)
-  expect(m).toContain(`6.1 Acme/Bidspoke: ${BIDS_TITLE}`)
+  expect(m).toContain(`6.1 Acme/Bidspoke: ${BIDS_TITLE} (left unfiled by a session)`)
+  expect(m).not.toContain('declined by Dan')
   expect(w.dupChecks.length).toBe(checksBefore)
 })
 
-test('two offers in one session that both number a proposal 1.1 decline neither from a later answer, since it cannot say which was meant (#1389 lessons review)', withDeps, async ($, on) => {
-  const SLOW = proposal({ kind: 'issue', repo: 'Acme/Bidspoke', title: 'Totals page is slow', priority: 'p3', labels: ['performance'], milestone: 'Ungrouped', text: 'Seen on big bids.' })
-  const { w, clock } = world(on, { ...IN_BIDSPOKE, ask: '1.2 Something else', files: { [EARLIER]: `${BIDSPOKE}\n` } })
+test('a proposal Dan declined in a morning picker before #5715 is still said as declined by him, and never offered (#1389)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [EARLIER]: `${BIDSPOKE}\n`, [`${BIDS_DIR}/1`]: JSON.stringify({ kind: 'declined', by: 's5', at: T0 - CLAIM_MS }) } })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(offeredBids(w)).toEqual([])
+  expect(w.prompts.some(p => p.includes(`6.1 Acme/Bidspoke: ${BIDS_TITLE} (declined by Dan)`))).toBe(true)
+})
+
+test('two offers in one session that both number a proposal 1.1 leave neither unfiled, since the number cannot say which was meant (#1389 lessons review)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [EARLIER]: `${BIDSPOKE}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)
   await clock.settle()
   expect(offeredBids(w).length).toBe(1)
-  // Before Dan answers the earlier picker, this session's own morning offers another 1.1.
   w.files[CURRENT] = asleepRecord({ workers: ['s1'], generation: 'g1' })
-  w.files[`${SLEEP}/notes/g1.jsonl`] = `${SLOW}\n`
+  w.files[`${SLEEP}/notes/g1.jsonl`] = `${SLOW_BIDS}\n`
   await command($ as never, 'wake')
   await clock.settle()
   expect(morningOf(w)[0]).toContain('1.1 Acme/Bidspoke: Totals page is slow')
-  await call($ as never, { tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: 'Which of these should be filed?', header: 'Issues', multiSelect: true, options: [{ label: '1.1 Bid totals round twice', description: 'x' }, { label: '1.2 Something else', description: 'y' }] }] } as never)
-  const SLOW_DIR = proposalPath(SLEEP, 'acme/bidspoke', 'Totals page is slow') as string
-  const declinedAt = (dir: string) => Object.entries(w.files).filter(([f, t]) => f.startsWith(`${dir}/`) && t.includes('"declined"'))
-  expect(declinedAt(BIDS_DIR)).toEqual([])
-  expect(declinedAt(SLOW_DIR)).toEqual([])
-})
-
-test('a picker left unanswered records nothing as declined, so it is asked again (#1389)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...IN_BIDSPOKE, ask: '', files: { [EARLIER]: `${BIDSPOKE}\n` } })
-  await start($ as never, clock)
-  await clock.advance(MIN)
-  await clock.settle()
-  await call($ as never, { tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: 'Which of these should be filed?', header: 'Issues', multiSelect: true, options: [{ label: `1.1 ${BIDS_TITLE}`, description: 'x' }, { label: '1.2 Other', description: 'y' }] }] } as never)
-  expect(entriesOf(w).some(e => e.kind === 'declined')).toBe(false)
+  expect(await leaveUnfiled($, ['1.1'])).toContain('1.1 could not be kept as left unfiled (two offers in this session gave that number to different issues)')
+  expect(Object.values(w.files).filter(t => t.includes('"unfiled"'))).toEqual([])
 })
 
 test('a duplicate check that cannot read GitHub still offers the proposal, saying so (#1389)', withDeps, async ($, on) => {

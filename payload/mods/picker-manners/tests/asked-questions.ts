@@ -45,7 +45,7 @@ export const ASKED: readonly Asked[] = [
   { needs: 'only-dan-knows', question: 'Should the staging site run either of these two jobs?', options: ['Run the first (Recommended)', 'Run both'], reaches: false },
   { needs: 'plan', question: 'The hourly test can still fail in one case your approved rule leaves open. What should it do?', options: ['Keep it a failure (Recommended)', 'Let it pass'], reaches: false },
   { needs: 'he-asked', question: 'Merge the keyboard change now? All of its checks passed.', options: ['Merge it (Recommended)', 'Hold it'], reaches: false },
-  { needs: 'cannot-be-undone', question: 'Which of these held steps should I do now?', options: ['Turn the readings on (Recommended)', 'Delete 3 old branches (Recommended)'], reaches: false },
+  { needs: 'cannot-be-undone', question: 'Which of these held steps should I do now?', options: ['Turn the readings on (Recommended)', 'Delete 3 merged branches (Recommended)'], reaches: false },
   { needs: 'cannot-be-undone', question: "A reviewer's throwaway branch is left over. Delete it now?", options: ['Delete it (Recommended)', 'Keep it'], reaches: false },
   { needs: 'only-dan-knows', question: 'Run the trial build now? It deploys nothing.', options: ['Run it now (Recommended)', 'Leave it'], reaches: false },
   { needs: 'message-to-people', question: 'How should the connection alert say what went wrong?', options: ['Plain words (Recommended)', 'The code'], reaches: true },

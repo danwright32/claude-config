@@ -1,8 +1,7 @@
 // Sleep mode phase 9 (#837): waking. Dan's decisions of 2026-10-07: only /wake or "I'm up" ends
 // sleep, in every session, and each session summarises (decision 9); nothing is filed and no lesson
-// is added overnight, so what the workers proposed is offered on wake in the pickers that already
-// exist, the end of turn issue review's multi select and the durable lesson picker, and only Dan's
-// selection files or adds any of it (decision 10). Nothing opens the night's report or tells Dan
+// is added overnight (decision 10): the waking session files the issues worth filing itself (#5715),
+// and only Dan's selection in the durable lesson picker adds a lesson. Nothing opens the night's report or tells Dan
 // where it is (#4613, Dan, 2026-12-07: "I literally never need to read this"): the session that
 // ends the night reads the whole of it in its morning turn and puts to him only what needs him.
 //
@@ -137,7 +136,6 @@ export type NightQuestion = {
   skipped?: { at: number | null; exact: boolean }
 }
 
-/** The bracket the end of turn review ends each option's description with: priority, categories, milestone. */
 export const pickerTags = (i: ProposedIssue): string => {
   const priority = i.priority ?? (i.priorityAsWritten ? `priority "${i.priorityAsWritten}" is off the p0 to p4 scale` : 'priority not proposed')
   const labels = i.labels.length ? i.labels.join(' + ') : 'labels not proposed'
@@ -244,7 +242,6 @@ export const sameRows = (rows: readonly string[]): { text: string; count: number
   return [...groups.values()]
 }
 
-/** What every morning says of what a session kept for Dan outside the night's notes (#1665). */
 export const ONLY_HIS =
   'Put to him only what needs him, for one of the reasons a picker must give; settle the rest on your own recommendation and tell him each under "Decided for you", with how to reverse it.'
 
@@ -269,8 +266,8 @@ const skippedSaid = (s: NightQuestion['skipped']): string =>
 
 /** A proposed issue already filed (#1389): its issue's number where known, and its link where this mod saw it made. */
 export type FiledProposal = { issue: ProposedIssue; number: number | null; url: string | null }
+export type NotFiled = { issue: ProposedIssue; by: 'Dan' | 'a session' }
 
-/** What may be done with the night's proposals, and nothing else (#837 decision 10, #922, #5715). */
 const PICKERS =
   'filed by you where you would file it (the issues, numbered 1.n), and offered to Dan through the durable lesson picker (the lessons, numbered 2.n), where only his selection adds a lesson'
 
@@ -303,8 +300,7 @@ export const morningPrompt = (o: {
   reportName?: string
   /** Proposed issues already filed (#1389): by a session, with its link, or found on GitHub, by number. Said, never offered. */
   filed?: readonly FiledProposal[]
-  /** Proposed issues Dan declined on an earlier morning (#1389). Said, never offered unless he asks. */
-  declined?: readonly ProposedIssue[]
+  notFiled?: readonly NotFiled[]
   /** How many proposed issues another open session holds and offers (#1389), left to it. */
   elsewhere?: number
   /** Why whether the issues offered were already filed could not be checked (#1389). */
@@ -464,9 +460,9 @@ export const morningPrompt = (o: {
   const ASKS = `given to the morning's tool and the AskUserQuestion pickers named above${asked.length ? ` (${asked.join('; ')})` : ''}, and acted on only by his answer there or, for one that needs nothing of him, on your own recommendation`
   // #1389: proposed issues already filed are said, from the same block, and never offered again.
   const filed = o.offers === false ? [] : (o.filed ?? [])
-  const declined = o.offers === false ? [] : (o.declined ?? [])
+  const notFiled = o.offers === false ? [] : (o.notFiled ?? [])
   const FILED_SAID = 'told to Dan as already filed (the proposed issues already filed, 5.n), never offered or filed again'
-  const DECLINED_SAID = 'told to Dan as declined before (6.n), offered or filed only if he asks for it now'
+  const NOT_FILED_SAID = 'told to Dan as left unfiled before (6.n), filed only if he asks for it now'
   const SKIPPED_SAID = 'told to Dan in one line as skipped at bedtime (10.n), never asked or put in a picker'
   const finish = (offered: boolean) => {
     if (asksAny || offered || (o.judge !== undefined && 'path' in o.judge)) out.push(KEEP)
@@ -484,9 +480,9 @@ export const morningPrompt = (o: {
             waits ? "the folders where the bigger is better guard's questions wait (12.n)" : '',
             offered ? "the night's proposed issues (1.n) and lessons (2.n)" : '',
             filed.length ? 'the proposed issues already filed (5.n)' : '',
-            declined.length ? 'the proposed issues Dan declined before (6.n)' : '',
+            notFiled.length ? 'the proposed issues not filed on an earlier morning (6.n)' : '',
           ].filter(Boolean).join(', '),
-          offer: [asksAny ? ASKS : '', offered ? PICKERS : '', filed.length ? FILED_SAID : '', declined.length ? DECLINED_SAID : '', skipped.length ? SKIPPED_SAID : '', settled.length ? 'told to Dan in one line each as settled by a fact (11.n), never asked or put in a picker' : '', waits ? 'told to Dan in one line as waiting for a session there (12.n), never asked or put in a picker' : ''].filter(Boolean).join('; and '),
+          offer: [asksAny ? ASKS : '', offered ? PICKERS : '', filed.length ? FILED_SAID : '', notFiled.length ? NOT_FILED_SAID : '', skipped.length ? SKIPPED_SAID : '', settled.length ? 'told to Dan in one line each as settled by a fact (11.n), never asked or put in a picker' : '', waits ? 'told to Dan in one line as waiting for a session there (12.n), never asked or put in a picker' : ''].filter(Boolean).join('; and '),
           lines: data,
         }),
       )
@@ -497,9 +493,9 @@ export const morningPrompt = (o: {
     out.push('Proposed issues already filed, numbered 5.n in the block below: tell Dan in one line that each is already filed as the issue named, and never offer or file it again.')
     data.push(...filed.map((f, k) => `5.${k + 1} ${f.issue.repo ?? 'a repository not named'}${f.number !== null ? `#${f.number}` : ''}: ${f.issue.title ?? '(no title)'}${f.url ? ` (${f.url})` : ''}`))
   }
-  if (declined.length) {
-    out.push('Proposed issues Dan declined on an earlier morning, numbered 6.n in the block below: tell Dan in one line that each was declined before, and offer or file it only if he asks for it now.')
-    data.push(...declined.map((i, k) => `6.${k + 1} ${i.repo ?? 'a repository not named'}: ${i.title ?? '(no title)'}`))
+  if (notFiled.length) {
+    out.push('Proposed issues not filed on an earlier morning, numbered 6.n in the block below with who left each: tell Dan in one line that each was left before and by whom, and file it only if he asks for it now.')
+    data.push(...notFiled.map(({ issue: i, by }, k) => `6.${k + 1} ${i.repo ?? 'a repository not named'}: ${i.title ?? '(no title)'} (${by === 'Dan' ? 'declined by Dan' : 'left unfiled by a session'})`))
   }
   const elsewhere = o.elsewhere ?? 0
   if (elsewhere > 0)
@@ -516,7 +512,7 @@ export const morningPrompt = (o: {
     const none = asksAny || (o.judge !== undefined && 'path' in o.judge) ? 'so there are no pickers for proposals' : 'so there are no morning pickers'
     const scope = o.forRepo ? ` for ${o.forRepo}` : ''
     // Proposals filed or offered elsewhere were proposed: only nothing being left is said (#1389).
-    if (filed.length || declined.length || elsewhere > 0) out.push(`No other issue or lesson is left to offer${scope}, ${none}.`)
+    if (filed.length || notFiled.length || elsewhere > 0) out.push(`No other issue or lesson is left to offer${scope}, ${none}.`)
     else out.push(o.bad ? `No issue or lesson could be read from the notes${scope}, ${none}.` : `No issue or lesson was proposed overnight${scope}, ${none}.`)
     return finish(false)
   }
