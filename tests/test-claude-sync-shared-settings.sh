@@ -7,7 +7,7 @@ _suite_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-suite_deadline_arm || exit $?
+suite_deadline_arm 2400 || exit $?
 . "$_suite_root/tests/claude-sync-suite-alone.sh" || {
   echo "FAIL: $(basename "$0"): tests/claude-sync-suite-alone.sh is missing, so this suite cannot run its checks. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -880,7 +880,7 @@ check "#2017 so a second send from that Mac still leaves the shared skills where
   "git -C '$TS17B' show main:payload/skills/s2017/SKILL.md >/dev/null 2>&1"
 # THE FAILURE PATH. An empty answer from the filter means "nothing here travels", so a filter that
 # FAILS (the list unreadable, so the tool's stand in runs and exits) must answer "holds files", or a
-# broken reader would read every skills folder as empty. Called directly, as #2004's is: every run
+# broken reader would read every skills folder as empty. Called directly, as the #2004 section of tests/test-claude-sync.sh does: every run
 # that reaches skills/ stops first at require_unmanaged_skill_list, so the stand in is the last line.
 TS17_TREE="$WORK/t2017-tree/skills"; mkdir -p "$TS17_TREE/old-skill/.trash/x"
 echo 'set aside' > "$TS17_TREE/old-skill/.trash/x/SKILL.md"

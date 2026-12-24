@@ -7,7 +7,7 @@ _suite_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-suite_deadline_arm || exit $?
+suite_deadline_arm 2400 || exit $?
 . "$_suite_root/tests/claude-sync-suite-alone.sh" || {
   echo "FAIL: $(basename "$0"): tests/claude-sync-suite-alone.sh is missing, so this suite cannot run its checks. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -569,7 +569,8 @@ check "#1863 and no lock is left beside the record" "[ -z \"\$(find '$H63' -maxd
 # Two sessions holding in the same instant each read, change and rewrite the one record, so without
 # the lock the second rename drops the first session's hold after it printed success. Both started
 # together, and both must be in the record afterwards. A race can pass by luck, so this proves the
-# lock is not broken outright rather than that it is needed; the lock itself is #1148's, tested there.
+# lock is not broken outright rather than that it is needed; the lock itself is #1148's,
+# tested in tests/test-claude-sync.sh.
 h63_a bash "$SCRIPT" hold 30 "A at the same instant" >/dev/null 2>&1 &
 h63_pa=$!
 h63_b bash "$SCRIPT" hold 30 "B at the same instant" >/dev/null 2>&1 &
@@ -1780,7 +1781,7 @@ AJ="$WORK/autojobs"; mkdir -p "$AJ/agents-none" "$AJ/gated" "$AJ/ungated" "$AJ/g
 AJH="$AJ/home"; mkdir -p "$AJH/hooks"; echo '{"hooks":{}}' > "$AJH/settings.json"
 # writeplist records `cd <dir> && pwd`, which collapses the doubled slash the suite's temp root
 # can carry, so every assertion below uses the spelling of the side it reads: the plist holds the
-# normalised one (the same care the #187 section takes over a symlinked root).
+# normalised one (the same care the #187 section of tests/test-claude-sync.sh takes over a symlinked root).
 AJ_GATED_PROG="$(cd "$AJ/gated" && pwd)/claude-sync"
 AJ_UNGATED_PROG="$(cd "$AJ/ungated" && pwd)/claude-sync"
 AJ_GONE_PROG="$(cd "$AJ/gone" && pwd)/claude-sync"

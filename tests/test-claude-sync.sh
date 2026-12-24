@@ -29,8 +29,8 @@ SCRIPT_SELF="${SCRIPT_SELF:-$(cd "$(dirname "$0")" && pwd)/$(basename "$0")}"
 # and waits, for as long as it takes, for a different copy on disk (claude-config#1594). Sections in
 # this file start watchers on one copy in one clone far more often than that, each expecting it to
 # run and end, so with the bound in force they would hang rather than fail. It is lifted for the whole
-# file here, where every section and shard inherits it, and the one section about the bound sets it
-# back to the tool's own default for each start it makes.
+# file here, where every section and shard inherits it. The section about the bound is in
+# tests/test-claude-sync-holds-and-watcher.sh.
 export SYNC_WATCH_LOOP_MAX=1000000
 
 # Where this suite keeps its OWN scratch, which is the same directory the tool keeps its own in
@@ -14974,8 +14974,8 @@ section "== assertions that could pass on output the command prints anyway (#55)
 # is: six invites somebody to look, zero is taken as proof the shape cannot occur here (L182). It
 # could only ever have meant "none written the ONE way the scanner recognised", so the scanner now
 # counts every form this suite has for feeding a captured variable to a matcher, and a zero is
-# backed by a positive control that plants an instance in a copy of the file being scanned and
-# requires the count to move. A dead scanner was measured passing the ceiling and failing only that
+# backed by a positive control that plants an instance in a copy of this file alone, though the
+# ceilings are read over every file in SUITE_SOURCES, and requires the count to move. A dead scanner was measured passing the ceiling and failing only that
 # control, which is precisely the state the ceiling alone cannot tell from a clean suite.
 WEAK_AWK="$WORK/weak-assertions.awk"
 cat > "$WEAK_AWK" <<'WEAKAWK'

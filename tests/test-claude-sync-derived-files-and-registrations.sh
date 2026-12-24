@@ -7,7 +7,7 @@ _suite_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-suite_deadline_arm || exit $?
+suite_deadline_arm 2400 || exit $?
 . "$_suite_root/tests/claude-sync-suite-alone.sh" || {
   echo "FAIL: $(basename "$0"): tests/claude-sync-suite-alone.sh is missing, so this suite cannot run its checks. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'

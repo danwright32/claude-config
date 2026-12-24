@@ -7,7 +7,7 @@ _suite_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-suite_deadline_arm || exit $?
+suite_deadline_arm 2400 || exit $?
 . "$_suite_root/tests/claude-sync-suite-alone.sh" || {
   echo "FAIL: $(basename "$0"): tests/claude-sync-suite-alone.sh is missing, so this suite cannot run its checks. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -986,7 +986,7 @@ kill "$SWHP2" 2>/dev/null || true
 # Every outcome above depends on the fixture's clock answering every read (claude-config#2765).
 dbg "#2765 clock reads that were not a number: $(cat "$SWT/empty-reads" 2>/dev/null)"
 check "#2765 (fixture) the shared clock answered every read with a number, so no pull fell back to the real clock" \
-  "[ ! -s '$SWT/empty-reads' ] && ! grep -q 'SYNC_TEST_SUITE_CLOCK .* not a whole number' <<< \"\$out_sw0\$out_sw1\$out_sw2w\$out_sw5\$out_sw6\$out_sw7\$out_sw2\$out_sw3\$out_sw4\""
+  "[ ! -s '$SWT/empty-reads' ] && ! grep -q 'SYNC_TEST_SUITE_CLOCK .* not a whole number' <<< \"\$out_sw0\$out_sw1\$out_sw2w\$out_sw5\$out_sw6\$out_sw7\$out_sw8\$out_sw2\$out_sw3\$out_sw4\""
 SYNC_NO_HOOK_TESTS=1
 
 suite_alone_result
