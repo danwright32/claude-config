@@ -1851,8 +1851,8 @@ held_rules "NOTHING_MATCHES=none"
 JUDGE_LOG="$TMPROOT/judge-log-3901-cut"; mkdir -p "$JUDGE_LOG"
 W="$(mk_repo)"; mk_cut_push "$W"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
-shown "THE REST OF THE DIFF (everything that is not a test file; TRUNCATED" "(control) the code shown is cut at the size limit"
-unshown "LATE_SCRIPT_CODE" "(control) the script's code is past the cut"
+shown "THE REST OF THE DIFF (everything that is not a test file; part " "(control) the code is past one reading, so it is shown in parts"
+if grep -q "LATE_SCRIPT_CODE" "$JUDGE_LOG"/call.* 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5703 the script's code past the first reading was shown to no reading"; fi
 shown "CUT_LATE_SUBJECT" "the subject of the commit past the cut is shown"
 note_shown "the note is shown on a push whose code is cut"
 listed "zz/tool.sh" "a script past the cut, which no file list names"
@@ -2442,8 +2442,7 @@ want_stderr "asked 3 times" "#3327 the notice says how many times the first read
 # again. The code was cut at half a reading whenever the tests were large too, so a change past
 # that cut was in front of no reading at all: its test, in whichever part, was never read beside
 # it, and the push was refused as untested. Now code that fits a reading beside a quarter of one
-# for tests is shown whole in every reading, and where it cannot fit, a refusal says which source
-# files no reading was shown in full.
+# for tests is shown whole in every reading.
 #
 # The stand in calls the change covered only when one input holds the change AND its test.
 seed_late_source() {   # $1 = repo  $2 = KB of code  $3 = KB of tests  ->  the change and its test each last
@@ -2494,18 +2493,12 @@ want_code 2 "#4555 a change no part of the tests covers is still refused"
 want_stderr "have no test covering them" "#4555 as missing a test"
 want_stderr "the stand in reading the new field" "#4555 naming the change that lacks one"
 case "$ERR" in *'shown to no reading'*) fail=$((fail+1)); echo "FAIL: #4555 code every reading was shown whole was called unseen" ;; *) pass=$((pass+1)) ;; esac
-# Code too large for any reading to hold whole (twice the fixture above, not measured), with a
-# judge that calls the change untested: the refusal stands, and it says which source file no
-# reading was shown in full and that a change in it was not judged beside a test. This judge
-# answers untested whatever it is shown; what a judge that PASSES over cut code gets is the case
-# under the record of passed pushes below.
 W="$(mk_repo)"; seed_late_source "$W" 80 90
 STUB_CLAUDE_BOTH="$BOTH" STUB_CLAUDE_RULES="$RULES" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git push"
-want_code 2 "#4555 a change in cut code that the judge calls untested is still refused"
-want_stderr "the stand in reading the new field" "#4555 the refusal still names the change"
-want_stderr "shown to no reading" "#4555 and says part of the code was shown to no reading"
-want_stderr "lib/stand-in.js" "#4555 naming the source file cut"
-want_stderr "not a finding" "#4555 and that for a change in it this is not a finding about the change"
+want_code 2 "#5703 code past one reading, each part of which the judge calls untested, is refused"
+want_stderr "the stand in reading the new field" "#5703 the refusal names the change"
+want_stderr "every byte of it" "#5703 and says every byte of the code was read"
+case "$ERR" in *'shown to no reading'*) fail=$((fail+1)); echo "FAIL: #5703 a refusal still says code was shown to no reading" ;; *) pass=$((pass+1)) ;; esac
 
 # --- claude-config#4555: a commit the gate passed on an earlier push is not judged again ---------
 # A branch whose upstream is the default branch (as `git worktree add -b` leaves it) is read from
@@ -2670,9 +2663,6 @@ W="$(mk_repo)"; mk_tracking_branch "$W"
 STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
 want_allowed_notice "#4555 a passed push whose record could not be written" "could not write its record of passed pushes"
 rmdir "$PASSED_REC" 2>/dev/null
-# A pass over code no reading was shown whole is allowed, as it was before there was a record: no
-# reading saw the code past the cut, so none could object to it. It is not written to the record,
-# so the next push of the branch judges that range again and never starts after code nobody read.
 feat_tracking_default() {   # $1 = repo  ->  branch feat, its upstream the default branch
   (
     cd "$1" || exit 1
@@ -2685,14 +2675,15 @@ JUDGE_LOG="$TMPROOT/judge-log-4555g"; mkdir -p "$JUDGE_LOG"
 rm -f "$PASSED_REC"
 W="$(mk_repo)"; feat_tracking_default "$W"; seed_late_source "$W" 80 90
 STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
-want_code 0 "#4555 a push the judge passes over cut code is allowed, as before"
+want_code 0 "#5703 a push every part of whose code the judge passes is allowed"
 rec="$(cat "$PASSED_REC" 2>/dev/null)"
-case "$rec" in *$'\tfeat\t'*) fail=$((fail+1)); echo "FAIL: #4555 a pass over code no reading was shown whole was written to the record of passed pushes" ;; *) pass=$((pass+1)) ;; esac
-case "$(ledger_last 14)" in *'not recorded as passed'*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 the ledger does not say a pass over cut code was left out of the record: [$(ledger_last 14)]" ;; esac
+case "$rec" in *$'\tfeat\t'*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #5703 a pass over code read in parts, all of it, was not written to the record of passed pushes" ;; esac
+case "$(ledger_last 14)" in *'code read in '*' parts'*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #5703 the ledger does not say the code was read in parts: [$(ledger_last 14)]" ;; esac
 add_other_change "$W"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
 call="$(first_call "$JUDGE_LOG")"
-case "$call" in *lib/stand-in.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 after a pass over cut code the next push did not judge that range again" ;; esac
+case "$call" in *lib/stand-in.js*) fail=$((fail+1)); echo "FAIL: #5703 after a pass over code read in parts the next push judged that range again" ;; *) pass=$((pass+1)) ;; esac
+case "$call" in *lib/other.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #5703 after a pass over code read in parts the next push was not shown its own new commit" ;; esac
 # A recorded pass rests on the tests as they stood. A later commit that changes or removes lines of
 # a test file is judged with the commits before it, as it was before there was a record: alone it
 # is a push with no source, which the gate lets through without a judge.

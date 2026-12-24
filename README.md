@@ -10535,18 +10535,45 @@ sat, and it was refused as untested with a refusal saying every byte of the test
 Now code of up to three quarters of a reading (45,000 bytes, a setting, not measured) is shown
 whole in the first reading and in every further one, and the test changes are given what is left,
 a quarter of a reading or more, so their parts are smaller and there can be up to twice as many.
-Code larger than that is cut as before, at half a reading when the tests are large too, because
-showing more of it would leave too little of each reading for tests to stay inside the cap of 40.
-A refusal of such a push names the source files cut partway or not shown at all (the first 12,
-then a count) and says that for a change in one of them it is not a finding that the test is
-missing, since no reading held that change beside a test. The verdict stays the judge's, on the
-part it was shown, exactly as before #4555: a judge that calls that part untested refuses the
-push, and a judge that passes it lets the whole push through, the code past the cut included,
-though no reading saw that code. That gap is older than #4555 and is not closed by it. What #4555
-does is keep such a pass out of the record of passed pushes described below, with a ledger line
-saying it was not recorded as passed, so the next push of the branch judges that range again.
-Reading the code in parts too, each beside every part of the tests, would close the gap and was
-not built: it multiplies the readings a large push needs past the cap.
+Until #5703 code larger than that was cut, at half a reading when the tests were large too, and a
+judge that passed the part it was shown let the whole push through, the code past the cut
+included, though no reading saw that code. From 2026-12-09 to 2026-12-23 that was 196 of the gate's
+433 passes. Now the code is put in order, source files before documents, and split into parts of
+what one reading holds beside the tests (half a reading, 30,000 bytes, when the tests are large
+too; the same setting), a file whole in one part where it fits. Each part
+is judged as a push of its own, in its own process, all at once: its first reading holds that part
+beside the first of the tests, and its further readings hold it beside the rest of them. The
+judge of a part is told which part it holds and to judge only the changes shown in it. The push
+passes only when every part passed, and that pass is written to the record of passed pushes like
+any other, with `code read in N parts` in the ledger. A part the judge calls untested refuses the
+push, the refusal listing what every part found. A part whose reading failed, timed out or ran
+out of the gate's time is never passed over: the push is refused as could not judge, naming the
+files of that part, unless every part failed the way one failed reading does, which is the judge
+being down and stays the loud fail open it was. At most 16 parts are read for one push
+(`REQUIRE_TESTS_MAX_CODE_PARTS` can lower that, never raise it; a setting, not measured), and a
+push whose code needs more is refused as could not judge before any reading is made. The 16 further
+readings at once and the cap of 40 are shared between the parts, each getting its share and never
+less than one. Measured on 2026-12-23 with the real judge on a stand in push of real files (86,184
+bytes of code, 69,206 of tests): 4 parts, 12 readings, 14 seconds both times it was run, against
+13 and 15 seconds for the three readings the gate made before; it sent 586 KB where it sent 172 KB
+and cost $0.45 and $0.69 where it cost $0.14 and $0.20.
+
+A source file whose only change REMOVES comment lines or blank lines needs no test, and since
+#5703 the gate takes it out of the push before anything is judged, whether or not the push carries
+tests: it is not in the list of source files, not in the diff the judge reads, and a refusal says
+which files were left out. On 2026-12-23 two pushes of one branch were refused for a file whose
+only change deleted a two line comment. `hooks/lib/comment-removals.py` decides, and says yes only
+when it is sure. For Python the lines removed must be whole line `#` comments or blank, and the
+file before and after must parse to the same tree with the same tokens, so a line inside a string
+or a docstring is code. For JavaScript, TypeScript and Swift it follows strings, templates and
+block comments down the file and refuses whatever it cannot follow (a quote left open on its line,
+a template inside a template's interpolation, a slash line between JSX tags). Removing a shebang
+or a tool directive (`noqa`, `type: ignore`, `eslint-disable`, `@ts-expect-error`, `swiftlint`, a
+`swift-tools-version` line and the like), or a JSDoc tag in checked JavaScript, counts as code.
+An added or changed comment is still judged, and so is every file in a language with no reader
+here (Ruby, Elixir, Go, PHP and the rest). When git fails reading such a file the file is judged
+as code and the refusal says so. The older check above, for a push with no test at all, is
+unchanged.
 
 The first call keeps to the same 110 (#2249). It used to be given its full 90 seconds however long
 reading the push had taken, and on a push carrying a 1.6 MB generated line the failure handling scan
