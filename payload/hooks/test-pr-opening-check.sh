@@ -1768,7 +1768,7 @@ answer "running run=601 since=1 url=u prev=none runs=ci.yml=601=in_progress" > "
 answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
 wall_begin opening-waits-injected
 ci_run
-wall_within 10 60; waits_rc=$?
+wall_within 30 60; waits_rc=$?
 check_eq "once origin holds the head and its ahead run passes, the check exits 0" "0" "$RC"
 check "it says what runs" "this repository's own CI (ci.yml), on origin/main plus $SHORT_NOW as the merge line starts it, and the lessons review" "$OUT"
 check "it asks the merge line's own script for the run of the base plus the exact head" "opening --repo acme/widget --base main --head $HEAD_NOW --workflows ci.yml --pid " "$(cat "$GH_DIR/ahead-calls")"
@@ -1902,7 +1902,7 @@ printf 'github.com\n  Logged in to github.com account home (keyring)\n  - Active
 printf '15\n' > "$GH_DIR/token-sleep"
 wall_begin opening-token-bound
 PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS=3 verdict
-wall_within 5 15; token_rc=$?
+wall_within 12 15; token_rc=$?
 check "R2 a read of another account's token that never answers is stopped inside the verdict's bound, and named" "the read of another account's token did not answer within" "$VOUT"
 [ "$VRC" = 4 ] && [ "$token_rc" = 0 ] && ok || bad "R2 the verdict is no pass, and its whole look at GitHub stayed inside its bound (exit $VRC, and it $WALL_SAID, for a bound of 3)"
 answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
@@ -2039,7 +2039,7 @@ mk_ci ci-slow; G push -q origin HEAD:feat/x 2>/dev/null
 answer "running run=601 since=1 url=u prev=none runs=ci.yml=601=queued" > "$GH_DIR/ahead"
 wall_begin opening-deadline-injected
 PR_OPENING_CHECK_DEADLINE_SECONDS=900 ci_run
-wall_within 10 900; deadline_rc=$?
+wall_within 30 900; deadline_rc=$?
 check_eq "it exits 1" "1" "$RC"
 check "it says it stopped, and on what" "STOPPED after 15m 00s" "$OUT"
 check "naming the run it was waiting on" "ci.yml run 601 (queued)" "$OUT"

@@ -55,7 +55,7 @@ command -v python3 >/dev/null 2>&1 || unmeasured "the look is run with python3, 
 
 # The driver: reads the look out of close.ts, places the helpers, runs each case, judges it, stops
 # the helpers and prints one line per check and the suite's result. Its exit code is the suite's.
-python3 -I - "$ROOT/payload/mods/goal-box/hooks/close.ts" "${SUITE_HANG_SECONDS:-300}" <<'PY'
+FAKE_HANG_S="${SUITE_HANG_SECONDS:-300}" python3 -I - "$ROOT/payload/mods/goal-box/hooks/close.ts" <<'PY'
 import json, os, re, signal, subprocess, sys, time
 
 passed = failed = 0
@@ -83,7 +83,6 @@ if not m or '${' in m.group(1):
     check('the look can be read out of close.ts as plain text', 'PROCESS_LOOK is not a plain template literal there')
     done()
 LOOK = m.group(1).replace('\\\\', '\\')
-HANG = int(sys.argv[2]) if sys.argv[2].isdigit() else 300
 
 ID = 'close-look-%d-%d' % (os.getpid(), int(time.time()))
 SLEEPER = [sys.executable, '-I', '-c', 'import time; time.sleep(600)']
@@ -202,7 +201,7 @@ try:
     orphan = int(started.stdout)
     strangers.append(orphan)
     t0 = time.monotonic()
-    while parent_of(orphan) != 1 and time.monotonic() - t0 < HANG:
+    while parent_of(orphan) != 1 and time.monotonic() - t0 < float(os.environ.get("FAKE_HANG_S", "300")):
         time.sleep(0.1)
 
     # The fixture is what it claims to be, read from ps, before the look is asked anything.

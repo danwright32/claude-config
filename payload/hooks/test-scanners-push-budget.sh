@@ -148,7 +148,7 @@ READY4359="$(budget_ready "$R4359")"
 printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$R4359" > "$TMPROOT/4359.payload"
 rm -f "$TMPROOT/4359.rc" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
 ( SCANNERS_STATE_DIR="$TMPROOT/waitspass-state" \
-    bounded_run 120 bash -c 'bash "$1" < "$2" > "$3" 2> "$4"' _ "$H" "$TMPROOT/4359.payload" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
+    bounded_run "$(wall_deadline 120)" bash -c 'bash "$1" < "$2" > "$3" 2> "$4"' _ "$H" "$TMPROOT/4359.payload" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
   echo "$BOUNDED_RC" > "$TMPROOT/4359.rc.new"; mv "$TMPROOT/4359.rc.new" "$TMPROOT/4359.rc" ) &
 _bg4359=$!
 hang_wait '[ -s "$TMPROOT/4359.rc" ] || [ -e "$READY4359" ]' \

@@ -32,6 +32,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 # The checkout this copy is the payload of, found by the one shared test (lib/checkout-root.sh,
 # claude-config#1567): a repository above that is not this one (a home folder kept in git) is no
 # checkout, so its files are never scanned as this repository's.
@@ -250,7 +251,7 @@ for hook in "$DIR"/*.sh; do
     # every suite in the repo from the decoy folder; no other hook reads it. SHELL is set to zsh, as
     # on both Macs, because bash fills an unset SHELL from the login shell: bash on the CI runner,
     # where check-zsh-builtins.sh then passed every command before finding its folder (#2240).
-    bounded_run 20 env -i HOME="$TMPROOT/home" TMPDIR="$TMPROOT/tmp" SHELL=/bin/zsh HOOK_TESTS_LIST_ONLY=1 PS4='+ ' "$BASH" -c \
+    bounded_run "$(wall_deadline 20)" env -i HOME="$TMPROOT/home" TMPDIR="$TMPROOT/tmp" SHELL=/bin/zsh HOOK_TESTS_LIST_ONLY=1 PS4='+ ' "$BASH" -c \
       'cd "$1" && PATH="$4" exec "$BASH" -x "$2" < "$3"' _ "$DECOY" "$hook" "$input" "$CAT_ONLY"
     if [[ "$BOUNDED_OUT" == *"DECOY LOADED"* ]]; then
       decoy_line="${BOUNDED_OUT#*DECOY LOADED}"

@@ -363,7 +363,7 @@ for unit, count in (('"$( ', 20000), ('"${', 30000)):
     try:
         started = wy.begin("quoting-%d" % count)
         done = subprocess.run([sys.executable, "-B", "-c", code, sw_path], capture_output=True, text=True, timeout=20)
-        quick, quick_said = wy.within(started, 10, 20, what="R1 %d repeats of %r" % (count, unit))
+        quick, quick_said = wy.within(started, 1, 20, what="R1 %d repeats of %r" % (count, unit))
         ok = quick and bool(done.stdout.strip())
         why = "the reading took %s s; the whole run %s" % (done.stdout.strip(), quick_said) if done.stdout.strip() else "it gave no time: %s" % done.stderr[-300:]
     except subprocess.TimeoutExpired:

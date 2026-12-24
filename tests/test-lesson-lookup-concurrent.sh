@@ -40,6 +40,7 @@ id_of(){ printf '%s' "$1" | { shasum -a 256 2>/dev/null || sha256sum; } | awk '{
 
 # ---- the fixture: as many lines to an entry as the real file, rules wrapped with mixed whitespace ----
 . "$HERE/../payload/hooks/lib/wall-yardstick.sh"
+. "$HERE/../payload/hooks/lib/hang-wait.sh"
 . "$HERE/../payload/hooks/lib/whole-number.sh" && declare -F whole_above_zero >/dev/null || {
   echo "FAIL: $(basename "$0"): lib/whole-number.sh is missing, so the size of the real lessons file cannot be read."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -89,23 +90,15 @@ WANT_TEXT+=("$t"); WANT_ID+=("$(id_of "$t")")
 by_num="$(lookup lesson "L$((N - 1))" 2>&1)"
 check "control: lesson L$((N - 1)) by number prints the id worked out from its words (${WANT_ID[6]})" has "$by_num" "id: ${WANT_ID[6]} "
 
-# ---- the eight at once ----
+wall_begin eight-lookups
 i=0
 while [ "$i" -lt 8 ]; do
   lookup lesson "${WANT_ID[$i]}" > "$OUT/$i.out" 2> "$OUT/$i.err" &
   LOOKUP_PIDS+=("$!")
   i=$((i + 1))
 done
-wall_begin eight-lookups
-start="$(date +%s)"
-LOOKUP_HANG_S=300
-while :; do
-  running=0
-  for p in "${LOOKUP_PIDS[@]}"; do kill -0 "$p" 2>/dev/null && running=$((running + 1)); done
-  [ "$running" -eq 0 ] && break
-  [ $(( $(date +%s) - start )) -ge "$LOOKUP_HANG_S" ] && break
-  sleep 0.2
-done
+lookups_running(){ local p; for p in "${LOOKUP_PIDS[@]}"; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+hang_wait '! lookups_running' 0.2
 wall_within "$DEADLINE"; within_rc=$?; took="$WALL_TOOK"
 
 i=0

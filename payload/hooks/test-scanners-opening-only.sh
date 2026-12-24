@@ -23,6 +23,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh"
 H="$DIR/scanners-before-push.sh"
 
 pass=0; fail=0
@@ -87,15 +88,15 @@ floor(){ local r="$1"; shift; printf '%s\n' "# the suites this fixture expects t
 }
 CALL_DEADLINE="${SCANNERS_TEST_FIRE_DEADLINE:-60}"
 push(){              # $1 = repo -> OUT, everything the gate printed, and RC, its exit code
-  bounded_run "$CALL_DEADLINE" bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
+  bounded_run "$(wall_deadline "$CALL_DEADLINE")" bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 listing(){           # $1 = repo -> LIST, what the gate would run
-  bounded_run "$CALL_DEADLINE" env SCANNERS_LIST=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
+  bounded_run "$(wall_deadline "$CALL_DEADLINE")" env SCANNERS_LIST=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
   LIST="$BOUNDED_OUT"
 }
 floor_listing(){     # $1 = repo -> LIST, the listing asked for the floor too, and FLOOR, its FLOOR- lines
-  bounded_run "$CALL_DEADLINE" env SCANNERS_LIST=1 SCANNERS_FLOOR=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
+  bounded_run "$(wall_deadline "$CALL_DEADLINE")" env SCANNERS_LIST=1 SCANNERS_FLOOR=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
   LIST="$BOUNDED_OUT"; FLOOR="$(grep '^FLOOR-' <<< "$LIST" || true)"
 }
 

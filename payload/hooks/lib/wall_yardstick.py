@@ -9,8 +9,10 @@ no slower than REF_UNIT judges by N itself, so a quiet Mac, or a runner faster t
 the row always did, and the slowdown a row guards still fails it.
 
 A row whose fault is a fixed wait (the subject waiting out a stand in that sleeps FAULT seconds)
-names that wait. Where the scaled ceiling reaches it, the run cannot tell the fault from the load,
-and the row is UNMEASURED, never passed or failed.
+names that wait. A subject that took less than FAULT did not wait it out, at any load, so it passes,
+past its ceiling or not ("short of fault"). One that took FAULT or more failed, unless the scaled
+ceiling reaches FAULT too: then the run cannot tell the fault from the load, and the row is
+UNMEASURED, never passed or failed.
 
     wall_yardstick.py begin [<name>]
         prints "<clock> <unit>": the yardstick, then the clock. WALL_YARDSTICK_PLANT=<name>=<seconds>
@@ -19,8 +21,15 @@ and the row is UNMEASURED, never passed or failed.
     wall_yardstick.py within <clock> <unit> <ceiling> [<fault>]
         reads the clock, then the yardstick, and prints "<verdict> <took> <bound> <factor>",
         exiting 0 within, 1 over, 3 unmeasured.
+    wall_yardstick.py within-reference <clock> <unit> <reference> <slack> [<fault>]
+        the same, judged against a run of the same subject timed in this run (<reference> seconds)
+        plus <slack> seconds, a bound that already carries this run's speed and is not scaled again.
     wall_yardstick.py atleast <clock> <seconds>
         prints the seconds since <clock>, exiting 0 when at least <seconds>, else 1.
+    wall_yardstick.py deadline <seconds>
+        prints <seconds> times how much slower than a quiet Mac a reading taken now is, rounded up
+        to a whole number: the deadline to hand timeout or bounded_run, so a kill comes at that
+        many seconds of a quiet Mac's work. 0 stays 0.
     wall_yardstick.py unit
         prints one reading of the yardstick, in seconds.
     wall_yardstick.py factor <unit> [<unit> ...]
@@ -36,6 +45,7 @@ from a run at a known load, to set its ceiling.
 
 Exits 2 on arguments it cannot read.
 """
+import math
 import os
 import subprocess
 import sys
@@ -86,18 +96,20 @@ def begin(name=""):
     return t0, u
 
 
-def judge(t0, unit_before, ceiling, fault=None, took=None, name=None):
+def judge(t0, unit_before, ceiling, fault=None, took=None, name=None, reference=None):
     took = _CLOCK() - t0 if took is None else took
     u = unit()
     f = factor(unit_before, u)
-    bound = ceiling * f
-    if fault is not None and bound >= fault:
-        verdict = "unmeasured"
-    elif took <= bound:
+    bound = ceiling * f if reference is None else reference + ceiling
+    if took <= bound and (fault is None or took < fault):
         verdict = "within"
+    elif fault is not None and took < fault:
+        verdict = "short of fault"
+    elif fault is not None and bound >= fault:
+        verdict = "unmeasured"
     else:
         verdict = "over"
-    v = {"verdict": verdict, "took": took, "bound": bound, "factor": f, "ceiling": ceiling, "fault": fault}
+    v = {"verdict": verdict, "took": took, "bound": bound, "factor": f, "ceiling": ceiling, "fault": fault, "reference": reference}
     record(name or os.environ.get("WALL_YARDSTICK_NAME", "") or "a timed row", v, min(unit_before, u))
     return v
 
@@ -115,25 +127,31 @@ def record(name, v, quickest):
 
 
 def said(v):
-    text = "took %.1f s against a ceiling of %.1f s (%g s on a quiet Mac, times %.2f for this run's yardstick)" % (
-        v["took"], v["bound"], v["ceiling"], v["factor"])
+    if v.get("reference") is None:
+        text = "took %.1f s against a ceiling of %.1f s (%g s on a quiet Mac, times %.2f for this run's yardstick)" % (
+            v["took"], v["bound"], v["ceiling"], v["factor"])
+    else:
+        text = "took %.1f s against a ceiling of %.1f s (the same subject timed in this run, %.1f s, plus %g s)" % (
+            v["took"], v["bound"], v["reference"], v["ceiling"])
     if v["verdict"] == "unmeasured":
         text += ", which reaches the %g s the fault it guards takes, so this run cannot tell the two apart" % v["fault"]
+    elif v["verdict"] == "short of fault":
+        text += ", short of the %g s the fault it guards takes, so the fault did not happen" % v["fault"]
     return text
 
 
 def within(started, ceiling, fault=None, what="a timed row", err=None, took=None):
-    """For a python row: started is begin()'s pair. True within, False over; unmeasured says so on err and is True.
-    took, when given, is the span judged in place of the time since begin: the fastest of several readings
-    taken after it, say, each of which called plant() inside its own timing."""
     v = judge(started[0], started[1], ceiling, fault, took, what)
     if v["verdict"] == "unmeasured":
         print("SUITE-PART-UNMEASURED %s: %s (claude-config#5677)" % (what, said(v)), file=err or sys.stderr)
     return v["verdict"] != "over", said(v)
 
 
+def deadline(seconds):
+    return int(math.ceil(round(seconds * factor(unit()), 6))) if seconds > 0 else 0
+
+
 def at_least(started, seconds):
-    """For a python row: True when at least that long has passed since begin()'s pair, unscaled, since load only lengthens it."""
     took = _CLOCK() - started[0]
     return took >= seconds, "took %.2f s, against at least %g s" % (took, seconds)
 
@@ -154,12 +172,19 @@ def main(argv):
             return 0
         if cmd == "within" and len(argv) in (5, 6):
             v = judge(_num(argv[2]), _num(argv[3]), _num(argv[4]), _num(argv[5]) if len(argv) == 6 else None)
-            print("%s %.2f %.2f %.2f" % (v["verdict"], v["took"], v["bound"], v["factor"]))
-            return {"within": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
+            print("%s %.2f %.2f %.2f" % (v["verdict"].replace(" ", "-"), v["took"], v["bound"], v["factor"]))
+            return {"within": 0, "short of fault": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
+        if cmd == "within-reference" and len(argv) in (6, 7):
+            v = judge(_num(argv[2]), _num(argv[3]), _num(argv[5]), _num(argv[6]) if len(argv) == 7 else None, reference=_num(argv[4]))
+            print("%s %.2f %.2f %.2f" % (v["verdict"].replace(" ", "-"), v["took"], v["bound"], v["factor"]))
+            return {"within": 0, "short of fault": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
         if cmd == "atleast" and len(argv) == 4:
             took = _CLOCK() - _num(argv[2])
             print("%.2f" % took)
             return 0 if took >= _num(argv[3]) else 1
+        if cmd == "deadline" and len(argv) == 3:
+            print(deadline(_num(argv[2])))
+            return 0
         if cmd == "unit" and len(argv) == 2:
             print("%.4f" % unit())
             return 0

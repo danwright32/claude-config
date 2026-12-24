@@ -266,7 +266,7 @@ export HEADLESS_DOM_CLONE_DIR="$CLONES"
 child_state(){ local c; c="$(cat "$FAKE_CHILD" 2>/dev/null)"; [ -n "$c" ] || { echo "never started"; return; }; kill -0 "$c" 2>/dev/null && echo alive || echo gone; }
 wall_begin chrome-never-exits
 dom="$(HEADLESS_DOM_CHROME="$FAKE_CHROME" HEADLESS_DOM_DEADLINE=30 bash "$HEADLESS_DOM" --headless --dump-dom file:///x.html 2>/dev/null)"; rc=$?
-wall_within 10 30; took_rc=$?
+wall_within 2 30; took_rc=$?
 check_eq "the page a Chrome printed is handed back though Chrome never exits" "0 <p>made</p>" "$rc $(printf '%s' "$dom" | grep -o '<p>made</p>')"
 check_eq "and at once, not after the deadline" "1" "$([ "$took_rc" = 0 ] && echo 1 || echo "0 ($WALL_SAID)")"
 check_eq "and Chrome and what it started are ended" "gone" "$(child_state)"

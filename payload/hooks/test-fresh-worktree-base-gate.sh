@@ -207,7 +207,7 @@ chmod +x "$WORK/bin/git"
 wall_begin fresh-worktree-hung-fetch
 # The agent worktree is current on the local ref, so the only thing that can decide is the fetch.
 PATH="$WORK/bin:$PATH" FRESH_WORKTREE_FETCH_SECONDS=1 run_gate Edit "$WORK/repo/.claude/worktrees/agent/c1.txt" s7
-wall_within 10 30 && check "hang bounded" ok || check "a hanging fetch should be cut off near its 1 second bound" "$WALL_SAID"
+wall_within 5 30 && check "hang bounded" ok || check "a hanging fetch should be cut off near its 1 second bound" "$WALL_SAID"
 [ "$RC" -eq 0 ] && check "hang does not block" ok || check "a fetch cut off at its bound should not block the edit" "exit $RC: $ERR"
 case "$OUT" in *"could not"*) check "hang says it could not check" ok ;; *) check "a hanging fetch should be reported as could not check" "$OUT" ;; esac
 

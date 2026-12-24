@@ -510,7 +510,7 @@ export LINUX_SECTIONS_BUDGET_SECONDS=2 SYNC_DOCKER="$TMPROOT/docker-stub"
 _old_state="$LINUX_SECTIONS_STATE_DIR"; export LINUX_SECTIONS_STATE_DIR="$TMPROOT/linux-state-budget"
 wall_begin linux-past-budget
 run "$R20" 'git push'; o20="$OUT"; rc20=$RC
-wall_within 20 60; _took_rc=$?
+wall_within 8 60; _took_rc=$?
 unset LINUX_SECTIONS_BUDGET_SECONDS SYNC_DOCKER; export LINUX_SECTIONS_STATE_DIR="$_old_state"
 [ "$rc20" -eq 0 ] && check "#1899 a Linux run past the budget lets the push through rather than being killed into a refusal" ok \
                   || check "#1899 a Linux run past the budget lets the push through rather than being killed into a refusal" "rc=$rc20 out=$o20"

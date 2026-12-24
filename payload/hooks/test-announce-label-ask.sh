@@ -151,7 +151,7 @@ check "the label where the description cannot be read from GitHub is refused, sa
 # so no case waits on a clock), and the gh left running does not hold the hook open.
 wall_begin label-ask-slow-github
 r="$(FAKE_SLOW=30 ANNOUNCE_LABEL_GITHUB_SECONDS=1 run "$EDIT")"
-wall_within 12 30; label_ask_rc=$?
+wall_within 4 30; label_ask_rc=$?
 check "a GitHub that does not answer is refused at the hook's own bound, saying so" "$(refused "$r" && [[ "$r" == *"did not answer in 1 seconds"* && "$r" == *"--body-file"* ]] && echo ok || echo "$r")"
 check "and the hook does not wait on the gh it left behind" "$([ "$label_ask_rc" = 0 ] && echo ok || echo "$WALL_SAID")"
 forget

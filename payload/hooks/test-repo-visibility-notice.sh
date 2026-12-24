@@ -185,7 +185,7 @@ answer PUBLIC
 echo 30 > "$ANSWER.sleep"
 wall_begin visibility-gh-bound
 BOUND=1 start "$R"
-wall_within 15 30; bound_rc=$?
+wall_within 4 30; bound_rc=$?
 cannot "gh outlasts its bound"
 check "gh outlasts its bound: the hook ended near the bound, not at gh's end: $WALL_SAID" [ "$bound_rc" -eq 0 ]
 answer PUBLIC

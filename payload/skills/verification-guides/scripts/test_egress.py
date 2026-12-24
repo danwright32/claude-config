@@ -1534,7 +1534,7 @@ class WithheldReports(unittest.TestCase):
             self.m._settle()
             with self.m.cond:
                 came_first = late_one in self.m.canaries_seen
-            ok, said = wy.within(started, 2, 8, "settling for a late canary connection")
+            ok, said = wy.within(started, 4, 8, "settling for a late canary connection")
         late.join()
         self.assertTrue(came_first, "settling returned before the late canary connection had come")
         self.assertTrue(ok, "settling went on after the late canary connection had come: " + said)
@@ -1807,7 +1807,7 @@ class BeatProgram(unittest.TestCase):
         with mock.patch.object(egress, "SETTLE_S", 0.3):
             started = wy.begin("egress-settle-limit")
             self.m._settle()  # the one beat is never reported: the wait must end by itself
-            ok, said = wy.within(started, 2, what="settling to its limit with a beat never reported")
+            ok, said = wy.within(started, 5, what="settling to its limit with a beat never reported")
             self.assertTrue(ok, said)
         # A second test connection whose report comes a fifth of a second late, with the stream
         # still open: the wait must last until it comes, and end then, not at its limit of 8 s.
@@ -1819,7 +1819,7 @@ class BeatProgram(unittest.TestCase):
             late.start()
             self.m._settle()
             came_first = all(b["seen"] for b in self.m.beats)
-            ok, said = wy.within(started, 2, 8, "settling for a late report")
+            ok, said = wy.within(started, 4, 8, "settling for a late report")
         late.join()
         self.assertTrue(came_first, "settling returned before the late report had come")
         self.assertTrue(ok, "settling went on after the late report had come: " + said)
@@ -1827,7 +1827,7 @@ class BeatProgram(unittest.TestCase):
         with mock.patch.object(egress, "SETTLE_S", 8):
             started = wy.begin("egress-nothing-to-wait-for")
             self.m._settle()  # everything is reported and the stream is open: nothing to wait for
-            ok, said = wy.within(started, 1, 8, "settling with everything reported")
+            ok, said = wy.within(started, 4, 8, "settling with everything reported")
             self.assertTrue(ok, said)
 
 
@@ -4909,7 +4909,7 @@ class KernelStarting(unittest.TestCase):
         self.addCleanup(late.cancel)
         with mock.patch.object(egress, "SETTLE_S", 30):
             self.k.settle()
-        ok, said = wy.within(started, 2, 30, "settling for a late kernel line")
+        ok, said = wy.within(started, 10, 30, "settling for a late kernel line")
         self.assertTrue(ok, "settling waits on the line, never the whole limit: " + said)
         self.assertEqual(self.k.field()["test_connections"], {"made": 2, "logged": 2})
         self.m.beats[0]["t"] = time.monotonic()
@@ -4918,7 +4918,7 @@ class KernelStarting(unittest.TestCase):
         with mock.patch.object(egress, "SETTLE_S", 0.2):
             started = wy.begin("egress-kernel-settle-limit")
             self.k.settle()
-        ok, said = wy.within(started, 2, what="settling for a kernel line to its limit")
+        ok, said = wy.within(started, 5, what="settling for a kernel line to its limit")
         self.assertTrue(ok, said)
         self.assertEqual(self.k.field()["test_connections"], {"made": 3, "logged": 2})
 

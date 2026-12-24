@@ -23,7 +23,7 @@ wall_begin watchdog-kill
 o1889="$( trap '' TERM
           SCANNERS_STATE_DIR="$TMPROOT/watchdog-state" SCANNERS_BUDGET_SECONDS=100 FIRE_DEADLINE=20 \
             fire "$R1889" "git push")"; c1889=$?
-wall_within 15 20; _took_rc=$?
+wall_within 5 20; _took_rc=$?
 [ "$c1889" -eq 0 ] && [ "$_took_rc" = 0 ] \
   && check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" ok \
   || check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" "exit=$c1889 $WALL_SAID out=$o1889"
@@ -70,7 +70,7 @@ wall_begin hardstop-key
 o3357="$(PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=2 \
           SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE=40 FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
           fire "$R3357" "git push")"; c3357=$?
-wall_within 30 40; _took3357_rc=$?
+wall_within 13 40; _took3357_rc=$?
 echo "MEASURED #3357: a gate stuck working out its key, with a stop at 4 seconds, $WALL_SAID (exit $c3357)"
 [ "$c3357" -eq 2 ] && [ "$_took3357_rc" = 0 ] \
   && check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" ok \

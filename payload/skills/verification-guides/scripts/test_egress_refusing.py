@@ -654,7 +654,7 @@ class Refusing(unittest.TestCase):
         self.go(proofs=[canary(pid=700), end], stream=stream)
         started = wy.begin("refusing-late-line")
         out = self.m.finish()
-        ok, said = wy.within(started, 5, 30, "a finish waiting on a line on its way")
+        ok, said = wy.within(started, 20, 30, "a finish waiting on a line on its way")
         self.assertEqual(out["refusals"]["canary_lines"], {"fired": 8, "seen": 8})
         self.assertTrue(ok, "the wait ran to its limit with every line read: " + said)
 

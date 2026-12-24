@@ -501,7 +501,7 @@ fixture clean
 echo 30 > "$PAGES/$(key "repos/$REPO/branches?per_page=100").sleep"
 wall_begin posted-text-budget
 scan "$REPO" --since "$SINCE" --budget 3
-wall_within 20 30; budget_rc=$?
+wall_within 10 30; budget_rc=$?
 check "a spent time budget is a failure, exit 2: rc=$rc" [ "$rc" -eq 2 ]
 check "and says the budget was spent: $err" has "$err" "budget"
 check "and never reads as clean: $all" lacks "$all" "none found"

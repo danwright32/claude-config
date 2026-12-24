@@ -273,7 +273,7 @@ check_eq "well inside its hang" yes "$(inside_hang "$WORK/slow" "$t1")"
 # A command that finishes without ever writing the file is not held for it.
 wall_begin deadline-file-never-written
 out="$(SLEEP_DEADLINE_FROM="$WORK/never-written" _sq_deadline 30 sh -c 'exit 5' 2>&1)"; rc=$?
-wall_within 10 30; held_rc=$?
+wall_within 1 30; held_rc=$?
 check_eq "a command ending before it writes the file keeps its own exit" 5 "$rc"
 check_eq "and is not held for the file" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 # One that hangs and never writes it still meets a deadline, armed once the wait for the start ends

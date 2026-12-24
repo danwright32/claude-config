@@ -10,23 +10,37 @@ turn about in the same run. This finds the next one written by hand.
 WHAT IT LOOKS FOR, in a test file (test-*.sh, test_*.py, *.test.ts), the stand ins and scripts it
 writes included, on any line that is not a comment:
   - shell: an elapsed time, `$((SECONDS - t0))`, `$(( $(date +%s) - t0 ))` or `$((t1 - t0))` of two
-    clock readings, compared with -lt, -le, -gt or -ge, or held in a name that is compared so;
-  - python: `time.monotonic()`, `time.time()` or `time.perf_counter()` less a reading, compared with
-    < <= > >= or handed to assertLess, assertGreater and their kin, or held in a name compared so;
+    clock readings, compared with -lt, -le, -gt or -ge, or held in a name that is compared so, or
+    handed to awk and compared there. A clock reading is $SECONDS, $EPOCHSECONDS, $EPOCHREALTIME,
+    date or gdate printing %s (backticks too), a perl or python one-liner reading the time, or a
+    call of a shell function whose body reads one of those. A span worked out by awk, bc or python
+    from two clock readings is a span, and so is a name copied from a span. After `SECONDS=0`,
+    $SECONDS is itself a span, compared with a bound as above;
+  - shell: a deadline kill, `timeout N`, `gtimeout N` or `bounded_run N`, run as a command, whose N
+    the yardstick did not scale (`$(wall_deadline N)` from lib/wall-yardstick.sh scales it);
+  - python: `time.monotonic()`, `time.time()`, `time.perf_counter()` (or their _ns twins), or one
+    of them imported from time by name, aliased or not, less a reading, compared with < <= > >= or
+    handed to assertLess, assertGreater and their kin, or held in a name compared so;
   - typescript, in a *.test.ts: `performance.now()` or `Date.now()` less a reading, compared with
     < <= > >= or handed to toBeLessThan or toBeGreaterThan, or held in a name expected so. A ratio
     of two spans is a same run yardstick and is not reported. A mod test a shell suite writes as a
     fixture is not read as typescript: it is a checker's input, run by nothing but that checker.
 It does not see a span returned from a function and compared where it is called, a span carried
-through arithmetic into another name, or a span compared in a file named other than above.
-A comparison against the hang ceiling (a bound naming HANG: `$HANG_S`, `$FAKE_HANG_S`) is a
-stand in's own way out of a hang that only a hang reaches, not a judgement of speed, and is not
-reported. Nor is a reading compared with a moment rather than a span (`$SECONDS -ge $deadline`).
+through arithmetic into another name, a span compared in a file named other than above, python's
+subprocess timeout= or a sleep counted in a poll loop.
+A comparison against the one shared hang ceiling, lib/hang-wait.sh's HANG_S (300 s, a number only
+a hang reaches, claude-config#1620), or a stand in's copy of it, FAKE_HANG_S defaulting to the same
+300, times a whole number or not, is a wait's way out of a hang, not a judgement of speed, and is not
+reported; in a file that sets either to a number of its own it is. A bound merely named HANG is not
+that ceiling. A deadline kill of 0, or of a name only ever set to 0, sets no deadline.
+A reading compared with a moment rather than a span (`$SECONDS -ge $deadline`, the deadline set
+from $SECONDS) is not reported.
 A heredoc in a shell test is a program of its own (a stand in, or a fixture another checker reads):
 its rows are judged by the names its own body sets, never by a name the script around it set from
-the clock. A shell reading retried while it was slow, in a loop that says SUITE-PART-UNMEASURED
-once every try was slow, judges nothing by the clock: the comparison only picks which reading is
-precise enough to compare, and no slowness fails it.
+the clock, and a deadline kill inside one is text or a stand in's own, not the suite's. A command
+inside quotes is text, not a deadline kill. A shell reading retried while it was slow, in a loop
+that says SUITE-PART-UNMEASURED once every try was slow, judges nothing by the clock: the
+comparison only picks which reading is precise enough to compare, and no slowness fails it.
 
 Reads the paths to judge, relative to --root, one per line on stdin, and judges only the test files
 among them. Prints `<path>:<line>: <text>` for each, and exits 1 when there is any.
@@ -36,12 +50,21 @@ import os
 import re
 import sys
 
-SH_CLOCK = r"(?:\\?\$\{?SECONDS\}?|\bSECONDS\b|\$\(date \+%s[^)]*\))"
-PY_CLOCK = r"(?:\btime\.(?:monotonic|time|perf_counter)\(\))"
+SH_BASE_CLOCK = (r"\\?\$\{?SECONDS\}?|\bSECONDS\b|\$\{?EPOCH(?:SECONDS|REALTIME)\}?"
+                 r"|\$\(\s*g?date\b[^)]*%s[^)]*\)|`\s*g?date\b[^`]*%s[^`]*`")
+PY_NAMES = ("monotonic", "time", "perf_counter", "monotonic_ns", "time_ns", "perf_counter_ns")
 SH_CMP = r"(?:-lt|-le|-gt|-ge)"
 PY_CMP = r"(?:<=|>=|<|>)"
 PY_ASSERT = r"assert(?:Less|Greater|LessEqual|GreaterEqual)\s*\("
-HANG = re.compile(r"HANG")
+INLINE_CLOCK = re.compile(r"\bperl\b.*(?:Time::HiRes|\btime\b)|\bpython3?\b.*\btime\.(?:time|monotonic|perf_counter)(?:_ns)?\(|\bg?date\b[^;|]*%s")
+FUNC = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?(.*)$")
+DEADLINE = re.compile(r"(?:^\s*|[;&|(]\s*|\$\(\s*|\b(?:then|do|else|!)\s+)(g?timeout|bounded_run)\s+(?:-{1,2}[A-Za-z][\w-]*(?:=\S+)?\s+)*(\"[^\"]*\"|'[^']*'|\S+)")
+RESET = re.compile(r"(?:^|[;&]\s*)\s*(?:local\s+)?SECONDS=0\b")
+_HANG_REF = r"\\?\$(?:\{(?:FAKE_)?HANG_S(?::-300)?\}|(?:FAKE_)?HANG_S\b)"
+SHARED_HANG = re.compile(r"\s*\\?\"?(?:" + _HANG_REF + r"|\\?\$\(\(\s*(?:" + _HANG_REF + r"|(?:FAKE_)?HANG_S)\s*\*\s*\d+\s*\)\))\\?\"?(?=[\s\]);]|$)"
+                         r"|\s*float\(\s*os\.environ\.get\(\s*[\"']FAKE_HANG_S[\"']\s*,\s*[\"']300[\"']\s*\)\s*\)")
+OWN_HANG = re.compile(r"(?:^|;|&&|\|\|)\s*(?:export\s+|local\s+)?(?:FAKE_)?HANG_S=([^\s;]*)\s*(?=;|&&|\|\||$)")
+SHARED_FROM = re.compile(r"\"?\$\{?(?:HANG_S\b|SUITE_HANG_SECONDS)")
 
 
 def is_test(path):
@@ -54,32 +77,97 @@ def comment(line):
     return s.startswith("#") or s.startswith("//")
 
 
-def clock_names(lines):
+def alt(names):
+    return "|".join(re.escape(n) for n in sorted(names)) or "(?!)"
+
+
+def quoted_at(line, pos):
+    stack = [None]
+    i = 0
+    while i < pos:
+        c = line[i]
+        q = stack[-1]
+        if q == "'":
+            if c == "'":
+                stack[-1] = None
+        elif c == "\\":
+            i += 2
+            continue
+        elif c == "$" and line[i + 1:i + 2] == "(":
+            stack.append(None)
+            i += 2
+            continue
+        elif c == "'" and q is None:
+            stack[-1] = "'"
+        elif c == '"':
+            stack[-1] = None if q == '"' else '"'
+        elif c == ")" and q is None and len(stack) > 1:
+            stack.pop()
+        i += 1
+    return stack[-1] is not None
+
+
+def clock_functions(lines):
+    found = set()
+    i = 0
+    while i < len(lines):
+        m = None if comment(lines[i]) else FUNC.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        body = [m.group(2)]
+        if "}" not in m.group(2):
+            j = i + 1
+            while j < len(lines) and j < i + 40 and lines[j].strip() != "}":
+                body.append(lines[j])
+                j += 1
+            i = j
+        if any(INLINE_CLOCK.search(b) or re.search(SH_BASE_CLOCK.replace(r"|\bSECONDS\b", ""), b) for b in body if not comment(b)):
+            found.add(m.group(1))
+        i += 1
+    return found
+
+
+def py_clock(lines):
+    names = set()
+    for ln in lines:
+        m = re.match(r"\s*from\s+time\s+import\s+(.+)$", ln)
+        if not m:
+            continue
+        for item in m.group(1).strip("()").split(","):
+            parts = item.split()
+            if parts and parts[0] in PY_NAMES:
+                names.add(parts[-1] if len(parts) == 3 and parts[1] == "as" else parts[0])
+    bare = "|".join(re.escape(n) for n in sorted(names))
+    base = r"\btime\.(?:monotonic|time|perf_counter)(?:_ns)?\(\)"
+    return r"(?:" + base + (r"|(?<![\w.])(?:" + bare + r")\(\)" if bare else "") + r")"
+
+
+def clock_names(lines, sh_clock, py):
     names = set()
     for ln in lines:
         if comment(ln):
             continue
-        for m in re.finditer(r"\b([A-Za-z_]\w*)=\"?" + SH_CLOCK, ln):
+        for m in re.finditer(r"\b([A-Za-z_]\w*)=\"?(?:" + sh_clock + r")", ln):
             names.add(m.group(1))
-        for m in re.finditer(r"\b([A-Za-z_]\w*)\s*=\s*(?:[\w.]*\.)?" + PY_CLOCK, ln):
+        for m in re.finditer(r"\b([A-Za-z_]\w*)=\"?\$\((.*)", ln):
+            if INLINE_CLOCK.search(m.group(2)[:200]) and not re.match(r"\s*awk\b", m.group(2)):
+                names.add(m.group(1))
+        for m in re.finditer(r"\b([A-Za-z_]\w*)\s*=\s*(?:[\w.]*\.)?" + py, ln):
             names.add(m.group(1))
         for m in re.finditer(r"\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:Date|performance)\.now\(\)", ln):
             names.add(m.group(1))
     return names
 
 
-def alt(names):
-    return "|".join(re.escape(n) for n in sorted(names)) or "(?!)"
-
-
-def elapsed_pattern(names, typescript):
+def elapsed_pattern(names, typescript, sh_clock, py):
     a = alt(names)
     if typescript:
         return re.compile(r"(?:Date|performance)\.now\(\)\s*-\s*\b(?:" + a + r")\b")
-    sh_side = r"(?:" + SH_CLOCK + r"|\$?\{?\b(?:" + a + r")\b\}?)"
+    sh_side = r"(?:" + sh_clock + r"|\$?\{?\b(?:" + a + r")\b\}?)"
     sh = r"\(\(\s*" + sh_side + r"\s*-\s*\$?\{?\b(?:" + a + r")\b\}?\s*\)\)"
-    py = r"(?:[\w.]*\.)?" + PY_CLOCK + r"\s*-\s*\b(?:" + a + r")\b"
-    return re.compile(r"(?:" + sh + r"|" + py + r")")
+    pyx = r"(?:[\w.]*\.)?" + py + r"\s*-\s*\b(?:" + a + r")\b"
+    return re.compile(r"(?:" + sh + r"|" + pyx + r")")
 
 
 HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
@@ -89,7 +177,7 @@ def heredocs(lines):
     bodies = []
     i = 0
     while i < len(lines):
-        m = None if comment(lines[i]) else HEREDOC.search(lines[i])
+        m = None if comment(lines[i]) else next((h for h in HEREDOC.finditer(lines[i]) if not quoted_at(lines[i], h.start())), None)
         if m:
             end = next((j for j in range(i + 1, len(lines)) if lines[j].strip() == m.group(2)), None)
             if end is not None:
@@ -109,34 +197,131 @@ def retried(lines, i):
 def judge_file(path, text):
     lines = text.split("\n")
     if not path.endswith(".sh"):
-        return judge_lines(path, lines)
+        return judge_lines(path, lines, False)
     bodies = heredocs(lines)
     inside = set(k for b in bodies for k in b)
-    parts = [[ln if k not in inside else "" for k, ln in enumerate(lines)]]
-    parts += [[ln if k in b else "" for k, ln in enumerate(lines)] for b in bodies]
+    parts = [([ln if k not in inside else "" for k, ln in enumerate(lines)], True)]
+    parts += [([ln if k in b else "" for k, ln in enumerate(lines)], False) for b in bodies]
     found = {}
-    for part in parts:
-        for i, s in judge_lines(path, part):
+    for part, outer in parts:
+        for i, s in judge_lines(path, part, outer):
             if not retried(part, i - 1):
                 found[i] = s
     return sorted(found.items())
 
 
-def judge_lines(path, lines):
-    names = clock_names(lines)
-    elapsed = elapsed_pattern(names, path.endswith(".ts"))
+def hang_is_shared(lines):
+    for ln in lines:
+        if comment(ln):
+            continue
+        for m in OWN_HANG.finditer(ln):
+            if not SHARED_FROM.match(m.group(1)):
+                return False
+    return True
+
+
+def statement(rest):
+    for i, c in enumerate(rest):
+        if c == ";" and not quoted_at(rest, i):
+            return rest[:i]
+    return rest
+
+
+def literal_values(lines, name):
+    values = []
+    for ln in lines:
+        if comment(ln):
+            continue
+        for m in re.finditer(r"(?:^|[;&|]\s*|\b(?:then|do|else)\s+)\s*(?:local\s+|export\s+)?" + re.escape(name) + r"=(\S*)", ln):
+            values.append(m.group(1).strip("\"'"))
+        for m in re.finditer(r"\bfor\s+" + re.escape(name) + r"\s+in\s+([^;]*)", ln):
+            values += [v.strip("\"'") for v in m.group(1).split()]
+    return values
+
+
+def positive(text):
+    return bool(re.fullmatch(r"\d+(?:\.\d*)?|\.\d+", text)) and float(text) > 0
+
+
+def scaled_names(lines):
+    names = set()
+    for ln in lines:
+        for m in re.finditer(r"\b([A-Za-z_]\w*)=\"?\$\(\s*wall_deadline\b", ln):
+            names.add(m.group(1))
+    return names
+
+
+def deadline_kills(lines):
+    scaled = scaled_names(lines)
+    found = []
+    for i, ln in enumerate(lines, 1):
+        if comment(ln):
+            continue
+        for m in DEADLINE.finditer(ln):
+            if quoted_at(ln, m.start(1)):
+                continue
+            arg = m.group(2)
+            if "wall_deadline" in arg or any(re.fullmatch(r"\"?\$\{?" + re.escape(n) + r"\}?\"?", arg) for n in scaled):
+                continue
+            bare = arg.strip("\"'")
+            named = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", bare)
+            if "$" not in bare and not positive(bare):
+                continue
+            if named:
+                values = literal_values(lines, named.group(1))
+                if values and not any(positive(v) or "$" in v for v in values):
+                    continue
+            found.append(i)
+            break
+    return found
+
+
+def judge_lines(path, lines, outer=False):
+    funcs = clock_functions(lines) if path.endswith(".sh") else set()
+    sh_clock = SH_BASE_CLOCK + "".join(r"|\$\(\s*" + re.escape(f) + r"\s*\)|`\s*" + re.escape(f) + r"\s*`" for f in sorted(funcs))
+    py = py_clock(lines)
+    names = clock_names(lines, sh_clock, py)
+    elapsed = elapsed_pattern(names, path.endswith(".ts"), sh_clock, py)
+    ref = re.compile(r"\$\{?\b(?:" + alt(names) + r")\b\}?|" + sh_clock)
     spans = set()
+    moments = set()
     for ln in lines:
         if comment(ln):
             continue
         for m in re.finditer(r"\b([A-Za-z_]\w*)\s*=\s*", ln):
             e = elapsed.search(ln, m.end())
-            if e and e.start() - m.end() <= 3:
+            rest = ln[m.end():]
+            if e and (e.start() - m.end() <= 3 or e.end() <= m.end() + len(statement(rest))):
                 spans.add(m.group(1))
+            if re.match(r"\"?\$\((?:\s*(?:awk|bc|python3?|perl)\b)", rest) and len(ref.findall(rest)) >= 2:
+                spans.add(m.group(1))
+            if re.match(r"\"?\$\(\(\s*\$?\{?SECONDS\}?\s*\+", rest):
+                moments.add(m.group(1))
+    while True:
+        more = set()
+        for ln in lines:
+            if comment(ln):
+                continue
+            for m in re.finditer(r"\b([A-Za-z_]\w*)=", ln):
+                rhs = statement(ln[m.end():])
+                if m.group(1) not in spans and re.search(r"\$\{?\b(?:" + alt(spans) + r")\b", rhs) and "/" not in rhs:
+                    more.add(m.group(1))
+        if not more:
+            break
+        spans |= more
     s = alt(spans)
     span_sh = re.compile(r"(?:\$\{?\b(?:" + s + r")\b\}?\"?\s*" + SH_CMP + r"\s*(\S+))|(?:\(\(\s*\b(?:" + s + r")\b\s*" + PY_CMP + r"\s*([^)]+))")
     span_py = re.compile(r"\b(?:" + s + r")\b\s*" + PY_CMP + r"\s*([\w.]+)|" + PY_ASSERT + r"\s*\b(?:" + s + r")\b\s*,\s*([^,)]+)")
     span_ts = re.compile(r"expect\(\s*\b(?:" + s + r")\b\s*\)\s*\.\s*(?:toBeLessThan|toBeGreaterThan)")
+    span_awk = re.compile(r"-v\s+([A-Za-z_]\w*)=\"?\$\{?\b(?:" + s + r")\b\}?\"?")
+    reset = any(RESET.search(ln) for ln in lines if not comment(ln))
+    sec_sh = re.compile(r"\$\{?SECONDS\}?\"?\s*(?:\]\s*)?" + SH_CMP + r"\s*(\S+)|\(\(\s*\$?SECONDS\s*" + PY_CMP + r"\s*([^)]+)")
+    is_moment = re.compile(r"\"?\$\{?\b(?:" + alt(moments) + r")\b\}?\"?")
+    shared = hang_is_shared(lines)
+
+    def ceiling(text):
+        return shared and bool(SHARED_HANG.match(text))
+
     found = []
     for i, ln in enumerate(lines, 1):
         if comment(ln):
@@ -145,22 +330,35 @@ def judge_lines(path, lines):
         for m in elapsed.finditer(ln):
             after = ln[m.end():m.end() + 60]
             before = ln[max(0, m.start() - 40):m.start()]
-            c = re.match(r"\s*\"?\s*(?:\]\s*)?" + SH_CMP + r"\s*(\S+)", after) or re.match(r"\s*\)?\s*" + PY_CMP + r"\s*([^,)\]]+)", after)
-            if c and not HANG.search(c.group(1)):
+            tail = ln[m.end():]
+            c = re.match(r"\s*\"?\s*(?:\]\s*)?" + SH_CMP, tail) or re.match(r"\s*\)?\s*" + PY_CMP, tail)
+            if c and not ceiling(tail[c.end():]):
                 hit = ln
-            elif re.search(PY_ASSERT + r"\s*$", before) and not HANG.search(after):
-                hit = ln
-            elif re.search(r"(?:toBeLessThan|toBeGreaterThan)", after):
+            elif re.search(PY_ASSERT + r"\s*$", before) or re.search(r"(?:toBeLessThan|toBeGreaterThan)", after):
                 hit = ln
         if hit is None and spans:
             for m in list(span_sh.finditer(ln)) + list(span_py.finditer(ln)):
-                bound = next((g for g in m.groups() if g), "")
-                if not HANG.search(bound):
+                g = next((k for k in range(1, len(m.groups()) + 1) if m.group(k)), None)
+                if g is None or not ceiling(ln[m.start(g):]):
                     hit = ln
-        if hit is None and spans and span_ts.search(ln):
-            hit = ln
+            if span_ts.search(ln):
+                hit = ln
+            for m in span_awk.finditer(ln):
+                v = re.escape(m.group(1))
+                if re.search(r"\b" + v + r"\s*" + PY_CMP + r"|" + PY_CMP + r"=?\s*" + v + r"\b", ln[m.end():]):
+                    hit = ln
+        if hit is None and reset:
+            for m in sec_sh.finditer(ln):
+                g = next((k for k in range(1, 3) if m.group(k)), None)
+                bound = (m.group(g) if g else "").strip()
+                if not is_moment.fullmatch(bound) and not ceiling(ln[m.start(g):] if g else ""):
+                    hit = ln
         if hit is not None:
             found.append((i, ln.strip()))
+    if outer:
+        have = set(i for i, _ in found)
+        found += [(i, lines[i - 1].strip()) for i in deadline_kills(lines) if i not in have]
+        found.sort()
     return found
 
 

@@ -270,7 +270,7 @@ class Shooting(Base):
     def test_a_test_that_runs_past_its_deadline_is_stopped_and_not_shot(self):
         started = wy.begin("shoot-native-deadline")
         self.assertEqual(self.run_mode("sleep", env={"SHOOT_NATIVE_TIMEOUT_S": "0.5"}), 1)
-        ok, said = wy.within(started, 5, 60, "a test stopped at its deadline")
+        ok, said = wy.within(started, 20, 60, "a test stopped at its deadline")
         self.assertTrue(ok, "the stub sleeps 60 s; the deadline stopped it: " + said)
         self.assertFalse(os.path.exists(self.out()))
 

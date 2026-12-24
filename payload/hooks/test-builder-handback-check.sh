@@ -214,7 +214,7 @@ unmeasured norun u1 'exit 3.*no install in this worktree' "a script that says it
 unmeasured odd u2 'exit(ed)? 7' "a script that exits with any other code"
 wall_begin handback-slow-script
 unmeasured slow u3 'limit of 1 second' "a script still running at the hook's own limit" BUILDER_HANDBACK_CHECK_LIMIT=1
-wall_within 20 30 && check "and the hook did not wait for the script's 30 seconds" ok \
+wall_within 5 30 && check "and the hook did not wait for the script's 30 seconds" ok \
   || check "and the hook did not wait for the script's 30 seconds" "it $WALL_SAID"
 unmeasured leftover u4 'left a process' "a script that leaves a process running"
 

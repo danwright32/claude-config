@@ -300,7 +300,7 @@ printf 'setTimeout(function () {}, 30000);\n' > "$WORK/hung-registry.js"
 wall_begin hung-registry-reader
 WORK_NAMES_REGISTRY_READER="$WORK/hung-registry.js" WN_PUBLISH_BUDGET_SECONDS=3 \
   run 'gh issue comment 5 --repo danwright-test/public-notes --body "nothing to see"'
-wall_within 15 30; took_rc=$?
+wall_within 7 30; took_rc=$?
 check "a registry reader that hangs is refused with the gate's own reason: $out" [ "$decision" = deny ]
 check "within the gate's budget, not the reader's 60 seconds or the hook's 45 ($WALL_SAID)" [ "$took_rc" -eq 0 ]
 rm -f "$HOMEDIR/.claude/skills/pennie-dev-update/repos.local.json"

@@ -195,7 +195,7 @@ check_not_in "#5605 any account: and its token is not asked for" "auth token -u 
 reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; : > "$WORKDIR/hang"
 wall_begin until-turn-hung-gh
 out="$(read_within 1)"; rc=$?
-wall_within 30 50; within_rc=$?
+wall_within 4 50; within_rc=$?
 check_eq "#5605 within: a gh that does not answer in the time given is unread, exit 2" "2 unread gh did not answer in the 1 second it was given" "$rc $out"
 check_eq "#5605 within: and the read ended long before the stand in's 50 second hang" "yes" "$([ "$within_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 check_eq "#5605 within: after the one call" "$CONTENTS" "$(calls)"

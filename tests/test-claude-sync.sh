@@ -21571,7 +21571,7 @@ check "#1863 and each session's release lifts its own" "[ ! -e '$H63_HOLD' ]"
 printf '%s\n' "$$" > "$H63_HOLD.lock"
 wall_begin status-under-held-lock
 out_63l="$(h63_a SYNC_HOLD_LOCK_WAIT=60 bash "$SCRIPT" status 2>&1 || true)"
-wall_within 30 60; t63_rc=$?
+wall_within 4 60; t63_rc=$?
 rm -f "$H63_HOLD.lock"
 dbg "#1863 status under a held lock $WALL_SAID"
 check "#1863 status under a held hold lock does not wait out the lock's minute" "[ $t63_rc = 0 ]"

@@ -31,10 +31,6 @@ REF="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import wall_yard
 case "$REF" in ''|*[!0-9.]*) check "the yardstick's quiet Mac reading is readable" "it read '$REF'"; REF=0.04 ;; esac
 FOUR="$(awk -v r="$REF" 'BEGIN { printf "%.4f", 4 * r }')"
 
-# ---------------------------------------------------------------------------
-# The helper, with the yardstick's reading SET rather than measured, so each verdict is the one asked
-# for on any machine (L290): a quiet Mac's reading, then one four times slower.
-# ---------------------------------------------------------------------------
 . "$DIR/lib/wall-yardstick.sh"
 run_row(){   # <unit> <plant seconds> <ceiling> [fault] -> "<rc>" and the stderr in $TMPROOT/err
   WALL_YARDSTICK_UNIT="$1" WALL_YARDSTICK_PLANT="row=$2" bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; shift; wall_within "$@"; echo "$?|$WALL_SAID"' _ "$DIR" "${@:3}" 2> "$TMPROOT/err"
@@ -52,13 +48,22 @@ r="$(run_row "$FOUR" 2 1)"
 r="$(run_row "$FOUR" 5 1)"
 [ "${r%%|*}" = 1 ] && check "and a subject slower than even the scaled ceiling still fails" ok \
   || check "and a subject slower than even the scaled ceiling still fails" "$r"
-r="$(run_row "$FOUR" 0 1 3)"
-[ "${r%%|*}" = 0 ] && grep -q '^SUITE-PART-UNMEASURED row: .*reaches the 3 s the fault it guards takes' "$TMPROOT/err" \
-  && check "where the scaled ceiling reaches the fault's own wait, the row is said UNMEASURED, not passed in silence" ok \
-  || check "where the scaled ceiling reaches the fault's own wait, the row is said UNMEASURED, not passed in silence" "$r / $(cat "$TMPROOT/err")"
+r="$(run_row "$FOUR" 1.3 0.3 1.2)"
+[ "${r%%|*}" = 0 ] && grep -q '^SUITE-PART-UNMEASURED row: .*reaches the 1.2 s the fault it guards takes' "$TMPROOT/err" \
+  && check "a subject that took the fault's own wait, on a run where the scaled ceiling reaches it too, is said UNMEASURED, not passed in silence" ok \
+  || check "a subject that took the fault's own wait, on a run where the scaled ceiling reaches it too, is said UNMEASURED, not passed in silence" "$r / $(cat "$TMPROOT/err")"
+r="$(run_row "$REF" 1.3 0.3 1.2)"
+[ "${r%%|*}" = 1 ] && [ ! -s "$TMPROOT/err" ] && check "the same subject on a quiet Mac fails: it waited out the fault" ok \
+  || check "the same subject on a quiet Mac fails: it waited out the fault" "$r / $(cat "$TMPROOT/err")"
+r="$(run_row "$FOUR" 0 0.3 1.2)"
+[ "${r%%|*}" = 0 ] && [ ! -s "$TMPROOT/err" ] && check "a subject far under the fault passes on a slow run though the scaled ceiling reaches the fault: a fixed wait cannot end early" ok \
+  || check "a subject far under the fault passes on a slow run though the scaled ceiling reaches the fault: a fixed wait cannot end early" "$r / $(cat "$TMPROOT/err")"
+r="$(run_row "$REF" 0.6 0.3 1.2)"
+[ "${r%%|*}" = 0 ] && [ ! -s "$TMPROOT/err" ] && check "a subject past its ceiling but short of the fault passes: it shows the fault did not happen" ok \
+  || check "a subject past its ceiling but short of the fault passes: it shows the fault did not happen" "$r / $(cat "$TMPROOT/err")"
 r="$(run_row "$REF" 0 1 3)"
-[ "${r%%|*}" = 0 ] && [ ! -s "$TMPROOT/err" ] && check "and below it, on a quiet Mac, the row judges and says nothing more" ok \
-  || check "and below it, on a quiet Mac, the row judges and says nothing more" "$r / $(cat "$TMPROOT/err")"
+[ "${r%%|*}" = 0 ] && [ ! -s "$TMPROOT/err" ] && check "and on a quiet Mac a quick subject passes and says nothing more" ok \
+  || check "and on a quiet Mac a quick subject passes and says nothing more" "$r / $(cat "$TMPROOT/err")"
 r="$(bash -c '. "$1/lib/wall-yardstick.sh"; wall_within 5; echo "$?|$WALL_SAID"' _ "$DIR")"
 [ "${r%%|*}" = 1 ] && check "a judgement with no wall_begin reading fails, never passes as instant" ok || check "a judgement with no wall_begin reading fails, never passes as instant" "$r"
 r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='other=0,*=1' bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin any; wall_at_least 1; echo "$?"' _ "$DIR")"
@@ -66,6 +71,12 @@ r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='other=0,*=1' bash -c '. "$
   || check "wall_at_least holds for a wait that lasted, and a plant of * reaches every row" "$r"
 r="$(WALL_YARDSTICK_UNIT="$REF" bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin; wall_at_least 3; echo "$?"' _ "$DIR")"
 [ "$r" = 1 ] && check "and fails one that did not" ok || check "and fails one that did not" "$r"
+r="$(WALL_YARDSTICK_UNIT="$FOUR" WALL_YARDSTICK_PLANT='row=1' bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; wall_took; t="$WALL_TOOK"; wall_within_reference 0.5 0.3; a=$?; wall_within_reference 2.0 0.3; printf "%s|%s|%s|%s" "${t%%.*}" "$a" "$?" "$WALL_SAID"' _ "$DIR")"
+case "$r" in "1|1|0|"*"plus 0.3 s"*) check "#5677 a row judged against a run of the same subject timed here is held to that run plus its slack, never scaled again by the yardstick" ok ;;
+  *) check "#5677 a row judged against a run of the same subject timed here is held to that run plus its slack, never scaled again by the yardstick" "it said '$r'" ;; esac
+r="$(WALL_YARDSTICK_UNIT="$REF" bash -c '. "$1/lib/wall-yardstick.sh"; printf "%s|%s|%s" "$(wall_deadline 30)" "$(wall_deadline 0)" "0$(wall_deadline 5)"' _ "$DIR")|$(WALL_YARDSTICK_UNIT="$FOUR" bash -c '. "$1/lib/wall-yardstick.sh"; wall_deadline 30' _ "$DIR")"
+[ "$r" = "30|0|05|120" ] && check "#5677 a deadline kill's seconds are a quiet Mac's, scaled by a reading taken now and whole, and 0 stays 0" ok \
+  || check "#5677 a deadline kill's seconds are a quiet Mac's, scaled by a reading taken now and whole, and 0 stays 0" "it said '$r' where 30|0|05|120 was wanted"
 python3 "$YARD" within x 1 2 > /dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] && check "the yardstick refuses a clock it cannot read" ok || check "the yardstick refuses a clock it cannot read" "exit $rc"
 u="$(python3 "$YARD" unit)"
@@ -88,14 +99,14 @@ s = w.begin("row")
 print("%s|%s" % (w.at_least(s, 1)[0], w.at_least(s, 30)[0]))' "$DIR/lib")"
 [ "$r" = "True|False" ] && check "a python lower bound holds for a wait that lasted, and fails one that did not" ok \
   || check "a python lower bound holds for a wait that lasted, and fails one that did not" "it said '$r' where True|False was wanted"
-WALL_YARDSTICK_LOG="$TMPROOT/log" run_row "$FOUR" 0 1 3 > /dev/null
+WALL_YARDSTICK_LOG="$TMPROOT/log" run_row "$FOUR" 1.3 0.3 1.2 > /dev/null
 WALL_YARDSTICK_LOG="$TMPROOT/log" WALL_YARDSTICK_UNIT="$REF" python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import wall_yardstick as w
 w.within(w.begin("py"), 2, what="a python row")' "$DIR/lib"
 r="$(awk -F '\t' '{ printf "%s|%s|%s|%s|%s;", $1, $2, $4, $5, $7 }' "$TMPROOT/log" 2>&1)"
-[ "$r" = "row|unmeasured|1|4.00|3;a python row|within|2|1.00|-;" ] \
+[ "$r" = "row|unmeasured|0.3|4.00|1.2;a python row|within|2|1.00|-;" ] \
   && check "every judgement, shell or python, is recorded by its name, verdict, ceiling, factor and fault where WALL_YARDSTICK_LOG names a file" ok \
   || check "every judgement, shell or python, is recorded by its name, verdict, ceiling, factor and fault where WALL_YARDSTICK_LOG names a file" "it recorded '$r'"
 r="$(WALL_YARDSTICK_PLANT='row=1.5' python3 -c '
@@ -110,10 +121,6 @@ print("%s|%s" % (ok, said))' "$DIR/lib")"
 case "$r" in *"|took 1."*) check "a python row inside a test that stands in for subprocess and the clock still spawns and times for real" ok ;;
   *) check "a python row inside a test that stands in for subprocess and the clock still spawns and times for real" "$r" ;; esac
 
-# ---------------------------------------------------------------------------
-# The scan sees every spelling of a row, and none of what is not one, before the tree is asked (L1).
-# The clock words are assembled, so this file holds no row for the scan to find.
-# ---------------------------------------------------------------------------
 _SEC='SECO''NDS'; _D='date +''%s'; _M='time.mono''tonic()'; _P='perfor''mance.now()'; _N='Date.n''ow()'
 mkdir -p "$TMPROOT/payload/hooks" "$TMPROOT/payload/mods/m/tests"
 {
@@ -136,9 +143,73 @@ mkdir -p "$TMPROOT/payload/hooks" "$TMPROOT/payload/mods/m/tests"
 probe="$(printf 'payload/hooks/test-probe.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
 probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
 [ "$probe_rc" = 1 ] && [ "$probe_lines" = "2 4 5 7 8 10 " ] \
-  && check "shell and python rows are reported, and a hang ceiling, a deadline, a fixture's date, a comment and the helper are not" ok \
-  || check "shell and python rows are reported, and a hang ceiling, a deadline, a fixture's date, a comment and the helper are not" "exit $probe_rc, lines '$probe_lines' where 2 4 5 7 8 10 were wanted:
+  && check "shell and python rows are reported, and the shared hang ceiling, a deadline, a fixture's date, a comment and the helper are not" ok \
+  || check "shell and python rows are reported, and the shared hang ceiling, a deadline, a fixture's date, a comment and the helper are not" "exit $probe_rc, lines '$probe_lines' where 2 4 5 7 8 10 were wanted:
 $probe"
+_DU='date -u +''%s'; _HR='Time::Hi''Res'; _PT='time.ti''me()'; _TO='time''out'; _BR='bounded''_run'; _FT='from ti''me import'
+{
+  printf 's=$(%s); run\n' "$_DU"
+  printf '[ $(( $(%s) - s )) -lt 5 ] || fail\n' "$_DU"
+  printf '%s=0\n' "$_SEC"
+  printf 'run\n'
+  printf '[ "$%s" -lt 5 ] || fail\n' "$_SEC"
+  printf '(( %s < 5 )) || fail\n' "$_SEC"
+  printf "now(){ perl -M%s=time -e 'printf \"%%.3f\", time'; }\n" "$_HR"
+  printf 't0="$(now)"; run; t1="$(now)"\n'
+  printf "secs=\"\$(awk -v a=\"\$t0\" -v b=\"\$t1\" 'BEGIN { printf \"%%.2f\", b - a }')\"\n"
+  printf 'best="$secs"\n'
+  printf "awk -v s=\"\$best\" -v b=\"\$BOUND\" 'BEGIN { exit !(s > b) }' && fail\n"
+  printf "pnow(){ python3 -c 'import time; print(%s)'; }\n" "$_PT"
+  printf "p0=\$(pnow); run; ptook=\$(awk -v a=\"\$p0\" -v b=\"\$(pnow)\" 'BEGIN { print int(b - a) }')\n"
+  printf '[ "$ptook" -lt 3 ] || fail\n'
+  printf '%s 10 run_it || fail\n' "$_TO"
+  printf '%s "$BOUND" run_it\n' "$_BR"
+  printf '%s "$(wall_deadline 10)" run_it\n' "$_BR"
+  printf "echo '%s 30 git push'\n" "$_TO"
+  printf 'run "#1478 through it" "%s 30 git commit"\n' "$_TO"
+  printf 'deadline=$((%s + 30)); [ "$%s" -ge "$deadline" ] && break\n' "$_SEC" "$_SEC"
+  printf '[ $((%s - t0)) -lt "${FAKE_HANG_S:-300}" ] || break\n' "$_SEC"
+  printf '[ $((%s - t0)) -lt "$LOOKUP_HANG_S" ] || break\n' "$_SEC"
+  printf '%s 0 run_it\n' "$_BR"
+  printf 'for zero in 00 000; do %s "$zero" run_it; done\n' "$_BR"
+  printf 'times="$times $(( t1 - t0 ))"\n'
+  printf "median=\"\$(printf '%%s\\\\n' \$times | sort -n | sed -n 2p)\"\n"
+  printf '[ "$median" -lt 3000 ] || fail\n'
+  printf "ratio=\"\$(awk -v s=\"\$secs\" -v b=\"\$best\" 'BEGIN { printf \"%%.1f\", b / s }')\"\n"
+  printf '[ "$ratio" -le 8 ] || fail\n'
+} > "$TMPROOT/payload/hooks/test-forms.sh"
+probe="$(printf 'payload/hooks/test-forms.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "2 5 6 11 14 15 16 22 27 " ] \
+  && check "#5677 date -u, a reset SECONDS, a clock read in a function by perl or python, a span carried into a median, a bound merely named HANG and a deadline kill by timeout or bounded_run are reported, and a deadline the yardstick scales, a zero deadline, the shared hang ceiling, a ratio, quoted text and a moment are not" ok \
+  || check "#5677 date -u, a reset SECONDS, a clock read in a function by perl or python, a span carried into a median, a bound merely named HANG and a deadline kill by timeout or bounded_run are reported, and a deadline the yardstick scales, a zero deadline, the shared hang ceiling, a ratio, quoted text and a moment are not" "exit $probe_rc, lines '$probe_lines' where 2 5 6 11 14 15 16 22 27 were wanted:
+$probe"
+{
+  printf '%s monotonic\n' "$_FT"
+  printf 'start = monotonic()\n'
+  printf 'run()\n'
+  printf 'assert monotonic() - start < 5\n'
+  printf '%s perf_counter as pc\n' "$_FT"
+  printf 't = pc()\n'
+  printf 'took = pc() - t\n'
+  printf 'self.assertLess(took, 3)\n'
+  printf 'while not done() and pc() - t < float(os.environ.get("FAKE_HANG_S", "300")):\n'
+} > "$TMPROOT/payload/hooks/test_forms.py"
+probe="$(printf 'payload/hooks/test_forms.py\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "4 8 " ] \
+  && check "#5677 a clock imported from time by name, aliased or not, is still a clock" ok \
+  || check "#5677 a clock imported from time by name, aliased or not, is still a clock" "exit $probe_rc, lines '$probe_lines' where 4 8 were wanted:
+$probe"
+{
+  printf 'HANG_S=5\n'
+  printf 't0=$%s\n' "$_SEC"
+  printf '[ $((%s - t0)) -lt "$HANG_S" ] || fail\n' "$_SEC"
+} > "$TMPROOT/payload/hooks/test-own-hang.sh"
+probe="$(printf 'payload/hooks/test-own-hang.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+[ "$probe_rc" = 1 ] && [ "$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')" = "3 " ] \
+  && check "#5677 a suite that sets the hang ceiling to its own number is judged by that number" ok \
+  || check "#5677 a suite that sets the hang ceiling to its own number is judged by that number" "exit $probe_rc: $probe"
 {
   printf 'const t = %s\n' "$_P"
   printf 'expect(%s - t).toBeLessThan(100)\n' "$_P"
@@ -198,9 +269,6 @@ for after in 'echo "SUITE-PART-UNMEASURED $row, because every reading was slow"'
   esac
 done
 
-# ---------------------------------------------------------------------------
-# The real tree: none at all, anywhere.
-# ---------------------------------------------------------------------------
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
   echo "SUITE-PART-UNMEASURED the repository's own tests, because $DIR/.. is not the payload of a claude-config checkout"
 else

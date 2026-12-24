@@ -209,7 +209,7 @@ wall_begin shared-turn-hung-remote
 out="$( . "$LIB"; SHARED_TURN_GIT_SECONDS=1; ST_GIT_SECONDS=1
   st_open acme/widget "ext::$WORK/hang.sh" "$WORK/mac-a" >/dev/null
   export GIT_CONFIG_PARAMETERS="'protocol.ext.allow=always'"; st_read 1000 0; echo "rc=$? $ST_ERR"; st_close )"
-wall_within 10 20; took_rc=$?
+wall_within 5 20; took_rc=$?
 check_has "R5: a remote that does not answer is unread" "rc=2" "$out"
 check_has "R5: and names the bound" "did not answer within 1s" "$out"
 if [ "$took_rc" = 0 ]; then pass; else fail "R5: the read was not stopped at its bound ($WALL_SAID)"; fi

@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-#
-# wall-yardstick.sh: the one way a shell suite judges how long its subject took (claude-config#5677).
-# Sourced, never executed. The measuring is lib/wall_yardstick.py's; read it for why and how.
-#
-#   wall_begin <name>              before the subject: the yardstick, then the clock
-#   wall_within <ceiling> [fault]  after it: 0 when the subject took no more than <ceiling> seconds
-#                                  at a quiet Mac's speed, scaled by this run's yardstick; 1 when
-#                                  more. Where the scaled ceiling reaches <fault>, the seconds the
-#                                  fault it guards takes, it says SUITE-PART-UNMEASURED on stderr
-#                                  and returns 0, since the run cannot tell the two apart.
-#   wall_at_least <seconds>        0 when at least that long has passed since wall_begin
-#
-# Each sets WALL_TOOK, and wall_within sets WALL_SAID, a sentence for a failure line.
 
 _WY_LIB="${BASH_SOURCE[0]%/*}"; [ "$_WY_LIB" != "${BASH_SOURCE[0]}" ] || _WY_LIB=.
 WALL_T0=""; WALL_U0=""; WALL_NAME=""; WALL_TOOK=""; WALL_SAID=""
@@ -25,20 +12,34 @@ wall_begin(){
 }
 
 wall_within(){
-  local got rc verdict rest bound factor
+  _wall_judge within "${1:-}" "${2:-}" "$@"
+}
+
+wall_within_reference(){
+  _wall_judge within-reference "${2:-}" "${3:-}" "$@"
+}
+
+_wall_judge(){
+  local mode="$1" ceiling="$2" fault="$3" got rc verdict rest bound factor
+  shift 3
   if [ -z "$WALL_T0" ]; then
     WALL_TOOK=""; WALL_SAID="no wall_begin reading to judge from, so how long it took is not known"
     return 1
   fi
-  got="$(WALL_YARDSTICK_NAME="$WALL_NAME" python3 "$_WY_LIB/wall_yardstick.py" within "$WALL_T0" "$WALL_U0" "$@")"; rc=$?
+  got="$(WALL_YARDSTICK_NAME="$WALL_NAME" python3 "$_WY_LIB/wall_yardstick.py" "$mode" "$WALL_T0" "$WALL_U0" "$@")"; rc=$?
   verdict="${got%% *}"; rest="${got#* }"
   WALL_TOOK="${rest%% *}"; rest="${rest#* }"; bound="${rest%% *}"; factor="${rest#* }"
-  WALL_SAID="took ${WALL_TOOK} s against a ceiling of ${bound} s (${1} s on a quiet Mac, times ${factor} for this run's yardstick)"
+  if [ "$mode" = within ]; then
+    WALL_SAID="took ${WALL_TOOK} s against a ceiling of ${bound} s (${ceiling} s on a quiet Mac, times ${factor} for this run's yardstick)"
+  else
+    WALL_SAID="took ${WALL_TOOK} s against a ceiling of ${bound} s (the same subject timed in this run, ${1} s, plus ${ceiling} s)"
+  fi
   case "$rc:$verdict" in
     0:within) return 0 ;;
+    0:short-of-fault) WALL_SAID="$WALL_SAID, short of the ${fault} s the fault it guards takes, so the fault did not happen"; return 0 ;;
     3:unmeasured)
       printf 'SUITE-PART-UNMEASURED %s: %s, which reaches the %s s the fault it guards takes, so this run cannot tell the two apart (claude-config#5677)\n' \
-        "${WALL_NAME:-a timed row}" "$WALL_SAID" "${2:-}" >&2
+        "${WALL_NAME:-a timed row}" "$WALL_SAID" "$fault" >&2
       return 0 ;;
     1:over) return 1 ;;
   esac
@@ -52,4 +53,17 @@ wall_at_least(){
   got="$(python3 "$_WY_LIB/wall_yardstick.py" atleast "$WALL_T0" "$1")"; rc=$?
   WALL_TOOK="$got"
   return "$rc"
+}
+
+wall_deadline(){
+  local got
+  got="$(python3 "$_WY_LIB/wall_yardstick.py" deadline "$1")"
+  case "$got" in
+    ''|*[!0-9]*) echo "wall_deadline: the yardstick could not scale $1 s (said '$got'), so the kill comes at $1 s unscaled" >&2; printf '%s\n' "$1" ;;
+    *) printf '%s\n' "$got" ;;
+  esac
+}
+
+wall_took(){
+  wall_at_least 0
 }

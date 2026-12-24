@@ -1179,17 +1179,17 @@ grep -q "read-only spool" <<< "$lost" \
   || check "a record that cannot be written lands in the lost file" "lost=$lost"
 rm -f "$LOST_RECORDS"
 
-# A hung model must not take the whole hook down with it and leave no trace.
-#
-# How long that took is judged through the shared yardstick (claude-config#5677), which scales a
-# quiet Mac's ceiling by how slow this run is, so a busy Mac does not fail it (claude-config#149).
-# What has to be caught is the hook sitting there for the model's full 30 seconds, or for ever.
+reset_spool
+stub 'echo NONE'
+wall_begin harvest-quick-model
+payload "$REPO" | bash "$HARVEST" >/dev/null 2>&1
+wall_took; quick_took="$WALL_TOOK"
 reset_spool
 hang_timeout=2
 stub 'sleep 30'
 wall_begin harvest-hung-model
 payload "$REPO" | CLAUDE_ISSUE_HARVEST_TIMEOUT=$hang_timeout bash "$HARVEST" >/dev/null 2>&1
-wall_within $(( 2 + 3 * hang_timeout )) 30; hung_rc=$?
+wall_within_reference "$quick_took" $(( 3 * hang_timeout )) 30; hung_rc=$?
 got="$(records)"
 [ "$hung_rc" = 0 ] && grep -q '"status": *"error"' <<< "$got" \
   && check "a hung model is cut off and recorded" ok \

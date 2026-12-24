@@ -22,6 +22,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/payload-write-gate.sh"
+. "$DIR/lib/wall-yardstick.sh"
 . "$DIR/lib/bounded-run.sh" || {
   echo "FAIL: $(basename "$0"): lib/bounded-run.sh is missing, so a gate run past its bound could not be stopped."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -32,10 +33,6 @@ pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
 
-# The most seconds one answer may take. A linear reading answers every case well inside it, which
-# leaves room for a busy Mac, and it sits far enough under the hook's own time limit, which the
-# hook's settings set, that a reading growing with the square of the word's length is stopped here
-# rather than there.
 BOUND=10
 
 FIX="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-long-word.XXXXXXXX")" && pwd -P)"
@@ -116,12 +113,10 @@ PY
 now(){ perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 load(){ { sysctl -n vm.loadavg 2>/dev/null || cat /proc/loadavg 2>/dev/null; } | tr -d '{}' | awk '{print $1}'; }
 
-# One answer of the gate: sets RC to its exit code (124 when it ran past the bound, BOUND unless
-# another is given, and was stopped) and SECS to its seconds.
-answer(){ # answer <payload file> [<bound>]
+answer(){ # answer <payload file> [<seconds>, BOUND unless given]
   local t0 t1
   t0="$(now)"
-  bounded_run "${2:-$BOUND}" env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$FIX/hold" PAYLOAD_WRITE_REFUSAL_LOG=off bash "$HOOK" < "$1"
+  bounded_run "$(wall_deadline "${2:-$BOUND}")" env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$FIX/hold" PAYLOAD_WRITE_REFUSAL_LOG=off bash "$HOOK" < "$1"
   t1="$(now)"
   RC="$BOUNDED_RC"
   SECS="$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f", b - a }')"
@@ -136,22 +131,20 @@ cases=0
 while IFS=$'\t' read -r name want file; do
   [ -n "$name" ] || continue
   cases=$((cases + 1))
-  # Judged by the least of up to three readings, the next one taken only while every reading so far
-  # is past the bound, so a Mac busy for one reading does not fail it; one stopped at the bound is
-  # not read again.
-  answer "$file"; best="$SECS"; seen="$SECS"; rc="$RC"
-  for _ in 2 3; do
-    [ "$rc" -ne 124 ] && awk -v s="$best" -v b="$BOUND" 'BEGIN { exit !(s > b) }' || break
-    answer "$file"; seen="$seen, $SECS"; rc="$RC"
-    awk -v s="$SECS" -v b="$best" 'BEGIN { exit !(s < b) }' && best="$SECS"
+  seen=""; inside=""
+  for _ in 1 2 3; do
+    wall_begin "long-word $name"
+    answer "$file" "$((BOUND * 2))"; seen="${seen:+$seen, }$SECS"; rc="$RC"
+    [ "$rc" -eq 124 ] && break
+    wall_within "$BOUND" && { inside=yes; break; }
   done
   echo "  $name: answered $rc in $seen s (load $(load))"
   if [ "$rc" -eq 124 ]; then
-    check "the gate answers $name within $BOUND s" "it was still running at $BOUND s and was stopped"
+    check "the gate answers $name within $BOUND s of a quiet Mac's work" "it was still running at its deadline and was stopped"
   elif [ "$rc" -ne "$want" ]; then
     check "the gate answers $name with $want" "it answered $rc in $seen s"
-  elif awk -v s="$best" -v b="$BOUND" 'BEGIN { exit !(s > b) }'; then
-    check "the gate answers $name within $BOUND s" "its readings were $seen s"
+  elif [ -z "$inside" ]; then
+    check "the gate answers $name within $BOUND s of a quiet Mac's work" "its readings were $seen s, the last $WALL_SAID"
   else
     check "the gate answers $name with $want within $BOUND s" ok
   fi
@@ -178,10 +171,10 @@ least_pair(){
   SMALL=""; BIG=""
   for _ in 1 2 3; do
     answer "$1" "$GROWTH_BOUND"
-    if [ -z "$SMALL" ] || awk -v s="$SECS" -v b="$SMALL" 'BEGIN { exit !(s < b) }'; then SMALL="$SECS"; fi
+    SMALL="$(printf '%s\n' $SMALL "$SECS" | sort -n | head -n 1)"
     [ -n "$stopped" ] && continue
     answer "$2" "$GROWTH_BOUND"
-    if [ -z "$BIG" ] || awk -v s="$SECS" -v b="$BIG" 'BEGIN { exit !(s < b) }'; then BIG="$SECS"; fi
+    BIG="$(printf '%s\n' $BIG "$SECS" | sort -n | head -n 1)"
     [ "$RC" -eq 124 ] && stopped=yes
   done
 }
@@ -190,7 +183,7 @@ while IFS=$'\t' read -r name n file; do
   [ "$n" = 25000 ] || continue
   least_pair "$file" "${file%-25000.json}-200000.json"; small="$SMALL"; big="$BIG"
   grown=$((grown + 1))
-  ratio="$(awk -v s="$small" -v b="$big" 'BEGIN { printf "%.1f", (s > 0 ? b / s : 99) }')"
+  ratio="$(awk -v s="$small" -v b="$big" 'BEGIN { printf "%.1f", (s + 0 == 0 ? 99 : b / s) }')"
   echo "  $name: $small s at 25000, $big s at 200000, $ratio times (load $(load))"
   if awk -v r="$ratio" -v g="$GROWTH" 'BEGIN { exit !(r <= g) }'; then
     check "the gate's time for $name grows no more than $GROWTH times for a word 8 times as long" ok
@@ -220,7 +213,7 @@ def unquoted(raw):
     return _recorded_unquoted(raw)
 PY
 : > "$FIX/split.log"
-bounded_run "$BOUND" env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$FIX/hold" PAYLOAD_WRITE_REFUSAL_LOG=off \
+bounded_run "$(wall_deadline "$BOUND")" env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$FIX/hold" PAYLOAD_WRITE_REFUSAL_LOG=off \
   LONG_WORD_SPLIT_LOG="$FIX/split.log" bash "$WIRED/$(basename "$HOOK")" < "$FIX/heredoc-70000.json"
 split="$(sort -u "$FIX/split.log" | tr '\n' ' ')"
 if [ "$BOUNDED_RC" -eq 2 ] && [ "$split" = "shell_words.shlex_split " ]; then
