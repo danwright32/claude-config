@@ -66,6 +66,44 @@ plant_out="$(git -C "$PLANTED" ls-files --cached --others --exclude-standard -z 
 check "(control) the same listing finds a name in a file not yet committed (exit $plant_rc)" [ "$plant_rc" -eq 1 ]
 check "and names that file: $plant_out" has "$plant_out" "new.md:1"
 
+HELD="$WORK/held"; git init -q "$HELD"; mkdir -p "$HELD/payload/hooks/lib" "$HELD/other" "$HELD/hooks/lib"
+HOLD_LIST_FILE="payload/hooks/lib/pr-opening-hold.tsv"
+held_line="$(printf '%s/widget\t2026-12-23\t0123456789abcdef0123456789abcdef01234567\t3' "$FAKE_ORG")"
+scan_held(){
+  held_out="$(git -C "$HELD" ls-files --cached --others --exclude-standard -z \
+    | HOOK_TESTS_RUNNING=1 WORK_NAMES_EXTRA_HASHES="$FAKE_HASH" python3 "$SCAN" --root "$HELD" --files0-from - 2>&1)"; held_rc=$?
+}
+printf 'acme/widget\t2026-12-23\t0123456789abcdef0123456789abcdef01234567\t1\n%s\n' "$held_line" > "$HELD/$HOLD_LIST_FILE"
+scan_held
+check "a repository's own line in the list of held repositories may name a work organisation (#5694, exit $held_rc): $held_out" [ "$held_rc" -eq 0 ]
+held_out="$(cd "$HELD" && printf '%s\0' "$HOLD_LIST_FILE" | HOOK_TESTS_RUNNING=1 WORK_NAMES_EXTRA_HASHES="$FAKE_HASH" python3 "$SCAN" --files0-from - 2>&1)"; held_rc=$?
+check "a file of that path under no named root is still refused (exit $held_rc): $held_out" [ "$held_rc" -eq 1 ]
+printf '%s\n' "$held_line" > "$HELD/other/pr-opening-hold.tsv"
+scan_held
+check "the same line in a file of the same name elsewhere is still refused (exit $held_rc)" [ "$held_rc" -eq 1 ]
+check "and that file is the one named: $held_out" has "$held_out" "other/pr-opening-hold.tsv:1"
+check "and the list is not: $held_out" lacks "$held_out" "$HOLD_LIST_FILE"
+rm -f "$HELD/other/pr-opening-hold.tsv"
+printf '%s\n' "$held_line" > "$HELD/hooks/lib/pr-opening-hold.tsv"
+scan_held
+check "and in the same folders one level up (exit $held_rc): $held_out" has "$held_out" "hooks/lib/pr-opening-hold.tsv:1"
+rm -f "$HELD/hooks/lib/pr-opening-hold.tsv"
+printf '%s\n' "$held_line" > "$HELD/notes.tsv"
+scan_held
+check "the same line in any other file is still refused (exit $held_rc): $held_out" has "$held_out" "notes.tsv:1"
+rm -f "$HELD/notes.tsv"
+printf '%s\nsee %s/widget for more\n' "$held_line" "$FAKE_ORG" > "$HELD/$HOLD_LIST_FILE"
+scan_held
+check "a line of the list that is not a repository's line is still refused (exit $held_rc)" [ "$held_rc" -eq 1 ]
+check "by its own line number: $held_out" has "$held_out" "$HOLD_LIST_FILE:2"
+check "and the repository's line beside it is not: $held_out" lacks "$held_out" "$HOLD_LIST_FILE:1"
+printf '%s\tkept for %s\n' "$held_line" "$FAKE_ORG" > "$HELD/$HOLD_LIST_FILE"
+scan_held
+check "a repository's line with more written after it is refused: $held_out" has "$held_out" "$HOLD_LIST_FILE:1"
+printf '%s by %s\t2026-12-23\t0123456789abcdef0123456789abcdef01234567\t3\n' "$FAKE_ORG/widget" "$FAKE_ORG" > "$HELD/$HOLD_LIST_FILE"
+scan_held
+check "and so is one whose first field is more than a repository: $held_out" has "$held_out" "$HOLD_LIST_FILE:1"
+
 # ---------------------------------------------------------------- 2. a send refuses to publish one
 BARE="$WORK/shared.git"; git init -q --bare -b main "$BARE"
 RA="$WORK/cloneA"; git clone -q "$BARE" "$RA" 2>/dev/null
