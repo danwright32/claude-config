@@ -31,12 +31,19 @@ if [ -n "${STUB_LOG:-}" ]; then
   n=1; while ! ( set -C; : > "$STUB_LOG/call.$n" ) 2>/dev/null; do n=$((n+1)); done
   printf '%s' "$input" > "$STUB_LOG/call.$n"
 fi
+if [ -n "${STUB_BUSY:-}" ]; then
+  : > "$STUB_BUSY/running.$$"
+  ls "$STUB_BUSY" | grep -c '^running\.' >> "$STUB_BUSY.seen"
+  sleep 0.3
+  rm -f "$STUB_BUSY/running.$$"
+fi
 if [ -n "${STUB_RULES:-}" ]; then
   while IFS=$'\t' read -r text also answer; do
     case "$input" in *"$text"*) ;; *) continue ;; esac
     [ "$also" = - ] || case "$input" in *"$also"*) ;; *) continue ;; esac
     case "$answer" in
       FAIL) exit 7 ;;
+      TIMEOUT) exit 124 ;;
       CLOCK=*) printf '%s\n' "${answer#CLOCK=}" > "$REQUIRE_TESTS_CLOCK_FILE"; continue ;;
     esac
     printf '%s' "$answer"; exit 0
@@ -176,12 +183,46 @@ removal no  "ruby: no reader for the language, so a comment is not taken on trus
 removal no  "elixir: no reader for the language" a.ex $'# stale\ndefmodule A do\nend\n' $'defmodule A do\nend\n'
 removal no  "go: no reader for the language" a.go $'// stale\npackage a\n' $'package a\n'
 
+removal no  "swift: code below a string whose interpolation holds a string with a block opener" r2a.swift $'let listing = "\\(run("ls /*"))"\nchargeCard()\nlet done = true\n' $'let listing = "\\(run("ls /*"))"\nlet done = true\n'
+removal no  "swift: code between two such strings that balance" r2b.swift $'let s = "\\(f("/*"))"\nchargeCard()\nlet t = "\\(f("*/"))"\n' $'let s = "\\(f("/*"))"\nlet t = "\\(f("*/"))"\n'
+removal no  "swift: code below a regex literal holding a block opener" r2c.swift $'let re = /a\\/*/\nchargeCard()\nlet done = true\n' $'let re = /a\\/*/\nlet done = true\n'
+removal yes "swift: a comment below a string with a plain interpolation" r2d.swift $'let s = "\\(count) of \\(total.rounded())"\n// stale\nlet b = 1\n' $'let s = "\\(count) of \\(total.rounded())"\nlet b = 1\n'
+removal yes "swift: a comment below a division" r2e.swift $'let half = total / 2\n// stale\nlet b = 1\n' $'let half = total / 2\nlet b = 1\n'
+removal no  "javascript: code below a regex after a closing paren" r2f.js $'if (ok) /\\/*/.test(s) && go();\nrunPayment();\nconst done = true;\n' $'if (ok) /\\/*/.test(s) && go();\nconst done = true;\n'
+removal no  "typescript: code below a regex after a loop's closing paren" r2g.ts $'while (x) /a\\/*/.exec(s);\nrunPayment();\nconst done = true;\n' $'while (x) /a\\/*/.exec(s);\nconst done = true;\n'
+removal no  "javascript: code below a regex after a closing brace" r2h.js $'if (a) { b(); } /\\/*/.test(s) && c();\nrunPayment();\nconst done = true;\n' $'if (a) { b(); } /\\/*/.test(s) && c();\nconst done = true;\n'
+removal no  "javascript: code below a division after an increment" r2i.js $'x = a++ / \'/\' + \'/*\' + \'\';\nrunPayment();\nconst done = true;\n' $'x = a++ / \'/\' + \'/*\' + \'\';\nconst done = true;\n'
+removal yes "javascript: a comment below a division after a closing paren" r2j.js $'const half = (a + b) / 2;\n// stale\nconst c = 1;\n' $'const half = (a + b) / 2;\nconst c = 1;\n'
+removal no  "typescript: a line inside a block comment opened after code on its line" r2k.ts $'const a = 1; /* opened late\nrunPayment();\n*/ const done = true;\n' $'const a = 1; /* opened late\n*/ const done = true;\n'
+removal no  "javascript: an inner line of a multi line eslint directive" r2l.js $'/* eslint-disable\n   no-console,\n   no-alert\n*/\nconst a = 1;\n' $'/* eslint-disable\n   no-console,\n*/\nconst a = 1;\n'
+removal no  "javascript: an inner line of a multi line globals block" r2m.js $'/* global\n   first,\n   second\n*/\nconst a = 1;\n' $'/* global\n   first,\n*/\nconst a = 1;\n'
+removal no  "javascript: a property line of a multi line typedef" r2n.js $'// @ts-check\n/**\n * @typedef {{\n *   name: string,\n *   count: number,\n * }} Row\n */\nconst a = 1;\n' $'// @ts-check\n/**\n * @typedef {{\n *   name: string,\n * }} Row\n */\nconst a = 1;\n'
+removal no  "javascript: the second line of a param type" r2o.js $'/**\n * @param {string\n *   | number} value\n */\nfunction f(value) {}\n' $'/**\n * @param {string\n */\nfunction f(value) {}\n'
+removal no  "typescript: a line of prose in a block that holds a tag" r2p.ts $'/**\n * Old words.\n * @internal\n */\nexport const a = 1;\n' $'/**\n * @internal\n */\nexport const a = 1;\n'
+removal yes "typescript: a line of prose in a block that holds no tag" r2q.ts $'/**\n * Old words.\n * Kept words.\n */\nexport const a = 1;\n' $'/**\n * Kept words.\n */\nexport const a = 1;\n'
+removal no  "typescript: an internal tag" r2r.ts $'/** @internal */\nexport const a = 1;\n' $'export const a = 1;\n'
+removal no  "typescript: a test environment line" r2s.ts $'// @vitest-environment jsdom\nconst a = 1;\n' $'const a = 1;\n'
+removal no  "typescript: a mutation testing switch" r2t.ts $'// Stryker disable all\nconst a = 1;\n' $'const a = 1;\n'
+removal no  "python: a ty ignore" r2u.py $'# ty: ignore[unresolved-import]\nimport a\n' $'import a\n'
+removal no  "python: a basedpyright ignore" r2v.py $'# basedpyright: ignore\nimport a\n' $'import a\n'
+removal no  "python: a spellchecker switch" r2w.py $'# spellchecker:disable\nA = 1\n' $'A = 1\n'
+removal no  "python: a notebook cell marker" r2x.py $'# %%\nA = 1\n' $'A = 1\n'
+removal no  "python: a tool named by a word and a colon the reader has no list for" r2y.py $'# sometool: off\nA = 1\n' $'A = 1\n'
+removal yes "python: a todo note" r2z.py $'# TODO: tidy this\nA = 1\n' $'A = 1\n'
+removal yes "swift: a mark line" r3a.swift $'// MARK: - Section\nlet a = 1\n' $'let a = 1\n'
+removal no  "javascript: a line separator inside a comment line" r3b.js $'const a = 1;\n// note\xe2\x80\xa8runPayment();\nconst b = 2;\n' $'const a = 1;\nconst b = 2;\n'
+removal no  "javascript: a lone carriage return inside a comment line" r3c.js $'const a = 1;\n// note\rrunPayment();\nconst b = 2;\n' $'const a = 1;\nconst b = 2;\n'
+removal no  "swift: a lone carriage return inside a comment line" r3d.swift $'let a = 1\n// note\rchargeCard()\nlet b = 2\n' $'let a = 1\nlet b = 2\n'
+removal yes "javascript: a comment in a file with windows line ends" r3e.js $'const a = 1;\r\n// stale\r\nconst b = 2;\r\n' $'const a = 1;\r\nconst b = 2;\r\n'
+
 printf 'A = 1\n' > "$UNIT/mode.py"; git -C "$UNIT" add mode.py >/dev/null 2>&1; git -C "$UNIT" commit -qm mode >/dev/null 2>&1
 chmod +x "$UNIT/mode.py"
 if git -C "$UNIT" diff -U1000000 -- mode.py | python3 "$READER" check mode.py >/dev/null 2>&1; then bad "reader: a mode change with no line removed read as a comment removal"; else ok; fi
 git -C "$UNIT" checkout -q -- mode.py >/dev/null 2>&1
 if printf '' | python3 "$READER" check a.py >/dev/null 2>&1; then bad "reader: an empty diff read as a comment removal"; else ok; fi
 if printf 'diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -4,2 +4,1 @@\n-# stale\n A = 1\n' | python3 "$READER" check a.py >/dev/null 2>&1; then bad "reader: a diff that does not start at the first line read as a comment removal"; else ok; fi
+twice="$(printf 'diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,1 @@\n-# stale\n A = 1\ndiff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,1 +1,2 @@\n A = 1\n+B = 2\ndiff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n@@ -1,2 +1,1 @@\n-# stale\n A = 1\n' | python3 "$READER" candidates 2>/dev/null)"
+if [ "$twice" = "b.py" ]; then ok; else bad "reader: a path with two sections, one adding a line, is offered as a candidate: [$twice]"; fi
 
 seed_base() {
   (
@@ -372,6 +413,52 @@ STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "g
 want_code 0 "#5703 a change in a later part of the code whose test is in a later part of the tests is read beside it and allowed"
 both=0; for f in "$JUDGE_LOG"/call.*; do [ -e "$f" ] && grep -Fq LATE_CODE_MARKER "$f" && grep -Fq LATE_TEST_MARKER "$f" && both=1; done
 if [ "$both" = 1 ]; then ok; else bad "#5703 no reading held the late change beside its test"; fi
+
+printf 'COMMIT MESSAGES\t-\tTIMEOUT\n' > "$RULES"
+W="$(mk_repo)"; seed_big_code "$W" 80 0
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a push every part of whose code timed out in its reading is refused, never allowed unread"
+want_err "could not judge this push in full" "#5703 as could not judge, when every reading timed out"
+want_err "timed out" "#5703 saying the readings timed out"
+want_err "lib/aa-big.js" "#5703 naming the file no reading finished"
+if [ "$(ledger_last 4)" = cantjudge ]; then ok; else bad "#5703 every reading timing out was recorded as [$(ledger_last 4)]"; fi
+
+new_log c2
+W="$(mk_repo)"; seed_big_code "$W" 80 90
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) large code beside large tests that every reading passes is allowed"
+if [ "$(calls_holding "$JUDGE_LOG" "part 1 of 2: ")" = 1 ] && [ "$(calls_in "$JUDGE_LOG")" = 2 ]; then ok; else bad "#5703 80 KB of code beside large tests was not read in two parts of three quarters of a reading: $(calls_in "$JUDGE_LOG") readings"; fi
+if [ "$(fields_in "$JUDGE_LOG")" = "$((80 * 1024 / 40))" ]; then ok; else bad "#5703 two parts held $(fields_in "$JUDGE_LOG") of the $((80 * 1024 / 40)) changed lines of code"; fi
+big=0; for f in "$JUDGE_LOG"/call.*; do [ "$(wc -c < "$f")" -le 70000 ] || big=1; done
+if [ "$big" = 0 ]; then ok; else bad "#5703 a reading of three quarters code was sent more than 70,000 bytes"; fi
+
+new_log c3
+BUSY="$TMPROOT/busy.c3"; mkdir -p "$BUSY"; : > "$BUSY.seen"
+W="$(mk_repo)"; seed_big_code "$W" 280 0
+REQUIRE_TESTS_PARTS_AT_ONCE=2 STUB_BUSY="$BUSY" STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 code read in more parts than are read at once is allowed when every part passes"
+if [ "$(calls_in "$JUDGE_LOG")" -ge 5 ]; then ok; else bad "#5703 (control) 280 KB of code was read in $(calls_in "$JUDGE_LOG") readings, too few to need a second wave"; fi
+most="$(sort -n "$BUSY.seen" | tail -1)"
+if [ "${most:-0}" -ge 1 ] && [ "$most" -le 2 ]; then ok; else bad "#5703 with two readings allowed at once, $most parts of the code were being read at once"; fi
+if [ "$(fields_in "$JUDGE_LOG")" = "$((280 * 1024 / 40))" ]; then ok; else bad "#5703 the waves held $(fields_in "$JUDGE_LOG") of the $((280 * 1024 / 40)) changed lines of code"; fi
+
+new_log c4
+CLOCK="$TMPROOT/clock.c4"
+printf 'COMMIT MESSAGES\t-\tCLOCK=200\n' > "$RULES"
+W="$(mk_repo)"; seed_big_code "$W" 280 0
+REQUIRE_TESTS_PARTS_AT_ONCE=2 REQUIRE_TESTS_CLOCK_FILE="$CLOCK" STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a push is refused when the time runs out before a later wave of its code is read"
+want_err "could not judge this push in full" "#5703 as could not judge, a wave unread"
+want_err "ran out of time" "#5703 saying the time ran out before the wave"
+if [ "$(calls_in "$JUDGE_LOG")" = 2 ]; then ok; else bad "#5703 $(calls_in "$JUDGE_LOG") readings were made, though the time ran out in the first wave of two"; fi
+
+{ printf 'LATE_TEST_MARKER\tLATE_CODE_MARKER\t%s\n' "$COVERED_ONE"; printf '%s\t-\t%s\n' "$LATER_CALL" "$COVERED_NONE"; printf 'field\t-\t%s\n' "$(block_json "a field")"; } > "$RULES"
+new_log c5
+W="$(mk_repo)"; seed_big_code "$W" 200 90
+REQUIRE_TESTS_MAX_PARTS=9 STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) code most of which has no test is refused"
+want_err "every byte of it" "#5703 the tests were read to their end beside every part of the code, so the refusal is a finding"
+case "$ERR" in *"the gate makes at most"*) bad "#5703 a part of the code was given only a share of the further readings of the tests: [${ERR:0:600}]" ;; *) ok ;; esac
 
 echo
 echo "passed: $pass, failed: $fail"

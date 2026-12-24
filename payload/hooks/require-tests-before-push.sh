@@ -74,7 +74,7 @@ TEST_PARTS_MAX=40
 # raised #2153 in that one wave. A push needing more relies on a second wave fitting, and when it
 # does not, it is refused as could not judge, never allowed unread.
 PARTS_AT_ONCE=16
-CODE_PARTS_MAX=16
+CODE_PARTS_MAX=32
 PART_OVERLAP=4096      # bytes of a file repeated at the start of the next part, so a test cut in two is whole in one
 # The hook's own finish line, inside the 120 seconds its registration in settings.hooks.json sets
 # (a setting, not measured; these two are settings too): any call, the first included (#2249), is
@@ -214,6 +214,9 @@ parts_setting="$(whole_above_zero "${REQUIRE_TESTS_MAX_PARTS:-}" 2>/dev/null)" |
 code_parts_setting=""
 code_parts_setting="$(whole_above_zero "${REQUIRE_TESTS_MAX_CODE_PARTS:-}" 2>/dev/null)" || code_parts_setting=""
 [ -n "$code_parts_setting" ] && [ "$code_parts_setting" -lt "$CODE_PARTS_MAX" ] 2>/dev/null && CODE_PARTS_MAX=$code_parts_setting
+at_once_setting=""
+at_once_setting="$(whole_above_zero "${REQUIRE_TESTS_PARTS_AT_ONCE:-}" 2>/dev/null)" || at_once_setting=""
+[ -n "$at_once_setting" ] && [ "$at_once_setting" -lt "$PARTS_AT_ONCE" ] 2>/dev/null && PARTS_AT_ONCE=$at_once_setting
 # The gate's deadline and its refusal for time, shared with simplify-before-push.sh. The clock adds
 # what REQUIRE_TESTS_CLOCK_FILE holds when the suite names one, so a case can move it past a
 # deadline while a reading runs, with no real wait (claude-config#3327, L524). It only ever moves
@@ -838,7 +841,7 @@ if [ $(( t_len + c_len )) -le "$DIFF_BUDGET" ]; then
   t_budget=$t_len
 else
   t_budget=$(( DIFF_BUDGET - c_len ))
-  [ "$c_len" -gt "$CODE_WHOLE_MAX" ] && [ "$t_budget" -lt $(( DIFF_BUDGET / 2 )) ] && t_budget=$(( DIFF_BUDGET / 2 ))
+  [ "$c_len" -gt "$CODE_WHOLE_MAX" ] && [ "$t_budget" -lt $(( DIFF_BUDGET - CODE_WHOLE_MAX )) ] && t_budget=$(( DIFF_BUDGET - CODE_WHOLE_MAX ))
   [ "$t_budget" -gt "$t_len" ] && t_budget=$t_len
 fi
 c_budget=$(( DIFF_BUDGET - t_budget ))
@@ -1495,6 +1498,7 @@ leave_part() {
 }
 judge_code_part() {
   CP_I="$1"
+  local wave_size="$2"
   code_diff="$(cat "$CP_DIR/part.$CP_I")"
   c_label="THE REST OF THE DIFF (everything that is not a test file; part $CP_I of $code_parts: the code this push changes is too large for one reading, so the gate shows it to $code_parts reviewers, a part each, and this part holds changes to $(part_files "$CP_I"). Judge only the changes shown in this part: a change that the commit messages or the lists above name and this part does not show is judged by the reviewer who is shown it):"
   source_list_str="$(only_in_part "$source_list")"
@@ -1502,8 +1506,7 @@ judge_code_part() {
   failure_files="$(only_in_part "$failure_files")"
   [ -n "$failure_files" ] || failure_files="  none: no file in this part adds error handling or retry code"
   set_judge_input
-  PARTS_AT_ONCE=$(( PARTS_AT_ONCE / code_parts )); [ "$PARTS_AT_ONCE" -ge 1 ] || PARTS_AT_ONCE=1
-  TEST_PARTS_MAX=$(( TEST_PARTS_MAX / code_parts )); [ "$TEST_PARTS_MAX" -ge 1 ] || TEST_PARTS_MAX=1
+  PARTS_AT_ONCE=$(( PARTS_AT_ONCE / wave_size )); [ "$PARTS_AT_ONCE" -ge 1 ] || PARTS_AT_ONCE=1
   RT_READINGS=""; RT_WHY=""; RT_UNSEEN=""; missing_shown=""
   allow() { leave_part pass "" "${3:-}"; }
   refuse() {
@@ -1512,7 +1515,12 @@ judge_code_part() {
     printf '%s' "$RT_UNSEEN" > "$CP_DIR/unseen.$CP_I"
     leave_part "$1" "${RT_WHY:-${2:-}}" "${3:-}"
   }
-  fail_open() { leave_part failopen "$1" "${2:-}"; }
+  fail_open() {
+    case "$1" in
+      "judge timed out"*) leave_part cantjudge "its reading had no answer in time ($1)" "${2:-}" ;;
+      *) leave_part failopen "$1" "${2:-}" ;;
+    esac
+  }
   judge_code
 }
 refuse_unread() {
@@ -1554,14 +1562,18 @@ if [ "$code_parts" -gt "$CODE_PARTS_MAX" ]; then
 of the work to its own branch cut from ${PC_BASE:-its base} and push that first." "" ""
 fi
 
-part_pids=""
 i=1
 while [ "$i" -le "$code_parts" ]; do
-  ( judge_code_part "$i" ) >/dev/null 2>&1 &
-  part_pids="$part_pids $!"
-  i=$((i + 1))
+  wave_last=$(( i + PARTS_AT_ONCE - 1 )); [ "$wave_last" -le "$code_parts" ] || wave_last=$code_parts
+  wave_size=$(( wave_last - i + 1 ))
+  wave_pids=""
+  while [ "$i" -le "$wave_last" ]; do
+    ( judge_code_part "$i" "$wave_size" ) >/dev/null 2>&1 &
+    wave_pids="$wave_pids $!"
+    i=$((i + 1))
+  done
+  for p in $wave_pids; do wait "$p" 2>/dev/null || :; done
 done
-for p in $part_pids; do wait "$p" 2>/dev/null || :; done
 
 J_BYTES=0; J_MS=""; J_COST=""; J_START=""; J_END=""
 parts_readings=0; parts_judged=""; parts_failopen=0; parts_stopped=""; parts_missing=""; parts_first_why=""
@@ -1580,11 +1592,12 @@ META_EOF
   parts_readings=$(( parts_readings + part_readings ))
   part_missing="$(cat "$CP_DIR/missing.$i" 2>/dev/null)"
   [ -z "$part_missing" ] || parts_missing="${parts_missing}${part_missing}"$'\n'
+  [ "$part_state" != block ] || [ -n "$part_missing" ] || { part_state=""; part_why="its reading called a change untested and left no list of which"; }
   case "$part_state" in
     pass|block) ;;
     *)
       [ "$part_state" = failopen ] && parts_failopen=$(( parts_failopen + 1 ))
-      [ -n "$part_state" ] || part_why="its reading left no result behind"
+      [ -n "$part_state$part_why" ] || part_why="its reading left no result behind"
       part_unseen="$(cat "$CP_DIR/unseen.$i" 2>/dev/null)"
       parts_stopped="${parts_stopped}  - part $i of $code_parts ($(part_files "$i")): ${part_why}${part_unseen:+; test files not shown in full to a reading that answered beside it: $part_unseen}"$'\n'
       [ -n "$parts_first_why" ] || parts_first_why="$part_why" ;;
@@ -1599,10 +1612,11 @@ if [ "$parts_failopen" -eq "$code_parts" ]; then
   fail_open "$parts_first_why" "$parts_judged"
 fi
 if [ -n "$parts_stopped" ]; then
-  refuse_unread "${parts_stopped%$'\n'}" \
-    "Nothing in the push needs to change for a reading that failed or ran out of time: send the
-same push again, when fewer test suites are running if you can, and every part is read afresh." \
-    "$parts_missing" "$parts_judged"
+  parts_advice="Nothing in the push needs to change for a reading that failed or ran out of time: send the
+same push again, when fewer test suites are running if you can, and every part is read afresh."
+  case "$parts_stopped" in *"and the gate makes at most"*) parts_advice="The branch's test changes are more than the gate reads beside one part of the code. Move a
+self contained part of the work to its own branch cut from ${PC_BASE:-its base} and push that first." ;; esac
+  refuse_unread "${parts_stopped%$'\n'}" "$parts_advice" "$parts_missing" "$parts_judged"
 fi
 if [ -n "$parts_missing" ]; then
   refuse block "$(printf '%s\n' "$parts_missing" | sed 's/^  - //' | paste -sd '|' -)" judged <<REFUSAL

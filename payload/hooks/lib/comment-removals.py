@@ -31,18 +31,24 @@ DIRECTIVE = re.compile(
     r"|[\w.]-ignore\b"
     r"|@(?:ts-|flow\b|noflow\b|jsx|license\b|preserve\b|cc_on\b|vite-)"
     r"|[#@]__[A-Z_]+__|<reference\b|<amd-"
-    r"|^\s*(?://+|/\*+|\*)\s*(?:globals?|exported)\s",
-    re.I,
+    r"|^\s*(?://+|/\*+|\*)\s*(?:globals?|exported)\s"
+    r"|[\w.-]\s*:\s*(?:ignore|disable|enable|off|on|skip)\b"
+    r"|\b(?:disable|enable|ignore|restore)\s+(?:all|next|once|file|line)\b"
+    r"|^\s*#\s*(?:%%|In\[)",
+    re.I | re.M,
 )
 DOC_TAG = re.compile(r"@[A-Za-z]")
+NAMED = re.compile(r"^\s*(?:#+|//+|/\*+|\*+)?!?\s*([A-Za-z][\w.-]*)\s*:", re.M)
+PROSE_NAMES = {"todo", "fixme", "note", "xxx", "hack", "mark", "warning", "nb"}
+LINE_ENDS_INSIDE = ("\r", "\u2028", "\u2029")
 SCRIPT_BLOCK_OPEN = re.compile(r"^# /// [A-Za-z0-9-]+\s*$")
 JS = {"js", "jsx", "mjs", "cjs", "ts", "tsx"}
 JS_WITH_TAGS = {"js", "jsx", "mjs", "cjs", "tsx"}
-JS_CHECKED_DOCS = {"js", "jsx", "mjs", "cjs"}
 REGEX_AFTER_WORD = {
     "return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "do", "else", "yield", "await",
+    "instanceof",
 }
-CODE, BLOCK, TRIPLE, TEMPLATE, INTERPOLATION = "code", "block", "triple", "template", "interpolation"
+CODE, BLOCK, LATE_BLOCK, TRIPLE, TEMPLATE, INTERPOLATION = "code", "block", "late block", "triple", "template", "interpolation"
 
 
 def sections(text):
@@ -78,16 +84,21 @@ def same_path(header):
 
 
 def candidates(text):
-    seen = []
+    only_removes = {}
     for section in sections(text):
         header, body = split_section(section)
         path = same_path(header)
-        if path is None or path in seen:
+        if path is None:
             continue
         marks = [line[0] for line in body if line and not line.startswith("@@")]
-        if "-" in marks and "+" not in marks:
-            seen.append(path)
-    return seen
+        only_removes[path] = path not in only_removes and "-" in marks and "+" not in marks
+    return [path for path, wanted in only_removes.items() if wanted]
+
+
+def names_a_tool(text):
+    if DIRECTIVE.search(text) or DOC_TAG.search(text):
+        return True
+    return any(name.lower() not in PROSE_NAMES for name in NAMED.findall(text))
 
 
 def old_image(text, path):
@@ -189,28 +200,66 @@ def regex_end(line, at):
     return -1
 
 
-def regex_starts(line, at):
+class Unsure(Exception):
+    pass
+
+
+def slash_opens_regex(line, at):
     before = line[:at].rstrip()
     if not before:
         return True
     word = re.search(r"[A-Za-z_$][\w$]*$", before)
     if word:
         return word.group(0) in REGEX_AFTER_WORD
-    return before[-1] not in ")]}\"'`0123456789"
+    if before[-1] in ")]}" or before.endswith(("++", "--")):
+        if "/" in line[at + 1:]:
+            raise Unsure
+        return False
+    return before[-1] not in "\"'`0123456789"
 
 
-class Unsure(Exception):
-    pass
+def swift_interpolation_end(line, at):
+    depth = 1
+    at += 2
+    while at < len(line):
+        char = line[at]
+        if char in "\"'/#\\":
+            raise Unsure
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return at + 1
+        at += 1
+    raise Unsure
+
+
+def swift_closing_quote(line, at):
+    at += 1
+    while at < len(line):
+        if line[at:at + 2] == "\\(":
+            at = swift_interpolation_end(line, at)
+        elif line[at] == "\\":
+            at += 2
+        elif line[at] == '"':
+            return at
+        else:
+            at += 1
+    return -1
 
 
 def read_slash_line(line, state, depth, swift, tags):
     code = False
     at = 0
     size = len(line)
+    inside = line[:-1] if line.endswith("\r") else line
+    if any(mark in inside for mark in LINE_ENDS_INSIDE):
+        raise Unsure
     while at < size:
         char = line[at]
         two = line[at:at + 2]
-        if state == BLOCK:
+        if state in (BLOCK, LATE_BLOCK):
             if swift and two == "/*":
                 depth += 1
                 at += 2
@@ -224,7 +273,9 @@ def read_slash_line(line, state, depth, swift, tags):
             continue
         if state == TRIPLE:
             code = True
-            if char == "\\":
+            if two == "\\(":
+                at = swift_interpolation_end(line, at)
+            elif char == "\\":
                 at += 2
             elif line[at:at + 3] == '"""':
                 state = CODE
@@ -266,7 +317,7 @@ def read_slash_line(line, state, depth, swift, tags):
                 raise Unsure
             break
         if two == "/*":
-            state = BLOCK
+            state = LATE_BLOCK if code else BLOCK
             depth = 1
             at += 2
             continue
@@ -278,7 +329,7 @@ def read_slash_line(line, state, depth, swift, tags):
                 continue
             if at > 0 and line[at - 1] == "#":
                 raise Unsure
-            end = closing_quote(line, at, '"')
+            end = swift_closing_quote(line, at) if swift else closing_quote(line, at, '"')
             if end < 0:
                 raise Unsure
             at = end + 1
@@ -301,14 +352,17 @@ def read_slash_line(line, state, depth, swift, tags):
                 state = TEMPLATE
                 at += 1
             continue
-        if not swift:
+        if swift:
+            if char == "/" and "/" in line[at + 1:]:
+                raise Unsure
+        else:
             if two in ("</", "/>"):
                 tags.append("close")
                 at += 2
                 continue
             if char == "<" and (line[at + 1:at + 2].isalpha() or line[at + 1:at + 2] == ">"):
                 tags.append("open")
-            if char == "/" and regex_starts(line, at):
+            if char == "/" and slash_opens_regex(line, at):
                 end = regex_end(line, at)
                 if end < 0:
                     raise Unsure
@@ -347,6 +401,15 @@ def slash_removes_comments_only(lines, removed, swift, with_tags):
     for at in removed:
         if codes[at] or starts[at][0] not in (CODE, BLOCK):
             return False
+        if starts[at][0] == BLOCK:
+            first = at
+            while first > 0 and starts[first][0] == BLOCK:
+                first -= 1
+            end = at
+            while end + 1 < len(ends) and ends[end][0] == BLOCK:
+                end += 1
+            if names_a_tool("\n".join(lines[first:end + 1])):
+                return False
     gone = set(removed)
     for at in removed:
         if at - 1 in gone:
@@ -365,11 +428,8 @@ def removes_comments_only(text, path):
         return False
     lines, removed = image
     kind = path.rsplit(".", 1)[-1].lower() if "." in path.rsplit("/", 1)[-1] else ""
-    for at in removed:
-        if DIRECTIVE.search(lines[at]):
-            return False
-        if kind in JS_CHECKED_DOCS and DOC_TAG.search(lines[at]):
-            return False
+    if any(names_a_tool(lines[at]) for at in removed):
+        return False
     if kind == "py":
         return python_removes_comments_only(lines, removed)
     if kind in JS:
