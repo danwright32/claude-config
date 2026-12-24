@@ -20,10 +20,6 @@
 #      The tests the branch pushed earlier count beside the push's own (#2153, step 4b below),
 #      except on a stacked branch judged from its base (#3444), which counts no earlier tests, in
 #      step 3 or here.
-#      Test changes too large for one call are read in further calls, PARTS_AT_ONCE at a time and
-#      at most 1 + TEST_PARTS_MAX (41) in all, so no refusal rests on a test the model was not
-#      shown (#1998, #2153, step 6 below). Every call is shown the code whole when it is no larger
-#      than CODE_WHOLE_MAX (#4555).
 #      A commit this gate passed on an earlier push of the same branch is not judged again: the
 #      range starts after it, from the record lib/push-changes.sh keeps (#4555, step 3 below).
 #
@@ -58,21 +54,7 @@ DIFF_BUDGET=60000      # max bytes of diff sent to the model in one call
 # the tests' parts would be under a quarter of a call each and a large push would need more
 # readings than TEST_PARTS_MAX allows.
 CODE_WHOLE_MAX=$(( DIFF_BUDGET * 3 / 4 ))
-# Test changes past the first call's cut go to further calls (claude-config#1998), each within
-# DIFF_BUDGET. At most this many, so a push's judge cost is bounded at 1 + TEST_PARTS_MAX calls.
-# It was 3 until claude-config#2153, when a 436 KB batch needed 15 and its tested changes were
-# refused; 40 parts is about 2.3 MB of test changes. REQUIRE_TESTS_MAX_PARTS can only lower it.
 TEST_PARTS_MAX=40
-# Further calls run this many at once, in waves, so the parts a push needs fit the deadline below.
-# In the gate's record on 2026-11-03 (1,836 judged rows) a judge call took a median of 9 seconds,
-# 16 at the 90th percentile and at most 58. Nearly every row overlapped one other call (this gate
-# and the simplify gate judge each push side by side), and 57 overlapped two to five others (up to
-# 6 at once) with a median of 10 and a maximum of 26 seconds, so calls side by side were not seen
-# to slow down; nothing in the record ran more than 6 at once, so the time at 16 is unmeasured.
-# So the width is set to hold if every reading takes the 58 second maximum: after the first call
-# only one wave fits for certain, and 16 puts the 15 further readings of the 436 KB batch that
-# raised #2153 in that one wave. A push needing more relies on a second wave fitting, and when it
-# does not, it is refused as could not judge, never allowed unread.
 PARTS_AT_ONCE=16
 CODE_PARTS_MAX=32
 FILES_NAMED_MAX=12
@@ -837,7 +819,11 @@ sys.stdout.buffer.write(b"".join(name + b"\n" for name in names))
 }
 source_files_first
 
-t_len=${#diff_tests}; c_len=${#diff_code}
+bytes_of() {
+  local LC_ALL=C
+  printf '%s' "${#1}"
+}
+t_len="$(bytes_of "$diff_tests")"; c_len="$(bytes_of "$diff_code")"
 if [ $(( t_len + c_len )) -le "$DIFF_BUDGET" ]; then
   t_budget=$t_len
 else
@@ -1125,7 +1111,7 @@ judge_rest_of_tests() {
 $1
 MISSING_EOF
   dir="$(mktemp -d)" || { RT_CAUSE=split; RT_WHY="the gate could not make a scratch directory to split the test changes in"; RT_UNSEEN="$tests_cut"; return 0; }
-  n="$(printf '%s' "$diff_tests" | split_diff "$t_budget" "$(( DIFF_BUDGET - ${#code_diff} ))" "$dir" 2>/dev/null)"
+  n="$(printf '%s' "$diff_tests" | split_diff "$t_budget" "$(( DIFF_BUDGET - $(bytes_of "$code_diff") ))" "$dir" 2>/dev/null)"
   if ! [ "$n" -ge 1 ] 2>/dev/null; then
     rm -rf "$dir"; RT_CAUSE=split; RT_WHY="the gate could not split the rest of the test changes into parts"; RT_UNSEEN="$tests_cut"; return 0
   fi

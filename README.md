@@ -10572,30 +10572,29 @@ seconds both times it was run, against 13 and 15 seconds for the three readings 
 before; it sent 586 KB where it sent 172 KB and cost $0.45 and $0.69 where it cost $0.14 and
 $0.20.
 
-A source file whose only change REMOVES comment lines or blank lines needs no test, and since
+A Python file whose only change REMOVES comment lines or blank lines needs no test, and since
 #5703 the gate takes it out of the push before anything is judged, whether or not the push carries
 tests: it is not in the list of source files, not in the diff the judge reads, and a refusal says
-which files were left out. On 2026-12-23 two pushes of one branch were refused for a file whose
-only change deleted a two line comment. `hooks/lib/comment-removals.py` decides, and says yes only
-when it is sure. For Python the lines removed must be whole line `#` comments or blank, and the
-file before and after must parse to the same tree with the same tokens, so a line inside a string
-or a docstring is code. For JavaScript, TypeScript and Swift it follows strings, templates and
-block comments down the file and refuses whatever it cannot follow: a quote left open on its line,
-a template inside a template's interpolation, a slash line between JSX tags, a block comment that
-opens after code on its line, a slash that could be a division or a regex with another slash
-after it, a Swift string whose interpolation holds a string, and a line holding a carriage return
-or a Unicode line separator inside it. A review of the first version measured six files where a
-false `/*` made later code read as comment, which is what those rules close. Removing a shebang
-or a tool directive (`noqa`, `type: ignore`, `eslint-disable`, `@ts-expect-error`, `swiftlint`, a
-`swift-tools-version` line and the like) counts as code, and so does any comment holding an `@`
-tag, or starting with a word and a colon that is not a note to people (`TODO:`, `FIXME:`,
-`NOTE:`, `MARK:` and a few more), since the list of tools can never be whole. For a line inside a
-block comment the whole block is read for these, so one line of a many line directive or typedef
-is code. An added or changed comment is still judged, and so is every file in a language with no
-reader here (Ruby, Elixir, Go, PHP and the rest). When git fails reading such a file the file is
-judged as code and the refusal says so. The older check above, for a push with no test at all, is
-unchanged: it lets added comments and docstring lines through, as #733 and #2247 decided, and
-making it removals only would reverse both.
+which files were left out. On 2026-12-23 two pushes of one branch were refused for a Python file
+whose only change deleted a two line comment. `hooks/lib/comment-removals.py` decides, and says
+yes only when it is sure: the lines removed must be whole line `#` comments or blank, and the file
+before and after must parse to the same tree and read as the same tokens to Python's own parser
+and tokenizer, so a line inside a string, an f string or a docstring is code. Removing a shebang
+or a tool directive (`noqa`, `type: ignore`, `pragma no cover`, a `pylint:` line and the like)
+counts as code, and so does any comment holding an `@` tag, or starting with a word and a colon
+that is not a note to people (`TODO:`, `FIXME:`, `NOTE:` and a few more), since the list of tools
+can never be whole. An added or changed comment is still judged. So is every file in any other
+language: the first two versions of this read JavaScript, TypeScript and Swift with a reader
+written by hand, and two reviews each measured files where it called real code a comment (a false
+`/*`, a Swift raw string, text between JSX tags, a regex read as a division), so only the language
+whose own tokenizer can be asked is exempt. When git fails reading a file the file is judged as
+code and the refusal says so. The older check above, for a push with no test at all, is
+unchanged: it lets added comments and docstring lines through in every language, as #733 and
+#2247 decided, and making it removals only would reverse both.
+
+The gate counts the tests and the code in bytes, the unit it cuts them in. Until #5703 it counted
+characters, so code holding characters of more than one byte lost its tail while the reading was
+told it was shown whole (measured: 468 of 700 changed lines reached a reading).
 
 The first call keeps to the same 110 (#2249). It used to be given its full 90 seconds however long
 reading the push had taken, and on a push carrying a 1.6 MB generated line the failure handling scan

@@ -151,69 +151,27 @@ removal no  "python: a trailing comment cut from a code line" p.py $'A = 1  # no
 removal no  "python: a file that does not parse" q.py $'# note\ndef f(:\n' $'def f(:\n'
 removal no  "python: a comment after a line continuation" r.py $'A = 1 + \\\n# x\n    2\n' $'A = 1 + \\\n    2\n'
 
-removal yes "typescript: a line comment removed" a.ts $'// stale\nexport const a = 1;\n' $'export const a = 1;\n'
-removal yes "typescript: a whole block comment removed" b.ts $'/**\n * Old words.\n */\nexport const a = 1;\n' $'export const a = 1;\n'
-removal yes "typescript: a line inside a block comment removed" c.ts $'/*\n * one\n * two\n */\nexport const a = 1;\n' $'/*\n * one\n */\nexport const a = 1;\n'
-removal yes "typescript: a blank line removed" d.ts $'const a = 1;\n\nconst b = 2;\n' $'const a = 1;\nconst b = 2;\n'
-removal yes "typescript: a comment after a closed template removed" e.ts $'const s = `one ${a} two`;\n// stale\nconst b = 2;\n' $'const s = `one ${a} two`;\nconst b = 2;\n'
-removal no  "typescript: a slash line inside a template" f.ts $'const s = `\n// not a comment\nkept\n`;\n' $'const s = `\nkept\n`;\n'
-removal no  "typescript: a blank line inside a template" g.ts $'const s = `one\n\ntwo`;\n' $'const s = `one\ntwo`;\n'
-removal no  "typescript: only the opening line of a block comment" h.ts $'/*\n * 2;\n */\nconst a = 1;\n' $' * 2;\n */\nconst a = 1;\n'
-removal no  "typescript: a star line that is code" i.ts $'const a = b\n  * 2;\nconst c = 3;\n' $'const a = b\nconst c = 3;\n'
-removal no  "typescript: code beside a comment" j.ts $'const a = 1; // note\nconst b = 2;\n' $'const b = 2;\n'
-removal no  "typescript: an eslint directive" k.ts $'// eslint-disable-next-line no-console\nconsole.log(1);\n' $'console.log(1);\n'
-removal no  "typescript: a ts-expect-error directive" l.ts $'// @ts-expect-error wrong on purpose\nconst a: number = "x";\n' $'const a: number = "x";\n'
-removal no  "typescript: a reference directive" m.ts $'/// <reference types="node" />\nconst a = 1;\n' $'const a = 1;\n'
-removal no  "typescript: a comment added" n.ts $'const a = 1;\n' $'// new\nconst a = 1;\n'
-removal no  "typescript: a comment below a template whose interpolation holds a template" o.ts $'const s = `a ${ xs.map(x => `\n// text\n`) } b`;\nconst c = 1;\n' $'const s = `a ${ xs.map(x => `\n`) } b`;\nconst c = 1;\n'
-removal no  "typescript: a comment below a string left open on its line" p.ts $'if (s) /"/.test(s);\n// stale\nconst c = 1;\n' $'if (s) /"/.test(s);\nconst c = 1;\n'
-removal yes "typescript: a comment below a regular expression that holds a quote" q.ts $'const re = /"/;\n// stale\nconst c = 1;\n' $'const re = /"/;\nconst c = 1;\n'
-removal yes "javascript: a comment above the first tag" a.jsx $'// stale\nexport const A = () => <p>hi</p>;\n' $'export const A = () => <p>hi</p>;\n'
-removal no  "javascript: a slash line between tags" b.jsx $'export const A = () => (\n  <pre>\n    // shown on the page\n  </pre>\n);\n' $'export const A = () => (\n  <pre>\n  </pre>\n);\n'
-removal no  "javascript: a type annotation in a doc comment" c.js $'/** @type {number} */\nlet a = 1;\n' $'let a = 1;\n'
 
-removal yes "swift: a line comment removed" a.swift $'// stale\nlet a = 1\n' $'let a = 1\n'
-removal yes "swift: a nested block comment removed" b.swift $'/* outer /* inner */ still outer */\nlet a = 1\n' $'let a = 1\n'
-removal no  "swift: a slash line inside a multi line string" c.swift $'let s = """\n// not a comment\nkept\n"""\n' $'let s = """\nkept\n"""\n'
-removal no  "swift: the closing line of a nested block comment" d.swift $'/* outer /* inner */\nlet hidden = 1\n*/\nlet a = 1\n' $'/* outer /* inner */\nlet hidden = 1\nlet a = 1\n'
-removal no  "swift: a swiftlint directive" e.swift $'// swiftlint:disable force_cast\nlet a = b as! Int\n' $'let a = b as! Int\n'
-removal no  "swift: the tools version line" Package.swift $'// swift-tools-version:5.9\nimport PackageDescription\n' $'import PackageDescription\n'
 
 removal no  "ruby: no reader for the language, so a comment is not taken on trust" a.rb $'# stale\nA = 1\n' $'A = 1\n'
 removal no  "elixir: no reader for the language" a.ex $'# stale\ndefmodule A do\nend\n' $'defmodule A do\nend\n'
 removal no  "go: no reader for the language" a.go $'// stale\npackage a\n' $'package a\n'
+removal no  "typescript: a removed comment is still judged, there being no reader for the language" a.ts $'// stale\nexport const a = 1;\n' $'export const a = 1;\n'
+removal no  "typescript with tags: a removed comment is still judged" a.tsx $'// stale\nexport const A = () => <p>hi</p>;\n' $'export const A = () => <p>hi</p>;\n'
+removal no  "javascript: a removed comment is still judged" a.js $'// stale\nconst a = 1;\n' $'const a = 1;\n'
+removal no  "javascript with tags: a removed comment is still judged" a.jsx $'// stale\nexport const A = () => <p>hi</p>;\n' $'export const A = () => <p>hi</p>;\n'
+removal no  "swift: a removed comment is still judged" a.swift $'// stale\nlet a = 1\n' $'let a = 1\n'
+removal no  "shell: a removed comment is still judged" a.sh $'# stale\nA=1\n' $'A=1\n'
+removal no  "python: a coverage pragma with no colon" s.py $'A = 1\n# pragma no cover\nB = 2\n' $'A = 1\nB = 2\n'
+removal no  "python: a nopep8 mark" t.py $'# nopep8\nA = 1\n' $'A = 1\n'
+removal no  "python: (control) a hash line inside a many line f string" u.py $'NAME = "x"\nTEXT = f"""\n# not a comment {NAME}\nkept\n"""\n' $'NAME = "x"\nTEXT = f"""\nkept\n"""\n'
 
-removal no  "swift: code below a string whose interpolation holds a string with a block opener" r2a.swift $'let listing = "\\(run("ls /*"))"\nchargeCard()\nlet done = true\n' $'let listing = "\\(run("ls /*"))"\nlet done = true\n'
-removal no  "swift: code between two such strings that balance" r2b.swift $'let s = "\\(f("/*"))"\nchargeCard()\nlet t = "\\(f("*/"))"\n' $'let s = "\\(f("/*"))"\nlet t = "\\(f("*/"))"\n'
-removal no  "swift: code below a regex literal holding a block opener" r2c.swift $'let re = /a\\/*/\nchargeCard()\nlet done = true\n' $'let re = /a\\/*/\nlet done = true\n'
-removal yes "swift: a comment below a string with a plain interpolation" r2d.swift $'let s = "\\(count) of \\(total.rounded())"\n// stale\nlet b = 1\n' $'let s = "\\(count) of \\(total.rounded())"\nlet b = 1\n'
-removal yes "swift: a comment below a division" r2e.swift $'let half = total / 2\n// stale\nlet b = 1\n' $'let half = total / 2\nlet b = 1\n'
-removal no  "javascript: code below a regex after a closing paren" r2f.js $'if (ok) /\\/*/.test(s) && go();\nrunPayment();\nconst done = true;\n' $'if (ok) /\\/*/.test(s) && go();\nconst done = true;\n'
-removal no  "typescript: code below a regex after a loop's closing paren" r2g.ts $'while (x) /a\\/*/.exec(s);\nrunPayment();\nconst done = true;\n' $'while (x) /a\\/*/.exec(s);\nconst done = true;\n'
-removal no  "javascript: code below a regex after a closing brace" r2h.js $'if (a) { b(); } /\\/*/.test(s) && c();\nrunPayment();\nconst done = true;\n' $'if (a) { b(); } /\\/*/.test(s) && c();\nconst done = true;\n'
-removal no  "javascript: code below a division after an increment" r2i.js $'x = a++ / \'/\' + \'/*\' + \'\';\nrunPayment();\nconst done = true;\n' $'x = a++ / \'/\' + \'/*\' + \'\';\nconst done = true;\n'
-removal yes "javascript: a comment below a division after a closing paren" r2j.js $'const half = (a + b) / 2;\n// stale\nconst c = 1;\n' $'const half = (a + b) / 2;\nconst c = 1;\n'
-removal no  "typescript: a line inside a block comment opened after code on its line" r2k.ts $'const a = 1; /* opened late\nrunPayment();\n*/ const done = true;\n' $'const a = 1; /* opened late\n*/ const done = true;\n'
-removal no  "javascript: an inner line of a multi line eslint directive" r2l.js $'/* eslint-disable\n   no-console,\n   no-alert\n*/\nconst a = 1;\n' $'/* eslint-disable\n   no-console,\n*/\nconst a = 1;\n'
-removal no  "javascript: an inner line of a multi line globals block" r2m.js $'/* global\n   first,\n   second\n*/\nconst a = 1;\n' $'/* global\n   first,\n*/\nconst a = 1;\n'
-removal no  "javascript: a property line of a multi line typedef" r2n.js $'// @ts-check\n/**\n * @typedef {{\n *   name: string,\n *   count: number,\n * }} Row\n */\nconst a = 1;\n' $'// @ts-check\n/**\n * @typedef {{\n *   name: string,\n * }} Row\n */\nconst a = 1;\n'
-removal no  "javascript: the second line of a param type" r2o.js $'/**\n * @param {string\n *   | number} value\n */\nfunction f(value) {}\n' $'/**\n * @param {string\n */\nfunction f(value) {}\n'
-removal no  "typescript: a line of prose in a block that holds a tag" r2p.ts $'/**\n * Old words.\n * @internal\n */\nexport const a = 1;\n' $'/**\n * @internal\n */\nexport const a = 1;\n'
-removal yes "typescript: a line of prose in a block that holds no tag" r2q.ts $'/**\n * Old words.\n * Kept words.\n */\nexport const a = 1;\n' $'/**\n * Kept words.\n */\nexport const a = 1;\n'
-removal no  "typescript: an internal tag" r2r.ts $'/** @internal */\nexport const a = 1;\n' $'export const a = 1;\n'
-removal no  "typescript: a test environment line" r2s.ts $'// @vitest-environment jsdom\nconst a = 1;\n' $'const a = 1;\n'
-removal no  "typescript: a mutation testing switch" r2t.ts $'// Stryker disable all\nconst a = 1;\n' $'const a = 1;\n'
 removal no  "python: a ty ignore" r2u.py $'# ty: ignore[unresolved-import]\nimport a\n' $'import a\n'
 removal no  "python: a basedpyright ignore" r2v.py $'# basedpyright: ignore\nimport a\n' $'import a\n'
 removal no  "python: a spellchecker switch" r2w.py $'# spellchecker:disable\nA = 1\n' $'A = 1\n'
 removal no  "python: a notebook cell marker" r2x.py $'# %%\nA = 1\n' $'A = 1\n'
 removal no  "python: a tool named by a word and a colon the reader has no list for" r2y.py $'# sometool: off\nA = 1\n' $'A = 1\n'
 removal yes "python: a todo note" r2z.py $'# TODO: tidy this\nA = 1\n' $'A = 1\n'
-removal yes "swift: a mark line" r3a.swift $'// MARK: - Section\nlet a = 1\n' $'let a = 1\n'
-removal no  "javascript: a line separator inside a comment line" r3b.js $'const a = 1;\n// note\xe2\x80\xa8runPayment();\nconst b = 2;\n' $'const a = 1;\nconst b = 2;\n'
-removal no  "javascript: a lone carriage return inside a comment line" r3c.js $'const a = 1;\n// note\rrunPayment();\nconst b = 2;\n' $'const a = 1;\nconst b = 2;\n'
-removal no  "swift: a lone carriage return inside a comment line" r3d.swift $'let a = 1\n// note\rchargeCard()\nlet b = 2\n' $'let a = 1\nlet b = 2\n'
-removal yes "javascript: a comment in a file with windows line ends" r3e.js $'const a = 1;\r\n// stale\r\nconst b = 2;\r\n' $'const a = 1;\r\nconst b = 2;\r\n'
 
 printf 'A = 1\n' > "$UNIT/mode.py"; git -C "$UNIT" add mode.py >/dev/null 2>&1; git -C "$UNIT" commit -qm mode >/dev/null 2>&1
 chmod +x "$UNIT/mode.py"
@@ -278,6 +236,16 @@ want_code 2 "#5703 another file's untested change is still refused beside a comm
 want_err "the two function" "#5703 the refusal names the untested change"
 want_err "only remove comment or blank lines" "#5703 the refusal says a file was left out for removing only comments"
 want_err "lib/limit.py" "#5703 the refusal names the file left out"
+
+printf 'lib/calc.js\t-\t%s\n' "$(block_json "the calc file change")" > "$RULES"
+new_log a5
+W="$(mk_repo)"; seed_base "$W"
+( cd "$W" && printf '// stale\nexport const one = () => 1;\n' > lib/calc.js && git add lib/calc.js && git commit -qm "a note" && git push -q origin HEAD ) >/dev/null 2>&1
+( cd "$W" && printf 'export const one = () => 1;\n' > lib/calc.js && printf 'test("one", () => { expect(one()).toBe(1); });\n\n' > tests/calc.test.js && git add lib/calc.js tests/calc.test.js && git commit -qm "drop a stale note" ) >/dev/null 2>&1
+STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a javascript file whose only change removes a comment is still judged, the exemption being for python"
+want_err "the calc file change" "#5703 the refusal names the change the judge was shown"
+if [ "$(calls_holding "$JUDGE_LOG" "lib/calc.js")" -ge 1 ]; then ok; else bad "#5703 the judge was not shown the javascript file whose comment was removed"; fi
 
 printf 'lib/limit.py\t-\t%s\n' "$(block_json "the limit file change")" > "$RULES"
 GITFAIL="$TMPROOT/gitfail"; mkdir -p "$GITFAIL"
@@ -478,6 +446,33 @@ want_code 2 "#5703 (control) thirty files past the limit of parts are refused"
 want_err "lib/many12.js" "#5703 the refusal names the first files past the limit"
 want_err " more" "#5703 and counts the rest"
 case "$ERR" in *"lib/many30.js"*) bad "#5703 a refusal for size names every file past the limit, however many" ;; *) ok ;; esac
+
+new_log d1
+W="$(mk_repo)"; on_feat "$W"
+(
+  cd "$W" || exit 1
+  mkdir -p lib tests
+  python3 -c 'out = open("lib/aa-wide.js", "w", encoding="utf-8")
+out.write("export const firstField = () => 0; // FIRST_CODE_MARKER\n")
+for i in range(700):
+    out.write("export const wide%05d = () => \"%s\";\n" % (i, "\u2022" * 12))
+out.write("export const lateField = () => 1; // LATE_CODE_MARKER\n")
+out.close()'
+  python3 -c 'for i in range(480):
+    print("test(\"case %05d\", () => { expect(pad(%05d)).toBe(%05d); });" % (i, i, i))' > tests/wide.test.js
+  git add lib/aa-wide.js tests/wide.test.js
+  git commit -qm "code holding characters of three bytes, with its tests"
+) >/dev/null 2>&1
+if [ "$(LC_ALL=en_US.UTF-8 bash -c 'x="$(printf "\342\200\242")"; printf %s "${#x}"' 2>/dev/null)" = 1 ]; then
+  LC_ALL=en_US.UTF-8 STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 0 "#5703 (control) code holding characters of three bytes that every reading passes is allowed"
+  if [ "$(calls_holding "$JUDGE_LOG" FIRST_CODE_MARKER)" -ge 1 ]; then ok; else bad "#5703 (control) no reading held the start of the code of three byte characters"; fi
+  if [ "$(calls_holding "$JUDGE_LOG" LATE_CODE_MARKER)" -ge 1 ]; then ok; else bad "#5703 the end of code holding characters of three bytes was shown to no reading: its length was counted in characters and cut in bytes"; fi
+  wide="$(cat "$JUDGE_LOG"/call.* 2>/dev/null | grep -o 'wide[0-9][0-9][0-9][0-9][0-9] = ' | sort -u | wc -l | tr -d ' ')"
+  if [ "$wide" = 700 ]; then ok; else bad "#5703 the readings held $wide of the 700 changed lines of three byte characters"; fi
+else
+  echo "UNMEASURED: this machine has no en_US.UTF-8 locale, so the row for code counted in characters and cut in bytes did not run"
+fi
 
 echo
 echo "passed: $pass, failed: $fail"
