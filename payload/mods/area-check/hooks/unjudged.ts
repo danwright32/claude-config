@@ -9,7 +9,7 @@
 // That one pass is used only if the check fails once more; a check that answers judges the call as
 // any other, and the decision is dropped.
 
-import { DECIDE_TOOL } from './rules.ts'
+import { DECIDE_TOOL, unreadTypeLead, type AgentKind } from './rules.ts'
 
 /** How long one failure is remembered: a failure later than this after the last is a first one again. */
 export const RETRY_WINDOW_MS = 10 * 60_000
@@ -17,13 +17,9 @@ export const RETRY_WINDOW_MS = 10 * 60_000
 /** How many calls that could not be judged are remembered at once, the oldest dropped first. */
 export const UNJUDGED_MAX = 50
 
-/**
- * One call the check could not judge. `key` names the call across its resends (the file or the
- * command, and whose it is), `what` is how a sentence names it, `id` is the call id of its latest
- * failure, which a decision is taken under, and `times` counts its failures in a row. `proceed` is
- * the decision of whoever was held, kept until the call next fails or the window ends.
- */
-export type Unjudged = { key: string; agent: string | null; what: string; why: string; id: string; at: number; times: number; proceed?: { reason: string } }
+export type Unjudged = { key: string; agent: string | null; what: string; why: string; id: string; at: number; times: number; proceed?: { reason: string; who?: AgentKind } }
+
+export const COMMAND_WHAT = 'Bash command'
 
 type Failure = Pick<Unjudged, 'key' | 'agent' | 'what' | 'why' | 'id'>
 
@@ -46,16 +42,25 @@ export const nextUnjudged = (list: readonly Unjudged[], f: Failure, now: number)
 export const decidable = (list: readonly Unjudged[], id: string, agent: string | null, now: number): Unjudged | undefined =>
   live(list, now).find(u => u.id === id && u.agent === agent && u.times >= 2 && !u.proceed)
 
-/** The list with the hold under `id` decided: its next failure is let through once. */
-export const proceeded = (list: readonly Unjudged[], id: string, reason: string, now: number): Unjudged[] => list.map(u => (u.id === id ? { ...u, at: now, proceed: { reason } } : u))
+export const proceeded = (list: readonly Unjudged[], id: string, reason: string, now: number, who?: AgentKind): Unjudged[] =>
+  list.map(u => (u.id === id ? { ...u, at: now, proceed: { reason, ...(who ? { who } : {}) } } : u))
 
 const counted = (u: Pick<Unjudged, 'times'>) => (u.times < 2 ? '' : u.times === 2 ? ' a second time' : ` ${u.times} times in a row`)
 
-/** The refusal whoever sent the call reads: that the check failed, that nothing was decided, and what to do. */
+const noDecideTool = (u: Unjudged): string =>
+  u.agent === null
+    ? ''
+    : ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, waiting and sending it again is your only way on: do not reach the same end with another command or tool. While it stays held, go on with the work that does not need it, and report in your hand back the id of this call (${u.id}), the call as you sent it and the reason above.`
+
+export const unjudgedReaderProblem = (u: Unjudged, unread?: string): string | undefined =>
+  u.what === COMMAND_WHAT
+    ? undefined
+    : `${unreadTypeLead(unread)}A reader changes nothing in a repository, and this ${u.what} could not be judged, so no decision of yours lets it through: wait a minute and send it again, unchanged, and the check judges it then. While it stays held, go on with the work that does not need it, and report in your hand back the id of this call (${u.id}), the call as you sent it and the reason it was held.`
+
 export const unjudgedRefusal = (u: Unjudged): string => {
   const head = `The area check could not judge this ${u.what}${counted(u)} (${u.why})`
   if (u.times < 2) return `${head}, so it is held: nothing was decided about it. Send it again, unchanged, and the check judges it then.`
-  return `${head}, so it is still held. Either wait a minute and send it again, unchanged, and the check judges it then; or decide it yourself: call ${DECIDE_TOOL} with {"call": "${u.id}", "decision": "proceed", "reason": "<why this change adds no structural problem to the file>"}, then send it again, unchanged. It is then let through once, and the log records that it was not judged, with your reason.`
+  return `${head}, so it is still held. Either wait a minute and send it again, unchanged, and the check judges it then; or decide it yourself: call ${DECIDE_TOOL} with {"call": "${u.id}", "decision": "proceed", "reason": "<why this change adds no structural problem to the file>"}, then send it again, unchanged. It is then let through once, and the log records that it was not judged, with your reason.${noDecideTool(u)}`
 }
 
 /** The grey card under the held call. */

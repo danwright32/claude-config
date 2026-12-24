@@ -17363,9 +17363,11 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   decide `proceed`, with a true reason, only for a held command that changes no file in any
   repository, and tells it to leave any other held call unsent and report it; the area check
   refuses a reader's `fold` or `restructure` and any decision of a reader's on a held Edit or
-  Write, and logs each decision with the agent's type (`docs/mods-design.md`, the area check,
-  #5706). The suite's budget for the rendered reader rose from 41,250 to 42,620 bytes to hold that
-  paragraph, set just over the 42,438 the payload rendered to on 2026-12-24. It carries
+  Write, lets a command it proceeds on through once and clears no file for a later write, holds
+  an agent whose type it cannot read to the same rule, and logs each decision with the agent's
+  type (`docs/mods-design.md`, the area check, #5706). The suite's budget for the rendered reader
+  rose from 41,250 to 42,620 bytes to hold that paragraph, set just over the 42,587 the payload
+  rendered to on 2026-12-24. It carries
   every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
   prefix that is silent when it matches nothing, since which lessons files are imported depends

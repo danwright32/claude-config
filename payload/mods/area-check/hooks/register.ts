@@ -59,7 +59,9 @@ import {
   decideProblem,
   reasonProblem,
   readerProblem,
+  onceProblem,
   READER_TYPE,
+  type AgentKind,
   foldable,
   heldCall,
   heldFiles,
@@ -93,7 +95,7 @@ import { withoutOwnFolder } from './mod-kit/scriptvars.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { declinedNote, engineFacts, namedReaders, type Named } from './named.ts'
-import { decidable, nextUnjudged, notJudgedProblem, proceedRecorded, proceeded, unjudgedCard, unjudgedRefusal, type Unjudged } from './unjudged.ts'
+import { COMMAND_WHAT, decidable, nextUnjudged, notJudgedProblem, proceedRecorded, proceeded, unjudgedCard, unjudgedReaderProblem, unjudgedRefusal, type Unjudged } from './unjudged.ts'
 
 // The area check (claude-config#1506), phase 2 (#1509): the HOLD. Dan, 2026-10-22: sessions build
 // in fragile areas without noticing that the area already has open structural issues, or is growing
@@ -458,9 +460,9 @@ const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'hel
   }
 }
 
-type AgentType = { agentType: string } | { agentType: null; agentTypeUnread: string }
-const agentTypeOf = async ($: EngineInterface, agent: string | null): Promise<AgentType | Record<string, never>> => {
-  if (agent === null) return {}
+type Who = AgentKind | null
+const agentTypeOf = async ($: EngineInterface, agent: string | null): Promise<Who> => {
+  if (agent === null) return null
   try {
     const listed = (await $.agent.list()) as readonly { id?: unknown; type?: unknown }[]
     const type = listed.find(a => a.id === agent)?.type
@@ -469,6 +471,9 @@ const agentTypeOf = async ($: EngineInterface, agent: string | null): Promise<Ag
     return { agentType: null, agentTypeUnread: msg(err) }
   }
 }
+
+type Narrow = { unread?: string } | null
+const narrowOf = (who: Who): Narrow => (who === null ? null : who.agentType === null ? { unread: who.agentTypeUnread } : who.agentType === READER_TYPE ? {} : null)
 
 // A log record whose write failing is an error of its own: whatever the record was about stands.
 const logged = async ($: EngineInterface, path: string, record: Record<string, unknown>) => {
@@ -677,7 +682,7 @@ const countedInStore = async ($: EngineInterface, f: Unjudged, now: number): Pro
 const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded = false): Promise<{ deny: string } | typeof PASS> => {
   const why = msg(err)
   if (!recorded) await failed($, c.path, err, c.tool !== 'Bash' ? 'held' : c.reader ? 'shell' : 'run')
-  let what = c.tool === 'Bash' ? 'Bash command' : `${c.tool} to ${c.path}`
+  let what = c.tool === 'Bash' ? COMMAND_WHAT : `${c.tool} to ${c.path}`
   try {
     if (c.tool !== 'Bash') what = `${c.tool} to ${relTo(c.path, await $.session.cwd())}`
   } catch {
@@ -708,7 +713,7 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
     at: new Date(now).toISOString(),
     session,
     agent: c.agent,
-    ...(await agentTypeOf($, c.agent)),
+    ...(next.passed.proceed?.who ?? {}),
     path: c.path,
     ...(commandKey !== undefined ? { commandKey } : {}),
     why,
@@ -740,25 +745,27 @@ const judgedNow = async ($: EngineInterface, key: string) => {
 // The decision on a call that failed twice: proceed alone, with a reason, by whoever was held. It
 // is recorded where the call is kept: aside for one kept there, and for one the store holds but
 // cannot now write.
-const decideUnjudged = async ($: EngineInterface, u: Unjudged, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> => {
+const decideUnjudged = async ($: EngineInterface, u: Unjudged, input: Record<string, unknown>, who: Who, narrow: Narrow): Promise<{ deny: string } | { result: string }> => {
+  const barred = narrow ? unjudgedReaderProblem(u, narrow.unread) : undefined
+  if (barred !== undefined) return { deny: barred }
   if (input.decision !== 'proceed') return { deny: notJudgedProblem(u) }
   const problem = reasonProblem(input.reason)
   if (problem !== undefined) return { deny: problem }
   const reason = String(input.reason).trim()
   const now = await nowOr($)
   if (aside.some(a => a.id === u.id)) {
-    aside = proceeded(aside, u.id, reason, now)
+    aside = proceeded(aside, u.id, reason, now, who ?? undefined)
     return { result: proceedRecorded(u) }
   }
   try {
     for (let i = 0; i < 5; i++) {
       const s = await $.state.get(unjudgedRef)
-      if ((await $.state.set(unjudgedRef, proceeded(s.value ?? [], u.id, reason, now), { ifVersion: s.version })).isSet) return { result: proceedRecorded(u) }
+      if ((await $.state.set(unjudgedRef, proceeded(s.value ?? [], u.id, reason, now, who ?? undefined), { ifVersion: s.version })).isSet) return { result: proceedRecorded(u) }
     }
   } catch {
     // Kept aside below, as a write that kept losing is.
   }
-  aside = [...aside.filter(a => a.key !== u.key), { ...u, at: now, proceed: { reason } }]
+  aside = [...aside.filter(a => a.key !== u.key), { ...u, at: now, proceed: { reason, ...(who ? { who } : {}) } }]
   return { result: proceedRecorded(u) }
 }
 
@@ -1132,9 +1139,39 @@ const gateFolder = async ($: EngineInterface, id: string, word: string, paths: r
   return { deny: holdRefusal(h) }
 }
 
+const onceKeyOf = (command: string) => `once\n${command}`
+
+const spend = async ($: EngineInterface, key: string): Promise<boolean> => {
+  for (let i = 0; i < 5; i++) {
+    const s = await $.state.get(judgedRef)
+    const list = s.value ?? []
+    if (!list.includes(key)) return false
+    if ((await $.state.set(judgedRef, list.filter(k => k !== key), { ifVersion: s.version })).isSet) return true
+  }
+  return false
+}
+
+const gateShell = async ($: EngineInterface, id: string, command: string, agent: string | null): Promise<{ deny: string } | typeof PASS> => {
+  if (agent === null) return judgeShell($, id, command, agent)
+  const key = await commandKey(command, agent)
+  try {
+    if (await spend($, onceKeyOf(key))) return PASS
+  } catch (err) {
+    await failed($, 'a shell command', err, 'between')
+  }
+  const v = await judgeShell($, id, command, agent)
+  if (!('deny' in v)) return v
+  try {
+    await updateHeld($, list => list.map(x => (x.id === id && x.tool === 'Bash' ? { ...x, command: key } : x)))
+  } catch (err) {
+    await failed($, 'a shell command', err, 'between')
+  }
+  return v
+}
+
 // A command's verdict: the first file it writes that is held refuses it. The reader failing holds
 // the command, said, and so does a target whose judging fails (#4469).
-const gateShell = async ($: EngineInterface, id: string, command: string, agent: string | null): Promise<{ deny: string } | typeof PASS> => {
+const judgeShell = async ($: EngineInterface, id: string, command: string, agent: string | null): Promise<{ deny: string } | typeof PASS> => {
   let cwd = ''
   let targets: ShellTarget[]
   let named: readonly Named[] = []
@@ -1199,30 +1236,26 @@ const again = (h: Held, by: string | null) => {
   return `The held ${held} was a subagent's: tell that agent, or a new one, to send it again, unchanged.`
 }
 
-// A decision taken: the file claimed for whoever was held, the held entry gone, the decision logged.
-// A folder held once (#2920) is decided for every file it stands for: each claimed, each logged, so
-// the pull request carries a line for each, as it did when each was held in turn.
-const release = async ($: EngineInterface, h: Held, decided: { decision: Decision; reason?: string; issue?: number; by?: 'dan' }) => {
+const release = async ($: EngineInterface, h: Held, decided: { decision: Decision; reason?: string; issue?: number; by?: 'dan' }, who: Who, once = false) => {
   const files = heldFiles(h)
-  // A write whose file cannot be named is claimed by its command, so only that command runs unjudged.
-  for (const f of files) await claim($, f.unread ? f.unread.key : keyOf(f.main, f.rel, f.agent))
+  if (once) await claim($, onceKeyOf(h.command ?? ''))
+  else for (const f of files) await claim($, f.unread ? f.unread.key : keyOf(f.main, f.rel, f.agent))
   await updateHeld($, list => list.filter(x => x.id !== h.id))
-  const type = await agentTypeOf($, h.agent)
   for (const f of files) {
-    // Version 3 (#1510): the branch and merge base, which the pull request line is matched by (L1010).
     await logged($, `${f.main}/${f.rel}`, {
       v: 3,
       kind: 'decided',
       at: new Date(await $.clock.now()).toISOString(),
       session: await $.session.id(),
       agent: f.agent,
-      ...type,
+      ...(who ?? {}),
       repo: f.repo,
       branch: f.branch ?? null,
       mergeBase: f.mergeBase ?? null,
       path: f.rel,
       call: h.id,
       ...decided,
+      ...(once ? { once: true } : {}),
     })
   }
 }
@@ -1638,28 +1671,33 @@ export const register: Register = on => {
     const call = String(input.call ?? '')
     // A call the check could not judge twice, kept by this module while the store could not keep
     // it, is decided before the store is asked anything, since the store may still be down (#4469).
+    const who = await agentTypeOf($, agent)
+    const narrow = narrowOf(who)
     const kept = decidable(aside, call, agent, await nowOr($))
-    if (kept) return decideUnjudged($, kept, input)
+    if (kept) return decideUnjudged($, kept, input, who, narrow)
     const h = await heldOf($, call)
     // Only a held call, and only its own: no file can be cleared ahead of its edit.
     if (!h || h.agent !== agent) {
       // A call the check could not judge twice is decided here too, by proceed alone (#4469).
       const u = decidable((await $.state.get(unjudgedRef)).value ?? [], call, agent, await $.clock.now())
-      if (u) return decideUnjudged($, u, input)
+      if (u) return decideUnjudged($, u, input, who, narrow)
       return { deny: `No edit of yours is held under ${call}: it was decided already, or never held. Send the edit, and if it is held you are told how to decide.` }
     }
-    const who = await agentTypeOf($, agent)
-    const barred = 'agentType' in who && who.agentType === READER_TYPE ? readerProblem(input, h) : undefined
+    const barred = narrow ? (readerProblem(input, h, narrow.unread) ?? (input.decision === 'proceed' ? onceProblem(h) : undefined)) : undefined
     if (barred !== undefined) return { deny: barred }
     const problem = decideProblem(input, h)
     if (problem !== undefined) return { deny: problem }
     if (input.decision === 'restructure') return restructure($, h, String(decideId ?? ''))
     await settleQuestion($, h)
     if (input.decision === 'fold') {
-      await release($, h, { decision: 'fold', issue: input.issue as number })
+      await release($, h, { decision: 'fold', issue: input.issue as number }, who)
       return { result: `Recorded: the structural fix for #${String(input.issue)} is folded into this work. ${again(h, agent)}` }
     }
-    await release($, h, { decision: 'proceed', reason: input.reason as string })
+    if (narrow) {
+      await release($, h, { decision: 'proceed', reason: input.reason as string }, who, true)
+      return { result: `Recorded: this command goes ahead once, and nothing is cleared for a later write to ${heldNames(h)}. ${again(h, agent)}` }
+    }
+    await release($, h, { decision: 'proceed', reason: input.reason as string }, who)
     return { result: `Recorded: this work goes ahead on ${heldNames(h)}. ${again(h, agent)}` }
   }).catch(($, e, next) => cutOwn('the area check', next, { work: () => undecided(msg(next.error)), held: () => HELD, last: HELD }))
 
@@ -1717,11 +1755,12 @@ export const register: Register = on => {
     // His answer stands for each file a folder held once stands for (#2920), each with its own issues.
     const at = await $.clock.now()
     for (const f of heldFiles(h)) await $.store.set(await questionKey(f.repo, f.rel), { state: 'answered', answer: chosen, at, issues: f.shown.map(m => m.n) } satisfies Question)
+    const whose = await agentTypeOf($, h.agent)
     if (chosen === 'Restructure first') {
-      await release($, h, { decision: 'restructure', by: 'dan' })
+      await release($, h, { decision: 'restructure', by: 'dan' }, whose)
       return say(`Dan chose Restructure first: do the structural fix on ${heldNames(h)} before this work; ${h.more?.length ? 'the files are' : 'the file is'} released for it. ${again(h, null)}`)
     }
-    await release($, h, { decision: 'proceed', by: 'dan' })
+    await release($, h, { decision: 'proceed', by: 'dan' }, whose)
     return say(`Dan chose Proceed anyway: this work goes ahead on ${heldNames(h)}. ${again(h, null)}`)
   }).catch(($, e, next) => cutCall('the area check', e, next))
 

@@ -39,6 +39,7 @@ import {
   holdRefusal,
   handBack,
   noDecideTool,
+  onceProblem,
   readerProblem,
   questionKey,
   reasonProblem,
@@ -1042,4 +1043,18 @@ test('a path a command writes itself is that write, though a script is handed it
   const run = { what: 'a bash script file', script: 's.sh', path: '/w/app/s.sh', args: [{ word: 'src', path: '/w/app/src' }] }
   expect(shellTargets({ ...NONE, files: [{ word: 'src', path: '/w/app/src' }], runs: [run] })).toEqual([{ word: 'src', path: '/w/app/src' }])
   expect(shellTargets({ ...NONE, runs: [run], unnamed: [{ what: 'an inline python3 script', words: [], inputs: [], targets: ['/w/app/src'] }] })).toEqual([{ word: 'src', path: '/w/app/src' }])
+})
+
+test('an agent whose type could not be read is told so, and why, before the rule for a reader it is held to (#5706)', () => {
+  const lead = 'The area check could not read which type of agent you are (the agent list could not be read), so it holds you to the rule for a reader. '
+  for (const decision of ['fold', 'restructure']) {
+    expect(readerProblem({ decision }, { ...SHELL, agent: 'ag1' }, 'the agent list could not be read')).toBe(`${lead}${readerProblem({ decision }, { ...SHELL, agent: 'ag1' })}`)
+  }
+  expect(readerProblem({ decision: 'proceed' }, { ...HELD, agent: 'ag1' }, 'the agent list could not be read')).toBe(`${lead}${readerProblem({ decision: 'proceed' }, { ...HELD, agent: 'ag1' })}`)
+  expect(readerProblem({ decision: 'proceed' }, { ...SHELL, agent: 'ag1' }, 'the agent list could not be read')).toBe(undefined)
+})
+
+test('a held command is let through once only where the hold kept which command it was for (#5706)', () => {
+  expect(onceProblem({ ...SHELL, agent: 'ag1', command: 'shell:1\nag1' })).toBe(undefined)
+  expect(onceProblem({ ...SHELL, agent: 'ag1' })).toBe('This hold was taken before the area check kept which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.')
 })

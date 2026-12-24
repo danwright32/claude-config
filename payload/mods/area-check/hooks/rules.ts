@@ -906,6 +906,7 @@ export type Held = {
    * nothing about what is held.
    */
   declined?: string
+  command?: string
 }
 
 /** Every file one hold stands for: the file it names, and the others held under the same folder (#2920). */
@@ -1081,13 +1082,21 @@ export const noDecideTool = (h: Held): string =>
 
 export const READER_TYPE = 'reader'
 
-export const readerProblem = (input: { decision?: unknown }, h: Held): string | undefined => {
+export type AgentKind = { agentType: string } | { agentType: null; agentTypeUnread: string }
+
+export const unreadTypeLead = (unread?: string): string =>
+  unread === undefined ? '' : `The area check could not read which type of agent you are (${unread}), so it holds you to the rule for a reader. `
+
+export const readerProblem = (input: { decision?: unknown }, h: Held, unread?: string): string | undefined => {
   const report = `go on with the work that does not need it, and report in your hand back the id of this call (${h.id}), the ${heldKind(h)} as you sent it and the reason it was held`
-  if (h.tool !== 'Bash') return `A reader changes nothing in a repository, and this ${h.tool} would change ${h.rel} there, so no decision of yours lets it through: leave it unmade, ${report}.`
+  if (h.tool !== 'Bash') return `${unreadTypeLead(unread)}A reader changes nothing in a repository, and this ${h.tool} would change ${h.rel} there, so no decision of yours lets it through: leave it unmade, ${report}.`
   return input.decision === 'fold' || input.decision === 'restructure'
-    ? `A reader changes nothing in a repository, so it has nothing to fold a fix into and no file to restructure: its only decision is proceed, with a reason saying why this command changes no file there. Where it would change one, leave it unrun, ${report}.`
+    ? `${unreadTypeLead(unread)}A reader changes nothing in a repository, so it has nothing to fold a fix into and no file to restructure: its only decision is proceed, with a reason saying why this command changes no file there. Where it would change one, leave it unrun, ${report}.`
     : undefined
 }
+
+export const onceProblem = (h: Held): string | undefined =>
+  h.command ? undefined : 'This hold was taken before the area check kept which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.'
 
 export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}${noDecideTool(h)}`
 

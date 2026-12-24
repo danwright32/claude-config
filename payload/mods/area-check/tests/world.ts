@@ -194,7 +194,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     agentsFail?: string
   } = {
     cwdAsked: 0,
-    agents: {},
+    agents: { a1: 'general-purpose' },
     folders: [APP, `${APP}/src`, `${APP}/src/lib`, `${APP}/src/pay`, `${APP}/docs`, `${APP}/lib`],
     statFails: [],
     links: {},

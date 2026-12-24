@@ -203,3 +203,10 @@ test('the key is the repository lowercased and the path, and the note names the 
   expect(note).toContain('30 days')
   expect(note.length).toBeLessThan(500)
 })
+
+test("a reader's proceed for one call, which clears nothing on the file, does not count toward escalating it (#5706)", () => {
+  const once = ['a', 'b', 'c', 'd', 'e'].map(s => line({ v: 3, kind: 'decided', at: ago(1), session: s, agent: 'r1', agentType: 'reader', once: true, repo: 'dan/app', branch: 'b', mergeBase: null, path: 'src/a.ts', call: 'c', decision: 'proceed', reason: 'r' }))
+  expect(escalations(recs(judged({ decision: 'held' }), ...once), 'dan/app', NOW)).toEqual([])
+  expect(escalations(recs(judged({ decision: 'held' }), ...once.slice(1), decided({ session: 'e' })), 'dan/app', NOW)).toEqual([])
+  expect(escalations(recs(judged({ decision: 'held' }), ...once, ...fiveSessions()), 'dan/app', NOW)).toEqual([{ repo: 'dan/app', path: 'src/a.ts', sessions: 5 }])
+})

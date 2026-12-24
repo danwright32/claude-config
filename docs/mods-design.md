@@ -8815,22 +8815,38 @@ facts and the bar are unchanged.
   than what a builder may, and the tool enforces it (`readerProblem` in `rules.ts`, asked before
   `decideProblem`): on a held command its only decision is `proceed` with a reason, so a `fold`
   or a `restructure` is refused, and on a held Edit or Write no decision of a reader's is taken,
-  because a held edit always changes a file in a repository. The agent's type is read from
-  `$.agent.list()` by its id (`agentTypeOf` in `register.ts`). Second, every hold on a
-  subagent's call, a command or an edit, now ends with `noDecideTool`: an agent with no decide
-  tool, once one search finds none, treats the hold as final for that one call, does not send it
-  again or reach the same end another way, goes on with the work that does not need it, and
-  reports the call's id, the call and the reason in its hand back. That a hold ends only the one
+  because a held edit always changes a file in a repository. The rule is asked on every route a
+  decision takes, the one for a call the check could not judge included
+  (`unjudgedReaderProblem` in `unjudged.ts`): there a reader may proceed on a command and on
+  nothing else. A reader's `proceed` lets that one command through once and claims nothing
+  (review 1 of this change found that claiming the named file, as a builder's decision does,
+  left the reader's later Write to that file unheld and unrecorded). The hold keeps the key of
+  its command (`command` on the held entry, written by `gateShell`), the decision stores a
+  one time pass under it in the list of claims, and the next send of that command spends the
+  pass and runs without being judged again, whatever files it names; a send after that is held
+  again, and so is any Edit or Write to the file. Its record carries `once: true`, and
+  `readDecisions` and `escalations` leave such a record out, so a reader's decision asks for no
+  line in a pull request and does not move a file toward escalation: it changed nothing the
+  branch carries. The agent's type is read from `$.agent.list()` by its id (`agentTypeOf` in
+  `register.ts`), once for each decision and before anything is released. An agent whose type
+  cannot be read is held to the reader's rule and told why, with the reason the list gave: the
+  building session's choice of 2026-12-24, not a decision of Dan's, made so that a failed read
+  never widens what an agent may decide. Its cost is that a Workflow's agents, which Claude
+  Code's type file says no list names, get the reader's rule whatever they are, and so would
+  every builder if the live list gave no type. The other option is that an unread type gets the
+  builder's rule. Second, every hold on a subagent's call, a command or an edit, now ends with
+  `noDecideTool`: an agent with no decide tool, once one search finds none, treats the hold as
+  final for that one call, does not send it again or reach the same end another way, goes on
+  with the work that does not need it, and reports the call's id, the call and the reason in
+  its hand back. The hold on a call the check could not judge twice says the same in its own
+  words, where waiting and sending again is the one way on. That a hold ends only the one
   call, and not the agent's whole run, is the building session's choice of 2026-12-24, not a
   decision of Dan's: the other option is that such an agent stops and hands back at once. The
   main session's own hold is unchanged, since it always has the tool. Every `decided` record of
   a subagent's call now carries `agentType` (still version 3: `readDecisions` reads the fields
-  it names and ignores the rest), and so does the `unjudged` record of a pass that was spent.
-  Where the type cannot be read, the record carries `agentType: null` and `agentTypeUnread`
-  with the reason, the decision is still recorded, and the reader rule is not applied. A
-  reader's `proceed` is a `decided` record like any other, so on a branch it asks for its line
-  in the pull request and counts toward the escalation of a file sessions keep proceeding past.
-  Which calls are held did not change.
+  it names and ignores the rest), and so does the `unjudged` record of a pass that was spent,
+  from the type kept with the decision. Where the type cannot be read, the record carries
+  `agentType: null` and `agentTypeUnread` with the reason. Which calls are held did not change.
 - **A shell write (#2142).** A Bash command is judged at the same two points, by what
   `$.modkit.writes` says it writes, read through `shellTargets` in `rules.ts`: a redirect, a copy or
   an in place edit, an emptying, git writing a path, a script's file arguments, and an inline

@@ -507,6 +507,8 @@ TOOLS
   check "the head says a reader's reason is logged for Dan and must be true and specific" "$(has "$RREAL" "The reason you give is logged under your agent type for Dan to read, so make it true and specific")"
   check "the head tells a reader whose held command would write to leave it unrun and report the hold, never to reach the same end another way" \
     "$([ "$(has "$RREAL" "do not decide it and do not reach the same end with another command or tool")" = ok ] && [ "$(has "$RREAL" "report the hold in your hand back (the id of the call, the command as you sent it and the reason it was held)")" = ok ] && echo ok || echo "the refusal to work around it, or what to report, is missing from the head")"
+  check "the head says a reader's proceed lets the command through once, so a later send is held again" "$(has "$RREAL" "It is let through that once, and a later send is held again.")"
+  check "the head keeps a reader from a hold's offer to make the change with Edit or Write" "$(has "$RREAL" "Nor is a hold's offer to make the change with Edit or Write instead ever yours to take.")"
   rstrangers="$(strangers_of "$RREAL")"
   check "the reader tool list names no connected server" "$([ -s "$WORK/reader-tools.txt" ] && [ -z "$rstrangers" ] && echo ok || echo "it names: $rstrangers, or there is no list")"
   for want in "## Scope" "## Reading code" "## Never do these yourself" "## Tools" "## Your report" "## Git settings that name a program"; do

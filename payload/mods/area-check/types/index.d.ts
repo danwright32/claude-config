@@ -33,13 +33,14 @@ export type AreaCheckHeld = {
   /** A command reaching a whole folder, held once for it (#2920): the other held files there, and the folder as the command names it. */
   more?: AreaCheckHeld
   under?: string
+  command?: string
 }[]
 
 /**
  * The calls the check could not judge this session (#4469), each held until it is judged or decided.
  * The shape of `Unjudged` in hooks/unjudged.ts, written out here as `AreaCheckHeld` is.
  */
-export type AreaCheckUnjudged = { key: string; agent: string | null; what: string; why: string; id: string; at: number; times: number; proceed?: { reason: string } }[]
+export type AreaCheckUnjudged = { key: string; agent: string | null; what: string; why: string; id: string; at: number; times: number; proceed?: { reason: string; who?: { agentType: string } | { agentType: null; agentTypeUnread: string } } }[]
 
 declare module 'claude-code' {
   interface PluginState {
