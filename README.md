@@ -10771,7 +10771,8 @@ reworded, under the same rules, so that push passes with no judge as it did befo
 whatever its change: the first two versions of this read JavaScript, TypeScript and Swift with a reader
 written by hand, and two reviews each measured files where it called real code a comment (a false
 `/*`, a Swift raw string, text between JSX tags, a regex read as a division), so only the language
-whose own tokenizer can be asked is exempt. When git fails reading a file the file is judged as
+whose own tokenizer can be asked is exempt, and the reader is started only for a push with a source
+file whose name ends in `.py`. When git fails reading a file the file is judged as
 code and the refusal says so. The older check above, for a push with no test at all, still
 spares a comment or a docstring change the refusal for having no test, as #733 and #2247 decided,
 but it no longer passes one itself: what Python's own parser cannot settle goes to the judge, so
@@ -10795,6 +10796,22 @@ refused as could not judge when it runs to that shortened limit. The 20 and the 
 measured. A full length first call that fails
 still fails open, as before, except for a comment push that carries no test and has none earlier on
 its branch, which is refused as could not judge (#5703, above).
+
+The test gate's own cases were one suite, `test-require-tests-before-push.sh`, until two opening
+checks on 2026-12-24 timed it at 831 and 841 seconds, past the 600 second cost ceiling, with every
+check passing (#5703). They are now seven suites on one harness,
+`hooks/lib/require-tests-suite-harness.sh` (the stand in for the judge, the scratch repository, the
+gate call, the helpers that read the gate's answer and its record, and a canary every suite runs
+first: a push of source with no test must be refused, or no other case in that suite proves
+anything), each check moved unchanged: `test-require-tests-before-push.sh` (the comment classifiers,
+the fail open notices and the silent passes), `test-require-tests-push-readings.sh`,
+`-push-deadline.sh`, `-push-record.sh`, `-push-merged.sh`, `-push-subjects.sh` and
+`-push-passed.sh`. Run one after another on 2026-12-24 on 12 cores, the slowest took 164 seconds and
+all seven 747 at load averages of 30 to 97, and 90 and 466 at load averages of 17 to 33. The time is
+the Mac's load more than the gate: the seven make about 170 gate runs between them, and one run of a
+small tested push took 1.62 seconds on main's gate and 1.65 on this one (means of six runs each,
+measured 2026-12-24 at a load average near 30). The cases of #5703 itself are in
+`test-require-tests-before-push-code.sh`.
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one
 branch was refused as could not judge twice and passed on a resend of the same head, minutes apart.
