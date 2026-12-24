@@ -8364,6 +8364,17 @@ that names no repository (a folder on disk, an owner alone, a longer path), or n
 is never read as off either: the verdict exits 2 and the run stops, naming the address without
 any user or password in it.
 
+The list names repositories on GitHub, so the host is read too. A host with a dot in it and no
+`github` (`gitlab.com`, a company's own server) is another host: the same owner and name there
+is not held, and the verdict, the run and the opening say `NOT HELD: origin is on <host>, which
+is not GitHub`. A host with no dot is taken as an ssh alias for GitHub, which cannot be told
+from the address, and is held with the rest: holding one repository too many costs a trigger,
+and holding one too few lets a workflow through unrun. A repository on GitHub with no line,
+while the list holds one, is said too, as `NOT HELD: <owner>/<name> has no line in the list`,
+with the `count --switch-on` to run where it was switched on under another name. A rename
+cannot be told from a repository never switched on without asking GitHub, so both get that
+line, and neither is let through in silence.
+
 The list names every repository switched on in plain words, a work repository included. Dan,
 2026-12-23, asked where a work repository's switch on should be recorded given that this
 repository is public: "I don't care if repo names are public". So the work names scanner
@@ -8471,7 +8482,13 @@ each job on its own name: `if: ${{ !cancelled() && !contains(needs.reuse.outputs
 ',test,') }}`. A job gated that way and left out of `jobs` runs, where a gate on the one word
 `reused` would skip it unread. `!cancelled()` is there because GitHub skips a job whose needed
 job failed unless its condition says otherwise, and a skipped required check counts as passed:
-with it, a decision that fails or times out is a run in full.
+with it, a decision that fails is a run in full. A decision stopped at a time limit is one only
+where the limit is on the step that calls the action: a step stopped at its `timeout-minutes`
+fails its job, while a job stopped at the job's own ends as `cancelled`, and the gated jobs are
+then skipped and read as passed. So the workflow puts `timeout-minutes` on that step, below the
+job's own, and the action's description says so. That a step stopped at its limit ends the job
+as failed and not as `cancelled` was not measured here: the first workflow that calls the
+action shows it (#5694, phase 2).
 
 A run started by hand never stands on another, so a reuse never chains. On a reuse the helper
 prints the line `lib/reuse-outcome.sh` matches, so the merge helper follows it to the run stood

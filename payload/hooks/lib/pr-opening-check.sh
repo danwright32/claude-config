@@ -346,7 +346,7 @@ ci_workflows(){
   return "$rc"
 }
 ci_unready(){ grep -E $'^(unstartable|noahead)\t' <<< "$1"; }
-ci_hold=""; ci_hold_since=""; ci_hold_why=""; ci_hold_slug=""; ci_hold_lines=0
+ci_hold=""; ci_hold_since=""; ci_hold_why=""; ci_hold_slug=""; ci_hold_note=""; ci_hold_lines=0
 hold_lines(){
   local n=0 line
   ci_hold_why=""; ci_hold_lines=0
@@ -365,19 +365,27 @@ hold_lines(){
   done < "$HOLD_LIST"
   return 0
 }
-hold_slug_of(){
-  local u="$1"
+hold_origin_of(){
+  local u="$1" host
   case "$u" in file://*) return 1 ;; esac
   while [ "${u%/}" != "$u" ]; do u="${u%/}"; done
   u="${u%.git}"
   case "$u" in
-    *://*) u="${u#*://}"; case "$u" in */*) u="${u#*/}" ;; *) return 1 ;; esac ;;
+    *://*) u="${u#*://}"; case "$u" in */*) host="${u%%/*}"; u="${u#*/}" ;; *) return 1 ;; esac ;;
     /*|.*) return 1 ;;
-    *:*) u="${u#*:}"; u="${u#/}" ;;
+    *:*) host="${u%%:*}"; u="${u#*:}"; u="${u#/}" ;;
     *) return 1 ;;
   esac
+  host="${host##*@}"; host="${host%%:*}"
   [[ "$u" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
-  printf '%s' "$u"
+  printf '%s\t%s' "$(tr '[:upper:]' '[:lower:]' <<< "$host")" "$u"
+}
+hold_host_is_github(){
+  case "$1" in
+    *github*) return 0 ;;
+    *.*) return 1 ;;
+    *) return 0 ;;
+  esac
 }
 hold_of(){
   ci_hold=""; ci_hold_since=""
@@ -386,8 +394,8 @@ hold_of(){
   [ -z "$ci_hold_since" ] || ci_hold=on
 }
 ci_hold_read(){
-  local url shown
-  ci_hold=""; ci_hold_since=""; ci_hold_why=""; ci_hold_slug=""
+  local url shown origin host
+  ci_hold=""; ci_hold_since=""; ci_hold_why=""; ci_hold_slug=""; ci_hold_note=""
   [ -n "$(ci_unready "$ci_plan")" ] || return 0
   hold_lines || return 1
   [ "$ci_hold_lines" -gt 0 ] || return 0
@@ -396,12 +404,19 @@ ci_hold_read(){
     ci_hold_why="this checkout has no origin, so which repository it is cannot be told, and the list of repositories whose hold is on, $HOLD_LIST, is not empty. Give it the repository's address on GitHub: git remote add origin <address>"
     return 1
   fi
-  if ! ci_hold_slug="$(hold_slug_of "$url")"; then
-    shown="$(sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#' <<< "$url")"
+  shown="$(sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#' <<< "$url")"
+  if ! origin="$(hold_origin_of "$url")"; then
     ci_hold_why="origin's address, $shown, does not name a repository as <owner>/<name>, so whether this is one of the repositories whose hold is on cannot be told ($HOLD_LIST). Set it to the repository's address on GitHub: git remote set-url origin <address>"
     return 1
   fi
-  hold_of "$ci_hold_slug"
+  host="${origin%%$'\t'*}"; ci_hold_slug="${origin#*$'\t'}"
+  if ! hold_host_is_github "$host"; then
+    ci_hold_note="NOT HELD: origin is on $host, which is not GitHub ($shown), and the list of repositories whose hold is on names repositories on GitHub alone, so no workflow of this head is held, whatever the list says of ${ci_hold_slug}."
+    return 0
+  fi
+  hold_of "$ci_hold_slug" || return 1
+  [ -n "$ci_hold" ] || ci_hold_note="NOT HELD: $ci_hold_slug has no line in the list of repositories whose hold is on ($HOLD_LIST), so no workflow of this head is held. Where this repository was switched on under another name, count it again under this one, from a worktree of claude-config: bash ~/.claude/hooks/lib/$SELF count --switch-on $ci_hold_slug"
+  return 0
 }
 ci_held_words(){
   ci_unready "$ci_plan" | awk -F'\t' '
@@ -711,6 +726,7 @@ if [ "$verb" = verdict ]; then
       printf 'Add the trigger to each with a new commit and push it, then run the opening check, in the background: bash ~/.claude/hooks/lib/%s --dir %s%s\n' "$SELF" "${from:-<the folder standing on the branch>}" "${base:+ --base $base}"
       exit 8
     fi
+    [ -z "$ci_hold_note" ] || printf '%s\n' "$ci_hold_note"
     ci_bound="$CI_VERDICT_GITHUB"; ci_until=$(( SECONDS + CI_VERDICT_GITHUB )); ci_mark_new "$top"
     ci_unread_said="$(awk -F'\t' '$1 == "unread" { printf " Which workflows the default branch holds could not be read from GitHub (%s), so no workflow of this head is counted as new on its branch.", $3 }' <<< "$ci_plan")"
     if ! ci_startable "$ci_plan"; then
@@ -1295,6 +1311,7 @@ if [ -z "$has_checks" ]; then
     say "FAILED: $branch at $short is not ready to open: $(ci_unready "$ci_plan" | grep -c .) of its pull request workflows cannot be run before the opening, and $ci_hold_slug has held an opening on each since $ci_hold_since (lib/pr-opening-hold.tsv, claude-config#5694). No CI was started and nothing is recorded as passed. Add the trigger to each with a new commit, then run this again."
     exit 1
   fi
+  [ -z "$ci_hold_note" ] || say "$ci_hold_note"
   [ -z "$ci_files" ] || ci_ready
 fi
 records=""; { [ -n "$has_checks" ] || [ -n "$has_ci" ]; } && records=1

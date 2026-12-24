@@ -556,10 +556,10 @@ What to do next: Push $short, the commit that passed, $(push_from). Run this gh 
 $OC_WHY"
     fi
     # A pass that set a failure aside because the base fails the same way is said as it opens.
-    oc_red="$(awk '/^(MAIN IS RED|NOT RUN BEFORE OPENING): / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    oc_red="$(awk '/^(MAIN IS RED|NOT RUN BEFORE OPENING|NOT HELD): / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
     [ -z "$oc_red" ] || said+="${said:+ }$oc_red" ;;
   10)
-    oc_unrun="$(awk '/^NOT RUN BEFORE OPENING: / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    oc_unrun="$(awk '/^(NOT RUN BEFORE OPENING|NOT HELD): / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
     [ -z "$oc_unrun" ] || said+="${said:+ }$oc_unrun" ;;
   3)
     led_cases="STILL RUNNING"

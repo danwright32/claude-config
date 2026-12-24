@@ -245,7 +245,11 @@ done
 check "its reused output is the helper's" 'value: ${{ steps.decide.outputs.reused }}' "$action"
 check "and so is the list of jobs stood for" 'value: ${{ steps.decide.outputs.reused-jobs }}' "$action"
 check "it tells a workflow to gate each job on its own name" "!contains(needs.reuse.outputs.reused-jobs, ',<the job>,')" "$action"
-check "and to run the job when the decision itself failed or timed out" '!cancelled() && ' "$action"
+check "and to run the job when the decision itself failed" '!cancelled() && ' "$action"
+check "it tells a workflow to put the time limit on the step that calls it" 'Put timeout-minutes on the step that calls this action, below the job' "$action"
+check "because a step stopped at its limit fails the job, which runs the gated jobs" 'a step stopped at its limit fails the job, and the gated jobs then run' "$action"
+check "where the job's own limit ends it as cancelled, and the gated jobs are skipped" 'ends as cancelled and the gated jobs are skipped' "$action"
+check_not "it no longer says that a decision that times out runs every job, which the job's own limit does not do" 'times out' "$(tr '\n' ' ' <<< "$action" | tr -s ' ')"
 check_not "it no longer tells a workflow to gate on the one word, which skips a job nobody named" "reused != 'true'" "$action"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

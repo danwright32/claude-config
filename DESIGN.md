@@ -6862,7 +6862,10 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   to success, one that runs only on a failure included, means the job runs again. That costs a
   reuse for such a job and never a check. Each job is gated on its own name in `reused-jobs`
   with `!cancelled()`, so a job nobody named, and every job when the decision itself fails,
-  runs.
+  runs. The decision's time limit goes on the step that calls the action, below the job's own:
+  a step stopped at its limit fails the job, where a job stopped at the job's own ends as
+  `cancelled` (L853), and the gated jobs would then be skipped and read as passed. Review found
+  the first recipe had the limit on the job.
 - **A workflow with the `ahead` input that is new on the branch is named, not held (decided
   2026-12-22 under the standing rule for this repository).** GitHub starts a workflow by hand only
   once its file is on the default branch, so the start of a new one is refused, and a hold would

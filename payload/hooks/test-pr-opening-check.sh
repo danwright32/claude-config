@@ -2418,6 +2418,28 @@ done
 G remote set-url origin "ssh://git@github.com/acme/other.git"
 verdict
 check_eq "H7 another repository, written the same way, is not held" "10" "$VRC"
+check "H7 and it is said that it is not, and why, so a repository renamed since it was switched on is not let through in silence" "NOT HELD: acme/other has no line in the list of repositories whose hold is on" "$VOUT"
+check "H7 with what to do where it was renamed" "count --switch-on acme/other" "$VOUT"
+for pair in "gitlab.com https://gitlab.com/acme/widget.git" "bitbucket.org git@bitbucket.org:acme/widget.git" "git.example.org ssh://git@git.example.org:2222/acme/widget.git"; do
+  form="${pair#* }"
+  G remote set-url origin "$form"
+  verdict
+  check_eq "H7 the same owner and name on another host ($form) is not held" "10" "$VRC"
+  check "H7 and it is said that origin is not on GitHub, naming the host ($form)" "NOT HELD: origin is on ${pair%% *}, which is not GitHub" "$VOUT"
+done
+for form in "git@github.com-work:acme/widget.git" "https://www.github.com/acme/widget" "ssh://git@ssh.github.com:443/acme/widget.git"; do
+  G remote set-url origin "$form"
+  verdict
+  check_eq "H7 a host that is GitHub under another name ($form) is held" "8" "$VRC"
+done
+HIDDEN="word-$$-kept-out"; with_user="https://x-access-token"
+for form in "$with_user:$HIDDEN@github.com/acme" "$with_user:$HIDDEN@gitlab.com/acme/widget.git"; do
+  G remote set-url origin "$form"
+  verdict
+  check_not "H7 a password in origin's address is never printed (${form##*@})" "$HIDDEN" "$VOUT"
+  check_not "H7 nor the user beside it (${form##*@})" "x-access-token" "$VOUT"
+  check "H7 and the address is still named without them (${form##*@})" "https://${form##*@}" "$VOUT"
+done
 for form in "$LOCAL_ORIGIN" "file://$LOCAL_ORIGIN" "https://github.com/acme" "https://github.com/acme/widget/tree/main" "git@github.com:widget.git"; do
   G remote set-url origin "$form"
   verdict
@@ -2433,13 +2455,37 @@ G remote add origin "$LOCAL_ORIGIN"
 export PR_OPENING_CHECK_HOLD_LIST="$HOLD_NONE"
 verdict
 check_eq "H7 while the list holds no repository, nothing can be held, so no address is asked for" "10" "$VRC"
+check_not "H7 and nothing is said about a hold" "NOT HELD" "$VOUT"
 mk_hold hold-form
 G remote set-url origin "https://github.com/acme"
 export PR_OPENING_CHECK_HOLD_LIST="$HOLD_ON"
 ci_run
 check_eq "H7 the run stops too on an origin that names no repository" "2" "$RC"
 check_eq "H7 starting no CI" "0" "$(starts)"
+mk_hold hold-said
+export PR_OPENING_CHECK_HOLD_LIST="$W/hold-other.tsv"
+ci_run
+check_eq "H7 the run of a repository the list does not hold passes as before" "0" "$RC"
+check "H7 and says that it is not held, and why" "NOT HELD: acme/widget has no line in the list of repositories whose hold is on" "$OUT"
+G remote set-url origin "https://gitlab.com/acme/widget.git"
+export PR_OPENING_CHECK_HOLD_LIST="$HOLD_ON"
+verdict
+check_not "H7 a listed name on another host is not held after its run either" "HELD BEFORE OPENING" "$VOUT"
+check "H7 and the verdict says which host origin is on" "NOT HELD: origin is on gitlab.com, which is not GitHub" "$VOUT"
 export PR_OPENING_CHECK_HOLD_LIST="$HOLD_NONE"
+
+echo "H8 --help says how each form is run and what each exit means"
+HELP="$(bash "$CHECK" --help 2>&1)"; HELP_RC=$?
+check_eq "H8 it exits 0" "0" "$HELP_RC"
+for form in "pr-opening-check.sh [--dir <folder standing on the branch>] [--base <branch>] [--ci-trial]" \
+  "pr-opening-check.sh verdict --dir <checkout> --sha <commit>" "pr-opening-check.sh count [--repo <owner>/<name>]... [--switch-on <owner>/<name>]"; do
+  check "H8 it names the form: ${form#pr-opening-check.sh }" "$form" "$HELP"
+done
+check "H8 it gives the verdict's exits" "verdict exits 0 passed, 1 failed, 2 the record could not be read, 3 running, 4 never run," "$HELP"
+check "H8 the held one among them" "8 held on a workflow nothing can run before the opening" "$HELP"
+check "H8 and the count's" "count exits 0 when every repository was read and none has a workflow that is not ready" "$HELP"
+check_eq "H8 the same from count --help" "$HELP" "$(bash "$CHECK" count --help 2>&1)"
+check_not "H8 it prints no line of the script itself" "set -uo pipefail" "$HELP"
 
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
